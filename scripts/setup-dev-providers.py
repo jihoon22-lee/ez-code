@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import urllib.request
 
+release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
 os.umask(0o077)
 root = Path.home() / ".local/share/ez-code-dev"
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -115,7 +116,10 @@ for ident, version in versions:
         release_url = (
             f"https://api.github.com/repos/anomalyco/opencode/releases/tags/v{version}"
         )
-        with urllib.request.urlopen(release_url, timeout=30) as response:
+        request = urllib.request.Request(release_url)
+        if release_token:
+            request.add_header("Authorization", "Bearer " + release_token)
+        with urllib.request.urlopen(request, timeout=30) as response:
             release = json.load(response)
         entry = next(a for a in release["assets"] if a["name"] == asset)
         with tempfile.TemporaryDirectory(dir=dest.parent) as temporary:

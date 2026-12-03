@@ -23,9 +23,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./... && go test -race ./... && go build -o bin/ez-code ./cmd/ez-code
-      - name: Verify both official releases and native session isolation
+      - name: Provision official releases
+        env:
+          EZ_RELEASE_API_TOKEN: ${{ github.token }}
+        run: ./scripts/setup-dev-providers.py
+      - name: Verify native session isolation
         run: |
-          ./scripts/setup-dev-providers.py
+          set -o pipefail
           ./bin/ez-code daemon &
           daemon_pid=$!
           trap 'kill "$daemon_pid" 2>/dev/null || true; wait "$daemon_pid" || true' EXIT
