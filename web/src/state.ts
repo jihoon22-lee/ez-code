@@ -4,9 +4,14 @@ export type Provider = {
   id: string;
   name: string;
   version: string;
-  agents: string[];
-  models: string[];
+  agents: string[] | null;
+  models: string[] | null;
   health: { api: boolean; stream: boolean; process: boolean };
+  lifecycle:
+    "starting" | "running" | "stopping" | "stopped" | "failed" | "restarting";
+  error?: string;
+  lastSeen?: number;
+  epoch: string;
 };
 export type Workspace = {
   id: string;
@@ -30,6 +35,7 @@ export type Session = {
   title: string;
   provider: string;
   agent: string;
+  model?: string;
   status: string;
   updated: number;
 };
@@ -70,12 +76,14 @@ export const useStore = create<{
   providers: Provider[];
   sessions: Session[];
   connected: boolean;
+  generation: string;
 }>(() => ({
   projects: [],
   cloneRoot: "",
   providers: [],
   sessions: [],
   connected: false,
+  generation: "",
 }));
 export async function api<T>(
   path: string,
@@ -109,8 +117,42 @@ export const statusText = (s: string) =>
   })[s] ?? "확인 중";
 export const running = (s: string) => ["busy", "running", "retry"].includes(s);
 
+export function providerOnline(provider?: Provider): provider is Provider & {
+  lifecycle: "running";
+  health: { api: true };
+} {
+  return provider?.lifecycle === "running" && provider.health.api;
+}
+
+export function sessionOptionsAvailable(session: Session, provider: Provider) {
+  const models = provider.models ?? [];
+  const agents = provider.agents ?? [];
+  return (
+    models.length > 0 &&
+    agents.length > 0 &&
+    (!session.model || models.includes(session.model)) &&
+    (!session.agent || agents.includes(session.agent))
+  );
+}
+
+export function sessionConnection(
+  state: Pick<
+    ReturnType<typeof useStore.getState>,
+    "sessions" | "providers" | "generation"
+  >,
+  key: string,
+) {
+  const session = state.sessions.find((item) => item.key === key);
+  const provider = state.providers.find(
+    (item) => item.id === session?.provider,
+  );
+  return providerOnline(provider)
+    ? `${state.generation}:${provider.epoch}:${key}`
+    : "";
+}
+
 export function sessionStatus(session: Session, providers: Provider[]) {
-  if (!providers.find((p) => p.id === session.provider)?.health.api)
+  if (!providerOnline(providers.find((p) => p.id === session.provider)))
     return "offline";
   return session.status === "busy" ? "running" : session.status;
 }

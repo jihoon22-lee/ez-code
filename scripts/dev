@@ -5,22 +5,22 @@ import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import secrets
 import signal
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
+from pathlib import Path
+from urllib.parse import quote
 
 os.umask(0o077)
 repo = Path(__file__).resolve().parents[1]
-from instance import ROOT as root, ISOLATED
+from instance import ISOLATED, daemon_json, daemon_request
+from instance import ROOT as root
 
 exe = root / "build/ez-code" if ISOLATED else repo / "bin/ez-code"
-root.mkdir(parents=True, exist_ok=True)
-lock = (root / "control.lock").open("a")
-fcntl.flock(lock, fcntl.LOCK_EX)
 
 
 def get_json(*args):
@@ -142,27 +142,14 @@ def start(role, cfg):
             raise RuntimeError(f"{role} exited. See {root}/{role}.log")
         try:
             if role == "daemon":
-                subprocess.run(
-                    [
-                        "curl",
-                        "-fsS",
-                        "--max-time",
-                        "1",
-                        "--unix-socket",
-                        root / "daemon.sock",
-                        "http://daemon/ipc",
-                    ],
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                daemon_json("/ipc", timeout=1)
             else:
                 with urllib.request.urlopen(
                     f"http://127.0.0.1:{cfg['Local']}/", timeout=1
                 ):
                     pass
             return
-        except (subprocess.SubprocessError, OSError):
+        except (RuntimeError, OSError):
             time.sleep(0.15)
     stop(role)
     raise RuntimeError(f"{role} readiness timed out")
@@ -174,22 +161,91 @@ def urls(cfg):
         print(f"Tailscale https://{cfg['DNS']}:{cfg['Public']}")
 
 
+def provider_control(args):
+    providers = daemon_json("/api/state", timeout=5)["providers"]
+    if args.action == "list":
+        for provider in providers:
+            detail = provider.get("error") or (
+                f"PID {provider['pid']}" if provider.get("pid") else ""
+            )
+            print(provider["id"], provider["version"], provider["lifecycle"], detail)
+        return
+    provider = next((item for item in providers if item["id"] == args.id), None)
+    if provider is None:
+        raise RuntimeError(f"Provider {args.id!r} is not registered")
+    path = f"/api/providers/{quote(args.id, safe='')}/{args.action}"
+    request = {"epoch": provider.get("epoch") or ""}
+    if args.confirm:
+        request["confirmation"] = args.confirm
+    status, body = daemon_request(path, request, timeout=60)
+    if status == 409 and body.lstrip().startswith(b"{"):
+        challenge = json.loads(body)
+        if challenge.get("confirmation"):
+            print(challenge["message"], file=sys.stderr)
+            for item in challenge["affected"]:
+                print(
+                    f"  {item['project']} / {item['title']} ({item['key']}) · {item['reason']}",
+                    file=sys.stderr,
+                )
+            if not sys.stdin.isatty():
+                raise RuntimeError(
+                    f"Repeat the command with --confirm {challenge['confirmation']} to proceed"
+                )
+            if input(
+                "Interrupt these sessions and continue? [y/N] "
+            ).strip().lower() not in ("y", "yes"):
+                return
+            request["confirmation"] = challenge["confirmation"]
+            status, body = daemon_request(path, request, timeout=60)
+            if status == 409 and body.lstrip().startswith(b"{"):
+                raise RuntimeError(
+                    "Impacted work changed. Run the command again to review it"
+                )
+    if status != 200:
+        raise RuntimeError(
+            f"Provider {args.action} returned HTTP {status}: {body.decode().strip()}"
+        )
+    print(args.id, json.loads(body)["lifecycle"])
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "command",
-        choices=[
-            "start",
-            "restart",
-            "stop",
-            "stop-all",
-            "stop-daemon",
-            "pair",
-            "sample-projects",
-            "status",
-        ],
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in (
+        "start",
+        "restart",
+        "stop",
+        "stop-all",
+        "stop-daemon",
+        "pair",
+        "sample-projects",
+        "status",
+    ):
+        commands.add_parser(name)
+    provider = commands.add_parser(
+        "provider", help="manage Providers through the local daemon"
     )
-    command = parser.parse_args().command
+    actions = provider.add_subparsers(dest="action", required=True)
+    actions.add_parser("list", help="show registered Providers and their state")
+    for action in ("start", "stop", "restart"):
+        operation = actions.add_parser(action)
+        operation.add_argument("id", metavar="ID")
+        operation.set_defaults(confirm=None)
+        if action != "start":
+            operation.add_argument(
+                "--confirm", metavar="TOKEN", help="accept the listed interruptions"
+            )
+    args = parser.parse_args()
+    command = args.command
+    if command == "provider":
+        try:
+            provider_control(args)
+        except (OSError, RuntimeError, EOFError) as error:
+            parser.exit(1, f"{error}\n")
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    lock = (root / "control.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     if command == "sample-projects":
         if not owned("daemon"):
             raise RuntimeError("Start the daemon before registering sample projects")
@@ -248,7 +304,7 @@ def main():
     if command == "restart":
         if not owned("daemon"):
             raise RuntimeError("daemon is offline")
-        subprocess.run([exe,"check-ipc"],check=True)
+        subprocess.run([exe, "check-ipc"], check=True)
         stop("gateway")
     else:
         start("daemon", cfg)

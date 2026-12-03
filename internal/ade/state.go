@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 )
 
 type Session struct {
+	Model     string    `json:"model,omitempty"`
 	Workspace string    `json:"workspace"`
 	Attention Attention `json:"attention"`
 	Key       string    `json:"key"`
@@ -41,6 +43,10 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	controls    map[string]*providerControl
+	background  sync.WaitGroup
+	cacheDirty  map[string]bool
+	cacheWrite  sync.Mutex
 	scopeLocks  map[string]*scopeRefresh
 	projectLife map[string]*sync.RWMutex
 	submitting  map[string]bool
@@ -60,7 +66,7 @@ type State struct {
 }
 
 func newState() *State {
-	return &State{projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	return &State{cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 }
 func (s *State) projectLock(id string) *sync.RWMutex {
 	s.mu.Lock()
@@ -74,6 +80,18 @@ func (s *State) projectLock(id string) *sync.RWMutex {
 	return s.projectLife[id]
 }
 func (s *State) emit(key, kind string, data any) {
+	if s.controls != nil {
+		switch kind {
+		case "session":
+			row := data.(Session)
+			s.cacheDirty[row.Provider] = true
+		case "remove":
+			if k, ok := data.(string); ok {
+				id, _, _ := strings.Cut(k, "~")
+				s.cacheDirty[id] = true
+			}
+		}
+	}
 	b, _ := json.Marshal(data)
 	s.revision++
 	s.history = append(s.history, Event{s.revision, key, kind, b})
@@ -99,7 +117,14 @@ func (s *State) summaries() []Session {
 func (s *State) providerViews() []obj {
 	result := []obj{}
 	for k, p := range s.providers {
-		result = append(result, obj{"id": k, "name": p.Name, "version": p.Version, "agents": p.agents, "models": p.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch})
+		choices := p.choices()
+		v := obj{"id": k, "name": p.Name, "version": p.Version, "agents": choices.agents, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		if c := s.controls[k]; c != nil {
+			v["lifecycle"] = c.lifecycle
+			v["error"] = c.problem
+			v["lastSeen"] = c.lastSeen
+		}
+		result = append(result, v)
 	}
 	slices.SortFunc(result, func(a, b obj) int { return strings.Compare(str(a["id"]), str(b["id"])) })
 	return result
@@ -110,6 +135,9 @@ func (s *State) snapshot() obj {
 func (s *State) setHealth(p *Provider, change func(*Health)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if c := s.controls[p.ID]; c != nil && (s.providers[p.ID] != p || c.lifecycle != "running") {
+		return
+	}
 	h := s.health[p.ID]
 	change(&h)
 	if h != s.health[p.ID] {
@@ -152,6 +180,10 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		agent = old.Agent
 	}
 	next := Session{Key: key, Native: str(m["id"]), Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status, Updated: int64(ms)}
+	next.Model = nativeModel(m)
+	if next.Model == "" {
+		next.Model = old.Model
+	}
 	next.Workspace = p.workspaceID
 	next.Attention = old.Attention
 	if observation != nil {
@@ -273,6 +305,12 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	if s.scopeLocks[scope] != lock {
 		return nil
 	}
+	if c := s.controls[p.ID]; c != nil {
+		if current := s.providers[p.ID]; current.epoch != p.epoch {
+			return errors.New("Provider 실행 세대가 변경되었습니다.")
+		}
+		c.lastSeen = time.Now().UnixMilli()
+	}
 	if strict && len(lock.changed) != 0 {
 		return fmt.Errorf("작업 상태가 변경되어 다시 확인해야 합니다")
 	}
@@ -341,7 +379,28 @@ func (q *refreshQueue) add(scope *Provider, health, resync bool) {
 	default:
 	}
 }
+
+// Empty custom profiles can become usable after native initialization or login.
+func (s *State) refreshCatalog(ctx context.Context, p *Provider) time.Duration {
+	options, err := p.discoverChoices(ctx)
+	if err != nil {
+		return 5 * time.Second
+	}
+	s.mu.Lock()
+	old := p.choices()
+	if s.providers[p.ID] == p && (!slices.Equal(old.agents, options.agents) || !slices.Equal(old.models, options.models)) {
+		p.catalog.Store(options)
+		s.emit("", "providers", s.providerViews())
+	}
+	s.mu.Unlock()
+	if len(options.models) == 0 || len(options.agents) == 0 {
+		return 5 * time.Second
+	}
+	return time.Minute
+}
+
 func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQueue) {
+	var nextDiscovery time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -362,6 +421,9 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			s.setHealth(p, func(h *Health) { h.API = online; h.Process = true })
 		}
 		if batch.resync || batch.health && online {
+			if p.NativeConfig != "" && (batch.resync || time.Now().After(nextDiscovery)) {
+				nextDiscovery = time.Now().Add(s.refreshCatalog(ctx, p))
+			}
 			s.reconcile(ctx, p)
 		} else {
 			for _, scope := range batch.scopes {
@@ -377,11 +439,12 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 }
 func (s *State) monitor(ctx context.Context, p *Provider) {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	var workers sync.WaitGroup
+	defer func() { cancel(); workers.Wait() }()
 	queue := &refreshQueue{wake: make(chan struct{}, 1)}
-	go s.refreshNative(ctx, p, queue)
+	workers.Go(func() { s.refreshNative(ctx, p, queue) })
 	ch := make(chan obj, 256)
-	go func() {
+	workers.Go(func() {
 		for ctx.Err() == nil {
 			p.subscribe(ctx, func() {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
@@ -401,7 +464,7 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 			case <-time.After(time.Second):
 			}
 		}
-	}()
+	})
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	seen := map[string]bool{}
@@ -428,6 +491,12 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 					ids = ids[1:]
 				}
 			}
+			switch str(e["type"]) {
+			case "model.updated", "agent.updated", "provider.updated", "credential.updated", "credential.switched":
+				if p.NativeConfig != "" {
+					queue.add(nil, false, true)
+				}
+			}
 			if scope := s.nativeEvent(ctx, p, e); scope != nil {
 				queue.add(scope, false, false)
 			}
@@ -443,7 +512,7 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 			id = str(object(data[field])["sessionID"])
 		}
 	}
-	lifecycle := typ == "session.created" || typ == "session.updated" || typ == "session.deleted" || typ == "session.renamed"
+	lifecycle := typ == "session.created" || typ == "session.updated" || typ == "session.deleted" || typ == "session.renamed" || typ == "session.agent.selected" || typ == "session.model.selected"
 	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "question.") || strings.HasPrefix(typ, "form.")
 	if lifecycle && id == "" {
 		id = str(object(data["info"])["id"])
@@ -473,6 +542,16 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 			next.Attention.Known = false
 		}
 		info := object(data["info"])
+		selection := info
+		if typ == "session.agent.selected" || typ == "session.model.selected" {
+			selection = data
+		}
+		if agent := str(selection["agent"]); agent != "" {
+			next.Agent = agent
+		}
+		if model := nativeModel(selection); model != "" {
+			next.Model = model
+		}
 		title := str(data["title"])
 		if title == "" {
 			title = str(info["title"])

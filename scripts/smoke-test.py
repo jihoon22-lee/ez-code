@@ -5,43 +5,16 @@ import json
 import os
 import signal
 import subprocess
-import time
 from pathlib import Path
 
-from instance import ROOT as root, ISOLATED
+from instance import ISOLATED, wait_until
+from instance import ROOT as root
+from instance import daemon_json as api
 
 control = Path(__file__).with_name("dev")
 if not ISOLATED:
     raise SystemExit("Use make smoke to run in a private test instance")
 binary = root / "build/ez-code"
-
-
-def api(path, body=None):
-    args = [
-        "curl",
-        "-fsS",
-        "--max-time",
-        "25",
-        "--unix-socket",
-        root / "daemon.sock",
-        "http://daemon" + path,
-    ]
-    if body is not None:
-        args += ["-H", "Content-Type: application/json", "--data-binary", "@-"]
-    data = subprocess.check_output(
-        args, input=json.dumps(body).encode() if body is not None else None
-    )
-    return json.loads(data) if data else None
-
-
-def wait_until(check, timeout=18):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = check()
-        if result:
-            return result
-        time.sleep(0.12)
-    raise AssertionError("Expected observation did not arrive")
 
 
 def identities():

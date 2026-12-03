@@ -1,26 +1,47 @@
 #!/usr/bin/env python3
 """Provision pinned OpenCode archives into user-private development profiles."""
 
+import argparse
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import urllib.request
+from pathlib import Path
 
 release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
 os.umask(0o077)
 from instance import ROOT as root
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--providers",
+    choices=("v1", "v2", "both"),
+    help="install the selected releases; a fresh instance defaults to both and existing registrations are kept",
+)
+selection = parser.parse_args().providers
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
 lock = (root / "setup.lock").open("a")
 fcntl.flock(lock, fcntl.LOCK_EX)
-versions = [("provider-v1", "1.19.6"), ("provider-v2", "2.4.3")]
+config = root / "providers.json"
+versions = {"v1": "1.19.6", "v2": "2.4.3"}
+if selection is None and config.exists():
+    registered = {
+        (item.get("protocol"), item.get("version"))
+        for item in json.loads(config.read_text())
+    }
+    protocols = [
+        protocol
+        for protocol, version in versions.items()
+        if (protocol, version) in registered
+    ]
+else:
+    protocols = [selection] if selection in versions else list(versions)
 original = shutil.which("opencode")
 
 
@@ -48,12 +69,11 @@ def prepare_v1_dependencies(profile, env):
     source = Path(__file__).with_name("v1-profile")
     target = profile / "config/opencode"
     target.mkdir(exist_ok=True)
-    manifest = target / "package.json"
-    if (
-        manifest.exists()
-        and manifest.read_bytes() != (source / "package.json").read_bytes()
-    ):
-        return  # A pre-existing profile manages its own dependencies.
+    manifests = ("package.json", "package-lock.json")
+    for name in manifests:
+        path = target / name
+        if path.exists() and path.read_bytes() != (source / name).read_bytes():
+            return  # A pre-existing profile manages its own dependencies.
     installed = target / "node_modules/@opencode-ai/plugin/package.json"
     if (
         installed.exists()
@@ -61,8 +81,9 @@ def prepare_v1_dependencies(profile, env):
         and json.loads(installed.read_text()).get("version") == "1.19.6"
     ):
         return
-    for name in ("package.json", "package-lock.json"):
-        shutil.copyfile(source / name, target / name)
+    for name in manifests:
+        if not (target / name).exists():
+            shutil.copyfile(source / name, target / name)
     npm = shutil.which("npm")
     node = shutil.which("node")
     if not npm or not node:
@@ -88,7 +109,8 @@ if not (workspace / ".git").exists():
     subprocess.run(
         ["git", "-c", "init.templateDir=", "init", "-qb", "main", workspace], check=True
     )
-    (workspace / "hello.txt").write_text("ez-code 데모 워크스페이스\n")
+    if not (workspace / "hello.txt").exists():
+        (workspace / "hello.txt").write_text("ez-code 데모 워크스페이스\n")
 git_env = {
     "HOME": str(root / "profiles/git-home"),
     "PATH": "/usr/bin:/bin",
@@ -130,7 +152,9 @@ baseline = (
 )
 asset = f"opencode-linux-x64{baseline}.tar.gz"
 providers = []
-for ident, version in versions:
+for protocol in protocols:
+    ident = f"provider-{protocol}"
+    version = versions[protocol]
     profile = root / "profiles" / ident
     env = {
         "PATH": "/usr/bin:/bin",
@@ -149,7 +173,7 @@ for ident, version in versions:
         path = profile / folder
         path.mkdir(parents=True, exist_ok=True)
         env[key] = str(path)
-    if version == "1.19.6":
+    if protocol == "v1":
         prepare_v1_dependencies(profile, env)
     dest = root / "runtimes" / f"opencode-v{version}"
     dest.parent.mkdir(exist_ok=True)
@@ -209,15 +233,22 @@ for ident, version in versions:
             id=ident,
             name=f"OpenCode {version}",
             version=version,
-            protocol="v" + version.split(".")[0],
+            protocol=protocol,
             executable=str(binary),
             profile=str(profile),
         )
     )
     print(f"{ident}: {output.strip()} · {data['digest']}", flush=True)
-config = root / "providers.json"
 if not config.exists():
-    config.write_text(json.dumps(providers, indent=2))
+    with tempfile.TemporaryDirectory(dir=root) as temporary:
+        staged = Path(temporary) / config.name
+        staged.write_text(json.dumps(providers, indent=2) + "\n")
+        try:
+            os.link(staged, config)
+        except FileExistsError:
+            pass  # Preserve registrations written while setup was running.
+else:
+    print("Existing Provider registrations kept")
 if original_state() != before:
     raise RuntimeError("Original OpenCode changed")
-print("Original OpenCode unchanged:", before)
+print("Original OpenCode unchanged")

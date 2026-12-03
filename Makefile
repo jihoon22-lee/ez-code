@@ -1,6 +1,6 @@
 .PHONY: setup build test start restart stop stop-all smoke
 setup:
-	./scripts/setup-dev-providers.py
+	./scripts/setup-dev-providers.py $(if $(PROVIDERS),--providers "$(PROVIDERS)")
 	pnpm -C web install --frozen-lockfile
 build:
 	go build -o bin/ez-code ./cmd/ez-code

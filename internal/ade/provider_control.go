@@ -1,0 +1,473 @@
+package ade
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type providerControl struct {
+	config    Config
+	op        sync.Mutex   // serializes control requests for this provider
+	admission sync.RWMutex // session submissions and lifecycle transitions
+	cancel    context.CancelFunc
+	done      chan struct{}
+	confirm   confirmation
+	invalid   string
+	// lifecycle, problem and lastSeen are published under State.mu.
+	lifecycle, problem string
+	lastSeen           int64
+}
+type confirmation struct {
+	token, action, epoch, signature string
+	until                           time.Time
+}
+
+// Changing the affected sessions invalidates a confirmation displayed in another tab.
+func (c *providerControl) confirmImpact(action, epoch, submitted string, affected []impact, now time.Time) bool {
+	signature, _ := json.Marshal(affected)
+	offer := c.confirm
+	if offer.epoch != epoch || offer.action != action || offer.signature != string(signature) || !now.Before(offer.until) {
+		c.confirm = confirmation{token(), action, epoch, string(signature), now.Add(2 * time.Minute)}
+		return false
+	}
+	return submitted != "" && submitted == offer.token
+}
+
+type impact struct {
+	Project string `json:"project"`
+	Title   string `json:"title"`
+	Key     string `json:"key"`
+	Reason  string `json:"reason"`
+}
+
+func inactiveProvider(c Config) *Provider {
+	return &Provider{Config: c, epoch: token()[:16]}
+}
+
+func (s *State) initProviders(ctx context.Context, configs []Config, workspace, model string) error {
+	if err := s.openProviderCache(); err != nil {
+		return err
+	}
+	s.controls = make(map[string]*providerControl, len(configs))
+	profiles := map[string]*providerControl{}
+	var boot []*providerControl
+	for _, config := range configs {
+		if config.ID == "" || strings.ContainsAny(config.ID, "~/") || s.controls[config.ID] != nil {
+			return errors.New("invalid or duplicate provider ID")
+		}
+		c := &providerControl{config: config, lifecycle: "stopped"}
+		path := filepath.Clean(config.Profile)
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+		if other := profiles[path]; other != nil {
+			other.invalid = "두 Provider의 프로필 경로가 같습니다."
+			c.invalid = other.invalid
+		}
+		profiles[path] = c
+		if !filepath.IsAbs(config.Profile) {
+			c.invalid = "프로필에 절대 경로가 필요합니다."
+		}
+		p := inactiveProvider(config)
+		s.controls[config.ID] = c
+		s.providers[config.ID] = p
+		stopped, err := s.restoreProvider(p, c)
+		if err != nil {
+			return err
+		}
+		if !stopped {
+			c.lifecycle = "starting"
+			boot = append(boot, c)
+		}
+	}
+	// All slots are visible before any native process becomes ready.
+	for _, c := range boot {
+		c.op.Lock()
+		s.background.Add(1)
+		go func() {
+			defer s.background.Done()
+			defer c.op.Unlock()
+			c.admission.Lock()
+			defer c.admission.Unlock()
+			s.launch(ctx, c, workspace, model)
+		}()
+	}
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.flushProviderCache(false)
+			}
+		}
+	}()
+	return nil
+}
+
+func (s *State) publish(c *providerControl, p *Provider, phase, problem string, health Health) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.providers[c.config.ID] = p
+	s.health[c.config.ID] = health
+	c.lifecycle = phase
+	c.problem = problem
+	if health.API {
+		c.lastSeen = time.Now().UnixMilli()
+	}
+	s.emit("", "providers", s.providerViews())
+}
+
+// Registry membership and profile identity are stable for the daemon lifetime.
+// A new start can pick up an edited executable or native model config.
+func (c *providerControl) readLaunchConfig() (Config, error) {
+	var configs []Config
+	b, err := os.ReadFile(filepath.Join(Root(), "providers.json"))
+	if err != nil || json.Unmarshal(b, &configs) != nil {
+		return c.config, errors.New("providers.json을 읽을 수 없습니다.")
+	}
+	count := 0
+	next := c.config
+	for _, v := range configs {
+		if v.ID == c.config.ID {
+			next = v
+			count++
+		}
+	}
+	if count != 1 {
+		return c.config, errors.New("Provider 등록 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	}
+	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol {
+		return c.config, errors.New("프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	}
+	if !filepath.IsAbs(next.Executable) {
+		return c.config, errors.New("실행 파일에 절대 경로가 필요합니다.")
+	}
+	return next, nil
+}
+func (s *State) launch(ctx context.Context, c *providerControl, workspace, model string) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	fail := func(p *Provider, msg string) error {
+		cancel()
+		if p != nil {
+			<-p.exited
+		}
+		s.publish(c, inactiveProvider(c.config), "failed", msg, Health{})
+		return errors.New(msg)
+	}
+	if c.invalid != "" {
+		return fail(nil, c.invalid)
+	}
+	cfg, err := c.readLaunchConfig()
+	if err != nil {
+		return fail(nil, err.Error())
+	}
+	p, err := startProvider(runCtx, cfg, workspace, model)
+	if err != nil {
+		msg := "OpenCode를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요."
+		if errors.Is(err, os.ErrNotExist) {
+			msg = "실행 파일 또는 프로필 설정 파일을 찾을 수 없습니다."
+		}
+		return fail(nil, msg)
+	}
+	ready, finish := context.WithTimeout(runCtx, 40*time.Second)
+	// V2 may report an empty catalog before applying the profile. Custom
+	// profiles can also deliberately expose no models, e.g. before login.
+	emptyDeadline := time.Now().Add(3 * time.Second)
+	for {
+		options, err := p.discoverChoices(ready)
+		if err == nil && ((len(options.models) > 0 && len(options.agents) > 0) || (cfg.NativeConfig != "" && time.Now().After(emptyDeadline))) {
+			p.catalog.Store(options)
+			break
+		}
+		select {
+		case <-ready.Done():
+			finish()
+			return fail(p, "Native 모델·Agent 목록을 조회하지 못했습니다.")
+		case <-p.exited:
+			finish()
+			return fail(p, "OpenCode가 준비 중 종료되었습니다.")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	finish()
+	s.mu.Lock()
+	s.providers[p.ID] = p
+	s.mu.Unlock()
+	// Rehydrate persisted summaries before advertising readiness. An inaccessible
+	// workspace can be reconciled later without taking healthy workspaces down.
+	_ = s.reconcile(runCtx, p)
+	if runCtx.Err() != nil {
+		return fail(p, "Provider 시작이 중단되었습니다.")
+	}
+	c.cancel = cancel
+	c.done = make(chan struct{})
+	done := c.done
+	s.publish(c, p, "running", "", Health{Process: true, API: true})
+	go func() {
+		s.monitor(runCtx, p)
+		s.mu.Lock()
+		unexpected := runCtx.Err() == nil && s.providers[p.ID] == p && c.lifecycle == "running"
+		if unexpected {
+			c.lifecycle = "failed"
+			c.problem = "OpenCode가 예기치 않게 종료되었습니다."
+			s.providers[p.ID] = inactiveProvider(p.Config)
+			s.health[p.ID] = Health{}
+			s.emit("", "providers", s.providerViews())
+		}
+		s.mu.Unlock()
+		if unexpected {
+			cancel()
+			if err := s.persistProvider(p.ID, true); err != nil {
+				log.Printf("could not save offline provider summaries: %v", err)
+			}
+		}
+		close(done)
+	}()
+	return nil
+}
+func (s *State) halt(c *providerControl, p *Provider) {
+	if c.cancel != nil {
+		c.cancel()
+		<-c.done
+		if p.exited != nil {
+			<-p.exited
+		}
+		c.cancel = nil
+		c.done = nil
+	}
+	s.mu.Lock()
+	for key, row := range s.sessions {
+		if row.Provider == c.config.ID {
+			delete(s.live, key)
+			delete(s.textParts, key)
+			delete(s.submitting, key)
+		}
+	}
+	s.mu.Unlock()
+}
+func (s *State) closeProviders() {
+	s.background.Wait()
+	for id, c := range s.controls {
+		c.op.Lock()
+		c.admission.Lock()
+		s.mu.Lock()
+		p := s.providers[id]
+		s.mu.Unlock()
+		s.halt(c, p)
+		c.admission.Unlock()
+		c.op.Unlock()
+	}
+	s.flushProviderCache(true)
+}
+
+func (s *State) providerList() []*Provider {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := make([]*Provider, 0, len(s.providers))
+	for _, p := range s.providers {
+		list = append(list, p)
+	}
+	return list
+}
+
+// Read locks only the selected provider while a submit is being accepted.
+func (s *State) admit(w http.ResponseWriter, id string) (*Provider, func()) {
+	c := s.controls[id]
+	if c == nil {
+		http.Error(w, "등록된 Provider를 선택하세요.", 400)
+		return nil, nil
+	}
+	if !c.admission.TryRLock() {
+		http.Error(w, "Provider 상태가 변경 중입니다.", 409)
+		return nil, nil
+	}
+	s.mu.Lock()
+	p := s.providers[id]
+	ok := c.lifecycle == "running" && s.health[id].API
+	s.mu.Unlock()
+	if !ok {
+		c.admission.RUnlock()
+		http.Error(w, "Provider가 오프라인입니다. 설정에서 시작하세요.", 409)
+		return nil, nil
+	}
+	return p, c.admission.RUnlock
+}
+func (s *State) impact(ctx context.Context, p *Provider) []impact {
+	s.mu.Lock()
+	projects := s.projectList()
+	s.mu.Unlock()
+	active := map[string]bool{}
+	wait := map[string]Attention{}
+	unknown := false
+	if len(projects) == 0 {
+		projects = []Project{{Workspaces: []Workspace{{Directory: p.workspace}}}}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	for _, project := range projects {
+		for _, ws := range project.Workspaces {
+			scope := p.inWorkspace(project.ID, ws)
+			status, err := scope.activity(ctx)
+			if err != nil {
+				unknown = true
+			} else {
+				for id, st := range status {
+					if executing(st) {
+						active[id] = true
+					}
+				}
+			}
+			pending, ok := scope.pending(ctx)
+			if !ok {
+				unknown = true
+			} else {
+				for id, item := range pending {
+					wait[id] = item
+				}
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := map[string]impact{}
+	for key, row := range s.sessions {
+		if row.Provider != p.ID {
+			continue
+		}
+		a := wait[row.Native]
+		why := []string{}
+		if s.submitting[key] || active[row.Native] || executing(row.Status) {
+			why = append(why, "실행 중")
+		}
+		if unknown && row.Attention.Known {
+			a.Permissions = max(a.Permissions, row.Attention.Permissions)
+			a.Questions = max(a.Questions, row.Attention.Questions)
+		}
+		if a.Permissions+a.Questions > 0 {
+			why = append(why, fmt.Sprintf("승인 %d · 질문 %d", a.Permissions, a.Questions))
+		}
+		if len(why) > 0 {
+			found[row.Native] = impact{s.projects[row.Project].Name, row.Title, key, strings.Join(why, " · ")}
+		}
+	}
+	// A global Native activity feed can contain a session not yet listed locally.
+	for id := range active {
+		if _, ok := found[id]; !ok {
+			found[id] = impact{Title: id, Key: p.ID + "~" + id, Reason: "실행 중"}
+		}
+	}
+	for id, a := range wait {
+		if _, ok := found[id]; !ok {
+			found[id] = impact{Title: id, Key: p.ID + "~" + id, Reason: fmt.Sprintf("승인 %d · 질문 %d", a.Permissions, a.Questions)}
+		}
+	}
+	result := make([]impact, 0, len(found)+1)
+	for _, item := range found {
+		result = append(result, item)
+	}
+	if unknown {
+		result = append(result, impact{Title: p.Name, Reason: "작업 상태 확인 불가"})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Key < result[j].Key })
+	return result
+}
+func (s *State) providerAction(rootCtx context.Context, workspace, model string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, action := r.PathValue("id"), r.PathValue("action")
+		c := s.controls[id]
+		if c == nil || !slices.Contains([]string{"start", "stop", "restart"}, action) {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct{ Epoch, Confirmation string }
+		if !input(w, r, &req) {
+			return
+		}
+		if !c.op.TryLock() {
+			http.Error(w, "다른 Provider 작업이 진행 중입니다.", 409)
+			return
+		}
+		defer c.op.Unlock()
+		c.admission.Lock()
+		defer c.admission.Unlock()
+		if rootCtx.Err() != nil {
+			http.Error(w, "Daemon이 종료 중입니다.", 503)
+			return
+		}
+		s.mu.Lock()
+		p, phase := s.providers[id], c.lifecycle
+		s.mu.Unlock()
+		if req.Epoch == "" || req.Epoch != p.epoch {
+			http.Error(w, "Provider 상태가 변경되었습니다. 다시 확인하세요.", 409)
+			return
+		}
+		if action == "start" && phase == "running" || action == "stop" && phase == "stopped" {
+			writeJSON(w, obj{"lifecycle": phase})
+			return
+		}
+		if action == "restart" && phase != "running" {
+			http.Error(w, "실행 중인 Provider만 재시작할 수 있습니다.", 409)
+			return
+		}
+		if phase == "running" && action != "start" {
+			affected := s.impact(r.Context(), p)
+			if len(affected) > 0 && !c.confirmImpact(action, req.Epoch, req.Confirmation, affected, time.Now()) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(409)
+				writeJSON(w, obj{"message": "영향을 받는 작업을 확인하세요.", "confirmation": c.confirm.token, "affected": affected})
+				return
+			}
+		}
+		c.confirm = confirmation{}
+		if r.Context().Err() != nil {
+			return
+		}
+		if err := s.persistProvider(id, true); err != nil {
+			http.Error(w, "세션 요약을 저장하지 못했습니다.", 500)
+			return
+		}
+		if err := s.setStopped(c.config, action == "stop"); err != nil {
+			http.Error(w, "Provider 설정을 저장하지 못했습니다.", 500)
+			return
+		}
+		switch action {
+		case "stop":
+			s.publish(c, p, "stopping", "", Health{Process: p.pid != 0})
+			s.halt(c, p)
+			s.publish(c, inactiveProvider(p.Config), "stopped", "", Health{})
+			if err := s.persistProvider(id, true); err != nil {
+				http.Error(w, "Provider를 종료했지만 마지막 세션 요약을 저장하지 못했습니다.", 500)
+				return
+			}
+			writeJSON(w, obj{"lifecycle": "stopped"})
+		case "start", "restart":
+			next := "starting"
+			if action == "restart" {
+				next = "restarting"
+			}
+			s.publish(c, p, next, "", Health{Process: p.pid != 0})
+			s.halt(c, p)
+			if err := s.launch(rootCtx, c, workspace, model); err != nil {
+				http.Error(w, err.Error(), 503)
+				return
+			}
+			writeJSON(w, obj{"lifecycle": "running"})
+		}
+	}
+}

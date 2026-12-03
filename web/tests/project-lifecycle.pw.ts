@@ -291,6 +291,8 @@ test("개요와 등록 해제는 승인·질문 대기 및 확인 불가 상태�
   };
   const provider = {
     id: "provider-fixture",
+    epoch: "provider-fixture-1",
+    lifecycle: "running" as const,
     name: "검증 Provider",
     version: "1.19.6",
     health: { api: true, stream: true, process: true },

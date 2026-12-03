@@ -4,10 +4,10 @@
 import hashlib
 import json
 import os
-import subprocess
 from pathlib import Path
 
 from instance import ROOT as root
+from instance import daemon_json, wait_until
 
 
 def sha(path):
@@ -16,44 +16,36 @@ def sha(path):
 
 
 def main():
-    state = json.loads(
-        subprocess.check_output(
-            [
-                "curl",
-                "-fsS",
-                "--max-time",
-                "5",
-                "--unix-socket",
-                root / "daemon.sock",
-                "http://daemon/api/state",
-            ]
-        )
-    )
     configs = {p["id"]: p for p in json.loads((root / "providers.json").read_text())}
-    seen_db = set()
-    assert len(state["providers"]) == 2
-    result = json.loads(
-        subprocess.check_output(
-            [
-                "curl",
-                "-fsS",
-                "--max-time",
-                "60",
-                "--unix-socket",
-                root / "daemon.sock",
-                "-X",
-                "POST",
-                "http://daemon/ipc/check",
-            ]
-        )
+
+    def settled_state():
+        state = daemon_json("/api/state", timeout=5)
+        assert {p["id"] for p in state["providers"]} == set(configs)
+        for p in state["providers"]:
+            if p["lifecycle"] in ("stopped", "failed"):
+                continue
+            if p["lifecycle"] != "running" or not all(p["health"].values()):
+                return None
+        return state
+
+    state = wait_until(
+        settled_state, timeout=60, message="Provider API/SSE readiness timed out"
     )
-    assert result == {"crud": True, "isolated": True}
+    seen_db = set()
+    failed = False
     for p in state["providers"]:
         cfg = configs[p["id"]]
+        if p["lifecycle"] == "stopped":
+            print(p["id"], "stopped · runtime checks skipped")
+            continue
+        if p["lifecycle"] == "failed":
+            print(p["id"], "failed ·", p.get("error", "startup failed"))
+            failed = True
+            continue
         proc = Path("/proc") / str(p["pid"])
-        binary = Path(cfg["executable"])
+        binary = Path(cfg["executable"]).resolve()
         profile = Path(cfg["profile"])
-        assert (proc / "exe").resolve() == binary.resolve()
+        assert (proc / "exe").resolve() == binary
         assert (proc / "cwd").resolve() == (root / "test-workspaces/demo").resolve()
         receipt = json.loads(binary.with_name("release.json").read_text())
         assert sha(binary) == receipt["files"][receipt["binary"]]
@@ -79,6 +71,14 @@ def main():
             p["version"],
             "release hash, API, SSE, native executable, workspace, private DB and log paths verified",
         )
+    if seen_db:
+        assert daemon_json("/ipc/check", method="POST", timeout=60) == {
+            "crud": True,
+            "isolated": True,
+        }
+        print("Native CRUD and session list isolation verified")
+    if failed:
+        raise SystemExit("One or more configured Providers failed")
 
 
 if __name__ == "__main__":
