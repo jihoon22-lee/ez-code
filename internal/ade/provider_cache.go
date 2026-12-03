@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"strings"
 )
 
 // The native conversation remains in OpenCode. Only the user's intent and the
@@ -13,7 +14,10 @@ func (s *State) openProviderCache() error {
 	_, err := s.registry.db.Exec(`CREATE TABLE IF NOT EXISTS provider_intent(
  id TEXT NOT NULL, profile TEXT NOT NULL, stopped INTEGER NOT NULL, PRIMARY KEY(id,profile));
  CREATE TABLE IF NOT EXISTS provider_summary(
- id TEXT NOT NULL, profile TEXT NOT NULL, observed INTEGER NOT NULL, sessions BLOB NOT NULL, PRIMARY KEY(id,profile));`)
+ id TEXT NOT NULL, profile TEXT NOT NULL, observed INTEGER NOT NULL, sessions BLOB NOT NULL, PRIMARY KEY(id,profile));
+ CREATE TABLE IF NOT EXISTS execution_summary(
+ id TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, items BLOB NOT NULL,
+ PRIMARY KEY(id,profile,session));`)
 	return err
 }
 func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
@@ -43,7 +47,27 @@ func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
 			s.sessions[row.Key] = row
 		}
 	}
-	return stopped, nil
+	entries, err := s.registry.db.Query("SELECT session,items FROM execution_summary WHERE id=? AND profile=?", p.ID, p.Profile)
+	if err != nil {
+		return false, err
+	}
+	defer entries.Close()
+	for entries.Next() {
+		var key string
+		var data []byte
+		if err := entries.Scan(&key, &data); err != nil {
+			return false, err
+		}
+		row, ok := s.sessions[key]
+		if !ok || row.Provider != p.ID {
+			continue
+		}
+		var items []ExecutionItem
+		if json.Unmarshal(data, &items) == nil {
+			s.executionFor(key).tracker.restore(items)
+		}
+	}
+	return stopped, entries.Err()
 }
 func (s *State) setStopped(c Config, stopped bool) error {
 	_, err := s.registry.db.Exec("INSERT INTO provider_intent VALUES(?,?,?) ON CONFLICT(id,profile) DO UPDATE SET stopped=excluded.stopped", c.ID, c.Profile, stopped)
@@ -66,17 +90,59 @@ func (s *State) persistProvider(id string, force bool) error {
 			rows = append(rows, row)
 		}
 	}
-	s.mu.Unlock()
-	data, err := json.Marshal(rows)
-	if err == nil {
-		_, err = s.registry.db.Exec("INSERT INTO provider_summary VALUES(?,?,?,?) ON CONFLICT(id,profile) DO UPDATE SET observed=excluded.observed,sessions=excluded.sessions", id, p.Profile, seen, data)
+	changes := map[string][]ExecutionItem{}
+	for key := range s.dirtyExecutions {
+		provider, _, _ := strings.Cut(key, "~")
+		if provider != id {
+			continue
+		}
+		if record := s.executions[key]; record != nil {
+			changes[key] = record.tracker.items()
+		} else {
+			changes[key] = nil
+		}
+		delete(s.dirtyExecutions, key)
 	}
+	s.mu.Unlock()
+	err := s.writeProviderCache(id, p.Profile, seen, rows, changes)
 	if err != nil {
 		s.mu.Lock()
+		for key := range changes {
+			s.dirtyExecutions[key] = true
+		}
 		s.cacheDirty[id] = true
 		s.mu.Unlock()
 	}
 	return err
+}
+func (s *State) writeProviderCache(id, profile string, seen int64, rows []Session, changes map[string][]ExecutionItem) error {
+	tx, err := s.registry.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	data, err := json.Marshal(rows)
+	if err == nil {
+		_, err = tx.Exec("INSERT INTO provider_summary VALUES(?,?,?,?) ON CONFLICT(id,profile) DO UPDATE SET observed=excluded.observed,sessions=excluded.sessions", id, profile, seen, data)
+	}
+	if err != nil {
+		return err
+	}
+	for key, items := range changes {
+		if len(items) == 0 {
+			_, err = tx.Exec("DELETE FROM execution_summary WHERE id=? AND profile=? AND session=?", id, profile, key)
+		} else {
+			var data []byte
+			data, err = json.Marshal(items)
+			if err == nil {
+				_, err = tx.Exec("INSERT INTO execution_summary VALUES(?,?,?,?) ON CONFLICT(id,profile,session) DO UPDATE SET items=excluded.items", id, profile, key, data)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 func (s *State) flushProviderCache(force bool) {
 	for id := range s.controls {

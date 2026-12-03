@@ -108,7 +108,7 @@ func checkIPC(ctx context.Context, tr *http.Transport) error {
 	}
 	err = json.NewDecoder(res.Body).Decode(&hello)
 	res.Body.Close()
-	if err != nil || res.StatusCode != http.StatusOK || (!slices.Contains(hello.Features, "project-workspaces") || !slices.Contains(hello.Features, "provider-lifecycle")) || hello.Version != 1 || !slices.Contains(hello.Features, "a2ui-1.0") || !slices.Contains(hello.Features, "sse") {
+	if err != nil || res.StatusCode != http.StatusOK || (!slices.Contains(hello.Features, "project-workspaces") || !slices.Contains(hello.Features, "provider-lifecycle")) || hello.Version != 1 || !slices.Contains(hello.Features, "a2ui-1.0") || !slices.Contains(hello.Features, "sse") || !slices.Contains(hello.Features, "execution-history") {
 		return errors.New("호환되지 않는 Daemon입니다. 활성 작업 종료 후 Daemon을 업데이트하세요.")
 	}
 	return nil

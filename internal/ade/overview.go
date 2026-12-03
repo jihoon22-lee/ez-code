@@ -181,11 +181,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	}
 	for key, row := range s.sessions {
 		if row.Project == id {
-			delete(s.sessions, key)
-			delete(s.live, key)
-			delete(s.textParts, key)
-			delete(s.submitting, key)
-			s.emit("", "remove", key)
+			s.removeSession(key)
 		}
 	}
 	s.emit("", "projects", s.projectList())
