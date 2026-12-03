@@ -163,9 +163,13 @@ export function sessionConnection(
 }
 
 export function sessionStatus(session: Session, providers: Provider[]) {
-  if (!providerOnline(providers.find((p) => p.id === session.provider)))
-    return "offline";
-  return session.status === "busy" ? "running" : session.status;
+  return observedSessionStatus(session, providers.find((p) => p.id === session.provider));
+}
+
+export function observedSessionStatus(session: Session, provider?: Provider) {
+  if (!providerOnline(provider)) return "offline";
+  if (session.status === "busy") return "running";
+  return Object.hasOwn(statusOptions, session.status) ? session.status : "unknown";
 }
 export const statusOptions: Record<string, string> = {
   running: "실행 중",
@@ -175,28 +179,23 @@ export const statusOptions: Record<string, string> = {
   interrupted: "중단",
   failed: "실패",
   offline: "오프라인",
+  unknown: "확인 중",
 };
 export function filterSessions(
   sessions: Session[],
-  projects: Project[],
-  providers: Provider[],
+  projectByID: Map<string, Project>,
+  providerByID: Map<string, Provider>,
   project: string,
   status: string,
   query: string,
 ) {
   const needle = query.trim().toLowerCase();
-  return sessions.filter(
-    (s) =>
-      (!project || project === s.project) &&
-      (!status || sessionStatus(s, providers) === status) &&
-      [
-        s.title,
-        s.native,
-        s.provider,
-        projects.find((p) => p.id === s.project)?.name,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
+  if (!project && !status && !needle) return sessions;
+  return sessions.filter((session) =>
+    (!project || project === session.project) &&
+    (!status || observedSessionStatus(session, providerByID.get(session.provider)) === status) &&
+    (!needle || [
+      session.title, session.native, session.provider, projectByID.get(session.project)?.name,
+    ].join(" ").toLowerCase().includes(needle)),
   );
 }

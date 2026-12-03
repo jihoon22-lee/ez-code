@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -249,5 +251,89 @@ func TestUnregisterRejectsMalformedNativeSnapshots(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestIdlePollDistributesScopesAndKeepsHotAndTargetedWork(t *testing.T) {
+	s := newState()
+	p := &Provider{Config: Config{ID: "v2"}}
+	ws := make([]Workspace, 40)
+	for i := range ws {
+		ws[i] = Workspace{ID: fmt.Sprint(i), Directory: t.TempDir()}
+		s.scopeLocks[p.ID+"~"+ws[i].ID] = new(scopeRefresh)
+	}
+	s.projects["project"] = Project{ID: "project", Workspaces: ws}
+	s.sessions["active"] = Session{Provider: p.ID, Workspace: "1", Status: "running", Attention: Attention{Known: true}}
+	delete(s.scopeLocks, "v2~2")
+	totals := map[string]int{}
+	for tick := uint32(0); tick < idlePollTicks; tick++ {
+		scopes := s.pollScopes(p, map[string]*Provider{"3": p.inWorkspace("project", ws[3])}, tick)
+		for id := range scopes {
+			totals[id]++
+		}
+	}
+	for _, item := range ws {
+		want := 1
+		if item.ID == "1" || item.ID == "2" || item.ID == "3" {
+			want = idlePollTicks
+		}
+		if totals[item.ID] != want {
+			t.Errorf("workspace %s: %d refreshes, want %d", item.ID, totals[item.ID], want)
+		}
+	}
+}
+
+func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) {
+	for _, mode := range []string{"missing", "replaced-during-list", "present"} {
+		t.Run(mode, func(t *testing.T) {
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "project")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			s := newState()
+			ws := Workspace{ID: "ws", Directory: dir}
+			s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
+			p := (&Provider{Config: Config{ID: "v1"}}).inWorkspace("project", ws)
+			s.save(p, obj{"id": "ses_one", "title": "Cached", "directory": dir}, "idle", nil)
+			var calls atomic.Int32
+			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				switch r.URL.Path {
+				case "/session":
+					if mode == "replaced-during-list" {
+						if err := os.Rename(dir, filepath.Join(parent, "moved")); err != nil {
+							t.Error(err)
+						}
+						if err := os.Mkdir(dir, 0700); err != nil {
+							t.Error(err)
+						}
+					}
+					writeJSON(w, []obj{})
+				case "/session/status":
+					writeJSON(w, obj{})
+				case "/permission", "/question":
+					writeJSON(w, []obj{})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer native.Close()
+			p.address, p.client = native.URL, native.Client()
+			if mode == "missing" {
+				if err := os.Rename(dir, filepath.Join(parent, "moved")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, scope := range s.pollScopes(p, nil, 0) {
+				if err := s.reconcileProject(context.Background(), scope); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, cached := s.sessions["v1~ses_one"]
+			if cached != (mode != "present") || mode == "missing" && calls.Load() != 0 {
+				t.Fatalf("cached session present=%t Native GETs=%d", cached, calls.Load())
+			}
+		})
 	}
 }

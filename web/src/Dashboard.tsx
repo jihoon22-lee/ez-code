@@ -66,6 +66,37 @@ export function Dashboard({
           </Suspense>
         </div>
       )}
+      {(
+        [
+          ["실행 중인 작업", active],
+          ["응답 필요", waiting],
+          ["실패한 작업", failed],
+        ] as const
+      ).map(
+        ([label, rows]) =>
+          rows.length > 0 && (
+            <div className="task-list" key={label}>
+              <h3>
+                {label} · {rows.length}
+              </h3>
+              {rows.map((s) => (
+                <button key={s.key} onClick={() => openSession(s.key)}>
+                  {s.title}
+                  <small>
+                    {projects.find((p) => p.id === s.project)?.name} ·{" "}
+                    {s.provider}
+                    {s.attention?.permissions
+                      ? " · 승인 " + s.attention.permissions
+                      : ""}
+                    {s.attention?.questions
+                      ? " · 질문 " + s.attention.questions
+                      : ""}
+                  </small>
+                </button>
+              ))}
+            </div>
+          ),
+      )}
       {visible.length === 0 && projects.length > 0 && (
         <p className="hint">검색 조건에 맞는 프로젝트가 없습니다.</p>
       )}
@@ -98,37 +129,6 @@ export function Dashboard({
           </section>
         ))}
       </div>
-      {(
-        [
-          ["실행 중인 작업", active],
-          ["응답 필요", waiting],
-          ["실패한 작업", failed],
-        ] as const
-      ).map(
-        ([label, rows]) =>
-          rows.length > 0 && (
-            <div className="task-list" key={label}>
-              <h3>
-                {label} · {rows.length}
-              </h3>
-              {rows.map((s) => (
-                <button key={s.key} onClick={() => openSession(s.key)}>
-                  {s.title}
-                  <small>
-                    {projects.find((p) => p.id === s.project)?.name} ·{" "}
-                    {s.provider}
-                    {s.attention?.permissions
-                      ? " · 승인 " + s.attention.permissions
-                      : ""}
-                    {s.attention?.questions
-                      ? " · 질문 " + s.attention.questions
-                      : ""}
-                  </small>
-                </button>
-              ))}
-            </div>
-          ),
-      )}
     </section>
   );
 }
