@@ -192,7 +192,7 @@ WSL에서 두 고정 Native에 세션 100개, 긴 대화 두 개에 메시지 �
 
 1. **시작.** 첫 미완료 번호와 직전 병합 커밋을 확인한다. `git status -sb`로 사용자 변경을 확인한 뒤 최신 main에서 해당 브랜치를 만든다. 2A에서 추가한 단일 Provider 기동 실패 테스트와 성능 기준값을 이후 변경의 회귀 검증에 사용한다.
 2. **구현.** 한 PR 안에서 Daemon 계약·상태, 화면, fixture·브라우저 시나리오를 분담할 수 있다. 공통 타입·SQLite 마이그레이션은 한 담당자가 통합한다. 새 버전 전용 동작은 capability로 표시하며 API·이벤트 이름은 고정 태그와 실제 바이너리에서 확인한다. 테스트에 사용자 프로젝트·개인 DB·인증정보를 사용하지 않는다.
-3. **검증과 병합.** 최소 실행은 `go vet ./...`, `make build`, `make test`, `make smoke`다. 장애 시험은 격리 인스턴스에서 실행한다. GitHub의 최신 PR 커밋에서 **Go and native providers**와 **Web build and tests**가 모두 성공하고 해당 단계의 인수 조건이 충족되면 병합한다. 실패는 같은 PR에서 수정한다. 수정 후에는 새 커밋의 CI를 다시 확인한다.
+3. **검증과 병합.** 최소 실행은 `go vet ./...`, `make build`, `make test`, `make smoke`다. 장애 시험은 격리 인스턴스에서 실행한다. GitHub의 최신 PR 커밋에서 **Go and native providers**, **Web build and tests**, **Local release install, update and rollback**이 모두 성공하고 해당 단계의 인수 조건이 충족되면 병합한다. 실패는 같은 PR에서 수정한다. 수정 후에는 새 커밋의 CI를 다시 확인한다.
 4. **인계와 재개.** 해당 체크박스에 PR 링크·검증한 커밋·실행 명령·통과 결과·남은 실환경 검증을 기록한다. 실제 OpenCode + 결정적 모델, 정제 fixture, 실계정 결과를 구별한다. 중간에 멈추면 현재 브랜치·마지막 성공 검사·다음 실패 사례를 기록한다. 재개 시 이미 검증한 Phase를 반복하지 않고 그 지점부터 계속한다.
 5. **운영 반영.** 병합 뒤 적용할 때 활성 작업을 확인한다. Gateway만 바뀌면 기존 Daemon과 Provider의 PID·epoch를 유지해 교체한다. Daemon 또는 DB가 바뀌면 비활성 시점에 백업·적용하고, 기존 세션 목록·샘플 프로젝트·Tailscale HTTPS를 확인한다. 사용자 작업이 진행 중이면 로컬 반영을 대기 상태로 기록하고 격리된 개발은 계속한다.
 
@@ -210,3 +210,20 @@ WSL에서 두 고정 Native에 세션 100개, 긴 대화 두 개에 메시지 �
 | 세션 탐색 | devin-web은 검색과 대기 요청 필터를 먼저 적용한다. 프로젝트 그룹은 이름순을 유지하고 같은 그룹의 세션을 최근 활동순으로 정렬한다. [SessionSidebar](https://github.com/jihoon22-lee/devin-web/blob/c34abc1b71e7c6ff587ebb3fbc1c3ed62d66df36/components/SessionSidebar.tsx) | 프로젝트·상태·검색을 조합해 같은 결과를 프로젝트별 또는 상태별로 묶는다. 각 세션에 Provider 버전을 표시한다. |
 | 프로젝트 추가 | Paseo는 기존 폴더 열기와 GitHub 복제를 구분한다. 복제 목적지를 먼저 보여주고 서버의 성공 응답으로 프로젝트를 선택한다. [등록 흐름](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/src/add-project-flow/use-add-project-actions.ts) · [복제 화면](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/src/add-project-flow/clone-tab.tsx) | 로컬 경로 입력과 GitHub 복제를 제공한다. 저장소 이름이나 HTTPS URL로 복제 위치를 보여주고, 정규화한 등록 경로가 중복되면 기존 프로젝트를 반환한다. |
 | 검증 | Paseo는 실제 GitHub 복제 흐름을 브라우저 테스트로 검증한다. [실제 복제 테스트](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/e2e/browser/add-project-github.real.spec.ts) | 격리 인스턴스에서 공개 저장소 복제와 등록·필터·재시작 복원을 검증한다. PR #3에서 다중 프로젝트 동시 실행과 Gateway 장애 복구까지 검증했다. |
+
+
+## RC1 품질 개선 연속 작업
+
+기준 커밋은 `afaaaaa`이다. 각 행은 직전 단계가 병합된 main에서 PR을 열고 세 필수 CI와 해당 인수 시험이 성공한 뒤 병합한다. 운영 릴리스는 누적 변경을 격리 설치한 뒤, 진행 중인 작업과 호환성을 확인하고 역할별로 적용한다.
+
+| 순서 | 범위 | 인수 조건 |
+|---|---|---|
+| Q1 | 릴리스 설치·롤백 CI 필수화 | main 적용 규칙에서 GitHub Actions의 세 검사를 확인하고 최신 PR 커밋으로 검증한다. |
+| Q2 | 일반 프롬프트 수신 확인, Worktree 기본값, 프로젝트 간 탭 복귀 | 수락 후 단절·새로고침·수동 재시도에서 원래 전송 ID를 유지한다. 두 번째 Worktree에서 만든 후속 세션의 제출 경로와 복귀 프로젝트를 확인한다. |
+| Q3 | 모바일 가로 작성·생성, 320px 헤더, 포커스 복원, 과거 작업 바로 열기 | 667×375와 844×390에서 터치로 작성하고, Esc 후 호출자로 돌아간다. 검색에서 선택한 작업을 타임라인에서 바로 찾는다. |
+| Q4 | 긴 응답 증분 전송, 바이트 제한, 한글 경계와 재접속 복구 | 양쪽 Native의 긴 응답에서 내용·실행 ID 보존, 순번 누락 복구, 구형 클라이언트 호환 및 리플레이 크기를 시험한다. |
+| Q5 | 유휴 작업 경로 재조회, 통합 목록 가상화, 개요 동작 | 40개 작업 경로와 3,000세션에서 요청 수·DOM·검색 지연을 기록한다. 활동 감지·강제 재검사·키보드 포커스와 요청함 동작을 유지한다. |
+| Q6 | 롤백 판정, 로컬 브라우저별 로그아웃·해제 | 미리보기 취소만 한 설치는 복원 가능하고 실제 수락한 작업은 보존한다. 브라우저 A만 해제해도 Gateway 재시작 뒤 B의 접근이 유지된다. |
+| Q7 | Provider 연결 상태·모델 시작 안내, PC 단독 접속, 의존성 확인과 인도 | API·이벤트·데모를 구분해 표시한다. localhost로 시작한 인스턴스에서 선택적으로 Tailscale을 연결한다. Zod 갱신은 공식 렌더러 호환과 실제 폼 검증을 기준으로 판정한다. |
+
+실기기 iOS/Android의 화면 키보드·회전·백그라운드 복귀, 전용 외부 모델 연결과 과금 시험은 접근 권한이 있는 환경에서 별도 기록한다. 자동화에서는 격리 프로젝트, 실제 고정 Native와 결정적 로컬 모델을 사용한다.
