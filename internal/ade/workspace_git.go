@@ -79,6 +79,9 @@ func (b *boundedGitOutput) Write(p []byte) (int, error) {
 }
 
 func readGit(ctx context.Context, dir string, limit int, args ...string) ([]byte, error) {
+	return gitCommand(ctx, dir, limit, nil, args...)
+}
+func gitCommand(ctx context.Context, dir string, limit int, extraEnv []string, args ...string) ([]byte, error) {
 	options := []string{
 		"--no-optional-locks", "--literal-pathspecs",
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
@@ -92,6 +95,7 @@ func readGit(ctx context.Context, dir string, limit int, args ...string) ([]byte
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=",
 	}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	if slices.Contains(args, "--no-index") {
 		cmd.Env = append(cmd.Env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	}

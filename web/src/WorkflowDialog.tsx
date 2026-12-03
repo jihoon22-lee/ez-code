@@ -1,7 +1,9 @@
 import { useRef, useState } from "react";
-import { api, providerOnline, type Project, type Provider, type Session } from "./state";
+import { api, providerOnline, scopedReviewAvailable, type Project, type Provider, type Session } from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
-import { previewSchema, workflowDraft, type Destination, type Draft, type FileRef, type Preview } from "./workflow-contract";
+import { WorkflowDestination } from "./WorkflowDestination";
+import { WorkflowGraph } from "./WorkflowGraph";
+import { previewSchema, workflowDraft, workflowGraphDraft, type Destination, type Draft, type FileRef, type GraphNode, type Preview } from "./workflow-contract";
 import "./workflow.css";
 
 const blank: Destination = { workspace: "", provider: "", model: "", agent: "" };
@@ -34,6 +36,8 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
 }) {
   const origin = projects.find(({ id }) => id === source.project);
   const [draft, setDraft] = useState<Draft>({ source: source.key, goal: "", summary: "", files: [], steps: [{ ...blank, workspace: source.workspace }] });
+  const [parallel, setParallel] = useState(false);
+  const [nodes, setNodes] = useState<GraphNode[]>([{ ...blank, workspace: source.workspace, key: "step-1", mode: "write", after: [], delegates: [] }]);
   const [preview, setPreview] = useState<Preview>();
   const [allow, setAllow] = useState(false);
   const [message, setMessage] = useState("");
@@ -51,22 +55,46 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
     setDraft((previous) => ({ ...previous, files: previous.files.map((file, i) => i === index ? value : file) }));
   }
   async function prepare() {
-    const data = workflowDraft.safeParse(draft);
-    if (!data.success || !draft.steps.every(({ provider, model, agent, workspace }) => {
+    const { steps, ...shared } = draft;
+    const data = parallel ? workflowGraphDraft.safeParse({ ...shared, dag: nodes }) : workflowDraft.safeParse(draft);
+    const selected = parallel ? nodes.flatMap((node) => [node, ...node.delegates]) : steps;
+    if (!data.success || !selected.every(({ provider, model, agent, workspace }) => {
       const item = providers.find((item) => item.id === provider);
-      return workspaces.some((item) => item.workspace.id === workspace) &&
+      return workspaces.some((item) => item.workspace.id === workspace && (!parallel || item.project.id === source.project)) &&
         providerOnline(item) && item.models?.includes(model) && item.agents?.includes(agent);
     })) {
-      setMessage("목표와 각 단계의 작업 경로, Provider, 모델 및 모드를 확인하세요.");
+      setMessage("목표와 각 작업의 작업 경로, Provider, 모델 및 모드를 확인하세요.");
       return;
+    }
+    if (parallel) {
+      const depths = new Map<string, number>();
+      for (const node of nodes) {
+        if (node.mode === "review" && !scopedReviewAvailable(providers.find(({ id }) => id === node.provider))) {
+          setMessage("읽기 전용 검토를 지원하는 Provider를 선택하세요.");
+          return;
+        }
+        const depth = 1 + Math.max(0, ...node.after.map((key) => depths.get(key) ?? 5));
+        if (depth > 4 ||
+          new Set(node.delegates.map(({ alias }) => alias)).size !== node.delegates.length) {
+          setMessage("작업 의존 깊이(최대 4단계)와 고유한 위임 별칭을 확인하세요.");
+          return;
+        }
+        depths.set(node.key, depth);
+      }
     }
     setMessage("");
     await run(async () => {
       try {
         const response = previewSchema.parse(await api(endpoint + "/preview", data.data));
+        const expected = parallel ? nodes : steps;
         if (response.scope.source.session !== source.key ||
           response.scope.source.project !== source.project || response.scope.source.workspace !== source.workspace ||
-          response.scope.steps.some((step) => step.project !== source.project) && !response.crossProject) {
+          response.scope.steps.length !== expected.length ||
+          response.scope.steps.some((step, index) =>
+            step.workspace !== expected[index].workspace || step.provider !== expected[index].provider ||
+            step.model !== expected[index].model || step.agent !== expected[index].agent ||
+            step.project !== source.project && (!response.crossProject || parallel),
+          )) {
           throw Error("위임을 시작할 세션이나 전송 범위가 변경되었습니다.");
         }
         setAllow(false);
@@ -138,7 +166,10 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
             <fieldset>
               <legend>단계 {index + 1}</legend>
               <p>{labelWorkspace(step.workspace)}</p>
-              <p>{step.usesPreviousResult ? "입력 · 직전 단계에서 확정된 결과" : "입력 · 위에 표시된 목표, 요약, 파일 스냅샷"}</p>
+              {step.mode && <p>{step.mode === "review" ? "읽기 전용 검토" : "쓰기 작업"}</p>}
+              <p>{step.after?.length ? "선행 작업 · " + step.after.map((key) => preview.scope.steps.findIndex((entry) => entry.key === key) + 1).join(", ")
+                : step.usesPreviousResult ? "입력 · 직전 단계에서 확정된 결과" : "입력 · 위에 표시된 목표, 요약, 파일 스냅샷"}</p>
+              {step.delegates?.map(({ alias, destination }) => <p key={alias}>위임 제안 대상 · {alias} · {labelWorkspace(destination.workspace)} · {destination.provider} · {destination.model} · {destination.agent}</p>)}
               <p>{step.returnRequiresApproval ? "반환 · 별도 승인 필요" : "반환 · 원래 세션의 위임 내역"}</p>
               <p>{providers.find(({ id }) => id === step.provider)?.name ?? step.provider} · {step.model} · {step.agent}</p>
             </fieldset>
@@ -168,34 +199,19 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
           </fieldset>)}
           <div><button type="button" disabled={draft.files.length >= 6} onClick={() => setDraft({ ...draft, files: [...draft.files, { workspace: source.workspace, path: "" }] })}>파일 참조 추가</button></div>
         </section>
-        <section aria-label="실행 단계">
-          {draft.steps.map((step, index) => {
-            const provider = providers.find(({ id }) => id === step.provider);
-            return <fieldset key={index}>
+        <label>실행 구성<select value={parallel ? "parallel" : "linear"} onChange={(event) => setParallel(event.target.value === "parallel")}>
+          <option value="linear">순차 위임</option>
+          <option value="parallel">프로젝트 안에서 병렬 작업</option>
+        </select></label>
+        {parallel ? <WorkflowGraph nodes={nodes} sourceProject={origin} providers={providers} update={setNodes} />
+          : <section aria-label="실행 단계">
+            {draft.steps.map((step, index) => <fieldset key={index}>
               <legend>단계 {index + 1}</legend>
-              <label>대상 작업 경로<select required value={step.workspace} onChange={(event) => setStep(index, { ...step, workspace: event.target.value })}>
-                <option value="">작업 경로 선택</option>
-                {projects.map((project) => <optgroup key={project.id} label={project.name}>
-                  {project.workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.directory}</option>)}
-                </optgroup>)}
-              </select></label>
-              <label>대상 Provider<select required value={step.provider} onChange={(event) => setStep(index, { ...step, provider: event.target.value, model: "", agent: "" })}>
-                <option value="">Provider 선택</option>
-                {providers.map((provider) => <option key={provider.id} value={provider.id} disabled={!providerOnline(provider)}>{provider.name}{providerOnline(provider) ? "" : " · 오프라인"}</option>)}
-              </select></label>
-              <label>대상 모델<select required value={step.model} disabled={!providerOnline(provider)} onChange={(event) => setStep(index, { ...step, model: event.target.value })}>
-                <option value="">모델 선택</option>
-                {provider?.models?.map((model) => <option key={model} value={model}>{model}</option>)}
-              </select></label>
-              <label>대상 모드<select required value={step.agent} disabled={!providerOnline(provider)} onChange={(event) => setStep(index, { ...step, agent: event.target.value })}>
-                <option value="">모드 선택</option>
-                {provider?.agents?.map((agent) => <option key={agent} value={agent}>{agent}</option>)}
-              </select></label>
+              <WorkflowDestination value={step} projects={projects} providers={providers} update={(target) => setStep(index, target)} />
               {draft.steps.length > 1 && <button type="button" onClick={() => setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) })}>단계 삭제</button>}
-            </fieldset>;
-          })}
-          <div><button type="button" disabled={draft.steps.length >= 4} onClick={() => setDraft({ ...draft, steps: [...draft.steps, { ...blank }] })}>단계 추가</button></div>
-        </section>
+            </fieldset>)}
+            <div><button type="button" disabled={draft.steps.length >= 4} onClick={() => setDraft({ ...draft, steps: [...draft.steps, { ...blank }] })}>단계 추가</button></div>
+          </section>}
         <div className="actions"><button type="submit" className="primary" disabled={busy}>전송 내용 미리보기</button></div>
       </form>}
     </DialogContent>

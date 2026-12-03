@@ -61,6 +61,7 @@ type Config struct {
 	NativeConfig                                     string `json:"nativeConfig,omitempty"`
 }
 type Provider struct {
+	workflowTools   bool
 	jobSupport      *atomic.Int32
 	recovery        chan struct{}
 	refreshRequests chan *Provider
@@ -162,6 +163,12 @@ func (p *Provider) configure(base string) obj {
 	}
 }
 func startProvider(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker) (*Provider, error) {
+	if surfaces == nil {
+		return startProviderWithBridge(ctx, c, workspace, base, nil)
+	}
+	return startProviderWithBridge(ctx, c, workspace, base, surfaces.startNative)
+}
+func startProviderWithBridge(ctx context.Context, c Config, workspace, base string, bridge func(context.Context, *Provider) (string, string, error)) (*Provider, error) {
 	p := &Provider{
 		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		client: &http.Client{
@@ -226,12 +233,13 @@ func startProvider(ctx context.Context, c Config, workspace, base string, surfac
 	}
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "OPENCODE_CONFIG=" + cfgpath, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_SHARE=1", "OPENCODE_DISABLE_FILEWATCHER=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", p.path("OPENCODE_SERVER_PASSWORD=", "OPENCODE_PASSWORD=") + p.password}
-	if surfaces != nil {
-		socketPath, secret, err := surfaces.startNative(ctx, p)
+	if bridge != nil {
+		socketPath, secret, err := bridge(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		env, err := prepareNativeSurfaceTool(c, socketPath, secret)
+		env, ready, err := prepareNativeWorkflowTools(c, socketPath, secret)
+		p.workflowTools = ready
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +289,9 @@ func startProvider(ctx context.Context, c Config, workspace, base string, surfac
 	probe, finish := context.WithTimeout(ctx, 30*time.Second)
 	defer finish()
 	for {
-		if _, err = p.health(probe); err == nil {
+		var health any
+		if health, err = p.health(probe); err == nil {
+			p.verifyNativeWorkflowVersion(health)
 			return p, nil
 		}
 		select {

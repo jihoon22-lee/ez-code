@@ -60,6 +60,14 @@ func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if s.registry != nil {
+		unlock, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		defer unlock()
+	}
 	if in.Session != "" {
 		s.mu.Lock()
 		session, exists := s.sessions[in.Session]

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useStore, type Project, type Session } from "./state";
 import type { ConversationEvents } from "./ConversationEvents";
 import { Dialog, DialogContent } from "./ui/dialog";
+import { FollowUpDialog, ProposalDialog } from "./WorkflowProposal";
 import { WorkflowDialog } from "./WorkflowDialog";
 import {
-  returnPreviewSchema, workflowList, type ReturnPreview, type Workflow, type WorkflowTask,
+  returnPreviewSchema, previewSchema, workflowList, type Preview, type Proposal, type ReturnPreview, type Workflow, type WorkflowTask,
 } from "./workflow-contract";
 import "./workflow.css";
 
@@ -121,6 +122,9 @@ function WorkflowRow({ workflow, scope, projects, openSession, refresh }: {
   const base = "/api/workflows/" + encodeURIComponent(workflow.id);
   const [active, setActive] = useState("");
   const [message, setMessage] = useState("");
+  const [followUp, setFollowUp] = useState<WorkflowTask>();
+  const [proposalReview, setProposalReview] = useState<{ proposal: Proposal; preview: Preview }>();
+  const [cancellation, confirmCancellation] = useState(false);
   const [returning, setReturning] = useState<{ task: WorkflowTask; preview: ReturnPreview }>();
   const locked = useRef(false);
   const ambiguous = useRef(new Set<string>());
@@ -133,6 +137,7 @@ function WorkflowRow({ workflow, scope, projects, openSession, refresh }: {
     try {
       const result = await api(url, data);
       onResult?.(result);
+      return true;
     } catch (error) {
       const status = typeof error === "object" && error ? (error as { status?: number }).status : undefined;
       if (status === 400 || status === 403 || status === 404 || status === 409 || status === 410) {
@@ -163,6 +168,18 @@ function WorkflowRow({ workflow, scope, projects, openSession, refresh }: {
       setReturning({ task, preview });
     });
   }
+  function prepareProposal(proposal: Proposal) {
+    void act("proposal-preview:" + proposal.id, base + "/proposals/" + encodeURIComponent(proposal.id) + "/preview", {}, (result) => {
+      const preview = previewSchema.parse(result);
+      const target = preview.scope.steps[0];
+      if (preview.crossProject || preview.scope.steps.length !== 1 ||
+        preview.scope.goal !== proposal.goal || preview.scope.source.project !== workflow.source.project || target.project !== workflow.source.project ||
+        target.workspace !== proposal.destination.workspace || target.provider !== proposal.destination.provider ||
+        target.model !== proposal.destination.model || target.agent !== proposal.destination.agent) throw Error("위임 제안 범위가 바뀌었습니다.");
+      setProposalReview({ proposal, preview });
+    });
+  }
+  const canCancel = original && ["pending", "running", "review", "uncertain"].includes(workflow.status);
   return <article>
     <details open={scope ? true : undefined}>
       <summary>{workflow.goal} · {statusLabel(workflow.status)}</summary>
@@ -174,6 +191,9 @@ function WorkflowRow({ workflow, scope, projects, openSession, refresh }: {
         const allowed = atTask || !task.returnRequired || task.returned;
         return <li key={task.id}>
           <strong>단계 {index + 1} · {statusLabel(task.status)}</strong>
+          {task.destination.mode && <p>{task.destination.mode === "review" ? "읽기 전용 검토" : "쓰기 작업"}</p>}
+          {task.destination.after?.length ? <p>선행 작업 · {task.destination.after.map((key) =>
+            workflow.tasks.findIndex(({ destination }) => destination.key === key) + 1).join(", ")}</p> : null}
           <p className="hint">{ownerLabel(projects, task.destination)} · {task.destination.provider} · {task.destination.model} · {task.destination.agent}</p>
           {task.evidence && <p>{task.evidence}</p>}
           {task.session && scope !== task.session && <button type="button" onClick={() => openSession(task.session!)}>대상 세션 열기</button>}
@@ -181,13 +201,55 @@ function WorkflowRow({ workflow, scope, projects, openSession, refresh }: {
           {task.returnRequired && !task.returned && atTask && task.result &&
             <button type="button" disabled={!canAct("preview:" + task.id) || !canAct("return:" + task.id)} onClick={() => prepareReturn(task)}>반환 내용 미리보기</button>}
           {allowed && task.result && <><pre>{task.result.text}</pre>{task.truncated && <p className="hint">결과 미리보기 일부</p>}</>}
+          {original && workflow.parallel && task.status === "result-ready" &&
+            <button type="button" disabled={!canAct("continue:" + task.id)} onClick={() => void act("continue:" + task.id, base + "/continue", { task: task.id })}>이 작업 결과 확인</button>}
+          {original && workflow.parallel && task.destination.mode === "write" &&
+            ["succeeded", "reviewed", "failed", "blocked", "cancelled", "interrupted", "result-ready"].includes(task.status) &&
+            !["cancel_requested", "cancelled"].includes(workflow.status) &&
+            <button type="button" disabled={!canAct("follow-up:" + task.id)} onClick={() => setFollowUp(task)}>후속 작업 제안</button>}
         </li>;
       })}</ol>
-      {original && workflow.status === "review" && workflow.tasks.some((task) => task.status === "result-ready" && (!task.returnRequired || task.returned)) &&
+      {original && !workflow.parallel && workflow.status === "review" && workflow.tasks.some((task) => task.status === "result-ready" && (!task.returnRequired || task.returned)) &&
         <button type="button" disabled={!canAct("continue")} onClick={() => void act("continue", base + "/continue", {})}>확정 결과 확인 후 계속</button>}
-      {original && ["pending", "running", "review", "uncertain"].includes(workflow.status) &&
-        <button type="button" disabled={!canAct("cancel")} onClick={() => void act("cancel", base + "/cancel", {})}>위임 취소</button>}
+      {workflow.composed?.length ? <details>
+        <summary>병렬 작업 결과 모아보기</summary>
+        <ol>{workflow.composed.map((entry) => <li key={entry.task}>
+          <p>{entry.key} · {statusLabel(entry.status)}</p>
+          {entry.result && <pre>{entry.result.text}</pre>}
+          {entry.truncated && <p className="hint">결과 미리보기 일부</p>}
+        </li>)}</ol>
+      </details> : null}
+      {original && workflow.proposals?.length ? <section aria-label="후속 작업 제안 목록">
+        <h4>후속 작업 제안</h4>
+        {workflow.proposals.map((proposal) => <div key={proposal.id}>
+          <p>{proposal.goal} · {ownerLabel(projects, proposal.destination)}</p>
+          {proposal.approved ? <p>승인됨</p> : <button type="button" disabled={!canAct("proposal-preview:" + proposal.id) || !canAct("proposal-approve:" + proposal.id)}
+            onClick={() => prepareProposal(proposal)}>위임 제안 미리보기</button>}
+        </div>)}
+      </section> : null}
+      {canCancel && (cancellation ? <div role="group" aria-label="위임 취소 확인">
+        <p>대기 중인 작업을 취소하고 실행 중인 작업에는 중단을 요청합니다.</p>
+        <button type="button" disabled={!canAct("cancel")} onClick={() => {
+          confirmCancellation(false);
+          void act("cancel", base + "/cancel", {});
+        }}>위임 취소 확인</button>
+        <button type="button" onClick={() => confirmCancellation(false)}>계속 실행</button>
+      </div> : <button type="button" disabled={!canAct("cancel")} onClick={() => confirmCancellation(true)}>위임 취소</button>)}
     </details>
+    {followUp && <FollowUpDialog task={followUp} disabled={!canAct("follow-up:" + followUp.id)} close={() => setFollowUp(undefined)}
+      create={(goal, summary) => {
+        const task = followUp.id;
+        setFollowUp(undefined);
+        void act("follow-up:" + task, base + "/follow-up", { task, goal, summary });
+      }} />}
+    {proposalReview && <ProposalDialog proposal={proposalReview.proposal} preview={proposalReview.preview} message={message}
+      disabled={!canAct("proposal-approve:" + proposalReview.proposal.id)}
+      close={() => setProposalReview(undefined)} approve={() => {
+        const { proposal, preview } = proposalReview;
+        if (Date.now() >= preview.expiresAt) { setMessage("제안 미리보기가 만료되었습니다."); return; }
+        setProposalReview(undefined);
+        void act("proposal-approve:" + proposal.id, base + "/proposals/" + encodeURIComponent(proposal.id) + "/approve", { preview: preview.preview });
+      }} />}
     {returning && <ReturnDialog preview={returning.preview} projects={projects} close={() => setReturning(undefined)}
       disabled={!canAct("return:" + returning.task.id)} message={message} submit={() => {
         const { task, preview } = returning;

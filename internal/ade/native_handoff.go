@@ -34,12 +34,14 @@ var (
 // Text is the approved context, assembled by the Daemon. The Native delivery
 // layer has no source Provider handle, source credentials or implicit transcript.
 type nativeHandoffSpec struct {
-	TaskID   string
-	Title    string
-	Agent    string
-	Model    string
-	Text     string
-	IntentAt int64 // Durable milliseconds since Unix epoch.
+	TaskID          string
+	Title           string
+	Agent           string
+	Model           string
+	Text            string
+	IntentAt        int64 // Durable milliseconds since Unix epoch.
+	ReviewOnly      bool  `json:"ReviewOnly,omitempty"`
+	AllowDelegation bool  `json:"AllowDelegation,omitempty"`
 }
 
 // Persist this alongside the job's dispatch stage. A transport failure never
@@ -80,6 +82,10 @@ func handoffDigest(value any) string {
 }
 
 func (p *Provider) handoffBinding() (string, error) {
+	return p.handoffBindingWithWorkspace(nil)
+}
+
+func (p *Provider) handoffBindingWithWorkspace(root *os.File) (string, error) {
 	if p.ID == "" || p.workspaceID == "" || p.projectID == "" || p.epoch == "" ||
 		!filepath.IsAbs(p.workspace) || !filepath.IsAbs(p.Profile) || p.Protocol != "v1" && p.Protocol != "v2" {
 		return "", errHandoffScope
@@ -92,6 +98,9 @@ func (p *Provider) handoffBinding() (string, error) {
 			return "", errHandoffScope
 		}
 		info, err := os.Stat(resolved)
+		if root != nil && path == p.workspace {
+			info, err = root.Stat()
+		}
 		if err != nil || !info.IsDir() {
 			return "", errHandoffScope
 		}
@@ -137,6 +146,9 @@ func (p *Provider) verifyHandoffTarget(spec nativeHandoffSpec, target nativeHand
 		target.Session != "" && (!historyMessageID(target.Session) || !strings.HasPrefix(target.Session, "ses")) {
 		return errHandoffScope
 	}
+	if write && (spec.ReviewOnly || spec.AllowDelegation) && !p.nativeReviewCapability().Available {
+		return errReviewProfile
+	}
 	if write && (target.Epoch == "" || target.Epoch != p.epoch) {
 		return errHandoffStale
 	}
@@ -159,6 +171,11 @@ func (p *Provider) verifyHandoffSession(spec nativeHandoffSpec, target nativeHan
 	// approved context to another provider. Also fail closed for missing fields.
 	if str(row["agent"]) != spec.Agent || nativeModel(row) != spec.Model {
 		return target, errHandoffScope
+	}
+	if key, rules := p.workflowSessionPolicy(spec); len(rules) != 0 {
+		if handoffDigest(row[key]) != handoffDigest(rules) {
+			return target, errHandoffScope
+		}
 	}
 	target.Session, target.Epoch = id, p.epoch
 	return target, nil
@@ -205,6 +222,9 @@ func (p *Provider) createHandoff(ctx context.Context, spec nativeHandoffSpec, ta
 	}
 	input := obj{"title": spec.Title, "agent": spec.Agent, "model": obj{"id": model, "providerID": modelProvider},
 		"metadata": obj{nativeHandoffTag: handoffDigest(spec)}}
+	if key, rules := p.workflowSessionPolicy(spec); len(rules) != 0 {
+		input[key] = rules
+	}
 	if p.v2() {
 		input["id"] = target.Session
 		input["location"] = obj{"directory": p.workspace}

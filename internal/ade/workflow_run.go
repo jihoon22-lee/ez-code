@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -14,13 +15,10 @@ func (w *workflows) run(ctx context.Context) {
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		if rows, err := w.list(ctx, true); err == nil {
-			for _, wf := range rows {
-				if ctx.Err() != nil {
-					return
-				}
-				w.advance(ctx, wf)
-			}
+			w.advanceBatch(ctx, rows)
 		}
+		w.releaseCompletedWrites(ctx)
+		w.releaseCompletedSlots(ctx)
 		select {
 		case <-tick.C:
 		case <-w.wake:
@@ -61,6 +59,10 @@ func (w *workflows) change(rw http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	i := workflowCurrent(wf)
+	if wf.Record.Parallel {
+		w.changeDAG(rw, r, wf)
+		return
+	}
 	if i < 0 {
 		workflowError(rw, errWorkflowConflict)
 		return
@@ -94,9 +96,13 @@ func (w *workflows) change(rw http.ResponseWriter, r *http.Request) {
 }
 func buildWorkflowSpec(wf workflowStored, i int) nativeHandoffSpec {
 	t := wf.Record.Tasks[i]
+	scope := wf.Scope
+	if i < len(wf.States) && wf.States[i].Input != nil {
+		scope = *wf.States[i].Input
+	}
 	var input strings.Builder
-	fmt.Fprintf(&input, "Goal (%d bytes):\n%s\nSummary (%d bytes):\n%s\n", len(wf.Scope.Goal), wf.Scope.Goal, len(wf.Scope.Summary), wf.Scope.Summary)
-	for _, file := range wf.Scope.Files {
+	fmt.Fprintf(&input, "Goal (%d bytes):\n%s\nSummary (%d bytes):\n%s\n", len(scope.Goal), scope.Goal, len(scope.Summary), scope.Summary)
+	for _, file := range scope.Files {
 		fmt.Fprintf(&input, "File %q in workspace %q (%d bytes, SHA-256 %s):\n%s\n", file.Path, file.Workspace, file.Size, file.SHA256, file.Text)
 	}
 	if i > 0 && t.Destination.UsesPreviousResult {
@@ -104,7 +110,17 @@ func buildWorkflowSpec(wf workflowStored, i int) nativeHandoffSpec {
 			fmt.Fprintf(&input, "Previous reviewed output (%d bytes, truncated: %t):\n%s\n", len(previous.Result.Text), previous.Truncated, previous.Result.Text)
 		}
 	}
-	return nativeHandoffSpec{TaskID: t.ID, Title: "Handoff " + t.ID[:12], Agent: t.Destination.Agent, Model: t.Destination.Model, Text: input.String(), IntentAt: time.Now().UnixMilli()}
+	if len(t.Destination.DelegateAliases) > 0 {
+		input.WriteString("\nYou may propose a task for one of these approved destination selectors. Proposals require user approval before execution:")
+		for _, alias := range t.Destination.DelegateAliases {
+			fmt.Fprintf(&input, " %q", alias.Alias)
+		}
+		input.WriteByte('\n')
+	}
+	if wf.Record.Parallel && (i >= len(wf.States) || wf.States[i].Input == nil) {
+		renderDAGDependencies(&input, wf, i)
+	}
+	return nativeHandoffSpec{ReviewOnly: t.Destination.Mode == "review", AllowDelegation: len(t.Destination.DelegateAliases) > 0, TaskID: t.ID, Title: "Handoff " + t.ID[:12], Agent: t.Destination.Agent, Model: t.Destination.Model, Text: input.String(), IntentAt: time.Now().UnixMilli()}
 }
 func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 	if wf.Record.Status == "review" {
@@ -114,6 +130,9 @@ func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 	if i < 0 {
 		return
 	}
+	w.advanceTask(ctx, wf, i)
+}
+func (w *workflows) advanceTask(ctx context.Context, wf workflowStored, i int) {
 	t, state := &wf.Record.Tasks[i], &wf.States[i]
 	release, err := w.lock(wf)
 	if err != nil {
@@ -121,8 +140,8 @@ func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 	}
 	defer release()
 	if wf.Cancel && (t.Status == "pending" || t.Status == "result-ready") {
-		stopWorkflow(&wf, "cancelled", "cancelled")
-		_ = w.update(ctx, &wf)
+		settleWorkflowTask(&wf, i, "cancelled", "cancelled")
+		_ = w.saveTask(ctx, &wf, i)
 		return
 	}
 	if t.Status == "dispatching" {
@@ -130,7 +149,7 @@ func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 		if !wf.Cancel {
 			wf.Record.Status = "uncertain"
 		}
-		if w.update(ctx, &wf) != nil {
+		if w.saveTask(ctx, &wf, i) != nil {
 			return
 		}
 	}
@@ -146,6 +165,25 @@ func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 	step, finish := context.WithTimeout(ctx, 8*time.Second)
 	defer finish()
 	if t.Status == "pending" {
+		fresh, err := w.reserveTaskSlot(step, wf.Record.ID, t.ID)
+		if err != nil {
+			return
+		}
+		if t.Destination.Mode != "review" {
+			unlock, err := w.reserveTaskWrite(step, &wf, i, p)
+			if err != nil {
+				if fresh {
+					w.releaseTaskSlot(step, wf.Record.ID, t.ID)
+				}
+				return
+			}
+			defer unlock()
+		} else if !p.nativeReviewCapability().Available {
+			if fresh {
+				w.releaseTaskSlot(step, wf.Record.ID, t.ID)
+			}
+			return
+		}
 		w.dispatch(step, p, &wf, i)
 		return
 	}
@@ -170,19 +208,19 @@ func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 				return
 			}
 			if wf.Cancel {
-				stopWorkflow(&wf, "cancelled", "cancelled")
+				settleWorkflowTask(&wf, i, "cancelled", "cancelled")
 			} else {
 				t.Stage, t.Status = "prompt", "pending"
 				wf.Record.Status = "pending"
 			}
-			_ = w.update(ctx, &wf)
+			_ = w.saveTask(ctx, &wf, i)
 			return
 		}
 	}
 	if !seen.Accepted {
 		if wf.Cancel && state.CancelAcknowledged && state.QueuedAtCancel && seen.Evidence == "native.session" {
-			stopWorkflow(&wf, "cancelled", "cancelled")
-			_ = w.update(ctx, &wf)
+			settleWorkflowTask(&wf, i, "cancelled", "cancelled")
+			_ = w.saveTask(ctx, &wf, i)
 		}
 		return
 	}
@@ -192,7 +230,7 @@ func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 		state.CancelSent = true
 		state.QueuedAtCancel = seen.State == handoffQueued
 		t.Status, t.Stage = "dispatching", "cancel"
-		if w.update(ctx, &wf) != nil {
+		if w.saveTask(ctx, &wf, i) != nil {
 			return
 		}
 		ack, err := p.cancelHandoff(step, state.Spec, state.Target)
@@ -202,11 +240,11 @@ func (w *workflows) advance(ctx context.Context, wf workflowStored) {
 			state.CancelAcknowledged = true
 			state.Target = ack.Target
 		}
-		_ = w.update(ctx, &wf)
+		_ = w.saveTask(ctx, &wf, i)
 		return
 	}
-	if before != *t || oldState != *state || oldStatus != wf.Record.Status {
-		_ = w.update(ctx, &wf)
+	if !reflect.DeepEqual(before, *t) || oldState != *state || oldStatus != wf.Record.Status {
+		_ = w.saveTask(ctx, &wf, i)
 	}
 }
 func (w *workflows) indexChild(ctx context.Context, p *Provider, state *workflowTaskState, t *workflowTask) error {
@@ -241,8 +279,8 @@ func (w *workflows) dispatch(ctx context.Context, p *Provider, wf *workflowStore
 		target, err := p.prepareHandoff(state.Spec)
 		if err != nil {
 			if errors.Is(err, errHandoffInvalid) {
-				stopWorkflow(wf, "failed", "failed")
-				_ = w.update(ctx, wf)
+				settleWorkflowTask(wf, i, "failed", "failed")
+				_ = w.saveTask(ctx, wf, i)
 			}
 			return
 		}
@@ -258,7 +296,7 @@ func (w *workflows) dispatch(ctx context.Context, p *Provider, wf *workflowStore
 		}
 	}
 	t.Status, wf.Record.Status = "dispatching", "running"
-	if w.update(ctx, wf) != nil {
+	if w.saveTask(ctx, wf, i) != nil {
 		return
 	}
 	if t.Stage == "create" {
@@ -267,28 +305,29 @@ func (w *workflows) dispatch(ctx context.Context, p *Provider, wf *workflowStore
 			state.Target = target
 			t.Stage, t.Status, t.Evidence = "prompt", "pending", "native.session"
 			wf.Record.Status = "pending"
-			_ = w.update(ctx, wf)
+			_ = w.saveTask(ctx, wf, i)
 			return
 		}
-		w.dispatchError(ctx, wf, t, err)
+		w.dispatchError(ctx, wf, i, err)
 		return
 	}
 	seen, err := p.sendHandoff(ctx, state.Spec, state.Target)
 	if err != nil {
-		w.dispatchError(ctx, wf, t, err)
+		w.dispatchError(ctx, wf, i, err)
 		return
 	}
 	state.Target, state.Accepted = seen.Target, seen.Accepted
 	w.applyObservation(wf, i, seen)
-	_ = w.update(ctx, wf)
+	_ = w.saveTask(ctx, wf, i)
 }
-func (w *workflows) dispatchError(ctx context.Context, wf *workflowStored, t *workflowTask, err error) {
+func (w *workflows) dispatchError(ctx context.Context, wf *workflowStored, i int, err error) {
+	t := &wf.Record.Tasks[i]
 	if errors.Is(err, errHandoffRejected) || errors.Is(err, errHandoffInvalid) {
-		stopWorkflow(wf, "failed", "failed")
+		settleWorkflowTask(wf, i, "failed", "failed")
 	} else {
 		t.Status, wf.Record.Status = "uncertain", "uncertain"
 	}
-	_ = w.update(ctx, wf)
+	_ = w.saveTask(ctx, wf, i)
 }
 func (w *workflows) applyObservation(wf *workflowStored, i int, seen nativeHandoffObservation) {
 	t := &wf.Record.Tasks[i]
@@ -302,25 +341,28 @@ func (w *workflows) applyObservation(wf *workflowStored, i int, seen nativeHando
 	switch seen.State {
 	case handoffSucceeded:
 		t.Status = "succeeded"
+		if wf.Record.Parallel {
+			return
+		}
 		if i+1 == len(wf.Record.Tasks) {
 			wf.Record.Status = "succeeded"
 		} else if wf.Cancel {
-			stopWorkflow(wf, "cancelled", "cancelled")
+			settleWorkflowTask(wf, i, "cancelled", "cancelled")
 		} else {
 			wf.Record.Status = "pending"
 		}
 	case handoffResultReady:
 		t.Status, wf.Record.Status = "result-ready", "review"
 		if wf.Cancel {
-			stopWorkflow(wf, "cancelled", "cancelled")
+			settleWorkflowTask(wf, i, "cancelled", "cancelled")
 		}
 	case handoffFailed:
-		stopWorkflow(wf, "failed", "failed")
+		settleWorkflowTask(wf, i, "failed", "failed")
 	case handoffInterrupted:
 		if wf.Cancel {
-			stopWorkflow(wf, "cancelled", "cancelled")
+			settleWorkflowTask(wf, i, "cancelled", "cancelled")
 		} else {
-			stopWorkflow(wf, "failed", "interrupted")
+			settleWorkflowTask(wf, i, "failed", "interrupted")
 		}
 	default:
 		t.Status, wf.Record.Status = "running", "running"
@@ -328,4 +370,12 @@ func (w *workflows) applyObservation(wf *workflowStored, i int, seen nativeHando
 			wf.Record.Status = "cancel_requested"
 		}
 	}
+}
+
+func settleWorkflowTask(wf *workflowStored, i int, workflowStatus, taskStatus string) {
+	if !wf.Record.Parallel {
+		stopWorkflow(wf, workflowStatus, taskStatus)
+		return
+	}
+	wf.Record.Tasks[i].Status = taskStatus
 }

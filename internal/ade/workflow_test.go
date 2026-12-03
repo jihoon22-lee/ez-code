@@ -144,6 +144,10 @@ func TestWorkflowLostPromptNeverResends(t *testing.T) {
 		scopedSession := obj{"id": state.Target.Session, "agent": "build", "model": obj{"providerID": "fixture", "id": "test"}, "location": obj{"directory": task.Destination.Directory}, "metadata": obj{nativeHandoffTag: handoffDigest(state.Spec)}}
 		send := func(v any) { _ = json.NewEncoder(rw).Encode(obj{"data": v}) }
 		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/session/active":
+			send(obj{})
+		case r.Method == "GET" && (r.URL.Path == "/api/session" || r.URL.Path == "/api/permission/request" || r.URL.Path == "/api/form"):
+			send([]obj{})
 		case r.Method == "POST" && r.URL.Path == "/api/session":
 			creates.Add(1)
 			if task.Status != "dispatching" || task.Stage != "create" {

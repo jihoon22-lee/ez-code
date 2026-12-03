@@ -126,6 +126,14 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		workspaces = []Workspace{work}
 	}
 	for _, workspace := range workspaces {
+		if reserved, err := s.workflows.workspaceReserved(r.Context(), workspace); reserved || err != nil {
+			http.Error(w, "작업 경로의 쓰기 작업이 끝난 뒤 다시 시도하세요.", 409)
+			return
+		}
+		if s.managedTrees.busy(workspace.ID) {
+			http.Error(w, "관리 Worktree를 회수한 뒤 등록을 해제하세요.", 409)
+			return
+		}
 		if s.workflows.active(project.ID, workspace.ID) {
 			http.Error(w, "이 작업 경로의 워크플로를 마친 후 등록을 해제하세요.", 409)
 			return
@@ -197,6 +205,12 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		}
 		s.projects[id] = updated
 	}
+	s.forgetWorkspaceSessions(id, target, workspaces)
+	s.emit("", "projects", s.projectList())
+	w.WriteHeader(204)
+}
+
+func (s *State) forgetWorkspaceSessions(id, target string, workspaces []Workspace) {
 	s.forgetImports(workspaces...)
 	for _, ws := range workspaces {
 		for provider := range s.providers {
@@ -208,6 +222,4 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			s.removeSession(key)
 		}
 	}
-	s.emit("", "projects", s.projectList())
-	w.WriteHeader(204)
 }
