@@ -1,11 +1,10 @@
 // Managed by ez-code Native Surface integration.
 import { request } from "node:http";
 
-const unavailable = "The app could not display the structured response.";
 const requestLimit = 60 * 1024;
 const responseLimit = 16 * 1024;
 
-async function callSurfaceBroker(origin, document, signal) {
+async function callNativeBroker(path, unavailable, origin, document, signal) {
   const socketPath = process.env.EZ_NATIVE_TOOL_SOCKET;
   const secret = process.env.EZ_NATIVE_TOOL_SECRET;
   if (!socketPath || !secret || !origin.session || !origin.message || signal?.aborted) {
@@ -18,7 +17,7 @@ async function callSurfaceBroker(origin, document, signal) {
       const call = request({
         socketPath,
         method: "POST",
-        path: "/native/surfaces",
+        path,
         signal,
         agent: false,
         headers: {
@@ -63,4 +62,9 @@ async function callSurfaceBroker(origin, document, signal) {
   }
 }
 
-export { callSurfaceBroker };
+export const callSurfaceBroker = (...args) =>
+  callNativeBroker("/native/surfaces", "The app could not display the structured response.", ...args);
+export const callReviewBroker = (...args) =>
+  callNativeBroker("/native/review", "Scoped workspace review is unavailable.", ...args);
+export const callDelegationBroker = (...args) =>
+  callNativeBroker("/native/delegate", "The app did not confirm a delegated task.", ...args);

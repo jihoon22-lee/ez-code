@@ -1,0 +1,8 @@
+.managed-worktrees { min-width: 0; padding: .7rem; overflow: auto; }
+.managed-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.managed-worktrees button { padding: .3rem .55rem; border-radius: .35rem; border: 1px solid var(--border); }
+.managed-worktree { min-width: 0; padding: .6rem 0; border-bottom: 1px solid var(--border); }
+.managed-worktree dd { margin: 0; overflow-wrap: anywhere; }
+.managed-worktree dt { color: var(--muted); }
+.managed-review { padding-block: .45rem; }
+.managed-review pre { max-height: 35vh; overflow: auto; white-space: pre; margin-block: .45rem; padding: .5rem; border: 1px solid var(--border); }

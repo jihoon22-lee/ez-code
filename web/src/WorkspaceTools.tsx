@@ -14,6 +14,9 @@ import { api, type Project } from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
 import "./workspace-tools.css";
 
+const ManagedWorktrees = lazy(() =>
+  import("./ManagedWorktrees").then(({ ManagedWorktrees }) => ({ default: ManagedWorktrees })),
+);
 const WorkspaceInsights = lazy(() => import("./WorkInsights").then(({ WorkspaceInsights }) => ({ default: WorkspaceInsights })));
 
 const CodeReader = lazy(() =>
@@ -71,6 +74,7 @@ type RemoteResult = {
 const tools = [
   { id: "files", title: "파일", icon: Folder },
   { id: "git", title: "Git 변경", icon: GitBranch },
+  { id: "worktrees", title: "관리 Worktree", icon: GitBranch },
   { id: "insights", title: "인사이트", icon: CircleDot },
   { id: "pulls", title: "GitHub PR", icon: GitPullRequest },
   { id: "issues", title: "GitHub 이슈", icon: CircleDot },
@@ -772,6 +776,8 @@ export function WorkspaceTools({
               selection={diff}
               select={setDiff}
             />
+          ) : tool === "worktrees" ? (
+            <Suspense fallback="불러오는 중"><ManagedWorktrees key={workspace.id} source={workspace.id} project={project.id} /></Suspense>
           ) : tool === "insights" ? (
             <Suspense fallback="불러오는 중"><WorkspaceInsights workspace={workspace.id} /></Suspense>
           ) : tool === "terminal" ? (

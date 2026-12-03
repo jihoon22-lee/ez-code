@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -62,6 +63,10 @@ func (s *State) resolveProjectRef(id, workspace string) (string, string) {
 	return id, workspace
 }
 func Daemon(parent context.Context) error {
+	return daemonWithModel(parent, demoModel)
+}
+
+func daemonWithModel(parent context.Context, startModel func(context.Context, *atomic.Uint64, *modelBarrier) (string, error)) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	lock, err := os.OpenFile(filepath.Join(Root(), "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -101,7 +106,7 @@ func Daemon(parent context.Context) error {
 		barrier = &modelBarrier{}
 		defer barrier.release()
 	}
-	model, err := demoModel(ctx, &s.requests, barrier)
+	model, err := startModel(ctx, &s.requests, barrier)
 	if err != nil {
 		return err
 	}
@@ -130,6 +135,7 @@ func Daemon(parent context.Context) error {
 	s.dashboardRoutes(mux)
 	s.executionRoutes(mux)
 	s.historyRoutes(mux)
+	s.managedTrees.routes(mux)
 	s.workflows.routes(mux)
 	s.background.Go(func() { s.workflows.run(ctx) })
 	s.surfaces.routes(mux)
@@ -143,7 +149,7 @@ func Daemon(parent context.Context) error {
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces", "workflows"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
+		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces", "workflows", "parallel-review"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {
@@ -336,6 +342,26 @@ func Daemon(parent context.Context) error {
 		if p == nil {
 			return
 		}
+		if s.registry != nil {
+			s.mu.Lock()
+			ws, ok := s.projects[row.Project].workspace(row.Workspace)
+			s.mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			unlock, err := s.workflows.admitWorkspaceWrite(r.Context(), ws)
+			if err != nil {
+				http.Error(w, err.Error(), 409)
+				return
+			}
+			defer unlock()
+			managed, err := s.workflows.managedChild(r.Context(), row.Key)
+			if err != nil || managed {
+				http.Error(w, "워크플로가 관리하는 세션입니다.", 409)
+				return
+			}
+		}
 		var in struct{ Text, Epoch, Generation string }
 		if !input(w, r, &in) {
 			return
@@ -369,7 +395,9 @@ func Daemon(parent context.Context) error {
 		s.mu.Unlock()
 		if err := p.prompt(ctx, row.Native, in.Text, row.Agent, row.Model); err != nil {
 			s.mu.Lock()
-			delete(s.submitting, row.Key)
+			if status := nativeStatus(err); status >= 400 && status < 500 {
+				delete(s.submitting, row.Key)
+			}
 			s.mu.Unlock()
 			nativeError(w, err)
 			return

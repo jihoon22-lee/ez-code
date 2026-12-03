@@ -44,6 +44,7 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	managedTrees    *worktreeService
 	workflows       *workflows
 	surfaces        *surfaceBroker
 	terminals       *terminalRegistry
@@ -79,6 +80,7 @@ func newState() *State {
 	s := &State{attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 	s.surfaces = newSurfaceBroker(s)
 	s.workflows = newWorkflows(s)
+	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
 	return s
 }
@@ -150,7 +152,7 @@ func (s *State) providerViews() []obj {
 	for k, p := range s.providers {
 		choices := p.choices()
 		jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
-		v := obj{"id": k, "capabilities": obj{"jobs": jobs}, "name": p.Name, "version": p.Version, "agents": choices.agents, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		v := obj{"id": k, "capabilities": obj{"jobs": jobs, "scopedReview": p.nativeReviewCapability()}, "name": p.Name, "version": p.Version, "agents": choices.agents, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
 		if c := s.controls[k]; c != nil {
 			v["lifecycle"] = c.lifecycle
 			v["error"] = c.problem

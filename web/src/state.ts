@@ -7,6 +7,7 @@ export type Provider = {
   agents: string[] | null;
   models: string[] | null;
   health: { api: boolean; stream: boolean; process: boolean };
+  capabilities?: { scopedReview?: { available: boolean; reason?: string } };
   lifecycle:
     "starting" | "running" | "stopping" | "stopped" | "failed" | "restarting";
   error?: string;
@@ -122,6 +123,10 @@ export const statusText = (s: string) =>
     retry: "재시도 중",
   })[s] ?? "확인 중";
 export const running = (s: string) => ["busy", "running", "retry"].includes(s);
+
+export function scopedReviewAvailable(provider?: Provider) {
+  return provider?.capabilities?.scopedReview?.available === true;
+}
 
 export function providerOnline(provider?: Provider): provider is Provider & {
   lifecycle: "running";

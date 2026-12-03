@@ -17,6 +17,7 @@ import (
 )
 
 type workflowInput struct {
+	DAG     []workflowNode    `json:"dag"`
 	Source  string            `json:"source"`
 	Goal    string            `json:"goal"`
 	Summary string            `json:"summary"`
@@ -32,6 +33,7 @@ var errWorkflowInput = errors.New("Workflow 입력을 확인해 주세요.")
 
 func (w *workflows) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workflows/preview", w.preview)
+	w.delegationRoutes(mux)
 	mux.HandleFunc("DELETE /api/workflows/previews/{preview}", w.dropPreview)
 	mux.HandleFunc("POST /api/workflows", w.create)
 	mux.HandleFunc("GET /api/workflows", w.index)
@@ -96,8 +98,19 @@ func chooseWorkflowValue(values []string, value, fallback string) string {
 	return ""
 }
 func (w *workflows) plan(ctx context.Context, input workflowInput) (workflowOffer, error) {
+	if len(input.DAG) > 0 {
+		if len(input.Steps) > 0 {
+			return workflowOffer{}, errWorkflowInput
+		}
+		if err := validateWorkflowDAG(input.DAG); err != nil {
+			return workflowOffer{}, err
+		}
+		for _, node := range input.DAG {
+			input.Steps = append(input.Steps, node.workflowStepRef)
+		}
+	}
 	scope := workflowScope{Goal: strings.TrimSpace(input.Goal), Summary: input.Summary, Files: []workflowFile{}, Steps: []workflowStep{}}
-	if scope.Goal == "" || len(scope.Goal) > 900 || len(scope.Summary) > 4096 || len(input.Steps) < 1 || len(input.Steps) > 4 || len(input.Files) > 6 {
+	if scope.Goal == "" || len(scope.Goal) > 900 || len(scope.Summary) > 4096 || len(input.Steps) < 1 || len(input.DAG) == 0 && len(input.Steps) > 4 || len(input.Files) > 6 {
 		return workflowOffer{}, errWorkflowInput
 	}
 	w.s.mu.Lock()
@@ -108,6 +121,7 @@ func (w *workflows) plan(ctx context.Context, input workflowInput) (workflowOffe
 	}
 	scope.Source = workflowSessionOf(source)
 	files := []Workspace{}
+	targets := []workflowDelegationTarget{}
 	for _, ref := range input.Files {
 		project, dir, ok := w.workspace(ref.Workspace)
 		if !ok || project != source.Project {
@@ -125,10 +139,29 @@ func (w *workflows) plan(ctx context.Context, input workflowInput) (workflowOffe
 		}
 		d := workflowStep{workflowStepRef: ref, Index: i, Project: project, Directory: dir.Directory, CrossProject: project != source.Project, ReturnRequiresApproval: project != source.Project}
 		d.UsesPreviousResult = i > 0 && scope.Steps[i-1].Project == project && project == source.Project
+		if len(input.DAG) > 0 {
+			if project != source.Project {
+				w.s.mu.Unlock()
+				return workflowOffer{}, errWorkflowScope
+			}
+			node := input.DAG[i]
+			d.Key, d.Mode, d.After, d.UsesPreviousResult = node.Key, node.Mode, node.After, false
+			for _, alias := range node.Delegates {
+				owner, target, ok := w.workspace(alias.Workspace)
+				if !ok || owner != source.Project || alias.Provider == "" {
+					w.s.mu.Unlock()
+					return workflowOffer{}, errWorkflowScope
+				}
+				alias.Node = node.Key
+				alias.Destination = workflowStep{workflowStepRef: alias.workflowStepRef, Project: owner, Directory: target.Directory, Mode: "write"}
+				targets = append(targets, alias)
+				d.DelegateAliases = append(d.DelegateAliases, alias)
+			}
+		}
 		scope.Steps = append(scope.Steps, d)
 	}
 	w.s.mu.Unlock()
-	wf := workflowStored{Scope: scope}
+	wf := workflowStored{Scope: scope, Offers: targets}
 	unlock, err := w.lock(wf)
 	if err != nil {
 		return workflowOffer{}, err
@@ -162,6 +195,10 @@ func (w *workflows) plan(ctx context.Context, input workflowInput) (workflowOffe
 			return workflowOffer{}, err
 		}
 		catalog := p.choices()
+		if d.Mode == "review" && !p.nativeReviewCapability().Available {
+			release()
+			return workflowOffer{}, errWorkflowScope
+		}
 		binding, err := p.handoffBinding()
 		release()
 		if err != nil {
@@ -174,6 +211,25 @@ func (w *workflows) plan(ctx context.Context, input workflowInput) (workflowOffe
 		}
 		wf.Bindings = append(wf.Bindings, binding)
 		cross = cross || d.CrossProject
+	}
+	wf.DelegationBindings = map[string]string{}
+	for i := range wf.Offers {
+		alias := &wf.Offers[i]
+		binding, err := w.pinDelegationTarget(alias)
+		if err != nil {
+			return workflowOffer{}, err
+		}
+		wf.DelegationBindings[alias.Node+"/"+alias.Alias] = binding
+	}
+	for i := range wf.Scope.Steps {
+		d := &wf.Scope.Steps[i]
+		for j, alias := range d.DelegateAliases {
+			for _, bound := range wf.Offers {
+				if bound.Node == alias.Node && bound.Alias == alias.Alias {
+					d.DelegateAliases[j] = bound
+				}
+			}
+		}
 	}
 	return workflowOffer{workflowStored: wf, Cross: cross}, ctx.Err()
 }
@@ -264,7 +320,7 @@ func (w *workflows) create(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now().UnixMilli()
-	wf.Record = workflowRecord{ID: token(), Source: wf.Scope.Source, Goal: wf.Scope.Goal, Status: "pending", Created: now, Updated: now}
+	wf.Record = workflowRecord{Parallel: wf.Scope.Steps[0].Mode != "", ID: token(), Source: wf.Scope.Source, Goal: wf.Scope.Goal, Status: "pending", Created: now, Updated: now}
 	for i, d := range wf.Scope.Steps {
 		wf.Record.Tasks = append(wf.Record.Tasks, workflowTask{ID: token(), Index: i, Destination: d, Status: "pending", Stage: "create", ReturnRequired: d.ReturnRequiresApproval})
 		wf.States = append(wf.States, workflowTaskState{})

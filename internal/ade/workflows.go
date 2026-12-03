@@ -45,12 +45,16 @@ type workflowStepRef struct {
 }
 type workflowStep struct {
 	workflowStepRef
-	Index                  int    `json:"index"`
-	Project                string `json:"project"`
-	Directory              string `json:"directory"`
-	CrossProject           bool   `json:"crossProject"`
-	UsesPreviousResult     bool   `json:"usesPreviousResult"`
-	ReturnRequiresApproval bool   `json:"returnRequiresApproval"`
+	Key                    string                     `json:"key,omitempty"`
+	Mode                   string                     `json:"mode,omitempty"`
+	After                  []string                   `json:"after,omitempty"`
+	DelegateAliases        []workflowDelegationTarget `json:"delegates,omitempty"`
+	Index                  int                        `json:"index"`
+	Project                string                     `json:"project"`
+	Directory              string                     `json:"directory"`
+	CrossProject           bool                       `json:"crossProject"`
+	UsesPreviousResult     bool                       `json:"usesPreviousResult"`
+	ReturnRequiresApproval bool                       `json:"returnRequiresApproval"`
 }
 type workflowScope struct {
 	Source  workflowSession `json:"source"`
@@ -73,15 +77,20 @@ type workflowTask struct {
 	Returned       bool         `json:"returned,omitempty"`
 }
 type workflowRecord struct {
-	ID      string          `json:"id"`
-	Source  workflowSession `json:"source"`
-	Goal    string          `json:"goal"`
-	Status  string          `json:"status"`
-	Created int64           `json:"created"`
-	Updated int64           `json:"updated"`
-	Tasks   []workflowTask  `json:"tasks"`
+	Proposals []workflowProposalView `json:"proposals,omitempty"`
+	Parallel  bool                   `json:"parallel,omitempty"`
+	Composed  []workflowComposed     `json:"composed,omitempty"`
+	ID        string                 `json:"id"`
+	Source    workflowSession        `json:"source"`
+	Goal      string                 `json:"goal"`
+	Status    string                 `json:"status"`
+	Created   int64                  `json:"created"`
+	Updated   int64                  `json:"updated"`
+	Tasks     []workflowTask         `json:"tasks"`
 }
 type workflowTaskState struct {
+	Input              *workflowScope
+	Revision           int64
 	Spec               nativeHandoffSpec
 	Target             nativeHandoffTarget
 	Accepted           bool
@@ -90,12 +99,15 @@ type workflowTaskState struct {
 	QueuedAtCancel     bool
 }
 type workflowStored struct {
-	Record   workflowRecord
-	Scope    workflowScope
-	Bindings []string
-	States   []workflowTaskState
-	Cancel   bool
-	Version  int64
+	Delegations        []workflowDelegation
+	Offers             []workflowDelegationTarget
+	DelegationBindings map[string]string
+	Record             workflowRecord
+	Scope              workflowScope
+	Bindings           []string
+	States             []workflowTaskState
+	Cancel             bool
+	Version            int64
 }
 type workflowReturnScope struct {
 	Source      workflowSession `json:"source"`
@@ -112,21 +124,26 @@ type workflowOffer struct {
 	Cross   bool
 }
 type workflows struct {
-	s      *State
-	mu     sync.Mutex
-	offers map[string]workflowOffer
-	wake   chan struct{}
+	writeMu sync.Mutex
+	writing map[string]bool
+	s       *State
+	mu      sync.Mutex
+	offers  map[string]workflowOffer
+	wake    chan struct{}
 }
 
 func newWorkflows(s *State) *workflows {
-	return &workflows{s: s, offers: map[string]workflowOffer{}, wake: make(chan struct{}, 1)}
+	return &workflows{s: s, writing: map[string]bool{}, offers: map[string]workflowOffer{}, wake: make(chan struct{}, 1)}
 }
 func initWorkflowTables(tx *sql.Tx) error {
 	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS workflows(id TEXT PRIMARY KEY, status TEXT NOT NULL, updated INTEGER NOT NULL, version INTEGER NOT NULL, payload BLOB NOT NULL);
  CREATE INDEX IF NOT EXISTS workflow_status ON workflows(status,updated);
  CREATE TABLE IF NOT EXISTS workflow_workspaces(workflow TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,project TEXT NOT NULL,workspace TEXT NOT NULL, PRIMARY KEY(workflow,project,workspace));
  CREATE INDEX IF NOT EXISTS workflow_workspace_scope ON workflow_workspaces(project,workspace)`)
-	return err
+	if err != nil {
+		return err
+	}
+	return initWorkflowLeaseTables(tx)
 }
 
 const workflowActiveSQL = "('pending','running','uncertain','review','cancel_requested')"
@@ -137,12 +154,19 @@ func (w *workflows) active(project, workspace string) bool {
 	}
 	var found int
 	err := w.s.registry.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM workflow_workspaces a JOIN workflows b ON b.id=a.workflow WHERE a.project=? AND (?='' OR a.workspace=?) AND b.status IN `+workflowActiveSQL+`)`, project, workspace, workspace).Scan(&found)
+	if err != nil || found != 0 {
+		return true
+	}
+	err = w.s.registry.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM workflow_write_leases WHERE project=? AND (?='' OR workspace=?))`, project, workspace, workspace).Scan(&found)
 	return err != nil || found != 0
 }
 func (wf workflowStored) scopes() map[string]string {
 	scopes := map[string]string{wf.Scope.Source.Workspace: wf.Scope.Source.Project}
 	for _, f := range wf.Scope.Files {
 		scopes[f.Workspace] = f.Project
+	}
+	for _, a := range wf.Offers {
+		scopes[a.Destination.Workspace] = a.Destination.Project
 	}
 	for _, d := range wf.Scope.Steps {
 		scopes[d.Workspace] = d.Project
@@ -222,7 +246,7 @@ func (w *workflows) update(ctx context.Context, wf *workflowStored) error {
 	if err != nil {
 		return err
 	}
-	result, err := w.s.registry.db.ExecContext(ctx, "UPDATE workflows SET payload=?,status=?,updated=?,version=version+1 WHERE id=? AND version=?", data, wf.Record.Status, wf.Record.Updated, wf.Record.ID, wf.Version)
+	result, err := w.s.registry.db.ExecContext(ctx, "UPDATE workflows SET payload=?,status=?,updated=?,version=version+1 WHERE id=? AND version=? AND (status IN "+workflowActiveSQL+" OR ? NOT IN "+workflowActiveSQL+" OR (SELECT COUNT(*) FROM workflows WHERE status IN "+workflowActiveSQL+")<16)", data, wf.Record.Status, wf.Record.Updated, wf.Record.ID, wf.Version, wf.Record.Status)
 	if err != nil {
 		return err
 	}
@@ -274,10 +298,10 @@ func (w *workflows) insert(ctx context.Context, wf workflowStored) error {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM workflow_workspaces WHERE workflow IN (SELECT id FROM workflows WHERE status NOT IN "+workflowActiveSQL+" ORDER BY updated DESC,id DESC LIMIT -1 OFFSET 100)"); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM workflow_workspaces WHERE workflow IN (SELECT id FROM workflows WHERE id NOT IN (SELECT workflow FROM workflow_write_leases) AND status NOT IN "+workflowActiveSQL+" ORDER BY updated DESC,id DESC LIMIT -1 OFFSET 100)"); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM workflows WHERE status NOT IN "+workflowActiveSQL+" AND id NOT IN (SELECT workflow FROM workflow_workspaces)"); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM workflows WHERE status NOT IN "+workflowActiveSQL+" AND id NOT IN (SELECT workflow FROM workflow_workspaces) AND id NOT IN (SELECT workflow FROM workflow_write_leases)"); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -321,5 +345,7 @@ func (wf workflowStored) view(session string) workflowRecord {
 			task.Result = nil
 		}
 	}
+	row.Composed = wf.composed(row)
+	row.Proposals = wf.proposalViews()
 	return row
 }
