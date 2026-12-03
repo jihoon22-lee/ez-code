@@ -47,7 +47,7 @@ func TestProviderProcessGroupCleanup(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			p, err := startProvider(ctx, Config{ID: "fixture", Protocol: "v1", Executable: launcher, Profile: workspace}, workspace, "http://127.0.0.1")
+			p, err := startProvider(ctx, Config{ID: "fixture", Protocol: "v1", Executable: launcher, Profile: workspace}, workspace, "http://127.0.0.1", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

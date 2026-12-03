@@ -161,7 +161,7 @@ func (p *Provider) configure(base string) obj {
 		"provider": obj{"demo": modelProvider},
 	}
 }
-func startProvider(ctx context.Context, c Config, workspace, base string) (*Provider, error) {
+func startProvider(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker) (*Provider, error) {
 	p := &Provider{
 		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		client: &http.Client{
@@ -226,6 +226,17 @@ func startProvider(ctx context.Context, c Config, workspace, base string) (*Prov
 	}
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "OPENCODE_CONFIG=" + cfgpath, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_SHARE=1", "OPENCODE_DISABLE_FILEWATCHER=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", p.path("OPENCODE_SERVER_PASSWORD=", "OPENCODE_PASSWORD=") + p.password}
+	if surfaces != nil {
+		socketPath, secret, err := surfaces.startNative(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		env, err := prepareNativeSurfaceTool(c, socketPath, secret)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, env...)
+	}
 	for key, folder := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp", "XDG_RUNTIME_DIR": "runtime"} {
 		cmd.Env = append(cmd.Env, key+"="+filepath.Join(c.Profile, folder))
 	}

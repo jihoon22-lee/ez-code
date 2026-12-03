@@ -18,7 +18,7 @@ func TestGatewayNegotiatesProjectWorkspaceCapability(t *testing.T) {
 			srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				features := []string{"sse", "a2ui-1.0"}
 				if enabled {
-					features = append(features, "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals")
+					features = append(features, "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces")
 				}
 				writeJSON(w, obj{"version": 1, "features": features})
 			})}

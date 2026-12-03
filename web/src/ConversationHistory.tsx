@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { MessageSquare, Terminal } from "lucide-react";
 import type { ConversationEvents } from "./ConversationEvents";
@@ -9,6 +9,10 @@ import {
   useStore,
   type Message,
 } from "./state";
+
+const LocalMarkdown = lazy(() =>
+  import("./LocalMarkdown").then(({ LocalMarkdown }) => ({ default: LocalMarkdown })),
+);
 
 type Page = {
   messages: Message[];
@@ -503,7 +507,11 @@ export function ConversationHistory({
                   <strong>
                     {message.role === "user" ? "사용자" : assistant}
                   </strong>
-                  <p>{message.text || "…"}</p>
+                  {message.role === "assistant" && message.text ? (
+                    <Suspense fallback={<p>{message.text}</p>}>
+                      <LocalMarkdown text={message.text} mode="conversation" />
+                    </Suspense>
+                  ) : <p>{message.text || "…"}</p>}
                 </div>
               </article>
             );

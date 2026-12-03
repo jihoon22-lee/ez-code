@@ -23,6 +23,12 @@ ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 지속적으로 �
 
 열린 터미널은 **종료**로 닫거나 셸에서 `exit`로 끝낼 수 있습니다. Daemon을 업데이트하기 전에는 `./scripts/dev check-idle`로 진행 중인 작업·응답 대기·열린 터미널을 확인하세요. Gateway만 재시작할 때는 `make restart`를 사용합니다.
 
+## 구조화된 응답과 작업 계획
+
+대화에서 **세션 인사이트**를 열면 생성된 표·리뷰·입력 양식, 관측한 도구 실행과 작업 계획을 확인할 수 있습니다. 계획은 직접 추가하거나 완료 처리할 수 있고, 다른 브라우저에서 먼저 수정했으면 새 버전을 확인한 뒤 저장합니다. Native 할 일 조회는 해당 API가 있는 OpenCode V1에서 제공합니다. 작업 경로 도구의 인사이트에서는 Git 변경 요약과 Daemon 성능을 확인할 수 있습니다.
+
+두 OpenCode 전용 프로필에 등록하는 `ez_surface` 도구는 모델이 표, 리뷰 또는 입력 양식을 대화에 보낼 때 사용합니다. 양식의 **보내기**는 해당 도구를 실행한 세션으로 답합니다. Gateway를 재시작한 뒤에도 대기 중인 양식에 답할 수 있습니다. Daemon이나 Provider가 재시작되어 원래 도구 호출이 끝난 양식은 읽기 전용으로 표시합니다. 일반 텍스트와 코드 블록은 Markdown으로 읽을 수 있습니다.
+
 ## 실행
 
 검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. Python 3.12 이상, C 컴파일러, curl, make, 동작 중인 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한을 사용합니다.
@@ -72,7 +78,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 브라우저 → Gateway → 사용자 전용 Unix 소켓 → Daemon → Native Provider 순서로 연결됩니다. 운영 인스턴스는 호스트와 OS 사용자마다 Daemon 하나를 사용하며, 각 Provider의 Native serve 하나가 여러 등록 Workspace의 요청을 처리합니다. Daemon이 인증, 프로세스, 원본 이벤트 구독, 세션 상태와 실행 수명을 관리합니다. Gateway는 정적 번들과 HTTP/SSE 프록시를 제공하며 화면 리소스는 로컬 번들에서 가져옵니다.
 
-데스크톱·모바일 UI는 선택한 세션의 상세 이벤트와 모든 세션의 요약을 구독합니다. 세션 상태 Surface는 A2UI 1.0의 Text와 데이터 바인딩을 사용합니다. Daemon은 A2UI Surface의 소유 범위와 수명을 관리하며, 이후 추가하는 데이터와 Action도 전체 요약, Project, Workspace 또는 세션의 소유 범위 안에서 처리합니다.
+데스크톱·모바일 UI는 선택한 세션의 상세 이벤트와 모든 세션의 요약을 구독합니다. 세션 상태 Surface는 A2UI 1.0의 Text와 데이터 바인딩을 사용합니다. Daemon은 A2UI Surface의 소유 범위와 수명을 관리하며, 데이터와 Action을 해당 Project, Workspace, 세션의 소유 범위 안에서 처리합니다.
 
 - 실행 파일과 설치 영수증은 `~/.local/share/ez-code-dev/runtimes/`, 전용 HOME·XDG·임시 경로는 `profiles/`, 데모 Git 저장소는 `test-workspaces/demo/`에 있습니다. 기존 OpenCode 바이너리, 프로필, 인증 파일은 개발 스택에서 사용하지 않습니다.
 - `providers.json`에 Provider ID, 표시 이름, 버전, 프로토콜, 실행 파일과 프로필 경로를 저장합니다. 각 요청은 선택한 등록 경로를 사용하며 두 프로필은 별도의 OpenCode DB를 사용합니다. 이 구조는 사용자 계정 내 저장 경로 격리입니다.

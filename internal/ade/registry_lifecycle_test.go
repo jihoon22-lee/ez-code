@@ -161,7 +161,7 @@ PRAGMA user_version=1;`, main, main, commonGitDirectory(main), linked, commonGit
 		t.Fatalf("projects after v1 migration = %+v, want %+v", got, want)
 	}
 	var version int
-	if err = reg.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+	if err = reg.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
 		t.Fatalf("schema version after migration = %d, want 3: %v", version, err)
 	}
 }

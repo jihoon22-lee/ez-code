@@ -20,3 +20,18 @@
 .conversation-error button {
   flex: none;
 }
+
+.history article > div:last-child { min-width: 0; }
+.history .conversation-markdown p { white-space: normal; }
+.conversation-markdown pre {
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre;
+  padding: .55rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+  margin-block: .4rem;
+}
+.conversation-markdown :not(pre) > code { overflow-wrap: anywhere; }
+.conversation-markdown ol, .work-surface-review ol { list-style: decimal; padding-inline-start: 1.5rem; }
+.conversation-markdown ul, .work-surface-review ul { list-style: disc; padding-inline-start: 1.5rem; }

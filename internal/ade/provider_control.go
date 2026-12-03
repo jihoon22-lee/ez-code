@@ -180,7 +180,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	if err != nil {
 		return fail(nil, err.Error())
 	}
-	p, err := startProvider(runCtx, cfg, workspace, model)
+	p, err := startProvider(runCtx, cfg, workspace, model, s.surfaces)
 	if err != nil {
 		msg := "OpenCode를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요."
 		if errors.Is(err, os.ErrNotExist) {

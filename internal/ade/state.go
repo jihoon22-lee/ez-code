@@ -44,6 +44,7 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	surfaces        *surfaceBroker
 	terminals       *terminalRegistry
 	imports         importState
 	attentionSecret []byte
@@ -75,6 +76,7 @@ type State struct {
 
 func newState() *State {
 	s := &State{attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	s.surfaces = newSurfaceBroker(s)
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
 	return s
 }

@@ -50,6 +50,9 @@ func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 	if n := len(s.terminals.active()); n > 0 {
 		blockers = append(blockers, fmt.Sprintf("열린 터미널 %d개", n))
 	}
+	if s.surfaces.hasPending("", "") {
+		blockers = append(blockers, "화면 입력 대기 중")
+	}
 	slices.Sort(blockers)
 	writeJSON(w, obj{"ready": len(blockers) == 0, "blockers": blockers})
 }
