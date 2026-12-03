@@ -302,12 +302,12 @@ func workflowV2SessionIdle(ctx context.Context, p *Provider, id string) error {
 	return nil
 }
 
-func (w *workflows) reserveTaskWrite(ctx context.Context, wf *workflowStored, i int, p *Provider) (func(), error) {
+func (w *workflows) reserveTaskWrite(ctx context.Context, wf *workflowStored, i int, p *Provider) (func(), bool, error) {
 	t := wf.Record.Tasks[i]
 	workspace := Workspace{ID: t.Destination.Workspace, Directory: t.Destination.Directory}
 	release, keys, err := w.lockWorkspaceWrites(workspace)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	hold := false
 	defer func() {
@@ -319,32 +319,48 @@ func (w *workflows) reserveTaskWrite(ctx context.Context, wf *workflowStored, i 
 	err = w.s.registry.db.QueryRowContext(ctx, `SELECT task FROM workflow_write_leases WHERE physical=?`, keys[0]).Scan(&task)
 	if err == nil {
 		if task != t.ID {
-			return nil, errWorkspaceWriteReserved
+			return nil, false, errWorkspaceWriteReserved
 		}
 		hold = true
-		return release, nil
+		return release, false, nil
 	}
 	if err != sql.ErrNoRows {
-		return nil, err
+		return nil, false, err
 	}
 	if t.Status == "pending" && t.Stage == "create" {
 		if err := w.legacyWorkspaceWrite(ctx, []Workspace{workspace}, keys); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if err = w.workspaceWriteReadyFor(ctx, workspace, "", p.ID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	res, err := w.s.registry.db.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_write_leases(physical,workflow,task,project,workspace)
  SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM workflow_write_leases)<4`, keys[0], wf.Record.ID, t.ID, t.Destination.Project, workspace.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if count, _ := res.RowsAffected(); count != 1 {
-		return nil, errWorkspaceWriteReserved
+		return nil, false, errWorkspaceWriteReserved
 	}
 	hold = true
-	return release, nil
+	return release, true, nil
+}
+
+// Called only when no durable dispatch intent or Native request was started
+// by this attempt. The caller still holds the workspace gate for a write.
+func (w *workflows) releaseUndeliveredReservations(parent context.Context, workflow, task string, slot, write bool) {
+	if !slot && !write {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Second)
+	defer cancel()
+	if write {
+		_, _ = w.s.registry.db.ExecContext(ctx, "DELETE FROM workflow_write_leases WHERE workflow=? AND task=?", workflow, task)
+	}
+	if slot {
+		w.releaseTaskSlot(ctx, workflow, task)
+	}
 }
 
 func (w *workflows) releaseCompletedWrites(ctx context.Context) {

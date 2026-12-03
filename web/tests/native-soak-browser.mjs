@@ -1,0 +1,79 @@
+import { chromium } from "@playwright/test";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+
+const fixtureRoot = realpathSync(process.env.EZ_CODE_INSTANCE_ROOT ?? "");
+if (!fixtureRoot.startsWith(resolve(homedir(), ".cache/ez-code-test-"))) {
+  throw Error("Use a disposable Native soak fixture");
+}
+const { Local, Public } = JSON.parse(readFileSync(join(fixtureRoot, "access.json"), "utf8"));
+if (!Local || Public !== 0) throw Error("Soak requires a loopback-only Gateway");
+const { sessions } = JSON.parse(readFileSync(join(fixtureRoot, "performance.json"), "utf8"));
+if (sessions.length !== 2 || sessions[0].key === sessions[1].key) throw Error("Two distinct fixture sessions required");
+const keys = sessions.map(row => row.key);
+const base = "http://localhost:" + Local;
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--disable-gpu", "--disable-gpu-compositing", "--disable-gpu-rasterization", "--disable-accelerated-2d-canvas"],
+});
+try {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  await context.addCookies([{ url: base, name: "ez_session", value: readFileSync(join(fixtureRoot, "gateway-cookie"), "utf8").trim(), httpOnly: true }]);
+  const page = await context.newPage();
+  await page.addInitScript(([first, second]) => {
+    const tabs = [first, second];
+    localStorage.setItem("ez.active", first);
+    localStorage.setItem("ez.sessionLayout", JSON.stringify({
+      tabs, primary: first, secondary: second, focused: "primary", split: true, sizes: [50, 50],
+    }));
+    const stats = {
+      opens: 0, errors: 0, resets: 0, received: { v1: {}, v2: {} }, assistantIds: { v1: [], v2: [] },
+    };
+    window.__nativeSoak = stats;
+    const Native = window.EventSource;
+    window.EventSource = class extends Native {
+      constructor(...params) {
+        super(...params);
+        const url = new URL(String(params[0]), location.href);
+        if (url.pathname !== "/api/events" || !tabs.every(key => url.searchParams.getAll("session").includes(key))) return;
+        this.addEventListener("open", () => stats.opens++);
+        this.addEventListener("error", () => stats.errors++);
+        this.addEventListener("snapshot", () => stats.resets++);
+        this.addEventListener("text", event => {
+          const receivedAt = performance.timeOrigin + performance.now();
+          const packet = JSON.parse(event.data);
+          const index = tabs.indexOf(packet.key);
+          if (index === -1) return;
+          const protocol = index === 0 ? "v1" : "v2";
+          const ids = stats.assistantIds[protocol];
+          if (!ids.includes(packet.id)) ids.push(packet.id);
+          const text = packet.text.slice(-4096);
+          for (const match of text.matchAll(/FX(\d{6})\|/g)) {
+            stats.received[protocol][Number(match[1])] ??= receivedAt;
+          }
+        });
+      }
+    };
+  }, keys);
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  for (const { key } of sessions) await page.locator("[data-session-key]").filter({ has: page.getByRole("textbox", { name: "메시지" }) }).and(page.locator(`[data-session-key="${key}"]`)).waitFor({ timeout: 30000 });
+  await page.waitForFunction(() => Object.values(window.__nativeSoak.received).every(rows => Object.keys(rows).length > 0), null, { timeout: 30000 });
+  writeFileSync(join(fixtureRoot, "browser-soak-ready"), "", { mode: 0o600 });
+  while (!existsSync(join(fixtureRoot, "browser-soak-stop"))) await wait(500);
+  const stats = await page.evaluate(() => window.__nativeSoak);
+  if (stats.opens < 2 || stats.errors < 1 || Object.values(stats.assistantIds).some(ids => ids.length !== 1)) {
+    throw Error("Browser did not recover both live panes across the Gateway outage");
+  }
+  const rendered = [];
+  for (const { key } of sessions) {
+    const pane = page.locator(`[data-session-key="${key}"]`);
+    rendered.push(await pane.locator(".history").locator("article").last().innerText({ timeout: 12000 }));
+  }
+  if (rendered.some(text => !text.includes("FX"))) throw Error("Browser conversation lost live text");
+  delete stats.assistantIds;
+  writeFileSync(join(fixtureRoot, "browser-soak.json"), JSON.stringify(stats) + "\n", { mode: 0o600 });
+} finally {
+  await browser.close();
+}

@@ -44,6 +44,7 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	nativeEventTest *nativeEventTestControl
 	managedTrees    *worktreeService
 	workflows       *workflows
 	surfaces        *surfaceBroker
@@ -477,7 +478,9 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			if p.NativeConfig != "" && (batch.resync || time.Now().After(nextDiscovery)) {
 				nextDiscovery = time.Now().Add(s.refreshCatalog(ctx, p))
 			}
-			s.reconcile(ctx, p)
+			if err := s.reconcile(ctx, p); err == nil && batch.resync && ctx.Err() == nil {
+				s.nativeEventTest.reconciled(p)
+			}
 		} else {
 			for _, scope := range batch.scopes {
 				s.reconcileProject(ctx, scope)
@@ -503,7 +506,7 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 	ch := make(chan obj, 256)
 	workers.Go(func() {
 		for ctx.Err() == nil {
-			p.subscribe(ctx, func() {
+			s.nativeEventTest.subscribe(ctx, p, func() {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
 				queue.add(nil, false, true)
 			}, func(e obj) {

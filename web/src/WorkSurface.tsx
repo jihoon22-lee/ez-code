@@ -1,3 +1,4 @@
+import { boundedJSON } from "./bounded-json";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { A2uiSurface, createComponentImplementation } from "@a2ui/react";
 import { MessageProcessor, STRICT_VALIDATION,  } from "@a2ui/web_core";
@@ -65,6 +66,7 @@ const tableDelta = envelope.extend({
 export type WorkMessage = import("@a2ui/web_core").ProcessableMessage;
 export function tableMessages(input: unknown, owner: string, previous?: readonly WorkMessage[]): WorkMessage[] {
   if (!Array.isArray(input) || input.length !== (previous ? 1 : 3)) throw Error("표 화면이 올바르지 않습니다.");
+  boundedJSON(input, { values: 4096, depth: 12 });
   const base = previous ?? input;
   const first = create.parse(base[0]);
   const second = tableComponents.parse(base[1]);

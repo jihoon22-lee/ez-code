@@ -274,3 +274,18 @@ func TestWorkflowNativeDelegationRequiresExactNewApproval(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestWorkspaceWritesWithIntentionallyStoppedOtherProvider(t *testing.T) {
+	state, workflows := testWorkflowState(t)
+	work := state.projects["source"].Workspaces[0]
+	config := Config{ID: "other", Protocol: "v2", Version: "2.4.3"}
+	state.providers[config.ID] = inactiveProvider(config)
+	state.controls = map[string]*providerControl{config.ID: {config: config, lifecycle: "stopped"}}
+	if err := workflows.workspaceWriteReady(context.Background(), work, ""); err != nil {
+		t.Fatalf("intentionally stopped Provider blocked independent work: %v", err)
+	}
+	state.controls[config.ID].lifecycle = "failed"
+	if err := workflows.workspaceWriteReady(context.Background(), work, ""); err == nil {
+		t.Fatal("unconfirmed Provider state allowed a writer")
+	}
+}

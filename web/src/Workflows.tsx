@@ -1,3 +1,4 @@
+import { boundedJSON } from "./bounded-json";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useStore, type Project, type Session } from "./state";
 import type { ConversationEvents } from "./ConversationEvents";
@@ -39,7 +40,7 @@ function useWorkflows(events: ConversationEvents, session?: string) {
       const query = session ? "?" + new URLSearchParams({ session }) : "";
       void api("/api/workflows" + query, undefined, request.signal).then((result) => {
         if (request.signal.aborted) return;
-        const { workflows } = workflowList.parse(result);
+        const { workflows } = workflowList.parse(boundedJSON(result));
         update(session ? workflows.filter((workflow) =>
           workflow.source.session === session || workflow.tasks.some((task) => task.session === session),
         ) : workflows);
@@ -158,7 +159,7 @@ function WorkflowRow({ workflow, scope, projects, openSession, refresh }: {
   function prepareReturn(task: WorkflowTask) {
     const id = encodeURIComponent(task.id);
     void act("preview:" + task.id, base + "/tasks/" + id + "/return-preview", {}, (result) => {
-      const preview = returnPreviewSchema.parse(result);
+      const preview = returnPreviewSchema.parse(boundedJSON(result));
       if (!preview.crossProject || preview.scope.source.session !== scope ||
         preview.scope.source.session !== task.session || preview.scope.source.project !== task.destination.project ||
         preview.scope.source.workspace !== task.destination.workspace ||
@@ -170,7 +171,7 @@ function WorkflowRow({ workflow, scope, projects, openSession, refresh }: {
   }
   function prepareProposal(proposal: Proposal) {
     void act("proposal-preview:" + proposal.id, base + "/proposals/" + encodeURIComponent(proposal.id) + "/preview", {}, (result) => {
-      const preview = previewSchema.parse(result);
+      const preview = previewSchema.parse(boundedJSON(result));
       const target = preview.scope.steps[0];
       if (preview.crossProject || preview.scope.steps.length !== 1 ||
         preview.scope.goal !== proposal.goal || preview.scope.source.project !== workflow.source.project || target.project !== workflow.source.project ||

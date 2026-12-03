@@ -63,27 +63,53 @@ def verify_version(binary, version, env, workspace):
     return output.strip()
 
 
+def package_metadata(path):
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def prepare_v1_dependencies(profile, env):
     # V1 installs its plugin SDK in the config directory on first use. Resolve it
     # before serving so cold dependency installation cannot block the event loop.
     source = Path(__file__).with_name("v1-profile")
     target = profile / "config/opencode"
+    receipt = profile / "state/ez-code-v1-dependencies"
+    if target.resolve() != target or receipt.parent.resolve() != receipt.parent:
+        return
     target.mkdir(exist_ok=True)
-    manifests = ("package.json", "package-lock.json")
-    for name in manifests:
+    # Recognize the previous shipped profile without replacing user manifests.
+    legacy = {
+        "package.json": "c7a38fad99f6e0b88d15121be4bf7aa9930d39f3d194dd20bac6109079461001",
+        "package-lock.json": "8879e00ad6d9a0ab35babb838587175122a289ef71b7d6bbe4516131f588106e",
+    }
+    checksums = {name: checksum(source / name) for name in legacy}
+    previous_receipt = package_metadata(receipt) if not receipt.is_symlink() else {}
+    for name in legacy:
         path = target / name
-        if path.exists() and path.read_bytes() != (source / name).read_bytes():
-            return  # A pre-existing profile manages its own dependencies.
-    installed = target / "node_modules/@opencode-ai/plugin/package.json"
+        if path.is_symlink() or (
+            path.exists()
+            and checksum(path)
+            not in (legacy[name], checksums[name], previous_receipt.get(name))
+        ):
+            return
+    modules = target / "node_modules"
+    expected = json.loads((source / "package.json").read_text())["overrides"]
+    expected.update({"@opencode-ai/plugin": "1.19.6", "@opencode-ai/sdk": "1.19.6"})
     if (
-        installed.exists()
-        and (target / "package-lock.json").is_file()
-        and json.loads(installed.read_text()).get("version") == "1.19.6"
+        previous_receipt == checksums
+        and all(
+            (target / name).is_file() and checksum(target / name) == value
+            for name, value in checksums.items()
+        )
+        and all(
+            package_metadata(modules / name / "package.json").get("version") == version
+            for name, version in expected.items()
+        )
     ):
         return
-    for name in manifests:
-        if not (target / name).exists():
-            shutil.copyfile(source / name, target / name)
     npm = shutil.which("npm")
     node = shutil.which("node")
     if not npm or not node:
@@ -94,12 +120,37 @@ def prepare_v1_dependencies(profile, env):
         "NPM_CONFIG_USERCONFIG": "/dev/null",
         "NPM_CONFIG_GLOBALCONFIG": str(profile / "config/npm-global.conf"),
     }
-    subprocess.run(
-        [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-        cwd=target,
-        env=npm_env,
-        check=True,
-    )
+    with (root / "daemon.lock").open("a") as daemon_lock:
+        try:
+            fcntl.flock(daemon_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as err:
+            raise RuntimeError(
+                "Stop the idle Daemon before refreshing the managed V1 plugin SDK"
+            ) from err
+        with tempfile.TemporaryDirectory(dir=target) as scratch:
+            stage = Path(scratch)
+            for name in legacy:
+                shutil.copyfile(source / name, stage / name)
+            subprocess.run(
+                [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                cwd=stage,
+                env=npm_env,
+                check=True,
+            )
+            previous_modules = stage / "old-node_modules"
+            if modules.exists() or modules.is_symlink():
+                modules.rename(previous_modules)
+            try:
+                (stage / "node_modules").rename(modules)
+            except OSError:
+                if previous_modules.exists() or previous_modules.is_symlink():
+                    previous_modules.rename(modules)
+                raise
+            for name in legacy:
+                (stage / name).replace(target / name)
+            staged_receipt = stage / "receipt"
+            staged_receipt.write_text(json.dumps(checksums) + "\n")
+            staged_receipt.replace(receipt)
 
 
 before = original_state()

@@ -123,14 +123,20 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	if !p.v2() {
 		req.Header.Set("x-opencode-directory", url.PathEscape(p.workspace))
 	}
+	endpoint, _, _ := strings.Cut(path, "?")
 	r, err := p.client.Do(req)
 	if err != nil {
+		var transport *url.Error
+		if errors.As(err, &transport) {
+			// The request query can carry a registered directory or a cursor.
+			return nil, &url.Error{Op: transport.Op, URL: endpoint, Err: transport.Err}
+		}
 		return nil, err
 	}
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		// Native error bodies may include config, prompts or credentials.
 		r.Body.Close()
-		return nil, &nativeHTTPError{method, strings.Split(path, "?")[0], r.StatusCode}
+		return nil, &nativeHTTPError{method, endpoint, r.StatusCode}
 	}
 	return r, nil
 }

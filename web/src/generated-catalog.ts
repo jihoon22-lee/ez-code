@@ -1,3 +1,4 @@
+import { boundedJSON } from "./bounded-json";
 import { z } from "zod";
 import { create, envelope, ezTableComponent, table, type WorkMessage } from "./WorkSurface";
 
@@ -38,7 +39,7 @@ export function generatedMessages(entry: GeneratedEntry, owner: string): { messa
     if (!condition) throw Error("유효하지 않은 세션 화면");
   };
   const { id, kind, state, title, fallback } = entry;
-  const payload = z.array(z.unknown()).min(2).max(3).parse(entry.messages);
+  const payload = z.array(z.unknown()).min(2).max(3).parse(boundedJSON(entry.messages, { values: 4096, depth: 12 }));
   const createMessage = create.parse(payload[0]);
   const updateMessage = components.parse(payload[1]);
   const [column, heading, ...rest] = updateMessage.updateComponents.components;

@@ -169,22 +169,31 @@ func (w *workflows) advanceTask(ctx context.Context, wf workflowStored, i int) {
 		if err != nil {
 			return
 		}
+		initial := t.Stage == "create"
+		claimedWrite := false
 		if t.Destination.Mode != "review" {
-			unlock, err := w.reserveTaskWrite(step, &wf, i, p)
+			unlock, claimed, err := w.reserveTaskWrite(step, &wf, i, p)
 			if err != nil {
 				if fresh {
-					w.releaseTaskSlot(step, wf.Record.ID, t.ID)
+					w.releaseUndeliveredReservations(ctx, wf.Record.ID, t.ID, true, false)
 				}
 				return
 			}
 			defer unlock()
+			claimedWrite = claimed
 		} else if !p.nativeReviewCapability().Available {
 			if fresh {
-				w.releaseTaskSlot(step, wf.Record.ID, t.ID)
+				w.releaseUndeliveredReservations(ctx, wf.Record.ID, t.ID, true, false)
 			}
 			return
 		}
-		w.dispatch(step, p, &wf, i)
+		if !w.dispatch(step, p, &wf, i) {
+			// A failed write-ahead save cannot have sent the Native request.
+			// Initial create reservations left by a stopped daemon are safe to
+			// release too. A prompt can have earlier durable ownership.
+			w.releaseUndeliveredReservations(ctx, wf.Record.ID, t.ID,
+				fresh || initial, t.Destination.Mode != "review" && (claimedWrite || initial))
+		}
 		return
 	}
 	before := *t
@@ -268,11 +277,11 @@ func (w *workflows) indexChild(ctx context.Context, p *Provider, state *workflow
 	}
 	return nil
 }
-func (w *workflows) dispatch(ctx context.Context, p *Provider, wf *workflowStored, i int) {
+func (w *workflows) dispatch(ctx context.Context, p *Provider, wf *workflowStored, i int) bool {
 	t, state := &wf.Record.Tasks[i], &wf.States[i]
 	catalog := p.choices()
 	if chooseWorkflowValue(catalog.models, t.Destination.Model, "") == "" || chooseWorkflowValue(catalog.agents, t.Destination.Agent, "") == "" {
-		return
+		return false
 	}
 	if t.Stage == "create" {
 		state.Spec = buildWorkflowSpec(*wf, i)
@@ -282,22 +291,22 @@ func (w *workflows) dispatch(ctx context.Context, p *Provider, wf *workflowStore
 				settleWorkflowTask(wf, i, "failed", "failed")
 				_ = w.saveTask(ctx, wf, i)
 			}
-			return
+			return false
 		}
 		state.Target = target
 	} else {
 		_, target, err := p.handoffSession(ctx, state.Spec, state.Target)
 		if err != nil {
-			return
+			return false
 		}
 		state.Target = target
 		if err := w.indexChild(ctx, p, state, t); err != nil {
-			return
+			return false
 		}
 	}
 	t.Status, wf.Record.Status = "dispatching", "running"
 	if w.saveTask(ctx, wf, i) != nil {
-		return
+		return false
 	}
 	if t.Stage == "create" {
 		target, err := p.createHandoff(ctx, state.Spec, state.Target)
@@ -306,19 +315,20 @@ func (w *workflows) dispatch(ctx context.Context, p *Provider, wf *workflowStore
 			t.Stage, t.Status, t.Evidence = "prompt", "pending", "native.session"
 			wf.Record.Status = "pending"
 			_ = w.saveTask(ctx, wf, i)
-			return
+			return true
 		}
 		w.dispatchError(ctx, wf, i, err)
-		return
+		return true
 	}
 	seen, err := p.sendHandoff(ctx, state.Spec, state.Target)
 	if err != nil {
 		w.dispatchError(ctx, wf, i, err)
-		return
+		return true
 	}
 	state.Target, state.Accepted = seen.Target, seen.Accepted
 	w.applyObservation(wf, i, seen)
 	_ = w.saveTask(ctx, wf, i)
+	return true
 }
 func (w *workflows) dispatchError(ctx context.Context, wf *workflowStored, i int, err error) {
 	t := &wf.Record.Tasks[i]

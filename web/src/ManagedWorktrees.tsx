@@ -1,3 +1,4 @@
+import { boundedJSON } from "./bounded-json";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { api } from "./state";
@@ -44,7 +45,9 @@ export function ManagedWorktrees({ source, project }: { source: string; project:
   useEffect(() => {
     const abort = new AbortController();
     void api(base, undefined, abort.signal).then((result) => {
-      const { items } = z.object({ items: z.array(worktree) }).parse(result);
+      const response = result as { items?: unknown } | undefined;
+      if (!Array.isArray(response?.items)) throw Error("관리 Worktree 목록이 올바르지 않습니다.");
+      const items = response.items.map((item) => worktree.parse(boundedJSON(item, { values: 32, depth: 4 })));
       if (!abort.signal.aborted) setItems(items.filter(matches));
     }).catch(() => {
       if (!abort.signal.aborted) setNotice("관리 Worktree를 불러오지 못했습니다.");
