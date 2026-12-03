@@ -1,0 +1,991 @@
+"""Build and switch local ez-code releases without changing Native profiles."""
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import platform
+import re
+import secrets
+import shutil
+import sqlite3
+import stat
+import subprocess
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from instance import daemon_json, daemon_request
+
+SELECTED = object()
+PROVIDER_VERSIONS = {"v1": "1.19.6", "v2": "2.4.3"}
+PINNED = tuple(PROVIDER_VERSIONS.values())
+VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+JOURNAL = "release-transaction.json"
+
+
+def require(test, message):
+    if not test:
+        raise RuntimeError(message)
+
+
+def safe_version(value):
+    require(
+        isinstance(value, str) and VERSION.fullmatch(value), "Invalid release version"
+    )
+    return value
+
+
+def read(path):
+    with path.open() as file:
+        return json.load(file)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_json(path, value):
+    fd, name = tempfile.mkstemp(prefix=".release-", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "w") as file:
+            json.dump(value, file, indent=2, sort_keys=True)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
+        sync_directory(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def role_selection(root, role):
+    path = root / f"release-{role}.json"
+    if not path.exists():
+        return {"current": None, "previous": None}
+    selection = read(path)
+    for field in ("current", "previous"):
+        if selection.get(field) is not None:
+            safe_version(selection[field])
+    return selection
+
+
+def valid_role_executable(root, fallback, actual):
+    if actual == fallback:
+        return True
+    return (
+        len(actual.parts) == len(root.parts) + 3
+        and actual.parent.parent == root / "releases"
+        and VERSION.fullmatch(actual.parent.name)
+        and actual.name == "ez-code"
+    )
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def regular(path):
+    return stat.S_ISREG(path.lstat().st_mode)
+
+
+def payload_files(directory):
+    require(
+        directory.is_dir() and not directory.is_symlink(), "Invalid release directory"
+    )
+    frontend = directory / "web"
+    require(frontend.is_dir() and not frontend.is_symlink(), "Missing frontend")
+    files = {"ez-code": directory / "ez-code"}
+    require(
+        set(p.name for p in directory.iterdir()) <= {"ez-code", "web", "manifest.json"},
+        "Unexpected release content",
+    )
+    for path in frontend.rglob("*"):
+        require(not path.is_symlink(), "Release contains a symbolic link")
+        if not path.is_dir():
+            files[path.relative_to(directory).as_posix()] = path
+    require("web/index.html" in files, "Missing frontend index")
+    require(
+        all(regular(path) for path in files.values()),
+        "Release payload must contain regular files",
+    )
+    require(os.access(files["ez-code"], os.X_OK), "Release binary is not executable")
+    return files
+
+
+def contract(binary):
+    info = json.loads(subprocess.check_output([binary, "ipc-contract"], timeout=8))
+    require(
+        type(info.get("version")) is int and info["version"] > 0,
+        "Invalid IPC protocol version",
+    )
+    for key in ("provides", "requires"):
+        values = info.get(key)
+        require(
+            isinstance(values, list)
+            and all(isinstance(value, str) and value for value in values),
+            "Invalid IPC feature list",
+        )
+        require(len(values) == len(set(values)), "Duplicate IPC feature")
+    return info
+
+
+def verify(directory):
+    files = payload_files(directory)
+    manifest_path = directory / "manifest.json"
+    require(regular(manifest_path), "Release manifest must be a regular file")
+    manifest = read(manifest_path)
+    safe_version(manifest.get("version"))
+    require(
+        manifest.get("format") == 1
+        and manifest.get("platform") == [platform.system(), platform.machine()],
+        "Incompatible release format or platform",
+    )
+    for name in ("commit", "tree"):
+        require(
+            re.fullmatch(r"[0-9a-f]{40,64}", manifest.get(name, "")),
+            "Invalid Git origin in release manifest",
+        )
+    require(manifest.get("runtimes") == list(PINNED), "Unexpected Native runtime pins")
+    require(
+        manifest.get("files") == {name: digest(path) for name, path in files.items()},
+        "Release file checksum mismatch",
+    )
+    require(
+        manifest.get("ipc") == contract(files["ez-code"]),
+        "Release IPC contract does not match binary",
+    )
+    return manifest
+
+
+def installed(root, version):
+    folder = root / "releases" / safe_version(version)
+    manifest = verify(folder)
+    require(
+        manifest["version"] == version, "Release directory and manifest name differ"
+    )
+    return folder
+
+
+def wait(check, timeout, message):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+            if result:
+                return result
+        except (OSError, RuntimeError) as error:
+            last = str(error)
+        time.sleep(0.2)
+    raise RuntimeError(message + (f": {last}" if last else ""))
+
+
+def write_go_notices(source, web):
+    goroot = Path(subprocess.check_output(["go", "env", "GOROOT"], cwd=source, text=True).strip())
+    modules = subprocess.check_output(
+        ["go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}", "./cmd/ez-code"],
+        cwd=source, text=True,
+    ).splitlines()
+    with (web / "go-third-party-licenses.txt").open("w", encoding="utf-8") as out:
+        out.write("Go standard library\n\n" + (goroot / "LICENSE").read_text() + "\n")
+        for module in sorted(set(filter(None, modules))):
+            name, version, folder = module.split("|", 2)
+            if not version:
+                continue
+            sources = sorted(
+                file for file in Path(folder).iterdir()
+                if file.is_file() and file.name.lower().startswith(("license", "copying", "notice", "patents"))
+            )
+            require(sources, f"No packaged license found for {name} {version}")
+            for file in sources:
+                out.write(f"\n{name} {version} — {file.name}\n\n")
+                out.write(file.read_text(encoding="utf-8", errors="replace") + "\n")
+
+
+def build(repo, args):
+    version = safe_version(args.version)
+    output = Path(args.output).resolve()
+    require(
+        not output.exists() and not output.is_symlink(), "Choose a new output directory"
+    )
+    commit = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            repo,
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            f"{args.commit}^{{commit}}",
+        ],
+        text=True,
+    ).strip()
+    tree = subprocess.check_output(
+        ["git", "-C", repo, "rev-parse", commit + "^{tree}"], text=True
+    ).strip()
+    with tempfile.TemporaryDirectory(prefix="ez-release-source-") as private:
+        private = Path(private)
+        source = private / "source"
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "clone",
+                "--quiet",
+                "--no-hardlinks",
+                "--no-checkout",
+                "--",
+                repo,
+                source,
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-C",
+                source,
+                "checkout",
+                "--quiet",
+                "--detach",
+                commit,
+            ],
+            check=True,
+        )
+        require(
+            subprocess.check_output(["git", "-C", source, "status", "--porcelain"])
+            == b"",
+            "The isolated source checkout is not clean",
+        )
+        env = os.environ.copy()
+        env.pop("EZ_CODE_RELEASE_HOLD", None)
+        with tempfile.TemporaryDirectory(
+            prefix=".release-build-", dir=output.parent
+        ) as staging:
+            artifact = Path(staging) / "artifact"
+            artifact.mkdir()
+            subprocess.run(
+                [
+                    "go",
+                    "build",
+                    "-trimpath",
+                    "-buildvcs=true",
+                    "-o",
+                    artifact / "ez-code",
+                    "./cmd/ez-code",
+                ],
+                cwd=source,
+                env=env,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "pnpm",
+                    "-C",
+                    "web",
+                    "install",
+                    "--frozen-lockfile",
+                    "--ignore-scripts",
+                    "--store-dir",
+                    private / "pnpm-store",
+                ],
+                cwd=source,
+                env=env,
+                check=True,
+            )
+            subprocess.run(
+                ["pnpm", "-C", "web", "exec", "tsc", "--noEmit"],
+                cwd=source,
+                env=env,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "pnpm",
+                    "-C",
+                    "web",
+                    "exec",
+                    "vite",
+                    "build",
+                    "--outDir",
+                    artifact / "web",
+                ],
+                cwd=source,
+                env=env,
+                check=True,
+            )
+            write_go_notices(source, artifact / "web")
+            files = payload_files(artifact)
+            atomic_json(
+                artifact / "manifest.json",
+                {
+                    "format": 1,
+                    "version": version,
+                    "commit": commit,
+                    "tree": tree,
+                    "platform": [platform.system(), platform.machine()],
+                    "runtimes": list(PINNED),
+                    "ipc": contract(files["ez-code"]),
+                    "files": {name: digest(path) for name, path in files.items()},
+                },
+            )
+            verify(artifact)
+            publish(artifact, output)
+    print(output)
+
+
+def publish(source, destination):
+    require(
+        not destination.exists() and not destination.is_symlink(),
+        "Release version already exists",
+    )
+    for path in source.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as file:
+                os.fsync(file.fileno())
+    for path in sorted((p for p in source.rglob("*") if p.is_dir()), reverse=True):
+        sync_directory(path)
+    sync_directory(source)
+    source.rename(destination)
+    sync_directory(destination.parent)
+
+
+def stage(root, directory):
+    source = Path(directory).resolve(strict=True)
+    manifest = verify(source)
+    parent = root / "releases"
+    parent.mkdir(exist_ok=True)
+    destination = parent / manifest["version"]
+    if destination.exists():
+        require(
+            verify(destination) == manifest,
+            "Different artifact already has that version",
+        )
+        return manifest["version"]
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=parent) as temporary:
+        target = Path(temporary) / "artifact"
+        shutil.copytree(source, target, symlinks=True)
+        require(verify(target) == manifest, "Release changed during staging")
+        publish(target, destination)
+    return manifest["version"]
+
+
+def install(dev, args):
+    require(
+        dev.ISOLATED and os.environ.get("EZ_CODE_INSTANCE_ROOT"),
+        "Install requires an explicit dedicated EZ_CODE_INSTANCE_ROOT",
+    )
+    root = dev.root
+    allowed = {"control.lock", "release-install.json"}
+    marker = root / "release-install.json"
+    require(
+        marker.exists() or set(item.name for item in root.iterdir()) <= allowed,
+        "Install requires a fresh dedicated instance root",
+    )
+    require(
+        not dev.owned("daemon") and not dev.owned("gateway"), "This instance is running"
+    )
+    manifest = verify(Path(args.artifact).resolve(strict=True))
+    target = manifest["version"]
+    source = Path(args.runtimes).resolve(strict=True)
+    request = {"release": target, "runtimes": str(source), "providers": args.providers}
+    selected = (
+        PROVIDER_VERSIONS
+        if args.providers == "both"
+        else {args.providers: PROVIDER_VERSIONS[args.providers]}
+    )
+    if marker.exists():
+        recorded = read(marker)
+        recorded.setdefault("providers", "both")
+        require(
+            recorded == request,
+            "An incomplete installation has different inputs",
+        )
+    atomic_json(marker, request)
+    runtimes = root / "runtimes"
+    runtimes.mkdir(exist_ok=True)
+    for version in selected.values():
+        name = f"opencode-v{version}"
+        runtime = (source / name).resolve(strict=True)
+        receipt = runtime / "release.json"
+        require(regular(receipt), f"Missing pinned Native receipt for {name}")
+        entry = read(receipt)
+        require(
+            re.fullmatch(r"sha256:[0-9a-f]{64}", entry.get("digest", "")),
+            f"Invalid Native release receipt for {name}",
+        )
+        files = entry.get("files") or {}
+        require(
+            isinstance(files, dict) and entry.get("binary") in files,
+            f"Missing pinned Native release files for {name}",
+        )
+        for filename, checksum in files.items():
+            path = runtime / filename
+            require(
+                not filename.startswith("/")
+                and path.resolve(strict=True).is_relative_to(runtime),
+                "Invalid Native runtime manifest path",
+            )
+            require(
+                DIGEST.fullmatch(checksum)
+                and regular(path)
+                and digest(path) == checksum,
+                f"Native runtime checksum mismatch for {name}",
+            )
+        link = runtimes / name
+        if link.is_symlink():
+            require(
+                link.resolve(strict=True) == runtime, "Existing runtime link differs"
+            )
+        else:
+            link.symlink_to(runtime, target_is_directory=True)
+    sync_directory(runtimes)
+    stage(root, args.artifact)
+    subprocess.run(
+        [dev.repo / "scripts/setup-dev-providers.py", "--providers", args.providers],
+        check=True,
+    )
+    config = read(root / "providers.json")
+    require(
+        len(config) == len(selected)
+        and {item.get("protocol"): item.get("version") for item in config} == selected,
+        "Installed Provider registrations differ from the selected runtimes",
+    )
+    for role in ("daemon", "gateway"):
+        atomic_json(
+            root / f"release-{role}.json", {"current": target, "previous": None}
+        )
+    marker.unlink()
+    sync_directory(root)
+    print(f"Installed {target}. Start it with scripts/dev start.")
+
+
+def pending(root):
+    return (root / JOURNAL).exists()
+
+
+def save_transaction(root, transaction, phase):
+    transaction["phase"] = phase
+    atomic_json(root / JOURNAL, transaction)
+
+
+def clear_transaction(root):
+    (root / JOURNAL).unlink(missing_ok=True)
+    sync_directory(root)
+
+
+def running(dev, role):
+    if not dev.owned(role):
+        return False
+    binary = dev.role_paths(role)[0]
+    recorded = Path(dev.read(role + ".pid").get("exe", dev.exe))
+    require(recorded == binary, f"Running {role} differs from the selected release")
+    return True
+
+
+def read_daemon(dev):
+    identity = daemon_json("/ipc", timeout=4)
+    require(
+        dev.owned("daemon") == identity["pid"],
+        "Daemon IPC is not owned by this instance",
+    )
+    return identity
+
+
+def require_compatible(gateway, daemon):
+    require(
+        gateway["version"] == daemon["version"],
+        "Candidate and Gateway use different IPC versions",
+    )
+    missing = set(gateway["requires"]) - set(daemon["provides"])
+    require(
+        not missing, "Daemon lacks Gateway IPC features: " + ", ".join(sorted(missing))
+    )
+
+
+def preflight_daemon(dev, version):
+    current = read_daemon(dev)
+    binary, _ = dev.role_paths("daemon", version)
+    provides = contract(binary)
+    require(
+        "release-admission" in provides["provides"],
+        "Candidate Daemon lacks coordinated update admission",
+    )
+    require(
+        "release-admission" in current["features"],
+        "Running Daemon lacks update admission. Coordinated replacement is unavailable.",
+    )
+    selected_gateway, _ = dev.role_paths("gateway")
+    try:
+        needs = contract(selected_gateway)
+    except subprocess.CalledProcessError:
+        # The legacy Gateway negotiated with this running Daemon. Require
+        # the whole legacy feature offer if it cannot describe its subset.
+        subprocess.run([selected_gateway, "check-ipc"], check=True, timeout=10)
+        needs = {"version": current["version"], "requires": current["features"]}
+    require_compatible(needs, provides)
+    return provides
+
+
+def observe_gateway(dev, cfg, version):
+    _, web = dev.role_paths("gateway", version)
+    require(dev.owned("gateway"), "Gateway is not running from the selected instance")
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{cfg['Local']}/", timeout=5
+    ) as response:
+        received = hashlib.sha256(response.read()).hexdigest()
+    require(
+        received == digest(web / "index.html"), "Gateway served a different frontend"
+    )
+    # Check the initial JS payload as well as the index to detect stale bundles.
+    assets = sorted((web / "assets").glob("*.js"))
+    for asset in assets:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{cfg['Local']}/assets/{asset.name}", timeout=5
+        ) as response:
+            require(
+                hashlib.sha256(response.read()).hexdigest() == digest(asset),
+                "Gateway served a different frontend asset",
+            )
+
+
+def gateway_switch(dev, version):
+    previous = role_selection(dev.root, "gateway")
+    old = previous["current"]
+    require(
+        old != version and running(dev, "gateway"),
+        "Start the current Gateway before switching to a different release",
+    )
+    live = read_daemon(dev)
+    binary, _ = dev.role_paths("gateway", version)
+    subprocess.run([binary, "check-ipc"], check=True, timeout=10)
+    require(
+        read_daemon(dev)["epoch"] == live["epoch"],
+        "Daemon changed during Gateway preflight",
+    )
+    transaction = {"role": "gateway", "old": previous, "new": version}
+    save_transaction(dev.root, transaction, "prepared")
+    cfg = dev.access()
+    try:
+        dev.stop("gateway")
+        dev.start("gateway", cfg, version=version)
+        observe_gateway(dev, cfg, version)
+        require(
+            read_daemon(dev)["epoch"] == live["epoch"],
+            "Daemon changed during Gateway activation",
+        )
+        atomic_json(
+            dev.root / "release-gateway.json",
+            {"current": version, "previous": old, "rollbackAvailable": True},
+        )
+        clear_transaction(dev.root)
+    except BaseException:
+        recover(dev)
+        raise
+
+
+def admission(action, token):
+    status, _ = daemon_request(
+        "/ipc/update/admission", {"action": action, "token": token}, timeout=4
+    )
+    if status == 409:
+        return False
+    require(status == 204, f"Daemon refused {action} (HTTP {status})")
+    return True
+
+
+def checkpoint():
+    row = daemon_json("/ipc/update/admission", timeout=4)
+    require(
+        type(row.get("watermark")) is int and row["watermark"] >= 0,
+        "Invalid Daemon activity watermark",
+    )
+    return row
+
+
+def update_ready():
+    ready = daemon_json("/ipc/update-readiness?proof=release", timeout=25)
+    if not ready["ready"]:
+        raise RuntimeError("Daemon update blocked: " + "; ".join(ready["blockers"]))
+    return True
+
+
+@contextlib.contextmanager
+def database_exclusion(root):
+    with (root / "daemon.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("Daemon still owns the registry database") from error
+        yield
+
+
+def sqlite_copy(source, destination):
+    require(regular(source), "Registry backup source is not a regular file")
+    fd, name = tempfile.mkstemp(prefix=".registry-", dir=destination.parent)
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        with (
+            contextlib.closing(
+                sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
+            ) as original,
+            contextlib.closing(sqlite3.connect(temporary)) as target,
+        ):
+            original.backup(target)
+            require(
+                target.execute("PRAGMA integrity_check").fetchall() == [("ok",)],
+                "Registry SQLite integrity check failed",
+            )
+            target.execute("PRAGMA journal_mode=DELETE").fetchall()
+        with temporary.open("rb") as file:
+            os.fsync(file.fileno())
+        temporary.replace(destination)
+        sync_directory(destination.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def restore(root, snapshot):
+    database = root / "projects.sqlite"
+    with tempfile.TemporaryDirectory(prefix=".restore-", dir=root) as directory:
+        repaired = Path(directory) / "projects.sqlite"
+        sqlite_copy(snapshot, repaired)
+        # The existing copy was already backed up, and the daemon.lock is held.
+        # Detach its WAL/SHM before binding the restored main database to this name.
+        for suffix in ("-wal", "-shm", "-journal"):
+            (root / (database.name + suffix)).unlink(missing_ok=True)
+        repaired.replace(database)
+        sync_directory(root)
+
+
+def backup_path(root, name):
+    require(
+        isinstance(name, str) and re.fullmatch(r"[0-9a-f]{32}\.sqlite", name),
+        "Invalid registry backup name",
+    )
+    return root / "release-backups" / name
+
+
+def start_held(dev, cfg, version, token, watermark, ipc):
+    dev.start("daemon", cfg, version=version, hold=token)
+    hello = read_daemon(dev)
+    require(
+        hello["version"] == ipc["version"]
+        and set(hello["features"]) == set(ipc["provides"]),
+        "Candidate Daemon IPC differs from exact release contract",
+    )
+    current = checkpoint()
+    require(
+        current == {"frozen": True, "watermark": watermark},
+        "Candidate Daemon did not preserve the frozen activity watermark",
+    )
+    wait(update_ready, 65, "Candidate Daemon did not become ready")
+
+
+def activate_daemon(dev, version, rollback=False):
+    root = dev.root
+    previous = role_selection(root, "daemon")
+    old = previous["current"]
+    require(
+        old != version and running(dev, "daemon"),
+        "Start the selected Daemon before switching to a different release",
+    )
+    if dev.owned("gateway"):
+        running(dev, "gateway")
+    ipc = preflight_daemon(dev, version)
+    current_ipc = contract(dev.role_paths("daemon")[0])
+    old_identity = read_daemon(dev)
+    require(
+        old_identity["version"] == current_ipc["version"]
+        and set(old_identity["features"]) == set(current_ipc["provides"]),
+        "Running Daemon IPC differs from the current release contract",
+    )
+    read_before = checkpoint()
+    require(not read_before["frozen"], "Daemon admission is already frozen")
+    # Check before a write fence so an active job is never interrupted.
+    update_ready()
+    if rollback:
+        receipt = previous.get("rollback")
+        require(
+            isinstance(receipt, dict)
+            and receipt["from"] == old
+            and receipt["to"] == version,
+            "No compatible rollback checkpoint",
+        )
+        source = backup_path(root, receipt["backup"])
+        require(
+            regular(source) and digest(source) == receipt["digest"],
+            "Rollback checkpoint failed checksum verification",
+        )
+        require(
+            read_before["watermark"] == receipt["watermark"],
+            "Newer activity was recorded. Keep this release and apply a forward fix.",
+        )
+    backup_dir = root / "release-backups"
+    backup_dir.mkdir(exist_ok=True)
+    token = secrets.token_hex(32)
+    backup = secrets.token_hex(16) + ".sqlite"
+    transaction = {
+        "role": "daemon",
+        "old": previous,
+        "new": version,
+        "token": token,
+        "backup": backup,
+        "oldIPC": current_ipc,
+        "newIPC": ipc,
+        "rollback": rollback,
+    }
+    save_transaction(root, transaction, "draining")
+    cfg = dev.access()
+    try:
+        wait(
+            lambda: admission("freeze", token),
+            12,
+            "Daemon did not drain admitted requests",
+        )
+        frozen = checkpoint()
+        require(
+            frozen["frozen"] and read_daemon(dev)["epoch"] == old_identity["epoch"],
+            "Daemon changed during drain",
+        )
+        if rollback:
+            require(
+                frozen["watermark"] == receipt["watermark"],
+                "Newer activity was recorded after the rollback checkpoint",
+            )
+        transaction["watermark"] = frozen["watermark"]
+        update_ready()
+        save_transaction(root, transaction, "stopping")
+        dev.stop("daemon")
+        with database_exclusion(root):
+            sqlite_copy(root / "projects.sqlite", backup_path(root, backup))
+            transaction["backupDigest"] = digest(backup_path(root, backup))
+            save_transaction(root, transaction, "backed-up")
+            if rollback:
+                restore(root, source)
+        save_transaction(root, transaction, "starting")
+        start_held(dev, cfg, version, token, transaction["watermark"], ipc)
+        selected = {
+            "current": version,
+            "previous": old,
+            "rollbackAvailable": not rollback,
+        }
+        if not rollback:
+            selected["rollback"] = {
+                "from": version,
+                "to": old,
+                "backup": backup,
+                "digest": transaction["backupDigest"],
+                "watermark": transaction["watermark"],
+            }
+        transaction["selected"] = selected
+        # From this point recovery finishes activating the verified candidate.
+        # A response lost during thaw must never initiate a database restore.
+        save_transaction(root, transaction, "accept")
+        finish_activation(dev, transaction)
+    except BaseException:
+        recover(dev)
+        raise
+
+
+def finish_activation(dev, transaction):
+    root = dev.root
+    if not dev.owned("daemon"):
+        start_held(
+            dev,
+            dev.access(),
+            transaction["new"],
+            transaction["token"],
+            transaction["watermark"],
+            transaction["newIPC"],
+        )
+    else:
+        require(
+            Path(dev.read("daemon.pid").get("exe", dev.exe))
+            == dev.role_paths("daemon", transaction["new"])[0],
+            "Unexpected Daemon in activation recovery",
+        )
+        hello = read_daemon(dev)
+        ipc = transaction["newIPC"]
+        require(
+            hello["version"] == ipc["version"]
+            and set(hello["features"]) == set(ipc["provides"]),
+            "Daemon recovery found a different IPC contract",
+        )
+    state = checkpoint()
+    require(
+        not state["frozen"] or state["watermark"] == transaction["watermark"],
+        "Frozen Daemon recovery found a different activity watermark",
+    )
+    atomic_json(root / "release-daemon.json", transaction["selected"])
+    if state["frozen"]:
+        wait(
+            lambda: admission("thaw", transaction["token"]),
+            12,
+            "Candidate Daemon remains frozen",
+        )
+    clear_transaction(root)
+
+
+def recover(dev):
+    root = dev.root
+    if not pending(root):
+        return
+    tx = read(root / JOURNAL)
+    role = tx["role"]
+    if role == "gateway":
+        old = tx["old"]
+        dev.stop(role)
+        dev.start(role, dev.access(), version=old["current"])
+        observe_gateway(dev, dev.access(), old["current"])
+        atomic_json(root / "release-gateway.json", old)
+        clear_transaction(root)
+        return
+    require(role == "daemon", "Unrecognized release recovery journal")
+    if tx["phase"] == "accept":
+        finish_activation(dev, tx)
+        return
+    if tx["phase"] in ("draining", "stopping") and dev.owned("daemon"):
+        require(
+            Path(dev.read("daemon.pid").get("exe", dev.exe))
+            == dev.role_paths("daemon", tx["old"]["current"])[0],
+            "Daemon no longer matches the previous release",
+        )
+        read_daemon(dev)
+        if checkpoint()["frozen"]:
+            wait(
+                lambda: admission("thaw", tx["token"]),
+                12,
+                "Previous Daemon remains frozen",
+            )
+        clear_transaction(root)
+        return
+    old = tx["old"]
+    if tx["phase"] in ("backed-up", "starting"):
+        old_copy = backup_path(root, tx["backup"])
+        require(
+            regular(old_copy) and digest(old_copy) == tx["backupDigest"],
+            "Registry recovery checkpoint is unavailable",
+        )
+        if dev.owned("daemon"):
+            require(
+                read_daemon(dev)["pid"] == dev.owned("daemon")
+                and checkpoint() == {"frozen": True, "watermark": tx["watermark"]},
+                "Candidate may have admitted new work; preserve the current database",
+            )
+            update_ready()
+            dev.stop("daemon")
+        with database_exclusion(root):
+            restore(root, old_copy)
+    if "watermark" in tx:
+        start_held(
+            dev,
+            dev.access(),
+            old["current"],
+            tx["token"],
+            tx["watermark"],
+            tx["oldIPC"],
+        )
+        wait(
+            lambda: admission("thaw", tx["token"]),
+            12,
+            "Recovered Daemon remains frozen",
+        )
+    else:
+        dev.start("daemon", dev.access(), version=old["current"])
+    atomic_json(root / "release-daemon.json", old)
+    clear_transaction(root)
+
+
+def add_commands(commands):
+    top = commands.add_parser(
+        "release", help="build and switch versioned local releases"
+    )
+    actions = top.add_subparsers(dest="action", required=True)
+    build_parser = actions.add_parser("build")
+    build_parser.add_argument("version")
+    build_parser.add_argument("--commit", default="HEAD")
+    build_parser.add_argument("--output", required=True)
+    install_parser = actions.add_parser("install")
+    install_parser.add_argument("artifact")
+    install_parser.add_argument("--runtimes", required=True)
+    install_parser.add_argument(
+        "--providers",
+        choices=(*PROVIDER_VERSIONS, "both"),
+        default="both",
+        help="Native Providers for the new instance (default: both)",
+    )
+    actions.add_parser("stage").add_argument("artifact")
+    actions.add_parser("status")
+    actions.add_parser("recover")
+    for action in ("activate", "rollback"):
+        operation = actions.add_parser(action)
+        operation.add_argument("role", choices=("gateway", "daemon"))
+        if action == "activate":
+            operation.add_argument("version")
+
+
+def run(dev, args):
+    root = dev.root
+    if args.action == "status":
+        print(
+            json.dumps(
+                {
+                    role: {**role_selection(root, role), "pid": dev.owned(role)}
+                    for role in ("daemon", "gateway")
+                },
+                indent=2,
+            )
+        )
+        if pending(root):
+            print(
+                "An incomplete release switch requires scripts/dev release recover.",
+                flush=True,
+            )
+        return
+    if args.action == "recover":
+        recover(dev)
+        return
+    require(
+        not pending(root),
+        "Complete the interrupted switch with scripts/dev release recover",
+    )
+    if args.action == "install":
+        install(dev, args)
+        return
+    if args.action == "stage":
+        print(stage(root, args.artifact))
+        return
+    require(
+        not (root / "release-install.json").exists(),
+        "Complete installation by repeating scripts/dev release install",
+    )
+    previous = role_selection(root, args.role)
+    rollback = args.action == "rollback"
+    if rollback:
+        version = previous.get("previous")
+        require(
+            previous.get("rollbackAvailable") or version is not None,
+            "No previous role release",
+        )
+    else:
+        version = safe_version(args.version)
+    if args.role == "gateway":
+        gateway_switch(dev, version)
+    else:
+        activate_daemon(dev, version, rollback)
+    print(f"{args.role}: {version or 'legacy development build'}")

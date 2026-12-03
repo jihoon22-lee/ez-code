@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 os.umask(0o077)
 repo = Path(__file__).resolve().parents[1]
+import release
 from instance import ISOLATED, daemon_json, daemon_request
 from instance import ROOT as root
 
@@ -52,7 +53,10 @@ def owned(role):
     except FileNotFoundError:
         return None
     current = identity(item["pid"])
-    if current and current == (item["start"], [os.fsencode(exe), role.encode()]):
+    executable = Path(item.get("exe", exe))
+    if not release.valid_role_executable(root, exe, executable):
+        return None
+    if current and current == (item["start"], [os.fsencode(executable), role.encode()]):
         return item["pid"]
     return None
 
@@ -61,7 +65,18 @@ def stop(role, hard=False):
     pid = owned(role)
     if not pid:
         return
-    os.kill(pid, signal.SIGKILL if hard else signal.SIGTERM)
+    try:
+        descriptor = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return
+    try:
+        if owned(role) != pid:
+            return
+        signal.pidfd_send_signal(descriptor, signal.SIGKILL if hard else signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    finally:
+        os.close(descriptor)
     for _ in range(100):
         if owned(role) is None:
             return
@@ -119,12 +134,17 @@ def access():
     return cfg
 
 
-def start(role, cfg):
+def start(role, cfg, *, hold=None, version=release.SELECTED):
     if owned(role):
         return
-    args = [exe, role]
+    executable, dist = role_paths(role, version)
+    args = [executable, role]
     if role == "gateway":
-        args.append(root / "build/web" if ISOLATED else repo / "web/dist")
+        args.append(dist)
+    env = os.environ.copy()
+    env.pop("EZ_CODE_RELEASE_HOLD", None)
+    if hold is not None:
+        env["EZ_CODE_RELEASE_HOLD"] = hold
     with (root / (role + ".log")).open("ab") as log:
         proc = subprocess.Popen(
             args,
@@ -132,17 +152,19 @@ def start(role, cfg):
             stdout=log,
             stderr=log,
             stdin=subprocess.DEVNULL,
+            env=env,
         )
     current = identity(proc.pid)
     if not current:
         raise RuntimeError(f"{role} exited on startup")
-    save(role + ".pid", dict(pid=proc.pid, start=current[0]))
+    save(role + ".pid", dict(pid=proc.pid, start=current[0], exe=str(executable)))
     for _ in range(400):
         if proc.poll() is not None:
             raise RuntimeError(f"{role} exited. See {root}/{role}.log")
         try:
             if role == "daemon":
-                daemon_json("/ipc", timeout=1)
+                if daemon_json("/ipc", timeout=1)["pid"] != proc.pid:
+                    raise RuntimeError("Unexpected daemon PID")
             else:
                 with urllib.request.urlopen(
                     f"http://127.0.0.1:{cfg['Local']}/", timeout=1
@@ -151,8 +173,19 @@ def start(role, cfg):
             return
         except (RuntimeError, OSError):
             time.sleep(0.15)
-    stop(role)
+    if hold is None:
+        stop(role)
     raise RuntimeError(f"{role} readiness timed out")
+
+
+def role_paths(role, version=release.SELECTED):
+    fallback = root / "build/web" if ISOLATED else repo / "web/dist"
+    if version is release.SELECTED:
+        version = release.role_selection(root, role)["current"]
+    if version is None:
+        return exe, fallback
+    artifact = release.installed(root, version)
+    return artifact / "ez-code", artifact / "web"
 
 
 def urls(cfg):
@@ -236,8 +269,12 @@ def main():
             operation.add_argument(
                 "--confirm", metavar="TOKEN", help="accept the listed interruptions"
             )
+    release.add_commands(commands)
     args = parser.parse_args()
     command = args.command
+    if command == "release" and args.action == "build":
+        release.build(repo, args)
+        return
     if command == "provider":
         try:
             provider_control(args)
@@ -247,6 +284,21 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     lock = (root / "control.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX)
+    if command == "release":
+        release.run(sys.modules[__name__], args)
+        return
+    if release.pending(root) and command in {
+        "start",
+        "restart",
+        "stop",
+        "stop-daemon",
+        "stop-all",
+    }:
+        raise RuntimeError("Run scripts/dev release recover before changing processes")
+    if command in {"start", "restart"} and (root / "release-install.json").exists():
+        raise RuntimeError(
+            "Complete installation by repeating scripts/dev release install"
+        )
     if command == "check-idle":
         info = daemon_json("/ipc/update-readiness")
         if not info["ready"]:
@@ -311,7 +363,7 @@ def main():
     if command == "restart":
         if not owned("daemon"):
             raise RuntimeError("daemon is offline")
-        subprocess.run([exe, "check-ipc"], check=True)
+        subprocess.run([role_paths("gateway")[0], "check-ipc"], check=True)
         stop("gateway")
     else:
         start("daemon", cfg)
@@ -320,4 +372,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Build and exercise local releases from private Git fixture commits."""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def git(directory, *args):
+    return subprocess.check_output(
+        ["git", "-C", directory, "-c", "core.hooksPath=/dev/null", *args],
+        text=True,
+    ).strip()
+
+
+def edit(directory, path, find, replacement):
+    file = directory / path
+    source = file.read_text()
+    if source.count(find) != 1:
+        raise RuntimeError(f"Cannot locate the release fixture anchor in {path}")
+    file.write_text(source.replace(find, replacement))
+
+
+def commit(source, name):
+    git(
+        source,
+        "-c",
+        "user.name=Release fixture",
+        "-c",
+        "user.email=release@example.invalid",
+        "commit",
+        "-qam",
+        name,
+    )
+    return git(source, "rev-parse", "HEAD")
+
+
+def artifacts(source, root):
+    baseline = git(source, "rev-parse", "HEAD")
+    registry = "internal/ade/projects.go"
+    schema = (source / registry).read_text()
+    match = re.search(r"PRAGMA user_version=(\d+)", schema)
+    if not match:
+        raise RuntimeError("Cannot locate the current registry version")
+    old, new = int(match[1]), int(match[1]) + 1
+    edit(source, registry, f"if version > {old} {{", f"if version > {new} {{")
+    edit(
+        source,
+        registry,
+        f"PRAGMA user_version={old}",
+        "CREATE TABLE IF NOT EXISTS release_fixture_migration "
+        f"(id INTEGER PRIMARY KEY); PRAGMA user_version={new}",
+    )
+    current_case = f"case {old}:\n\t\treturn tx.Commit()"
+    if current_case in schema:
+        edit(source, registry, current_case, f"case {new}:\n\t\treturn tx.Commit()")
+    edit(source, "web/index.html", "</title>", " · release smoke</title>")
+    candidate = commit(source, "Release fixture with new frontend and registry schema")
+    gateway = "internal/ade/gateway.go"
+    wire = re.search(r"const ipcVersion = (\d+)", (source / gateway).read_text())
+    if not wire:
+        raise RuntimeError("Cannot locate the IPC protocol version")
+    edit(source, gateway, wire[0], f"const ipcVersion = {int(wire[1]) + 1}")
+    incompatible = commit(source, "Incompatible IPC fixture")
+    git(source, "reset", "--hard", candidate)
+    edit(
+        source,
+        "internal/ade/server.go",
+        "\ts.registry = registry\n",
+        '\ts.registry = registry\n\treturn errors.New("fixture failure after database migration")\n',
+    )
+    failed = commit(source, "Fixture failing after registry migration")
+    outputs = []
+    for label, revision in zip(
+        ("baseline", "candidate", "incompatible", "failed"),
+        (baseline, candidate, incompatible, failed),
+        strict=True,
+    ):
+        output = root / label
+        subprocess.run(
+            [
+                source / "scripts/dev",
+                "release",
+                "build",
+                label,
+                "--commit",
+                revision,
+                "--output",
+                output,
+            ],
+            cwd=source,
+            check=True,
+        )
+        outputs.append(output)
+    return outputs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--commit", default="HEAD")
+    parser.add_argument("--runtimes", type=Path, required=True)
+    parser.add_argument(
+        "--providers", choices=("v1", "v2", "both", "all"), default="all"
+    )
+    args = parser.parse_args()
+    revision = git(
+        REPO, "rev-parse", "--verify", "--end-of-options", args.commit + "^{commit}"
+    )
+    root = Path(tempfile.mkdtemp(prefix="ez-release-test-"))
+    try:
+        source = root / "source"
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "clone",
+                "--quiet",
+                "--no-hardlinks",
+                "--no-checkout",
+                "--",
+                REPO,
+                source,
+            ],
+            check=True,
+        )
+        git(source, "checkout", "--quiet", "--detach", revision)
+        outputs = artifacts(source, root)
+        selections = (
+            ("both", "v1", "v2") if args.providers == "all" else (args.providers,)
+        )
+        for selection in selections:
+            subprocess.run(
+                [
+                    "python3",
+                    REPO / "scripts/release-test.py",
+                    *outputs,
+                    "--runtimes",
+                    args.runtimes.resolve(),
+                    "--providers",
+                    selection,
+                ],
+                env={
+                    **os.environ,
+                    "EZ_CODE_INSTANCE_ROOT": str(root / selection),
+                    "EZ_CODE_TEST_MODEL_CONTROL": "1",
+                },
+                check=True,
+            )
+
+    except BaseException:
+        print(f"Release fixture retained for inspection at {root}", flush=True)
+        raise
+    else:
+        shutil.rmtree(root)
+
+
+if __name__ == "__main__":
+    main()

@@ -80,7 +80,7 @@ make start
 | `./scripts/check-dev-providers.py` | 실행 파일·열린 DB·로그·Workspace를 점검하고 임시 세션 CRUD 및 목록 격리 확인 |
 | `make smoke` | 단독·동시 실행, 시작 실패 복구, Gateway 강제 종료 및 브라우저 조작을 전용 인스턴스에서 검증 |
 
-Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright install chromium`으로 사용자 브라우저 캐시에 설치합니다. 스모크 테스트는 데모 세션을 만들고 임시 Gateway와 Daemon의 재시작, 실제 GitHub 복제와 프로젝트 필터를 검증한 뒤 임시 인스턴스를 정리합니다. Daemon 실행 파일을 업데이트할 때는 실행 중인 작업이 끝난 뒤 `make stop-all && make start`를 사용합니다.
+Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright install chromium`으로 사용자 브라우저 캐시에 설치합니다. 스모크 테스트는 데모 세션을 만들고 임시 Gateway와 Daemon의 재시작, 실제 GitHub 복제와 프로젝트 필터를 검증한 뒤 임시 인스턴스를 정리합니다. 운영 인스턴스의 버전 교체에는 아래 로컬 릴리스 절차를 사용합니다.
 
 등록 목록은 전용 루트의 projects.sqlite, 복제본은 projects/소유자/저장소에 저장합니다. 기존 데모 세션은 demo 프로젝트에서 확인할 수 있습니다.
 
@@ -103,6 +103,39 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 ## 성능과 복구 시험
 
 `make perf-native`는 전용 프로필의 두 실제 OpenCode와 로컬 결정적 모델을 사용해 세션 100개, 표시할 메시지 1만 개와 파일 1,100개에서 측정합니다. `make perf-soak`는 두 모델 스트림이 동시에 열린 시점부터 1시간 동안 실행하며 Native 이벤트 연결과 Gateway를 중단하고 복구합니다. 결과는 명령이 출력한 사용자 캐시의 전용 디렉터리에 저장합니다. 기존 세션을 그대로 두고 실행할 수 있습니다.
+
+## 로컬 릴리스 설치와 업데이트
+
+실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
+
+현재 체크아웃에서 릴리스를 만들고 별도의 새 루트에 설치하는 예입니다. 아래 버전명과 경로는 로컬에서 선택할 수 있습니다. `--providers v1` 또는 `--providers v2`를 지정하면 해당 버전 하나만 준비합니다.
+
+```sh
+candidate="$HOME/.local/share/ez-code-releases/v0.1.0-rc.1"
+mkdir -p "$(dirname "$candidate")"
+./scripts/dev release build v0.1.0-rc.1 --commit HEAD --output "$candidate"
+
+export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-preview"
+./scripts/dev release install "$candidate" --runtimes "$HOME/.local/share/ez-code-dev/runtimes" --providers both
+./scripts/dev start
+./scripts/dev release status
+```
+
+전용 테스트 루트는 로컬 접속용입니다. 운영 인스턴스를 관리할 때는 해당 루트를 선택하거나 새 셸에서 기본값을 사용하세요. 이미 설치한 인스턴스에 다음 버전을 반영할 때는 릴리스 디렉터리를 `stage`하고 역할별로 활성화합니다.
+
+```sh
+./scripts/dev release stage "$candidate"
+./scripts/dev release activate gateway v0.1.0-rc.1
+./scripts/dev check-idle
+./scripts/dev release activate daemon v0.1.0-rc.1
+./scripts/dev release status
+```
+
+Gateway는 기존 Daemon과 호환되는지 먼저 확인합니다. 열린 터미널이나 Agent 실행 중에도 Gateway만 교체하거나 `./scripts/dev release rollback gateway`로 이전 웹 버전을 복구할 수 있습니다. Daemon 교체는 새 작업 접수를 잠그고 Native 실행·백그라운드 Job·입력 요청·PTY·워크플로의 상태를 확인한 뒤 SQLite를 백업합니다.
+
+이전 Daemon과 레지스트리로 돌아가려면 `./scripts/dev release rollback daemon`을 사용하세요. 새 버전이 추가 작업을 접수한 경우 자동 복원을 보류하고 현재 DB와 백업을 보존합니다. 업데이트 도중 중단된 경우 `./scripts/dev release recover`로 트랜잭션을 복구합니다. Native 프로필과 대화 이력은 별도로 유지합니다. 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
+
+`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 단일·복수 Provider의 설치, 역할별 업데이트 및 롤백을 검사합니다.
 
 ## 오픈소스 고지
 

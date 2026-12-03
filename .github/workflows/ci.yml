@@ -54,3 +54,27 @@ jobs:
           echo "$RUNNER_TEMP/ez-tools/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm -C web install --frozen-lockfile
       - run: pnpm -C web build && pnpm -C web test
+
+  release:
+    name: Local release install, update and rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install build tools in the runner temporary directory
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ez-release-tools" pnpm@9.15.9
+          echo "$RUNNER_TEMP/ez-release-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Exercise release packages in private instances
+        env:
+          EZ_RELEASE_API_TOKEN: ${{ github.token }}
+        run: |
+          fixtures=$(mktemp -d)
+          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers both
+          ./scripts/release-smoke --runtimes "$fixtures/runtimes"

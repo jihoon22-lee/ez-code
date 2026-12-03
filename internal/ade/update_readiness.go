@@ -1,15 +1,28 @@
 package ade
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 )
 
 // Updates first check both the Native activity feeds and daemon-owned work.
 // The result describes this instant; deployment checks again after closing ingress.
 func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 	blockers := []string{}
+	var directories map[string]bool
+	if r.URL.Query().Get("proof") == "release" {
+		directories = map[string]bool{}
+		s.mu.Lock()
+		for _, project := range s.projects {
+			for _, workspace := range project.Workspaces {
+				directories[workspace.Directory] = true
+			}
+		}
+		s.mu.Unlock()
+	}
 	for _, p := range s.providerList() {
 		control := s.controls[p.ID]
 		if control == nil || !control.admission.TryRLock() {
@@ -21,8 +34,21 @@ func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 		running := lifecycle == "running" && s.providers[p.ID].epoch == p.epoch && s.health[p.ID].API && s.health[p.ID].Stream
 		s.mu.Unlock()
 		if running {
-			for _, impact := range s.impact(r.Context(), p) {
+			impacts := s.impact(r.Context(), p)
+			for _, impact := range impacts {
 				blockers = append(blockers, p.Name+" · "+impact.Title+" · "+impact.Reason)
+			}
+			if len(impacts) == 0 && directories != nil && p.v2() {
+				scoped := directories
+				if len(scoped) == 0 {
+					scoped = map[string]bool{p.workspace: true}
+				}
+				probe, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+				err := workflowNativeIdle(probe, p, scoped, "")
+				cancel()
+				if err != nil {
+					blockers = append(blockers, p.Name+" · Native 받은 작업이나 백그라운드 작업 확인 필요")
+				}
 			}
 		} else if lifecycle != "stopped" {
 			blockers = append(blockers, p.Name+" 실행 상태 확인 필요")
