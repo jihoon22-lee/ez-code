@@ -16,17 +16,18 @@ import (
 )
 
 type Session struct {
-	Model     string    `json:"model,omitempty"`
-	Workspace string    `json:"workspace"`
-	Attention Attention `json:"attention"`
-	Key       string    `json:"key"`
-	Project   string    `json:"project"`
-	Native    string    `json:"native"`
-	Provider  string    `json:"provider"`
-	Title     string    `json:"title"`
-	Agent     string    `json:"agent"`
-	Status    string    `json:"status"`
-	Updated   int64     `json:"updated"`
+	ParentNative string    `json:"parentNative,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	Workspace    string    `json:"workspace"`
+	Attention    Attention `json:"attention"`
+	Key          string    `json:"key"`
+	Project      string    `json:"project"`
+	Native       string    `json:"native"`
+	Provider     string    `json:"provider"`
+	Title        string    `json:"title"`
+	Agent        string    `json:"agent"`
+	Status       string    `json:"status"`
+	Updated      int64     `json:"updated"`
 }
 type Health struct {
 	Process bool `json:"process"`
@@ -43,30 +44,32 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
-	controls    map[string]*providerControl
-	background  sync.WaitGroup
-	cacheDirty  map[string]bool
-	cacheWrite  sync.Mutex
-	scopeLocks  map[string]*scopeRefresh
-	projectLife map[string]*sync.RWMutex
-	submitting  map[string]bool
-	mu          sync.Mutex
-	generation  string
-	projects    map[string]Project
-	registry    *projectRegistry
-	providers   map[string]*Provider
-	health      map[string]Health
-	live        map[string]Message
-	textParts   map[string]string
-	sessions    map[string]Session
-	revision    uint64
-	history     []Event
-	wake        chan struct{}
-	requests    atomic.Uint64
+	executions      map[string]*sessionExecution
+	dirtyExecutions map[string]bool
+	controls        map[string]*providerControl
+	background      sync.WaitGroup
+	cacheDirty      map[string]bool
+	cacheWrite      sync.Mutex
+	scopeLocks      map[string]*scopeRefresh
+	projectLife     map[string]*sync.RWMutex
+	submitting      map[string]bool
+	mu              sync.Mutex
+	generation      string
+	projects        map[string]Project
+	registry        *projectRegistry
+	providers       map[string]*Provider
+	health          map[string]Health
+	live            map[string]Message
+	textParts       map[string]string
+	sessions        map[string]Session
+	revision        uint64
+	history         []Event
+	wake            chan struct{}
+	requests        atomic.Uint64
 }
 
 func newState() *State {
-	return &State{cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	return &State{dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 }
 func (s *State) projectLock(id string) *sync.RWMutex {
 	s.mu.Lock()
@@ -118,7 +121,8 @@ func (s *State) providerViews() []obj {
 	result := []obj{}
 	for k, p := range s.providers {
 		choices := p.choices()
-		v := obj{"id": k, "name": p.Name, "version": p.Version, "agents": choices.agents, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
+		v := obj{"id": k, "capabilities": obj{"jobs": jobs}, "name": p.Name, "version": p.Version, "agents": choices.agents, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
 		if c := s.controls[k]; c != nil {
 			v["lifecycle"] = c.lifecycle
 			v["error"] = c.problem
@@ -185,6 +189,10 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		next.Model = old.Model
 	}
 	next.Workspace = p.workspaceID
+	next.ParentNative = str(m["parentID"])
+	if next.ParentNative == "" {
+		next.ParentNative = old.ParentNative
+	}
 	next.Attention = old.Attention
 	if observation != nil {
 		next.Attention = *observation
@@ -196,6 +204,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		s.sessions[key] = next
 		s.emit("", "session", next)
 	}
+	s.observeExecutionSummary(p, next)
 }
 func (s *State) cloneDirectory() string {
 	if s.registry == nil {
@@ -345,6 +354,8 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	return nil
 }
 func (s *State) removeSession(key string) {
+	delete(s.executions, key)
+	s.dirtyExecutions[key] = true
 	delete(s.sessions, key)
 	delete(s.live, key)
 	delete(s.textParts, key)
@@ -432,6 +443,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 		}
 		if batch.resync && ctx.Err() == nil {
 			s.mu.Lock()
+			s.queueExecutionRecovery(p)
 			s.emit("", "resync", nil)
 			s.mu.Unlock()
 		}
@@ -443,6 +455,9 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 	defer func() { cancel(); workers.Wait() }()
 	queue := &refreshQueue{wake: make(chan struct{}, 1)}
 	workers.Go(func() { s.refreshNative(ctx, p, queue) })
+	if p.recovery != nil {
+		workers.Go(func() { s.recoverExecutions(ctx, p) })
+	}
 	ch := make(chan obj, 256)
 	workers.Go(func() {
 		for ctx.Err() == nil {
@@ -514,6 +529,9 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 	}
 	lifecycle := typ == "session.created" || typ == "session.updated" || typ == "session.deleted" || typ == "session.renamed" || typ == "session.agent.selected" || typ == "session.model.selected"
 	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "question.") || strings.HasPrefix(typ, "form.")
+	if id == "" && typ == "experimental.job.updated" {
+		id = str(object(data["info"])["sessionID"])
+	}
 	if lifecycle && id == "" {
 		id = str(object(data["info"])["id"])
 	}
@@ -524,6 +542,12 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.sessions[key]
+	if current := s.providers[p.ID]; current != nil && current.epoch != p.epoch {
+		return nil
+	}
+	if ok {
+		s.observeExecutionEvent(p, row, typ, data, e)
+	}
 	if lifecycle || attention {
 		scope := s.eventScope(p, e, data, row)
 		if scope != nil {
@@ -629,6 +653,7 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 		row.Status = status
 		s.sessions[key] = row
 		s.emit("", "session", row)
+		s.observeChild(p, row, "sse."+typ, time.Now().UnixMilli())
 	}
 	// Send only selected session detail notices; canonical history comes from native REST.
 	if strings.HasPrefix(typ, "message.") || strings.HasPrefix(typ, "session.") {
@@ -692,10 +717,10 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
-	fl := w.(http.Flusher)
-	send := func(n uint64, kind string, b []byte) {
-		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
-		fmt.Fprintf(w, "id: %s:%d\nevent: %s\ndata: %s\n\n", s.generation, n, kind, b)
+	writer := http.NewResponseController(w)
+	send := func(n uint64, kind string, b []byte) error {
+		_, err := fmt.Fprintf(w, "id: %s:%d\nevent: %s\ndata: %s\n\n", s.generation, n, kind, b)
+		return err
 	}
 	heartbeat := time.NewTicker(12 * time.Second)
 	defer heartbeat.Stop()
@@ -717,23 +742,34 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.Unlock()
+		_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		if reset {
-			send(rev, "snapshot", snapshot)
+			if send(rev, "snapshot", snapshot) != nil {
+				return
+			}
 		} else {
 			for _, e := range pending {
-				send(e.Seq, e.Kind, e.Data)
+				if send(e.Seq, e.Kind, e.Data) != nil {
+					return
+				}
 			}
 		}
 		seq = rev
-		fl.Flush()
+		if writer.Flush() != nil {
+			return
+		}
 		select {
 		case <-r.Context().Done():
 			return
 		case <-wake:
 		case <-heartbeat.C:
-			http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
-			fmt.Fprint(w, ": keepalive\n\n")
-			fl.Flush()
+			_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			if writer.Flush() != nil {
+				return
+			}
 		}
 	}
 }

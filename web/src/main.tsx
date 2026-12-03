@@ -1,4 +1,9 @@
 import { Dashboard } from "./Dashboard";
+import {
+  GlobalTasks,
+  SessionExecution,
+  invalidateExecution,
+} from "./Execution";
 import { Unregister } from "./Unregister";
 import { AddProject } from "./Projects";
 import { LastObserved, ProviderSettings } from "./ProviderSettings";
@@ -155,8 +160,12 @@ function Create({
           }}
         >
           <label>
-            프로젝트
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <span id="session-project-label">프로젝트</span>
+            <select
+              aria-labelledby="session-project-label"
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+            >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} · {p.directory}
@@ -165,8 +174,9 @@ function Create({
             </select>
           </label>
           <label>
-            작업 경로 (Workspace)
+            <span id="session-workspace-label">작업 경로 (Workspace)</span>
             <select
+              aria-labelledby="session-workspace-label"
               value={work?.id ?? ""}
               onChange={(e) => setWorkspace(e.target.value)}
             >
@@ -395,6 +405,7 @@ function History({
   );
 }
 function App() {
+  const [executionEvents] = useState(() => new EventTarget());
   const providers = useStore((s) => s.providers),
     sessions = useStore((s) => s.sessions),
     connected = useStore((s) => s.connected),
@@ -574,7 +585,10 @@ function App() {
       "/api/events?session=" + encodeURIComponent(key),
     );
     es.onopen = () => {
-      if (alive()) useStore.setState({ connected: true });
+      if (alive()) {
+        useStore.setState({ connected: true });
+        invalidateExecution(executionEvents);
+      }
     };
     es.onerror = () => {
       if (alive()) useStore.setState({ connected: false });
@@ -591,12 +605,16 @@ function App() {
         generation: d.epoch,
       });
       if (!currentScope()) setHistory(undefined);
+      invalidateExecution(executionEvents);
       schedule();
     });
     es.addEventListener("projects", (e) => {
       if (!alive()) return;
       const projects: Project[] = JSON.parse(e.data);
-      if (verifyRegistry(projects)) useStore.setState({ projects });
+      if (verifyRegistry(projects)) {
+        useStore.setState({ projects });
+        invalidateExecution(executionEvents);
+      }
     });
     es.addEventListener("providers", (e) => {
       if (!alive()) return;
@@ -605,6 +623,7 @@ function App() {
       const next = currentScope();
       if (!next) setHistory(undefined);
       if (next && next !== previous) schedule();
+      invalidateExecution(executionEvents);
     });
     es.addEventListener("session", (e) => {
       if (!alive()) return;
@@ -619,6 +638,7 @@ function App() {
         sessions: s.sessions.filter((x) => x.key !== id),
       }));
       if (key === id) choose("");
+      invalidateExecution(executionEvents, id);
     });
     es.addEventListener("text", (e) => {
       const scope = currentScope();
@@ -637,13 +657,21 @@ function App() {
       });
     });
     es.addEventListener("detail", schedule);
-    es.addEventListener("resync", schedule);
+    es.addEventListener("execution", (e) => {
+      if (!alive()) return;
+      const data: { session: string } = JSON.parse(e.data);
+      invalidateExecution(executionEvents, data.session);
+    });
+    es.addEventListener("resync", () => {
+      schedule();
+      if (alive()) invalidateExecution(executionEvents);
+    });
     return () => {
       es.close();
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [auth, key, choose, verifyRegistry]);
+  }, [auth, key, choose, executionEvents, verifyRegistry]);
   const send = async () => {
     const latest = useStore.getState();
     const current = latest.sessions.find((session) => session.key === key);
@@ -1055,6 +1083,12 @@ function App() {
                   </code>
                 </div>
               )}
+              <SessionExecution
+                key={key}
+                events={executionEvents}
+                generation={generation}
+                session={key}
+              />
               {scope ? (
                 currentHistory ? (
                   <History
@@ -1192,6 +1226,19 @@ function App() {
                 openProject={changeProject}
                 openSession={choose}
               />
+              {!project && (
+                <GlobalTasks
+                  events={executionEvents}
+                  generation={generation}
+                  projects={projects}
+                  sessions={sessions}
+                  providers={providers}
+                  openSession={(session) => {
+                    setProjectID(session.project);
+                    choose(session.key);
+                  }}
+                />
+              )}
               <div className="section-heading">
                 <h2>
                   <Server size={17} />

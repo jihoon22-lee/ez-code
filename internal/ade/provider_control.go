@@ -126,6 +126,9 @@ func (s *State) publish(c *providerControl, p *Provider, phase, problem string, 
 	s.providers[c.config.ID] = p
 	s.health[c.config.ID] = health
 	c.lifecycle = phase
+	if phase == "failed" || phase == "stopped" {
+		s.advanceExecutions(p)
+	}
 	c.problem = problem
 	if health.API {
 		c.lastSeen = time.Now().UnixMilli()
@@ -227,6 +230,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 			c.lifecycle = "failed"
 			c.problem = "OpenCode가 예기치 않게 종료되었습니다."
 			s.providers[p.ID] = inactiveProvider(p.Config)
+			s.advanceExecutions(s.providers[p.ID])
 			s.health[p.ID] = Health{}
 			s.emit("", "providers", s.providerViews())
 		}

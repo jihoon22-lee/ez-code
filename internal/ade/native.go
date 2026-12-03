@@ -27,6 +27,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type nativeHTTPError struct {
+	method, path string
+	status       int
+}
+
+func (e *nativeHTTPError) Error() string {
+	return fmt.Sprintf("%s %s: HTTP %d", e.method, e.path, e.status)
+}
+func nativeStatus(err error) int {
+	var response *nativeHTTPError
+	if errors.As(err, &response) {
+		return response.status
+	}
+	return 0
+}
+
 type obj = map[string]any
 
 func object(v any) obj { m, _ := v.(map[string]any); return m }
@@ -45,6 +61,8 @@ type Config struct {
 	NativeConfig                                     string `json:"nativeConfig,omitempty"`
 }
 type Provider struct {
+	jobSupport *atomic.Int32
+	recovery   chan struct{}
 	Config
 	workspace, address, password, epoch string
 	projectID                           string
@@ -110,7 +128,7 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		// Native error bodies may include config, prompts or credentials.
 		r.Body.Close()
-		return nil, fmt.Errorf("%s %s: HTTP %d", method, strings.Split(path, "?")[0], r.StatusCode)
+		return nil, &nativeHTTPError{method, strings.Split(path, "?")[0], r.StatusCode}
 	}
 	return r, nil
 }
@@ -144,7 +162,7 @@ func (p *Provider) configure(base string) obj {
 }
 func startProvider(ctx context.Context, c Config, workspace, base string) (*Provider, error) {
 	p := &Provider{
-		Config: c, catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		client: &http.Client{
 			Transport:     &http.Transport{MaxIdleConnsPerHost: 8},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

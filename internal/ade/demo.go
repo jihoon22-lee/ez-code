@@ -52,6 +52,20 @@ func (b *modelBarrier) wait(ctx context.Context) error {
 	}
 }
 
+func lastUserText(messages []obj) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		message := messages[i]
+		if str(message["role"]) != "user" {
+			continue
+		}
+		if parts, ok := message["content"].([]any); ok && len(parts) == 1 {
+			return str(object(parts[0])["text"])
+		}
+		return str(message["content"])
+	}
+	return ""
+}
+
 // Serve a deterministic chat-completions stream to the real native engines.
 func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarrier) (string, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -62,13 +76,27 @@ func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarri
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			Stream bool `json:"stream"`
+			Stream   bool  `json:"stream"`
+			Messages []obj `json:"messages"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&input) != nil {
 			http.Error(w, "bad request", 400)
 			return
 		}
 		requests.Add(1)
+		if barrier != nil {
+			switch lastUserText(input.Messages) {
+			case "[ez-code fixture: reject model request]":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				writeJSON(w, obj{"error": obj{"message": "Fixture rejected the model request", "type": "invalid_request_error"}})
+				return
+			case "[ez-code fixture: wait before output]":
+				if barrier.wait(r.Context()) != nil {
+					return
+				}
+			}
+		}
 		reply := []string{"데모 작업을 시작했습니다. ", "두 Provider는 독립된 환경에서 실행됩니다. ", "현재 세션의 이벤트를 수집하고 있습니다. ", "Gateway 연결이 끊겨도 작업은 계속됩니다. ", "로컬 모델 응답을 완료했습니다."}
 		id := "chatcmpl-" + token()[:12]
 		if !input.Stream {
