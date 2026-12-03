@@ -38,7 +38,7 @@
   white-space: nowrap;
 }
 .workspace-tool-tabs button[aria-pressed="true"] {
-  background: #2a3b30;
+  background: var(--selected);
   color: var(--mint);
 }
 .workspace-content {
@@ -151,7 +151,7 @@
 .workspace-changes button[aria-pressed="true"] {
   border-radius: 4px;
   color: var(--mint);
-  background: #2a3b30;
+  background: var(--selected);
 }
 .workspace-expanded {
   transform: rotate(90deg);

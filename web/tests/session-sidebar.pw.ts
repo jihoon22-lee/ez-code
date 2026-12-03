@@ -83,8 +83,8 @@ test("세션 3천 개의 통합 목록에서 그룹·작업 경로·포커스·�
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto("http://localhost:" + access.Local);
   const list = page.locator(".session-list");
-  const groups = list.getByRole("button", { name: /프로젝트 [AB]/ });
-  const first = list.getByRole("button", { name: /프로젝트 A/ });
+  const groups = list.locator(".branch-toggle");
+  const first = list.getByRole("button", { name: "프로젝트 A 펼침 전환" });
   await expect(first).toHaveAttribute("aria-expanded", "true");
   await expect(list.locator("li").first()).toHaveAttribute(
     "aria-setsize",
@@ -93,7 +93,7 @@ test("세션 3천 개의 통합 목록에서 그룹·작업 경로·포커스·�
   expect(await list.locator("button.session").count()).toBeLessThan(60);
   await first.focus();
   await first.press("End");
-  const last = list.getByRole("button", { name: /대화 2999/ });
+  const last = list.locator("button.session").filter({ hasText: "대화 2999" });
   await expect(last).toBeFocused();
   await expect(last).toBeInViewport();
   await expect(last).toHaveAccessibleDescription(
@@ -104,7 +104,7 @@ test("세션 3천 개의 통합 목록에서 그룹·작업 경로·포커스·�
   });
   await expect(last).toBeFocused();
   await last.press("Shift+Tab");
-  await expect(list.getByRole("button", { name: /대화 2995/ })).toBeFocused();
+  await expect(list.locator("button.session").filter({ hasText: "대화 2995" })).toBeFocused();
   await page.evaluate(() =>
     (
       window as unknown as { removeFixtureSession(key: string): void }
@@ -116,6 +116,7 @@ test("세션 3천 개의 통합 목록에서 그룹·작업 경로·포커스·�
   await first.press("Enter");
   await expect(first).toHaveAttribute("aria-expanded", "false");
   await expect(groups).toHaveCount(2);
+  await page.getByText("검색 필터", { exact: true }).click();
   const filter = page.getByLabel("세션 상태 필터");
   await filter.selectOption("running");
   await expect(list.locator("button.session")).toHaveCount(1);
@@ -138,7 +139,7 @@ test("세션 3천 개의 통합 목록에서 그룹·작업 경로·포커스·�
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "세션 목록 열기" }).click();
   await expect(last).toBeInViewport();
-  await page.getByLabel("프로젝트 필터").selectOption("A");
-  await expect(list.getByRole("button", { name: /프로젝트 A/ })).toBeVisible();
+  await page.getByLabel("사이드바 프로젝트 검색").fill("/fixture/A");
+  await expect(list.getByRole("button", { name: "프로젝트 A 펼침 전환" })).toBeVisible();
   await expect(last).toHaveCount(0);
 });

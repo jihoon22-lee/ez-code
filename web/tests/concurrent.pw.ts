@@ -288,7 +288,7 @@ test("세 프로젝트의 Native 동시 실행을 Gateway 중단 중에도 이�
       tab.on("pageerror", (error) => errors.push(error.message));
       await tab.goto(base);
       await expect(connected(tab)).toBeVisible();
-      await tab.getByLabel("프로젝트 필터").selectOption(session.project);
+      await expect(tab.locator(".session-group").first()).toBeVisible();
       await sessionList(tab).getByText(session.title, { exact: true }).click();
       await expect(
         tab.getByRole("heading", { name: session.title, exact: true }),
@@ -337,6 +337,7 @@ test("세 프로젝트의 Native 동시 실행을 Gateway 중단 중에도 이�
     await expect(
       page.getByRole("heading", { name: "실행 중인 작업 · 3", exact: true }),
     ).toBeVisible();
+    await page.getByText("검색 필터", { exact: true }).click();
     await page.getByLabel("세션 목록 보기").selectOption("status");
     await page.getByLabel("세션 상태 필터").selectOption("running");
     await expect(sessionList(page)).toHaveCount(3);
@@ -354,7 +355,7 @@ test("세 프로젝트의 Native 동시 실행을 Gateway 중단 중에도 이�
       ).toBeVisible();
       await expect(projectSurface(project.id)).toContainText(summary(1, 1, 0));
       await expect(page.getByTestId("project-surface")).toHaveCount(1);
-      await expect(sessionList(page)).toHaveCount(1);
+      await expect(sessionList(page)).toHaveCount(running.length);
       await expect(
         sessionList(page).getByText(session.title, { exact: true }),
       ).toBeVisible();

@@ -131,6 +131,7 @@ test("전체 작업에서 세션을 열고 타임라인의 오래된 응답을 �
   });
 
   await page.goto(base);
+  await page.getByText("실행 및 위임 기록", { exact: true }).click();
   const tasks = page.getByRole("region", { name: "전체 작업" });
   await expect(tasks.getByText("alpha 실행")).toBeVisible();
   await expect(tasks.getByText("beta 실행")).toBeVisible();
@@ -145,7 +146,8 @@ test("전체 작업에서 세션을 열고 타임라인의 오래된 응답을 �
   await tasks.getByRole("button", { name: "이전" }).click();
   await tasks.getByRole("button", { name: "Beta 세션 열기" }).click();
   await expect(page.getByRole("heading", { name: "Beta 세션" })).toBeVisible();
-  await expect(page.getByLabel("프로젝트 필터")).toHaveValue("beta");
+  await expect(page.locator(".session-group[data-current=true]")).toContainText(/beta/i);
+  await page.locator(".session-details > summary").click();
   const timeline = page.locator(".execution-timeline");
   await timeline.getByText("실행 타임라인").click();
   await expect(timeline.getByText("실행 중", { exact: true })).toBeVisible();
@@ -172,6 +174,7 @@ test("전체 작업에서 세션을 열고 타임라인의 오래된 응답을 �
   await emit("open");
   await expect.poll(() => detailRequests).toBe(5);
   await page.getByRole("button", { name: "전체 프로젝트 개요" }).click();
+  await page.getByText("실행 및 위임 기록", { exact: true }).click();
   await expect(tasks.getByRole("button", { name: "Alpha 세션 열기" }).first()).toBeVisible();
   await expect(timeline).toBeHidden();
 });

@@ -1,3 +1,4 @@
+import { openActivity } from "./shell-controls";
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
@@ -98,6 +99,7 @@ test("병렬 워크플로에서 선행 작업, 읽기 전용 검토, 후속 승�
   await palette.getByRole("combobox").fill(session.key);
   await palette.getByRole("option").filter({ hasText: title }).first().click();
   const pane = page.locator("[data-session-key]").filter({ hasText: title });
+  await openActivity(pane);
   await pane.getByRole("button", { name: "워크플로 위임", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "워크플로 위임" });
   await dialog.getByLabel("목표", { exact: true }).fill(goal);
@@ -177,6 +179,7 @@ test("먼저 실행할 쓰기 작업 없이 읽기 전용 검토 두 개를 미�
   const palette = page.getByRole("dialog", { name: "명령 팔레트" });
   await palette.getByRole("combobox").fill(session.key);
   await palette.getByRole("option").filter({ hasText: title }).first().click();
+  await openActivity(page.locator("[data-session-key]"));
   await page.locator("[data-session-key]").getByRole("button", { name: "워크플로 위임", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "워크플로 위임" });
   await dialog.getByLabel("목표", { exact: true }).fill("독립 검토 두 개");

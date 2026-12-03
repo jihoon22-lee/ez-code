@@ -239,7 +239,7 @@ test("요청함은 원래 세션을 열고, 입력을 유지하고, 바뀐 요�
       .getByRole("button", { name: "원래 세션 열기" })
       .click();
     await expect(a.getByRole("heading", { name: "질문 세션" })).toBeVisible();
-    await expect(a.getByLabel("프로젝트 필터")).toHaveValue("project-0");
+    await expect(a.locator(".session-group[data-current=true]")).toHaveCount(1);
     await a.getByRole("button", { name: "세션 요청 보기" }).click();
     await expect(
       inbox.getByRole("article", { name: "파일 읽기" }),

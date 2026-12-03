@@ -96,7 +96,7 @@ export function useSessionNavigation(sessions: Session[], ready: boolean) {
 
 type Navigation = ReturnType<typeof useSessionNavigation>;
 
-const narrowView = "(max-width: 760px)";
+const narrowView = "(max-width: 760px), (max-height: 480px) and (max-width: 940px)";
 function mediaSubscribe(onChange: () => void) {
   const media = window.matchMedia(narrowView);
   media.addEventListener("change", onChange);

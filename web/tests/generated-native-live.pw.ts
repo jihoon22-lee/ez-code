@@ -1,3 +1,4 @@
+import { openActivity } from "./shell-controls";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
@@ -14,6 +15,7 @@ async function openSurface(page: Page, key: string, title: string) {
   await palette.getByRole("option").filter({ hasText: title }).first().click();
   const pane = page.locator("[data-session-key]").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
   await expect(pane).toHaveAttribute("data-session-key", key);
+  await openActivity(pane);
   await pane.getByRole("button", { name: "세션 인사이트" }).click();
   return pane.locator(".work-surfaces");
 }

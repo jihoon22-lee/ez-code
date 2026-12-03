@@ -1,3 +1,4 @@
+import { workspacePanel } from "./shell-controls";
 import { devices, expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import {
@@ -39,7 +40,7 @@ function git(path: string, ...args: string[]) {
 }
 
 async function enterTools(page: Page, project: Project) {
-  const tools = page.getByRole("dialog", { name: dialogName });
+  const tools = workspacePanel(page);
   await page
     .getByRole("button", { name: "전체 프로젝트 개요", exact: true })
     .click();
@@ -54,7 +55,7 @@ async function enterTools(page: Page, project: Project) {
 }
 
 async function send(page: Page, command: string) {
-  const tools = page.getByRole("dialog", { name: dialogName });
+  const tools = workspacePanel(page);
   await tools.getByLabel("터미널 명령", { exact: true }).fill(command);
   await tools.getByRole("button", { name: "보내기", exact: true }).click();
 }
@@ -111,6 +112,7 @@ test("두 작업 경로의 PTY를 분리하고 재연결 뒤 출력을 복원하
   const workspace = tools.getByLabel("도구 작업 경로");
   const terminal = tools.getByLabel("터미널 선택", { exact: true });
   await workspace.selectOption(leftID);
+  await tools.getByRole("button", { name: "터미널", exact: true }).click();
   await tools.getByRole("button", { name: "새 터미널", exact: true }).click();
   await expect(tools.getByLabel("터미널 명령")).toBeEnabled();
   const leftTerminal = await terminal.inputValue();
@@ -120,6 +122,7 @@ test("두 작업 경로의 PTY를 분리하고 재연결 뒤 출력을 복원하
   await expect(output(page)).toContainText(main);
 
   await workspace.selectOption(rightID);
+  await tools.getByRole("button", { name: "터미널", exact: true }).click();
   await tools.getByRole("button", { name: "새 터미널", exact: true }).click();
   await expect(tools.getByLabel("터미널 명령")).toBeEnabled();
   const rightTerminal = await terminal.inputValue();

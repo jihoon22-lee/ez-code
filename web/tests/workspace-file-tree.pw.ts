@@ -1,3 +1,4 @@
+import { workspacePanel } from "./shell-controls";
 import { devices, expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
@@ -27,7 +28,7 @@ async function openFilePanel(page: Page, base: string, directory: string) {
   const project: Project = await registration.json();
   await page.getByRole("button", { name: project.name + " 프로젝트 열기" }).click();
   await page.getByRole("button", { name: "작업 경로 도구", exact: true }).click();
-  return page.getByRole("dialog", { name: "작업 경로 도구" }).locator(".workspace-list");
+  return workspacePanel(page).locator(".workspace-list");
 }
 
 async function nextPage(page: Page, list: ReturnType<Page["locator"]>) {
@@ -78,7 +79,7 @@ test("모바일 대형 파일 트리에서 하위 폴더, 키보드 이동 및 �
     await expect(last).toBeFocused();
     await last.press("Enter");
     await expect(last).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("dialog").getByText("file " + Number(lastFile.slice(6, 10)), { exact: true })).toBeVisible();
+    await expect(workspacePanel(page).getByText("file " + Number(lastFile.slice(6, 10)), { exact: true })).toBeVisible();
     expect(await list.getByRole("button").count()).toBeLessThan(60);
   } finally {
     await context.close();
@@ -106,7 +107,7 @@ test("실제 작업 경로에서 1100개 파일의 렌더 수와 마지막 파�
   const last = list.getByRole("button", { name: lastFile, exact: true });
   const openStart = performance.now();
   await last.click();
-  await expect(page.getByRole("dialog").getByText("file " + Number(lastFile.slice(6, 10)), { exact: true })).toBeVisible();
+  await expect(workspacePanel(page).getByText("file " + Number(lastFile.slice(6, 10)), { exact: true })).toBeVisible();
   const fileOpenMs = performance.now() - openStart;
   const report = { files: 1100, pages: 9, pagesReadyMs, fileOpenMs, ...stats };
   if (process.env.EZ_CODE_PERF_TREE_EXPECT_BOUNDED === "1") expect(report.maxFileButtons).toBeLessThan(60);

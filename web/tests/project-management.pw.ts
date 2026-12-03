@@ -279,11 +279,10 @@ test("새 폴더, 프로젝트 설정, 작업 경로 추가와 연결 해제, �
   await expect(cards).toHaveText(["Alpha", "Renamed", "Beta"]);
   await page.getByLabel("프로젝트 정렬", { exact: true }).selectOption("name");
   await expect(cards).toHaveText(["Alpha", "Beta", "Renamed"]);
+  await page.getByText("검색 필터", { exact: true }).click();
   await page.getByLabel("사이드바 프로젝트 검색").fill("/fixture/fresh");
   await expect(cards).toHaveText(["Renamed"]);
-  await expect(page.getByLabel("프로젝트 필터").locator("option")).toHaveCount(
-    2,
-  );
+  await expect(page.locator(".session-list .session-group")).toHaveCount(1);
   await page.getByLabel("프로젝트 검색", { exact: true }).fill("");
   await expect(cards).toHaveText(["Alpha", "Beta", "Renamed"]);
 });

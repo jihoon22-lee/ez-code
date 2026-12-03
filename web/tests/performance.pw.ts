@@ -1,3 +1,4 @@
+import { workspacePanel } from "./shell-controls";
 import { chromium, expect, test, type CDPSession, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -194,7 +195,7 @@ test("Chromium CPU 렌더러의 개요, 분할 스트림, 대형 트리를 측�
     const tree = data.workspace ? await phase(page, cdp, keys, async () => {
       await panes.filter({ has: page.getByRole("heading", { name: data.sessions[0].title, exact: true }) })
         .getByRole("button", { name: "작업 경로 도구", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "작업 경로 도구" });
+      const dialog = workspacePanel(page);
       await dialog.getByLabel("도구 작업 경로").selectOption(data.workspace!);
       const files = dialog.locator(".workspace-list");
       await expect(files.locator(".file-tree-entry, button").first()).toBeVisible();

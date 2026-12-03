@@ -530,9 +530,8 @@ test("API와 이벤트 상태를 구분하고 모델 설정·마지막 관측·�
   } }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base);
-  const overviewCard = page.locator(".provider-grid .card");
-  await expect(overviewCard).toContainText("API 연결됨 · 이벤트 재연결 중");
-  await expect(overviewCard.getByRole("button", { name: "세션 생성" })).toBeEnabled();
+  const newSession = page.getByRole("button", { name: "새 세션", exact: true });
+  await expect(newSession).toBeEnabled();
   await openSettings(page);
   const panel = providerCard(page, "dev");
   const details = panel.locator(".provider-model-setup");
@@ -553,7 +552,7 @@ test("API와 이벤트 상태를 구분하고 모델 설정·마지막 관측·�
   configured.health.api = true;
   configured.models = [];
   await page.reload();
-  await overviewCard.getByRole("button", { name: "세션 생성" }).click();
+  await newSession.click();
   const dialog = page.getByRole("dialog", { name: "새 세션" });
   await expect(dialog.getByRole("button", { name: "세션 만들기" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Provider 설정 열기" }).click();

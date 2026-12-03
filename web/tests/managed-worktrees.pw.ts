@@ -1,3 +1,4 @@
+import { workspacePanel } from "./shell-controls";
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
@@ -69,7 +70,7 @@ test("관리 Worktree에서 충돌 뒤 다시 검토하고 보관할 작업 경�
   });
   await page.getByRole("button", { name: project.name + " 프로젝트 열기" }).click();
   await page.getByRole("button", { name: "작업 경로 도구", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "작업 경로 도구" });
+  const dialog = workspacePanel(page);
   await dialog.getByRole("button", { name: "관리 Worktree", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: prior.branch + " · 생성 중" })).toBeVisible();
   await dialog.getByRole("button", { name: "Worktree 생성 재시도" }).click();

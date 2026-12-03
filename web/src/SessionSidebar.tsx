@@ -11,7 +11,8 @@ import {
   useVirtualizer,
   type Range,
 } from "@tanstack/react-virtual";
-import { Activity, FolderGit2, GitBranch, MessageSquare } from "lucide-react";
+import { ActionMenu, type MenuAction } from "./ui/action-menu";
+import { Activity, ChevronRight, FolderGit2, GitBranch, MessageSquare, Plus, Pin, Star } from "lucide-react";
 import {
   observedSessionStatus,
   statusOptions,
@@ -137,7 +138,7 @@ export function SessionSidebar({
   filterScope,
   active,
   visible,
-  choose,
+  choose, openProject, create, projectActions, sessionActions, pins, seen, currentProject,
 }: {
   sessions: Session[];
   projects: Project[];
@@ -150,6 +151,13 @@ export function SessionSidebar({
   active: string;
   visible: boolean;
   choose: (key: string) => void;
+  openProject: (id: string) => void;
+  create: (id: string) => void;
+  projectActions: (id: string) => MenuAction[];
+  sessionActions: (session: Session) => MenuAction[];
+  pins: Record<string, number>;
+  seen: Record<string, number>;
+  currentProject?: string;
 }) {
   const [collapsed, setCollapsed] = useState(() => new Set<string>());
   const rows = useMemo(
@@ -275,6 +283,8 @@ export function SessionSidebar({
         break;
       case "Tab":
         if (!virtual) return;
+        const siblings = button?.closest("li")?.querySelectorAll("button");
+        if (siblings?.length && button !== siblings[event.shiftKey ? 0 : siblings.length - 1]) return;
         if (event.shiftKey) {
           step = -1;
           next = from - 1;
@@ -302,27 +312,29 @@ export function SessionSidebar({
           <code>{row.directory}</code>
         </div>
       );
-    if (row.type === "group")
-      return (
-        <button
-          ref={(node) => bind(row.key, node)}
-          className="session-group"
-          title={row.description}
-          aria-expanded={!collapsed.has(row.key)}
-          onClick={() =>
-            setCollapsed((before) => {
-              const next = new Set(before);
-              if (next.has(row.key)) next.delete(row.key);
-              else next.add(row.key);
-              return next;
-            })
-          }
-        >
-          {byStatus ? <Activity size={13} /> : <FolderGit2 size={13} />}
-          <span>{row.name}</span>
-          <small>{row.count}</small>
+    if (row.type === "group") {
+      const expanded = !collapsed.has(row.key);
+      const toggle = () => setCollapsed((before) => {
+        const next = new Set(before);
+        if (expanded) next.add(row.key);
+        else next.delete(row.key);
+        return next;
+      });
+      if (byStatus) return <button className="session-group" aria-expanded={expanded}
+        ref={(node) => bind(row.key, node)} onClick={toggle}><Activity size={13} />{row.name}<small>{row.count}</small></button>;
+      const id = row.key.slice("project:".length);
+      return <ActionMenu label={row.name + " 메뉴"} actions={projectActions(id)}>
+        <button className="branch-toggle" ref={(node) => bind(row.key, node)}
+          aria-expanded={expanded} aria-label={row.name + " 펼침 전환"} onClick={toggle}>
+          <ChevronRight size={13} />
         </button>
-      );
+        <button className="session-group" title={row.description} data-current={currentProject === id}
+          aria-label={row.name + " 개요"} onClick={() => openProject(id)}>
+          <FolderGit2 size={15} /><span>{row.name}</span>{projectByID.get(id)?.favorite && <Star size={12} aria-label="즐겨찾기" />}<small>{row.count}</small>
+        </button>
+        <button className="tree-add" onClick={() => create(id)} aria-label={row.name + " 새 세션"}><Plus size={14} /></button>
+      </ActionMenu>;
+    }
     const session = row.session;
     const provider = providerByID.get(session.provider);
     const owner = projectByID.get(session.project);
@@ -333,6 +345,7 @@ export function SessionSidebar({
         ? statusOptions.offline
         : statusText(session.status);
     return (
+      <ActionMenu label={session.title + " 메뉴"} actions={sessionActions(session)}>
       <button
         ref={(node) => bind(row.key, node)}
         className={"session " + (active === session.key ? "selected" : "")}
@@ -343,12 +356,14 @@ export function SessionSidebar({
         title={session.title}
         onClick={() => choose(session.key)}
       >
-        <MessageSquare size={14} />
+        {pins[session.key] ? <Pin size={13} /> : <MessageSquare size={13} />}
         <span>{session.title}</span>
-        <small>
+        {active !== session.key && session.updated > (seen[session.key] ?? 0) && <i className="unread-dot" aria-label="읽지 않음" />}
+        <small data-status={status}>
           {label} · v{provider?.version.split(".")[0] ?? "?"}
         </small>
       </button>
+      </ActionMenu>
     );
   }
 

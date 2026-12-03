@@ -266,7 +266,7 @@ test("등록 해제는 실행 중인 작업을 보호하고 두 작업 경로의
   for (const [index, item] of [first, second].entries()) {
     const listed = page
       .locator(".session-list")
-      .getByRole("button", { name: new RegExp(item.title) });
+      .locator("button.session").filter({ hasText: item.title });
     await expect(listed).toBeVisible({ timeout: 15000 });
     await listed.click();
     await expect(

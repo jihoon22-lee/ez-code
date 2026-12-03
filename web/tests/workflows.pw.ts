@@ -1,3 +1,4 @@
+import { openActivity } from "./shell-controls";
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
@@ -113,6 +114,7 @@ test("프로젝트 간 위임은 전송과 결과 반환을 별도로 승인한�
   });
   const pane = await choose(page, source.session, source.title);
   async function openPreview() {
+    await openActivity(pane);
     await pane.getByRole("button", { name: "워크플로 위임", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "워크플로 위임" });
     await dialog.getByLabel("목표", { exact: true }).fill(goal);
@@ -143,6 +145,7 @@ test("프로젝트 간 위임은 전송과 결과 반환을 별도로 승인한�
   await expect(pane.getByText(evidence)).toHaveCount(0);
   await pane.getByRole("button", { name: "대상 세션 열기" }).click();
   const child = page.locator("[data-session-key]").filter({ has: page.getByRole("heading", { name: target.title, exact: true }) });
+  await openActivity(child);
   await child.getByRole("button", { name: "위임 내역" }).click();
   await child.getByRole("button", { name: "반환 내용 미리보기" }).click();
   const returnDialog = page.getByRole("dialog", { name: "프로젝트 간 결과 반환" });
@@ -155,6 +158,7 @@ test("프로젝트 간 위임은 전송과 결과 반환을 별도로 승인한�
   await returnDialog.getByRole("button", { name: "승인하고 반환" }).click();
   await expect(returnDialog).toHaveCount(0);
   await child.getByRole("button", { name: "원래 세션 열기" }).click();
+  await openActivity(pane);
   await pane.getByRole("button", { name: "위임 내역" }).click();
   await expect(pane.getByText(evidence, { exact: true })).toBeVisible();
   expect(returnCalls).toBe(1);
@@ -167,6 +171,7 @@ test("프로젝트 간 위임은 전송과 결과 반환을 별도로 승인한�
   expect(approvals).toBe(2);
   await dialog.getByRole("button", { name: "닫기", exact: true }).last().click();
   await page.getByRole("button", { name: "전체 프로젝트 개요" }).click();
+  await page.getByText("실행 및 위임 기록", { exact: true }).click();
   const global = page.getByRole("region", { name: "워크플로 위임 현황" });
   await global.getByText(goal + " · 완료").click();
   await expect(global.getByText(evidence, { exact: true })).toBeVisible();

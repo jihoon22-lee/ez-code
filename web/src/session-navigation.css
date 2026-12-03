@@ -34,7 +34,7 @@
 }
 
 .session-tab[data-pane]:not([data-current="true"]) {
-  border-bottom-color: #56675d;
+  border-bottom-color: var(--border);
 }
 
 .session-tab-main {
@@ -199,7 +199,7 @@
 }
 
 .navigation-palette [cmdk-item][aria-selected="true"] {
-  background: #2c3b33;
+  background: var(--selected);
 }
 
 .navigation-palette [cmdk-item] small {
