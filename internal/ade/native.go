@@ -501,6 +501,11 @@ func (p *Provider) create(ctx context.Context, title, agent, model string) (obj,
 	return object(p.unwrap(v)), err
 }
 func (p *Provider) prompt(ctx context.Context, id, text, agent, model string) error {
+	_, err := p.sendPrompt(ctx, id, text, agent, model, "")
+	return err
+}
+
+func (p *Provider) sendPrompt(ctx context.Context, id, text, agent, model, messageID string) (any, error) {
 	body := obj{"text": text}
 	if !p.v2() {
 		body = obj{"parts": []obj{{"type": "text", "text": text}}}
@@ -511,8 +516,10 @@ func (p *Provider) prompt(ctx context.Context, id, text, agent, model string) er
 			body["model"] = obj{"providerID": provider, "modelID": id}
 		}
 	}
-	_, err := p.call(ctx, "POST", p.sessionPath(id)+p.path("/prompt_async", "/prompt"), body)
-	return err
+	if messageID != "" {
+		body[p.path("messageID", "id")] = messageID
+	}
+	return p.call(ctx, "POST", p.sessionPath(id)+p.path("/prompt_async", "/prompt"), body)
 }
 
 type Message struct {

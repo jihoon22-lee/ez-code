@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -95,6 +96,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	defer registry.db.Close()
 	s.registry = registry
+	if err := initPromptReceipts(registry.db); err != nil {
+		return err
+	}
 	admission, err := openReleaseAdmission(registry.db)
 	if err != nil {
 		return err
@@ -340,6 +344,40 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		s.mu.Unlock()
 		writeJSON(w, surface(row, !h.API, r.URL.Query().Get("delta") != "1"))
 	})
+	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id := r.PathValue("id")
+		if !validPromptID(id) {
+			http.Error(w, "전송 ID를 확인하세요.", 400)
+			return
+		}
+		row, p := lookup(w, r)
+		if p == nil {
+			return
+		}
+		binding, err := promptBinding(p, row.Native)
+		if err != nil {
+			http.Error(w, "작업 경로를 확인할 수 없습니다.", 409)
+			return
+		}
+		rec, err := findPromptReceipt(r.Context(), s.registry.db, id, binding)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, promptReceipt{ID: id, Status: "unseen"})
+			return
+		}
+		if errors.Is(err, errPromptConflict) {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		if err == nil {
+			err = rec.observe(r.Context(), s.registry.db, p, row.Native)
+		}
+		if err != nil {
+			http.Error(w, "전송 상태를 읽을 수 없습니다.", 503)
+			return
+		}
+		writeJSON(w, rec)
+	})
 	mux.HandleFunc("POST /api/sessions/{key}/prompt", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		projectID := s.sessions[r.PathValue("key")].Project
@@ -375,7 +413,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				return
 			}
 		}
-		var in struct{ Text, Epoch, Generation string }
+		var in struct{ Text, Epoch, Generation, RequestID string }
 		if !input(w, r, &in) {
 			return
 		}
@@ -386,6 +424,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		defer release()
 		if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
 			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			return
+		}
+		if in.RequestID != "" && !validPromptID(in.RequestID) {
+			http.Error(w, "전송 ID를 확인하세요.", 400)
 			return
 		}
 		if strings.TrimSpace(in.Text) == "" {
@@ -402,6 +444,22 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		if !sessionChoicesAvailable(p, row) {
 			s.mu.Unlock()
 			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
+			return
+		}
+		if in.RequestID != "" {
+			s.mu.Unlock()
+			rec, err := s.submitIdentifiedPrompt(ctx, p, row, in.RequestID, in.Text)
+			if errors.Is(err, errPromptConflict) {
+				http.Error(w, err.Error(), 409)
+				return
+			}
+			if err != nil {
+				http.Error(w, "전송 상태를 저장하거나 확인할 수 없습니다.", 503)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			writeJSON(w, rec)
 			return
 		}
 		s.submitting[row.Key] = true

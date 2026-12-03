@@ -1,3 +1,4 @@
+import { newRequestID } from "./request-id";
 import { boundedJSON } from "./bounded-json";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
@@ -21,9 +22,6 @@ const labels: Record<string, string> = {
   reclaiming: "보관 중", archived: "보관됨", removed: "등록 해제됨", failed: "확인 필요",
 };
 
-function newRequestID() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, "0")).join("");
-}
 function statusOf(error: unknown) {
   return typeof error === "object" && error ? (error as { status?: number }).status : undefined;
 }

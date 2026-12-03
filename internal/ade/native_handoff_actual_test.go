@@ -244,4 +244,8 @@ func TestActualPinnedNativeHandoffBothDirections(t *testing.T) {
 		t.Logf("%s: native cancellation stopped the approved child", protocol)
 	}
 
+	t.Run("ordinary prompt receipts", func(t *testing.T) {
+		verifyActualPromptReceipts(t, ctx, providers, &calls)
+	})
+
 }

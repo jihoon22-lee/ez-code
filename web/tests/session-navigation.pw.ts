@@ -133,6 +133,7 @@ test("서로 다른 프로젝트의 같은 이름 세션을 분할해 독립적�
     .fill("두 번째 초안");
   const tabs = page.getByRole("tablist", { name: "열린 세션" });
   await tabs.getByRole("tab", { name: new RegExp(a.project) }).click();
+  await expect(page.locator(".session-list .session-group").first()).toContainText(a.project);
   await page.getByRole("button", { name: "분할 보기", exact: true }).click();
   const boxA = pane(a.key).getByRole("textbox", {
     name: "메시지",
@@ -218,4 +219,117 @@ test("서로 다른 프로젝트의 같은 이름 세션을 분할해 독립적�
     .getByRole("button", { name: new RegExp(b.project + ".*탭 닫기") })
     .click();
   await expect.poll(subscriptions).toEqual([a.key]);
+});
+
+test("실제 두 Provider가 접수한 일반 메시지는 브라우저가 수신증을 잃고 새로고침해도 한 번만 실행된다", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto(base);
+  await page
+    .getByLabel("페어링 코드")
+    .fill(
+      execFileSync(resolve("../scripts/dev"), ["pair"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+  await page.getByRole("button", { name: "연결하기" }).click();
+  await expect(
+    page.getByRole("heading", { name: "전체 프로젝트", exact: true }),
+  ).toBeVisible();
+  for (const provider of ["provider-v1", "provider-v2"]) {
+    await expect
+      .poll(
+        async () => {
+          const state = await (
+            await page.request.get(base + "/api/state")
+          ).json();
+          return state.providers.find(
+            (item: { id: string }) => item.id === provider,
+          );
+        },
+        { timeout: 30000 },
+      )
+      .toMatchObject({
+        lifecycle: "running",
+        health: { api: true, stream: true },
+      });
+    const title = "일반 메시지 수신 확인 " + provider;
+    const session = await fixture(page, provider, "전송-", title);
+    const path = "/api/sessions/" + encodeURIComponent(session.key);
+    await paletteOpen(page, session.key, title);
+    const ids: string[] = [];
+    let receiptsReadable = false;
+    await page.route("**" + path + "/prompt-receipts/*", (route) =>
+      receiptsReadable ? route.continue() : route.fulfill({ status: 503 }),
+    );
+    await page.route("**" + path + "/prompt", async (route) => {
+      ids.push(route.request().postDataJSON().requestID);
+      if (ids.length !== 1) return route.continue();
+      const response = await route.fetch();
+      expect(await response.json()).toMatchObject({
+        requestID: ids[0],
+        status: "accepted",
+      });
+      return route.abort("connectionreset");
+    });
+    const text = "같은 내용, 별도 의도의 전송 시험";
+    const input = page.getByRole("textbox", { name: "메시지", exact: true });
+    const send = page.getByRole("button", {
+      name: "메시지 보내기",
+      exact: true,
+    });
+    await input.fill(text);
+    await send.click();
+    await expect(
+      page.getByText("메시지 수신 여부를 확인 중입니다."),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByText("메시지 수신 여부를 확인 중입니다."),
+    ).toBeVisible();
+    await expect(input).toHaveValue(text);
+    expect(ids).toHaveLength(1);
+    receiptsReadable = true;
+    // The restored panel polls its receipt as soon as the Gateway responds.
+    await expect(input).toHaveValue("");
+    await expect(
+      page.locator("article").getByText(text, { exact: true }),
+    ).toHaveCount(1);
+    expect(ids).toHaveLength(1);
+    await input.fill(text);
+    await send.click();
+    await expect(
+      page.locator("article").getByText(text, { exact: true }),
+    ).toHaveCount(2);
+    await expect(input).toHaveValue("");
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toBe(ids[1]);
+    await page.unroute("**" + path + "/prompt-receipts/*");
+    await page.unroute("**" + path + "/prompt");
+    if (provider === "provider-v1") {
+      const retries: string[] = [];
+      await page.route("**" + path + "/prompt", (route) => {
+        retries.push(route.request().postDataJSON().requestID);
+        return retries.length === 1
+          ? route.abort("internetdisconnected")
+          : route.continue();
+      });
+      await input.fill("접수 전 네트워크 중단");
+      await send.click();
+      await expect(
+        page.getByRole("button", { name: "같은 전송 ID로 다시 접수" }),
+      ).toBeVisible();
+      await page.reload();
+      const retry = page.getByRole("button", {
+        name: "같은 전송 ID로 다시 접수",
+      });
+      await expect(retry).toBeEnabled();
+      expect(retries).toHaveLength(1);
+      await retry.click();
+      await expect(input).toHaveValue("");
+      expect(retries).toEqual([retries[0], retries[0]]);
+      await page.unroute("**" + path + "/prompt");
+    }
+  }
 });
