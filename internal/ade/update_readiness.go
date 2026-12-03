@@ -53,6 +53,14 @@ func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 	if s.surfaces.hasPending("", "") {
 		blockers = append(blockers, "화면 입력 대기 중")
 	}
+	s.mu.Lock()
+	projects := s.projectList()
+	s.mu.Unlock()
+	for _, project := range projects {
+		if s.workflows.active(project.ID, "") {
+			blockers = append(blockers, project.Name+" · 진행 중인 워크플로")
+		}
+	}
 	slices.Sort(blockers)
 	writeJSON(w, obj{"ready": len(blockers) == 0, "blockers": blockers})
 }

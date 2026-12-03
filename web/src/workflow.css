@@ -1,0 +1,19 @@
+.workflow-dialog { width: min(46rem, calc(100vw - 1rem)); max-height: 90dvh; overflow: auto; }
+.workflow-form, .workflow-form section, .workflow-preview { display: grid; gap: .65rem; }
+.workflow-form label { display: grid; gap: .2rem; min-width: 0; }
+.workflow-form :is(input,textarea,select) { width: 100%; min-width: 0; }
+.workflow-form textarea { resize: vertical; min-height: 4rem; }
+.workflow-form fieldset, .workflow-preview fieldset { min-width: 0; border: 1px solid var(--border); border-radius: .45rem; padding: .55rem; }
+.workflow-form button, .workflow-preview button, .workflow-list button {
+  padding: .3rem .65rem; border-radius: .35rem; border: 1px solid var(--border);
+}
+.workflow-form .actions, .workflow-preview .actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.workflow-preview pre, .workflow-list pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-preview dd { margin: 0; padding: .15rem 0 .4rem; overflow-wrap: anywhere; }
+.workflow-preview dt { font-weight: 650; }
+.workflow-list { min-width: 0; }
+.workflow-list article { padding: .4rem 0; border-bottom: 1px solid var(--border); }
+.workflow-list dl { padding-inline-start: .55rem; }
+.workflow-list summary { cursor: pointer; }
+.workflow-list .hint { overflow-wrap: anywhere; }
+.workflow-panel { max-height: 30vh; overflow: auto; }

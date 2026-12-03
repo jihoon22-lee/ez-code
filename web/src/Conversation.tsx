@@ -76,6 +76,9 @@ function editDraft(key: string, text: string) {
   }
 }
 
+const SessionWorkflows = lazy(() =>
+  import("./Workflows").then(({ SessionWorkflows }) => ({ default: SessionWorkflows })),
+);
 const SessionInsights = lazy(() => import("./WorkInsights").then(({ SessionInsights }) => ({ default: SessionInsights })));
 
 export function Conversation({
@@ -91,6 +94,7 @@ export function Conversation({
   openAttention,
   openProviderSettings,
   openWorkspaceTools,
+  openWorkflowSession,
   newSession,
 }: {
   session: Session;
@@ -105,6 +109,7 @@ export function Conversation({
   openAttention: () => void;
   openProviderSettings: () => void;
   openWorkspaceTools?: (trigger: HTMLButtonElement) => void;
+  openWorkflowSession: (key: string) => void;
   newSession: (provider: string) => void;
 }) {
   const key = session.key;
@@ -254,6 +259,9 @@ export function Conversation({
       {insights && <Suspense fallback="불러오는 중">
         <SessionInsights key={generation + ":" + key} session={key} scope={scope} events={events} />
       </Suspense>}
+      <Suspense fallback={null}>
+        <SessionWorkflows session={session} events={events} openSession={openWorkflowSession} />
+      </Suspense>
       <SessionExecution events={events} generation={generation} session={key} />
       {scope ? (
         <>
