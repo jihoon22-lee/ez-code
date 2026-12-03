@@ -333,3 +333,72 @@ test("실제 두 Provider가 접수한 일반 메시지는 브라우저가 수�
     }
   }
 });
+
+test.describe("작은 화면의 터치·키보드 조작", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  for (const viewport of [{ width: 667, height: 375 }, { width: 844, height: 390 }]) {
+    test(`${viewport.width}×${viewport.height}에서 새 세션을 만들고 응답을 중단한다`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.goto(base);
+      await page.getByLabel("페어링 코드").fill(execFileSync(resolve("../scripts/dev"), ["pair"], { encoding: "utf8" }).trim());
+      await page.getByRole("button", { name: "연결하기" }).tap();
+      const newSession = page.getByRole("button", { name: "새 세션", exact: true }).last();
+      await expect(newSession).toBeVisible();
+      for (const name of ["전체 프로젝트 개요", "명령 팔레트", "요청함", "설정"]) {
+        const box = await page.locator("header").getByRole("button", { name: new RegExp(name) }).boundingBox();
+        expect(box).toBeTruthy();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+        expect(box!.width).toBeGreaterThanOrEqual(24);
+      }
+      await page.setViewportSize(viewport);
+      await newSession.focus();
+      await newSession.press("Enter");
+      const dialog = page.getByRole("dialog", { name: "새 세션" });
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(newSession).toBeFocused();
+
+      await newSession.tap();
+      await dialog.getByLabel("세션 이름").fill(`가로 터치 ${viewport.width}`);
+      const submit = dialog.getByRole("button", { name: "세션 만들기" });
+      const client = await page.context().newCDPSession(page);
+      const touch = async (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) =>
+        client.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+      const x = viewport.width / 2;
+      const y = viewport.height - 44;
+      await touch("touchStart", x, y);
+      for (let dy = 24; dy < y - 40; dy += 24) await touch("touchMove", x, y - dy);
+      await touch("touchEnd", x, 40);
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      const pressVisible = async (button: typeof submit) => {
+        const point = await button.evaluate((node) => {
+          const r = node.getBoundingClientRect();
+          const x = r.x + r.width / 2, y = r.y + r.height / 2;
+          return node.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+        });
+        expect(point).toBeTruthy();
+        await page.touchscreen.tap(point!.x, point!.y);
+      };
+      await pressVisible(submit);
+      await expect(dialog).toBeHidden();
+      const conversation = page.locator(".conversation");
+      const input = conversation.getByRole("textbox", { name: "메시지" });
+      await expect(input).toBeEnabled();
+      await expect(input).toBeInViewport({ ratio: 1 });
+      await expect(conversation.locator(".history")).toBeInViewport();
+      await input.fill("가로 화면에서 보낸 한글");
+      barrier("hold");
+      try {
+        await pressVisible(conversation.getByRole("button", { name: "메시지 보내기" }));
+        const stop = conversation.getByRole("button", { name: "중단", exact: true });
+        await expect(stop).toBeEnabled();
+        await pressVisible(stop);
+        await expect(stop).toBeHidden();
+      } finally {
+        barrier("release");
+      }
+    });
+  }
+});

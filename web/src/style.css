@@ -1402,3 +1402,75 @@ footer {
     padding: 16px;
   }
 }
+
+.create-session-modal {
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 12px;
+}
+
+.conversation-context {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 55%;
+  overflow: auto;
+}
+
+.conversation-context > * {
+  flex-shrink: 0;
+}
+
+.execution-item[aria-current="true"] {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+
+@media (max-height: 560px) {
+  .chat.conversation {
+    overflow-y: auto;
+    padding-block: 6px;
+  }
+  .conversation-context {
+    max-height: 36%;
+  }
+  .conversation .history {
+    min-height: min(60px, 18dvh);
+    padding-block: 4px;
+  }
+  .conversation .composer {
+    flex: none;
+    padding: 5px 8px;
+  }
+  .conversation .composer textarea {
+    height: 32px;
+    resize: none;
+  }
+}
+
+@media (max-width: 430px) {
+  header {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  header .brand-name, header .slash {
+    display: none;
+  }
+  header .topname {
+    white-space: nowrap;
+  }
+  header button {
+    flex: none;
+    min-height: 40px;
+  }
+  header .icon {
+    width: 36px;
+  }
+  header .connection {
+    min-width: 0;
+    gap: 4px;
+    line-height: 1.15;
+  }
+}

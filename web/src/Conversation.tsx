@@ -46,6 +46,7 @@ export function Conversation({
   events,
   connected,
   generation,
+  taskTarget,
   showProject = false,
   back,
   openAttention,
@@ -61,6 +62,7 @@ export function Conversation({
   events: ConversationEvents;
   connected: boolean;
   generation: string;
+  taskTarget?: { id: string; epoch: string };
   showProject?: boolean;
   back: () => void;
   openAttention: () => void;
@@ -94,105 +96,90 @@ export function Conversation({
 
   return (
     <section className="chat conversation" data-session-key={key}>
-      <div className="chat-title">
-        <button className="icon" onClick={back} aria-label="개요로 돌아가기">
-          <ArrowLeft size={18} />
-        </button>
-        <div>
-          <div className="eyebrow">
-            <MessageSquare size={13} />
-            {showProject && projectName ? projectName : "세션"}
+      <div className="conversation-context" role="region" aria-label="세션 정보 및 도구">
+        <div className="chat-title">
+          <button className="icon" onClick={back} aria-label="개요로 돌아가기">
+            <ArrowLeft size={18} />
+          </button>
+          <div>
+            <div className="eyebrow">
+              <MessageSquare size={13} />
+              {showProject && projectName ? projectName : "세션"}
+            </div>
+            <h1>{session.title}</h1>
           </div>
-          <h1>{session.title}</h1>
+          <div className="spacer" />
+          <div className="surface-wrap">
+            <Activity size={14} />
+            <Suspense fallback="연결 중">
+              <Surface
+                key={`${generation}:${provider?.epoch}:${key}:${!!scope}`}
+                id={key}
+                revision={session.status + !!scope + connected}
+              />
+            </Suspense>
+          </div>
         </div>
-        <div className="spacer" />
-        <div className="surface-wrap">
-          <Activity size={14} />
-          <Suspense fallback="연결 중">
-            <Surface
-              key={`${generation}:${provider?.epoch}:${key}:${!!scope}`}
-              id={key}
-              revision={session.status + !!scope + connected}
-            />
-          </Suspense>
+        <div className="chat-meta">
+          <Cpu size={14} />
+          {title}
+          {session.model && (
+            <>
+              <i />
+              <span>{session.model}</span>
+            </>
+          )}
+          <i />
+          {session.agent || "기본"}
+          {!scope && (
+            <>
+              <i />
+              <LastObserved at={provider?.lastSeen} />
+            </>
+          )}
         </div>
-      </div>
-      <div className="chat-meta">
-        <Cpu size={14} />
-        {title}
-        {session.model && (
-          <>
-            <i />
-            <span>{session.model}</span>
-          </>
+        {workspace && (
+          <div className="mt-2 flex items-start gap-2 text-xs text-[var(--muted)]">
+            <FolderGit2 className="shrink-0" size={14} aria-hidden="true" />
+            <span className="sr-only">작업 경로</span>
+            <code className="min-w-0 break-all">{workspace.directory}</code>
+          </div>
         )}
-        <i />
-        {session.agent || "기본"}
-        {!scope && (
-          <>
-            <i />
-            <LastObserved at={provider?.lastSeen} />
-          </>
+        {workspace && openWorkspaceTools && (
+          <button
+            type="button"
+            className="attention-session-link"
+            aria-haspopup="dialog"
+            onClick={(event) => openWorkspaceTools(event.currentTarget)}
+          >
+            <FolderGit2 size={14} /> 작업 경로 도구
+          </button>
         )}
-      </div>
-      {workspace && (
-        <div className="mt-2 flex items-start gap-2 text-xs text-[var(--muted)]">
-          <FolderGit2 className="shrink-0" size={14} aria-hidden="true" />
-          <span className="sr-only">작업 경로</span>
-          <code className="min-w-0 break-all">{workspace.directory}</code>
-        </div>
-      )}
-      {workspace && openWorkspaceTools && (
-        <button
-          type="button"
-          className="attention-session-link"
-          aria-haspopup="dialog"
-          onClick={(event) => openWorkspaceTools(event.currentTarget)}
-        >
-          <FolderGit2 size={14} /> 작업 경로 도구
-        </button>
-      )}
-      {!!(session.attention?.permissions || session.attention?.questions) && (
-        <button
-          className="attention-session-link"
-          type="button"
-          aria-haspopup="dialog"
-          onClick={openAttention}
-        >
-          <Bell size={14} /> 세션 요청 보기
-          <span>
-            {(session.attention?.permissions ?? 0) +
-              (session.attention?.questions ?? 0)}
-            개
-          </span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="attention-session-link"
-        aria-expanded={insights}
-        onClick={() => showInsights(!insights)}
-      >
-        세션 인사이트
-      </button>
-      {insights && (
-        <Suspense fallback="불러오는 중">
-          <SessionInsights
-            key={generation + ":" + key}
-            session={key}
-            scope={scope}
-            events={events}
-          />
+        {!!(session.attention?.permissions || session.attention?.questions) && (
+          <button
+            className="attention-session-link"
+            type="button"
+            aria-haspopup="dialog"
+            onClick={openAttention}
+          >
+            <Bell size={14} /> 세션 요청 보기
+            <span>
+              {(session.attention?.permissions ?? 0) +
+                (session.attention?.questions ?? 0)}
+              개
+            </span>
+          </button>
+        )}
+        <button type="button" className="attention-session-link" aria-expanded={insights}
+          onClick={() => showInsights(!insights)}>세션 인사이트</button>
+        {insights && <Suspense fallback="불러오는 중">
+          <SessionInsights key={generation + ":" + key} session={key} scope={scope} events={events} />
+        </Suspense>}
+        <Suspense fallback={null}>
+          <SessionWorkflows session={session} events={events} openSession={openWorkflowSession} />
         </Suspense>
-      )}
-      <Suspense fallback={null}>
-        <SessionWorkflows
-          session={session}
-          events={events}
-          openSession={openWorkflowSession}
-        />
-      </Suspense>
-      <SessionExecution events={events} generation={generation} session={key} />
+        <SessionExecution events={events} generation={generation} session={key} target={taskTarget} />
+      </div>
       {scope ? (
         <>
           {(issue || history.error) && (

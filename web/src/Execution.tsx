@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Activity, ChevronRight } from "lucide-react";
 import { LastObserved } from "./ProviderSettings";
 import { api, type Project, type Provider, type Session } from "./state";
@@ -216,16 +216,37 @@ export function SessionExecution({
   events,
   generation,
   session,
+  target,
 }: {
   events: EventTarget;
   generation: string;
   session: string;
+  target?: { id: string; epoch: string };
 }) {
   const { result, refresh } = useExecution(events, generation, session);
   const items = result?.snapshot?.items ?? [];
   const byId = new Map(items.map((item) => [executionKey(item), item]));
+  const details = useRef<HTMLDetailsElement>(null);
+  const selectedRow = useRef<HTMLLIElement>(null);
+  const previousTarget = useRef<typeof target>(undefined);
+  const selected = target && items.find((item) =>
+    item.id === target.id && (!target.epoch || item.epoch === target.epoch));
+  const selectedKey = selected && executionKey(selected);
+  useEffect(() => {
+    const fresh = previousTarget.current !== target;
+    previousTarget.current = target;
+    if (!target || !details.current) return;
+    const summary = details.current.querySelector("summary");
+    // A late snapshot must not take focus away from another pane or input.
+    if (!fresh && !details.current.contains(document.activeElement) && document.activeElement !== document.body)
+      return;
+    details.current.open = true;
+    const node = selectedRow.current ?? summary;
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [target, selectedKey]);
   return (
-    <details className="execution-timeline">
+    <details className="execution-timeline" ref={details}>
       <summary>
         실행 타임라인{result?.snapshot && ` · ${items.length}`}
       </summary>
@@ -235,13 +256,22 @@ export function SessionExecution({
           refresh={refresh}
           empty="관측된 실행 기록이 없습니다."
         />
+        {target && result?.snapshot && !selected && (
+          <p role="status" className="execution-feedback">선택한 작업이 현재 세션 기록에 없습니다.</p>
+        )}
         <ol className="execution-list">
           {items.map((item) => {
             const parent = item.parent
               ? byId.get(executionKey(item, item.parent))
               : undefined;
             return (
-              <li className="execution-item" key={executionKey(item)}>
+              <li
+                className="execution-item"
+                key={executionKey(item)}
+                ref={item === selected ? selectedRow : undefined}
+                tabIndex={item === selected ? -1 : undefined}
+                aria-current={item === selected ? "true" : undefined}
+              >
                 <ExecutionDetails item={item} />
                 {parent && (
                   <span className="execution-parent">
