@@ -167,6 +167,13 @@ test("등록 해제는 실행 중인 작업을 보호하고 두 작업 경로의
   await expect(projectHeading).toBeVisible();
 
   await openSession(page, second.title, "provider-v2", linked);
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "명령 팔레트" });
+  await palette.getByRole("combobox").fill("새 세션");
+  await palette.getByRole("option").filter({ hasText: "새 세션 만들기" }).click();
+  const followUp = page.getByRole("dialog", { name: "새 세션" });
+  await expect(followUp.locator("select").nth(1).locator("option:checked")).toHaveText(linked);
+  await page.keyboard.press("Escape");
   const activeHeading = page.getByRole("heading", {
     name: second.title,
     exact: true,

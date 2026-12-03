@@ -265,3 +265,33 @@ test("이전 페이지의 경계를 유지하고 중복 없이 130개 메시지�
   await page.mouse.wheel(0, 50_000);
   await expect(history.getByText("메시지 130", { exact: true })).toBeVisible();
 });
+
+test("수신 확인이 다른 브라우저 탭에서 작성한 다음 메시지 초안을 지우지 않는다", async ({ page, context }) => {
+  await openFixture(page);
+  let arrived!: () => void;
+  const received = new Promise<void>((resolve) => { arrived = resolve; });
+  let acknowledge!: () => void;
+  const pending = new Promise<void>((resolve) => { acknowledge = resolve; });
+  await page.route("**/api/sessions/*/prompt", async (route) => {
+    const id = route.request().postDataJSON().requestID;
+    arrived();
+    await pending;
+    await route.fulfill({ json: { requestID: id, status: "accepted" } });
+  });
+  await page.goto(base);
+  await page.locator("aside").getByRole("button", { name: /대화 검증/ }).click();
+  await emit(page, "session", 2, { ...session, status: "idle" });
+  await page.getByRole("textbox", { name: "메시지" }).fill("본래 전송");
+  await page.getByRole("button", { name: "메시지 보내기" }).click();
+  await received;
+  const other = await context.newPage();
+  await openFixture(other);
+  await other.goto(base);
+  const input = other.getByRole("textbox", { name: "메시지" });
+  await expect(input).toHaveValue("본래 전송");
+  await input.fill("두 번째 탭에서 준비한 다음 메시지");
+  acknowledge();
+  await expect(page.getByRole("textbox", { name: "메시지" })).toHaveValue("");
+  await other.reload();
+  await expect(input).toHaveValue("두 번째 탭에서 준비한 다음 메시지");
+});

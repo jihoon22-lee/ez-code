@@ -90,6 +90,7 @@ function Create({
   choose,
   setOpen,
   initial,
+  initialWorkspace,
   openProviderSettings,
 }: {
   projects: Project[];
@@ -98,6 +99,7 @@ function Create({
   choose: (id: string, project?: string) => void;
   setOpen: (v: boolean) => void;
   initial: string;
+  initialWorkspace: string;
   openProviderSettings: () => void;
 }) {
   const [target, setTarget] = useState(
@@ -116,9 +118,9 @@ function Create({
     };
   }
   const [{ id, agent, model }, setOptions] = useState(() => choices(target, initial));
-  const [workspace, setWorkspace] = useState("");
+  const [workspace, setWorkspace] = useState(initialWorkspace);
   const paths = projects.find((p) => p.id === target)?.workspaces ?? [];
-  const work = paths.find((w) => w.id === workspace) ?? paths[0];
+  const work = workspace ? paths.find((w) => w.id === workspace) : paths[0];
   const p = online.find((p) => p.id === id);
   const [title, setTitle] = useState(""),
     [err, setErr] = useState(""),
@@ -191,6 +193,7 @@ function Create({
               value={work?.id ?? ""}
               onChange={(e) => setWorkspace(e.target.value)}
             >
+              {!work && <option value="">등록된 작업 경로를 선택하세요</option>}
               {paths.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.directory}
@@ -379,7 +382,8 @@ function App() {
     ),
     [dialog, setDialog] = useState(false),
     [preferred, setPreferred] = useState(""),
-    [newSessionProject, setNewSessionProject] = useState("");
+    [newSessionProject, setNewSessionProject] = useState(""),
+    [newWorkspace, setNewWorkspace] = useState("");
   const [projectSearch, setProjectSearch] = useState("");
   const [projectSort, setProjectSort] = useState<ProjectSort>(() => {
     const saved = localStorage.getItem("ez.projectSort");
@@ -411,7 +415,8 @@ function App() {
   }, [toolsTarget, toolsProject, toolsSession]);
   const [settingsMenu, setSettingsMenu] = useState(false),
     [providerSettings, setProviderSettings] = useState(false);
-  const project = findProject(projects, projectID);
+  const active = sessions.find((s) => s.key === key);
+  const project = findProject(projects, projectID ? active?.project ?? projectID : "");
   const displayedProjects = visibleProjects(projects, projectSearch, projectSort);
   const updateProjects = (changed: Project[]) => {
     useStore.setState((state) => {
@@ -420,7 +425,6 @@ function App() {
       return { projects: [...next.values()] };
     });
   };
-  const active = sessions.find((s) => s.key === key);
   const choose = (id: string, owner?: string) => {
     if (id) navigation.open(id);
     if (owner) setProjectID(owner);
@@ -446,13 +450,14 @@ function App() {
     else localStorage.removeItem("ez.project");
     if (currentProjectID !== projectID) setProjectID(currentProjectID);
   }, [auth, currentProjectID, projectID]);
-  const create = (id = "", owner = active?.project ?? project?.id ?? "") => {
+  const create = (id = "", owner = active?.project ?? project?.id ?? "", workspace = active?.workspace ?? "") => {
     if (!projects.length && providers.some(providerOnline)) {
       setAdding(true);
       return;
     }
     setPreferred(id);
     setNewSessionProject(owner);
+    setNewWorkspace(workspace);
     setDialog(true);
   };
   const openProviderSettings = () => {
@@ -935,12 +940,12 @@ function App() {
                       events={liveEvents}
                       connected={connected}
                       generation={generation}
-                      back={() => choose("")}
+                      back={() => choose("", projectID ? session.project : undefined)}
                       openAttention={() => setAttentionScope(session.key)}
                       openProviderSettings={openProviderSettings}
                       openWorkspaceTools={owner ? (trigger) => openTools(owner.id, trigger, session) : undefined}
                       openWorkflowSession={choose}
-                      newSession={(provider) => create(provider, session.project)}
+                      newSession={(provider) => create(provider, session.project, session.workspace)}
                     />
                   );
                 }}
@@ -1164,6 +1169,7 @@ function App() {
           }}
           setOpen={setDialog}
           initial={preferred}
+          initialWorkspace={newWorkspace}
           openProviderSettings={openProviderSettings}
         />
       )}
