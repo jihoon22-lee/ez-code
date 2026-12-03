@@ -57,19 +57,22 @@ const path = "/api/sessions/" + encodeURIComponent(session.key) + "/messages";
 
 async function openFixture(page: Page) {
   await page.addInitScript(() => {
+    const liveQueries = new Set<URLSearchParams>();
+    Object.assign(window, {
+      eventQueries: () => [...liveQueries].map((query) => query.toString()),
+    });
     window.EventSource = class extends EventTarget {
       onopen?: () => void;
-      private detailed: boolean;
+      private query: URLSearchParams;
       constructor(url: string) {
         super();
-        this.detailed =
-          new URL(url, location.href).searchParams.get("detailOnly") === "1";
+        this.query = new URL(url, location.href).searchParams;
+        liveQueries.add(this.query);
         window.addEventListener("fixture:conversation", this.forward);
         queueMicrotask(() => this.onopen?.());
       }
       forward = (event: Event) => {
-        const { type, detail, data, revision } = (event as CustomEvent).detail;
-        if (this.detailed !== detail) return;
+        const { type, data, revision } = (event as CustomEvent).detail;
         this.dispatchEvent(
           new MessageEvent(type, {
             data: JSON.stringify(data),
@@ -78,6 +81,7 @@ async function openFixture(page: Page) {
         );
       };
       close() {
+        liveQueries.delete(this.query);
         window.removeEventListener("fixture:conversation", this.forward);
       }
     } as unknown as typeof EventSource;
@@ -95,18 +99,36 @@ async function openFixture(page: Page) {
   });
 }
 
-function emit(page: Page, type: string, revision: number, data?: unknown) {
+function emit(
+  page: Page,
+  type: string,
+  revision: number,
+  data?: Record<string, unknown>,
+) {
   return page.evaluate(
     (detail) => {
       window.dispatchEvent(new CustomEvent("fixture:conversation", { detail }));
     },
-    { type, detail: type !== "session", data, revision },
+    {
+      type,
+      data:
+        type === "text" || type === "detail"
+          ? {
+              key: session.key,
+              providerEpoch: snapshot.providers[0].epoch,
+              ...data,
+            }
+          : data,
+      revision,
+    },
   );
 }
 
 test("실행 중인 메시지는 비어 있는 Native 페이지로 덮이지 않고 종료 후 최종 내용으로 바뀐다", async ({
   page,
 }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   await openFixture(page);
   let revision = 1;
   let canonical = "";
@@ -129,6 +151,15 @@ test("실행 중인 메시지는 비어 있는 Native 페이지로 덮이지 않
   const history = page.locator(".history");
   await expect.poll(() => reads).toBe(1);
   await expect(history.locator("article")).toBeVisible();
+  const queries = () =>
+    page.evaluate(() =>
+      (window as unknown as { eventQueries: () => string[] }).eventQueries(),
+    );
+  const expectedQuery = new URLSearchParams({
+    multiplex: "1",
+    session: session.key,
+  });
+  await expect.poll(queries).toEqual([expectedQuery.toString()]);
   await emit(page, "text", 2, {
     id: "reply",
     role: "assistant",
@@ -136,6 +167,21 @@ test("실행 중인 메시지는 비어 있는 Native 페이지로 덮이지 않
   });
   const partial = history.getByText("스트리밍 중에 도착한 문장");
   await expect(partial).toBeVisible();
+  await emit(page, "text", 3, {
+    providerEpoch: "obsolete-provider",
+    id: "reply",
+    role: "assistant",
+    text: "오래된 Provider",
+  });
+  await emit(page, "text", 4, {
+    key: "provider-v2~other",
+    id: "reply",
+    role: "assistant",
+    text: "다른 세션",
+  });
+  await expect(partial).toBeVisible();
+  await expect(history.getByText("오래된 Provider")).toHaveCount(0);
+  await expect(history.getByText("다른 세션")).toHaveCount(0);
   revision = 3;
   const resync = page.waitForResponse(
     (response) => new URL(response.url()).pathname === path,
@@ -154,6 +200,9 @@ test("실행 중인 메시지는 비어 있는 Native 페이지로 덮이지 않
   });
   await expect(history.getByText(canonical, { exact: true })).toBeVisible();
   await expect(partial).toBeHidden();
+  await page.getByRole("button", { name: "전체 프로젝트 개요" }).click();
+  await expect.poll(queries).toEqual(["multiplex=1"]);
+  expect(errors).toEqual([]);
 });
 
 test("이전 페이지의 경계를 유지하고 중복 없이 130개 메시지를 읽는다", async ({
@@ -209,15 +258,10 @@ test("이전 페이지의 경계를 유지하고 중복 없이 130개 메시지�
   await older.click();
   await expect(older).toBeHidden();
   expect(cursors).toEqual(["", "before-71", "", "before-visible", "before-11"]);
-  await history.evaluate((node) => {
-    node.scrollTop = 0;
-  });
+  await expect(history.getByText("메시지 130", { exact: true })).toBeVisible();
+  await history.hover();
+  await page.mouse.wheel(0, -50_000);
   await expect(history.getByText("메시지 1", { exact: true })).toBeVisible();
-  const offset = await history.evaluate(
-    (node) => node.scrollHeight - node.clientHeight,
-  );
-  await history.evaluate((node, position) => {
-    node.scrollTop = position;
-  }, offset);
+  await page.mouse.wheel(0, 50_000);
   await expect(history.getByText("메시지 130", { exact: true })).toBeVisible();
 });

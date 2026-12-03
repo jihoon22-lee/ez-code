@@ -2,6 +2,7 @@ import { AttentionInbox, invalidateAttention } from "./Attention";
 import { Dashboard } from "./Dashboard";
 import { GlobalTasks, invalidateExecution } from "./Execution";
 import { Conversation } from "./Conversation";
+import { ConversationEvents } from "./ConversationEvents";
 import {
   CommandPalette,
   SessionPanes,
@@ -342,7 +343,7 @@ function Login({ done }: { done: () => void }) {
   );
 }
 function App() {
-  const [liveEvents] = useState(() => new EventTarget());
+  const [liveEvents] = useState(() => new ConversationEvents());
   const providers = useStore((s) => s.providers),
     sessions = useStore((s) => s.sessions),
     connected = useStore((s) => s.connected),
@@ -473,23 +474,24 @@ function App() {
   useEffect(() => {
     if (auth !== "ok") return;
     let live = true;
-    const es = new EventSource("/api/events?session=");
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
     const refreshSurfaces = () => {
       invalidateExecution(liveEvents);
       invalidateAttention(liveEvents);
     };
-    es.onopen = () => {
+    liveEvents.addEventListener("open", () => {
       if (live) {
         useStore.setState({ connected: true });
         refreshSurfaces();
       }
-    };
-    es.onerror = () => {
+    }, options);
+    liveEvents.addEventListener("error", () => {
       if (live) useStore.setState({ connected: false });
-    };
-    es.addEventListener("snapshot", (e) => {
+    }, options);
+    liveEvents.addEventListener("summary:snapshot", (e) => {
       if (!live) return;
-      const d: Snapshot = JSON.parse(e.data);
+      const d: Snapshot = JSON.parse((e as MessageEvent).data);
       if (!verifyRegistry(d.projects)) return;
       useStore.setState({
         projects: d.projects,
@@ -499,48 +501,50 @@ function App() {
         generation: d.epoch,
       });
       refreshSurfaces();
-    });
-    es.addEventListener("projects", (e) => {
+    }, options);
+    liveEvents.addEventListener("summary:projects", (e) => {
       if (!live) return;
-      const projects: Project[] = JSON.parse(e.data);
+      const projects: Project[] = JSON.parse((e as MessageEvent).data);
       if (verifyRegistry(projects)) {
         useStore.setState({ projects });
         refreshSurfaces();
       }
-    });
-    es.addEventListener("providers", (e) => {
+    }, options);
+    liveEvents.addEventListener("summary:providers", (e) => {
       if (!live) return;
-      useStore.setState({ providers: JSON.parse(e.data) });
+      useStore.setState({ providers: JSON.parse((e as MessageEvent).data) });
       refreshSurfaces();
-    });
-    es.addEventListener("session", (e) => {
+    }, options);
+    liveEvents.addEventListener("summary:session", (e) => {
       if (!live) return;
-      const d: Session = JSON.parse(e.data);
+      const d: Session = JSON.parse((e as MessageEvent).data);
       useStore.setState((s) => ({ sessions: upsert(s.sessions, d) }));
-    });
-    es.addEventListener("remove", (e) => {
+    }, options);
+    liveEvents.addEventListener("summary:remove", (e) => {
       if (!live) return;
-      const id = JSON.parse(e.data);
+      const id = JSON.parse((e as MessageEvent).data);
       useStore.setState((s) => ({
         sessions: s.sessions.filter((x) => x.key !== id),
       }));
       invalidateExecution(liveEvents, id);
       invalidateAttention(liveEvents);
-    });
-    es.addEventListener("execution", (e) => {
+    }, options);
+    liveEvents.addEventListener("summary:execution", (e) => {
       if (!live) return;
-      const data: { session: string } = JSON.parse(e.data);
+      const data: { session: string } = JSON.parse((e as MessageEvent).data);
       invalidateExecution(liveEvents, data.session);
-    });
-    es.addEventListener("attention", () => {
+    }, options);
+    liveEvents.addEventListener("summary:attention", () => {
       if (live) invalidateAttention(liveEvents);
-    });
-    es.addEventListener("resync", () => {
+    }, options);
+    liveEvents.addEventListener("summary:resync", () => {
       if (live) refreshSurfaces();
-    });
+    }, options);
+    liveEvents.start();
     return () => {
       live = false;
-      es.close();
+      listeners.abort();
+      liveEvents.stop();
     };
   }, [auth, liveEvents, verifyRegistry]);
   if (auth === "pair") return <Login done={() => setRetry((n) => n + 1)} />;

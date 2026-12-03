@@ -99,14 +99,25 @@ func (s *State) emit(key, kind string, data any) {
 			}
 		}
 	}
-	b, _ := json.Marshal(data)
 	s.revision++
-	entry := Event{Seq: s.revision, Key: key, Kind: kind, Data: b}
+	entry := Event{Seq: s.revision, Key: key, Kind: kind}
 	if key != "" {
 		if p := s.providers[s.sessions[key].Provider]; p != nil {
 			entry.ProviderEpoch = p.epoch
 		}
+		switch item := data.(type) {
+		case Message:
+			if kind == "text" {
+				data = scopedText{item, key, entry.ProviderEpoch}
+			}
+		case obj:
+			if kind == "detail" {
+				item["key"] = key
+				item["providerEpoch"] = entry.ProviderEpoch
+			}
+		}
 	}
+	entry.Data, _ = json.Marshal(data)
 	s.history = append(s.history, entry)
 	if len(s.history) > 512 {
 		s.history = s.history[1:]
@@ -745,9 +756,31 @@ func statusSurface(owner, label string, structure bool) []obj {
 	}
 	return append(result, obj{"version": "1.0", "updateDataModel": obj{"surfaceId": id, "path": "/status", "value": label}})
 }
+
+type scopedText struct {
+	Message
+	Key           string `json:"key"`
+	ProviderEpoch string `json:"providerEpoch"`
+}
+
 func (s *State) events(w http.ResponseWriter, r *http.Request) {
-	key := r.URL.Query().Get("session")
-	detailOnly := r.URL.Query().Get("detailOnly") == "1"
+	query := r.URL.Query()
+	key := query.Get("session")
+	detailOnly := query.Get("detailOnly") == "1"
+	multi := query.Get("multiplex") == "1"
+	selected := map[string]bool{}
+	if multi {
+		for _, id := range query["session"] {
+			if id != "" {
+				selected[id] = true
+			}
+		}
+		if len(selected) > 2 || detailOnly {
+			http.Error(w, "표시할 세션을 최대 두 개 선택하세요.", 400)
+			return
+		}
+	}
+	first := true
 	detailEpoch := ""
 	if detailOnly {
 		s.mu.Lock()
@@ -813,8 +846,29 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 				if event.Seq <= seq {
 					continue
 				}
-				if event.Key == key && (!detailOnly || event.ProviderEpoch == detailEpoch) || event.Key == "" && (!detailOnly || event.Kind == "resync") {
+				if event.Key == "" {
+					if !detailOnly || event.Kind == "resync" {
+						pending = append(pending, event)
+					}
+				} else if multi {
+					row, ok := s.sessions[event.Key]
+					if provider := s.providers[row.Provider]; selected[event.Key] && ok && provider != nil && provider.epoch == event.ProviderEpoch {
+						pending = append(pending, event)
+					}
+				} else if event.Key == key && (!detailOnly || event.ProviderEpoch == detailEpoch) {
 					pending = append(pending, event)
+				}
+			}
+		}
+		var live []json.RawMessage
+		if multi && (first || reset) {
+			for id := range selected {
+				msg, ok := s.live[id]
+				row, exists := s.sessions[id]
+				provider := s.providers[row.Provider]
+				if ok && exists && provider != nil && s.health[row.Provider].API {
+					raw, _ := json.Marshal(scopedText{msg, id, provider.epoch})
+					live = append(live, raw)
 				}
 			}
 		}
@@ -831,6 +885,12 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		for _, msg := range live {
+			if send(rev, "text", msg) != nil {
+				return
+			}
+		}
+		first = false
 		seq = rev
 		if writer.Flush() != nil {
 			return

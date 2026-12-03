@@ -80,3 +80,44 @@ func TestDetailSubscriberIsBoundToSessionAndProviderGeneration(t *testing.T) {
 		t.Fatal("detail reset included the full registry", w.Body.String())
 	}
 }
+
+func TestMultiplexedSnapshotReplayAndScope(t *testing.T) {
+	s := newState()
+	p := &Provider{Config: Config{ID: "p"}, epoch: "one"}
+	s.providers[p.ID] = p
+	s.health[p.ID] = Health{Process: true, API: true}
+	for _, key := range []string{"p~a", "p~b", "p~other"} {
+		s.sessions[key] = Session{Key: key, Provider: "p"}
+		msg := Message{ID: "message", Role: "assistant", Text: "partial-" + key}
+		s.live[key] = msg
+		s.emit(key, "text", msg)
+	}
+	s.emit("", "resync", nil)
+	read := func(cursor, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/events?multiplex=1&"+path, nil)
+		if cursor != "" {
+			r.Header.Set("Last-Event-ID", cursor)
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		cancel()
+		w := httptest.NewRecorder()
+		s.events(w, r.WithContext(ctx))
+		return w
+	}
+	for _, cursor := range []string{"", s.generation + ":0"} {
+		w := read(cursor, "session=p~a&session=p~b")
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, "partial-p~a") || !strings.Contains(body, "partial-p~b") || strings.Contains(body, "partial-p~other") || !strings.Contains(body, "\"providerEpoch\":\"one\"") {
+			t.Fatalf("incorrect scoped text: %s", body)
+		}
+		if cursor == "" && !strings.Contains(body, "event: snapshot") {
+			t.Fatal("missing registry snapshot")
+		}
+		if cursor != "" && !strings.Contains(body, "event: resync") {
+			t.Fatal("missing global event replay")
+		}
+	}
+	if w := read("", "session=a&session=b&session=c"); w.Code != 400 {
+		t.Fatalf("unbounded detail subscription: %d", w.Code)
+	}
+}

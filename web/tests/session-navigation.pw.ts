@@ -89,11 +89,15 @@ test("서로 다른 프로젝트의 같은 이름 세션을 분할해 독립적�
     }
     window.EventSource = TrackingSource;
     Object.assign(window, {
-      detailKeys: () =>
-        Array.from(streams, (stream) => new URL(stream.url).searchParams)
-          .filter((q) => q.get("detailOnly") === "1")
-          .map((q) => q.get("session"))
-          .sort(),
+      detailKeys: () => {
+        const channels = Array.from(
+          streams,
+          (stream) => new URL(stream.url).searchParams,
+        );
+        if (channels.length !== 1 || channels[0].get("multiplex") !== "1")
+          return ["unexpected subscription count: " + channels.length];
+        return channels[0].getAll("session").filter(Boolean).sort();
+      },
     });
   });
   await page.goto(base);

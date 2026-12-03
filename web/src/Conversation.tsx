@@ -17,6 +17,7 @@ import {
   useConversationHistory,
 } from "./ConversationHistory";
 import { SessionExecution } from "./Execution";
+import type { ConversationEvents } from "./ConversationEvents";
 import { LastObserved } from "./ProviderSettings";
 import {
   api,
@@ -93,7 +94,7 @@ export function Conversation({
   provider?: Provider;
   workspace?: Workspace;
   projectName?: string;
-  events: EventTarget;
+  events: ConversationEvents;
   connected: boolean;
   generation: string;
   showProject?: boolean;
@@ -109,6 +110,7 @@ export function Conversation({
     scope,
     provider?.epoch ?? "",
     running(session.status),
+    events,
   );
   const current = useComposers((state) => state.entries[key]) ?? readDraft(key);
   const canPrompt = !!provider && sessionOptionsAvailable(session, provider);

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { MessageSquare, Terminal } from "lucide-react";
+import type { ConversationEvents } from "./ConversationEvents";
 import {
   api,
   running,
@@ -55,17 +56,12 @@ function upsertMessage(messages: Message[], next: Message) {
   return updated;
 }
 
-function eventRevision(event: MessageEvent) {
-  const cursor = event.lastEventId;
-  const revision = Number(cursor?.slice(cursor.lastIndexOf(":") + 1));
-  return cursor && Number.isSafeInteger(revision) ? revision : undefined;
-}
-
 export function useConversationHistory(
   session: string,
   scope: string,
   epoch: string,
   active: boolean,
+  events: ConversationEvents,
 ) {
   const [view, setView] = useState(() => ({
     scope,
@@ -351,46 +347,35 @@ export function useConversationHistory(
     }
 
     controller.current = { older: () => void older(), retry };
-    const stream = new EventSource(
-      "/api/events?" +
-        new URLSearchParams({
-          session,
-          detailOnly: "1",
-          epoch,
-        }),
-    );
-    stream.onopen = retry;
-    stream.addEventListener("resync", retry);
-    stream.addEventListener("snapshot", retry);
-    stream.addEventListener("detail", (event) => {
-      if (!alive()) return;
-      const { messageID } = JSON.parse(event.data) as { messageID?: string };
-      if (!messageID || !state.native.has(messageID) || detail.size >= 12) {
-        retry();
-      } else {
-        detail.add(messageID);
-        schedule();
-      }
-    });
-    stream.addEventListener("text", (event) => {
-      if (!alive()) return;
-      const message = JSON.parse(event.data) as Message;
-      stamps.set(message.id, {
-        sequence: ++sequence,
-        revision: eventRevision(event),
-      });
-      state = { ...state, messages: upsertMessage(state.messages, message) };
-      publish();
+    const unsubscribe = events.subscribe({
+      session,
+      epoch,
+      resync: retry,
+      detail: (messageID) => {
+        if (!alive()) return;
+        if (!messageID || !state.native.has(messageID) || detail.size >= 12) {
+          retry();
+        } else {
+          detail.add(messageID);
+          schedule();
+        }
+      },
+      text: (message, revision) => {
+        if (!alive()) return;
+        stamps.set(message.id, { sequence: ++sequence, revision });
+        state = { ...state, messages: upsertMessage(state.messages, message) };
+        publish();
+      },
     });
     publish();
     schedule();
     return () => {
       abort.abort();
-      stream.close();
+      unsubscribe();
       clearTimeout(timer);
       controller.current = null;
     };
-  }, [session, scope, epoch]);
+  }, [session, scope, epoch, events]);
 
   return {
     ...(view.scope === scope && scope
