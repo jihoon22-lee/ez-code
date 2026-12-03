@@ -101,8 +101,15 @@ export function usePromptComposer(
       receipt.status === "accepted" &&
       entryFor(key).text === saved.text &&
       entryFor(key).edit === (entryFor(key).sentEdit ?? 0)
-    )
-      editDraft(key, "");
+    ) {
+      updateEntry(key, (before) => ({ ...before, text: "", edit: before.edit + 1 }));
+      // Other tabs keep their own composer in memory but persist drafts here
+      // too. Only erase the shared draft if it still belongs to this send.
+      const draftKey = "ez.draft:" + key;
+      if (loadAttempt(key)?.id === saved.id && localStorage.getItem(draftKey) === saved.text) {
+        localStorage.removeItem(draftKey);
+      }
+    }
     forgetAttempt(key, saved.id);
     updateEntry(key, (before) => ({
       ...before,
