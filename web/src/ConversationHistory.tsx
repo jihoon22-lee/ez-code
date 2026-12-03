@@ -105,6 +105,8 @@ export function useConversationHistory(
     let refreshing = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let workingCursor = "";
+    let renderFrame = 0;
+    let retryDelay = 0;
 
     const publish = () => {
       if (!alive()) return;
@@ -124,8 +126,12 @@ export function useConversationHistory(
       if (
         live &&
         (live.sequence > requested || (live.revision ?? 0) > revision)
-      )
+      ) {
+        // A replayed preview can land while the final Native read is in
+        // progress. Read once more after the newer event before marking it final.
+        if (live.sequence > requested && !activeNow()) refreshHead = true;
         return previous;
+      }
       if (
         activeNow() &&
         previous.role === "assistant" &&
@@ -199,7 +205,7 @@ export function useConversationHistory(
       timer = setTimeout(() => {
         timer = undefined;
         void refresh();
-      }, 85);
+      }, retryDelay || 85);
     }
 
     async function refresh() {
@@ -276,10 +282,16 @@ export function useConversationHistory(
             }
           }
         }
+        retryDelay = 0;
         error = "";
         publish();
       } catch (reason) {
         if (alive()) {
+          const status = (reason as { status?: number }).status;
+          if (!status || status >= 500) {
+            refreshHead = true;
+            retryDelay = Math.min(8000, retryDelay ? retryDelay * 2 : 500);
+          }
           error =
             reason instanceof Error
               ? reason.message
@@ -366,9 +378,16 @@ export function useConversationHistory(
       },
       text: (message, revision) => {
         if (!alive()) return;
+        if (revision !== undefined && (
+          revision < state.revision ||
+          (revision === state.revision && !activeNow() && state.native.has(message.id))
+        )) return;
         stamps.set(message.id, { sequence: ++sequence, revision });
         state = { ...state, messages: upsertMessage(state.messages, message) };
-        publish();
+        if (!renderFrame) renderFrame = requestAnimationFrame(() => {
+          renderFrame = 0;
+          publish();
+        });
       },
     });
     publish();
@@ -376,6 +395,7 @@ export function useConversationHistory(
     return () => {
       abort.abort();
       unsubscribe();
+      cancelAnimationFrame(renderFrame);
       clearTimeout(timer);
       controller.current = null;
     };
@@ -507,6 +527,8 @@ export function ConversationHistory({
                   <strong>
                     {message.role === "user" ? "사용자" : assistant}
                   </strong>
+                  {message.truncated && <p role="status">긴 답변의 앞부분을 표시합니다. 완료 후 전체 기록을 동기화합니다.</p>}
+                  {message.unverified && <p role="status">실시간 연결이 끊긴 동안 일부 내용이 빠졌을 수 있습니다. 완료 후 기록을 확인합니다.</p>}
                   {message.role === "assistant" && message.text ? (
                     <Suspense fallback={<p>{message.text}</p>}>
                       <LocalMarkdown text={message.text} mode="conversation" />

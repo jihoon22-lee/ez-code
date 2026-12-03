@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import type { Provider, Session, Snapshot } from "../src/state";
+import type { Message, Provider, Session, Snapshot } from "../src/state";
 
 const instance = process.env.EZ_CODE_INSTANCE_ROOT;
 const live = join(homedir(), ".local/share/ez-code-dev");
@@ -243,8 +243,21 @@ test("PC와 모바일에서 Provider를 제어하고 마지막 종료 뒤에도 
         "실행 중",
       );
       const partial = history(firstChat, firstChunk);
-      await expect(partial).toBeVisible();
-      const text = await partial.textContent();
+      // Markdown may hydrate between these checks. Compare visible content and the
+      // Daemon's exact held message separately from the renderer's HTML whitespace.
+      const assistantMessages = async () => {
+        const response = await firstChat.request.get(
+          base + "/api/sessions/" + encodeURIComponent(first.key),
+        );
+        expect(response.ok()).toBeTruthy();
+        const { messages }: { messages: Message[] } = await response.json();
+        return messages.filter((message) => message.role === "assistant");
+      };
+      await expect(partial.locator("p")).toHaveText(firstChunk);
+      const heldMessages = await assistantMessages();
+      expect(heldMessages).toEqual([{
+        id: expect.any(String), role: "assistant", text: firstChunk + " ",
+      }]);
 
       expect((await clickAction(mobile, v2, "stop")).ok()).toBeTruthy();
       await expect(
@@ -299,7 +312,8 @@ test("PC와 모바일에서 Provider를 제어하고 마지막 종료 뒤에도 
       await expect(firstChat.getByTestId("status-surface")).toHaveText(
         "실행 중",
       );
-      expect(await partial.textContent()).toBe(text);
+      await expect(partial.locator("p")).toHaveText(firstChunk);
+      expect(await assistantMessages()).toEqual(heldMessages);
       await expect(history(firstChat, lastChunk)).toHaveCount(0);
       barrier("release");
       held = false;

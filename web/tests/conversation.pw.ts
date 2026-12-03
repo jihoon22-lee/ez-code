@@ -112,7 +112,7 @@ function emit(
     {
       type,
       data:
-        type === "text" || type === "detail"
+        type === "text" || type === "text-delta" || type === "detail"
           ? {
               key: session.key,
               providerEpoch: snapshot.providers[0].epoch,
@@ -158,6 +158,7 @@ test("실행 중인 메시지는 비어 있는 Native 페이지로 덮이지 않
   const expectedQuery = new URLSearchParams({
     multiplex: "1",
     session: session.key,
+    textDelta: "1",
   });
   await expect.poll(queries).toEqual([expectedQuery.toString()]);
   await emit(page, "text", 2, {
@@ -294,4 +295,49 @@ test("수신 확인이 다른 브라우저 탭에서 작성한 다음 메시지 
   await expect(page.getByRole("textbox", { name: "메시지" })).toHaveValue("");
   await other.reload();
   await expect(input).toHaveValue("두 번째 탭에서 준비한 다음 메시지");
+});
+
+test("UTF-8 증분 누락을 스냅샷으로 복구하고 이력 조회 실패 후 최종 본문을 자동 확인한다", async ({ page }) => {
+  await openFixture(page);
+  let failNext = false;
+  let canonical = "";
+  let reads = 0;
+  let failures = 0;
+  await page.route("**/messages?limit=60", (route) => {
+    reads++;
+    if (failNext) {
+      failNext = false;
+      failures++;
+      return route.fulfill({ status: 503, body: "temporarily unavailable" });
+    }
+    return route.fulfill({ json: {
+      messages: [{ id: "reply", role: "assistant", text: canonical }],
+      revision: canonical ? 20 : 1, epoch: "fixture-provider",
+    } });
+  });
+  await page.goto(base);
+  await page.locator("aside").getByRole("button", { name: /대화 검증/ }).click();
+  const history = page.locator(".history");
+  await expect.poll(() => reads).toBe(1);
+  const patch = (revision: number, offset: number, delta: string, truncated = false) =>
+    emit(page, "text-delta", revision, { id: "reply", offset, delta, truncated });
+  await patch(2, 0, "한");
+  await patch(3, 3, "🙂");
+  await patch(3, 3, "🙂");
+  await expect(history.getByText("한🙂", { exact: true })).toBeVisible();
+  // A missing fragment is never appended to an unverified prefix. The
+  // replacement SSE subscription triggers a head fetch while awaiting its anchor.
+  await patch(5, 11, "!");
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(history.getByText("한🙂!", { exact: true })).toHaveCount(0);
+  await emit(page, "text", 5, { id: "reply", role: "assistant", text: "한🙂abcd!" });
+  await patch(6, 12, "끝", true);
+  await expect(history.getByText("한🙂abcd!끝", { exact: true })).toBeVisible();
+  await expect(history.getByText(/긴 답변의 앞부분/)).toBeVisible();
+  failNext = true;
+  canonical = "한🙂abcd!끝 … 복구한 전체 답변";
+  await emit(page, "session", 19, { ...session, status: "succeeded", updated: 2 });
+  await expect.poll(() => failures).toBe(1);
+  await expect(history.getByText(canonical, { exact: true })).toBeVisible();
+  await expect(history.getByText(/긴 답변의 앞부분/)).toHaveCount(0);
 });

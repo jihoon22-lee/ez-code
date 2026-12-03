@@ -182,7 +182,7 @@ func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 	}
 	send(second.Directory, "message.part.updated", obj{"part": obj{"sessionID": "ses_second", "id": "part", "type": "text"}})
 	send(second.Directory, "message.part.delta", obj{"sessionID": "ses_second", "messageID": "message", "partID": "part", "field": "text", "delta": "streaming"})
-	waitEvent("text", func(event Event) bool {
+	waitEvent("text-delta", func(event Event) bool {
 		return event.Key == "v1~ses_second" && strings.Contains(string(event.Data), "streaming")
 	})
 	close(release)

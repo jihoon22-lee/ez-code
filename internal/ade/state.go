@@ -38,6 +38,9 @@ type Event struct {
 	Seq                      uint64
 	Key, Kind, ProviderEpoch string
 	Data                     json.RawMessage
+	preview                  *textPreview
+	end                      int
+	truncated, unverified    bool
 }
 type scopeRefresh struct {
 	sync.Mutex
@@ -68,17 +71,19 @@ type State struct {
 	registry        *projectRegistry
 	providers       map[string]*Provider
 	health          map[string]Health
-	live            map[string]Message
+	live            map[string]*textPreview
 	textParts       map[string]string
 	sessions        map[string]Session
 	revision        uint64
 	history         []Event
+	replayBytes     int
+	replayFloor     uint64
 	wake            chan struct{}
 	requests        atomic.Uint64
 }
 
 func newState() *State {
-	s := &State{attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	s := &State{attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 	s.surfaces = newSurfaceBroker(s)
 	s.workflows = newWorkflows(s)
 	s.managedTrees = &worktreeService{state: s}
@@ -120,6 +125,13 @@ func (s *State) emit(key, kind string, data any) {
 			if kind == "text" {
 				data = scopedText{item, key, entry.ProviderEpoch}
 			}
+		case textDelta:
+			item.Key = key
+			item.ProviderEpoch = entry.ProviderEpoch
+			entry.preview = s.live[key]
+			entry.end = entry.preview.body.Len()
+			entry.truncated, entry.unverified = item.Truncated, item.Unverified
+			data = item
 		case obj:
 			if kind == "detail" {
 				item["key"] = key
@@ -128,10 +140,7 @@ func (s *State) emit(key, kind string, data any) {
 		}
 	}
 	entry.Data, _ = json.Marshal(data)
-	s.history = append(s.history, entry)
-	if len(s.history) > 512 {
-		s.history = s.history[1:]
-	}
+	s.retainEvent(entry)
 	close(s.wake)
 	s.wake = make(chan struct{})
 }
@@ -175,6 +184,14 @@ func (s *State) setHealth(p *Provider, change func(*Health)) {
 	}
 	h := s.health[p.ID]
 	change(&h)
+	if s.health[p.ID].Stream && !h.Stream {
+		for key, preview := range s.live {
+			if s.sessions[key].Provider == p.ID && !preview.unverified {
+				preview.unverified = true
+				s.emit(key, "text-delta", textDelta{ID: preview.id, Offset: preview.body.Len(), Unverified: true, Truncated: preview.truncated})
+			}
+		}
+	}
 	if h != s.health[p.ID] {
 		s.health[p.ID] = h
 		s.emit("", "providers", s.providerViews())
@@ -233,6 +250,11 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	}
 	if executing(status) {
 		delete(s.submitting, key)
+	} else if executing(old.Status) {
+		// A missed Native completion can arrive through REST before its SSE
+		// notice. Subsequent subscribers should read the canonical history.
+		delete(s.live, key)
+		delete(s.textParts, key)
 	}
 	if old != next {
 		s.sessions[key] = next
@@ -664,15 +686,7 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 		if mid == "" {
 			return nil
 		}
-		msg := s.live[key]
-		if msg.ID != mid {
-			msg = Message{ID: mid, Role: "assistant"}
-		}
-		if len(msg.Text)+len(str(data["delta"])) <= 64<<10 {
-			msg.Text += str(data["delta"])
-			s.live[key] = msg
-			s.emit(key, "text", msg)
-		}
+		s.appendLiveText(key, mid, str(data["delta"]))
 		return nil
 	}
 	status := ""
@@ -692,11 +706,11 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 		s.markNativeChange(p.ID, row.Workspace, id)
 		delete(s.submitting, key)
 	}
+	if status == "idle" || status == "succeeded" || status == "interrupted" || status == "failed" {
+		delete(s.live, key)
+		delete(s.textParts, key)
+	}
 	if status != "" && status != row.Status {
-		if status == "idle" || status == "succeeded" || status == "interrupted" || status == "failed" {
-			delete(s.live, key)
-			delete(s.textParts, key)
-		}
 		row.Status = status
 		s.sessions[key] = row
 		s.emit("", "session", row)
@@ -780,6 +794,7 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 	key := query.Get("session")
 	detailOnly := query.Get("detailOnly") == "1"
 	multi := query.Get("multiplex") == "1"
+	deltas := query.Get("textDelta") == "1"
 	selected := map[string]bool{}
 	if multi {
 		for _, id := range query["session"] {
@@ -841,9 +856,9 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 		}
 		wake := s.wake
 		rev := s.revision
-		reset := epoch != s.generation || seq > rev || len(s.history) > 0 && seq+1 < s.history[0].Seq
+		reset := epoch != s.generation || seq > rev || seq < s.replayFloor
 		var snapshot []byte
-		var pending []Event
+		var pending []wireEvent
 		resetEvent := "snapshot"
 		if reset {
 			if detailOnly {
@@ -860,15 +875,15 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 				}
 				if event.Key == "" {
 					if !detailOnly || event.Kind == "resync" {
-						pending = append(pending, event)
+						pending = append(pending, event.forClient(deltas))
 					}
 				} else if multi {
 					row, ok := s.sessions[event.Key]
 					if provider := s.providers[row.Provider]; selected[event.Key] && ok && provider != nil && provider.epoch == event.ProviderEpoch {
-						pending = append(pending, event)
+						pending = append(pending, event.forClient(deltas))
 					}
 				} else if event.Key == key && (!detailOnly || event.ProviderEpoch == detailEpoch) {
-					pending = append(pending, event)
+					pending = append(pending, event.forClient(deltas))
 				}
 			}
 		}
@@ -879,7 +894,7 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 				row, exists := s.sessions[id]
 				provider := s.providers[row.Provider]
 				if ok && exists && provider != nil && s.health[row.Provider].API {
-					raw, _ := json.Marshal(scopedText{msg, id, provider.epoch})
+					raw, _ := json.Marshal(scopedText{msg.message(), id, provider.epoch})
 					live = append(live, raw)
 				}
 			}
@@ -892,7 +907,7 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			for _, e := range pending {
-				if send(e.Seq, e.Kind, e.Data) != nil {
+				if send(e.seq, e.kind, e.payload()) != nil {
 					return
 				}
 			}
