@@ -42,6 +42,45 @@ def verify_version(binary, version, env, workspace):
     return output.strip()
 
 
+def prepare_v1_dependencies(profile, env):
+    # V1 installs its plugin SDK in the config directory on first use. Resolve it
+    # before serving so cold dependency installation cannot block the event loop.
+    source = Path(__file__).with_name("v1-profile")
+    target = profile / "config/opencode"
+    target.mkdir(exist_ok=True)
+    manifest = target / "package.json"
+    if (
+        manifest.exists()
+        and manifest.read_bytes() != (source / "package.json").read_bytes()
+    ):
+        return  # A pre-existing profile manages its own dependencies.
+    installed = target / "node_modules/@opencode-ai/plugin/package.json"
+    if (
+        installed.exists()
+        and (target / "package-lock.json").is_file()
+        and json.loads(installed.read_text()).get("version") == "1.19.6"
+    ):
+        return
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(source / name, target / name)
+    npm = shutil.which("npm")
+    node = shutil.which("node")
+    if not npm or not node:
+        raise RuntimeError("Node and npm are required for the V1 plugin SDK")
+    npm_env = {
+        **env,
+        "PATH": str(Path(node).parent) + ":/usr/bin:/bin",
+        "NPM_CONFIG_USERCONFIG": "/dev/null",
+        "NPM_CONFIG_GLOBALCONFIG": str(profile / "config/npm-global.conf"),
+    }
+    subprocess.run(
+        [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        cwd=target,
+        env=npm_env,
+        check=True,
+    )
+
+
 before = original_state()
 workspace = root / "test-workspaces/demo"
 workspace.mkdir(parents=True, exist_ok=True)
@@ -110,6 +149,8 @@ for ident, version in versions:
         path = profile / folder
         path.mkdir(parents=True, exist_ok=True)
         env[key] = str(path)
+    if version == "1.19.6":
+        prepare_v1_dependencies(profile, env)
     dest = root / "runtimes" / f"opencode-v{version}"
     dest.parent.mkdir(exist_ok=True)
     receipt = dest / "release.json"
