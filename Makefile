@@ -18,3 +18,9 @@ stop-all:
 	./scripts/dev stop-all
 smoke:
 	./scripts/test-stack
+
+.PHONY: perf-native perf-soak
+perf-native:
+	python3 scripts/native-soak.py --duration 110 --browser-checkout . --browser-soak --bounded
+perf-soak:
+	python3 scripts/native-soak.py --duration 3600 --native-reconnect --browser-checkout . --browser-soak --bounded

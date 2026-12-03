@@ -71,6 +71,7 @@ run_stack() (
     cmp "$EZ_CODE_INSTANCE_ROOT/providers.first.json" "$EZ_CODE_INSTANCE_ROOT/providers.json"
   fi
   if [[ $test == choices ]]; then
+    python3 scripts/profile-refresh-test.py
     python3 scripts/provider-choices-test.py
     exit
   fi

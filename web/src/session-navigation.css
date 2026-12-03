@@ -207,3 +207,10 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.session-pane-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}

@@ -104,6 +104,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	var barrier *modelBarrier
 	if os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" && os.Getenv("EZ_CODE_INSTANCE_ROOT") != "" {
 		barrier = &modelBarrier{}
+		if dedicatedNativeEventTestEnabled() {
+			s.nativeEventTest = &nativeEventTestControl{providers: make(map[string]*nativeEventTestProbe)}
+		}
 		defer barrier.release()
 	}
 	model, err := startModel(ctx, &s.requests, barrier)
@@ -123,6 +126,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	defer func() { cancel(); s.closeProviders() }()
 	mux := http.NewServeMux()
+	if s.nativeEventTest != nil {
+		mux.HandleFunc("GET /ipc/test-model/native-events", s.nativeEventTestStatus)
+		mux.HandleFunc("POST /ipc/test-model/native-events", s.nativeEventTestStatus)
+	}
 	if barrier != nil {
 		mux.HandleFunc("POST /ipc/test-model/hold", func(w http.ResponseWriter, r *http.Request) { barrier.hold(); w.WriteHeader(204) })
 		mux.HandleFunc("POST /ipc/test-model/release", func(w http.ResponseWriter, r *http.Request) { barrier.release(); w.WriteHeader(204) })

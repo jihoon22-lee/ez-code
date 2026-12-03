@@ -1,3 +1,4 @@
+import { boundedJSON } from "./bounded-json";
 import { useRef, useState } from "react";
 import { api, providerOnline, scopedReviewAvailable, type Project, type Provider, type Session } from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
@@ -85,7 +86,7 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
     setMessage("");
     await run(async () => {
       try {
-        const response = previewSchema.parse(await api(endpoint + "/preview", data.data));
+        const response = previewSchema.parse(boundedJSON(await api(endpoint + "/preview", data.data)));
         const expected = parallel ? nodes : steps;
         if (response.scope.source.session !== source.key ||
           response.scope.source.project !== source.project || response.scope.source.workspace !== source.workspace ||

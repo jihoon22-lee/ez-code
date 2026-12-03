@@ -1,3 +1,4 @@
+import { boundedJSON } from "./bounded-json";
 import { z } from "zod";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 
@@ -42,7 +43,7 @@ const schema = z
   )
   .max(3);
 export function statusEnvelopes(input: unknown, owner: string, delta: boolean) {
-  const values = schema.parse(input);
+  const values = schema.parse(boundedJSON(input, { collection: 3, values: 64, depth: 8 }));
   const commands = values.map((v) =>
     "createSurface" in v
       ? "createSurface"

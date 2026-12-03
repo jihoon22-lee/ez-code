@@ -362,14 +362,14 @@ export function SessionPanes({
           }}
           orientation="horizontal"
         >
-          <Panel id="primary" minSize="25%">
+          <Panel id="primary" minSize="25%" className="session-pane-shell">
             {paneContents("primary")}
           </Panel>
           <Separator
             aria-label="세션 패널 너비 조절"
             className="session-pane-divider"
           />
-          <Panel id="secondary" minSize="25%">
+          <Panel id="secondary" minSize="25%" className="session-pane-shell">
             {paneContents("secondary")}
           </Panel>
         </Group>

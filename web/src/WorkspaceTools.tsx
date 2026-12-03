@@ -1,17 +1,16 @@
 import { TerminalTools } from "./TerminalTools";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
-  ChevronRight,
   CircleDot,
   File,
   Folder,
   GitBranch,
   GitPullRequest,
-  Link,
   Terminal,
 } from "lucide-react";
 import { api, type Project } from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
+import { WorkspaceTree } from "./WorkspaceTree";
 import "./workspace-tools.css";
 
 const ManagedWorktrees = lazy(() =>
@@ -25,13 +24,6 @@ const CodeReader = lazy(() =>
   })),
 );
 
-type TreeEntry = {
-  name: string;
-  path: string;
-  kind: "directory" | "file" | "symlink" | "other";
-  size?: number;
-};
-type TreePage = { entries: TreeEntry[]; nextCursor?: string };
 type FileResult = {
   path: string;
   kind: "text" | "binary" | "large";
@@ -150,157 +142,6 @@ function RequestError({ error, retry }: { error: string; retry: () => void }) {
         다시 불러오기
       </button>
     </div>
-  );
-}
-
-function Directory({
-  workspace,
-  path,
-  selected,
-  openFile,
-}: {
-  workspace: string;
-  path: string;
-  selected: string;
-  openFile: (path: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(() => new Set<string>());
-  const [entries, setEntries] = useState<TreeEntry[]>([]);
-  const [cursor, setCursor] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [failedCursor, setFailedCursor] = useState("");
-  const request = useRef<AbortController | null>(null);
-
-  async function load(next = "") {
-    if (request.current) return;
-    const control = new AbortController();
-    request.current = control;
-    setLoading(true);
-    setError("");
-    try {
-      const page = await api<TreePage>(
-        endpoint(workspace, "/tree", next ? { path, cursor: next } : { path }),
-        undefined,
-        control.signal,
-      );
-      if (!control.signal.aborted) {
-        setEntries((before) =>
-          next
-            ? [
-                ...new Map(
-                  [...before, ...page.entries].map((entry) => [
-                    entry.path,
-                    entry,
-                  ]),
-                ).values(),
-              ]
-            : page.entries,
-        );
-        setCursor(page.nextCursor ?? "");
-      }
-    } catch (error) {
-      if (!control.signal.aborted) {
-        setFailedCursor(
-          (error as { status?: number }).status === 409 ? "" : next,
-        );
-        setError(failure(error));
-      }
-    } finally {
-      if (request.current === control) request.current = null;
-      if (!control.signal.aborted) setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    void load();
-    return () => {
-      const active = request.current;
-      request.current = null;
-      active?.abort();
-    };
-  }, [workspace, path]);
-
-  return (
-    <>
-      <ul className="workspace-tree">
-        {entries.map((entry) => {
-          const directory = entry.kind === "directory";
-          const file = entry.kind === "file";
-          const open = expanded.has(entry.path);
-          return (
-            <li key={entry.path}>
-              {directory ? (
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  title={entry.path}
-                  onClick={() =>
-                    setExpanded((before) => {
-                      const next = new Set(before);
-                      if (next.has(entry.path)) next.delete(entry.path);
-                      else next.add(entry.path);
-                      return next;
-                    })
-                  }
-                >
-                  <ChevronRight
-                    size={13}
-                    className={open ? "workspace-expanded" : ""}
-                  />
-                  <Folder size={14} /> <span>{entry.name}</span>
-                </button>
-              ) : file ? (
-                <button
-                  type="button"
-                  aria-pressed={selected === entry.path}
-                  title={entry.path}
-                  onClick={() => openFile(entry.path)}
-                >
-                  <File size={14} /> <span>{entry.name}</span>
-                </button>
-              ) : (
-                <span className="workspace-nonfile" title={entry.path}>
-                  <Link size={14} /> {entry.name}
-                  <small>
-                    {entry.kind === "symlink" ? "심볼릭 링크" : "미지원 형식"}
-                  </small>
-                </span>
-              )}
-              {directory && open && (
-                <Directory
-                  workspace={workspace}
-                  path={entry.path}
-                  selected={selected}
-                  openFile={openFile}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {loading && (
-        <p className="workspace-hint" role="status">
-          폴더를 불러오는 중…
-        </p>
-      )}
-      {error && (
-        <RequestError error={error} retry={() => void load(failedCursor)} />
-      )}
-      {!loading && !error && !entries.length && (
-        <p className="workspace-hint">빈 폴더입니다.</p>
-      )}
-      {!!cursor && !error && (
-        <button
-          className="workspace-more"
-          type="button"
-          disabled={loading}
-          onClick={() => void load(cursor)}
-        >
-          항목 더 보기
-        </button>
-      )}
-    </>
   );
 }
 
@@ -754,14 +595,7 @@ export function WorkspaceTools({
             <p className="workspace-hint">등록된 작업 경로가 없습니다.</p>
           ) : tool === "files" ? (
             <div className="workspace-local">
-              <div className="workspace-list" aria-label="파일 트리">
-                <Directory
-                  workspace={workspace.id}
-                  path=""
-                  selected={file}
-                  openFile={setFile}
-                />
-              </div>
+              <WorkspaceTree workspace={workspace.id} selected={file} openFile={setFile} />
               <div className="workspace-view" aria-label="파일 보기">
                 {file ? (
                   <FileView workspace={workspace.id} path={file} />

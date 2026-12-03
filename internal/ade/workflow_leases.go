@@ -302,12 +302,12 @@ func workflowV2SessionIdle(ctx context.Context, p *Provider, id string) error {
 	return nil
 }
 
-func (w *workflows) reserveTaskWrite(ctx context.Context, wf *workflowStored, i int, p *Provider) (func(), error) {
+func (w *workflows) reserveTaskWrite(ctx context.Context, wf *workflowStored, i int, p *Provider) (func(), bool, error) {
 	t := wf.Record.Tasks[i]
 	workspace := Workspace{ID: t.Destination.Workspace, Directory: t.Destination.Directory}
 	release, keys, err := w.lockWorkspaceWrites(workspace)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	hold := false
 	defer func() {
@@ -319,43 +319,60 @@ func (w *workflows) reserveTaskWrite(ctx context.Context, wf *workflowStored, i 
 	err = w.s.registry.db.QueryRowContext(ctx, `SELECT task FROM workflow_write_leases WHERE physical=?`, keys[0]).Scan(&task)
 	if err == nil {
 		if task != t.ID {
-			return nil, errWorkspaceWriteReserved
+			return nil, false, errWorkspaceWriteReserved
 		}
 		hold = true
-		return release, nil
+		return release, false, nil
 	}
 	if err != sql.ErrNoRows {
-		return nil, err
+		return nil, false, err
 	}
 	if t.Status == "pending" && t.Stage == "create" {
 		if err := w.legacyWorkspaceWrite(ctx, []Workspace{workspace}, keys); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if err = w.workspaceWriteReadyFor(ctx, workspace, "", p.ID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	res, err := w.s.registry.db.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_write_leases(physical,workflow,task,project,workspace)
  SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM workflow_write_leases)<4`, keys[0], wf.Record.ID, t.ID, t.Destination.Project, workspace.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if count, _ := res.RowsAffected(); count != 1 {
-		return nil, errWorkspaceWriteReserved
+		return nil, false, errWorkspaceWriteReserved
 	}
 	hold = true
-	return release, nil
+	return release, true, nil
+}
+
+// Called only when no durable dispatch intent or Native request was started
+// by this attempt. The caller still holds the workspace gate for a write.
+func (w *workflows) releaseUndeliveredReservations(parent context.Context, workflow, task string, slot, write bool) {
+	if !slot && !write {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Second)
+	defer cancel()
+	if write {
+		_, _ = w.s.registry.db.ExecContext(ctx, "DELETE FROM workflow_write_leases WHERE workflow=? AND task=?", workflow, task)
+	}
+	if slot {
+		w.releaseTaskSlot(ctx, workflow, task)
+	}
 }
 
 func (w *workflows) releaseCompletedWrites(ctx context.Context) {
-	rows, err := w.s.registry.db.QueryContext(ctx, `SELECT physical,workflow,task FROM workflow_write_leases LIMIT 5`)
+	rows, err := w.s.registry.db.QueryContext(ctx, `SELECT physical,workflow,task,project,workspace FROM workflow_write_leases LIMIT 5`)
 	if err != nil {
 		return
 	}
-	var leases [][3]string
+	type writeLease struct{ physical, workflow, task, project, workspace string }
+	var leases []writeLease
 	for rows.Next() {
-		var lease [3]string
-		if rows.Scan(&lease[0], &lease[1], &lease[2]) != nil {
+		var lease writeLease
+		if rows.Scan(&lease.physical, &lease.workflow, &lease.task, &lease.project, &lease.workspace) != nil {
 			rows.Close()
 			return
 		}
@@ -367,30 +384,41 @@ func (w *workflows) releaseCompletedWrites(ctx context.Context) {
 		return
 	}
 	for _, lease := range leases {
-		wf, err := w.load(ctx, lease[1])
+		wf, err := w.load(ctx, lease.workflow)
 		if err != nil {
 			continue
 		}
-		i := workflowTaskIndex(wf, lease[2])
+		i := workflowTaskIndex(wf, lease.task)
 		if i < 0 || !workflowTaskSettled(wf.Record.Tasks[i].Status) {
 			continue
 		}
-		task := wf.Record.Tasks[i]
-		workspace := Workspace{ID: task.Destination.Workspace, Directory: task.Destination.Directory}
-		release, err := w.lock(wf)
-		if err != nil {
+		destination := wf.Record.Tasks[i].Destination
+		if destination.Project != lease.project || destination.Workspace != lease.workspace {
+			continue
+		}
+		// Reclaim may already have detached a different task's workspace. This
+		// lease owns one physical workspace and can be settled independently.
+		lock := w.s.projectLock(lease.project)
+		if lock == nil || !lock.TryRLock() {
+			continue
+		}
+		w.s.mu.Lock()
+		workspace, registered := w.s.projects[lease.project].workspace(lease.workspace)
+		w.s.mu.Unlock()
+		if !registered || workspace.Directory != destination.Directory {
+			lock.RUnlock()
 			continue
 		}
 		gate, keys, err := w.lockWorkspaceWrites(workspace)
 		if err == nil {
 			probe, finish := context.WithTimeout(ctx, 8*time.Second)
-			if keys[0] == lease[0] && w.workspaceWriteReady(probe, workspace, "") == nil {
-				_, _ = w.s.registry.db.ExecContext(probe, `DELETE FROM workflow_write_leases WHERE physical=? AND task=?`, lease[0], lease[2])
+			if keys[0] == lease.physical && w.workspaceWriteReady(probe, workspace, "") == nil {
+				_, _ = w.s.registry.db.ExecContext(probe, `DELETE FROM workflow_write_leases WHERE physical=? AND task=?`, lease.physical, lease.task)
 			}
 			finish()
 			gate()
 		}
-		release()
+		lock.RUnlock()
 	}
 }
 

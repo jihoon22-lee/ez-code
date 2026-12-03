@@ -1,3 +1,4 @@
+import { boundedJSON } from "./bounded-json";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import type { ConversationEvents } from "./ConversationEvents";
@@ -71,7 +72,9 @@ function GeneratedPanel({ session, scope, events }: { session: string; scope: st
   const [entries, setEntries] = useState<z.infer<typeof generatedEntry>[]>();
   const base = "/api/sessions/" + encodeURIComponent(session) + "/surfaces";
   const load = useCallback(async (signal: AbortSignal) => {
-    const result = z.object({ surfaces: z.array(z.unknown()).max(128) }).strict().parse(await api(base, undefined, signal));
+    const response = await api<{ surfaces?: unknown }>(base, undefined, signal);
+    if (!Array.isArray(response?.surfaces) || response.surfaces.length > 128) throw Error("화면 목록이 올바르지 않습니다.");
+    const result = z.object({ surfaces: z.array(z.unknown()).max(128) }).strict().parse(response);
     const entries = new Map();
     for (const input of result.surfaces) {
       const parsed = generatedEntry.safeParse(input);
@@ -187,7 +190,9 @@ function InsightPanel({ owner, scope, area, kind, events }: {
   const load = useCallback(async (signal: AbortSignal) => {
     const before = last.current;
     try {
-      const input = insightSchema.parse(await api(url + (before ? "?delta=1" : ""), undefined, signal));
+      const input = insightSchema.parse(boundedJSON(
+        await api(url + (before ? "?delta=1" : ""), undefined, signal), { values: 4096, depth: 12 },
+      ));
       const expect = "insight-" + kind + "-" + owner;
       if (input.id !== expect) throw Error("화면 소유 범위가 다릅니다.");
       const messages = tableMessages(input.messages, expect, before?.messages);

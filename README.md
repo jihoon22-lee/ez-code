@@ -23,6 +23,8 @@ ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 지속적으로 �
 
 열린 터미널은 **종료**로 닫거나 셸에서 `exit`로 끝낼 수 있습니다. Daemon을 업데이트하기 전에는 `./scripts/dev check-idle`로 진행 중인 작업·응답 대기·열린 터미널을 확인하세요. Gateway만 재시작할 때는 `make restart`를 사용합니다.
 
+파일 목록이 길어지면 현재 보이는 행만 렌더링합니다. 펼친 하위 폴더와 선택한 파일은 스크롤 후에도 유지됩니다.
+
 ## 구조화된 응답과 작업 계획
 
 대화에서 **세션 인사이트**를 열면 생성된 표·리뷰·입력 양식, 관측한 도구 실행과 작업 계획을 확인할 수 있습니다. 계획은 직접 추가하거나 완료 처리할 수 있고, 다른 브라우저에서 먼저 수정했으면 새 버전을 확인한 뒤 저장합니다. Native 할 일 조회는 해당 API가 있는 OpenCode V1에서 제공합니다. 작업 경로 도구의 인사이트에서는 Git 변경 요약과 Daemon 성능을 확인할 수 있습니다.
@@ -97,6 +99,10 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 - Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
 
 실행 상태와 이후 범위는 [로드맵](ROADMAP.md)에 기록합니다. 버전별 API 계약의 근거는 [OpenCode V1 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json), [V2 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json), [A2UI 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)입니다.
+
+## 성능과 복구 시험
+
+`make perf-native`는 전용 프로필의 두 실제 OpenCode와 로컬 결정적 모델을 사용해 세션 100개, 표시할 메시지 1만 개와 파일 1,100개에서 측정합니다. `make perf-soak`는 두 모델 스트림이 동시에 열린 시점부터 1시간 동안 실행하며 Native 이벤트 연결과 Gateway를 중단하고 복구합니다. 결과는 명령이 출력한 사용자 캐시의 전용 디렉터리에 저장합니다. 기존 세션을 그대로 두고 실행할 수 있습니다.
 
 ## 오픈소스 고지
 

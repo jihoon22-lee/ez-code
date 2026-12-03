@@ -12,7 +12,10 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+
+from profile_refresh import recover_v1_refresh, swap_v1_refresh
 
 release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
 os.umask(0o077)
@@ -63,27 +66,88 @@ def verify_version(binary, version, env, workspace):
     return output.strip()
 
 
+def package_metadata(path):
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+@contextmanager
+def v1_refresh_lock():
+    with (root / "daemon.lock").open("a") as daemon_lock:
+        try:
+            fcntl.flock(daemon_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as err:
+            raise RuntimeError(
+                "Stop the idle Daemon before refreshing the managed V1 plugin SDK"
+            ) from err
+        yield
+
+
 def prepare_v1_dependencies(profile, env):
     # V1 installs its plugin SDK in the config directory on first use. Resolve it
     # before serving so cold dependency installation cannot block the event loop.
     source = Path(__file__).with_name("v1-profile")
     target = profile / "config/opencode"
+    receipt = profile / "state/ez-code-v1-dependencies"
+    if target.resolve() != target or receipt.parent.resolve() != receipt.parent:
+        return
     target.mkdir(exist_ok=True)
-    manifests = ("package.json", "package-lock.json")
-    for name in manifests:
+    modules = target / "node_modules"
+    stage = receipt.parent / "ez-code-v1-refresh"
+    destinations = [
+        ("node_modules", modules),
+        ("package.json", target / "package.json"),
+        ("package-lock.json", target / "package-lock.json"),
+        ("receipt", receipt),
+    ]
+    if stage.is_symlink():
+        raise RuntimeError("Managed V1 SDK refresh path is a symbolic link")
+    if stage.exists():
+        with v1_refresh_lock():
+            recover_v1_refresh(stage, destinations)
+    # Recognize the previous shipped profile without replacing user manifests.
+    legacy = {
+        "package.json": "c7a38fad99f6e0b88d15121be4bf7aa9930d39f3d194dd20bac6109079461001",
+        "package-lock.json": "8879e00ad6d9a0ab35babb838587175122a289ef71b7d6bbe4516131f588106e",
+    }
+    # Native's original dependency-only manifest resolved the same SDK graph
+    # before ez-code added its own package name. Match those exact files too.
+    first_native = {
+        "package.json": "1637175c728b04a5a3ed2168ea620d7e775f9aa92c302caaf50f725b26de8b52",
+        "package-lock.json": "2a6e204e38db23c6010cab96a3608505362f44db3fea1344989a07fffec7f9b0",
+    }
+    checksums = {name: checksum(source / name) for name in legacy}
+    previous_receipt = package_metadata(receipt) if not receipt.is_symlink() else {}
+    for name in legacy:
         path = target / name
-        if path.exists() and path.read_bytes() != (source / name).read_bytes():
-            return  # A pre-existing profile manages its own dependencies.
-    installed = target / "node_modules/@opencode-ai/plugin/package.json"
+        if path.is_symlink() or (
+            path.exists()
+            and checksum(path)
+            not in (
+                legacy[name],
+                first_native[name],
+                checksums[name],
+                previous_receipt.get(name),
+            )
+        ):
+            return
+    expected = json.loads((source / "package.json").read_text())["overrides"]
+    expected.update({"@opencode-ai/plugin": "1.19.6", "@opencode-ai/sdk": "1.19.6"})
     if (
-        installed.exists()
-        and (target / "package-lock.json").is_file()
-        and json.loads(installed.read_text()).get("version") == "1.19.6"
+        previous_receipt == checksums
+        and all(
+            (target / name).is_file() and checksum(target / name) == value
+            for name, value in checksums.items()
+        )
+        and all(
+            package_metadata(modules / name / "package.json").get("version") == version
+            for name, version in expected.items()
+        )
     ):
         return
-    for name in manifests:
-        if not (target / name).exists():
-            shutil.copyfile(source / name, target / name)
     npm = shutil.which("npm")
     node = shutil.which("node")
     if not npm or not node:
@@ -94,12 +158,22 @@ def prepare_v1_dependencies(profile, env):
         "NPM_CONFIG_USERCONFIG": "/dev/null",
         "NPM_CONFIG_GLOBALCONFIG": str(profile / "config/npm-global.conf"),
     }
-    subprocess.run(
-        [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-        cwd=target,
-        env=npm_env,
-        check=True,
-    )
+    with v1_refresh_lock():
+        stage.mkdir(mode=0o700)
+        try:
+            for name in legacy:
+                shutil.copyfile(source / name, stage / name)
+            subprocess.run(
+                [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+                cwd=stage,
+                env=npm_env,
+                check=True,
+            )
+            (stage / "receipt").write_text(json.dumps(checksums) + "\n")
+        except BaseException:
+            shutil.rmtree(stage)
+            raise
+        swap_v1_refresh(stage, destinations)
 
 
 before = original_state()
