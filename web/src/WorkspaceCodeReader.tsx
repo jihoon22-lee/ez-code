@@ -11,20 +11,20 @@ import {
 const theme = EditorView.theme(
   {
     "&": {
-      color: "#dce6e0",
-      backgroundColor: "#141b17",
+      color: "var(--text)",
+      backgroundColor: "var(--bg)",
       fontSize: "12px",
     },
     ".cm-scroller": { fontFamily: "var(--mono)" },
     ".cm-gutters": {
-      color: "#9ba8a0",
-      backgroundColor: "#1b251f",
-      borderRight: "1px solid #38463c",
+      color: "var(--muted)",
+      backgroundColor: "var(--side)",
+      borderRight: "1px solid var(--border)",
     },
     ".cm-content": { padding: "7px 0", minHeight: "5rem" },
-    ".cm-diff-added": { backgroundColor: "#173326" },
-    ".cm-diff-deleted": { backgroundColor: "#3a2424" },
-    ".cm-diff-range": { backgroundColor: "#222f39", color: "#a8cbea" },
+    ".cm-diff-added": { backgroundColor: "var(--selected)" },
+    ".cm-diff-deleted": { backgroundColor: "var(--danger-bg)" },
+    ".cm-diff-range": { backgroundColor: "var(--panel)", color: "var(--muted)" },
   },
   { dark: true },
 );

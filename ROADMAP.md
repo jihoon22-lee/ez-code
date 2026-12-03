@@ -1,5 +1,14 @@
 # 로드맵
 
+## v0.2.0 · Milestone 1 사용자 검토
+
+- v0.1.0 기준선 `502e3b6`을 별도 빌드했다. 실제 V1·V2 프로필을 연결한 5개 프로젝트에서 프로젝트 선택 직후 사이드바가 5개에서 1개로 줄었고, 파일 도구를 열면 대화가 모달 뒤로 가려졌다.
+- 프로젝트 트리, 헤더와 홈, 세션 입력창, 브라우저별 고정·읽음·테마, Workspace별 파일·Diff 선택과 데스크톱 도크·모바일 도구 화면을 검토 대상으로 삼는다. UI 흐름은 [Paseo 프로젝트 트리](https://github.com/getpaseo/paseo/blob/005c3c4e6533ee1d3f6eaa6568af4ff8bc829176/packages/app/src/components/sidebar/sidebar-projection.ts)와 [devin-web 대화 패널](https://github.com/jihoon22-lee/devin-web/blob/c34abc1b71e7c6ff587ebb3fbc1c3ed62d66df36/components/ChatWindow.tsx)을 참고했다.
+- 실제 고정 Native와 로컬 모델에서 두 프로젝트의 동시 실행 중 세 번째 대화로 이동, 한 번 눌러 복귀, Draft 및 작업 경로별 파일·Diff 복원을 확인했다. Playwright 검토 자료는 1440×900, 1920×1080, 1280×720, 390×844, 844×390의 개요·트리·대화·Diff 화면이다. 기존 UI fixture 시험과 실제 Native 시험은 개별 테스트 이름으로 구분한다.
+- Firefox 128.14.0 ESR과 Firefox 161.0.1에서 실제 격리 Gateway를 열어 탐색·대화·패널 동시 표시·테마 전환을 확인했다. 물리 휴대폰 키보드와 유료 모델은 별도 검증 범위다. A2UI 0.17.0의 Zod 공지 및 입력 제한은 아래 v0.1.0 기록을 따른다.
+- M1 검토 후 통합 타임라인과 Composer(M2), A2UI·개발 도구(M3), Agent 협업(M4), 회귀 및 배포 검증(M5) 순으로 진행한다.
+
+
 ## main에 병합된 범위
 
 ### PR #1 (`7e4fc6b`) · Phase 0–1 · 개발 환경과 통합 세션

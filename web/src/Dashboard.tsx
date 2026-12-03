@@ -84,7 +84,7 @@ export function Dashboard({
                   {s.title}
                   <small>
                     {projects.find((p) => p.id === s.project)?.name} ·{" "}
-                    {s.provider}
+                    {providers.find((p) => p.id === s.provider)?.name ?? s.provider}
                     {s.attention?.permissions
                       ? " · 승인 " + s.attention.permissions
                       : ""}
@@ -100,6 +100,7 @@ export function Dashboard({
       {visible.length === 0 && projects.length > 0 && (
         <p className="hint">검색 조건에 맞는 프로젝트가 없습니다.</p>
       )}
+      {!project && <h2 className="directory-title">프로젝트</h2>}
       <div className="project-cards">
         {visible.map((p) => (
           <section className="dashboard-project" key={p.id} data-project={p.id}>

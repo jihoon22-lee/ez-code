@@ -1,3 +1,6 @@
+import { Group, Panel, Separator } from "react-resizable-panels";
+import { ActionMenu } from "./ui/action-menu";
+import { readNumbers, usePreference, useSeenSession, useTheme } from "./shell-preferences";
 import { BrowserSettings } from "./BrowserSettings";
 import { AttentionInbox, invalidateAttention } from "./Attention";
 import { Dashboard } from "./Dashboard";
@@ -20,31 +23,26 @@ import {
   visibleProjects,
   type ProjectSort,
 } from "./ProjectSettings";
-import { LastObserved, ProviderSettings } from "./ProviderSettings";
+import { SessionCollection } from "./SessionCollection";
+import { ProviderSettings } from "./ProviderSettings";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Dialog, DialogContent } from "./ui/dialog";
-import * as Label from "@radix-ui/react-label";
+import { CreateSession } from "./CreateSession";
 import {
   ArrowRight,
   Box,
-  Braces,
-  Check,
+  Activity, Bell, Pin, SlidersHorizontal,
   ChevronRight,
-  Cpu,
   FolderGit2,
-  GitBranch,
   Layers3,
   LayoutDashboard,
-  MessageSquare,
   PanelLeft,
   Plus,
-  Radio,
   Search,
   Server,
   Settings,
   Terminal,
-  X,
 } from "lucide-react";
 import {
   api,
@@ -53,7 +51,7 @@ import {
   hasWorkspaceRegistry,
   providerOnline,
   statusOptions,
-  statusText,
+  running,
   upsert,
   useStore,
   type Project,
@@ -62,6 +60,7 @@ import {
   type Snapshot,
 } from "./state";
 import "./style.css";
+import "./shell.css";
 
 const WorkflowList = lazy(() =>
   import("./Workflows").then(({ WorkflowList }) => ({ default: WorkflowList })),
@@ -82,248 +81,6 @@ function Brand() {
 }
 function Dot({ on = true }: { on?: boolean }) {
   return <i className={"dot " + (on ? "on" : "")} />;
-}
-function Create({
-  projects,
-  project,
-  providers,
-  choose,
-  setOpen,
-  initial,
-  initialWorkspace,
-  openProviderSettings,
-}: {
-  projects: Project[];
-  project: string;
-  providers: Provider[];
-  choose: (id: string, project?: string) => void;
-  setOpen: (v: boolean) => void;
-  initial: string;
-  initialWorkspace: string;
-  openProviderSettings: () => void;
-}) {
-  const [target, setTarget] = useState(
-    project || projects.find((p) => p.id === "demo")?.id || projects[0]?.id || "",
-  );
-  const online = providers.filter(providerOnline);
-  function choices(target: string, preferred: string) {
-    const defaults = projects.find((project) => project.id === target);
-    const id = preferred || defaults?.defaultProvider || online[0]?.id || "";
-    const provider = providers.find((provider) => provider.id === id);
-    const useDefaults = id === defaults?.defaultProvider;
-    return {
-      id,
-      agent: (useDefaults && defaults?.defaultAgent) || provider?.agents?.[0] || "",
-      model: (useDefaults && defaults?.defaultModel) || provider?.models?.[0] || "",
-    };
-  }
-  const [{ id, agent, model }, setOptions] = useState(() => choices(target, initial));
-  const [workspace, setWorkspace] = useState(initialWorkspace);
-  const paths = projects.find((p) => p.id === target)?.workspaces ?? [];
-  const work = workspace ? paths.find((w) => w.id === workspace) : paths[0];
-  const p = online.find((p) => p.id === id);
-  const [title, setTitle] = useState(""),
-    [err, setErr] = useState(""),
-    [saving, setSaving] = useState(false);
-  const opener = useRef(document.activeElement);
-  const restoreOpener = useRef(true);
-  const validModel = !!p?.models?.includes(model);
-  const validAgent = !!p?.agents?.includes(agent);
-  const showSettings = () => {
-    restoreOpener.current = false;
-    openProviderSettings();
-  };
-  return (
-    <Dialog open onOpenChange={setOpen}>
-      <DialogContent
-        title="새 세션"
-        className="modal create-session-modal"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          if (restoreOpener.current && opener.current instanceof HTMLElement && opener.current.isConnected)
-            opener.current.focus();
-        }}
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!p || !work || !validModel || !validAgent || saving) return;
-            const current = useStore
-              .getState()
-              .providers.find((provider) => provider.id === id);
-            if (
-              !providerOnline(current) ||
-              current.epoch !== p.epoch ||
-              !current.models?.includes(model) ||
-              !current.agents?.includes(agent)
-            ) {
-              setErr(
-                "Provider 상태가 바뀌었습니다. Provider와 옵션을 확인하세요.",
-              );
-              return;
-            }
-            setSaving(true);
-            try {
-              const res = await api<{ key: string }>("/api/sessions", {
-                provider: id,
-                project: target,
-                workspace: work?.id,
-                agent,
-                model,
-                title,
-              });
-              restoreOpener.current = false;
-              choose(res.key, target);
-              setOpen(false);
-            } catch (e) {
-              setErr(String(e));
-            } finally {
-              setSaving(false);
-            }
-          }}
-        >
-          <label>
-            <span id="session-project-label">프로젝트</span>
-            <select
-              aria-labelledby="session-project-label"
-              value={target}
-              onChange={(e) => {
-                setTarget(e.target.value);
-                setWorkspace("");
-                setOptions(choices(e.target.value, initial));
-                setErr("");
-              }}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {p.directory}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span id="session-workspace-label">작업 경로 (Workspace)</span>
-            <select
-              aria-labelledby="session-workspace-label"
-              value={work?.id ?? ""}
-              onChange={(e) => setWorkspace(e.target.value)}
-            >
-              {!work && <option value="">등록된 작업 경로를 선택하세요</option>}
-              {paths.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.directory}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Label.Root htmlFor="session-title">세션 이름</Label.Root>
-          <input
-            id="session-title"
-            maxLength={80}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="새 세션"
-          />
-          <label>
-            Provider
-            <select
-              aria-label="Provider"
-              value={p?.id ?? ""}
-              disabled={!online.length}
-              onChange={(e) => {
-                setOptions(choices(target, e.target.value));
-                setErr("");
-              }}
-            >
-              {!p && (
-                <option value="" disabled>
-                  {online.length ? "Provider 선택" : "실행 중인 Provider 없음"}
-                </option>
-              )}
-              {online.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {p && (
-            <div className="fields">
-              <label>
-                모델
-                <select
-                  value={validModel ? model : ""}
-                  onChange={(e) => setOptions((before) => ({ ...before, model: e.target.value }))}
-                >
-                  {!validModel && (
-                    <option value="" disabled>
-                      모델 선택
-                    </option>
-                  )}
-                  {p.models?.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Agent 모드
-                <select
-                  value={validAgent ? agent : ""}
-                  onChange={(e) => setOptions((before) => ({ ...before, agent: e.target.value }))}
-                >
-                  {!validAgent && (
-                    <option value="" disabled>
-                      모드 선택
-                    </option>
-                  )}
-                  {p.agents?.map((a) => (
-                    <option key={a}>{a}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
-          {!online.length ? (
-            <div className="provider-create-notice" role="status">
-              <p>새 세션을 만들려면 Provider를 시작하세요.</p>
-              <button type="button" onClick={showSettings}>
-                Provider 설정 열기 <ArrowRight size={14} />
-              </button>
-            </div>
-          ) : !p && id ? (
-            <div className="provider-create-notice" role="status">
-              <p>선택한 Provider가 오프라인입니다. 시작하거나 사용 가능한 Provider를 선택하세요.</p>
-              <button type="button" onClick={showSettings}>
-                Provider 설정 열기 <ArrowRight size={14} />
-              </button>
-            </div>
-          ) : p && (!p.models?.length || !p.agents?.length) ? (
-            <div className="provider-create-notice" role="status">
-              <p>
-                이 Provider에서 사용 가능한 모델과 Agent 모드를 확인할 수
-                없습니다.
-              </p>
-              <button type="button" onClick={showSettings}>
-                Provider 설정 열기 <ArrowRight size={14} />
-              </button>
-            </div>
-          ) : p && (!validModel || !validAgent) ? (
-            <p role="status">
-              저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 사용할 옵션을 다시 선택하세요.
-            </p>
-          ) : null}
-          {err && <p role="alert">{err}</p>}
-          <button
-            className="primary"
-            disabled={saving || !work || !p || !validModel || !validAgent}
-          >
-            {saving ? "생성 중…" : "세션 만들기"}
-            <ArrowRight size={15} />
-          </button>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
 }
 function Login({ done }: { done: () => void }) {
   const [code, setCode] = useState(""),
@@ -392,6 +149,11 @@ function App() {
   const navigation = useSessionNavigation(sessions, auth === "ok");
   const key = inConversation ? navigation.active : "";
   const narrow = useNarrowView();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [theme, setTheme] = useTheme();
+  const [collection, setCollection] = useState<"" | "running" | "pinned">("");
+  const [rawPins, savePins] = usePreference("ez.pins");
+  const pins = useMemo(() => readNumbers(rawPins), [rawPins]);
   const [taskTarget, setTaskTarget] = useState<{ session: string; id: string; epoch: string }>();
   const [mobileNav, setNav] = useState(false);
   const [query, setQuery] = useState(""),
@@ -400,8 +162,8 @@ function App() {
       () => localStorage.getItem("ez.project") ?? "",
     ),
     [adding, setAdding] = useState(false),
-    [editingProject, setEditingProject] = useState(false),
-    [removing, setRemoving] = useState(false),
+    [editingID, setEditingID] = useState(""),
+    [removingID, setRemovingID] = useState(""),
     [groupBy, setGroupBy] = useState(
       () => localStorage.getItem("ez.sessionGroups") || "project",
     ),
@@ -420,40 +182,35 @@ function App() {
   };
   const projects = useStore((s) => s.projects),
     cloneRoot = useStore((s) => s.cloneRoot);
+  const editingProject = projects.find((p) => p.id === editingID);
+  const removingProject = projects.find((p) => p.id === removingID);
   const [attentionScope, setAttentionScope] = useState<string | null>(null);
-  const [toolsTarget, setToolsTarget] = useState<{
-    project: string;
-    workspace?: string;
-    session?: string;
-  }>();
+  const [dockOpen, setDockOpen] = useState(() => sessionStorage.getItem("ez.tools.open") === "1");
+  useEffect(() => { sessionStorage.setItem("ez.tools.open", dockOpen ? "1" : "0"); }, [dockOpen]);
   const toolsTrigger = useRef<HTMLButtonElement>(null);
-  const toolsProject = projects.find((project) => project.id === toolsTarget?.project);
-  const toolsSession = sessions.find((session) => session.key === toolsTarget?.session);
-  function openTools(project: string, trigger: HTMLButtonElement, session?: Session) {
+  function openTools(trigger: HTMLButtonElement) {
     toolsTrigger.current = trigger;
-    setToolsTarget({ project, workspace: session?.workspace, session: session?.key });
+    setDockOpen(true);
   }
-  useEffect(() => {
-    if (toolsTarget && (!toolsProject ||
-      (toolsTarget.session && toolsSession?.project !== toolsProject.id)))
-      setToolsTarget(undefined);
-  }, [toolsTarget, toolsProject, toolsSession]);
   const [settingsMenu, setSettingsMenu] = useState(false),
     [providerSettings, setProviderSettings] = useState(false);
   const active = sessions.find((s) => s.key === key);
-  const project = findProject(projects, projectID ? active?.project ?? projectID : "");
+  const project = findProject(projects, active?.project ?? projectID);
   const displayedProjects = useMemo(() => visibleProjects(projects, projectSearch, projectSort),
     [projects, projectSearch, projectSort]);
   const projectByID = useMemo(() => new Map(projects.map((item) => [item.id, item])), [projects]);
   const providerByID = useMemo(() => new Map(providers.map((item) => [item.id, item])), [providers]);
   const visibleProjectIDs = useMemo(() => new Set(displayedProjects.map((item) => item.id)), [displayedProjects]);
-  const selected = useMemo(() => filterSessions(sessions, projectByID, providerByID, project?.id ?? "", status, query),
-    [sessions, projectByID, providerByID, project?.id, status, query]);
-  const sidebarProjects = useMemo(() => project ? [project] : displayedProjects, [project, displayedProjects]);
-  const sidebarSessions = useMemo(() => project || !projectSearch.trim()
-    ? selected : selected.filter((session) => visibleProjectIDs.has(session.project)),
-    [project, projectSearch, selected, visibleProjectIDs]);
-  const ordered = useMemo(() => [...selected].sort((a, b) => b.updated - a.updated), [selected]);
+  const sidebarSessions = useMemo(() => filterSessions(sessions, projectByID, providerByID, "", status, query)
+    .filter((session) => visibleProjectIDs.has(session.project)), [sessions, projectByID, providerByID, status, query, visibleProjectIDs]);
+  const ordered = useMemo(() => sessions.filter((session) => {
+    if (collection === "pinned") return !!pins[session.key];
+    if (collection === "running") return providerOnline(providerByID.get(session.provider)) && running(session.status);
+    return !project || session.project === project.id;
+  }).sort((a, b) => b.updated - a.updated || a.key.localeCompare(b.key)), [sessions, collection, project, pins, providerByID]);
+  const rawSeen = useSeenSession(!providerSettings && !(mobileNav && narrow) ? key : "", active?.updated);
+  const seen = useMemo(() => readNumbers(rawSeen), [rawSeen]);
+  const showTools = !!project && !providerSettings && dockOpen;
   const updateProjects = (changed: Project[]) => {
     useStore.setState((state) => {
       const next = new Map(state.projects.map((project) => [project.id, project]));
@@ -461,12 +218,13 @@ function App() {
       return { projects: [...next.values()] };
     });
   };
-  const choose = (id: string, owner?: string) => {
+  const choose = (id: string, owner?: string, pane?: "secondary") => {
     setTaskTarget(undefined);
-    if (id) navigation.open(id);
+    if (id) navigation.open(id, pane);
     if (owner) setProjectID(owner);
     setConversation(!!id);
-    setToolsTarget(undefined);
+    setCollection("");
+    setHistoryOpen(false);
     setNav(false);
     setProviderSettings(false);
     setError("");
@@ -494,7 +252,7 @@ function App() {
     }
     setPreferred(id);
     setNewSessionProject(owner);
-    setNewWorkspace(workspace);
+    setNewWorkspace(projects.find((p) => p.id === owner)?.workspaces.some((w) => w.id === workspace) ? workspace : "");
     setDialog(true);
   };
   const openProviderSettings = () => {
@@ -645,25 +403,21 @@ function App() {
     );
   const activeProject = projects.find((p) => p.id === active?.project);
   const currentName = activeProject?.name ?? project?.name ?? "전체 프로젝트";
-  const version = (id: string) =>
-    providers.find((p) => p.id === id)?.version.split(".")[0] ?? "?";
-  const observedStatus = (s: Session) =>
-    providerOnline(providers.find((p) => p.id === s.provider))
-      ? statusText(s.status)
-      : "오프라인";
-  const online = providers.filter(providerOnline).length;
+  const collectionName = collection === "running" ? "실행 중인 세션" : "고정 세션";
+  const toolsView = showTools && project && <Suspense fallback={<p role="status">도구를 여는 중…</p>}>
+    <WorkspaceTools key={JSON.stringify([project.id, key])} project={project} initial={active?.workspace}
+      session={active?.title} sessionKey={active?.key} mobile={narrow} close={() => setDockOpen(false)}
+      returnFocus={() => (document.querySelector<HTMLButtonElement>(".session-pane[data-focused=true] .tools-trigger")
+        ?? toolsTrigger.current)?.focus()} />
+  </Suspense>;
   return (
     <div className={"app " + (mobileNav ? "show-nav" : "")}>
       <header>
-        <Brand />
-        <i className="slash">/</i>
-        <button className="topname" onClick={() => changeProject("")}>
-          전체 프로젝트 개요
-        </button>
+        <button className="mobile icon" aria-label="세션 목록 열기" onClick={() => setNav(!mobileNav)}><PanelLeft size={17} /></button>
+        <button className="home-link" aria-label="전체 프로젝트 개요" onClick={() => changeProject("")}><Brand /></button>
         <div className="spacer" />
-        <span className="connection">
-          <Dot on={connected} />
-          {connected ? "Daemon 연결됨" : "다시 연결 중"}
+        <span className={"connection " + (connected ? "healthy" : "")} title={connected ? "Daemon 연결됨" : "다시 연결 중"}>
+          <Dot on={connected} /><span>{connected ? "Daemon 연결됨" : "다시 연결 중"}</span>
         </span>
         <CommandPalette
           projects={projects}
@@ -680,6 +434,9 @@ function App() {
             { id: "provider-settings", title: "Provider 설정", invoke: openProviderSettings },
           ]}
         />
+        <ActionMenu label="새로 만들기" trigger={<><Plus size={16} /><span>새로 만들기</span></>} actions={[
+          { label: "새 세션", run: () => create() }, { label: "프로젝트 등록", run: () => setAdding(true) }
+        ]} />
         <AttentionInbox
           key={generation}
           events={liveEvents}
@@ -706,66 +463,14 @@ function App() {
       </header>
       <div className="layout">
         <aside>
-          <div className="side-title">
-            프로젝트
-            <button
-              className="mobile icon"
-              aria-label="목록 닫기"
-              onClick={() => setNav(false)}
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="project-picker">
-            <select
-              aria-label="프로젝트 필터"
-              value={project?.id ?? ""}
-              onChange={(e) => {
-                changeProject(e.target.value);
-                setNav(mobileNav);
-              }}
-            >
-              <option value="">전체 프로젝트</option>
-              {(project && !visibleProjectIDs.has(project.id)
-                ? [project, ...displayedProjects] : displayedProjects).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {p.directory}
-                </option>
-              ))}
-            </select>
-            <button
-              className="icon"
-              onClick={() => setAdding(true)}
-              aria-label="프로젝트 등록"
-            >
-              <Plus size={18} />
-            </button>
-          </div>
-          <ProjectListControls
-            query={projectSearch}
-            setQuery={setProjectSearch}
-            sort={projectSort}
-            setSort={updateProjectSort}
-            inSidebar
-          />
-          <button
-            className={
-              "nav " + (!active && !providerSettings ? "selected" : "")
-            }
-            onClick={() => choose("")}
-          >
-            <LayoutDashboard size={16} />
-            프로젝트 개요
-          </button>
-          <div className="side-title sessions-heading">
-            세션 <span>{sidebarSessions.length}</span>
-            <button
-              className="icon"
-              aria-label="새 세션 추가"
-              onClick={() => create()}
-            >
-              <Plus size={17} />
-            </button>
+          <nav className="shell-nav" aria-label="전체 탐색">
+            <button className={!project && !collection && !providerSettings ? "selected" : ""} onClick={() => changeProject("")}><LayoutDashboard size={16} />전체 개요</button>
+            <button className={collection === "running" ? "selected" : ""} onClick={() => { changeProject(""); setCollection("running"); }}><Activity size={16} />실행 중인 세션</button>
+            <button onClick={() => setAttentionScope("")}><Bell size={16} />응답 필요</button>
+            <button className={collection === "pinned" ? "selected" : ""} onClick={() => { changeProject(""); setCollection("pinned"); }}><Pin size={16} />고정 세션</button>
+          </nav>
+          <div className="tree-heading"><h2>프로젝트</h2><small>{projects.length}</small>
+            <button className="icon" aria-label="프로젝트 등록" title="프로젝트 등록" onClick={() => setAdding(true)}><Plus size={16}/></button>
           </div>
           <div className="search">
             <Search size={15} />
@@ -776,6 +481,8 @@ function App() {
               aria-label="세션 검색"
             />
           </div>
+          <details className="tree-filters"><summary><SlidersHorizontal size={13}/>검색 필터</summary>
+          <ProjectListControls query={projectSearch} setQuery={setProjectSearch} sort={projectSort} setSort={updateProjectSort} inSidebar />
           <div className="list-controls">
             <select
               className="status-select"
@@ -803,48 +510,34 @@ function App() {
               ))}
             </select>
           </div>
+          </details>
           <SessionSidebar
-            sessions={sidebarSessions} projects={sidebarProjects}
+            sessions={sidebarSessions} projects={displayedProjects}
             projectByID={projectByID} providerByID={providerByID}
             byStatus={groupBy === "status"} includeEmpty={!query && !status}
             filtered={!!(query || status || projectSearch.trim())}
-            filterScope={JSON.stringify([groupBy, project?.id, projectSearch, projectSort, status, query])}
-            active={key} visible={!narrow || mobileNav} choose={choose}
+            filterScope={JSON.stringify([groupBy, projectSearch, projectSort, status, query])}
+            active={key} visible={!narrow || mobileNav} choose={choose} currentProject={project?.id}
+            openProject={changeProject} create={(id) => create("", id, "")} pins={pins} seen={seen}
+            projectActions={(id) => [
+              { label: "프로젝트 설정", run: () => { setEditingID(id); } },
+              { label: "등록 해제", run: () => { setRemovingID(id); } }
+            ]}
+            sessionActions={(session) => [
+              { label: pins[session.key] ? "고정 해제" : "세션 고정", run: () => {
+                const next = readNumbers(localStorage.getItem("ez.pins") ?? "");
+                if (next[session.key]) delete next[session.key]; else next[session.key] = 1;
+                savePins(JSON.stringify(next));
+              } },
+              { label: "분할 열기", run: () => { choose(session.key, session.project, "secondary"); } }
+            ]}
           />
-          <div className="side-bottom">
-            <div className="side-title">
-              연결된 Provider{" "}
-              <span>
-                {online}/{providers.length}
-              </span>
-            </div>
-            {providers.map((p) => (
-              <div className="provider-row" key={p.id}>
-                <Cpu size={15} />
-                <span>{p.name}</span>
-                <Dot on={providerOnline(p)} />
-              </div>
-            ))}
-          </div>
         </aside>
+        <Group className="work-area" orientation="horizontal" onLayoutChanged={(layout, change) => {
+          if (change.isUserInteraction && layout.tools) localStorage.setItem("ez.tools.width", String(layout.tools));
+        }}>
+        <Panel id="work" minSize="32%" className="work-column">
         <main className="main">
-          <div className="breadcrumb">
-            <button
-              className="mobile icon"
-              aria-label="세션 목록 열기"
-              onClick={() => setNav(true)}
-            >
-              <PanelLeft size={17} />
-            </button>
-            {providerSettings ? (
-              <Settings size={14} />
-            ) : (
-              <FolderGit2 size={14} />
-            )}
-            {providerSettings ? "설정" : currentName}
-            <ChevronRight size={13} />
-            {providerSettings ? "Provider" : active ? "세션" : "개요"}
-          </div>
           {!providerSettings && (
             <SessionTabs
               navigation={navigation}
@@ -877,14 +570,13 @@ function App() {
                       workspace={owner?.workspaces.find((w) => w.id === session.workspace)}
                       projectName={owner?.name}
                       taskTarget={taskTarget?.session === session.key ? taskTarget : undefined}
-                      showProject={navigation.layout.split}
                       events={liveEvents}
                       connected={connected}
                       generation={generation}
                       back={() => choose("", projectID ? session.project : undefined)}
                       openAttention={() => setAttentionScope(session.key)}
                       openProviderSettings={openProviderSettings}
-                      openWorkspaceTools={owner ? (trigger) => openTools(owner.id, trigger, session) : undefined}
+                      openWorkspaceTools={owner ? (trigger) => openTools(trigger) : undefined}
                       openWorkflowSession={choose}
                       newSession={(provider) => create(provider, session.project, session.workspace)}
                     />
@@ -894,16 +586,13 @@ function App() {
             )
           ) : (
             <section className="overview">
-              <div className="eyebrow">
-                <GitBranch size={14} />
-                프로젝트
-              </div>
               <div className="overview-title">
-                <h1>{currentName}</h1>
+                <h1>{collection ? collectionName : currentName}</h1>
                 <button className="primary" onClick={() => create()}>
                   <Plus size={16} />새 세션
                 </button>
               </div>
+              {!collection && <>
               <div className="path">
                 <FolderGit2 size={14} />
                 {project?.directory ??
@@ -914,14 +603,14 @@ function App() {
                   <button
                     type="button"
                     aria-haspopup="dialog"
-                    onClick={(event) => openTools(project.id, event.currentTarget)}
+                    onClick={(event) => openTools(event.currentTarget)}
                   >
                     <FolderGit2 size={14} /> 작업 경로 도구
                   </button>
-                  <button type="button" onClick={() => setEditingProject(true)}>
+                  <button type="button" onClick={() => setEditingID(project.id)}>
                     <Settings size={14} /> 프로젝트 설정
                   </button>
-                  <button className="unlink" onClick={() => setRemoving(true)}>
+                  <button className="unlink" onClick={() => setRemovingID(project.id)}>
                     프로젝트 등록 해제
                   </button>
                 </div>
@@ -943,6 +632,28 @@ function App() {
                 openProject={changeProject}
                 openSession={choose}
               />
+              </>}
+              <div className="section-heading"><h2><Layers3 size={16} />{collection ? "세션" : "최근 세션"}</h2><small>{ordered.length}개</small></div>
+              <SessionCollection sessions={collection ? ordered : ordered.slice(0, 8)}
+                projects={projectByID} providers={providerByID} open={choose} />
+                {!ordered.length && (
+                  <div className="empty">
+                    <Box />
+                    <h3>
+                      {collection
+                        ? collectionName + "이 없습니다."
+                        : "첫 세션을 만들어 보세요"}
+                    </h3>
+                    <p>
+                      {collection === "pinned" ? "세션 메뉴에서 고정할 수 있습니다." : collection
+                        ? ""
+                        : "Provider를 선택하면 이곳에서 대화를 이어갈 수 있어요."}
+                    </p>
+                  </div>
+                )}
+              {!project && !collection && <details className="overview-history" open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+                <summary>실행 및 위임 기록</summary>
+                {historyOpen && <>
               {!project && (
                 <Suspense fallback={null}>
                   <WorkflowList key={generation} events={liveEvents} projects={projects} openSession={choose} />
@@ -961,130 +672,38 @@ function App() {
                   }}
                 />
               )}
-              <div className="section-heading">
-                <h2>
-                  <Server size={17} />
-                  Provider
-                </h2>
-                <small>{online}개 연결됨</small>
-              </div>
-              <div className="provider-grid">
-                {providers.map((p, i) => (
-                  <div className={"card c" + i} key={p.id}>
-                    <div className="line">
-                      <div className="chip">
-                        <Braces size={20} />
-                      </div>
-                      <small className="pill">
-                        <Dot on={providerOnline(p)} />
-                        {providerOnline(p) ? (p.health.stream ? "온라인" : "API 연결됨 · 이벤트 재연결 중") : "오프라인"}
-                      </small>
-                    </div>
-                    <h3>{p.name}</h3>
-                    <code>{p.id}</code>
-                    <button
-                      onClick={() => create(p.id)}
-                      disabled={!providerOnline(p)}
-                    >
-                      세션 생성
-                      <ArrowRight size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <div className="section-heading">
-                <h2>
-                  <Layers3 size={17} />
-                  최근 세션
-                </h2>
-                <small>{selected.length}개</small>
-              </div>
-              <div className="recent">
-                {ordered.slice(0, 8).map((s) => {
-                  const owner = providers.find((p) => p.id === s.provider);
-                  const offline = !providerOnline(owner);
-                  return (
-                    <button key={s.key} onClick={() => choose(s.key)}>
-                      <MessageSquare size={16} />
-                      <strong>{s.title}</strong>
-                      <code>
-                        {projects.find((p) => p.id === s.project)?.name} · v
-                        {version(s.provider)}
-                      </code>
-                      <small className="recent-status">
-                        {observedStatus(s)}
-                        {offline && <LastObserved at={owner?.lastSeen} />}
-                      </small>
-                      <ChevronRight size={14} />
-                    </button>
-                  );
-                })}
-                {!ordered.length && (
-                  <div className="empty">
-                    <Box />
-                    <h3>
-                      {status || query
-                        ? "일치하는 세션이 없습니다."
-                        : "첫 세션을 만들어 보세요"}
-                    </h3>
-                    <p>
-                      {status || query
-                        ? "검색어나 상태 필터를 변경하세요."
-                        : "Provider를 선택하면 이곳에서 대화를 이어갈 수 있어요."}
-                    </p>
-                  </div>
-                )}
-              </div>
+                </>}
+              </details>}
             </section>
           )}
         </main>
+        </Panel>
+        {showTools && !narrow && <>
+          <Separator className="dock-divider" aria-label="작업 도구 너비 조절" />
+          <Panel id="tools" defaultSize={Math.max(24, Math.min(65, Number(localStorage.getItem("ez.tools.width")) || 40)) + "%"} minSize="24%" maxSize="68%">{toolsView}</Panel>
+        </>}
+        </Group>
       </div>
-      <footer>
-        <span>
-          <GitBranch size={13} /> {currentName}
-        </span>
-        <span>
-          <Radio size={12} />
-          {online} Provider
-        </span>
-        <span className="spacer" />
-        <span>
-          <Check size={12} />
-          로컬 환경
-        </span>
-      </footer>
-      {removing && project && (
+      {narrow && toolsView}
+      {removingProject && (
         <Unregister
-          project={project}
+          project={removingProject}
           sessions={sessions}
-          close={() => setRemoving(false)}
+          close={() => setRemovingID("")}
           removed={() => {
-            setRemoving(false);
-            changeProject("");
+            setRemovingID("");
+            if (project?.id === removingProject.id) changeProject("");
           }}
         />
       )}
-      {editingProject && project && (
+      {editingProject && (
         <ProjectSettings
-          key={project.id}
-          project={project}
+          key={editingProject.id}
+          project={editingProject}
           providers={providers}
-          close={() => setEditingProject(false)}
+          close={() => setEditingID("")}
           update={(project) => updateProjects([project])}
         />
-      )}
-      {toolsTarget && toolsProject && (
-        <Suspense fallback={<span role="status" className="sr-only">작업 경로 도구를 여는 중…</span>}>
-          <WorkspaceTools
-            key={toolsProject.id}
-            project={toolsProject}
-            initial={toolsTarget.workspace}
-            session={toolsSession?.title}
-            sessionKey={toolsSession?.key}
-            close={() => setToolsTarget(undefined)}
-            returnFocus={() => toolsTrigger.current?.focus()}
-          />
-        </Suspense>
       )}
       <AddProject
         open={adding}
@@ -1099,7 +718,7 @@ function App() {
         }}
       />
       {dialog && (
-        <Create
+        <CreateSession
           projects={projects}
           project={newSessionProject}
           providers={providers}
@@ -1121,6 +740,9 @@ function App() {
           >
             <Server size={16} /> Provider <ChevronRight size={15} />
           </button>
+          <label className="theme-option">화면 테마<select value={theme} onChange={(event) => setTheme(event.target.value)}>
+            <option value="system">시스템 설정</option><option value="light">라이트</option><option value="dark">다크</option>
+          </select></label>
           <BrowserSettings />
         </DialogContent>
       </Dialog>

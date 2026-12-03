@@ -1,3 +1,4 @@
+import { openActivity } from "./shell-controls";
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
@@ -116,6 +117,7 @@ test("세션 화면은 검증된 양식만 제출하고 요약과 계획을 해�
   await expect(markdown.locator("p code")).toHaveText("<img>");
   await expect(markdown.locator("pre code")).toHaveText("<script>x</script>");
   await expect(markdown.locator("img, script")).toHaveCount(0);
+  await openActivity(panel);
   await panel.getByRole("button", { name: "세션 인사이트" }).click();
   await expect(panel.getByRole("heading", { name: "승인 색상" })).toBeVisible();
   await expect(panel.locator(".work-surface-review strong")).toHaveText("로컬 근거");

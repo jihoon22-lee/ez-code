@@ -1,11 +1,11 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   Bell,
-  Cpu,
+  Cpu, ListTree,
   FolderGit2,
   MessageSquare,
   Square,
@@ -47,7 +47,6 @@ export function Conversation({
   connected,
   generation,
   taskTarget,
-  showProject = false,
   back,
   openAttention,
   openProviderSettings,
@@ -63,7 +62,6 @@ export function Conversation({
   connected: boolean;
   generation: string;
   taskTarget?: { id: string; epoch: string };
-  showProject?: boolean;
   back: () => void;
   openAttention: () => void;
   openProviderSettings: () => void;
@@ -94,6 +92,26 @@ export function Conversation({
   } = usePromptComposer(session, provider, scope, connected);
   const title = provider?.name ?? session.provider;
 
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const node = input.current;
+    if (!node) return;
+    function resize() {
+      if (!node) return;
+      node.style.height = "auto";
+      node.style.height = node.scrollHeight + "px";
+    }
+    resize();
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0].contentRect.width;
+      if (width === previousWidth) return;
+      previousWidth = width;
+      resize();
+    });
+    let previousWidth = node.clientWidth;
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [current.text]);
   return (
     <section className="chat conversation" data-session-key={key}>
       <div className="conversation-context" role="region" aria-label="세션 정보 및 도구">
@@ -104,7 +122,7 @@ export function Conversation({
           <div>
             <div className="eyebrow">
               <MessageSquare size={13} />
-              {showProject && projectName ? projectName : "세션"}
+              {projectName ?? "세션"}
             </div>
             <h1>{session.title}</h1>
           </div>
@@ -120,36 +138,12 @@ export function Conversation({
             </Suspense>
           </div>
         </div>
-        <div className="chat-meta">
-          <Cpu size={14} />
-          {title}
-          {session.model && (
-            <>
-              <i />
-              <span>{session.model}</span>
-            </>
-          )}
-          <i />
-          {session.agent || "기본"}
-          {!scope && (
-            <>
-              <i />
-              <LastObserved at={provider?.lastSeen} />
-            </>
-          )}
-        </div>
-        {workspace && (
-          <div className="mt-2 flex items-start gap-2 text-xs text-[var(--muted)]">
-            <FolderGit2 className="shrink-0" size={14} aria-hidden="true" />
-            <span className="sr-only">작업 경로</span>
-            <code className="min-w-0 break-all">{workspace.directory}</code>
-          </div>
-        )}
+        <div className="chat-actions">
         {workspace && openWorkspaceTools && (
           <button
             type="button"
-            className="attention-session-link"
-            aria-haspopup="dialog"
+            className="tools-trigger"
+            title={workspace.directory}
             onClick={(event) => openWorkspaceTools(event.currentTarget)}
           >
             <FolderGit2 size={14} /> 작업 경로 도구
@@ -170,6 +164,10 @@ export function Conversation({
             </span>
           </button>
         )}
+        <details className="session-details" key={taskTarget?.id ?? "details"} open={taskTarget ? true : undefined}>
+          <summary><ListTree size={14} />작업 내역</summary>
+          <div className="session-details-body">
+          {workspace && <code>{workspace.directory}</code>}
         <button type="button" className="attention-session-link" aria-expanded={insights}
           onClick={() => showInsights(!insights)}>세션 인사이트</button>
         {insights && <Suspense fallback="불러오는 중">
@@ -179,6 +177,7 @@ export function Conversation({
           <SessionWorkflows session={session} events={events} openSession={openWorkflowSession} />
         </Suspense>
         <SessionExecution events={events} generation={generation} session={key} target={taskTarget} />
+          </div></details></div>
       </div>
       {scope ? (
         <>
@@ -289,7 +288,7 @@ export function Conversation({
           void mutate("prompt");
         }}
       >
-        <textarea
+        <textarea ref={input} rows={1}
           aria-label="메시지"
           placeholder="메시지를 입력하세요…"
           disabled={!scope || !canPrompt}
@@ -299,7 +298,7 @@ export function Conversation({
             if (
               e.key === "Enter" &&
               !e.shiftKey &&
-              !e.nativeEvent.isComposing
+              !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229
             ) {
               e.preventDefault();
               void mutate("prompt");
@@ -307,10 +306,8 @@ export function Conversation({
           }}
         />
         <div>
-          <span>
-            <i className={"dot " + (scope ? "on" : "")} />
-            {scope ? "Provider 연결됨" : "Provider 오프라인"}
-          </span>
+          <span className="chat-meta"><Cpu size={13}/>{title}<i />{session.model}<i />{session.agent || "기본"}
+            {!scope && <LastObserved at={provider?.lastSeen} />}</span>
           {scope && running(session.status) ? (
             <button
               type="button"

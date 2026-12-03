@@ -146,7 +146,7 @@ test("실행 중인 메시지는 비어 있는 Native 페이지로 덮이지 않
   await page.goto(base);
   await page
     .locator("aside")
-    .getByRole("button", { name: /대화 검증/ })
+    .locator("button.session").filter({ hasText: "대화 검증" })
     .click();
   const history = page.locator(".history");
   await expect.poll(() => reads).toBe(1);
@@ -235,7 +235,7 @@ test("이전 페이지의 경계를 유지하고 중복 없이 130개 메시지�
   await page.goto(base);
   await page
     .locator("aside")
-    .getByRole("button", { name: /대화 검증/ })
+    .locator("button.session").filter({ hasText: "대화 검증" })
     .click();
   const history = page.locator(".history");
   await expect(history.getByText("메시지 130", { exact: true })).toBeVisible();
@@ -280,7 +280,7 @@ test("수신 확인이 다른 브라우저 탭에서 작성한 다음 메시지 
     await route.fulfill({ json: { requestID: id, status: "accepted" } });
   });
   await page.goto(base);
-  await page.locator("aside").getByRole("button", { name: /대화 검증/ }).click();
+  await page.locator("aside").locator("button.session").filter({ hasText: "대화 검증" }).click();
   await emit(page, "session", 2, { ...session, status: "idle" });
   await page.getByRole("textbox", { name: "메시지" }).fill("본래 전송");
   await page.getByRole("button", { name: "메시지 보내기" }).click();
@@ -316,7 +316,7 @@ test("UTF-8 증분 누락을 스냅샷으로 복구하고 이력 조회 실패 �
     } });
   });
   await page.goto(base);
-  await page.locator("aside").getByRole("button", { name: /대화 검증/ }).click();
+  await page.locator("aside").locator("button.session").filter({ hasText: "대화 검증" }).click();
   const history = page.locator(".history");
   await expect.poll(() => reads).toBe(1);
   const patch = (revision: number, offset: number, delta: string, truncated = false) =>

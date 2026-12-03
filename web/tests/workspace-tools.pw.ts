@@ -1,3 +1,4 @@
+import { workspacePanel } from "./shell-controls";
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import {
@@ -135,7 +136,7 @@ test("프로젝트와 세션의 파일 및 Git 도구가 작업 경로별로 읽
   await page
     .getByRole("button", { name: "작업 경로 도구", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "작업 경로 도구" });
+  const dialog = workspacePanel(page);
   const picker = dialog.getByLabel("도구 작업 경로");
   await picker.selectOption(mainWorkspace.id);
   await expect(dialog.getByText("심볼릭 링크")).toBeVisible();
@@ -158,6 +159,9 @@ test("프로젝트와 세션의 파일 및 Git 도구가 작업 경로별로 읽
   await expect(code).toHaveAttribute("contenteditable", "false");
   await expect(code).toHaveAttribute("aria-readonly", "true");
   await picker.selectOption(linkedWorkspace.id);
+  await expect(dialog.getByText("파일을 선택하세요.")).toBeVisible();
+  await dialog.getByRole("button", { name: "nested", exact: true }).click();
+  await dialog.getByRole("button", { name: filename, exact: true }).click();
   await expect(code).toContainText(otherMarker);
   await expect(code).not.toContainText(mainMarker);
 
@@ -202,6 +206,8 @@ test("프로젝트와 세션의 파일 및 Git 도구가 작업 경로별로 읽
     .click();
   await expect(code).toContainText("+" + `const workspace = "${mainMarker}";`);
   await picker.selectOption(linkedWorkspace.id);
+  await dialog.getByRole("button", { name: "Git 변경", exact: true }).click();
+  await dialog.getByRole("button", { name: file + " 스테이징 안 됨 diff", exact: true }).click();
   await expect(
     dialog.getByText("fixture-linked", { exact: true }),
   ).toBeVisible();
@@ -262,7 +268,7 @@ test("프로젝트와 세션의 파일 및 Git 도구가 작업 경로별로 읽
   expect(create.ok()).toBeTruthy();
   await page
     .locator("aside")
-    .getByRole("button", { name: /작업 경로 도구 세션/ })
+    .locator("button.session").filter({ hasText: "작업 경로 도구 세션" })
     .click();
   await page
     .getByRole("button", { name: "작업 경로 도구", exact: true })

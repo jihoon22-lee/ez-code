@@ -6,9 +6,10 @@ import {
   Folder,
   GitBranch,
   GitPullRequest,
-  Terminal,
+  Terminal, X,
 } from "lucide-react";
 import { api, type Project } from "./state";
+import { usePreference } from "./shell-preferences";
 import { Dialog, DialogContent } from "./ui/dialog";
 import { WorkspaceTree } from "./WorkspaceTree";
 import "./workspace-tools.css";
@@ -107,6 +108,7 @@ function useResource<T>(url: string, post?: Record<string, unknown>) {
     attempt: number;
     data?: T;
     error?: string;
+    status?: number;
   }>();
   useEffect(() => {
     const abort = new AbortController();
@@ -120,7 +122,7 @@ function useResource<T>(url: string, post?: Record<string, unknown>) {
       },
       (error) => {
         if (!abort.signal.aborted)
-          setResult({ url, body, attempt, error: failure(error) });
+          setResult({ url, body, attempt, error: failure(error), status: error.status });
       },
     );
     return () => abort.abort();
@@ -145,10 +147,13 @@ function RequestError({ error, retry }: { error: string; retry: () => void }) {
   );
 }
 
-function FileView({ workspace, path }: { workspace: string; path: string }) {
+function FileView({ workspace, path, clear }: { workspace: string; path: string; clear: () => void }) {
   const { result, retry } = useResource<FileResult>(
     endpoint(workspace, "/file", { path }),
   );
+  useEffect(() => {
+    if (result?.status === 403 || result?.status === 404) clear();
+  }, [result?.status, clear]);
   if (result?.error) return <RequestError error={result.error} retry={retry} />;
   if (!result?.data)
     return (
@@ -271,9 +276,13 @@ function GitView({
 }: {
   workspace: string;
   selection?: DiffSelection;
-  select: (selection: DiffSelection) => void;
+  select: (selection?: DiffSelection) => void;
 }) {
   const { result, retry } = useResource<Changes>(endpoint(workspace, "/git"));
+  useEffect(() => {
+    const data = result?.data;
+    if (selection && data && !data.truncated && !data.changes?.some((row) => row.path === selection.path && row[selection.side])) select(undefined);
+  }, [selection, result, select]);
   if (result?.error) return <RequestError error={result.error} retry={retry} />;
   if (!result?.data)
     return (
@@ -519,45 +528,26 @@ function RemoteMetadata({ item }: { item: RemoteItem }) {
   );
 }
 
-export function WorkspaceTools({
-  project,
-  initial,
-  session,
-  sessionKey,
-  close,
-  returnFocus,
-}: {
-  project: Project;
-  initial?: string;
-  session?: string;
-  sessionKey?: string;
-  close: () => void;
-  returnFocus: () => void;
+export function WorkspaceTools({ project, initial, session, sessionKey, mobile, close, returnFocus }: {
+  project: Project; initial?: string; session?: string; sessionKey?: string;
+  mobile: boolean; close: () => void; returnFocus: () => void;
 }) {
-  const [workspaceID, setWorkspace] = useState(
-    initial ?? project.workspaces[0]?.id,
-  );
-  const [tool, setTool] = useState<Tool>("files");
-  const [file, setFile] = useState("");
-  const [diff, setDiff] = useState<DiffSelection>();
-  const workspace =
-    project.workspaces.find((work) => work.id === workspaceID) ??
-    project.workspaces[0];
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent
-        title="작업 경로 도구"
-        className="modal workspace-modal"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          returnFocus();
-        }}
-      >
+  const scope = JSON.stringify([project.id, sessionKey ?? ""]);
+  const [savedWorkspace, setWorkspace] = usePreference("ez.tools.workspace." + scope, initial);
+  const workspace = project.workspaces.find((work) => work.id === savedWorkspace)
+    ?? project.workspaces.find((work) => work.id === initial) ?? project.workspaces[0];
+  const viewKey = "ez.tools." + JSON.stringify([project.id, sessionKey ?? "", workspace?.id]);
+  const [savedTool, setTool] = usePreference(viewKey + ".tab", "files");
+  const tool: Tool = tools.find((entry) => entry.id === savedTool)?.id ?? "files";
+  const [file, setFile] = usePreference(viewKey + ".file");
+  const [rawDiff, saveDiff] = usePreference(viewKey + ".diff");
+  let diff: DiffSelection | undefined;
+  try {
+    const value = JSON.parse(rawDiff);
+    if (typeof value?.path === "string" && ["staged", "unstaged"].includes(value.side)) diff = value;
+  } catch { /* First visit or incompatible saved selection. */ }
+  const setDiff = (selection?: DiffSelection) => saveDiff(JSON.stringify(selection ?? null));
+  const content = <>
         <div className="workspace-context">
           <p>
             {project.name}
@@ -598,7 +588,7 @@ export function WorkspaceTools({
               <WorkspaceTree workspace={workspace.id} selected={file} openFile={setFile} />
               <div className="workspace-view" aria-label="파일 보기">
                 {file ? (
-                  <FileView workspace={workspace.id} path={file} />
+                  <FileView workspace={workspace.id} path={file} clear={() => setFile("")} />
                 ) : (
                   <p className="workspace-hint">파일을 선택하세요.</p>
                 )}
@@ -624,7 +614,18 @@ export function WorkspaceTools({
             <RemoteView key={tool} workspace={workspace.id} kind={tool} />
           )}
         </div>
-      </DialogContent>
-    </Dialog>
-  );
+  </>;
+  if (mobile) return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+    <DialogContent title="작업 경로 도구" className="modal workspace-modal tools-sheet"
+      onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus(); }}>{content}</DialogContent>
+  </Dialog>;
+  return <section className="workspace-dock" aria-label="작업 경로 도구" onKeyDown={(event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !(event.target as HTMLElement).closest(".xterm")) {
+      event.stopPropagation(); close(); returnFocus();
+    }
+  }}>
+    <div className="dock-title"><h2>작업 경로 도구</h2>
+      <button className="icon" aria-label="닫기" onClick={() => { close(); returnFocus(); }}><X size={16} /></button>
+    </div>{content}
+  </section>;
 }

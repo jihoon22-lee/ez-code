@@ -1,3 +1,4 @@
+import { openActivity } from "./shell-controls";
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
@@ -32,6 +33,7 @@ test("V1 원본 세션에서 V2 작업으로 위임하고 승인한 결과를 �
   await palette.getByRole("option").filter({ hasText: input.sourceTitle }).first().click();
   const source = page.locator("[data-session-key]").filter({ has: page.getByRole("heading", { name: input.sourceTitle, exact: true }) });
   await expect(source).toHaveAttribute("data-session-key", input.source);
+  await openActivity(source);
   await source.getByRole("button", { name: "워크플로 위임", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "워크플로 위임" });
   await dialog.getByLabel("목표", { exact: true }).fill(goal);
@@ -65,6 +67,7 @@ test("V1 원본 세션에서 V2 작업으로 위임하고 승인한 결과를 �
   await scopedList.getByRole("button", { name: "대상 세션 열기" }).click();
   const target = page.locator("[data-session-key]");
   await expect(target).not.toHaveAttribute("data-session-key", input.source);
+  await openActivity(target);
   await target.getByRole("button", { name: "위임 내역" }).click();
   const targetList = target.getByRole("region", { name: "워크플로 위임 현황" });
   await targetList.getByRole("button", { name: "반환 내용 미리보기" }).click({ timeout: 45000 });
@@ -76,9 +79,11 @@ test("V1 원본 세션에서 V2 작업으로 위임하고 승인한 결과를 �
   await confirm.click();
   await expect(returned).toHaveCount(0);
   await targetList.getByRole("button", { name: "원래 세션 열기", exact: true }).click();
+  await openActivity(source);
   await source.getByRole("button", { name: "위임 내역" }).click();
   await expect(scopedList.getByText(resultMarker, { exact: false })).toBeVisible({ timeout: 20000 });
   await page.getByRole("button", { name: "전체 프로젝트 개요" }).click();
+  await page.getByText("실행 및 위임 기록", { exact: true }).click();
   const global = page.getByRole("region", { name: "워크플로 위임 현황" });
   await global.getByText(goal, { exact: false }).click();
   await expect(global.getByText(resultMarker, { exact: false })).toBeVisible();

@@ -39,7 +39,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #111713;
+  background: var(--bg);
   padding: 5px;
 }
 .terminal-screen .xterm {

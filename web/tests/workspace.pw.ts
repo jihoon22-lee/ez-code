@@ -65,7 +65,7 @@ for (const [kind, width, provider] of [
     } finally {
       execFileSync(control, ["restart"]);
     }
-    await expect(page.getByText("Daemon 연결됨", { exact: true })).toBeVisible({
+    await expect(page.locator("header .connection[title='Daemon 연결됨']")).toBeVisible({
       timeout: 15000,
     });
     await expect(
@@ -161,8 +161,7 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
   ).trim();
   expect(remote).toBe("https://github.com/octocat/hello-world.git");
   await create("복제 프로젝트 대화", "provider-v2");
-  const scope = page.getByLabel("프로젝트 필터");
-  await scope.selectOption("");
+  await page.getByRole("button", { name: "전체 프로젝트 개요", exact: true }).click();
   await expect(page.locator(".session-list")).toContainText(
     "로컬 프로젝트 대화",
   );
@@ -170,31 +169,23 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
     "복제 프로젝트 대화",
   );
   await page.getByRole("textbox", { name: "세션 검색" }).fill("프로젝트 대화");
+  await page.getByText("검색 필터", { exact: true }).click();
   await page.getByLabel("세션 상태 필터").selectOption("running");
   await expect(page.locator(".session-list button.session")).toHaveCount(0);
   await page.getByLabel("세션 목록 보기").selectOption("status");
   await page.getByLabel("세션 상태 필터").selectOption("idle");
   await expect(page.locator(".session-group")).toContainText("대기");
   await expect(page.locator(".session-list button.session")).toHaveCount(2);
-  const selected = await scope
-    .locator("option")
-    .filter({ hasText: "로컬 프로젝트 100%" })
-    .getAttribute("value");
-  await scope.selectOption(selected!);
-  await expect(page.locator(".session-list button.session")).toHaveCount(1);
-  await expect(page.locator(".session-list button.session")).toContainText(
-    "로컬 프로젝트 대화",
-  );
+  await page.getByLabel("세션 목록 보기").selectOption("project");
+  await page.getByRole("button", { name: "로컬 프로젝트 100% 개요", exact: true }).click();
+  await expect(page.locator(".session-list button.session")).toHaveCount(2);
   execFileSync(control, ["stop-daemon"]);
   execFileSync(control, ["start"], { timeout: 110000 });
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "로컬 프로젝트 100%", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".session-list button.session")).toContainText(
-    "로컬 프로젝트 대화",
-  );
-  await scope.selectOption("");
+  await expect(page.locator(".session-list")).toContainText("로컬 프로젝트 대화");
   await expect(page.locator(".session-list")).toContainText(
     "복제 프로젝트 대화",
   );
