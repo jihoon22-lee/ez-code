@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"net/http"
 	"os"
 	"slices"
@@ -275,9 +276,6 @@ func (s *State) reconcile(ctx context.Context, p *Provider) error {
 	var firstError error
 	for _, project := range projects {
 		for _, workspace := range project.Workspaces {
-			if _, err := os.Stat(workspace.Directory); err != nil {
-				continue
-			}
 			if err := s.reconcileProject(ctx, p.inWorkspace(project.ID, workspace)); err != nil && firstError == nil {
 				firstError = err
 			}
@@ -305,6 +303,14 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	s.mu.Unlock()
 	lock.Lock()
 	defer lock.Unlock()
+	var directory os.FileInfo
+	if !strict {
+		var err error
+		directory, err = os.Stat(p.workspace)
+		if err != nil || !directory.IsDir() {
+			return nil
+		}
+	}
 	s.mu.Lock()
 	if s.scopeLocks[scope] != lock {
 		s.mu.Unlock()
@@ -364,6 +370,14 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 				return fmt.Errorf("진행 중인 세션 %s의 작업 경로 확인 필요", id)
 			}
 			list = append(list, m)
+		}
+	}
+	// An empty Native list for a path that moved while the request was in
+	// flight does not describe the registered workspace.
+	if directory != nil {
+		current, err := os.Stat(p.workspace)
+		if err != nil || !os.SameFile(directory, current) {
+			return nil
 		}
 	}
 	s.mu.Lock()
@@ -475,8 +489,35 @@ func (s *State) refreshCatalog(ctx context.Context, p *Provider) time.Duration {
 	return time.Minute
 }
 
+// Healthy Native streams report activity immediately. Spread idle scopes over
+// twelve five-second ticks, and refresh active or newly registered scopes now.
+const idlePollTicks = 12
+
+func (s *State) pollScopes(p *Provider, scopes map[string]*Provider, tick uint32) map[string]*Provider {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if scopes == nil {
+		scopes = make(map[string]*Provider)
+	}
+	active := make(map[string]bool)
+	for key, row := range s.sessions {
+		if row.Provider == p.ID && (executing(row.Status) || s.submitting[key] || !row.Attention.Known || row.Attention.Permissions+row.Attention.Questions > 0) {
+			active[row.Workspace] = true
+		}
+	}
+	for _, project := range s.projects {
+		for _, ws := range project.Workspaces {
+			if active[ws.ID] || s.scopeLocks[p.ID+"~"+ws.ID] == nil || crc32.ChecksumIEEE([]byte(ws.ID))%idlePollTicks == tick {
+				scopes[ws.ID] = p.inWorkspace(project.ID, ws)
+			}
+		}
+	}
+	return scopes
+}
+
 func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQueue) {
 	var nextDiscovery time.Time
+	var tick uint32
 	for {
 		select {
 		case <-ctx.Done():
@@ -488,6 +529,9 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 		queue.pending = refreshBatch{}
 		queue.mu.Unlock()
 		online := true
+		s.mu.Lock()
+		healthBefore := s.health[p.ID]
+		s.mu.Unlock()
 		if batch.health {
 			_, err := p.health(ctx)
 			if ctx.Err() != nil {
@@ -500,10 +544,16 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			if p.NativeConfig != "" && (batch.resync || time.Now().After(nextDiscovery)) {
 				nextDiscovery = time.Now().Add(s.refreshCatalog(ctx, p))
 			}
+		}
+		if batch.resync || batch.health && online && (!healthBefore.Stream || !healthBefore.API) {
 			if err := s.reconcile(ctx, p); err == nil && batch.resync && ctx.Err() == nil {
 				s.nativeEventTest.reconciled(p)
 			}
 		} else {
+			if batch.health && online {
+				batch.scopes = s.pollScopes(p, batch.scopes, tick)
+				tick = (tick + 1) % idlePollTicks
+			}
 			for _, scope := range batch.scopes {
 				s.reconcileProject(ctx, scope)
 			}

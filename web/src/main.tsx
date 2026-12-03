@@ -1,6 +1,7 @@
 import { AttentionInbox, invalidateAttention } from "./Attention";
 import { Dashboard } from "./Dashboard";
 import { GlobalTasks, invalidateExecution } from "./Execution";
+import { SessionSidebar } from "./SessionSidebar";
 import { Conversation } from "./Conversation";
 import { ConversationEvents } from "./ConversationEvents";
 import {
@@ -19,12 +20,11 @@ import {
   type ProjectSort,
 } from "./ProjectSettings";
 import { LastObserved, ProviderSettings } from "./ProviderSettings";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Dialog, DialogContent } from "./ui/dialog";
 import * as Label from "@radix-ui/react-label";
 import {
-  Activity,
   ArrowRight,
   Box,
   Braces,
@@ -51,7 +51,6 @@ import {
   findProject,
   hasWorkspaceRegistry,
   providerOnline,
-  sessionStatus,
   statusOptions,
   statusText,
   upsert,
@@ -392,7 +391,6 @@ function App() {
     [adding, setAdding] = useState(false),
     [editingProject, setEditingProject] = useState(false),
     [removing, setRemoving] = useState(false),
-    [collapsed, setCollapsed] = useState<Set<string>>(() => new Set()),
     [groupBy, setGroupBy] = useState(
       () => localStorage.getItem("ez.sessionGroups") || "project",
     ),
@@ -433,7 +431,18 @@ function App() {
     [providerSettings, setProviderSettings] = useState(false);
   const active = sessions.find((s) => s.key === key);
   const project = findProject(projects, projectID ? active?.project ?? projectID : "");
-  const displayedProjects = visibleProjects(projects, projectSearch, projectSort);
+  const displayedProjects = useMemo(() => visibleProjects(projects, projectSearch, projectSort),
+    [projects, projectSearch, projectSort]);
+  const projectByID = useMemo(() => new Map(projects.map((item) => [item.id, item])), [projects]);
+  const providerByID = useMemo(() => new Map(providers.map((item) => [item.id, item])), [providers]);
+  const visibleProjectIDs = useMemo(() => new Set(displayedProjects.map((item) => item.id)), [displayedProjects]);
+  const selected = useMemo(() => filterSessions(sessions, projectByID, providerByID, project?.id ?? "", status, query),
+    [sessions, projectByID, providerByID, project?.id, status, query]);
+  const sidebarProjects = useMemo(() => project ? [project] : displayedProjects, [project, displayedProjects]);
+  const sidebarSessions = useMemo(() => project || !projectSearch.trim()
+    ? selected : selected.filter((session) => visibleProjectIDs.has(session.project)),
+    [project, projectSearch, selected, visibleProjectIDs]);
+  const ordered = useMemo(() => [...selected].sort((a, b) => b.updated - a.updated), [selected]);
   const updateProjects = (changed: Project[]) => {
     useStore.setState((state) => {
       const next = new Map(state.projects.map((project) => [project.id, project]));
@@ -607,36 +616,6 @@ function App() {
         </section>
       </main>
     );
-  const selected = filterSessions(
-    sessions,
-    projects,
-    providers,
-    project?.id ?? "",
-    status,
-    query,
-  );
-  const visibleProjectIDs = new Set(displayedProjects.map((p) => p.id));
-  const sidebarSessions = project || !projectSearch.trim()
-    ? selected
-    : selected.filter((s) => visibleProjectIDs.has(s.project));
-  const ordered = [...selected].sort((a, b) => b.updated - a.updated);
-  const groups =
-    groupBy === "project"
-      ? (project ? [project] : displayedProjects)
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            description: p.directory,
-            items: selected.filter((s) => s.project === p.id),
-            workspaces: p.workspaces.length > 1 ? p.workspaces : [],
-          }))
-      : Object.entries(statusOptions).map(([id, name]) => ({
-          id,
-          name,
-          description: name,
-          items: sidebarSessions.filter((s) => sessionStatus(s, providers) === id),
-          workspaces: [],
-        }));
   const activeProject = projects.find((p) => p.id === active?.project);
   const currentName = activeProject?.name ?? project?.name ?? "전체 프로젝트";
   const version = (id: string) =>
@@ -648,22 +627,6 @@ function App() {
   const online = providers.filter(
     (p) => providerOnline(p) && p.health.stream,
   ).length;
-  const sessionButton = (s: Session) => (
-    <button
-      className={"session " + (s.key === key ? "selected" : "")}
-      key={s.key}
-      onClick={() => choose(s.key)}
-    >
-      <MessageSquare size={14} />
-      <span>{s.title}</span>
-      <small>
-        {groupBy === "status"
-          ? projects.find((p) => p.id === s.project)?.name
-          : observedStatus(s)}{" "}
-        · v{version(s.provider)}
-      </small>
-    </button>
-  );
   return (
     <div className={"app " + (mobileNav ? "show-nav" : "")}>
       <header>
@@ -815,83 +778,14 @@ function App() {
               ))}
             </select>
           </div>
-          <div className="session-list">
-            {groups
-              .filter(
-                (group) =>
-                  group.items.length > 0 ||
-                  (groupBy === "project" && !query && !status),
-              )
-              .map((group) => (
-                <div key={group.id}>
-                  <button
-                    className="session-group"
-                    title={group.description}
-                    aria-expanded={!collapsed.has(group.id)}
-                    onClick={() =>
-                      setCollapsed((c) => {
-                        const next = new Set(c);
-                        if (next.has(group.id)) next.delete(group.id);
-                        else next.add(group.id);
-                        return next;
-                      })
-                    }
-                  >
-                    {groupBy === "project" ? (
-                      <FolderGit2 size={13} />
-                    ) : (
-                      <Activity size={13} />
-                    )}{" "}
-                    {group.name}
-                    <small>{group.items.length}</small>
-                  </button>
-                  {!collapsed.has(group.id) && (
-                    <>
-                      {group.workspaces.map((workspace) => {
-                        const items = group.items.filter(
-                          (s) => s.workspace === workspace.id,
-                        );
-                        if (!items.length && (query || status)) return null;
-                        return (
-                          <div
-                            key={workspace.id}
-                            role="group"
-                            aria-label={workspace.directory}
-                          >
-                            <div className="mx-2 mt-2 flex items-start gap-2 pl-2 text-[11px] text-[var(--muted)]">
-                              <GitBranch
-                                className="mt-0.5 shrink-0"
-                                size={12}
-                                aria-hidden="true"
-                              />
-                              <code className="min-w-0 break-all">
-                                {workspace.directory}
-                              </code>
-                            </div>
-                            {items.map(sessionButton)}
-                          </div>
-                        );
-                      })}
-                      {group.items
-                        .filter(
-                          (s) =>
-                            !group.workspaces.some(
-                              (workspace) => workspace.id === s.workspace,
-                            ),
-                        )
-                        .map(sessionButton)}
-                    </>
-                  )}
-                </div>
-              ))}
-            {sidebarSessions.length === 0 && (
-              <p className="hint">
-                {query || status || projectSearch.trim()
-                  ? "일치하는 세션이 없습니다."
-                  : "아직 세션이 없습니다."}
-              </p>
-            )}
-          </div>
+          <SessionSidebar
+            sessions={sidebarSessions} projects={sidebarProjects}
+            projectByID={projectByID} providerByID={providerByID}
+            byStatus={groupBy === "status"} includeEmpty={!query && !status}
+            filtered={!!(query || status || projectSearch.trim())}
+            filterScope={JSON.stringify([groupBy, project?.id, projectSearch, projectSort, status, query])}
+            active={key} visible={!narrow || mobileNav} choose={choose}
+          />
           <div className="side-bottom">
             <div className="side-title">
               연결된 Provider{" "}
