@@ -97,7 +97,7 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
 }) => {
   test.setTimeout(180000);
   const { mkdirSync } = await import("node:fs");
-  const local = join(root!, "test-workspaces", "local-project");
+  const local = join(root!, "test-workspaces", "로컬 프로젝트 100%");
   mkdirSync(local, { recursive: true });
   execFileSync("git", ["-C", local, "init", "-q"]);
   execFileSync("git", [
@@ -123,7 +123,7 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
   await page.getByLabel("WSL 프로젝트 경로").fill(local);
   await page.getByRole("button", { name: "폴더 등록" }).click();
   await expect(
-    page.getByRole("heading", { name: "local-project", exact: true }),
+    page.getByRole("heading", { name: "로컬 프로젝트 100%", exact: true }),
   ).toBeVisible();
   async function create(title: string, provider: string) {
     await page.getByRole("button", { name: "새 세션", exact: true }).click();
@@ -178,7 +178,7 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
   await expect(page.locator(".session-list button")).toHaveCount(2);
   const selected = await scope
     .locator("option")
-    .filter({ hasText: "local-project" })
+    .filter({ hasText: "로컬 프로젝트 100%" })
     .getAttribute("value");
   await scope.selectOption(selected!);
   await expect(page.locator(".session-list button")).toHaveCount(1);
@@ -189,7 +189,7 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
   execFileSync(control, ["start"], { timeout: 110000 });
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "local-project", exact: true }),
+    page.getByRole("heading", { name: "로컬 프로젝트 100%", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".session-list button")).toContainText(
     "로컬 프로젝트 대화",

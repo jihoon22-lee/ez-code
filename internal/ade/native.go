@@ -89,7 +89,7 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	req.SetBasicAuth("opencode", p.password)
 	req.Header.Set("Content-Type", "application/json")
 	if !p.v2() {
-		req.Header.Set("x-opencode-directory", p.workspace)
+		req.Header.Set("x-opencode-directory", url.PathEscape(p.workspace))
 	}
 	r, err := p.client.Do(req)
 	if err != nil {
