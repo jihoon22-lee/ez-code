@@ -76,7 +76,7 @@ function Brand() {
       <b>
         <Terminal size={19} />
       </b>
-      ez-code
+      <span className="brand-name">ez-code</span>
     </span>
   );
 }
@@ -125,11 +125,25 @@ function Create({
   const [title, setTitle] = useState(""),
     [err, setErr] = useState(""),
     [saving, setSaving] = useState(false);
+  const opener = useRef(document.activeElement);
+  const restoreOpener = useRef(true);
   const validModel = !!p?.models?.includes(model);
   const validAgent = !!p?.agents?.includes(agent);
+  const showSettings = () => {
+    restoreOpener.current = false;
+    openProviderSettings();
+  };
   return (
     <Dialog open onOpenChange={setOpen}>
-      <DialogContent title="새 세션">
+      <DialogContent
+        title="새 세션"
+        className="modal create-session-modal"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (restoreOpener.current && opener.current instanceof HTMLElement && opener.current.isConnected)
+            opener.current.focus();
+        }}
+      >
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -158,6 +172,7 @@ function Create({
                 model,
                 title,
               });
+              restoreOpener.current = false;
               choose(res.key, target);
               setOpen(false);
             } catch (e) {
@@ -271,14 +286,14 @@ function Create({
           {!online.length ? (
             <div className="provider-create-notice" role="status">
               <p>새 세션을 만들려면 Provider를 시작하세요.</p>
-              <button type="button" onClick={openProviderSettings}>
+              <button type="button" onClick={showSettings}>
                 Provider 설정 열기 <ArrowRight size={14} />
               </button>
             </div>
           ) : !p && id ? (
             <div className="provider-create-notice" role="status">
               <p>선택한 Provider가 오프라인입니다. 시작하거나 사용 가능한 Provider를 선택하세요.</p>
-              <button type="button" onClick={openProviderSettings}>
+              <button type="button" onClick={showSettings}>
                 Provider 설정 열기 <ArrowRight size={14} />
               </button>
             </div>
@@ -288,7 +303,7 @@ function Create({
                 이 Provider에서 사용 가능한 모델과 Agent 모드를 확인할 수
                 없습니다.
               </p>
-              <button type="button" onClick={openProviderSettings}>
+              <button type="button" onClick={showSettings}>
                 Provider 설정 열기 <ArrowRight size={14} />
               </button>
             </div>
@@ -367,6 +382,7 @@ function App() {
   const navigation = useSessionNavigation(sessions, auth === "ok");
   const key = inConversation ? navigation.active : "";
   const narrow = useNarrowView();
+  const [taskTarget, setTaskTarget] = useState<{ session: string; id: string; epoch: string }>();
   const [mobileNav, setNav] = useState(false);
   const [query, setQuery] = useState(""),
     [status, setStatus] = useState(""),
@@ -426,6 +442,7 @@ function App() {
     });
   };
   const choose = (id: string, owner?: string) => {
+    setTaskTarget(undefined);
     if (id) navigation.open(id);
     if (owner) setProjectID(owner);
     setConversation(!!id);
@@ -666,6 +683,10 @@ function App() {
           providers={providers}
           onProject={changeProject}
           onSession={choose}
+          onTask={(session, project, id, epoch) => {
+            choose(session, project);
+            setTaskTarget({ session, id, epoch });
+          }}
           actions={[
             { id: "new-session", title: "새 세션 만들기", invoke: () => create() },
             { id: "provider-settings", title: "Provider 설정", invoke: openProviderSettings },
@@ -936,6 +957,7 @@ function App() {
                       provider={providers.find((p) => p.id === session.provider)}
                       workspace={owner?.workspaces.find((w) => w.id === session.workspace)}
                       projectName={owner?.name}
+                      taskTarget={taskTarget?.session === session.key ? taskTarget : undefined}
                       showProject={navigation.layout.split}
                       events={liveEvents}
                       connected={connected}

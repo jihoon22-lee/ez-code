@@ -29,7 +29,7 @@ func TestGlobalSearchRetainsSessionAndProjectIdentity(t *testing.T) {
 		}
 		return result.Items
 	}
-	if got := query("beta+도구+실패"); len(got) != 1 || got[0].Session != "native~beta" || got[0].Workspace != "ws-beta" {
+	if got := query("beta+도구+실패"); len(got) != 1 || got[0].Session != "native~beta" || got[0].Workspace != "ws-beta" || got[0].Epoch != "one" {
 		t.Fatalf("incorrect task search %+v", got)
 	}
 	items := query("검토")

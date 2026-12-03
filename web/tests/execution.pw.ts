@@ -175,3 +175,54 @@ test("전체 작업에서 세션을 열고 타임라인의 오래된 응답을 �
   await expect(tasks.getByRole("button", { name: "Alpha 세션 열기" }).first()).toBeVisible();
   await expect(timeline).toBeHidden();
 });
+
+test("분할 보기에서 팔레트가 찾은 오래된 작업의 세션·실행 세대·행까지 이동한다", async ({ page }) => {
+  const { installBrowserOnlyFixture } = await import("./performance-fixture");
+  await installBrowserOnlyFixture(page);
+  const session = "perf-session-0";
+  const olderTask = {
+    id: "shared-task", kind: "tool", status: "succeeded", title: "과거 검토",
+    source: "fixture", observed: 1, epoch: "retired-epoch", session,
+    project: "perf-project", provider: "provider-fixture",
+  };
+  await page.route("**/api/search?*", route => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    return q === "과거 검토" || q === "만료 기록"
+      ? route.fulfill({ json: { items: [{ ...olderTask, kind: "task",
+          title: q, epoch: q === "과거 검토" ? olderTask.epoch : "unavailable" }] } })
+      : route.fallback();
+  });
+  await page.route("**/api/sessions/*/execution", route => {
+    const key = new URL(route.request().url()).pathname.split("/")[3];
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      ...olderTask, id: "task-" + i, epoch: "fixture-epoch", session: key, title: "작업 " + i,
+    }));
+    return route.fulfill({ json: { revision: 2, items: [...rows,
+      { ...olderTask, epoch: "fixture-epoch", session: key, title: "다른 세대" },
+      { ...olderTask, session: key },
+    ] } });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base);
+  await expect(page.getByRole("button", { name: "명령 팔레트" })).toBeVisible();
+  const select = async (q: string) => {
+    await page.keyboard.press("Control+k");
+    const dialog = page.getByRole("dialog", { name: "명령 팔레트" });
+    await dialog.getByRole("combobox").fill(q);
+    await dialog.getByRole("option").filter({ hasText: q }).first().click();
+  };
+  await select("Perf session 0");
+  await select("Perf session 1");
+  await page.getByRole("button", { name: "분할 보기", exact: true }).click();
+  await select("과거 검토");
+  const pane = page.locator('[data-session-key="perf-session-0"]');
+  const row = pane.locator('[aria-current="true"]').filter({ hasText: "과거 검토" });
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(pane.locator(".execution-timeline-content")).not.toHaveJSProperty("scrollTop", 0);
+  await expect(page.locator('[data-session-key="perf-session-1"] .execution-timeline')).not.toHaveAttribute("open", "");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await select("만료 기록");
+  await expect(pane.getByText("선택한 작업이 현재 세션 기록에 없습니다.")).toBeVisible();
+  await expect(pane.locator(".execution-item[aria-current]")).toHaveCount(0);
+});

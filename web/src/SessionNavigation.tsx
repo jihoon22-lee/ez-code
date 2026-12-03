@@ -389,6 +389,7 @@ export type NavigationSearchItem = {
   workspace?: string;
   provider?: string;
   status?: string;
+  epoch?: string;
 };
 
 export function navigationResultKey(item: NavigationSearchItem) {
@@ -398,6 +399,7 @@ export function navigationResultKey(item: NavigationSearchItem) {
     item.session,
     item.provider,
     item.id,
+    item.epoch,
   ]);
 }
 
@@ -409,6 +411,7 @@ export function CommandPalette({
   providers,
   onProject,
   onSession,
+  onTask,
   actions = [],
 }: {
   projects: Project[];
@@ -416,6 +419,7 @@ export function CommandPalette({
   providers: Provider[];
   onProject: (id: string) => void;
   onSession: (key: string, project?: string) => void;
+  onTask: (session: string, project: string, id: string, epoch: string) => void;
   actions?: { id: string; title: string; invoke: () => void }[];
 }) {
   const [open, setOpen] = useState(false);
@@ -425,6 +429,7 @@ export function CommandPalette({
     items: NavigationSearchItem[];
     error?: boolean;
   }>();
+  const nextAction = useRef<(() => void) | undefined>(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const query = input.trim();
@@ -490,8 +495,8 @@ export function CommandPalette({
     item.title.toLowerCase().includes(query.toLowerCase()),
   );
   function invoke(action: () => void) {
+    nextAction.current = action;
     close();
-    action();
   }
 
   return (
@@ -523,6 +528,9 @@ export function CommandPalette({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             trigger.current?.focus();
+            const action = nextAction.current;
+            nextAction.current = undefined;
+            action?.();
           }}
           title="명령 팔레트"
         >
@@ -603,6 +611,8 @@ export function CommandPalette({
                           onSelect={() =>
                             invoke(() => {
                               if (kind === "project") onProject(item.project);
+                              else if (kind === "task" && item.session)
+                                onTask(item.session, item.project, item.id, item.epoch ?? "");
                               else if (item.session)
                                 onSession(item.session, item.project);
                               else if (kind === "session")

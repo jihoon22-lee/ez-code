@@ -16,6 +16,7 @@ type searchResult struct {
 	Workspace string `json:"workspace,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 	Status    string `json:"status,omitempty"`
+	Epoch     string `json:"epoch,omitempty"`
 	updated   int64
 	score     int
 }
@@ -78,7 +79,7 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, entry := range record.tracker.rows {
 			item := base
-			item.Kind, item.ID, item.Status, item.updated = "task", entry.ID, entry.Status, entry.Observed
+			item.Kind, item.ID, item.Epoch, item.Status, item.updated = "task", entry.ID, entry.Epoch, entry.Status, entry.Observed
 			label := searchTaskKind(entry.Kind)
 			item.Title = entry.Title
 			if item.Title == "" {
