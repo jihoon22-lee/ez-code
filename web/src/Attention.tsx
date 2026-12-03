@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Bell, X } from "lucide-react";
 import { LastObserved } from "./ProviderSettings";
 import {
@@ -21,6 +21,7 @@ import {
 type Decision = "once" | "always" | "reject" | "answer";
 
 type RequestItem = {
+  message?: string; call?: string;
   id: string;
   kind: "permission" | "question" | "form";
   title: string;
@@ -326,7 +327,15 @@ function RequestCard({
   );
 }
 
+type InlineRequests = { items: RequestItem[]; render: (item: RequestItem) => ReactNode };
+export const SessionRequests = createContext<InlineRequests>({ items: [], render: () => null });
+export function useSessionRequests(session: string) {
+  const {items, render} = useContext(SessionRequests);
+  return { items: items.filter((item) => item.session === session), render };
+}
+
 export function AttentionInbox({
+  children,
   events,
   generation,
   connected,
@@ -337,6 +346,7 @@ export function AttentionInbox({
   providers,
   openSession,
 }: {
+  children: (trigger: ReactNode) => ReactNode;
   events: EventTarget;
   generation: string;
   connected: boolean;
@@ -500,8 +510,55 @@ export function AttentionInbox({
         session.project === notification.project &&
         session.workspace === notification.workspace,
     );
+  function renderCard(item: RequestItem) {
+
+              const project = projects.find(
+                (project) => project.id === item.project,
+              );
+              const session = sessions.find(
+                (session) =>
+                  session.key === item.session &&
+                  session.project === item.project &&
+                  session.workspace === item.workspace,
+              );
+              const provider = providers.find(
+                (provider) => provider.id === item.provider,
+              );
+              return (
+                <RequestCard
+                  key={JSON.stringify([requestKey(item), item.version])}
+                  item={item}
+                  connected={
+                    connected &&
+                    !result?.error &&
+                    !!project &&
+                    !!session &&
+                    providerOnline(provider) &&
+                    provider.epoch === item.epoch
+                  }
+                  attempt={currentAttempt(item)}
+                  project={project}
+                  workspace={
+                    project?.workspaces.find(
+                      (workspace) => workspace.id === item.workspace,
+                    )?.directory
+                  }
+                  session={session}
+                  provider={provider}
+                  respond={(action, answers) =>
+                    void respond(item, action, answers)
+                  }
+                  openSession={() => {
+                    if (!session) return;
+                    setScope(null);
+                    openSession(session);
+                  }}
+                />
+              );
+  }
   return (
-    <>
+    <SessionRequests.Provider value={{items:items.filter((item) => currentAttempt(item)!=="done"),render:renderCard}}>
+      {children(<>
       <button
         ref={trigger}
         type="button"
@@ -520,6 +577,7 @@ export function AttentionInbox({
       <span role="status" className="sr-only">
         응답 대기 요청 {count}개
       </span>
+      </>)}
       {scope === null && notification && (
         <div
           className="attention-notification"
@@ -620,54 +678,10 @@ export function AttentionInbox({
             )
           )}
           <div className="attention-list">
-            {rows.map((item) => {
-              const project = projects.find(
-                (project) => project.id === item.project,
-              );
-              const session = sessions.find(
-                (session) =>
-                  session.key === item.session &&
-                  session.project === item.project &&
-                  session.workspace === item.workspace,
-              );
-              const provider = providers.find(
-                (provider) => provider.id === item.provider,
-              );
-              return (
-                <RequestCard
-                  key={JSON.stringify([requestKey(item), item.version])}
-                  item={item}
-                  connected={
-                    connected &&
-                    !result?.error &&
-                    !!project &&
-                    !!session &&
-                    providerOnline(provider) &&
-                    provider.epoch === item.epoch
-                  }
-                  attempt={currentAttempt(item)}
-                  project={project}
-                  workspace={
-                    project?.workspaces.find(
-                      (workspace) => workspace.id === item.workspace,
-                    )?.directory
-                  }
-                  session={session}
-                  provider={provider}
-                  respond={(action, answers) =>
-                    void respond(item, action, answers)
-                  }
-                  openSession={() => {
-                    if (!session) return;
-                    setScope(null);
-                    openSession(session);
-                  }}
-                />
-              );
-            })}
+            {rows.map(renderCard)}
           </div>
         </DialogContent>
       </Dialog>
-    </>
+    </SessionRequests.Provider>
   );
 }

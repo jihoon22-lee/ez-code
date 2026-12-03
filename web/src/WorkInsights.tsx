@@ -68,7 +68,7 @@ function useRefresh(scope: string, load: (signal: AbortSignal) => Promise<void>,
   return { error, refresh: useCallback(() => retry.current(), []) };
 }
 
-function GeneratedPanel({ session, scope, events }: { session: string; scope: string; events: ConversationEvents }) {
+export function useGeneratedEntries({ session, scope, events }: { session: string; scope: string; events: ConversationEvents }) {
   const [entries, setEntries] = useState<z.infer<typeof generatedEntry>[]>();
   const base = "/api/sessions/" + encodeURIComponent(session) + "/surfaces";
   const load = useCallback(async (signal: AbortSignal) => {
@@ -89,6 +89,11 @@ function GeneratedPanel({ session, scope, events }: { session: string; scope: st
     });
   }, [base, session]);
   const { error, refresh } = useRefresh(scope, load, events, session);
+  return {entries, refresh, error, base};
+}
+function GeneratedPanel(props: {session: string; scope: string; events: ConversationEvents}) {
+  const {entries, refresh, error, base} = useGeneratedEntries(props);
+  const {session, scope} = props;
   return <>
     {error && <Retry error={error} refresh={refresh} />}
     {entries?.length === 0 && <p>이 세션에서 생성한 화면이 없습니다.</p>}
@@ -98,7 +103,7 @@ function GeneratedPanel({ session, scope, events }: { session: string; scope: st
   </>;
 }
 
-function GeneratedCard({ entry, session, scope, base, refresh }: {
+export function GeneratedCard({ entry, session, scope, base, refresh }: {
   entry: z.infer<typeof generatedEntry>;
   session: string; scope: string; base: string; refresh: () => void;
 }) {
@@ -180,7 +185,7 @@ function Retry({ error, refresh }: { error: string; refresh: () => void }) {
   return <p role="alert">{error} <button type="button" onClick={refresh}>다시 불러오기</button></p>;
 }
 
-function InsightPanel({ owner, scope, area, kind, events }: {
+export function InsightPanel({ owner, scope, area, kind, events }: {
   owner: string; scope: string; area: "sessions" | "workspaces";
   kind: "tools" | "todo" | "plan" | "git" | "performance"; events?: ConversationEvents;
 }) {

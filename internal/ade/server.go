@@ -34,7 +34,10 @@ func writeJSON(w http.ResponseWriter, data any) {
 	json.NewEncoder(w).Encode(data)
 }
 func input(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	return inputLimit(w, r, v, 64<<10)
+}
+func inputLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if dec.Decode(v) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		http.Error(w, "요청 형식을 확인하세요.", 400)
@@ -286,6 +289,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		return row, s.providers[row.Provider].inWorkspace(row.Project, ws)
 	}
+	s.queueRoutes(mux, lookup)
+	s.composerRoutes(mux, lookup)
 	mux.HandleFunc("GET /api/sessions/{key}", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)
 		if p == nil {
@@ -417,8 +422,16 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				return
 			}
 		}
-		var in struct{ Text, Epoch, Generation, RequestID, Project, Workspace string }
-		if !input(w, r, &in) {
+		var in struct {
+			Text, Epoch, Generation, RequestID, Project, Workspace string
+			Queued                                                 bool
+			Attachments                                            []promptAttachment
+		}
+		if !inputLimit(w, r, &in, 2<<20) {
+			return
+		}
+		if !validAttachments(in.Attachments) || len(in.Text) > 65536 || len(in.Attachments) > 0 && in.RequestID == "" {
+			http.Error(w, "메시지와 첨부 크기 또는 형식을 확인하세요.", 400)
 			return
 		}
 		current, release := s.admit(w, p.ID)
@@ -445,6 +458,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.NotFound(w, r)
 			return
 		}
+		if in.Queued && (executing(row.Status) || s.submitting[row.Key] || !row.Attention.Known || row.Attention.Permissions+row.Attention.Questions != 0) {
+			s.mu.Unlock()
+			http.Error(w, "세션 실행 상태가 바뀌었습니다.", 409)
+			return
+		}
 		if !sessionChoicesAvailable(p, row) {
 			s.mu.Unlock()
 			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
@@ -460,7 +478,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
 				return
 			}
-			rec, err := s.submitIdentifiedPrompt(ctx, p, row, in.RequestID, in.Text)
+			rec, err := s.submitIdentifiedPrompt(ctx, p, row, in.RequestID, in.Text, in.Attachments...)
 			if errors.Is(err, errPromptConflict) {
 				http.Error(w, err.Error(), 409)
 				return
@@ -512,6 +530,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		w.WriteHeader(204)
 	})
+	go s.drainQueue(ctx)
 	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")

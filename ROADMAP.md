@@ -285,3 +285,9 @@ RC2의 다중 프로젝트·단독 및 복수 Provider·작업 복구 기능을 
 4. 같은 패키지를 개인 WSL 인스턴스에 stage한다. 유휴 확인과 백업을 거쳐 Daemon·Gateway를 활성화하고 프로젝트·세션 ID 보존, Native API·SSE 상태, 기존 PC·Tailscale 접속과 실제 실행 파일의 해시를 확인한다.
 
 공식 A2UI가 사용하는 Zod 3에 대한 GHSA-mrhx-c7xc-m3w5와 입력 크기·깊이 제한을 릴리스 노트에 공개한다. 실제 유료 모델과 물리 휴대폰의 검증 범위도 함께 명시한다.
+
+## v0.2.0 · M2 대화와 실행
+
+- 메시지 ID와 Native 파트 순서로 텍스트, 관측된 추론, 도구 입력·진행·결과를 표시한다. 실행 추적기의 도구와 이력은 메시지·파트 ID로 맞춘다. 생성 Surface는 검증된 메시지와 호출 ID에 연결하고, 승인·질문은 전역 요청함과 같은 응답 상태를 사용한다. 연결 정보가 없는 요청에는 세션 범위를 표시한다.
+- 두 실제 바이너리의 OpenAPI와 메시지 이력을 확인했다. V1의 기존 REST 메시지·파트와 V2의 content·idle·compaction 형식을 분리했다. 두 Native에서 대화 안의 표·리뷰·양식 복원과 원래 세션의 응답 전달을 확인했다. [V1.19.6 공식 태그](https://github.com/anomalyco/opencode/tree/v1.19.6) · [V2.4.3 공식 태그](https://github.com/anomalyco/opencode/tree/v2.4.3)
+- Daemon SQLite 대기열은 작업 경로와 실행 세대를 확인하고 기존 Prompt Receipt로 접수한다. 작업 중 추가, 순서 변경, 편집, 삭제와 브라우저가 닫힌 상태의 소비를 실제 두 Provider와 로컬 모델로 검사한다. 이미지 첨부는 PNG·JPEG·GIF·WebP 합계 1 MiB, 텍스트 첨부는 UTF-8 40 KB까지다.

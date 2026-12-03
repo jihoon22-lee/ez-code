@@ -3,7 +3,8 @@ import { Activity, ChevronRight } from "lucide-react";
 import { LastObserved } from "./ProviderSettings";
 import { api, type Project, type Provider, type Session } from "./state";
 
-type ExecutionItem = {
+export type ExecutionItem = {
+  message?: string; part?: string; started?: number;
   id: string;
   parent?: string;
   kind: string;
@@ -40,7 +41,7 @@ export function invalidateExecution(events: EventTarget, session?: string) {
 
 const pageSize = 50;
 
-function useExecution(
+export function useExecution(
   events: EventTarget,
   generation: string,
   session?: string,
@@ -212,18 +213,10 @@ function ExecutionFeedback({
   );
 }
 
-export function SessionExecution({
-  events,
-  generation,
-  session,
-  target,
-}: {
-  events: EventTarget;
-  generation: string;
-  session: string;
-  target?: { id: string; epoch: string };
+export function SessionExecution({ data, target }: {
+  data: ReturnType<typeof useExecution>; target?: { id: string; epoch: string };
 }) {
-  const { result, refresh } = useExecution(events, generation, session);
+  const {result,refresh}=data;
   const items = result?.snapshot?.items ?? [];
   const byId = new Map(items.map((item) => [executionKey(item), item]));
   const details = useRef<HTMLDetailsElement>(null);

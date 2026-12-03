@@ -1,0 +1,124 @@
+package ade
+
+import (
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+type promptAttachment struct {
+	Name string `json:"name"`
+	Mime string `json:"mime"`
+	Data string `json:"data"`
+}
+
+func validAttachments(files []promptAttachment) bool {
+	size := 0
+	if len(files) > 4 {
+		return false
+	}
+	for _, file := range files {
+		if !surfaceLabel(file.Name) || filepath.Base(file.Name) != file.Name {
+			return false
+		}
+		switch file.Mime {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+		default:
+			return false
+		}
+		data, e := base64.StdEncoding.Strict().DecodeString(file.Data)
+		size += len(data)
+		if e != nil || size > 1024*1024 || http.DetectContentType(data) != file.Mime {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
+	mux.HandleFunc("PATCH /api/sessions/{key}/composer", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Project, Workspace, Epoch, Generation, Field, Value, Variant string }
+		if !input(w, r, &in) {
+			return
+		}
+		lock := s.projectLock(in.Project)
+		if lock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		lock.Lock()
+		defer lock.Unlock()
+		row, p := lookup(w, r)
+		if p == nil {
+			return
+		}
+		if row.Project != in.Project || row.Workspace != in.Workspace || p.epoch != in.Epoch || s.generation != in.Generation {
+			http.Error(w, "세션 실행 범위가 변경되었습니다.", 409)
+			return
+		}
+		current, release := s.admit(w, p.ID)
+		if current == nil {
+			return
+		}
+		defer release()
+		s.mu.Lock()
+		busy := s.submitting[row.Key] || executing(s.sessions[row.Key].Status)
+		s.mu.Unlock()
+		managed, err := s.workflows.managedChild(r.Context(), row.Key)
+		if err != nil || managed || busy || p.epoch != current.epoch {
+			http.Error(w, "현재 세션의 실행 설정을 변경할 수 없습니다.", 409)
+			return
+		}
+		options := p.choices()
+		body := obj{}
+		switch in.Field {
+		case "agent":
+			if !slices.Contains(options.agents, in.Value) {
+				http.Error(w, "지원하지 않는 Agent", 400)
+				return
+			}
+			body["agent"] = in.Value
+		case "model":
+			if !slices.Contains(options.models, in.Value) || (in.Variant != "" && !slices.Contains(options.variants[in.Value], in.Variant)) {
+				http.Error(w, "지원하지 않는 모델 또는 Variant", 400)
+				return
+			}
+			provider, id, _ := strings.Cut(in.Value, "/")
+			ref := obj{"providerID": provider, "id": id}
+			if in.Variant != "" {
+				ref["variant"] = in.Variant
+			}
+			body["model"] = ref
+		default:
+			http.Error(w, "실행 설정을 확인하세요.", 400)
+			return
+		}
+		before, readErr := p.call(r.Context(), http.MethodGet, p.sessionPath(row.Native), nil)
+		native := object(p.unwrap(before))
+		if readErr != nil || native["id"] != row.Native || p.sessionDirectory(native) != p.workspace {
+			http.Error(w, "Native 세션 소유 범위를 확인할 수 없습니다.", 409)
+			return
+		}
+		_, err = p.call(r.Context(), "POST", "/api/session/"+url.PathEscape(row.Native)+"/"+in.Field, body)
+		if err != nil {
+			nativeError(w, err)
+			return
+		}
+		raw, err := p.call(r.Context(), "GET", p.sessionPath(row.Native), nil)
+		if err != nil {
+			nativeError(w, err)
+			return
+		}
+		m := object(p.unwrap(raw))
+		if m["id"] != row.Native || p.sessionDirectory(m) != p.workspace {
+			nativeError(w, errors.New("Native 세션 소유 범위가 변경되었습니다."))
+			return
+		}
+		s.save(p, m, "", nil)
+		w.WriteHeader(204)
+	})
+}

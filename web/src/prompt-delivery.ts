@@ -1,6 +1,8 @@
 // Keep the operation identity with its original owner until the daemon can
 // prove delivery. Reconnecting browsers only read receipts.
+export type PromptAttachment = { name:string; mime:string; data:string };
 export type PromptAttempt = {
+  attachments?: PromptAttachment[];
   id: string;
   text: string;
   project: string;

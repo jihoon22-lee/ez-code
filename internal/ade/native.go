@@ -316,6 +316,7 @@ func (p *Provider) health(ctx context.Context) (any, error) {
 }
 
 type nativeCatalog struct {
+	variants       map[string][]string
 	models, agents []string
 }
 
@@ -337,6 +338,37 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 		return nil, errors.New("invalid native model catalog")
 	}
 	options := &nativeCatalog{models: p.modelChoices(v), agents: []string{}}
+	options.variants = map[string][]string{}
+	if p.v2() {
+		for _, raw := range rows(p.unwrap(v)) {
+			m := object(raw)
+			key := str(m["providerID"]) + "/" + str(m["id"])
+			if !slices.Contains(options.models, key) {
+				continue
+			}
+			for _, raw := range rows(m["variants"]) {
+				if id := str(object(raw)["id"]); id != "" {
+					options.variants[key] = append(options.variants[key], id)
+				}
+			}
+		}
+	} else {
+		for _, raw := range rows(object(v)["all"]) {
+			m := object(raw)
+			for id, entry := range object(m["models"]) {
+				key := str(m["id"]) + "/" + id
+				if !slices.Contains(options.models, key) {
+					continue
+				}
+				for variant, raw := range object(object(entry)["variants"]) {
+					if object(raw)["disabled"] != true {
+						options.variants[key] = append(options.variants[key], variant)
+					}
+				}
+				slices.Sort(options.variants[key])
+			}
+		}
+	}
 	v, err = p.call(ctx, "GET", p.path("/agent", "/api/agent"), nil)
 	if err != nil {
 		return nil, err
@@ -505,15 +537,31 @@ func (p *Provider) prompt(ctx context.Context, id, text, agent, model string) er
 	return err
 }
 
-func (p *Provider) sendPrompt(ctx context.Context, id, text, agent, model, messageID string) (any, error) {
+func (p *Provider) sendPrompt(ctx context.Context, id, text, agent, model, messageID string, files ...promptAttachment) (any, error) {
+	return p.dispatchPrompt(ctx, id, text, agent, model, "", messageID, files...)
+}
+
+func (p *Provider) dispatchPrompt(ctx context.Context, id, text, agent, model, variant, messageID string, files ...promptAttachment) (any, error) {
 	body := obj{"text": text}
 	if !p.v2() {
 		body = obj{"parts": []obj{{"type": "text", "text": text}}}
+		if variant != "" {
+			body["variant"] = variant
+		}
 		if agent != "" {
 			body["agent"] = agent
 		}
 		if provider, id, ok := strings.Cut(model, "/"); ok {
 			body["model"] = obj{"providerID": provider, "modelID": id}
+		}
+	}
+	for _, file := range files {
+		uri := "data:" + file.Mime + ";base64," + file.Data
+		if p.v2() {
+			attachments, _ := body["files"].([]obj)
+			body["files"] = append(attachments, obj{"name": file.Name, "uri": uri})
+		} else {
+			body["parts"] = append(body["parts"].([]obj), obj{"type": "file", "filename": file.Name, "mime": file.Mime, "url": uri})
 		}
 	}
 	if messageID != "" {

@@ -434,7 +434,22 @@ function App() {
         ?? toolsTrigger.current)?.focus()} />
   </Suspense>;
   return (
-    <div className={"app " + (mobileNav ? "show-nav" : "")}>
+    <AttentionInbox
+          key={generation}
+          events={liveEvents}
+          generation={generation}
+          connected={connected}
+          scope={attentionScope}
+          setScope={setAttentionScope}
+          projects={projects}
+          sessions={sessions}
+          providers={providers}
+          openSession={(session) => {
+            setProjectID(session.project);
+            choose(session.key);
+          }}
+        >
+      {(attentionTrigger) =>     <div className={"app " + (mobileNav ? "show-nav" : "")}>
       <header>
         <button className="mobile icon" aria-label="세션 목록 열기" onClick={() => setNav(!mobileNav)}><PanelLeft size={17} /></button>
         <button className="home-link" aria-label="전체 프로젝트 개요" onClick={() => changeProject("")}><Brand /></button>
@@ -460,21 +475,7 @@ function App() {
         <ActionMenu label="새로 만들기" trigger={<><Plus size={16} /><span>새로 만들기</span></>} actions={[
           { label: "새 세션", run: () => create() }, { label: "프로젝트 등록", run: () => setAdding(true) }
         ]} />
-        <AttentionInbox
-          key={generation}
-          events={liveEvents}
-          generation={generation}
-          connected={connected}
-          scope={attentionScope}
-          setScope={setAttentionScope}
-          projects={projects}
-          sessions={sessions}
-          providers={providers}
-          openSession={(session) => {
-            setProjectID(session.project);
-            choose(session.key);
-          }}
-        />
+        {attentionTrigger}
         <button
           className="icon settings-trigger"
           aria-label="설정"
@@ -768,7 +769,8 @@ function App() {
           <BrowserSettings />
         </DialogContent>
       </Dialog>
-    </div>
+    </div>}
+    </AttentionInbox>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

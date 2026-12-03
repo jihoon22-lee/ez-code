@@ -14,11 +14,13 @@ import {
   forgetAttempt,
   loadAttempt,
   storeAttempt,
+  type PromptAttachment,
   type PromptAttempt,
   type PromptReceipt,
 } from "./prompt-delivery";
 
 type Entry = {
+  attachments?: PromptAttachment[];
   text: string;
   edit: number;
   pending?: boolean;
@@ -34,6 +36,7 @@ const useComposers = create<{ entries: Record<string, Entry> }>(() => ({
 function readDraft(key: string): Entry {
   try {
     return {
+      attachments: JSON.parse(localStorage.getItem("ez.files:"+key) ?? "[]"),
       text: localStorage.getItem("ez.draft:" + key) ?? "",
       edit: 0,
       attempt: loadAttempt(key),
@@ -99,15 +102,16 @@ export function usePromptComposer(
     // An edit made while this operation was pending belongs to the next turn.
     if (
       receipt.status === "accepted" &&
-      entryFor(key).text === saved.text &&
+      entryFor(key).text === saved.text && JSON.stringify(entryFor(key).attachments ?? [])===JSON.stringify(saved.attachments ?? []) &&
       entryFor(key).edit === (entryFor(key).sentEdit ?? 0)
     ) {
-      updateEntry(key, (before) => ({ ...before, text: "", edit: before.edit + 1 }));
+      updateEntry(key, (before) => ({ ...before, text: "", attachments: [], edit: before.edit + 1 }));
       // Other tabs keep their own composer in memory but persist drafts here
       // too. Only erase the shared draft if it still belongs to this send.
       const draftKey = "ez.draft:" + key;
       if (loadAttempt(key)?.id === saved.id && localStorage.getItem(draftKey) === saved.text) {
         localStorage.removeItem(draftKey);
+        if (localStorage.getItem("ez.files:"+key)===JSON.stringify(saved.attachments ?? [])) localStorage.removeItem("ez.files:"+key);
       }
     }
     forgetAttempt(key, saved.id);
@@ -222,6 +226,7 @@ export function usePromptComposer(
         saved = existing ?? {
           id: newRequestID(),
           text: draft.text,
+          attachments: draft.attachments?.length ? draft.attachments : undefined,
           project: target.project,
           workspace: target.workspace,
           epoch: serving.epoch!,
@@ -240,7 +245,7 @@ export function usePromptComposer(
         {
           epoch: serving.epoch,
           generation: latest.generation,
-          ...(saved ? { text: saved.text, requestID: saved.id, project: saved.project, workspace: saved.workspace } : {}),
+          ...(saved ? { text: saved.text, attachments: saved.attachments, requestID: saved.id, project: saved.project, workspace: saved.workspace } : {}),
         },
       );
       if (saved) applyReceipt(saved, receipt);
@@ -268,6 +273,7 @@ export function usePromptComposer(
     issue,
     attempt,
     mutate,
+    setFiles: (attachments: PromptAttachment[]) => {localStorage.setItem("ez.files:"+key,JSON.stringify(attachments)); updateEntry(key,(before)=>({...before,attachments,edit:before.edit+1}));},
     editText: (text: string) => editDraft(key, text),
     dismissIssue: () =>
       updateEntry(key, (before) => ({ ...before, issue: undefined })),

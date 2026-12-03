@@ -18,6 +18,7 @@ import (
 )
 
 type Session struct {
+	Variant      string    `json:"variant,omitempty"`
 	ParentNative string    `json:"parentNative,omitempty"`
 	Model        string    `json:"model,omitempty"`
 	Workspace    string    `json:"workspace"`
@@ -164,7 +165,7 @@ func (s *State) providerViews() []obj {
 	for k, p := range s.providers {
 		choices := p.choices()
 		jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
-		v := obj{"id": k, "capabilities": obj{"jobs": jobs, "scopedReview": p.nativeReviewCapability()}, "name": p.Name, "version": p.Version, "agents": choices.agents, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		v := obj{"id": k, "capabilities": obj{"jobs": jobs, "scopedReview": p.nativeReviewCapability()}, "name": p.Name, "version": p.Version, "agents": choices.agents, "variants": choices.variants, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
 		v["demoProfile"] = p.NativeConfig == ""
 		if p.Profile != "" {
 			directory := filepath.Join(p.Profile, "config")
@@ -250,6 +251,10 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		agent = old.Agent
 	}
 	next := Session{Key: key, Native: str(m["id"]), Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status, Updated: int64(ms)}
+	next.Variant = str(object(m["model"])["variant"])
+	if m["model"] == nil {
+		next.Variant = old.Variant
+	}
 	next.Model = nativeModel(m)
 	if next.Model == "" {
 		next.Model = old.Model

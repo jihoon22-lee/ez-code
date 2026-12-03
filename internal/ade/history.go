@@ -123,7 +123,7 @@ func (p *Provider) historyItemID(item obj, session string) string {
 	return id
 }
 
-func (p *Provider) historyPage(ctx context.Context, session string, cursor historyCursor, limit int) ([]Message, historyCursor, error) {
+func (p *Provider) historyPage(ctx context.Context, session string, cursor historyCursor, limit int, timeline bool) ([]historyMessage, historyCursor, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	path := p.sessionPath(session) + "/message"
@@ -192,7 +192,7 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 		}
 		older.Anchor = p.historyItemID(object(items[0]), session)
 	}
-	messages := []Message{}
+	messages := []historyMessage{}
 	positions := map[string]int{}
 	for _, value := range items {
 		item := object(value)
@@ -200,7 +200,7 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 		if !historyMessageID(id) {
 			return nil, historyCursor{}, errors.New("invalid native history message ownership")
 		}
-		if message, visible := p.messageProjection(item); visible {
+		if message, visible := p.conversationMessage(item, timeline); visible {
 			if i, found := positions[id]; found {
 				messages[i] = message
 			} else {
@@ -280,7 +280,7 @@ func historyQuery(r *http.Request) (int, string, bool) {
 		return 0, "", false
 	}
 	for key, values := range query {
-		if len(values) != 1 || key != "cursor" && key != "limit" {
+		if len(values) != 1 || key != "cursor" && key != "limit" && !(key == "timeline" && values[0] == "1") {
 			return 0, "", false
 		}
 	}
@@ -318,7 +318,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			return
 		}
 		provider := p.inWorkspace(scope.Project, Workspace{ID: scope.Workspace, Directory: scope.Directory})
-		messages, older, err := provider.historyPage(r.Context(), scope.Session, cursor, limit)
+		messages, older, err := provider.historyPage(r.Context(), scope.Session, cursor, limit, r.URL.Query().Get("timeline") == "1")
 		if !s.historyCurrent(scope, p) || errors.Is(err, errHistoryCursor) {
 			stale(w)
 			return
@@ -367,7 +367,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			}
 			return
 		}
-		message, visible := provider.messageProjection(item)
+		message, visible := provider.conversationMessage(item, r.URL.Query().Get("timeline") == "1")
 		if !visible {
 			http.NotFound(w, r)
 			return

@@ -12,6 +12,12 @@ import (
 // The result describes this instant; deployment checks again after closing ingress.
 func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 	blockers := []string{}
+	if s.registry != nil {
+		var queued int
+		if err := s.registry.db.QueryRowContext(r.Context(), "SELECT count(*) FROM prompt_queue").Scan(&queued); err != nil || queued != 0 {
+			blockers = append(blockers, "프롬프트 대기열 확인 필요")
+		}
+	}
 	var directories map[string]bool
 	if r.URL.Query().Get("proof") == "release" {
 		directories = map[string]bool{}

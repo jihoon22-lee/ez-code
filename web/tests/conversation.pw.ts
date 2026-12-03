@@ -133,7 +133,7 @@ test("실행 중인 메시지는 비어 있는 Native 페이지로 덮이지 않
   let revision = 1;
   let canonical = "";
   let reads = 0;
-  await page.route("**/messages?limit=60", (route) => {
+  await page.route("**/messages?limit=60&timeline=1", (route) => {
     reads++;
     return route.fulfill({
       json: {
@@ -303,7 +303,7 @@ test("UTF-8 증분 누락을 스냅샷으로 복구하고 이력 조회 실패 �
   let canonical = "";
   let reads = 0;
   let failures = 0;
-  await page.route("**/messages?limit=60", (route) => {
+  await page.route("**/messages?limit=60&timeline=1", (route) => {
     reads++;
     if (failNext) {
       failNext = false;

@@ -11,11 +11,8 @@ import {
   Square,
   X,
 } from "lucide-react";
-import {
-  ConversationHistory,
-  useConversationHistory,
-} from "./ConversationHistory";
-import { SessionExecution } from "./Execution";
+import { useConversationHistory } from "./ConversationHistory";
+import { SessionExecution,useExecution } from "./Execution";
 import type { ConversationEvents } from "./ConversationEvents";
 import { LastObserved } from "./ProviderSettings";
 import {
@@ -26,9 +23,11 @@ import {
   type Session,
   type Workspace,
 } from "./state";
+import { ComposerTools } from "./ComposerTools";
 import { usePromptComposer } from "./use-prompt-composer";
 import "./conversation.css";
 
+const ConversationHistory = lazy(()=>import("./ConversationTranscript").then(m=>({default:m.ConversationHistory})));
 const Surface = lazy(() =>
   import("./Surface").then((m) => ({ default: m.Surface })),
 );
@@ -36,6 +35,7 @@ const Surface = lazy(() =>
 const SessionWorkflows = lazy(() =>
   import("./Workflows").then(({ SessionWorkflows }) => ({ default: SessionWorkflows })),
 );
+const TurnPlan = lazy(()=>import("./WorkInsights").then(m=>({default:m.InsightPanel})));
 const SessionInsights = lazy(() => import("./WorkInsights").then(({ SessionInsights }) => ({ default: SessionInsights })));
 
 export function Conversation({
@@ -70,6 +70,8 @@ export function Conversation({
   newSession: (provider: string) => void;
 }) {
   const key = session.key;
+  const [plan, setPlan] = useState<"todo"|"plan">();
+  const toolsButton=useRef<HTMLButtonElement>(null);
   const [insights, showInsights] = useState(false);
   const scope = sessionConnection(useStore.getState(), key);
   const history = useConversationHistory(
@@ -85,11 +87,12 @@ export function Conversation({
     issue,
     attempt,
     mutate,
-    editText,
+    editText, setFiles,
     dismissIssue,
     stopChecking,
     checkReceipt,
   } = usePromptComposer(session, provider, scope, connected);
+  const execution=useExecution(events,generation,key);
   const title = provider?.name ?? session.provider;
 
   const input = useRef<HTMLTextAreaElement>(null);
@@ -142,7 +145,7 @@ export function Conversation({
         {workspace && openWorkspaceTools && (
           <button
             type="button"
-            className="tools-trigger"
+            ref={toolsButton} className="tools-trigger"
             title={workspace.directory}
             onClick={(event) => openWorkspaceTools(event.currentTarget)}
           >
@@ -164,6 +167,9 @@ export function Conversation({
             </span>
           </button>
         )}
+        <button type="button" aria-expanded={!!plan} onClick={()=>setPlan(plan?undefined:"todo")}>할 일·계획</button>
+        {plan && <section className="turn-plan"><nav aria-label="세션 계획"><button type="button" onClick={()=>setPlan("todo")}>Native 할 일</button><button type="button" onClick={()=>setPlan("plan")}>작업 계획</button></nav>
+          <Suspense fallback="불러오는 중"><TurnPlan key={scope+plan} owner={key} area="sessions" kind={plan} scope={scope} events={events}/></Suspense></section>}
         <details className="session-details" key={taskTarget?.id ?? "details"} open={taskTarget ? true : undefined}>
           <summary><ListTree size={14} />작업 내역</summary>
           <div className="session-details-body">
@@ -176,7 +182,7 @@ export function Conversation({
         <Suspense fallback={null}>
           <SessionWorkflows session={session} events={events} openSession={openWorkflowSession} />
         </Suspense>
-        <SessionExecution events={events} generation={generation} session={key} target={taskTarget} />
+        <SessionExecution data={execution} target={taskTarget} />
           </div></details></div>
       </div>
       {scope ? (
@@ -214,12 +220,13 @@ export function Conversation({
             </button>
           )}
           {history.data.loaded || history.data.messages.length ? (
-            <ConversationHistory
+            <Suspense fallback={<div className="history">대화를 여는 중…</div>}><ConversationHistory
               key={scope}
+              older={history.data.older} loadOlder={history.loadOlder} execution={execution.result?.snapshot?.items} scope={scope} events={events}
               messages={history.data.messages}
               assistant={title}
               session={key}
-            />
+            /></Suspense>
           ) : (
             <div className="history empty" role="status">
               대화 기록을 불러오는 중…
@@ -288,6 +295,8 @@ export function Conversation({
           void mutate("prompt");
         }}
       >
+        <ComposerTools session={session} provider={provider} generation={generation} connected={connected} pending={!!(current.pending||current.attempt)}
+          text={current.text} edit={editText} files={current.attachments ?? []} setFiles={setFiles} plan={setPlan} tools={()=>toolsButton.current?.click()}/>
         <textarea ref={input} rows={1}
           aria-label="메시지"
           placeholder="메시지를 입력하세요…"

@@ -44,6 +44,7 @@ type surfaceOwner struct {
 }
 
 type generatedSurface struct {
+	Call     string `json:"call,omitempty"`
 	ID       string `json:"id"`
 	Session  string `json:"session"`
 	Message  string `json:"message"`
@@ -399,7 +400,7 @@ func (b *surfaceBroker) admit(ctx context.Context, p *Provider, epoch string, ow
 		return generatedSurface{}, nil, errors.New("generated surface scope changed")
 	}
 	doc := request.Document
-	surface := generatedSurface{ID: "surface-" + token()[:24], Session: owner.Session, Message: request.Message,
+	surface := generatedSurface{ID: "surface-" + token()[:24], Session: owner.Session, Message: request.Message, Call: request.Call,
 		Kind: doc.Kind, Title: doc.Title, Fallback: doc.Fallback, State: "ready", Created: time.Now().UnixMilli()}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -492,7 +493,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?)`,
 }
 
 func (b *surfaceBroker) listSurfaces(owner surfaceOwner, p *Provider) ([]generatedSurface, error) {
-	rows, err := b.state.registry.db.Query(`SELECT id,message,created,document FROM generated_surfaces
+	rows, err := b.state.registry.db.Query(`SELECT id,message,call_id,created,document FROM generated_surfaces
 WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER BY created,id`,
 		owner.Project, owner.Workspace, owner.Provider, owner.Native, time.Now().Add(-surfaceLifetime).UnixMilli())
 	if err != nil {
@@ -504,7 +505,7 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 	for rows.Next() {
 		var item generatedSurface
 		var stored string
-		if err := rows.Scan(&item.ID, &item.Message, &item.Created, &stored); err != nil {
+		if err := rows.Scan(&item.ID, &item.Message, &item.Call, &item.Created, &stored); err != nil {
 			return nil, err
 		}
 		var doc surfaceDocument
