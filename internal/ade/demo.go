@@ -7,12 +7,53 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
+// The acceptance runner holds the local model after its first chunk to make
+// overlapping native runs reproducible even on a slow CI host.
+type modelBarrier struct {
+	mu   sync.Mutex
+	held chan struct{}
+}
+
+func (b *modelBarrier) hold() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.held == nil {
+		b.held = make(chan struct{})
+	}
+}
+func (b *modelBarrier) release() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.held != nil {
+		close(b.held)
+		b.held = nil
+	}
+}
+func (b *modelBarrier) wait(ctx context.Context) error {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	held := b.held
+	b.mu.Unlock()
+	if held == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-held:
+		return nil
+	}
+}
+
 // Serve a deterministic chat-completions stream to the real native engines.
-func demoModel(ctx context.Context, requests *atomic.Uint64) (string, error) {
+func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarrier) (string, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return "", err
@@ -46,8 +87,11 @@ func demoModel(ctx context.Context, requests *atomic.Uint64) (string, error) {
 			flush.Flush()
 		}
 		emit(obj{"role": "assistant"}, nil)
-		for _, part := range reply {
+		for index, part := range reply {
 			emit(obj{"content": part}, nil)
+			if index == 0 && barrier.wait(r.Context()) != nil {
+				return
+			}
 			select {
 			case <-r.Context().Done():
 				return

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export EZ_CODE_TEST_MODEL_CONTROL=1
 export EZ_CODE_INSTANCE_ROOT
 EZ_CODE_INSTANCE_ROOT=$(mktemp -d)
 cleanup() {
@@ -23,4 +24,4 @@ pnpm -C web exec vite build --outDir "$EZ_CODE_INSTANCE_ROOT/build/web"
 ./scripts/dev start
 ./scripts/check-dev-providers.py
 ./scripts/smoke-test.py
-pnpm -C web e2e
+pnpm -C web exec playwright test --output "$EZ_CODE_INSTANCE_ROOT/playwright"

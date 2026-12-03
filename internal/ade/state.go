@@ -15,14 +15,16 @@ import (
 )
 
 type Session struct {
-	Key      string `json:"key"`
-	Project  string `json:"project"`
-	Native   string `json:"native"`
-	Provider string `json:"provider"`
-	Title    string `json:"title"`
-	Agent    string `json:"agent"`
-	Status   string `json:"status"`
-	Updated  int64  `json:"updated"`
+	Workspace string    `json:"workspace"`
+	Attention Attention `json:"attention"`
+	Key       string    `json:"key"`
+	Project   string    `json:"project"`
+	Native    string    `json:"native"`
+	Provider  string    `json:"provider"`
+	Title     string    `json:"title"`
+	Agent     string    `json:"agent"`
+	Status    string    `json:"status"`
+	Updated   int64     `json:"updated"`
 }
 type Health struct {
 	Process bool `json:"process"`
@@ -34,24 +36,42 @@ type Event struct {
 	Key, Kind string
 	Data      json.RawMessage
 }
+type scopeRefresh struct {
+	sync.Mutex
+	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
+}
 type State struct {
-	mu         sync.Mutex
-	generation string
-	projects   map[string]Project
-	registry   *projectRegistry
-	providers  map[string]*Provider
-	health     map[string]Health
-	live       map[string]Message
-	textParts  map[string]string
-	sessions   map[string]Session
-	revision   uint64
-	history    []Event
-	wake       chan struct{}
-	requests   atomic.Uint64
+	scopeLocks  map[string]*scopeRefresh
+	projectLife map[string]*sync.RWMutex
+	submitting  map[string]bool
+	mu          sync.Mutex
+	generation  string
+	projects    map[string]Project
+	registry    *projectRegistry
+	providers   map[string]*Provider
+	health      map[string]Health
+	live        map[string]Message
+	textParts   map[string]string
+	sessions    map[string]Session
+	revision    uint64
+	history     []Event
+	wake        chan struct{}
+	requests    atomic.Uint64
 }
 
 func newState() *State {
-	return &State{projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	return &State{projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+}
+func (s *State) projectLock(id string) *sync.RWMutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[id]; !ok {
+		return nil
+	}
+	if s.projectLife[id] == nil {
+		s.projectLife[id] = new(sync.RWMutex)
+	}
+	return s.projectLife[id]
 }
 func (s *State) emit(key, kind string, data any) {
 	b, _ := json.Marshal(data)
@@ -97,7 +117,7 @@ func (s *State) setHealth(p *Provider, change func(*Health)) {
 		s.emit("", "providers", s.providerViews())
 	}
 }
-func (s *State) save(p *Provider, m obj, status string) {
+func (s *State) save(p *Provider, m obj, status string, observation *Attention) {
 	id := str(m["id"])
 	if id == "" {
 		return
@@ -105,6 +125,20 @@ func (s *State) save(p *Provider, m obj, status string) {
 	key := p.ID + "~" + id
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.registry != nil {
+		if _, ok := s.projects[p.projectID]; !ok {
+			return
+		}
+	}
+	s.markNativeChange(p.ID, p.workspaceID, id)
+	s.saveSession(p, key, m, status, observation)
+}
+func (s *State) markNativeChange(provider, workspace, id string) {
+	if refresh := s.scopeLocks[provider+"~"+workspace]; refresh != nil && refresh.changed != nil {
+		refresh.changed[id] = true
+	}
+}
+func (s *State) saveSession(p *Provider, key string, m obj, status string, observation *Attention) {
 	old := s.sessions[key]
 	if status == "" {
 		status = old.Status
@@ -117,7 +151,15 @@ func (s *State) save(p *Provider, m obj, status string) {
 	if agent == "" {
 		agent = old.Agent
 	}
-	next := Session{Key: key, Native: id, Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status, Updated: int64(ms)}
+	next := Session{Key: key, Native: str(m["id"]), Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status, Updated: int64(ms)}
+	next.Workspace = p.workspaceID
+	next.Attention = old.Attention
+	if observation != nil {
+		next.Attention = *observation
+	}
+	if executing(status) {
+		delete(s.submitting, key)
+	}
 	if old != next {
 		s.sessions[key] = next
 		s.emit("", "session", next)
@@ -135,78 +177,215 @@ func (s *State) reconcile(ctx context.Context, p *Provider) error {
 	s.mu.Unlock()
 	var firstError error
 	for _, project := range projects {
-		if _, err := os.Stat(project.Directory); err != nil {
-			continue
-		}
-		if err := s.reconcileProject(ctx, p.inProject(project)); err != nil && firstError == nil {
-			firstError = err
+		for _, workspace := range project.Workspaces {
+			if _, err := os.Stat(workspace.Directory); err != nil {
+				continue
+			}
+			if err := s.reconcileProject(ctx, p.inWorkspace(project.ID, workspace)); err != nil && firstError == nil {
+				firstError = err
+			}
 		}
 	}
 	return firstError
 }
 func (s *State) reconcileProject(ctx context.Context, p *Provider) error {
+	return s.refreshScope(ctx, p, false)
+}
+func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) error {
+	scope := p.ID + "~" + p.workspaceID
 	s.mu.Lock()
-	existing := map[string]bool{}
-	for k, row := range s.sessions {
-		if row.Provider == p.ID && row.Project == p.projectID {
-			existing[k] = true
+	if s.registry != nil {
+		if _, ok := s.projects[p.projectID].workspace(p.workspaceID); !ok {
+			s.mu.Unlock()
+			return nil
 		}
 	}
+	lock := s.scopeLocks[scope]
+	if lock == nil {
+		lock = new(scopeRefresh)
+		s.scopeLocks[scope] = lock
+	}
 	s.mu.Unlock()
+	lock.Lock()
+	defer lock.Unlock()
+	s.mu.Lock()
+	if s.scopeLocks[scope] != lock {
+		s.mu.Unlock()
+		return nil
+	}
+	lock.changed = map[string]bool{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		lock.changed = nil
+		s.mu.Unlock()
+	}()
 	list, err := p.list(ctx)
 	if err != nil {
 		return err
 	}
-	raw, err := p.call(ctx, "GET", p.path("/session/status", "/api/session/active"), nil)
+	for _, item := range list {
+		if p.sessionDirectory(object(item)) == "" {
+			return fmt.Errorf("native session list is missing a workspace")
+		}
+	}
+	active, err := p.activity(ctx)
 	if err != nil {
 		return err
 	}
-	active := object(p.unwrap(raw))
+	pending, known := p.pending(ctx)
+	if strict {
+		if !known {
+			return fmt.Errorf("%s 대기 요청을 확인할 수 없습니다", p.ID)
+		}
+		// The active list can span projects; native session lists can be paginated.
+		// Resolve any active/pending ID missing from the list before unregistering.
+		indexed := map[string]bool{}
+		for _, v := range list {
+			indexed[str(object(v)["id"])] = true
+		}
+		work := map[string]bool{}
+		for id, status := range active {
+			if executing(status) {
+				work[id] = true
+			}
+		}
+		for id := range pending {
+			work[id] = true
+		}
+		for id := range work {
+			if indexed[id] {
+				continue
+			}
+			v, err := p.call(ctx, "GET", p.sessionPath(id), nil)
+			if err != nil {
+				return fmt.Errorf("진행 중인 세션 %s 확인 필요: %w", id, err)
+			}
+			m := object(p.unwrap(v))
+			if str(m["id"]) != id || p.sessionDirectory(m) == "" {
+				return fmt.Errorf("진행 중인 세션 %s의 작업 경로 확인 필요", id)
+			}
+			list = append(list, m)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.scopeLocks[scope] != lock {
+		return nil
+	}
+	if strict && len(lock.changed) != 0 {
+		return fmt.Errorf("작업 상태가 변경되어 다시 확인해야 합니다")
+	}
 	seen := map[string]bool{}
 	for _, v := range list {
 		m := object(v)
-		dir := str(m["directory"])
-		if p.v2() {
-			dir = str(object(m["location"])["directory"])
-		}
-		if dir != "" && dir != p.workspace {
+		if p.sessionDirectory(m) != p.workspace {
 			continue
 		}
 		id := str(m["id"])
-		seen[p.ID+"~"+id] = true
+		key := p.ID + "~" + id
+		seen[key] = true
+		if lock.changed[id] {
+			continue
+		}
 		status := "idle"
 		if out := str(m["outcome"]); out != "" {
 			status = out
 		}
-		if a := object(active[id]); a != nil {
-			status = str(a["type"])
+		if observed := active[id]; observed != "" {
+			status = observed
 		}
-		s.save(p, m, status)
+		a := pending[id]
+		a.Known = known
+		s.saveSession(p, key, m, status, &a)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for key, row := range s.sessions {
-		if row.Provider == p.ID && row.Project == p.projectID && existing[key] && !seen[key] {
-			delete(s.sessions, key)
-			delete(s.live, key)
-			delete(s.textParts, key)
-			s.emit("", "remove", key)
+		if row.Provider == p.ID && row.Workspace == p.workspaceID && !seen[key] && !lock.changed[row.Native] {
+			s.removeSession(key)
 		}
 	}
 	return nil
 }
+func (s *State) removeSession(key string) {
+	delete(s.sessions, key)
+	delete(s.live, key)
+	delete(s.textParts, key)
+	delete(s.submitting, key)
+	s.emit("", "remove", key)
+}
+
+type refreshBatch struct {
+	scopes map[string]*Provider
+	health bool
+	resync bool
+}
+type refreshQueue struct {
+	mu      sync.Mutex
+	pending refreshBatch
+	wake    chan struct{}
+}
+
+func (q *refreshQueue) add(scope *Provider, health, resync bool) {
+	q.mu.Lock()
+	if scope != nil {
+		if q.pending.scopes == nil {
+			q.pending.scopes = map[string]*Provider{}
+		}
+		q.pending.scopes[scope.workspaceID] = scope
+	}
+	q.pending.health = q.pending.health || health
+	q.pending.resync = q.pending.resync || resync
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQueue) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-queue.wake:
+		}
+		queue.mu.Lock()
+		batch := queue.pending
+		queue.pending = refreshBatch{}
+		queue.mu.Unlock()
+		online := true
+		if batch.health {
+			_, err := p.health(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			online = err == nil
+			s.setHealth(p, func(h *Health) { h.API = online; h.Process = true })
+		}
+		if batch.resync || batch.health && online {
+			s.reconcile(ctx, p)
+		} else {
+			for _, scope := range batch.scopes {
+				s.reconcileProject(ctx, scope)
+			}
+		}
+		if batch.resync && ctx.Err() == nil {
+			s.mu.Lock()
+			s.emit("", "resync", nil)
+			s.mu.Unlock()
+		}
+	}
+}
 func (s *State) monitor(ctx context.Context, p *Provider) {
-	// Serialize native events and reconciliation for this provider.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	queue := &refreshQueue{wake: make(chan struct{}, 1)}
+	go s.refreshNative(ctx, p, queue)
 	ch := make(chan obj, 256)
-	connected := make(chan struct{}, 1)
 	go func() {
 		for ctx.Err() == nil {
 			p.subscribe(ctx, func() {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
-				select {
-				case connected <- struct{}{}:
-				default:
-				}
+				queue.add(nil, false, true)
 			}, func(e obj) {
 				select {
 				case ch <- e:
@@ -234,17 +413,8 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 		case <-p.exited:
 			s.setHealth(p, func(h *Health) { *h = Health{} })
 			return
-		case <-connected:
-			s.reconcile(ctx, p)
-			s.mu.Lock()
-			s.emit("", "resync", nil)
-			s.mu.Unlock()
 		case <-tick.C:
-			_, err := p.health(ctx)
-			s.setHealth(p, func(h *Health) { h.API = err == nil; h.Process = true })
-			if err == nil {
-				s.reconcile(ctx, p)
-			}
+			queue.add(nil, true, false)
 		case e := <-ch:
 			eventID := str(e["id"])
 			if eventID != "" {
@@ -258,32 +428,73 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 					ids = ids[1:]
 				}
 			}
-			s.nativeEvent(ctx, p, e)
+			if scope := s.nativeEvent(ctx, p, e); scope != nil {
+				queue.add(scope, false, false)
+			}
 		}
 	}
 }
-func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) {
+func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 	typ := str(e["type"])
 	data := object(e[p.path("properties", "data")])
 	id := str(data["sessionID"])
-	for _, field := range []string{"info", "part", "session"} {
+	for _, field := range []string{"info", "part", "session", "form", "request"} {
 		if id == "" {
 			id = str(object(data[field])["sessionID"])
 		}
 	}
-	if typ == "session.created" || typ == "session.updated" || typ == "session.deleted" || typ == "session.renamed" {
-		s.reconcile(ctx, p)
-		return
+	lifecycle := typ == "session.created" || typ == "session.updated" || typ == "session.deleted" || typ == "session.renamed"
+	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "question.") || strings.HasPrefix(typ, "form.")
+	if lifecycle && id == "" {
+		id = str(object(data["info"])["id"])
 	}
 	if id == "" {
-		return
+		return nil
 	}
 	key := p.ID + "~" + id
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.sessions[key]
+	if lifecycle || attention {
+		scope := s.eventScope(p, e, data, row)
+		if scope != nil {
+			s.markNativeChange(p.ID, scope.workspaceID, id)
+		}
+		if !ok {
+			return scope
+		}
+		s.markNativeChange(p.ID, row.Workspace, id)
+		if typ == "session.deleted" {
+			s.removeSession(key)
+			return nil
+		}
+		next := row
+		if attention {
+			next.Attention.Known = false
+		}
+		info := object(data["info"])
+		title := str(data["title"])
+		if title == "" {
+			title = str(info["title"])
+		}
+		if title != "" {
+			next.Title = title
+		}
+		if updated, ok := object(info["time"])["updated"].(float64); ok {
+			next.Updated = int64(updated)
+		}
+		if next != row {
+			s.sessions[key] = next
+			s.emit("", "session", next)
+		}
+		// A session already indexed in this workspace received its metadata inline.
+		if lifecycle && scope != nil && scope.workspaceID == row.Workspace {
+			return nil
+		}
+		return scope
+	}
 	if !ok {
-		return
+		return nil
 	}
 	// V1 exposes text and reasoning through the same delta type. Pin the text part first.
 	if typ == "message.part.updated" {
@@ -296,12 +507,12 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) {
 		mid := str(data["assistantMessageID"])
 		if !p.v2() {
 			if data["field"] != "text" || str(data["partID"]) != s.textParts[key] {
-				return
+				return nil
 			}
 			mid = str(data["messageID"])
 		}
 		if mid == "" {
-			return
+			return nil
 		}
 		msg := s.live[key]
 		if msg.ID != mid {
@@ -312,7 +523,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) {
 			s.live[key] = msg
 			s.emit(key, "text", msg)
 		}
-		return
+		return nil
 	}
 	status := ""
 	switch typ {
@@ -327,6 +538,10 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) {
 	case "session.status":
 		status = str(object(data["status"])["type"])
 	}
+	if status != "" {
+		s.markNativeChange(p.ID, row.Workspace, id)
+		delete(s.submitting, key)
+	}
 	if status != "" && status != row.Status {
 		if status == "idle" || status == "succeeded" || status == "interrupted" || status == "failed" {
 			delete(s.live, key)
@@ -340,9 +555,32 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) {
 	if strings.HasPrefix(typ, "message.") || strings.HasPrefix(typ, "session.") {
 		s.emit(key, "detail", obj{"key": key})
 	}
+	return nil
+}
+func (s *State) eventScope(p *Provider, event, data obj, row Session) *Provider {
+	directory := str(event["directory"])
+	if p.v2() {
+		directory = str(object(event["location"])["directory"])
+	}
+	if directory == "" {
+		directory = p.sessionDirectory(object(data["info"]))
+	}
+	if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok && (directory == "" || directory == ws.Directory) {
+		return p.inWorkspace(row.Project, ws)
+	}
+	if directory != "" {
+		for _, project := range s.projects {
+			for _, ws := range project.Workspaces {
+				if ws.Directory == directory {
+					return p.inWorkspace(project.ID, ws)
+				}
+			}
+		}
+	}
+	return nil
 }
 func surface(session Session, offline bool, structure bool) []obj {
-	id := "status-" + session.Key
+	id := session.Key
 	labels := map[string]string{"idle": "대기", "busy": "실행 중", "running": "실행 중", "succeeded": "완료", "interrupted": "중단", "failed": "실패", "retry": "재시도 중"}
 	label := labels[session.Status]
 	if label == "" {
@@ -351,6 +589,10 @@ func surface(session Session, offline bool, structure bool) []obj {
 	if offline {
 		label = "오프라인"
 	}
+	return statusSurface(id, label, structure)
+}
+func statusSurface(owner, label string, structure bool) []obj {
+	id := "status-" + owner
 	result := []obj{}
 	if structure {
 		result = append(result, obj{"version": "1.0", "createSurface": obj{"surfaceId": id, "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}}, obj{"version": "1.0", "updateComponents": obj{"surfaceId": id, "components": []obj{{"id": "root", "component": "Text", "text": obj{"@path": "/status"}}}}})

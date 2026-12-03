@@ -86,7 +86,7 @@ for (const [kind, width, provider] of [
     if (width < 600)
       await page.getByRole("button", { name: "세션 목록 열기" }).click();
     await page.getByRole("textbox", { name: "세션 검색" }).fill(title);
-    await page.locator(".session-list button").click();
+    await page.locator(".session-list button.session").click();
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -171,18 +171,18 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
   );
   await page.getByRole("textbox", { name: "세션 검색" }).fill("프로젝트 대화");
   await page.getByLabel("세션 상태 필터").selectOption("running");
-  await expect(page.locator(".session-list button")).toHaveCount(0);
+  await expect(page.locator(".session-list button.session")).toHaveCount(0);
   await page.getByLabel("세션 목록 보기").selectOption("status");
   await page.getByLabel("세션 상태 필터").selectOption("idle");
   await expect(page.locator(".session-group")).toContainText("대기");
-  await expect(page.locator(".session-list button")).toHaveCount(2);
+  await expect(page.locator(".session-list button.session")).toHaveCount(2);
   const selected = await scope
     .locator("option")
     .filter({ hasText: "로컬 프로젝트 100%" })
     .getAttribute("value");
   await scope.selectOption(selected!);
-  await expect(page.locator(".session-list button")).toHaveCount(1);
-  await expect(page.locator(".session-list button")).toContainText(
+  await expect(page.locator(".session-list button.session")).toHaveCount(1);
+  await expect(page.locator(".session-list button.session")).toContainText(
     "로컬 프로젝트 대화",
   );
   execFileSync(control, ["stop-daemon"]);
@@ -191,7 +191,7 @@ test("로컬 폴더와 GitHub 복제를 등록하고 프로젝트·상태로 세
   await expect(
     page.getByRole("heading", { name: "로컬 프로젝트 100%", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".session-list button")).toContainText(
+  await expect(page.locator(".session-list button.session")).toContainText(
     "로컬 프로젝트 대화",
   );
   await scope.selectOption("");

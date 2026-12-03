@@ -185,10 +185,46 @@ def main():
             "stop-all",
             "stop-daemon",
             "pair",
+            "sample-projects",
             "status",
         ],
     )
     command = parser.parse_args().command
+    if command == "sample-projects":
+        if not owned("daemon"):
+            raise RuntimeError("Start the daemon before registering sample projects")
+        sample_root = root / "test-workspaces"
+        for name, message in [
+            ("demo", "기본 Git 프로젝트"),
+            ("demo-client", "클라이언트 작업용 샘플 프로젝트"),
+            ("demo-notes", "일반 폴더에서 실행하는 샘플 프로젝트"),
+        ]:
+            directory = sample_root / name
+            if not directory.exists():
+                directory.mkdir()
+                (directory / "hello.txt").write_text(message + "\n")
+            if directory.resolve() != sample_root.resolve() / name:
+                raise RuntimeError(
+                    "Sample directory points outside its expected location"
+                )
+            result = subprocess.check_output(
+                [
+                    "curl",
+                    "-fsS",
+                    "--max-time",
+                    "15",
+                    "--unix-socket",
+                    root / "daemon.sock",
+                    "-H",
+                    "Content-Type: application/json",
+                    "--data-binary",
+                    "@-",
+                    "http://daemon/api/projects",
+                ],
+                input=json.dumps({"directory": str(directory)}).encode(),
+            )
+            print(json.loads(result)["name"], directory)
+        return
     if command == "pair":
         value = secrets.token_hex(12)
         (root / "pair-code").write_text(value)
@@ -210,9 +246,10 @@ def main():
         urls(cfg)
         return
     if command == "restart":
-        stop("gateway")
         if not owned("daemon"):
             raise RuntimeError("daemon is offline")
+        subprocess.run([exe,"check-ipc"],check=True)
+        stop("gateway")
     else:
         start("daemon", cfg)
     start("gateway", cfg)

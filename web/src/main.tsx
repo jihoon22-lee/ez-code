@@ -1,10 +1,6 @@
+import { Dashboard } from "./Dashboard";
+import { Unregister } from "./Unregister";
 import { AddProject } from "./Projects";
-import {
-  filterSessions,
-  sessionStatus,
-  statusOptions,
-  type Project,
-} from "./state";
 import {
   lazy,
   Suspense,
@@ -43,11 +39,17 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   api,
+  filterSessions,
+  findProject,
+  hasWorkspaceRegistry,
   running,
+  sessionStatus,
+  statusOptions,
   statusText,
   upsert,
   useStore,
   type Message,
+  type Project,
   type Provider,
   type Session,
   type Snapshot,
@@ -82,13 +84,16 @@ function Create({
   projects: Project[];
   project: string;
   providers: Provider[];
-  choose: (id: string) => void;
+  choose: (id: string, project?: string) => void;
   open: boolean;
   setOpen: (v: boolean) => void;
   initial: string;
 }) {
   const [id, setID] = useState(initial);
-  const [target, setTarget] = useState(project || "demo");
+  const [target, setTarget] = useState(project);
+  const [workspace, setWorkspace] = useState("");
+  const paths = projects.find((p) => p.id === target)?.workspaces ?? [];
+  const work = paths.find((w) => w.id === workspace) ?? paths[0];
   const p = providers.find((p) => p.id === id) ?? providers[0];
   const [agent, setAgent] = useState("build"),
     [model, setModel] = useState("demo/demo"),
@@ -98,7 +103,13 @@ function Create({
   useEffect(() => {
     if (open) {
       setID(initial);
-      setTarget(project || "demo");
+      setTarget(
+        project ||
+          projects.find((p) => p.id === "demo")?.id ||
+          projects[0]?.id ||
+          "",
+      );
+      setWorkspace("");
       setTitle("");
       setErr("");
     }
@@ -119,11 +130,12 @@ function Create({
               const res = await api<{ key: string }>("/api/sessions", {
                 provider: p.id,
                 project: target,
+                workspace: work?.id,
                 agent,
                 model,
                 title,
               });
-              choose(res.key);
+              choose(res.key, target);
               setOpen(false);
             } catch (e) {
               setErr(String(e));
@@ -138,6 +150,19 @@ function Create({
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} · {p.directory}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            작업 경로 (Workspace)
+            <select
+              value={work?.id ?? ""}
+              onChange={(e) => setWorkspace(e.target.value)}
+            >
+              {paths.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.directory}
                 </option>
               ))}
             </select>
@@ -179,7 +204,10 @@ function Create({
             </label>
           </div>
           {err && <p role="alert">{err}</p>}
-          <button className="primary" disabled={saving || !p?.health.api}>
+          <button
+            className="primary"
+            disabled={saving || !work || !p?.health.api}
+          >
             {saving ? "생성 중…" : "세션 만들기"}
             <ArrowRight size={15} />
           </button>
@@ -305,6 +333,8 @@ function App() {
       () => localStorage.getItem("ez.project") ?? "",
     ),
     [adding, setAdding] = useState(false),
+    [removing, setRemoving] = useState(false),
+    [collapsed, setCollapsed] = useState<Set<string>>(() => new Set()),
     [groupBy, setGroupBy] = useState(
       () => localStorage.getItem("ez.sessionGroups") || "project",
     ),
@@ -314,9 +344,10 @@ function App() {
     [draft, setDraft] = useState(""),
     [sending, setSending] = useState(false);
   const [generation, setGeneration] = useState("");
+  const [readError, setReadError] = useState("");
   const projects = useStore((s) => s.projects),
     cloneRoot = useStore((s) => s.cloneRoot);
-  const project = projects.find((p) => p.id === projectID);
+  const project = findProject(projects, projectID);
   const active = sessions.find((s) => s.key === key),
     provider = providers.find((p) => p.id === active?.provider);
   const choose = useCallback((id: string) => {
@@ -325,22 +356,47 @@ function App() {
     setNav(false);
     setError("");
     setDraft("");
+    setReadError("");
     setMessages([]);
   }, []);
   const changeProject = (id: string) => {
     setProjectID(id);
-    localStorage.setItem("ez.project", id);
     choose("");
   };
+  const currentProjectID = project?.id ?? projectID;
+  useEffect(() => {
+    if (auth !== "ok") return;
+    if (currentProjectID) localStorage.setItem("ez.project", currentProjectID);
+    else localStorage.removeItem("ez.project");
+    if (currentProjectID !== projectID) setProjectID(currentProjectID);
+  }, [auth, currentProjectID, projectID]);
   const create = (id = "") => {
+    if (!projects.length) {
+      setAdding(true);
+      return;
+    }
     setPreferred(id || providers.find((p) => p.health.api)?.id || "");
     setDialog(true);
   };
+  const verifyRegistry = useCallback((projects: unknown) => {
+    if (hasWorkspaceRegistry(projects)) return true;
+    useStore.setState({ connected: false });
+    setAuth("load");
+    setError("이 웹 앱과 호환되는 Daemon 버전이 필요합니다.");
+    return false;
+  }, []);
   useEffect(() => {
     let live = true;
     api<Snapshot>("/api/state")
       .then((s) => {
-        if (live) {
+        if (live && verifyRegistry(s.projects)) {
+          const last = localStorage.getItem("ez.active");
+          if (last && !s.sessions.some((row) => row.key === last)) {
+            localStorage.removeItem("ez.active");
+            setKey("");
+          }
+          setProjectID((id) => findProject(s.projects, id)?.id ?? "");
+
           useStore.setState({
             projects: s.projects,
             cloneRoot: s.cloneRoot,
@@ -360,10 +416,11 @@ function App() {
     return () => {
       live = false;
     };
-  }, [retry]);
+  }, [retry, verifyRegistry]);
   useEffect(() => {
     if (auth !== "ok") return;
     const ctrl = new AbortController();
+    let latestTextSeq = 0;
     let pending = false,
       busy = false,
       timer: ReturnType<typeof setTimeout> | undefined;
@@ -375,14 +432,22 @@ function App() {
       }
       busy = true;
       try {
-        const d = await api<{ messages: Message[] }>(
+        const since = latestTextSeq;
+        const d = await api<{ messages: Message[]; revision: number }>(
           "/api/sessions/" + encodeURIComponent(key),
           undefined,
           ctrl.signal,
         );
-        if (!ctrl.signal.aborted) setMessages(d.messages);
+        if (!ctrl.signal.aborted) {
+          setReadError("");
+          if (since === latestTextSeq) {
+            setMessages(d.messages);
+          } else {
+            pending = true;
+          }
+        }
       } catch (e) {
-        if (!ctrl.signal.aborted) setError(String(e));
+        if (!ctrl.signal.aborted) setReadError(String(e));
       } finally {
         busy = false;
         if (pending) {
@@ -405,6 +470,7 @@ function App() {
     es.onerror = () => useStore.setState({ connected: false });
     es.addEventListener("snapshot", (e) => {
       const d: Snapshot = JSON.parse(e.data);
+      if (!verifyRegistry(d.projects)) return;
       useStore.setState({
         projects: d.projects,
         cloneRoot: d.cloneRoot,
@@ -414,9 +480,10 @@ function App() {
       setGeneration(d.epoch);
       schedule();
     });
-    es.addEventListener("projects", (e) =>
-      useStore.setState({ projects: JSON.parse(e.data) }),
-    );
+    es.addEventListener("projects", (e) => {
+      const projects: Project[] = JSON.parse(e.data);
+      if (verifyRegistry(projects)) useStore.setState({ projects });
+    });
     es.addEventListener("providers", (e) =>
       useStore.setState({ providers: JSON.parse(e.data) }),
     );
@@ -433,6 +500,7 @@ function App() {
       if (key === id) choose("");
     });
     es.addEventListener("text", (e) => {
+      latestTextSeq++;
       const msg: Message = JSON.parse(e.data);
       setMessages((old) =>
         old.some((m) => m.id === msg.id)
@@ -447,7 +515,7 @@ function App() {
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [auth, key, choose]);
+  }, [auth, key, choose, verifyRegistry]);
   const send = async () => {
     if (
       !active ||
@@ -495,22 +563,27 @@ function App() {
   const ordered = [...selected].sort((a, b) => b.updated - a.updated);
   const groups =
     groupBy === "project"
-      ? projects.map((p) => ({
-          id: p.id,
-          name: p.name,
-          description: p.directory,
-          items: selected.filter((s) => s.project === p.id),
-        }))
+      ? projects
+          .filter((p) => !project || p.id === project.id)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            description: p.directory,
+            items: selected.filter((s) => s.project === p.id),
+            workspaces: p.workspaces.length > 1 ? p.workspaces : [],
+          }))
       : Object.entries(statusOptions).map(([id, name]) => ({
           id,
           name,
           description: name,
           items: selected.filter((s) => sessionStatus(s, providers) === id),
+          workspaces: [],
         }));
-  const currentName =
-    projects.find((p) => p.id === active?.project)?.name ??
-    project?.name ??
-    "전체 프로젝트";
+  const activeProject = projects.find((p) => p.id === active?.project);
+  const activeWorkspace = activeProject?.workspaces.find(
+    (w) => w.id === active?.workspace,
+  );
+  const currentName = activeProject?.name ?? project?.name ?? "전체 프로젝트";
   const version = (id: string) =>
     providers.find((p) => p.id === id)?.version.split(".")[0] ?? "?";
   const observedStatus = (s: Session) =>
@@ -520,12 +593,30 @@ function App() {
   const online = providers.filter(
     (p) => p.health.api && p.health.stream,
   ).length;
+  const sessionButton = (s: Session) => (
+    <button
+      className={"session " + (s.key === key ? "selected" : "")}
+      key={s.key}
+      onClick={() => choose(s.key)}
+    >
+      <MessageSquare size={14} />
+      <span>{s.title}</span>
+      <small>
+        {groupBy === "status"
+          ? projects.find((p) => p.id === s.project)?.name
+          : observedStatus(s)}{" "}
+        · v{version(s.provider)}
+      </small>
+    </button>
+  );
   return (
     <div className={"app " + (mobileNav ? "show-nav" : "")}>
       <header>
         <Brand />
         <i className="slash">/</i>
-        <span className="topname">프로젝트</span>
+        <button className="topname" onClick={() => changeProject("")}>
+          전체 프로젝트 개요
+        </button>
         <div className="spacer" />
         <span className="connection">
           <Dot on={connected} />
@@ -623,10 +714,26 @@ function App() {
           </div>
           <div className="session-list">
             {groups
-              .filter((group) => group.items.length > 0)
+              .filter(
+                (group) =>
+                  group.items.length > 0 ||
+                  (groupBy === "project" && !query && !status),
+              )
               .map((group) => (
                 <div key={group.id}>
-                  <div className="session-group" title={group.description}>
+                  <button
+                    className="session-group"
+                    title={group.description}
+                    aria-expanded={!collapsed.has(group.id)}
+                    onClick={() =>
+                      setCollapsed((c) => {
+                        const next = new Set(c);
+                        if (next.has(group.id)) next.delete(group.id);
+                        else next.add(group.id);
+                        return next;
+                      })
+                    }
+                  >
                     {groupBy === "project" ? (
                       <FolderGit2 size={13} />
                     ) : (
@@ -634,23 +741,44 @@ function App() {
                     )}{" "}
                     {group.name}
                     <small>{group.items.length}</small>
-                  </div>
-                  {group.items.map((s) => (
-                    <button
-                      className={"session " + (s.key === key ? "selected" : "")}
-                      key={s.key}
-                      onClick={() => choose(s.key)}
-                    >
-                      <MessageSquare size={14} />
-                      <span>{s.title}</span>
-                      <small>
-                        {groupBy === "status"
-                          ? projects.find((p) => p.id === s.project)?.name
-                          : observedStatus(s)}{" "}
-                        · v{version(s.provider)}
-                      </small>
-                    </button>
-                  ))}
+                  </button>
+                  {!collapsed.has(group.id) && (
+                    <>
+                      {group.workspaces.map((workspace) => {
+                        const items = group.items.filter(
+                          (s) => s.workspace === workspace.id,
+                        );
+                        if (!items.length && (query || status)) return null;
+                        return (
+                          <div
+                            key={workspace.id}
+                            role="group"
+                            aria-label={workspace.directory}
+                          >
+                            <div className="mx-2 mt-2 flex items-start gap-2 pl-2 text-[11px] text-[var(--muted)]">
+                              <GitBranch
+                                className="mt-0.5 shrink-0"
+                                size={12}
+                                aria-hidden="true"
+                              />
+                              <code className="min-w-0 break-all">
+                                {workspace.directory}
+                              </code>
+                            </div>
+                            {items.map(sessionButton)}
+                          </div>
+                        );
+                      })}
+                      {group.items
+                        .filter(
+                          (s) =>
+                            !group.workspaces.some(
+                              (workspace) => workspace.id === s.workspace,
+                            ),
+                        )
+                        .map(sessionButton)}
+                    </>
+                  )}
                 </div>
               ))}
             {selected.length === 0 && (
@@ -691,12 +819,15 @@ function App() {
             <ChevronRight size={13} />
             {active ? "세션" : "개요"}
           </div>
-          {error && (
+          {(error || (active && readError)) && (
             <div className="error" role="alert">
-              {error}
+              {error || readError}
               <button
                 className="icon"
-                onClick={() => setError("")}
+                onClick={() => {
+                  setError("");
+                  setReadError("");
+                }}
                 aria-label="오류 닫기"
               >
                 <X size={14} />
@@ -740,6 +871,19 @@ function App() {
                 <i />
                 {active.agent || "기본"}
               </div>
+              {activeWorkspace && (
+                <div className="mt-2 flex items-start gap-2 text-xs text-[var(--muted)]">
+                  <FolderGit2
+                    className="shrink-0"
+                    size={14}
+                    aria-hidden="true"
+                  />
+                  <span className="sr-only">작업 경로</span>
+                  <code className="min-w-0 break-all">
+                    {activeWorkspace.directory}
+                  </code>
+                </div>
+              )}
               <History messages={messages} />
               <form
                 className="composer"
@@ -812,6 +956,20 @@ function App() {
                 {project?.directory ??
                   "등록된 프로젝트 " + projects.length + "개"}
               </div>
+              {project && (
+                <button className="unlink" onClick={() => setRemoving(true)}>
+                  프로젝트 등록 해제
+                </button>
+              )}
+              <Dashboard
+                projects={projects}
+                project={project}
+                sessions={sessions}
+                providers={providers}
+                connection={generation + connected}
+                openProject={changeProject}
+                openSession={choose}
+              />
               <div className="section-heading">
                 <h2>
                   <Server size={17} />
@@ -899,24 +1057,31 @@ function App() {
           로컬 환경
         </span>
       </footer>
+      {removing && project && (
+        <Unregister
+          project={project}
+          sessions={sessions}
+          close={() => setRemoving(false)}
+          removed={() => {
+            setRemoving(false);
+            changeProject("");
+          }}
+        />
+      )}
       <AddProject
         open={adding}
         onOpenChange={setAdding}
         cloneRoot={cloneRoot}
-        registered={(p) => {
-          useStore.setState((s) => ({
-            projects: [...s.projects.filter((o) => o.id !== p.id), p].sort(
-              (a, b) => a.name.localeCompare(b.name),
-            ),
-          }));
-          changeProject(p.id);
-        }}
+        registered={(p) => changeProject(p.id)}
       />
       <Create
         projects={projects}
         project={project?.id ?? ""}
         providers={providers}
-        choose={choose}
+        choose={(id, target) => {
+          if (project && target) setProjectID(target);
+          choose(id);
+        }}
         open={dialog}
         setOpen={setDialog}
         initial={preferred}

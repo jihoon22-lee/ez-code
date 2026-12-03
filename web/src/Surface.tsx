@@ -4,7 +4,15 @@ import { MessageProcessor } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 import { api } from "./state";
 import { statusEnvelopes } from "./catalog";
-export function Surface({ id, revision }: { id: string; revision: string }) {
+export function Surface({
+  id,
+  revision,
+  kind = "session",
+}: {
+  id: string;
+  revision: string;
+  kind?: "session" | "project" | "overview";
+}) {
   const [processor] = useState(() => new MessageProcessor([basicCatalog]));
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
@@ -12,11 +20,14 @@ export function Surface({ id, revision }: { id: string; revision: string }) {
   useEffect(() => () => processor.dispose(), [processor]);
   useEffect(() => {
     const ctrl = new AbortController();
+    const endpoint =
+      kind === "overview"
+        ? "/api/overview"
+        : (kind === "project" ? "/api/projects/" : "/api/sessions/") +
+          encodeURIComponent(id);
+    const owner = kind === "project" ? "project-" + id : id;
     const path =
-      "/api/sessions/" +
-      encodeURIComponent(id) +
-      "/surface" +
-      (initialized.current ? "?delta=1" : "");
+      endpoint + "/surface" + (initialized.current ? "?delta=1" : "");
     api<Parameters<typeof processor.processMessages>[0]>(
       path,
       undefined,
@@ -24,7 +35,7 @@ export function Surface({ id, revision }: { id: string; revision: string }) {
     )
       .then((data) => {
         processor.processMessages(
-          statusEnvelopes(data, id, initialized.current),
+          statusEnvelopes(data, owner, initialized.current),
         );
         initialized.current = true;
         setReady(true);
@@ -34,10 +45,17 @@ export function Surface({ id, revision }: { id: string; revision: string }) {
         if (!ctrl.signal.aborted) setError(true);
       });
     return () => ctrl.abort();
-  }, [id, revision, processor]);
-  const surface = ready && processor.getSurface("status-" + id);
+  }, [id, revision, processor, kind]);
+  const surface =
+    ready &&
+    processor.getSurface(
+      "status-" + (kind === "project" ? "project-" : "") + id,
+    );
   return (
-    <div className="surface" data-testid="status-surface">
+    <div
+      className="surface"
+      data-testid={kind === "session" ? "status-surface" : kind + "-surface"}
+    >
       {error ? (
         "상태 조회 지연"
       ) : surface ? (
