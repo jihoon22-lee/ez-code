@@ -90,13 +90,14 @@ test("두 작업 경로의 PTY를 분리하고 재연결 뒤 출력을 복원하
     .getByLabel("페어링 코드")
     .fill(execFileSync(control, ["pair"], { encoding: "utf8" }).trim());
   await page.getByRole("button", { name: "연결하기", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
 
   async function register(directory: string) {
     const response = await page.request.post(base + "/api/projects", {
       headers,
       data: { directory },
     });
-    expect(response.ok()).toBe(true);
+    expect(response.status()).toBe(200);
     return (await response.json()) as Project;
   }
   const first = await register(main);

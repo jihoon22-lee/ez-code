@@ -1,0 +1,283 @@
+package ade
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const browserLifetime = 30 * 24 * time.Hour
+const pairLifetime = 10 * time.Minute
+
+type browserSession struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Created int64  `json:"created"`
+	Expires int64  `json:"expires"`
+	Legacy  bool   `json:"legacy"`
+}
+
+// Only token hashes go into the Gateway's private database. The independent
+// daemon can keep working while the Gateway closes every stream of a revoked
+// browser. In-flight API requests share the same revocation signal.
+type browserSessions struct {
+	db   *sql.DB
+	root string
+	mu   sync.Mutex
+	live map[string]map[*http.Request]context.CancelFunc
+}
+
+func browserDigest(secret string) string {
+	d := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(d[:])
+}
+
+func openBrowserSessions(root string) (*browserSessions, error) {
+	path := filepath.Join(root, "gateway-sessions.sqlite")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = file.Close(); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	b := &browserSessions{db: db, root: root, live: make(map[string]map[*http.Request]context.CancelFunc)}
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS browser_sessions(
+		id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+		created INTEGER NOT NULL, expires INTEGER NOT NULL, legacy INTEGER NOT NULL)`)
+	if err == nil {
+		err = b.importSharedCookie()
+	}
+	if err == nil {
+		_, err = db.Exec("DELETE FROM browser_sessions WHERE expires<=?", time.Now().Unix())
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return b, nil
+}
+
+func (b *browserSessions) importSharedCookie() error {
+	path := filepath.Join(b.root, "gateway-cookie")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(raw) == 0 {
+		return errors.New("기존 Gateway 자격 정보를 확인하세요.")
+	}
+	now := time.Now()
+	// A legacy group has no per-browser identity. Importing the same value
+	// after a crash must never extend its expiry or create a second group.
+	_, err = b.db.Exec(`INSERT INTO browser_sessions(id,digest,name,created,expires,legacy)
+		VALUES(?,?,?,?,?,1) ON CONFLICT(digest) DO NOTHING`, token()[:24], browserDigest(string(raw)), "이전 버전의 공유 연결", now.Unix(), now.Add(browserLifetime).Unix())
+	if err != nil {
+		return err
+	}
+	// The legacy binary will issue another secret if deliberately restored.
+	// It must never resurrect an already revoked shared credential.
+	return os.Remove(path)
+}
+
+func browserName(name, ua string) string {
+	if name != "" {
+		return name
+	}
+	browser := "브라우저"
+	for _, item := range [][2]string{{"Edg/", "Edge"}, {"Firefox/", "Firefox"}, {"Chrome/", "Chrome"}, {"Safari/", "Safari"}} {
+		if strings.Contains(ua, item[0]) {
+			browser = item[1]
+			break
+		}
+	}
+	for _, item := range [][2]string{{"Android", "Android"}, {"iPhone", "iPhone"}, {"iPad", "iPad"}, {"Windows", "Windows"}, {"Macintosh", "macOS"}, {"Linux", "Linux"}} {
+		if strings.Contains(ua, item[0]) {
+			return browser + " · " + item[1]
+		}
+	}
+	return browser
+}
+
+func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Code, Name string }
+	if !input(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if utf8.RuneCountInString(in.Name) > 64 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
+		http.Error(w, "브라우저 이름을 확인하세요.", 400)
+		return
+	}
+	// scripts/dev pair uses the same lock while replacing an unused code.
+	lock, err := os.OpenFile(filepath.Join(b.root, "pair.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		http.Error(w, "페어링을 열 수 없습니다.", 503)
+		return
+	}
+	defer lock.Close()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		http.Error(w, "페어링을 열 수 없습니다.", 503)
+		return
+	}
+	path := filepath.Join(b.root, "pair-code")
+	code, err := os.ReadFile(path)
+	info, statErr := os.Stat(path)
+	now := time.Now()
+	usable := err == nil && statErr == nil
+	if usable && (now.Before(info.ModTime()) || !now.Before(info.ModTime().Add(pairLifetime))) {
+		_ = os.Remove(path)
+		usable = false
+	}
+	if !usable || !equal(strings.TrimSpace(in.Code), strings.TrimSpace(string(code))) {
+		http.Error(w, "10분 안에 발급한 일회용 코드를 확인하세요.", 401)
+		return
+	}
+	if err = os.Remove(path); err != nil {
+		http.Error(w, "새 코드를 발급해 다시 시도하세요.", 409)
+		return
+	}
+	secret := token()
+	_, err = b.db.ExecContext(r.Context(), "DELETE FROM browser_sessions WHERE expires<=?", now.Unix())
+	if err == nil {
+		_, err = b.db.ExecContext(r.Context(), `INSERT INTO browser_sessions(id,digest,name,created,expires,legacy) VALUES(?,?,?,?,?,0)`,
+			token()[:24], browserDigest(secret), browserName(in.Name, r.UserAgent()), now.Unix(), now.Add(browserLifetime).Unix())
+	}
+	if err != nil {
+		http.Error(w, "페어링을 저장할 수 없습니다. 새 코드를 발급하세요.", 503)
+		return
+	}
+	setBrowserCookie(w, secret, int(browserLifetime.Seconds()))
+	w.WriteHeader(204)
+}
+
+func setBrowserCookie(w http.ResponseWriter, secret string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: "ez_session", Value: secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: age})
+}
+
+func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (string, *http.Request, func(), bool) {
+	cookie, err := r.Cookie("ez_session")
+	if err != nil || len(cookie.Value) > 256 {
+		http.Error(w, "로그인이 필요합니다.", 401)
+		return "", nil, nil, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var id string
+	var expires int64
+	err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", browserDigest(cookie.Value), time.Now().Unix()).Scan(&id, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "로그인이 필요합니다.", 401)
+		return "", nil, nil, false
+	}
+	if err != nil {
+		http.Error(w, "브라우저 권한을 확인할 수 없습니다.", 503)
+		return "", nil, nil, false
+	}
+	ctx, cancel := context.WithDeadline(r.Context(), time.Unix(expires, 0))
+	if b.live[id] == nil {
+		b.live[id] = make(map[*http.Request]context.CancelFunc)
+	}
+	b.live[id][r] = cancel
+	done := func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		cancel()
+		delete(b.live[id], r)
+		if len(b.live[id]) == 0 {
+			delete(b.live, id)
+		}
+	}
+	return id, r.WithContext(ctx), done, true
+}
+
+func (b *browserSessions) revoke(ctx context.Context, id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, err := b.db.ExecContext(ctx, "DELETE FROM browser_sessions WHERE id=?", id); err != nil {
+		return err
+	}
+	for _, cancel := range b.live[id] {
+		cancel()
+	}
+	delete(b.live, id)
+	return nil
+}
+
+func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current string) {
+	const browsers = "/auth/browsers"
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == browsers:
+		list, err := b.list(r.Context())
+		if err != nil {
+			http.Error(w, "브라우저 목록을 읽을 수 없습니다.", 503)
+			return
+		}
+		writeJSON(w, obj{"current": current, "browsers": list})
+	case r.Method == http.MethodGet && r.URL.Path == "/auth/session":
+		writeJSON(w, obj{"current": current})
+	case r.Method == http.MethodPost && r.URL.Path == "/auth/logout" && current != "":
+		if err := b.revoke(r.Context(), current); err != nil {
+			http.Error(w, "로그아웃을 저장할 수 없습니다.", 503)
+			return
+		}
+		setBrowserCookie(w, "", -1)
+		w.WriteHeader(204)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, browsers+"/"):
+		id := strings.TrimPrefix(r.URL.Path, browsers+"/")
+		if len(id) != 24 {
+			http.Error(w, "브라우저 ID를 확인하세요.", 400)
+			return
+		}
+		if _, err := hex.DecodeString(id); err != nil {
+			http.Error(w, "브라우저 ID를 확인하세요.", 400)
+			return
+		}
+		if err := b.revoke(r.Context(), id); err != nil {
+			http.Error(w, "연결을 해제할 수 없습니다.", 503)
+			return
+		}
+		if id == current {
+			setBrowserCookie(w, "", -1)
+		}
+		w.WriteHeader(204)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (b *browserSessions) list(ctx context.Context) ([]browserSession, error) {
+	rows, err := b.db.QueryContext(ctx, "SELECT id,name,created,expires,legacy FROM browser_sessions WHERE expires>? ORDER BY created DESC,id", time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []browserSession{}
+	for rows.Next() {
+		var item browserSession
+		if err = rows.Scan(&item.ID, &item.Name, &item.Created, &item.Expires, &item.Legacy); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}

@@ -22,7 +22,12 @@ func TestGatewayPairIsSingleUseAndOnlyForConfiguredOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	var passed atomic.Int32
-	guard := gate{cfg: Access{Local: 15420}, cookie: cookie}
+	browsers, err := openBrowserSessions(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browsers.db.Close()
+	guard := gate{cfg: Access{Local: 15420}, browsers: browsers}
 	handler := guard.handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		passed.Add(1)
 		w.WriteHeader(204)

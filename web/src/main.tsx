@@ -1,3 +1,4 @@
+import { BrowserSettings } from "./BrowserSettings";
 import { AttentionInbox, invalidateAttention } from "./Attention";
 import { Dashboard } from "./Dashboard";
 import { GlobalTasks, invalidateExecution } from "./Execution";
@@ -326,6 +327,7 @@ function Create({
 }
 function Login({ done }: { done: () => void }) {
   const [code, setCode] = useState(""),
+    [name, setName] = useState(""),
     [error, setError] = useState("");
   return (
     <main className="login">
@@ -334,13 +336,13 @@ function Login({ done }: { done: () => void }) {
         <h1>로컬 브라우저 연결</h1>
         <p>
           터미널에서 <code>./scripts/dev pair</code>를 실행하고 일회용 코드를
-          입력하세요.
+          10분 안에 입력하세요.
         </p>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             try {
-              await api("/auth/pair", { code });
+              await api("/auth/pair", { code, name });
               done();
             } catch (e) {
               setError(String(e));
@@ -354,6 +356,15 @@ function Login({ done }: { done: () => void }) {
               autoComplete="one-time-code"
               value={code}
               onChange={(e) => setCode(e.target.value)}
+            />
+          </label>
+          <label>
+            브라우저 이름 (선택)
+            <input
+              maxLength={64}
+              placeholder="예: 작업용 PC"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
             />
           </label>
           {error && <p role="alert">{error}</p>}
@@ -542,9 +553,25 @@ function App() {
         refreshSurfaces();
       }
     }, options);
-    liveEvents.addEventListener("error", () => {
-      if (live) useStore.setState({ connected: false });
-    }, options);
+    let checkingAuth = false;
+    liveEvents.addEventListener(
+      "error",
+      () => {
+        if (!live) return;
+        useStore.setState({ connected: false });
+        if (!checkingAuth) {
+          checkingAuth = true;
+          void api("/auth/session", undefined, listeners.signal)
+            .catch((e) => {
+              if (live && e.status === 401) setAuth("pair");
+            })
+            .finally(() => {
+              checkingAuth = false;
+            });
+        }
+      },
+      options,
+    );
     liveEvents.addEventListener("summary:snapshot", (e) => {
       if (!live) return;
       const d: Snapshot = JSON.parse((e as MessageEvent).data);
@@ -1098,6 +1125,7 @@ function App() {
           >
             <Server size={16} /> Provider <ChevronRight size={15} />
           </button>
+          <BrowserSettings />
         </DialogContent>
       </Dialog>
     </div>

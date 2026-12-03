@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, daemon_json, wait_until
+from instance import ISOLATED, ROOT, daemon_json, gateway_cookie, wait_until
 
 LIMIT = 40
 
@@ -98,8 +98,7 @@ def gateway(path, status=200):
     assert not access.get("Public"), "History requires the private loopback Gateway"
     connection = http.client.HTTPConnection("127.0.0.1", access["Local"], timeout=18)
     try:
-        cookie = (ROOT / "gateway-cookie").read_text().strip()
-        connection.request("GET", path, headers={"Cookie": "ez_session=" + cookie})
+        connection.request("GET", path, headers={"Cookie": gateway_cookie()})
         with connection.getresponse() as response:
             content = response.read()
             assert response.status == status, (path, response.status, status)

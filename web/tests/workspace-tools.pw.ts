@@ -77,13 +77,14 @@ test("프로젝트와 세션의 파일 및 Git 도구가 작업 경로별로 읽
     }).trim(),
   );
   await page.getByRole("button", { name: "연결하기" }).click();
+  await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
 
   async function register(directory: string): Promise<Project> {
     const response = await page.request.post(base + "/api/projects", {
       headers,
       data: { directory },
     });
-    expect(response.ok()).toBeTruthy();
+    expect(response.status()).toBe(200);
     return response.json();
   }
   const created = await register(main);

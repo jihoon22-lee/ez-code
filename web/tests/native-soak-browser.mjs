@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -20,7 +22,11 @@ const browser = await chromium.launch({
 });
 try {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
-  await context.addCookies([{ url: base, name: "ez_session", value: readFileSync(join(fixtureRoot, "gateway-cookie"), "utf8").trim(), httpOnly: true }]);
+  const scripts = fileURLToPath(new URL("../../scripts/", import.meta.url));
+  const cookie = execFileSync("python3", ["-c",
+    "from instance import gateway_cookie; print(gateway_cookie().removeprefix('ez_session='))"],
+    {cwd:scripts, encoding:"utf8"}).trim();
+  await context.addCookies([{url:base, name:"ez_session", value:cookie, httpOnly:true}]);
   const page = await context.newPage();
   await page.addInitScript(([first, second]) => {
     const tabs = [first, second];

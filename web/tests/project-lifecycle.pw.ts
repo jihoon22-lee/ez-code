@@ -336,6 +336,10 @@ test("개요와 등록 해제는 승인·질문 대기 및 확인 불가 상태�
     session("permission", "권한 대기 세션", 1, 0),
     session("question", "질문 대기 세션", 0, 1),
   ];
+  // The finite SSE fixture reconnects between snapshots; its browser remains paired.
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { current: "fixture-browser" } }),
+  );
   await page.route("**/api/state", (route) => route.fulfill({ json: state }));
   await page.route("**/api/events?multiplex=1*", (route) =>
     route.fulfill({

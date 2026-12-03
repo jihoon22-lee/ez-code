@@ -50,9 +50,13 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 			http.Error(w, "Daemon 업데이트 중입니다.", http.StatusServiceUnavailable)
 			return
 		}
-		if _, err := a.db.ExecContext(r.Context(), `UPDATE release_activity SET watermark=watermark+1 WHERE id=1`); err != nil {
-			http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
-			return
+		// A preview mutates only the in-memory offer set. Keep its fence while
+		// avoiding a durable mark that would disqualify a safe DB rollback.
+		if !volatileWorkflowOffer(next, r) {
+			if _, err := a.db.ExecContext(r.Context(), `UPDATE release_activity SET watermark=watermark+1 WHERE id=1`); err != nil {
+				http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -102,4 +106,19 @@ func releaseReadOnlyLookup(r *http.Request) bool {
 	}
 	parts := strings.Split(r.URL.EscapedPath(), "/")
 	return len(parts) == 6 && parts[1] == "api" && parts[2] == "workspaces" && parts[3] != "" && parts[4] == "github" && (parts[5] == "issues" || parts[5] == "pulls")
+}
+
+func volatileWorkflowOffer(next http.Handler, r *http.Request) bool {
+	mux, ok := next.(*http.ServeMux)
+	if !ok {
+		return false
+	}
+	_, pattern := mux.Handler(r)
+	switch pattern {
+	case "POST /api/workflows/preview", "DELETE /api/workflows/previews/{preview}",
+		"POST /api/workflows/{workflow}/tasks/{task}/return-preview",
+		"POST /api/workflows/{workflow}/proposals/{proposal}/preview":
+		return true
+	}
+	return false
 }

@@ -494,6 +494,13 @@ def main():
             gateway_json(path)["messages"] == messages
             for path, messages in timeline.items()
         )
+        preview = api("/api/workflows/preview", {
+            "source": gateway_json(v1_path)["session"]["key"],
+            "goal": "Preview without dispatch",
+            "steps": [{"workspace": workspace, "provider": "provider-v1",
+                       "model": "demo/demo", "agent": "build"}],
+        })
+        api("/api/workflows/previews/" + preview["preview"], method="DELETE")
         command("rollback", "daemon")
         assert (
             sqlite_state() == schema

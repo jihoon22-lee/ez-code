@@ -342,7 +342,11 @@ def main():
         return
     if command == "pair":
         value = secrets.token_hex(12)
-        (root / "pair-code").write_text(value)
+        with (root / "pair.lock").open("a") as pairing:
+            fcntl.flock(pairing, fcntl.LOCK_EX)
+            temp = root / "pair-code.tmp"
+            temp.write_text(value)
+            temp.replace(root / "pair-code")
         print(value)
         return
     if command == "stop":

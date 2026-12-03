@@ -1,4 +1,8 @@
+import fcntl
+import functools
 import http.client
+import subprocess
+from http.cookies import SimpleCookie
 import json
 import os
 import signal
@@ -91,10 +95,30 @@ def gateway():
     return http.client.HTTPConnection("127.0.0.1", access["Local"], timeout=10)
 
 
+@functools.lru_cache(maxsize=1)
 def gateway_cookie():
     if not ISOLATED:
         raise RuntimeError("Requires a private test instance")
-    return "ez_session=" + (ROOT / "gateway-cookie").read_text().strip()
+    # Multiple monitors may pair while a new test Gateway is coming online.
+    # Keep code issue and exchange together across fixture processes.
+    with (ROOT / "test-pair.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        code = subprocess.check_output([Path(__file__).with_name("dev"), "pair"], text=True).strip()
+        connection = gateway()
+        try:
+            origin = f"http://127.0.0.1:{connection.port}"
+            connection.request(
+                "POST", "/auth/pair", json.dumps({"code": code}),
+                {"Content-Type": "application/json", "Origin": origin},
+            )
+            with connection.getresponse() as response:
+                if response.status != 204:
+                    raise RuntimeError("Isolated browser pairing failed")
+                cookies = SimpleCookie()
+                cookies.load(response.getheader("Set-Cookie", ""))
+                return "ez_session=" + cookies["ez_session"].value
+        finally:
+            connection.close()
 
 
 def gateway_json(path):
