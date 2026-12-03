@@ -504,28 +504,49 @@ func (p *Provider) messages(ctx context.Context, id string) ([]Message, error) {
 		slices.Reverse(items)
 	}
 	result := []Message{}
-	for _, x := range items {
-		m := object(x)
-		info := object(m["info"])
-		parts := rows(m["parts"])
-		msg := Message{str(info["id"]), str(info["role"]), ""}
-		if p.v2() {
-			msg = Message{str(m["id"]), str(m["type"]), str(m["text"])}
-			parts = rows(m["content"])
+	for _, item := range items {
+		if message, visible := p.messageProjection(object(item)); visible {
+			result = append(result, message)
 		}
-		if msg.Role != "user" && msg.Role != "assistant" {
-			continue
-		}
-		for _, part := range parts {
-			b := object(part)
-			if b["type"] == "text" {
-				msg.Text += str(b["text"])
-			}
-		}
-		result = append(result, msg)
 	}
 	return result, nil
 }
+
+func (p *Provider) messageProjection(item obj) (Message, bool) {
+	info := object(item["info"])
+	parts := rows(item["parts"])
+	message := Message{str(info["id"]), str(info["role"]), ""}
+	if p.v2() {
+		message = Message{str(item["id"]), str(item["type"]), str(item["text"])}
+		parts = rows(item["content"])
+	}
+	if message.Role != "user" && message.Role != "assistant" {
+		return Message{}, false
+	}
+	var text strings.Builder
+	text.WriteString(message.Text)
+	for _, value := range parts {
+		part := object(value)
+		if part["type"] == "text" {
+			text.WriteString(str(part["text"]))
+		}
+	}
+	message.Text = text.String()
+	return message, true
+}
+
+func (p *Provider) nativeMessage(ctx context.Context, session, id string) (obj, error) {
+	value, err := p.call(ctx, http.MethodGet, p.sessionPath(session)+"/message/"+url.PathEscape(id), nil)
+	if err != nil {
+		return nil, err
+	}
+	item := object(p.unwrap(value))
+	if p.historyItemID(item, session) != id {
+		return nil, errors.New("invalid native message ownership")
+	}
+	return item, nil
+}
+
 func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj)) error {
 	r, err := p.request(ctx, "GET", p.path("/global/event", "/api/event"), nil)
 	if err != nil {

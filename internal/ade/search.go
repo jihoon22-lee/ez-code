@@ -1,0 +1,155 @@
+package ade
+
+import (
+	"cmp"
+	"net/http"
+	"slices"
+	"strings"
+)
+
+type searchResult struct {
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Project   string `json:"project"`
+	Session   string `json:"session,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	Status    string `json:"status,omitempty"`
+	updated   int64
+	score     int
+}
+
+func (s *State) search(w http.ResponseWriter, r *http.Request) {
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if len(query) > 512 {
+		http.Error(w, "검색어를 줄여 주세요.", 400)
+		return
+	}
+	words := strings.Fields(query)
+	items := []searchResult{}
+	match := func(item searchResult, metadata ...string) {
+		title := strings.ToLower(item.Title)
+		text := strings.ToLower(strings.Join(append(metadata, item.Title, item.ID, item.Project, item.Provider, item.Status), " "))
+		for _, word := range words {
+			if !strings.Contains(text, word) {
+				return
+			}
+		}
+		if query != "" {
+			switch {
+			case title == query || strings.EqualFold(item.ID, query):
+				item.score = 3
+			case strings.HasPrefix(title, query):
+				item.score = 2
+			case strings.Contains(title, query):
+				item.score = 1
+			}
+		}
+		items = append(items, item)
+	}
+	s.mu.Lock()
+	for _, project := range s.projects {
+		paths := []string{project.Repository, "프로젝트"}
+		for _, ws := range project.Workspaces {
+			paths = append(paths, ws.Directory)
+		}
+		match(searchResult{Kind: "project", ID: project.ID, Title: project.Name, Project: project.ID}, paths...)
+	}
+	for key, session := range s.sessions {
+		project := s.projects[session.Project]
+		ws, ok := project.workspace(session.Workspace)
+		if !ok {
+			continue
+		}
+		provider := s.providers[session.Provider]
+		if provider == nil {
+			continue
+		}
+		status := session.Status
+		if !s.health[session.Provider].API {
+			status = "offline"
+		}
+		base := searchResult{Kind: "session", ID: key, Title: session.Title, Project: project.ID, Session: key, Workspace: ws.ID, Provider: session.Provider, Status: status, updated: session.Updated}
+		match(base, project.Name, ws.Directory, provider.Name, session.Native, searchStatus(status), "세션")
+		record := s.executions[key]
+		if record == nil {
+			continue
+		}
+		for _, entry := range record.tracker.rows {
+			item := base
+			item.Kind, item.ID, item.Status, item.updated = "task", entry.ID, entry.Status, entry.Observed
+			label := searchTaskKind(entry.Kind)
+			item.Title = entry.Title
+			if item.Title == "" {
+				item.Title = session.Title + " · " + label
+			}
+			match(item, session.Title, project.Name, provider.Name, ws.Directory, label, entry.Kind, searchStatus(entry.Status), "작업")
+		}
+	}
+	revision := s.revision
+	s.mu.Unlock()
+	slices.SortFunc(items, func(a, b searchResult) int {
+		if n := cmp.Compare(b.score, a.score); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(b.updated, a.updated); n != 0 {
+			return n
+		}
+		if n := strings.Compare(a.Kind, b.Kind); n != 0 {
+			return n
+		}
+		if n := strings.Compare(a.Session, b.Session); n != 0 {
+			return n
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	// Reserve room for all three result types, even when a single session
+	// has a long history of tool calls matching the same query.
+	selected := make([]searchResult, 0, min(60, len(items)))
+	counts := map[string]int{}
+	for _, item := range items {
+		if counts[item.Kind] >= 20 {
+			continue
+		}
+		counts[item.Kind]++
+		selected = append(selected, item)
+	}
+	writeJSON(w, obj{"items": selected, "total": len(items), "revision": revision})
+}
+func searchStatus(status string) string {
+	switch status {
+	case "idle":
+		return "대기"
+	case "busy", "running":
+		return "실행 중"
+	case "succeeded":
+		return "완료 성공"
+	case "failed":
+		return "실패 오류"
+	case "interrupted":
+		return "중단"
+	case "offline":
+		return "오프라인"
+	case "retry":
+		return "재시도"
+	case "unknown":
+		return "확인 불가"
+	}
+	return status
+}
+func searchTaskKind(kind string) string {
+	switch kind {
+	case "run":
+		return "실행"
+	case "step":
+		return "단계"
+	case "job":
+		return "백그라운드 작업"
+	case "tool":
+		return "도구"
+	case "subagent":
+		return "하위 세션"
+	}
+	return kind
+}

@@ -1,0 +1,22 @@
+.conversation {
+  min-height: 0;
+  min-width: 0;
+}
+.conversation .conversation-older {
+  flex: none;
+  align-self: flex-start;
+  padding: 6px 0;
+  color: var(--mint);
+  font-size: 12px;
+}
+.conversation .conversation-error {
+  flex: none;
+  gap: 6px;
+  padding: 6px;
+}
+.conversation-error span {
+  overflow-wrap: anywhere;
+}
+.conversation-error button {
+  flex: none;
+}

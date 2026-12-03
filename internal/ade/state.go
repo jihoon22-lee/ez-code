@@ -35,9 +35,9 @@ type Health struct {
 	Stream  bool `json:"stream"`
 }
 type Event struct {
-	Seq       uint64
-	Key, Kind string
-	Data      json.RawMessage
+	Seq                      uint64
+	Key, Kind, ProviderEpoch string
+	Data                     json.RawMessage
 }
 type scopeRefresh struct {
 	sync.Mutex
@@ -101,7 +101,13 @@ func (s *State) emit(key, kind string, data any) {
 	}
 	b, _ := json.Marshal(data)
 	s.revision++
-	s.history = append(s.history, Event{s.revision, key, kind, b})
+	entry := Event{Seq: s.revision, Key: key, Kind: kind, Data: b}
+	if key != "" {
+		if p := s.providers[s.sessions[key].Provider]; p != nil {
+			entry.ProviderEpoch = p.epoch
+		}
+	}
+	s.history = append(s.history, entry)
 	if len(s.history) > 512 {
 		s.history = s.history[1:]
 	}
@@ -675,9 +681,27 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 	}
 	// Send only selected session detail notices; canonical history comes from native REST.
 	if strings.HasPrefix(typ, "message.") || strings.HasPrefix(typ, "session.") {
-		s.emit(key, "detail", obj{"key": key})
+		notice := obj{"key": key}
+		if mid := eventMessageID(typ, data); mid != "" {
+			notice["messageID"] = mid
+		}
+		s.emit(key, "detail", notice)
 	}
 	return nil
+}
+
+// V1 message metadata and parts refer to the same Native message, while V2
+// session events identify the assistant message directly.
+func eventMessageID(typ string, data obj) string {
+	for _, value := range []any{data["assistantMessageID"], data["messageID"], object(data["part"])["messageID"]} {
+		if id := str(value); id != "" {
+			return id
+		}
+	}
+	if typ == "message.updated" {
+		return str(object(data["info"])["id"])
+	}
+	return ""
 }
 func (s *State) eventScope(p *Provider, event, data obj, row Session) *Provider {
 	directory := str(event["directory"])
@@ -723,6 +747,24 @@ func statusSurface(owner, label string, structure bool) []obj {
 }
 func (s *State) events(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("session")
+	detailOnly := r.URL.Query().Get("detailOnly") == "1"
+	detailEpoch := ""
+	if detailOnly {
+		s.mu.Lock()
+		row, ok := s.sessions[key]
+		if p := s.providers[row.Provider]; p != nil {
+			detailEpoch = p.epoch
+		}
+		s.mu.Unlock()
+		if want := r.URL.Query().Get("epoch"); want != "" && want != detailEpoch {
+			http.Error(w, "Provider 세대가 변경되었습니다.", 409)
+			return
+		}
+		if key == "" || !ok {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	cursor := r.Header.Get("Last-Event-ID")
 	if cursor == "" {
 		cursor = r.URL.Query().Get("after")
@@ -744,25 +786,42 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 	defer heartbeat.Stop()
 	for {
 		s.mu.Lock()
+		if detailOnly {
+			row, ok := s.sessions[key]
+			p := s.providers[row.Provider]
+			if !ok || p == nil || p.epoch != detailEpoch {
+				s.mu.Unlock()
+				return
+			}
+		}
 		wake := s.wake
 		rev := s.revision
 		reset := epoch != s.generation || seq > rev || len(s.history) > 0 && seq+1 < s.history[0].Seq
 		var snapshot []byte
 		var pending []Event
+		resetEvent := "snapshot"
 		if reset {
-			snapshot, _ = json.Marshal(s.snapshot())
+			if detailOnly {
+				resetEvent = "resync"
+				snapshot, _ = json.Marshal(obj{"key": key, "revision": rev})
+			} else {
+				snapshot, _ = json.Marshal(s.snapshot())
+			}
 			epoch = s.generation
 		} else {
-			for _, e := range s.history {
-				if e.Seq > seq && (e.Key == "" || e.Key == key) {
-					pending = append(pending, e)
+			for _, event := range s.history {
+				if event.Seq <= seq {
+					continue
+				}
+				if event.Key == key && (!detailOnly || event.ProviderEpoch == detailEpoch) || event.Key == "" && (!detailOnly || event.Kind == "resync") {
+					pending = append(pending, event)
 				}
 			}
 		}
 		s.mu.Unlock()
 		_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		if reset {
-			if send(rev, "snapshot", snapshot) != nil {
+			if send(rev, resetEvent, snapshot) != nil {
 				return
 			}
 		} else {
