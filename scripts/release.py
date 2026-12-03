@@ -191,10 +191,20 @@ def wait(check, timeout, message):
 
 
 def write_go_notices(source, web):
-    goroot = Path(subprocess.check_output(["go", "env", "GOROOT"], cwd=source, text=True).strip())
+    goroot = Path(
+        subprocess.check_output(["go", "env", "GOROOT"], cwd=source, text=True).strip()
+    )
     modules = subprocess.check_output(
-        ["go", "list", "-deps", "-f", "{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}", "./cmd/ez-code"],
-        cwd=source, text=True,
+        [
+            "go",
+            "list",
+            "-deps",
+            "-f",
+            "{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}",
+            "./cmd/ez-code",
+        ],
+        cwd=source,
+        text=True,
     ).splitlines()
     with (web / "go-third-party-licenses.txt").open("w", encoding="utf-8") as out:
         out.write("Go standard library\n\n" + (goroot / "LICENSE").read_text() + "\n")
@@ -203,13 +213,39 @@ def write_go_notices(source, web):
             if not version:
                 continue
             sources = sorted(
-                file for file in Path(folder).iterdir()
-                if file.is_file() and file.name.lower().startswith(("license", "copying", "notice", "patents"))
+                file
+                for file in Path(folder).iterdir()
+                if file.is_file()
+                and file.name.lower().startswith(
+                    ("license", "copying", "notice", "patents")
+                )
             )
             require(sources, f"No packaged license found for {name} {version}")
             for file in sources:
                 out.write(f"\n{name} {version} — {file.name}\n\n")
                 out.write(file.read_text(encoding="utf-8", errors="replace") + "\n")
+
+
+def checkout_commit(repo, commit, source):
+    # Branch cloning omits a detached or otherwise unadvertised local commit
+    # when the input repository is shallow. Fetch the verified object itself.
+    subprocess.run(["git", "init", "--quiet", "--", source], check=True)
+    git = ["git", "-c", "core.hooksPath=/dev/null", "-C", source]
+    subprocess.run(
+        [
+            *git,
+            "fetch",
+            "--quiet",
+            "--depth=1",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--",
+            repo,
+            commit,
+        ],
+        check=True,
+    )
+    subprocess.run([*git, "checkout", "--quiet", "--detach", commit], check=True)
 
 
 def build(repo, args):
@@ -236,35 +272,7 @@ def build(repo, args):
     with tempfile.TemporaryDirectory(prefix="ez-release-source-") as private:
         private = Path(private)
         source = private / "source"
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "clone",
-                "--quiet",
-                "--no-hardlinks",
-                "--no-checkout",
-                "--",
-                repo,
-                source,
-            ],
-            check=True,
-        )
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-C",
-                source,
-                "checkout",
-                "--quiet",
-                "--detach",
-                commit,
-            ],
-            check=True,
-        )
+        checkout_commit(repo, commit, source)
         require(
             subprocess.check_output(["git", "-C", source, "status", "--porcelain"])
             == b"",

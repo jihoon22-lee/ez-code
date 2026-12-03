@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from release import checkout_commit
+
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -115,22 +117,7 @@ def main():
     root = Path(tempfile.mkdtemp(prefix="ez-release-test-"))
     try:
         source = root / "source"
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "clone",
-                "--quiet",
-                "--no-hardlinks",
-                "--no-checkout",
-                "--",
-                REPO,
-                source,
-            ],
-            check=True,
-        )
-        git(source, "checkout", "--quiet", "--detach", revision)
+        checkout_commit(REPO, revision, source)
         outputs = artifacts(source, root)
         selections = (
             ("both", "v1", "v2") if args.providers == "all" else (args.providers,)
