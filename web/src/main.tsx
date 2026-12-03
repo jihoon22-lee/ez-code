@@ -406,7 +406,7 @@ function App() {
   const collectionName = collection === "running" ? "실행 중인 세션" : "고정 세션";
   const toolsView = showTools && project && <Suspense fallback={<p role="status">도구를 여는 중…</p>}>
     <WorkspaceTools key={JSON.stringify([project.id, key])} project={project} initial={active?.workspace}
-      session={active?.title} sessionKey={active?.key} mobile={narrow} close={() => setDockOpen(false)}
+      session={active?.title} sessionKey={active?.key} mobile={narrow} close={() => setDockOpen(false)} home={() => { setDockOpen(false); changeProject(""); }}
       returnFocus={() => (document.querySelector<HTMLButtonElement>(".session-pane[data-focused=true] .tools-trigger")
         ?? toolsTrigger.current)?.focus()} />
   </Suspense>;
@@ -654,24 +654,11 @@ function App() {
               {!project && !collection && <details className="overview-history" open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
                 <summary>실행 및 위임 기록</summary>
                 {historyOpen && <>
-              {!project && (
-                <Suspense fallback={null}>
-                  <WorkflowList key={generation} events={liveEvents} projects={projects} openSession={choose} />
-                </Suspense>
-              )}
-              {!project && (
-                <GlobalTasks
-                  events={liveEvents}
-                  generation={generation}
-                  projects={projects}
-                  sessions={sessions}
-                  providers={providers}
-                  openSession={(session) => {
-                    setProjectID(session.project);
-                    choose(session.key);
-                  }}
-                />
-              )}
+                  <GlobalTasks events={liveEvents} generation={generation} projects={projects}
+                    sessions={sessions} providers={providers} openSession={(session) => choose(session.key, session.project)} />
+                  <Suspense fallback={null}>
+                    <WorkflowList key={generation} events={liveEvents} projects={projects} openSession={choose} />
+                  </Suspense>
                 </>}
               </details>}
             </section>

@@ -6,7 +6,7 @@ import {
   Folder,
   GitBranch,
   GitPullRequest,
-  Terminal, X,
+  Terminal, X, Home,
 } from "lucide-react";
 import { api, type Project } from "./state";
 import { usePreference } from "./shell-preferences";
@@ -528,9 +528,9 @@ function RemoteMetadata({ item }: { item: RemoteItem }) {
   );
 }
 
-export function WorkspaceTools({ project, initial, session, sessionKey, mobile, close, returnFocus }: {
+export function WorkspaceTools({ project, initial, session, sessionKey, mobile, close, home, returnFocus }: {
   project: Project; initial?: string; session?: string; sessionKey?: string;
-  mobile: boolean; close: () => void; returnFocus: () => void;
+  mobile: boolean; close: () => void; home: () => void; returnFocus: () => void;
 }) {
   const scope = JSON.stringify([project.id, sessionKey ?? ""]);
   const [savedWorkspace, setWorkspace] = usePreference("ez.tools.workspace." + scope, initial);
@@ -556,13 +556,13 @@ export function WorkspaceTools({ project, initial, session, sessionKey, mobile, 
           <label>
             작업 경로
             <select
-              aria-label="도구 작업 경로"
+              aria-label="도구 작업 경로" title={workspace?.directory}
               value={workspace?.id ?? ""}
               onChange={(e) => setWorkspace(e.target.value)}
             >
               {project.workspaces.map((work) => (
                 <option key={work.id} value={work.id}>
-                  {work.directory}
+                  {work.directory.split("/").filter(Boolean).at(-1) ?? "/"}{project.workspaces.length > 1 ? " · " + work.directory : ""}
                 </option>
               ))}
             </select>
@@ -617,6 +617,7 @@ export function WorkspaceTools({ project, initial, session, sessionKey, mobile, 
   </>;
   if (mobile) return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
     <DialogContent title="작업 경로 도구" className="modal workspace-modal tools-sheet"
+      titleAction={<button className="icon" aria-label="전체 프로젝트 개요" onClick={home}><Home size={16} /></button>}
       onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus(); }}>{content}</DialogContent>
   </Dialog>;
   return <section className="workspace-dock" aria-label="작업 경로 도구" onKeyDown={(event) => {

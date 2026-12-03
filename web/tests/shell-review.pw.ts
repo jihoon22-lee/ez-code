@@ -7,6 +7,7 @@ import type { Project, Session, Snapshot } from "../src/state";
 import { workspacePanel } from "./shell-controls";
 
 test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널을 오간다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
   test.setTimeout(150000);
   const root = realpathSync(process.env.EZ_CODE_INSTANCE_ROOT!);
   const access = JSON.parse(readFileSync(join(root, "access.json"), "utf8"));
@@ -109,6 +110,10 @@ test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널
         await expect(draft).toBeVisible(); await capture("conversation");
         await page.getByRole("button", { name: "전체 프로젝트 개요" }).click();
         await expect(page.getByTestId("overview-surface")).not.toHaveText("연결 중");
+        if (narrow) {
+          const projectLabel = page.locator(".dashboard-project").filter({ hasText: names[0] }).locator("button small");
+          expect(await projectLabel.evaluate((node) => node.getBoundingClientRect().height)).toBeLessThan(28);
+        }
         await capture("overview");
         if (narrow) await page.getByRole("button", { name: "세션 목록 열기" }).click();
         await expect(row(a)).toBeVisible(); await capture("tree");

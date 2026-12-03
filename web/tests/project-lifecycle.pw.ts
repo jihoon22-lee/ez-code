@@ -201,7 +201,7 @@ test("등록 해제는 실행 중인 작업을 보호하고 두 작업 경로의
     await expect(globalHeading).toBeVisible();
     const activeTask = page
       .locator(".task-list")
-      .locator("button.session").filter({ hasText: second.title });
+      .getByRole("button", { name: new RegExp(second.title) });
     await activeTask.click();
     await expect(activeHeading).toBeVisible();
     await page.reload();

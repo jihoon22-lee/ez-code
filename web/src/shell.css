@@ -78,7 +78,7 @@ aside { padding: 16px 10px 8px; width: clamp(238px, 19vw, 310px); }
 .workspace-dock .workspace-context { display: grid; gap: 5px; }
 .workspace-dock .workspace-context p { padding: 0; }
 .workspace-dock select { max-width: 100%; background: var(--panel); color: var(--text); }
-@container (max-width: 540px) {
+@container (max-width: 380px) {
   .workspace-dock .workspace-local { grid-template-columns: 1fr; grid-template-rows: minmax(75px, 1fr) minmax(0, 2fr); }
 }
 .dock-divider { width: 5px; background: var(--border); }
@@ -116,9 +116,14 @@ aside { padding: 16px 10px 8px; width: clamp(238px, 19vw, 310px); }
 .history article p { font-size: 14px; line-height: 1.7; }
 @media (max-width: 760px) {
   .overview .dashboard-project { flex-wrap: wrap; gap: 1px; }
-  .overview .dashboard-project .surface { padding-inline: 4px; font-size: 11px; }
+  .overview .dashboard-project button { flex: 0 0 100%; }
+  .overview .dashboard-project button small { white-space: nowrap; }
+  .overview .dashboard-project .surface { padding: 0 4px 5px 25px; font-size: 11px; color: var(--muted); }
 }
 
 .many-sessions { overflow-y: auto; max-height: 65dvh; }
 .recent button > strong, .recent button > code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat .session-details-body { max-height: 30dvh; overflow: auto; }
+
+.tools-sheet .line > h2 { margin-right: auto; }
+.workspace-context select { display: block; width: 100%; min-width: 0; }
