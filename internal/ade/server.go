@@ -95,6 +95,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	defer registry.db.Close()
 	s.registry = registry
+	admission, err := openReleaseAdmission(registry.db)
+	if err != nil {
+		return err
+	}
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
@@ -142,6 +146,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.dashboardRoutes(mux)
 	s.executionRoutes(mux)
 	s.historyRoutes(mux)
+	mux.HandleFunc("GET /ipc/update/admission", admission.status)
+	mux.HandleFunc("POST /ipc/update/admission", admission.change)
 	s.managedTrees.routes(mux)
 	s.workflows.routes(mux)
 	s.background.Go(func() { s.workflows.run(ctx) })
@@ -156,7 +162,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces", "workflows", "parallel-review"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
+		writeJSON(w, obj{"version": ipcVersion, "features": daemonFeatures, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {
@@ -436,7 +442,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		w.WriteHeader(204)
 	})
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
 	err = srv.Serve(l)

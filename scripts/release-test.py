@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""Exercise released artifacts against both pinned runtimes in a disposable instance."""
+
+import argparse
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import shlex
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import quote
+
+from instance import (
+    ISOLATED,
+    ROOT,
+    gateway,
+    gateway_cookie,
+    gateway_json,
+    identities,
+    wait_until,
+)
+from instance import daemon_json as api
+from release import PROVIDER_VERSIONS, digest, restore, sqlite_copy, verify
+
+CONTROL = Path(__file__).with_name("dev")
+
+
+def command(*words, fail=None):
+    result = subprocess.run(
+        [CONTROL, "release", *map(str, words)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if fail is not None:
+        assert result.returncode != 0 and fail in result.stderr, (
+            words,
+            result.stdout,
+            result.stderr,
+        )
+    else:
+        assert result.returncode == 0, (words, result.stdout, result.stderr)
+    return result.stdout
+
+
+def ready():
+    rows = api("/api/state")["providers"]
+    return len(rows) == 2 and all(
+        row["lifecycle"] == "running" and all(row["health"].values()) for row in rows
+    )
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = payload["messages"]
+        continuation = any(message["role"] == "tool" for message in messages)
+        with self.server.calls_lock:
+            self.server.calls += 1
+        send_job = "release background fixture" in str(messages) and not continuation
+        if send_job:
+            tools = {item["function"]["name"] for item in payload.get("tools", [])}
+            if "shell" not in tools:
+                self.send_error(422, "Pinned shell tool is not available")
+                return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def send(delta, finish=None):
+            event = {
+                "id": "release-fixture",
+                "object": "chat.completion.chunk",
+                "model": "release-fixture",
+                "created": int(time.time()),
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }
+            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+        send({"role": "assistant"})
+        if send_job:
+            logfile = shlex.quote(str(ROOT / "release-background-go"))
+            send(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_release_background",
+                            "type": "function",
+                            "function": {
+                                "name": "shell",
+                                "arguments": json.dumps(
+                                    {
+                                        "command": f"while [ ! -f {logfile} ]; do sleep 0.1; done; printf release-job-done",
+                                        "background": True,
+                                    }
+                                ),
+                            },
+                        }
+                    ]
+                }
+            )
+            send({}, "tool_calls")
+        else:
+            send({"content": "Pinned V2 fixture completed."})
+            send({}, "stop")
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def configure_model(server):
+    path = ROOT / "providers.json"
+    providers = json.loads(path.read_text())
+    v2 = next(row for row in providers if row["protocol"] == "v2")
+    profile = Path(v2["profile"])
+    assert profile.is_relative_to(ROOT)
+    config = {
+        "update": "disable",
+        "automations": False,
+        "share": "disabled",
+        "providers": {
+            "demo": {
+                "name": "Release fixture",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1"},
+                "models": {"demo": {}},
+            }
+        },
+        "permissions": [{"action": "shell", "resource": "*", "effect": "allow"}],
+    }
+    (profile / "config/release-fixture.json").write_text(json.dumps(config))
+    v2["nativeConfig"] = "release-fixture.json"
+    path.write_text(json.dumps(providers))
+
+
+def new_session(provider_prefix, project, title):
+    p = next(
+        row
+        for row in api("/api/state")["providers"]
+        if row["version"].startswith(provider_prefix)
+    )
+    row = api(
+        "/api/sessions",
+        {
+            "provider": p["id"],
+            "project": project["id"],
+            "workspace": project["workspaces"][0]["id"],
+            "agent": "build",
+            "model": "demo/demo",
+            "title": title,
+        },
+    )
+    return "/api/sessions/" + quote(row["key"], safe="")
+
+
+def active_execution(path, kind, status):
+    return next(
+        (
+            row
+            for row in gateway_json(path + "/execution")["items"]
+            if row["kind"] == kind and row["status"] == status
+        ),
+        None,
+    )
+
+
+def confirm_browser_cookie(cookie):
+    connection = gateway()
+    try:
+        connection.request("GET", "/api/state", headers={"Cookie": cookie})
+        response = connection.getresponse()
+        assert response.status == 200
+        response.read()
+        connection.request(
+            "POST",
+            "/api/sessions",
+            "{}",
+            headers={
+                "Cookie": cookie,
+                "Content-Type": "application/json",
+                "Origin": "https://untrusted.invalid",
+            },
+        )
+        response = connection.getresponse()
+        assert response.status == 403
+        response.read()
+    finally:
+        connection.close()
+
+
+def gateway_version(directory):
+    manifest = verify(directory)
+    connection = gateway()
+    try:
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        assert (
+            hashlib.sha256(response.read()).hexdigest()
+            == manifest["files"]["web/index.html"]
+        )
+    finally:
+        connection.close()
+    pid = json.loads((ROOT / "gateway.pid").read_text())["pid"]
+    expected = ROOT / "releases" / manifest["version"] / "ez-code"
+    assert Path(f"/proc/{pid}/exe").resolve() == expected
+    return pid
+
+
+def assert_daemon_version(version):
+    pid = api("/ipc")["pid"]
+    assert Path(f"/proc/{pid}/exe").resolve() == ROOT / "releases" / version / "ez-code"
+
+
+def sqlite_state():
+    with contextlib.closing(sqlite3.connect(ROOT / "projects.sqlite")) as conn:
+        return (
+            conn.execute("PRAGMA user_version").fetchone()[0],
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE name='release_fixture_migration'"
+            ).fetchone(),
+        )
+
+
+def terminal_start(workspace):
+    path = f"/api/workspaces/{workspace}/terminals"
+    term = api(path, {"cols": 80, "rows": 22})
+    path += "/" + term["id"]
+
+    def send(text):
+        api(
+            path + "/input",
+            {"epoch": term["epoch"], "data": base64.b64encode(text.encode()).decode()},
+        )
+
+    send("echo $$ > release-pty-pid\n")
+    return path, send, term
+
+
+def check_wal_backup():
+    with tempfile.TemporaryDirectory(prefix="ez-release-wal-") as directory:
+        root = Path(directory)
+        source = root / "projects.sqlite"
+        snapshot = root / "snapshot.sqlite"
+        with contextlib.closing(sqlite3.connect(source)) as writer:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.execute("CREATE TABLE rows (id INTEGER)")
+            writer.execute("INSERT INTO rows VALUES(1)")
+            writer.commit()
+            assert (root / "projects.sqlite-wal").stat().st_size > 0
+            writer.execute("INSERT INTO rows VALUES(2)")
+            sqlite_copy(source, snapshot)
+            with contextlib.closing(sqlite3.connect(snapshot)) as reader:
+                assert reader.execute("SELECT id FROM rows").fetchall() == [(1,)]
+            writer.commit()
+        restore(root, snapshot)
+        with contextlib.closing(sqlite3.connect(source)) as reader:
+            assert reader.execute("SELECT id FROM rows").fetchall() == [(1,)]
+
+
+def check_runtime_checksum(artifact):
+    with tempfile.TemporaryDirectory(prefix="ez-release-pins-") as directory:
+        root = Path(directory)
+        pinned = root / "pins" / "opencode-v1.19.6"
+        pinned.mkdir(parents=True)
+        (pinned / "opencode").write_text("altered executable")
+        (pinned / "release.json").write_text(
+            json.dumps(
+                {
+                    "digest": "sha256:" + "a" * 64,
+                    "binary": "opencode",
+                    "files": {"opencode": "b" * 64},
+                }
+            )
+        )
+        target = root / "instance"
+        result = subprocess.run(
+            [CONTROL, "release", "install", artifact, "--runtimes", pinned.parent],
+            text=True,
+            capture_output=True,
+            check=False,
+            env={**os.environ, "EZ_CODE_INSTANCE_ROOT": str(target)},
+        )
+        assert (
+            result.returncode != 0
+            and "Native runtime checksum mismatch" in result.stderr
+        ), result.stderr
+        assert not (target / "release-daemon.json").exists()
+        assert not (target / "runtimes" / pinned.name).exists()
+
+
+def check_single_provider(args):
+    protocol = args.providers
+    version = PROVIDER_VERSIONS[protocol]
+    runtime = f"opencode-v{version}"
+    with tempfile.TemporaryDirectory(prefix="ez-release-one-pin-") as directory:
+        runtimes = Path(directory)
+        (runtimes / runtime).symlink_to((args.runtimes / runtime).resolve(strict=True))
+        command(
+            "install", args.baseline, "--runtimes", runtimes, "--providers", protocol
+        )
+    config = json.loads((ROOT / "providers.json").read_text())
+    assert [(row["protocol"], row["version"]) for row in config] == [
+        (protocol, version)
+    ]
+    assert sorted(item.name for item in (ROOT / "runtimes").iterdir()) == [runtime]
+    assert sorted(item.name for item in (ROOT / "profiles").iterdir()) == [
+        f"provider-{protocol}"
+    ]
+    candidate = verify(args.candidate)["version"]
+    command("stage", args.candidate)
+    try:
+        subprocess.run([CONTROL, "start"], check=True)
+
+        def selected_ready():
+            rows = api("/api/state")["providers"]
+            return (
+                len(rows) == 1
+                and rows[0]["version"] == version
+                and rows[0]["lifecycle"] == "running"
+                and all(rows[0]["health"].values())
+            )
+
+        wait_until(
+            selected_ready, timeout=75, message=f"{protocol} did not become ready"
+        )
+        persisted = digest(ROOT / "providers.json")
+        project = api("/api/state")["projects"][0]
+        path = new_session(version, project, f"Single Provider release {protocol}")
+        api(path + "/prompt", {"text": "Verify the single Provider release."})
+        wait_until(
+            lambda: "완료했습니다." in str(gateway_json(path)["messages"]), timeout=30
+        )
+        wait_until(
+            lambda: api("/ipc/update-readiness?proof=release")["ready"], timeout=60
+        )
+        timeline = gateway_json(path)["messages"]
+        connection = identities()
+        command("activate", "gateway", candidate)
+        assert identities() == connection
+        command("rollback", "gateway")
+        assert identities() == connection
+        command("activate", "daemon", candidate)
+        assert selected_ready() and gateway_json(path)["messages"] == timeline
+        command("rollback", "daemon")
+        assert selected_ready() and gateway_json(path)["messages"] == timeline
+        assert persisted == digest(ROOT / "providers.json")
+        assert sorted(item.name for item in (ROOT / "runtimes").iterdir()) == [runtime]
+        assert sorted(item.name for item in (ROOT / "profiles").iterdir()) == [
+            f"provider-{protocol}"
+        ]
+        print(
+            f"{protocol}: installed with only its runtime, preserved timeline across Gateway and Daemon switches.",
+            flush=True,
+        )
+    finally:
+        if (ROOT / "release-transaction.json").exists():
+            subprocess.run([CONTROL, "release", "recover"], check=False)
+        subprocess.run([CONTROL, "stop-all"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("incompatible", type=Path)
+    parser.add_argument("failed", type=Path)
+    parser.add_argument("--runtimes", required=True, type=Path)
+    parser.add_argument("--providers", choices=("v1", "v2", "both"), default="both")
+    args = parser.parse_args()
+    assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1"
+    assert not ROOT.exists() or not list(ROOT.iterdir()), "Supply a fresh isolated root"
+    if args.providers != "both":
+        check_single_provider(args)
+        return
+    baseline, candidate, incompatible, failed = (
+        verify(path)["version"]
+        for path in (args.baseline, args.candidate, args.incompatible, args.failed)
+    )
+    check_wal_backup()
+    check_runtime_checksum(args.baseline)
+    command("install", args.baseline, "--runtimes", args.runtimes)
+    for artifact in (args.candidate, args.incompatible, args.failed):
+        command("stage", artifact)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    server.calls = 0
+    server.calls_lock = threading.Lock()
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        configure_model(server)
+        subprocess.run([CONTROL, "start"], check=True)
+        wait_until(ready, timeout=75, message="Pinned Providers did not become ready")
+        workspace_path = ROOT / "test-workspaces" / "release"
+        project = api("/api/projects/new", {"directory": str(workspace_path)})
+        workspace = project["workspaces"][0]["id"]
+        v1_path = new_session("1.", project, "Active V1 Native run")
+        v2_path = new_session("2.", project, "Active V2 Native background job")
+
+        _, send, term = terminal_start(workspace)
+        shell_file = workspace_path / "release-pty-pid"
+        wait_until(lambda: shell_file.exists() and shell_file.read_text().strip())
+        shell = int(shell_file.read_text())
+        shell_stat = Path(f"/proc/{shell}/stat")
+        shell_identity = shell_stat.read_text().rsplit(")", 1)[1].split()[19]
+        native_identity = identities()
+        original_gateway = gateway_version(args.baseline)
+        browser_cookie = gateway_cookie()
+        original_access = digest(ROOT / "access.json")
+        api("/ipc/test-model/hold", method="POST")
+        api(v1_path + "/prompt", {"text": "[ez-code fixture: wait before output]"})
+        api(v2_path + "/prompt", {"text": "release background fixture"})
+        running = wait_until(lambda: active_execution(v1_path, "run", "running"))
+        job = wait_until(
+            lambda: active_execution(v2_path, "job", "running"), timeout=40
+        )
+
+        command("activate", "daemon", incompatible, fail="different IPC")
+        command(
+            "activate", "gateway", incompatible, fail="returned non-zero exit status"
+        )
+        command("activate", "daemon", candidate, fail="update blocked")
+        assert (
+            identities() == native_identity
+            and gateway_version(args.baseline) == original_gateway
+        )
+
+        command("activate", "gateway", candidate)
+        assert gateway_version(args.candidate) != original_gateway
+        confirm_browser_cookie(browser_cookie)
+        assert identities() == native_identity
+        assert active_execution(v1_path, "run", "running")["id"] == running["id"]
+        assert active_execution(v2_path, "job", "running")["id"] == job["id"]
+        command("rollback", "gateway")
+        assert gateway_version(args.baseline) != original_gateway
+        confirm_browser_cookie(browser_cookie)
+        assert digest(ROOT / "access.json") == original_access
+        assert identities() == native_identity
+        assert active_execution(v2_path, "job", "running")["id"] == job["id"]
+        assert shell_stat.read_text().rsplit(")", 1)[1].split()[19] == shell_identity
+        send("echo terminal-survived > release-pty-proof; exit\n")
+        wait_until(lambda: (workspace_path / "release-pty-proof").exists())
+        assert (
+            workspace_path / "release-pty-proof"
+        ).read_text().strip() == "terminal-survived"
+        assert any(
+            row["id"] == term["id"]
+            for row in gateway_json(f"/api/workspaces/{workspace}/terminals")["items"]
+        )
+        print(
+            "Gateway upgrade and rollback preserved daemon, providers, run, background job, and PTY.",
+            flush=True,
+        )
+
+        (ROOT / "release-background-go").touch()
+        api("/ipc/test-model/release", method="POST")
+        wait_until(lambda: active_execution(v2_path, "job", "succeeded"), timeout=30)
+        wait_until(
+            lambda: "완료했습니다." in str(gateway_json(v1_path)["messages"]),
+            timeout=30,
+        )
+        wait_until(
+            lambda: api("/ipc/update-readiness?proof=release")["ready"], timeout=60
+        )
+        timeline = {path: gateway_json(path)["messages"] for path in (v1_path, v2_path)}
+        schema = sqlite_state()
+        running_gateway = gateway_version(args.baseline)
+        native_profiles = digest(ROOT / "providers.json")
+
+        command("activate", "daemon", failed, fail="exited")
+        assert sqlite_state() == schema
+        assert_daemon_version(baseline)
+        assert gateway_version(args.baseline) == running_gateway
+        assert not (ROOT / "release-transaction.json").exists()
+        assert all(
+            gateway_json(path)["messages"] == messages
+            for path, messages in timeline.items()
+        )
+
+        command("activate", "daemon", candidate)
+        assert sqlite_state() == (schema[0] + 1, ("release_fixture_migration",))
+        assert_daemon_version(candidate)
+        assert digest(ROOT / "providers.json") == native_profiles
+        assert all(
+            gateway_json(path)["messages"] == messages
+            for path, messages in timeline.items()
+        )
+        command("rollback", "daemon")
+        assert (
+            sqlite_state() == schema
+            and gateway_version(args.baseline) == running_gateway
+        )
+        assert all(
+            gateway_json(path)["messages"] == messages
+            for path, messages in timeline.items()
+        )
+        print(
+            "Daemon recovery and rollback restored a checked registry snapshot and retained both Native timelines.",
+            flush=True,
+        )
+
+        command("activate", "daemon", candidate)
+        after = new_session("2.", project, "Keep newer Native session")
+        current = identities()
+        command("rollback", "daemon", fail="Newer activity")
+        assert identities() == current and gateway_json(after)["messages"] == []
+        assert gateway_version(args.baseline) == running_gateway
+        print(
+            "Newer admitted activity blocked Daemon rollback before process changes.",
+            flush=True,
+        )
+    finally:
+        (ROOT / "release-background-go").touch()
+        try:
+            api("/ipc/test-model/release", method="POST", timeout=2)
+        except (OSError, RuntimeError):
+            pass
+        if (ROOT / "release-transaction.json").exists():
+            subprocess.run([CONTROL, "release", "recover"], check=False)
+        subprocess.run([CONTROL, "stop-all"], check=True)
+        server.shutdown()
+        worker.join(timeout=5)
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

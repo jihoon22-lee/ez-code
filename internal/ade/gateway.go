@@ -93,6 +93,20 @@ func daemonTransport() *http.Transport {
 	}}
 }
 
+const ipcVersion = 1
+
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces", "workflows", "parallel-review", "release-admission"}
+
+type IPCReleaseContract struct {
+	Version  int      `json:"version"`
+	Provides []string `json:"provides"`
+	Requires []string `json:"requires"`
+}
+
+func ReleaseContract() IPCReleaseContract {
+	return IPCReleaseContract{ipcVersion, slices.Clone(daemonFeatures), slices.Clone(gatewayFeatures)}
+}
+
 var gatewayFeatures = []string{"sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces", "workflows", "parallel-review"}
 
 func checkIPC(ctx context.Context, tr *http.Transport) error {
@@ -111,7 +125,7 @@ func checkIPC(ctx context.Context, tr *http.Transport) error {
 	}
 	err = json.NewDecoder(res.Body).Decode(&hello)
 	res.Body.Close()
-	if err == nil && res.StatusCode == http.StatusOK && hello.Version == 1 {
+	if err == nil && res.StatusCode == http.StatusOK && hello.Version == ipcVersion {
 		for _, feature := range gatewayFeatures {
 			if !slices.Contains(hello.Features, feature) {
 				return fmt.Errorf("Daemon에 %s 기능이 없습니다. 활성 작업 종료 후 업데이트하세요.", feature)
