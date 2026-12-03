@@ -1120,6 +1120,10 @@ function App() {
                   onClick={() => setAttentionScope(active.key)}
                 >
                   <Bell size={14} /> 세션 요청 보기
+                  <span>
+                    {(active.attention?.permissions ?? 0) +
+                      (active.attention?.questions ?? 0)}개
+                  </span>
                 </button>
               )}
               <SessionExecution

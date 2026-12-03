@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Bell, X } from "lucide-react";
 import { LastObserved } from "./ProviderSettings";
-import { api, type Project, type Provider, type Session } from "./state";
+import {
+  api,
+  providerOnline,
+  type Project,
+  type Provider,
+  type Session,
+} from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
 import {
   FieldControl,
@@ -169,7 +175,9 @@ function RequestCard({
       ? "이 요청의 상세 정보를 확인할 수 없습니다."
       : !connected
         ? "연결 상태를 확인할 수 없어 응답할 수 없습니다."
-        : undefined);
+        : fields.some((field) => field.type === "external")
+          ? "이 양식의 입력 항목은 요청함에서 답변할 수 없습니다."
+          : undefined);
   const blocked =
     !connected ||
     item.status !== "pending" ||
@@ -420,7 +428,8 @@ export function AttentionInbox({
     if (!delivery) return;
     if (delivery.state === "sending" || delivery.state === "done")
       return delivery.state;
-    if (delivery.version !== item.version) return;
+    if (delivery.version !== item.version || item.status === "uncertain")
+      return;
     if (
       delivery.state === "unavailable" &&
       delivery.snapshot !== result?.snapshot
@@ -464,17 +473,13 @@ export function AttentionInbox({
       setAttempt("done");
       setNotice("응답을 보냈습니다.");
     } catch (error) {
-      const { status: code, message } = error as {
-        status?: number;
-        message?: string;
-      };
+      const code = (error as { status?: number }).status;
       if (code === 400) setAttempt("invalid");
       else if (code === 502) {
         setAttempt("unavailable");
         setNotice(attemptText.unavailable ?? "");
-      } else if ((code === 409 && !message?.includes("전달")) || code === 404) {
+      } else if (code === 409 || code === 404) {
         setAttempt("stale");
-        setNotice(attemptText.stale ?? "");
       } else {
         setAttempt("uncertain");
         setNotice(attemptText.uncertain ?? "");
@@ -633,7 +638,12 @@ export function AttentionInbox({
                   key={JSON.stringify([requestKey(item), item.version])}
                   item={item}
                   connected={
-                    connected && !result?.error && !!project && !!session
+                    connected &&
+                    !result?.error &&
+                    !!project &&
+                    !!session &&
+                    providerOnline(provider) &&
+                    provider.epoch === item.epoch
                   }
                   attempt={currentAttempt(item)}
                   project={project}

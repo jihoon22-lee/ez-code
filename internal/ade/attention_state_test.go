@@ -16,7 +16,7 @@ func TestAttentionDeliveryOwnershipAndRecovery(t *testing.T) {
 		response int
 		want     int
 	}{
-		{"accepted", 200, 204}, {"unknown", 503, 409},
+		{"accepted", 200, 204}, {"unknown", 503, 409}, {"invalid", 400, 400},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := newState()
@@ -97,6 +97,10 @@ func TestAttentionDeliveryOwnershipAndRecovery(t *testing.T) {
 			if test.name == "accepted" && s.inbox[key] != nil {
 				t.Fatal("late Native snapshot revived accepted request")
 			}
+			if test.name == "invalid" && (s.inbox[key].Status != "pending" || s.deliveries[key] != "") {
+				t.Fatal("a definitive validation rejection must allow correction")
+			}
+
 			if test.name == "unknown" {
 				if s.inbox[key].Status != "uncertain" {
 					t.Fatal("unknown delivery was exposed as pending")

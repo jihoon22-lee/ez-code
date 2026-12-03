@@ -220,7 +220,9 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 		if item := s.inbox[key]; item != nil {
 			copy := *item
 			copy.Status = status
-			if status == "changed" {
+			if status == "invalid" {
+				copy.Status = "pending"
+			} else if status == "changed" {
 				copy.Status = "offline"
 			}
 			s.inbox[key] = &copy
@@ -238,7 +240,9 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 			return
 		}
 		code := http.StatusConflict
-		if status == "pending" {
+		if status == "invalid" {
+			code = http.StatusBadRequest
+		} else if status == "pending" {
 			code = http.StatusBadGateway
 		}
 		http.Error(w, err.Error(), code)
@@ -296,7 +300,7 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		if s.clearReceipt(p, key) == nil {
-			return "changed", errors.New("Provider가 응답을 거절했습니다. 최신 요청 내용을 확인하세요.")
+			return "invalid", errors.New("Provider가 응답을 거절했습니다. 최신 요청 내용을 확인하세요.")
 		}
 	}
 	return "uncertain", errors.New("Provider의 응답을 확인할 수 없습니다. 전달 여부가 확인될 때까지 다시 전송하지 않습니다.")
