@@ -1,3 +1,10 @@
+import { AddProject } from "./Projects";
+import {
+  filterSessions,
+  sessionStatus,
+  statusOptions,
+  type Project,
+} from "./state";
 import {
   lazy,
   Suspense,
@@ -23,7 +30,6 @@ import {
   GitBranch,
   Layers3,
   LayoutDashboard,
-  ListFilter,
   MessageSquare,
   PanelLeft,
   Plus,
@@ -65,12 +71,16 @@ function Dot({ on = true }: { on?: boolean }) {
   return <i className={"dot " + (on ? "on" : "")} />;
 }
 function Create({
+  projects,
+  project,
   providers,
   choose,
   open,
   setOpen,
   initial,
 }: {
+  projects: Project[];
+  project: string;
   providers: Provider[];
   choose: (id: string) => void;
   open: boolean;
@@ -78,6 +88,7 @@ function Create({
   initial: string;
 }) {
   const [id, setID] = useState(initial);
+  const [target, setTarget] = useState(project || "demo");
   const p = providers.find((p) => p.id === id) ?? providers[0];
   const [agent, setAgent] = useState("build"),
     [model, setModel] = useState("demo/demo"),
@@ -87,10 +98,11 @@ function Create({
   useEffect(() => {
     if (open) {
       setID(initial);
+      setTarget(project || "demo");
       setTitle("");
       setErr("");
     }
-  }, [open, initial]);
+  }, [open, initial, project]);
   useEffect(() => {
     setAgent(p?.agents[0] ?? "");
     setModel(p?.models[0] ?? "");
@@ -106,6 +118,7 @@ function Create({
             try {
               const res = await api<{ key: string }>("/api/sessions", {
                 provider: p.id,
+                project: target,
                 agent,
                 model,
                 title,
@@ -119,6 +132,16 @@ function Create({
             }
           }}
         >
+          <label>
+            프로젝트
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {p.directory}
+                </option>
+              ))}
+            </select>
+          </label>
           <Label.Root htmlFor="session-title">세션 이름</Label.Root>
           <input
             id="session-title"
@@ -277,13 +300,23 @@ function App() {
   const [key, setKey] = useState(() => localStorage.getItem("ez.active") ?? ""),
     [mobileNav, setNav] = useState(false);
   const [query, setQuery] = useState(""),
-    [filter, setFilter] = useState(false),
+    [status, setStatus] = useState(""),
+    [projectID, setProjectID] = useState(
+      () => localStorage.getItem("ez.project") ?? "",
+    ),
+    [adding, setAdding] = useState(false),
+    [groupBy, setGroupBy] = useState(
+      () => localStorage.getItem("ez.sessionGroups") || "project",
+    ),
     [dialog, setDialog] = useState(false),
     [preferred, setPreferred] = useState("");
   const [messages, setMessages] = useState<Message[]>([]),
     [draft, setDraft] = useState(""),
     [sending, setSending] = useState(false);
   const [generation, setGeneration] = useState("");
+  const projects = useStore((s) => s.projects),
+    cloneRoot = useStore((s) => s.cloneRoot);
+  const project = projects.find((p) => p.id === projectID);
   const active = sessions.find((s) => s.key === key),
     provider = providers.find((p) => p.id === active?.provider);
   const choose = useCallback((id: string) => {
@@ -294,6 +327,11 @@ function App() {
     setDraft("");
     setMessages([]);
   }, []);
+  const changeProject = (id: string) => {
+    setProjectID(id);
+    localStorage.setItem("ez.project", id);
+    choose("");
+  };
   const create = (id = "") => {
     setPreferred(id || providers.find((p) => p.health.api)?.id || "");
     setDialog(true);
@@ -303,7 +341,12 @@ function App() {
     api<Snapshot>("/api/state")
       .then((s) => {
         if (live) {
-          useStore.setState({ providers: s.providers, sessions: s.sessions });
+          useStore.setState({
+            projects: s.projects,
+            cloneRoot: s.cloneRoot,
+            providers: s.providers,
+            sessions: s.sessions,
+          });
           setAuth("ok");
           setError("");
         }
@@ -362,10 +405,18 @@ function App() {
     es.onerror = () => useStore.setState({ connected: false });
     es.addEventListener("snapshot", (e) => {
       const d: Snapshot = JSON.parse(e.data);
-      useStore.setState({ providers: d.providers, sessions: d.sessions });
+      useStore.setState({
+        projects: d.projects,
+        cloneRoot: d.cloneRoot,
+        providers: d.providers,
+        sessions: d.sessions,
+      });
       setGeneration(d.epoch);
       schedule();
     });
+    es.addEventListener("projects", (e) =>
+      useStore.setState({ projects: JSON.parse(e.data) }),
+    );
     es.addEventListener("providers", (e) =>
       useStore.setState({ providers: JSON.parse(e.data) }),
     );
@@ -426,19 +477,40 @@ function App() {
       <main className="login">
         <section>
           <Brand />
-          <p>{error || "워크스페이스에 연결 중…"}</p>
+          <p>{error || "프로젝트에 연결 중…"}</p>
           {error && (
             <button onClick={() => setRetry((n) => n + 1)}>다시 연결</button>
           )}
         </section>
       </main>
     );
-  const selected = sessions.filter(
-    (s) =>
-      (!filter || running(s.status)) &&
-      (s.title + " " + s.provider).toLowerCase().includes(query.toLowerCase()),
+  const selected = filterSessions(
+    sessions,
+    projects,
+    providers,
+    project?.id ?? "",
+    status,
+    query,
   );
-  const ordered = [...sessions].sort((a, b) => b.updated - a.updated);
+  const ordered = [...selected].sort((a, b) => b.updated - a.updated);
+  const groups =
+    groupBy === "project"
+      ? projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          description: p.directory,
+          items: selected.filter((s) => s.project === p.id),
+        }))
+      : Object.entries(statusOptions).map(([id, name]) => ({
+          id,
+          name,
+          description: name,
+          items: selected.filter((s) => sessionStatus(s, providers) === id),
+        }));
+  const currentName =
+    projects.find((p) => p.id === active?.project)?.name ??
+    project?.name ??
+    "전체 프로젝트";
   const version = (id: string) =>
     providers.find((p) => p.id === id)?.version.split(".")[0] ?? "?";
   const observedStatus = (s: Session) =>
@@ -453,7 +525,7 @@ function App() {
       <header>
         <Brand />
         <i className="slash">/</i>
-        <span className="topname">워크스페이스</span>
+        <span className="topname">프로젝트</span>
         <div className="spacer" />
         <span className="connection">
           <Dot on={connected} />
@@ -463,7 +535,7 @@ function App() {
       <div className="layout">
         <aside>
           <div className="side-title">
-            워크스페이스
+            프로젝트
             <button
               className="mobile icon"
               aria-label="목록 닫기"
@@ -472,25 +544,39 @@ function App() {
               <X size={16} />
             </button>
           </div>
-          <button className="project" onClick={() => choose("")}>
-            <span className="project-icon">
-              <FolderGit2 size={21} />
-            </span>
-            <span>
-              <strong>demo</strong>
-              <small>로컬 워크스페이스</small>
-            </span>
-            <ChevronRight size={15} />
-          </button>
+          <div className="project-picker">
+            <select
+              aria-label="프로젝트 필터"
+              value={project?.id ?? ""}
+              onChange={(e) => {
+                changeProject(e.target.value);
+                setNav(mobileNav);
+              }}
+            >
+              <option value="">전체 프로젝트</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {p.directory}
+                </option>
+              ))}
+            </select>
+            <button
+              className="icon"
+              onClick={() => setAdding(true)}
+              aria-label="프로젝트 등록"
+            >
+              <Plus size={18} />
+            </button>
+          </div>
           <button
             className={"nav " + (!active ? "selected" : "")}
             onClick={() => choose("")}
           >
             <LayoutDashboard size={16} />
-            워크스페이스 개요
+            프로젝트 개요
           </button>
           <div className="side-title sessions-heading">
-            세션 <span>{sessions.length}</span>
+            세션 <span>{selected.length}</span>
             <button
               className="icon"
               aria-label="새 세션 추가"
@@ -507,32 +593,69 @@ function App() {
               placeholder="세션 검색"
               aria-label="세션 검색"
             />
-            <button
-              className={"icon " + (filter ? "accent" : "")}
-              aria-label="실행 중인 세션 필터"
-              aria-pressed={filter}
-              onClick={() => setFilter(!filter)}
+          </div>
+          <div className="list-controls">
+            <select
+              className="status-select"
+              aria-label="세션 목록 보기"
+              value={groupBy}
+              onChange={(e) => {
+                setGroupBy(e.target.value);
+                localStorage.setItem("ez.sessionGroups", e.target.value);
+              }}
             >
-              <ListFilter size={16} />
-            </button>
+              <option value="project">프로젝트별</option>
+              <option value="status">상태별</option>
+            </select>
+            <select
+              className="status-select"
+              aria-label="세션 상태 필터"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
+              <option value="">모든 상태</option>
+              {Object.entries(statusOptions).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="session-list">
-            {selected.map((s) => (
-              <button
-                className={"session " + (s.key === key ? "selected" : "")}
-                key={s.key}
-                onClick={() => choose(s.key)}
-              >
-                <MessageSquare size={14} />
-                <span>{s.title}</span>
-                <small>
-                  {observedStatus(s)} · v{version(s.provider)}
-                </small>
-              </button>
-            ))}
+            {groups
+              .filter((group) => group.items.length > 0)
+              .map((group) => (
+                <div key={group.id}>
+                  <div className="session-group" title={group.description}>
+                    {groupBy === "project" ? (
+                      <FolderGit2 size={13} />
+                    ) : (
+                      <Activity size={13} />
+                    )}{" "}
+                    {group.name}
+                    <small>{group.items.length}</small>
+                  </div>
+                  {group.items.map((s) => (
+                    <button
+                      className={"session " + (s.key === key ? "selected" : "")}
+                      key={s.key}
+                      onClick={() => choose(s.key)}
+                    >
+                      <MessageSquare size={14} />
+                      <span>{s.title}</span>
+                      <small>
+                        {groupBy === "status"
+                          ? projects.find((p) => p.id === s.project)?.name
+                          : observedStatus(s)}{" "}
+                        · v{version(s.provider)}
+                      </small>
+                    </button>
+                  ))}
+                </div>
+              ))}
             {selected.length === 0 && (
               <p className="hint">
-                {query || filter
+                {query || status
                   ? "일치하는 세션이 없습니다."
                   : "아직 세션이 없습니다."}
               </p>
@@ -564,7 +687,7 @@ function App() {
               <PanelLeft size={17} />
             </button>
             <FolderGit2 size={14} />
-            demo
+            {currentName}
             <ChevronRight size={13} />
             {active ? "세션" : "개요"}
           </div>
@@ -676,17 +799,18 @@ function App() {
             <section className="overview">
               <div className="eyebrow">
                 <GitBranch size={14} />
-                워크스페이스
+                프로젝트
               </div>
               <div className="overview-title">
-                <h1>demo</h1>
+                <h1>{currentName}</h1>
                 <button className="primary" onClick={() => create()}>
                   <Plus size={16} />새 세션
                 </button>
               </div>
               <div className="path">
                 <FolderGit2 size={14} />
-                test-workspaces / demo
+                {project?.directory ??
+                  "등록된 프로젝트 " + projects.length + "개"}
               </div>
               <div className="section-heading">
                 <h2>
@@ -726,14 +850,17 @@ function App() {
                   <Layers3 size={17} />
                   최근 세션
                 </h2>
-                <small>{sessions.length}개</small>
+                <small>{selected.length}개</small>
               </div>
               <div className="recent">
                 {ordered.slice(0, 8).map((s) => (
                   <button key={s.key} onClick={() => choose(s.key)}>
                     <MessageSquare size={16} />
                     <strong>{s.title}</strong>
-                    <code>v{version(s.provider)}</code>
+                    <code>
+                      {projects.find((p) => p.id === s.project)?.name} · v
+                      {version(s.provider)}
+                    </code>
                     <small>{observedStatus(s)}</small>
                     <ChevronRight size={14} />
                   </button>
@@ -741,8 +868,16 @@ function App() {
                 {!ordered.length && (
                   <div className="empty">
                     <Box />
-                    <h3>첫 세션을 만들어 보세요</h3>
-                    <p>Provider를 선택하면 이곳에서 대화를 이어갈 수 있어요.</p>
+                    <h3>
+                      {status || query
+                        ? "일치하는 세션이 없습니다."
+                        : "첫 세션을 만들어 보세요"}
+                    </h3>
+                    <p>
+                      {status || query
+                        ? "검색어나 상태 필터를 변경하세요."
+                        : "Provider를 선택하면 이곳에서 대화를 이어갈 수 있어요."}
+                    </p>
                   </div>
                 )}
               </div>
@@ -752,7 +887,7 @@ function App() {
       </div>
       <footer>
         <span>
-          <GitBranch size={13} /> demo
+          <GitBranch size={13} /> {currentName}
         </span>
         <span>
           <Radio size={12} />
@@ -764,7 +899,22 @@ function App() {
           로컬 환경
         </span>
       </footer>
+      <AddProject
+        open={adding}
+        onOpenChange={setAdding}
+        cloneRoot={cloneRoot}
+        registered={(p) => {
+          useStore.setState((s) => ({
+            projects: [...s.projects.filter((o) => o.id !== p.id), p].sort(
+              (a, b) => a.name.localeCompare(b.name),
+            ),
+          }));
+          changeProject(p.id);
+        }}
+      />
       <Create
+        projects={projects}
+        project={project?.id ?? ""}
         providers={providers}
         choose={choose}
         open={dialog}

@@ -15,7 +15,8 @@ import urllib.request
 
 release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
 os.umask(0o077)
-root = Path.home() / ".local/share/ez-code-dev"
+from instance import ROOT as root
+
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
 lock = (root / "setup.lock").open("a")
 fcntl.flock(lock, fcntl.LOCK_EX)

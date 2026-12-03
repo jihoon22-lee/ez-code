@@ -39,6 +39,7 @@ type Config struct{ ID, Name, Version, Protocol, Executable, Profile string }
 type Provider struct {
 	Config
 	workspace, address, password, epoch string
+	projectID                           string
 	pid                                 int
 	exited                              chan struct{}
 	models, agents                      []string
@@ -227,6 +228,14 @@ func (p *Provider) choices(ctx context.Context) error {
 		return fmt.Errorf("%s: local model or primary agent absent", p.ID)
 	}
 	return nil
+}
+
+// Keep one native connection and credential per provider; scope directory per request.
+func (p *Provider) inProject(project Project) *Provider {
+	scoped := *p
+	scoped.workspace = project.Directory
+	scoped.projectID = project.ID
+	return &scoped
 }
 func (p *Provider) list(ctx context.Context) ([]any, error) {
 	path := p.path("/session", "/api/session?directory="+url.QueryEscape(p.workspace)+"&limit=100")

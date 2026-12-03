@@ -18,6 +18,9 @@ import (
 )
 
 func Root() string {
+	if dir := os.Getenv("EZ_CODE_INSTANCE_ROOT"); dir != "" && filepath.IsAbs(dir) {
+		return dir
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		panic(err)
@@ -59,6 +62,16 @@ func Daemon(parent context.Context) error {
 		return err
 	}
 	s := newState()
+	demoDir := filepath.Join(Root(), "test-workspaces/demo")
+	registry, projects, err := openProjects(Root(), demoDir)
+	if err != nil {
+		return err
+	}
+	defer registry.db.Close()
+	s.registry = registry
+	for _, project := range projects {
+		s.projects[project.ID] = project
+	}
 	model, err := demoModel(ctx, &s.requests)
 	if err != nil {
 		return err
@@ -122,6 +135,7 @@ func Daemon(parent context.Context) error {
 		go s.monitor(ctx, p)
 	}
 	mux := http.NewServeMux()
+	s.projectRoutes(mux, ctx)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
@@ -140,7 +154,7 @@ func Daemon(parent context.Context) error {
 	})
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Provider, Title, Agent, Model string }
+		var in struct{ Provider, Title, Agent, Model, Project string }
 		if !input(w, r, &in) {
 			return
 		}
@@ -152,6 +166,21 @@ func Daemon(parent context.Context) error {
 		if strings.TrimSpace(in.Title) == "" {
 			in.Title = "새 세션"
 		}
+		if in.Project == "" {
+			in.Project = "demo"
+		}
+		s.mu.Lock()
+		project, ok := s.projects[in.Project]
+		s.mu.Unlock()
+		if !ok {
+			http.Error(w, "등록된 프로젝트를 선택하세요.", 400)
+			return
+		}
+		if _, err := os.Stat(project.Directory); err != nil {
+			http.Error(w, "프로젝트 폴더를 찾을 수 없습니다.", 409)
+			return
+		}
+		p = p.inProject(project)
 		m, err := p.create(ctx, in.Title, in.Agent, in.Model)
 		if err != nil {
 			nativeError(w, err)
@@ -175,7 +204,7 @@ func Daemon(parent context.Context) error {
 			http.NotFound(w, r)
 			return row, nil
 		}
-		return row, s.providers[row.Provider]
+		return row, s.providers[row.Provider].inProject(s.projects[row.Project])
 	}
 	mux.HandleFunc("GET /api/sessions/{key}", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)

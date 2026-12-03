@@ -139,7 +139,10 @@ func Gateway(ctx context.Context, dist string) error {
 		return err
 	}
 	defer loopback.Close()
-	listeners, err := tailnetListeners(cfg.Public)
+	var listeners []net.Listener
+	if cfg.Public != 0 {
+		listeners, err = tailnetListeners(cfg.Public)
+	}
 	if err != nil {
 		return err
 	}

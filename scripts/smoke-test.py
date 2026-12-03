@@ -8,9 +8,12 @@ import subprocess
 import time
 from pathlib import Path
 
-root = Path.home() / ".local/share/ez-code-dev"
+from instance import ROOT as root, ISOLATED
+
 control = Path(__file__).with_name("dev")
-binary = control.resolve().parents[1] / "bin/ez-code"
+if not ISOLATED:
+    raise SystemExit("Use make smoke to run in a private test instance")
+binary = root / "build/ez-code"
 
 
 def api(path, body=None):

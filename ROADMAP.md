@@ -63,3 +63,13 @@
 2. 관련 단위 테스트 → Go race·프런트엔드 빌드 → 격리된 실제 V1/V2 통합 → 해당 데스크톱·모바일 Playwright 순서로 검증한다. 01을 마치기 전에는 현재 사용 중인 인스턴스에서 장애 테스트를 반복하지 않는다.
 3. 통과한 항목만 체크하고 이 문서에 변경 식별자, 실행 명령, 결과, 미검증 사항, 다음 작업 번호를 기록한다. 실패 시 재현 fixture를 남기고 수정한 뒤 다시 검증한다.
 4. 외부 모델 인증·비용, 기존 사용자 저장소 변경, 권한 상승, 외부 게시가 필요하면 해당 실환경 작업만 보류한다. 나머지는 공식 바이너리·결정적 모델·임시 Git 저장소로 계속 진행한다. 실모델 검증 시에는 전용 프로필, 허용 모델, 호출·비용 한도를 먼저 정한다.
+
+## 다중 프로젝트 UX 벤치마크
+
+| 사용자 흐름 | 참고 구현에서 확인한 동작 | ez-code에 적용 |
+|---|---|---|
+| 세션 탐색 | devin-web은 검색과 대기 요청 필터를 먼저 적용한다. 프로젝트 그룹은 이름순을 유지하고 같은 그룹의 세션을 최근 활동순으로 정렬한다. [SessionSidebar](https://github.com/jihoon22-lee/devin-web/blob/c34abc1b71e7c6ff587ebb3fbc1c3ed62d66df36/components/SessionSidebar.tsx) | 프로젝트·상태·검색을 조합한다. 같은 결과를 프로젝트별 또는 상태별로 묶고, 각 세션에 Provider 버전을 표시한다. |
+| 프로젝트 추가 | Paseo는 기존 폴더 열기와 GitHub 복제를 구분한다. 복제 목적지를 먼저 보여주고 서버의 성공 응답으로 프로젝트를 선택한다. [등록 흐름](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/src/add-project-flow/use-add-project-actions.ts) · [복제 화면](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/src/add-project-flow/clone-tab.tsx) | 로컬 경로와 GitHub 탭을 제공한다. 저장소 이름 또는 HTTPS URL을 입력하면 실제 복제 위치를 보여준다. 성공한 폴더의 정규화 경로를 등록하고 중복 등록은 기존 프로젝트를 반환한다. |
+| 검증 | Paseo는 실제 GitHub 복제 흐름을 브라우저 테스트로 검증한다. [실제 복제 테스트](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/e2e/browser/add-project-github.real.spec.ts) | 별도 인스턴스에서 공개 저장소 복제, 서로 다른 두 프로젝트에서 실제 V1/V2 세션 생성, 필터 조합, Daemon 재시작 후 복원을 검증한다. |
+
+Git Worktree를 원본 저장소에 묶는 기능과 GitHub 저장소 검색은 이후 확장점이다. 이번 등록은 사용자가 선택한 폴더 단위로 관리한다.
