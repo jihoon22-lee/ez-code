@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 )
@@ -16,34 +15,21 @@ type Attention struct {
 }
 
 func (p *Provider) pending(ctx context.Context) (map[string]Attention, bool) {
-	result := map[string]Attention{}
-	location := "?location%5Bdirectory%5D=" + url.QueryEscape(p.workspace)
-	paths := []string{p.path("/permission", "/api/permission/request"+location), p.path("/question", "/api/form"+location)}
-	for i, path := range paths {
-		value, err := p.call(ctx, "GET", path, nil)
-		if err != nil {
-			return nil, false
+	requests, err := p.attentionRequests(ctx)
+	return attentionCounts(requests), err == nil
+}
+func attentionCounts(requests []AttentionRequest) map[string]Attention {
+	counts := map[string]Attention{}
+	for _, req := range requests {
+		a := counts[req.Native]
+		if req.Kind == "permission" {
+			a.Permissions++
+		} else {
+			a.Questions++
 		}
-		items, ok := p.unwrap(value).([]any)
-		if !ok {
-			return nil, false
-		}
-		for _, item := range items {
-			fields := object(item)
-			if !nativeID(fields["id"]) || !nativeID(fields["sessionID"]) {
-				return nil, false
-			}
-			id := str(fields["sessionID"])
-			a := result[id]
-			if i == 0 {
-				a.Permissions++
-			} else {
-				a.Questions++
-			}
-			result[id] = a
-		}
+		counts[req.Native] = a
 	}
-	return result, true
+	return counts
 }
 func executing(status string) bool {
 	return status == "running" || status == "busy" || status == "retry"

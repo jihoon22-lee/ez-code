@@ -44,6 +44,9 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	attentionSecret []byte
+	inbox           map[attentionKey]*inboxEntry
+	deliveries      map[attentionKey]string
 	executions      map[string]*sessionExecution
 	dirtyExecutions map[string]bool
 	controls        map[string]*providerControl
@@ -69,7 +72,7 @@ type State struct {
 }
 
 func newState() *State {
-	return &State{dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	return &State{attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 }
 func (s *State) projectLock(id string) *sync.RWMutex {
 	s.mu.Lock()
@@ -274,7 +277,8 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	if err != nil {
 		return err
 	}
-	pending, known := p.pending(ctx)
+	requests, requestsErr := p.attentionRequests(ctx)
+	pending, known := attentionCounts(requests), requestsErr == nil
 	if strict {
 		if !known {
 			return fmt.Errorf("%s 대기 요청을 확인할 수 없습니다", p.ID)
@@ -351,9 +355,11 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 			s.removeSession(key)
 		}
 	}
+	s.syncAttention(p, requests, known, lock.changed)
 	return nil
 }
 func (s *State) removeSession(key string) {
+	s.removeAttention(key)
 	delete(s.executions, key)
 	s.dirtyExecutions[key] = true
 	delete(s.sessions, key)
@@ -491,6 +497,8 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 		case <-p.exited:
 			s.setHealth(p, func(h *Health) { *h = Health{} })
 			return
+		case scope := <-p.refreshRequests:
+			queue.add(scope, false, false)
 		case <-tick.C:
 			queue.add(nil, true, false)
 		case e := <-ch:

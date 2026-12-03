@@ -17,12 +17,32 @@ func (s *State) openProviderCache() error {
  id TEXT NOT NULL, profile TEXT NOT NULL, observed INTEGER NOT NULL, sessions BLOB NOT NULL, PRIMARY KEY(id,profile));
  CREATE TABLE IF NOT EXISTS execution_summary(
  id TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, items BLOB NOT NULL,
- PRIMARY KEY(id,profile,session));`)
+ PRIMARY KEY(id,profile,session));
+ CREATE TABLE IF NOT EXISTS attention_delivery (
+ provider TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL,
+ request TEXT NOT NULL, PRIMARY KEY(provider,profile,session,kind,request));`)
 	return err
 }
 func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
+	receipts, err := s.registry.db.Query("SELECT session,kind,request FROM attention_delivery WHERE provider=? AND profile=?", p.ID, p.Profile)
+	if err != nil {
+		return false, err
+	}
+	for receipts.Next() {
+		var key attentionKey
+		if err := receipts.Scan(&key.Session, &key.Kind, &key.ID); err != nil {
+			receipts.Close()
+			return false, err
+		}
+		s.deliveries[key] = "uncertain"
+	}
+	err = receipts.Err()
+	receipts.Close()
+	if err != nil {
+		return false, err
+	}
 	var stopped bool
-	err := s.registry.db.QueryRow("SELECT stopped FROM provider_intent WHERE id=? AND profile=?", p.ID, p.Profile).Scan(&stopped)
+	err = s.registry.db.QueryRow("SELECT stopped FROM provider_intent WHERE id=? AND profile=?", p.ID, p.Profile).Scan(&stopped)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}

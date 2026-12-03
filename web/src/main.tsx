@@ -1,3 +1,4 @@
+import { AttentionInbox, invalidateAttention } from "./Attention";
 import { Dashboard } from "./Dashboard";
 import {
   GlobalTasks,
@@ -23,6 +24,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bell,
   Box,
   Braces,
   Check,
@@ -405,7 +407,7 @@ function History({
   );
 }
 function App() {
-  const [executionEvents] = useState(() => new EventTarget());
+  const [liveEvents] = useState(() => new EventTarget());
   const providers = useStore((s) => s.providers),
     sessions = useStore((s) => s.sessions),
     connected = useStore((s) => s.connected),
@@ -429,6 +431,7 @@ function App() {
     ),
     [dialog, setDialog] = useState(false),
     [preferred, setPreferred] = useState("");
+  const [attentionScope, setAttentionScope] = useState<string | null>(null);
   const [settingsMenu, setSettingsMenu] = useState(false),
     [providerSettings, setProviderSettings] = useState(false);
   const [history, setHistory] = useState<{
@@ -587,7 +590,8 @@ function App() {
     es.onopen = () => {
       if (alive()) {
         useStore.setState({ connected: true });
-        invalidateExecution(executionEvents);
+        invalidateExecution(liveEvents);
+        invalidateAttention(liveEvents);
       }
     };
     es.onerror = () => {
@@ -605,7 +609,8 @@ function App() {
         generation: d.epoch,
       });
       if (!currentScope()) setHistory(undefined);
-      invalidateExecution(executionEvents);
+      invalidateExecution(liveEvents);
+      invalidateAttention(liveEvents);
       schedule();
     });
     es.addEventListener("projects", (e) => {
@@ -613,7 +618,8 @@ function App() {
       const projects: Project[] = JSON.parse(e.data);
       if (verifyRegistry(projects)) {
         useStore.setState({ projects });
-        invalidateExecution(executionEvents);
+        invalidateExecution(liveEvents);
+        invalidateAttention(liveEvents);
       }
     });
     es.addEventListener("providers", (e) => {
@@ -623,7 +629,8 @@ function App() {
       const next = currentScope();
       if (!next) setHistory(undefined);
       if (next && next !== previous) schedule();
-      invalidateExecution(executionEvents);
+      invalidateExecution(liveEvents);
+      invalidateAttention(liveEvents);
     });
     es.addEventListener("session", (e) => {
       if (!alive()) return;
@@ -638,7 +645,8 @@ function App() {
         sessions: s.sessions.filter((x) => x.key !== id),
       }));
       if (key === id) choose("");
-      invalidateExecution(executionEvents, id);
+      invalidateExecution(liveEvents, id);
+      invalidateAttention(liveEvents);
     });
     es.addEventListener("text", (e) => {
       const scope = currentScope();
@@ -660,18 +668,24 @@ function App() {
     es.addEventListener("execution", (e) => {
       if (!alive()) return;
       const data: { session: string } = JSON.parse(e.data);
-      invalidateExecution(executionEvents, data.session);
+      invalidateExecution(liveEvents, data.session);
+    });
+    es.addEventListener("attention", () => {
+      if (alive()) invalidateAttention(liveEvents);
     });
     es.addEventListener("resync", () => {
       schedule();
-      if (alive()) invalidateExecution(executionEvents);
+      if (alive()) {
+        invalidateExecution(liveEvents);
+        invalidateAttention(liveEvents);
+      }
     });
     return () => {
       es.close();
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [auth, key, choose, executionEvents, verifyRegistry]);
+  }, [auth, key, choose, liveEvents, verifyRegistry]);
   const send = async () => {
     const latest = useStore.getState();
     const current = latest.sessions.find((session) => session.key === key);
@@ -796,6 +810,21 @@ function App() {
           <Dot on={connected} />
           {connected ? "Daemon 연결됨" : "다시 연결 중"}
         </span>
+        <AttentionInbox
+          key={generation}
+          events={liveEvents}
+          generation={generation}
+          connected={connected}
+          scope={attentionScope}
+          setScope={setAttentionScope}
+          projects={projects}
+          sessions={sessions}
+          providers={providers}
+          openSession={(session) => {
+            setProjectID(session.project);
+            choose(session.key);
+          }}
+        />
         <button
           className="icon settings-trigger"
           aria-label="설정"
@@ -1083,9 +1112,23 @@ function App() {
                   </code>
                 </div>
               )}
+              {!!(active.attention?.permissions || active.attention?.questions) && (
+                <button
+                  className="attention-session-link"
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => setAttentionScope(active.key)}
+                >
+                  <Bell size={14} /> 세션 요청 보기
+                  <span>
+                    {(active.attention?.permissions ?? 0) +
+                      (active.attention?.questions ?? 0)}개
+                  </span>
+                </button>
+              )}
               <SessionExecution
                 key={key}
-                events={executionEvents}
+                events={liveEvents}
                 generation={generation}
                 session={key}
               />
@@ -1228,7 +1271,7 @@ function App() {
               />
               {!project && (
                 <GlobalTasks
-                  events={executionEvents}
+                  events={liveEvents}
                   generation={generation}
                   projects={projects}
                   sessions={sessions}
