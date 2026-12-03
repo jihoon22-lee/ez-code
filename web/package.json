@@ -11,6 +11,11 @@
   "dependencies": {
     "@a2ui/react": "0.17.0",
     "@a2ui/web_core": "0.17.0",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
     "@radix-ui/react-dialog": "^1.1.0",
     "@radix-ui/react-label": "^2.1.0",
     "@tailwindcss/vite": "^4.0.0",

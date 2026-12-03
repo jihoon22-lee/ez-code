@@ -129,11 +129,14 @@ func Daemon(parent context.Context) error {
 	s.dashboardRoutes(mux)
 	s.executionRoutes(mux)
 	s.historyRoutes(mux)
+	s.fileRoutes(mux)
+	s.gitRoutes(mux)
+	s.githubRoutes(mux, publicGitHub())
 	mux.HandleFunc("GET /api/search", s.search)
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
+		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {

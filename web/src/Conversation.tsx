@@ -88,6 +88,7 @@ export function Conversation({
   back,
   openAttention,
   openProviderSettings,
+  openWorkspaceTools,
   newSession,
 }: {
   session: Session;
@@ -101,6 +102,7 @@ export function Conversation({
   back: () => void;
   openAttention: () => void;
   openProviderSettings: () => void;
+  openWorkspaceTools?: (trigger: HTMLButtonElement) => void;
   newSession: (provider: string) => void;
 }) {
   const key = session.key;
@@ -218,6 +220,16 @@ export function Conversation({
           <span className="sr-only">작업 경로</span>
           <code className="min-w-0 break-all">{workspace.directory}</code>
         </div>
+      )}
+      {workspace && openWorkspaceTools && (
+        <button
+          type="button"
+          className="attention-session-link"
+          aria-haspopup="dialog"
+          onClick={(event) => openWorkspaceTools(event.currentTarget)}
+        >
+          <FolderGit2 size={14} /> 작업 경로 도구
+        </button>
       )}
       {!!(session.attention?.permissions || session.attention?.questions) && (
         <button

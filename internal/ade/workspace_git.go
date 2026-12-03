@@ -1,0 +1,506 @@
+package ade
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	gitIndexLimit   = 12 << 20
+	gitChangeLimit  = 2000
+	gitStatusBudget = 8 << 20
+	gitBlobLimit    = 512 << 10
+	gitDiffLimit    = 768 << 10
+	gitReadTimeout  = 8 * time.Second
+)
+
+var errGitOutputLimit = errors.New("git output exceeded read limit")
+
+type gitChange struct {
+	Path     string `json:"path"`
+	Staged   string `json:"staged,omitempty"`
+	Unstaged string `json:"unstaged,omitempty"`
+}
+
+type gitStatus struct {
+	Available bool        `json:"available"`
+	Branch    string      `json:"branch,omitempty"`
+	Changes   []gitChange `json:"changes"`
+	Truncated bool        `json:"truncated,omitempty"`
+}
+
+type gitDiff struct {
+	Path      string `json:"path"`
+	Side      string `json:"side"`
+	Diff      string `json:"diff"`
+	Binary    bool   `json:"binary,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+type gitWorkspace struct {
+	root   *os.File
+	prefix string
+	head   string
+}
+
+type boundedGitOutput struct {
+	bytes.Buffer
+	left      int
+	truncated bool
+}
+
+func (b *boundedGitOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	if n > b.left {
+		n = b.left
+		b.truncated = true
+	}
+	_, _ = b.Buffer.Write(p[:n])
+	b.left -= n
+	if b.truncated {
+		return n, errGitOutputLimit
+	}
+	return n, nil
+}
+
+func readGit(ctx context.Context, dir string, limit int, args ...string) ([]byte, error) {
+	options := []string{
+		"--no-optional-locks", "--literal-pathspecs",
+		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+		"-c", "core.attributesFile=/dev/null", "-c", "core.untrackedCache=false",
+		"-c", "core.excludesFile=/dev/null",
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(options, args...)...)
+	cmd.Dir = dir
+	cmd.Env = []string{
+		"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C",
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=",
+	}
+	if slices.Contains(args, "--no-index") {
+		cmd.Env = append(cmd.Env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
+	}
+	output := &boundedGitOutput{left: limit}
+	cmd.Stdout = output
+	err := cmd.Run()
+	if output.truncated {
+		return output.Bytes(), errGitOutputLimit
+	}
+	return output.Bytes(), err
+}
+
+func (g gitWorkspace) git(ctx context.Context, limit int, args ...string) ([]byte, error) {
+	// Use the pinned Workspace descriptor as cwd, including when a user moves
+	// the directory while a request is open. The fd belongs to this Daemon.
+	dir := fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), g.root.Fd())
+	return readGit(ctx, dir, limit, args...)
+}
+
+func gitExit(err error, status int) bool {
+	var command *exec.ExitError
+	return errors.As(err, &command) && command.ExitCode() == status
+}
+
+func discoverGit(ctx context.Context, root *os.File) (gitWorkspace, bool, error) {
+	g := gitWorkspace{root: root}
+	out, err := g.git(ctx, 16, "rev-parse", "--is-inside-work-tree")
+	if gitExit(err, 128) || err == nil && string(out) == "false\n" {
+		return g, false, nil
+	}
+	if err != nil || string(out) != "true\n" {
+		return g, false, errors.New("cannot inspect git workspace")
+	}
+	out, err = g.git(ctx, 4096, "rev-parse", "--show-prefix")
+	if err != nil {
+		return g, false, err
+	}
+	g.prefix = strings.TrimSuffix(string(out), "\n")
+	out, err = g.git(ctx, 128, "rev-parse", "--verify", "HEAD^{commit}")
+	if gitExit(err, 128) {
+		return g, true, nil // The index remains readable before the first commit.
+	}
+	if err != nil {
+		return g, false, err
+	}
+	g.head = strings.TrimSuffix(string(out), "\n")
+	if !validGitOID(g.head) {
+		return g, false, errors.New("invalid Git HEAD")
+	}
+	return g, true, nil
+}
+
+func validGitOID(id string) bool {
+	if len(id) != 40 && len(id) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+func validGitPath(path string) bool {
+	return validWorkspacePath(path) && !slices.Contains(strings.Split(path, "/"), ".git")
+}
+
+type gitEntry struct {
+	mode, oid string
+	stage     int
+	size      uint64
+	ctime     unix.Timespec
+	mtime     unix.Timespec
+	flags     uint64
+}
+
+func parseGitEntry(data string) (gitEntry, error) {
+	fields := strings.Fields(data)
+	if len(fields) != 3 || !validGitOID(fields[1]) || !strings.Contains("0123", fields[2]) || len(fields[2]) != 1 {
+		return gitEntry{}, errors.New("invalid Git index entry")
+	}
+	mode := fields[0]
+	switch mode {
+	case "100644", "100755", "120000", "160000":
+	default:
+		return gitEntry{}, errors.New("invalid Git mode")
+	}
+	return gitEntry{mode: mode, oid: fields[1], stage: int(fields[2][0] - '0')}, nil
+}
+
+func parseIndexStat(info []byte, entry *gitEntry) error {
+	lines := strings.Split(string(info), "\n")
+	if len(lines) != 6 {
+		return errors.New("invalid Git index metadata")
+	}
+	n, err := fmt.Sscanf(lines[0], "  ctime: %d:%d", &entry.ctime.Sec, &entry.ctime.Nsec)
+	if err != nil || n != 2 {
+		return errors.New("invalid Git index ctime")
+	}
+	n, err = fmt.Sscanf(lines[1], "  mtime: %d:%d", &entry.mtime.Sec, &entry.mtime.Nsec)
+	if err != nil || n != 2 {
+		return errors.New("invalid Git index mtime")
+	}
+	n, err = fmt.Sscanf(lines[4], "  size: %d flags: %x", &entry.size, &entry.flags)
+	if err != nil || n != 2 {
+		return errors.New("invalid Git index size")
+	}
+	return nil
+}
+
+func (g gitWorkspace) index(ctx context.Context, path string) (map[string]gitEntry, bool, error) {
+	out, err := g.git(ctx, gitIndexLimit, "ls-files", "--stage", "--debug", "-z", "--", path)
+	truncated := errors.Is(err, errGitOutputLimit)
+	if err != nil && !truncated {
+		return nil, false, err
+	}
+	entries := map[string]gitEntry{}
+	for len(out) != 0 {
+		name, rest, found := bytes.Cut(out, []byte{0})
+		if !found {
+			if truncated {
+				break
+			}
+			return nil, false, errors.New("invalid Git index record")
+		}
+		// In --debug output five stat lines follow each NUL-terminated path.
+		suffix := rest
+		for i := 0; i < 5 && suffix != nil; i++ {
+			newline := bytes.IndexByte(suffix, '\n')
+			if newline < 0 {
+				suffix = nil
+				break
+			}
+			suffix = suffix[newline+1:]
+		}
+		if suffix == nil {
+			if truncated {
+				break
+			}
+			return nil, false, errors.New("invalid Git index record")
+		}
+		entryHeader, entryPath, ok := bytes.Cut(name, []byte{'\t'})
+		if !ok {
+			return nil, false, errors.New("invalid Git index path")
+		}
+		entry, err := parseGitEntry(string(entryHeader))
+		if err != nil {
+			return nil, false, err
+		}
+		if err = parseIndexStat(rest[:len(rest)-len(suffix)], &entry); err != nil {
+			return nil, false, err
+		}
+		if name := string(entryPath); validGitPath(name) {
+			entries[name] = entry
+		}
+		out = suffix
+	}
+	return entries, truncated, nil
+}
+
+func (g gitWorkspace) staged(ctx context.Context) (map[string]string, bool, error) {
+	result := map[string]string{}
+	if g.head == "" {
+		return result, false, nil
+	}
+	data, err := g.git(ctx, gitIndexLimit, "diff-index", "--cached", "--raw", "-z",
+		"--no-renames", "--no-ext-diff", "--no-textconv", "--relative", g.head, "--", ".")
+	truncated := errors.Is(err, errGitOutputLimit)
+	if err != nil && !truncated {
+		return nil, false, err
+	}
+	for len(data) != 0 {
+		header, rest, ok := bytes.Cut(data, []byte{0})
+		path, rest, pathOK := bytes.Cut(rest, []byte{0})
+		if !ok || !pathOK {
+			if truncated {
+				break
+			}
+			return nil, false, errors.New("invalid Git staged status")
+		}
+		fields := strings.Fields(string(header))
+		if len(fields) != 5 {
+			return nil, false, errors.New("invalid Git staged entry")
+		}
+		if validGitPath(string(path)) {
+			result[string(path)] = map[string]string{"A": "added", "M": "modified", "D": "deleted", "T": "type-changed", "U": "conflicted"}[fields[4]]
+		}
+		data = rest
+	}
+	return result, truncated, nil
+}
+
+func workMode(stat unix.Stat_t) string {
+	switch stat.Mode & unix.S_IFMT {
+	case unix.S_IFLNK:
+		return "120000"
+	case unix.S_IFREG:
+		if stat.Mode&0100 != 0 {
+			return "100755"
+		}
+		return "100644"
+	}
+	return ""
+}
+
+func gitBlobHash(oid string, data []byte) string {
+	var sum hash.Hash = sha1.New()
+	if len(oid) == 64 {
+		sum = sha256.New()
+	}
+	fmt.Fprintf(sum, "blob %d\x00", len(data))
+	_, _ = sum.Write(data)
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+func (g gitWorkspace) fileChange(path string, entry gitEntry, fileMode bool, budget *int) (string, bool) {
+	if entry.stage != 0 {
+		return "conflicted", false
+	}
+	if entry.flags&(0x40000000|0x8000) != 0 || entry.mode == "160000" {
+		return "", false
+	}
+	stat, err := workspaceLstat(g.root, path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "deleted", false
+	}
+	if err != nil {
+		return "", true
+	}
+	mode := workMode(stat)
+	if !fileMode && mode == "100755" && entry.mode == "100644" {
+		mode = "100644"
+	}
+	if !fileMode && mode == "100644" && entry.mode == "100755" {
+		mode = "100755"
+	}
+	if mode != entry.mode {
+		if strings.HasPrefix(mode, "100") && strings.HasPrefix(entry.mode, "100") {
+			return "modified", false
+		}
+		return "type-changed", false
+	}
+	if uint64(stat.Size) == entry.size && stat.Mtim == entry.mtime && stat.Ctim == entry.ctime {
+		return "", false
+	}
+	if mode != "100644" && mode != "100755" {
+		return "modified", false
+	}
+	if stat.Size > gitBlobLimit || stat.Size > int64(*budget) {
+		return "modified", uint64(stat.Size) == entry.size
+	}
+	data, _, err := readWorkspaceBytes(g.root, path, gitBlobLimit)
+	if err != nil {
+		return "", true
+	}
+	*budget -= len(data)
+	if gitBlobHash(entry.oid, data) != entry.oid {
+		return "modified", false
+	}
+	return "", false
+}
+
+func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
+	result := gitStatus{Available: true, Changes: []gitChange{}}
+	out, err := g.git(ctx, 4096, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err == nil {
+		result.Branch = strings.TrimSuffix(string(out), "\n")
+	} else if !gitExit(err, 1) {
+		return result, err
+	}
+	index, truncated, err := g.index(ctx, ".")
+	if err != nil {
+		return result, err
+	}
+	staged, stagedTruncated, err := g.staged(ctx)
+	if err != nil {
+		return result, err
+	}
+	budget := gitStatusBudget
+	fileMode, err := g.fileMode(ctx)
+	if err != nil {
+		return result, err
+	}
+	changes := map[string]gitChange{}
+	for name, value := range staged {
+		changes[name] = gitChange{Path: name, Staged: value}
+	}
+	result.Truncated = truncated || stagedTruncated
+	paths := make([]string, 0, len(index))
+	for path := range index {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	for _, path := range paths {
+		entry := index[path]
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+		change, incomplete := g.fileChange(path, entry, fileMode, &budget)
+		result.Truncated = result.Truncated || incomplete
+		if g.head == "" && entry.stage == 0 {
+			staged[path] = "added"
+		}
+		if entry.stage != 0 {
+			staged[path] = "conflicted"
+		}
+		if change != "" || staged[path] != "" {
+			changes[path] = gitChange{Path: path, Staged: staged[path], Unstaged: change}
+		}
+	}
+	out, err = g.git(ctx, gitIndexLimit, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+	if err != nil && !errors.Is(err, errGitOutputLimit) {
+		return result, err
+	}
+	result.Truncated = result.Truncated || errors.Is(err, errGitOutputLimit)
+	if errors.Is(err, errGitOutputLimit) {
+		if end := bytes.LastIndexByte(out, 0); end >= 0 {
+			out = out[:end+1]
+		} else {
+			out = nil
+		}
+	}
+	for path := range bytes.SplitSeq(out, []byte{0}) {
+		if name := string(path); validGitPath(name) {
+			change := changes[name]
+			change.Path, change.Unstaged = name, "untracked"
+			changes[name] = change
+		}
+	}
+	for _, change := range changes {
+		result.Changes = append(result.Changes, change)
+	}
+	slices.SortFunc(result.Changes, func(a, b gitChange) int { return strings.Compare(a.Path, b.Path) })
+	if len(result.Changes) > gitChangeLimit {
+		result.Changes = result.Changes[:gitChangeLimit]
+		result.Truncated = true
+	}
+	return result, nil
+}
+
+func gitUnavailable(w http.ResponseWriter, err error) {
+	if errors.Is(err, errGitOutputLimit) {
+		http.Error(w, "Git 목록이 읽기 한도를 초과했습니다.", http.StatusBadGateway)
+		return
+	}
+	http.Error(w, "Git 작업 경로를 읽을 수 없습니다.", http.StatusBadGateway)
+}
+
+func (s *State) gitRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/workspaces/{workspace}/git", func(w http.ResponseWriter, r *http.Request) {
+		_, workspace, release, ok := s.acquireWorkspace(w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		root, err := openWorkspaceRoot(workspace.Directory)
+		if err != nil {
+			gitUnavailable(w, err)
+			return
+		}
+		defer root.Close()
+		ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+		defer cancel()
+		g, available, err := discoverGit(ctx, root)
+		if err != nil {
+			gitUnavailable(w, err)
+			return
+		}
+		if !available {
+			writeJSON(w, gitStatus{Changes: []gitChange{}})
+			return
+		}
+		status, err := g.status(ctx)
+		if err != nil {
+			gitUnavailable(w, err)
+			return
+		}
+		writeJSON(w, status)
+	})
+	mux.HandleFunc("GET /api/workspaces/{workspace}/diff", func(w http.ResponseWriter, r *http.Request) {
+		_, workspace, release, ok := s.acquireWorkspace(w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		path, side := r.URL.Query().Get("path"), r.URL.Query().Get("side")
+		if !validGitPath(path) || side != "staged" && side != "unstaged" {
+			http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
+			return
+		}
+		root, err := openWorkspaceRoot(workspace.Directory)
+		if err != nil {
+			gitUnavailable(w, err)
+			return
+		}
+		defer root.Close()
+		ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+		defer cancel()
+		g, available, err := discoverGit(ctx, root)
+		if err != nil {
+			gitUnavailable(w, err)
+			return
+		}
+		if !available {
+			http.NotFound(w, r)
+			return
+		}
+		diff, err := g.diff(ctx, path, side)
+		if err != nil {
+			gitDiffError(w, err)
+			return
+		}
+		writeJSON(w, diff)
+	})
+}

@@ -19,7 +19,7 @@ import {
   type ProjectSort,
 } from "./ProjectSettings";
 import { LastObserved, ProviderSettings } from "./ProviderSettings";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Dialog, DialogContent } from "./ui/dialog";
 import * as Label from "@radix-ui/react-label";
@@ -62,6 +62,10 @@ import {
   type Snapshot,
 } from "./state";
 import "./style.css";
+
+const WorkspaceTools = lazy(() =>
+  import("./WorkspaceTools").then((module) => ({ default: module.WorkspaceTools })),
+);
 
 function Brand() {
   return (
@@ -382,11 +386,28 @@ function App() {
     localStorage.setItem("ez.projectSort", sort);
     setProjectSort(sort);
   };
-  const [attentionScope, setAttentionScope] = useState<string | null>(null);
-  const [settingsMenu, setSettingsMenu] = useState(false),
-    [providerSettings, setProviderSettings] = useState(false);
   const projects = useStore((s) => s.projects),
     cloneRoot = useStore((s) => s.cloneRoot);
+  const [attentionScope, setAttentionScope] = useState<string | null>(null);
+  const [toolsTarget, setToolsTarget] = useState<{
+    project: string;
+    workspace?: string;
+    session?: string;
+  }>();
+  const toolsTrigger = useRef<HTMLButtonElement>(null);
+  const toolsProject = projects.find((project) => project.id === toolsTarget?.project);
+  const toolsSession = sessions.find((session) => session.key === toolsTarget?.session);
+  function openTools(project: string, trigger: HTMLButtonElement, session?: Session) {
+    toolsTrigger.current = trigger;
+    setToolsTarget({ project, workspace: session?.workspace, session: session?.key });
+  }
+  useEffect(() => {
+    if (toolsTarget && (!toolsProject ||
+      (toolsTarget.session && toolsSession?.project !== toolsProject.id)))
+      setToolsTarget(undefined);
+  }, [toolsTarget, toolsProject, toolsSession]);
+  const [settingsMenu, setSettingsMenu] = useState(false),
+    [providerSettings, setProviderSettings] = useState(false);
   const project = findProject(projects, projectID);
   const displayedProjects = visibleProjects(projects, projectSearch, projectSort);
   const updateProjects = (changed: Project[]) => {
@@ -401,6 +422,7 @@ function App() {
     if (id) navigation.open(id);
     if (owner) setProjectID(owner);
     setConversation(!!id);
+    setToolsTarget(undefined);
     setNav(false);
     setProviderSettings(false);
     setError("");
@@ -913,6 +935,7 @@ function App() {
                       back={() => choose("")}
                       openAttention={() => setAttentionScope(session.key)}
                       openProviderSettings={openProviderSettings}
+                      openWorkspaceTools={owner ? (trigger) => openTools(owner.id, trigger, session) : undefined}
                       newSession={(provider) => create(provider, session.project)}
                     />
                   );
@@ -938,6 +961,13 @@ function App() {
               </div>
               {project ? (
                 <div className="project-actions">
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={(event) => openTools(project.id, event.currentTarget)}
+                  >
+                    <FolderGit2 size={14} /> 작업 경로 도구
+                  </button>
                   <button type="button" onClick={() => setEditingProject(true)}>
                     <Settings size={14} /> 프로젝트 설정
                   </button>
@@ -1089,6 +1119,18 @@ function App() {
           close={() => setEditingProject(false)}
           update={(project) => updateProjects([project])}
         />
+      )}
+      {toolsTarget && toolsProject && (
+        <Suspense fallback={<span role="status" className="sr-only">작업 경로 도구를 여는 중…</span>}>
+          <WorkspaceTools
+            key={toolsProject.id}
+            project={toolsProject}
+            initial={toolsTarget.workspace}
+            session={toolsSession?.title}
+            close={() => setToolsTarget(undefined)}
+            returnFocus={() => toolsTrigger.current?.focus()}
+          />
+        </Suspense>
       )}
       <AddProject
         open={adding}

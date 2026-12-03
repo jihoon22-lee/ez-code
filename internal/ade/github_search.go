@@ -40,17 +40,11 @@ func searchRepositories(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	home, err := os.UserHomeDir()
+	cmd, err := hostGitHubCommand(ctx, args...)
 	if err != nil {
 		http.Error(w, "GitHub CLI 홈 디렉터리를 찾을 수 없습니다.", 503)
 		return
 	}
-	config := os.Getenv("GH_CONFIG_DIR")
-	if config == "" {
-		config = filepath.Join(home, ".config", "gh")
-	}
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GH_CONFIG_DIR=" + config, "GH_HOST=github.com", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "LANG=C.UTF-8"}
 	raw, err := cmd.Output()
 	if err != nil {
 		http.Error(w, "GitHub 저장소를 조회하지 못했습니다. 호스트의 GitHub CLI 설치와 로그인을 확인하세요.", 502)
@@ -76,4 +70,18 @@ func searchRepositories(w http.ResponseWriter, r *http.Request) {
 		result = append(result, repositoryMatch{name, m.Description, m.IsPrivate})
 	}
 	writeJSON(w, obj{"repositories": result})
+}
+
+func hostGitHubCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	config := os.Getenv("GH_CONFIG_DIR")
+	if config == "" {
+		config = filepath.Join(home, ".config", "gh")
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GH_CONFIG_DIR=" + config, "GH_HOST=github.com", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "LANG=C.UTF-8"}
+	return cmd, nil
 }
