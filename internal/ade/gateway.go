@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"tailscale.com/client/local"
 	"time"
 )
@@ -28,8 +27,7 @@ type Access struct {
 }
 type gate struct {
 	cfg      Access
-	mu       sync.Mutex
-	cookie   string
+	browsers *browserSessions
 	identify func(context.Context, string) string
 }
 
@@ -57,32 +55,21 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 			return
 		}
 		if !tailnet && r.URL.Path == "/auth/pair" && r.Method == "POST" {
-			var in struct{ Code string }
-			if !input(w, r, &in) {
-				return
-			}
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			path := filepath.Join(Root(), "pair-code")
-			b, err := os.ReadFile(path)
-			if err != nil || !equal(strings.TrimSpace(in.Code), strings.TrimSpace(string(b))) {
-				http.Error(w, "코드를 확인하세요.", 401)
-				return
-			}
-			if os.Remove(path) != nil {
-				http.Error(w, "다시 시도하세요.", 409)
-				return
-			}
-			http.SetCookie(w, &http.Cookie{Name: "ez_session", Value: g.cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
-			w.WriteHeader(204)
+			g.browsers.pair(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && !tailnet {
-			cookie, err := r.Cookie("ez_session")
-			if err != nil || !equal(cookie.Value, g.cookie) {
-				http.Error(w, "로그인이 필요합니다.", 401)
+		var current string
+		if !tailnet && (strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/auth/")) {
+			id, scoped, done, ok := g.browsers.authorize(w, r)
+			if !ok {
 				return
 			}
+			defer done()
+			current, r = id, scoped
+		}
+		if strings.HasPrefix(r.URL.Path, "/auth/") {
+			g.browsers.handle(w, r, current)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -154,17 +141,6 @@ func Gateway(ctx context.Context, dist string) error {
 	if err := checkIPC(ctx, tr); err != nil {
 		return err
 	}
-	sessionFile := filepath.Join(Root(), "gateway-cookie")
-	cookie, err := os.ReadFile(sessionFile)
-	if os.IsNotExist(err) {
-		cookie = []byte(token())
-		err = os.WriteFile(sessionFile, cookie, 0600)
-	}
-	if err != nil {
-		return err
-	}
-	ts := new(local.Client)
-	g := gate{cfg: cfg, cookie: string(cookie), identify: peerLogin(ts)}
 	target, _ := url.Parse("http://daemon")
 	proxy := &httputil.ReverseProxy{Transport: tr, FlushInterval: -1, Rewrite: func(p *httputil.ProxyRequest) {
 		p.SetURL(target)
@@ -190,6 +166,13 @@ func Gateway(ctx context.Context, dist string) error {
 	for _, l := range listeners {
 		defer l.Close()
 	}
+	browsers, err := openBrowserSessions(Root())
+	if err != nil {
+		return err
+	}
+	defer browsers.db.Close()
+	ts := new(local.Client)
+	g := gate{cfg: cfg, browsers: browsers, identify: peerLogin(ts)}
 	a := http.Server{Handler: g.handler(mux, false), ReadHeaderTimeout: 5 * time.Second}
 	z := http.Server{Handler: g.handler(mux, true), ReadHeaderTimeout: 5 * time.Second}
 	defer a.Close()

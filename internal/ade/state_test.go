@@ -70,7 +70,12 @@ func TestScopedReplay(t *testing.T) {
 	}
 }
 func TestGatewayAccess(t *testing.T) {
-	g := gate{cfg: Access{Local: 14520, Public: 19443, DNS: "demo.example", Owner: "owner@example"}, cookie: "secret"}
+	browsers, err := openBrowserSessions(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browsers.db.Close()
+	g := gate{cfg: Access{Local: 14520, Public: 19443, DNS: "demo.example", Owner: "owner@example"}, browsers: browsers}
 	for _, tc := range []struct {
 		relay                 bool
 		method, login, origin string

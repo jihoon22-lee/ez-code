@@ -97,6 +97,10 @@ const item = (index: number, shape: Partial<Item>): Item => {
 };
 
 async function installEventFixture(page: Page) {
+  // A temporary SSE disconnect leaves these synthetic browser sessions signed in.
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { current: "fixture-browser" } }),
+  );
   await page.addInitScript(() => {
     window.EventSource = class extends EventTarget {
       onopen?: (event: Event) => void;
