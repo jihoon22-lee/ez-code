@@ -92,6 +92,9 @@ func daemonTransport() *http.Transport {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket())
 	}}
 }
+
+var gatewayFeatures = []string{"sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies"}
+
 func checkIPC(ctx context.Context, tr *http.Transport) error {
 	client := http.Client{Transport: tr, Timeout: 8 * time.Second}
 	request, err := http.NewRequestWithContext(ctx, "GET", "http://daemon/ipc", nil)
@@ -108,10 +111,15 @@ func checkIPC(ctx context.Context, tr *http.Transport) error {
 	}
 	err = json.NewDecoder(res.Body).Decode(&hello)
 	res.Body.Close()
-	if err != nil || res.StatusCode != http.StatusOK || (!slices.Contains(hello.Features, "project-workspaces") || !slices.Contains(hello.Features, "provider-lifecycle")) || hello.Version != 1 || !slices.Contains(hello.Features, "a2ui-1.0") || !slices.Contains(hello.Features, "sse") || !slices.Contains(hello.Features, "execution-history") {
-		return errors.New("호환되지 않는 Daemon입니다. 활성 작업 종료 후 Daemon을 업데이트하세요.")
+	if err == nil && res.StatusCode == http.StatusOK && hello.Version == 1 {
+		for _, feature := range gatewayFeatures {
+			if !slices.Contains(hello.Features, feature) {
+				return fmt.Errorf("Daemon에 %s 기능이 없습니다. 활성 작업 종료 후 업데이트하세요.", feature)
+			}
+		}
+		return nil
 	}
-	return nil
+	return errors.New("호환되지 않는 Daemon입니다. 활성 작업 종료 후 Daemon을 업데이트하세요.")
 }
 func CheckIPC(ctx context.Context) error {
 	tr := daemonTransport()

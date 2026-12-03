@@ -61,8 +61,9 @@ type Config struct {
 	NativeConfig                                     string `json:"nativeConfig,omitempty"`
 }
 type Provider struct {
-	jobSupport *atomic.Int32
-	recovery   chan struct{}
+	jobSupport      *atomic.Int32
+	recovery        chan struct{}
+	refreshRequests chan *Provider
 	Config
 	workspace, address, password, epoch string
 	projectID                           string
@@ -162,7 +163,7 @@ func (p *Provider) configure(base string) obj {
 }
 func startProvider(ctx context.Context, c Config, workspace, base string) (*Provider, error) {
 	p := &Provider{
-		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		client: &http.Client{
 			Transport:     &http.Transport{MaxIdleConnsPerHost: 8},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

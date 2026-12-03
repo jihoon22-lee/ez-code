@@ -1,0 +1,303 @@
+package ade
+
+import (
+	"cmp"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+)
+
+type attentionKey struct{ Session, Kind, ID string }
+type inboxEntry struct {
+	Version string `json:"version"`
+	AttentionRequest
+	Session   string `json:"session"`
+	Project   string `json:"project"`
+	Workspace string `json:"workspace"`
+	Provider  string `json:"provider"`
+	Epoch     string `json:"epoch"`
+	Status    string `json:"status"`
+}
+
+// Each list is authoritative only for sessions verified in its workspace.
+// A Native event arriving during the list read schedules another reconciliation.
+func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) {
+	seen := map[attentionKey]bool{}
+	notify := map[string]bool{}
+	if known {
+		for _, req := range requests {
+			session := p.ID + "~" + req.Native
+			row, ok := s.sessions[session]
+			if !ok || row.Project != p.projectID || row.Workspace != p.workspaceID || changed[req.Native] {
+				continue
+			}
+			key := attentionKey{session, req.Kind, req.ID}
+			seen[key] = true
+			status := s.deliveries[key]
+			if status == "accepted" {
+				continue
+			}
+			if status == "" {
+				status = "pending"
+			}
+			mac := hmac.New(sha256.New, s.attentionSecret)
+			mac.Write([]byte(p.epoch))
+			mac.Write(req.digest[:])
+			next := inboxEntry{Version: hex.EncodeToString(mac.Sum(nil)), AttentionRequest: req, Session: session, Project: row.Project, Workspace: row.Workspace, Provider: p.ID, Epoch: p.epoch, Status: status}
+			if previous := s.inbox[key]; previous == nil || !reflect.DeepEqual(*previous, next) {
+				s.inbox[key] = &next
+				notify[session] = true
+			}
+		}
+	}
+	for key, item := range s.inbox {
+		if item.Provider != p.ID || item.Project != p.projectID || item.Workspace != p.workspaceID || changed[item.Native] || seen[key] {
+			continue
+		}
+		if !known {
+			if item.Status != "offline" && item.Status != "sending" && item.Status != "uncertain" {
+				next := *item
+				next.Status = "offline"
+				s.inbox[key] = &next
+				notify[key.Session] = true
+			}
+			continue
+		}
+		delete(s.inbox, key)
+		notify[key.Session] = true
+	}
+	// Known, confirmed absence closes local delivery tombstones. An in-flight
+	// reply can disappear from the list before its HTTP response reaches us.
+	if known {
+		for key, status := range s.deliveries {
+			row, ok := s.sessions[key.Session]
+			if !ok || row.Provider != p.ID || row.Project != p.projectID || row.Workspace != p.workspaceID ||
+				changed[row.Native] || seen[key] || status == "sending" {
+				continue
+			}
+			if s.clearReceipt(p, key) == nil {
+				delete(s.deliveries, key)
+			}
+		}
+	}
+	for session := range notify {
+		s.emit("", "attention", obj{"session": session})
+	}
+}
+
+func (s *State) removeAttention(session string) {
+	removed := false
+	for key := range s.inbox {
+		if key.Session == session {
+			delete(s.inbox, key)
+			removed = true
+		}
+	}
+	if removed {
+		s.emit("", "attention", obj{"session": session})
+	}
+}
+
+func (s *State) clearReceipt(p *Provider, key attentionKey) error {
+	if s.registry == nil {
+		return nil
+	}
+	_, err := s.registry.db.Exec("DELETE FROM attention_delivery WHERE provider=? AND profile=? AND session=? AND kind=? AND request=?", p.ID, p.Profile, key.Session, key.Kind, key.ID)
+	return err
+}
+
+func (s *State) claimReceipt(p *Provider, key attentionKey) (bool, error) {
+	result, err := s.registry.db.Exec("INSERT OR IGNORE INTO attention_delivery VALUES(?,?,?,?,?)", p.ID, p.Profile, key.Session, key.Kind, key.ID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func (s *State) listAttention(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("session")
+	s.mu.Lock()
+	items := make([]inboxEntry, 0)
+	for _, entry := range s.inbox {
+		if key != "" && entry.Session != key {
+			continue
+		}
+		item := *entry
+		p := s.providers[item.Provider]
+		if p == nil || p.epoch != item.Epoch || !s.health[item.Provider].API {
+			item.Status = "offline"
+		}
+		items = append(items, item)
+	}
+	revision := s.revision
+	s.mu.Unlock()
+	slices.SortFunc(items, func(a, b inboxEntry) int {
+		if n := cmp.Compare(a.Project, b.Project); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(a.Session, b.Session); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(a.Kind, b.Kind); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	writeJSON(w, obj{"items": items, "revision": revision})
+}
+
+func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
+	mux.HandleFunc("GET /api/attention", s.listAttention)
+	mux.HandleFunc("POST /api/sessions/{key}/attention/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var inputBody struct {
+			Epoch   string `json:"epoch"`
+			Version string `json:"version"`
+			AttentionReply
+		}
+		if !input(w, r, &inputBody) {
+			return
+		}
+		key := attentionKey{r.PathValue("key"), r.PathValue("kind"), r.PathValue("id")}
+		s.mu.Lock()
+		row, ok := s.sessions[key.Session]
+		s.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		p, release := s.admit(w, row.Provider)
+		if p == nil {
+			return
+		}
+		defer release()
+		lock := s.projectLock(row.Project)
+		if lock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		lock.RLock()
+		defer lock.RUnlock()
+
+		s.mu.Lock()
+		ws, registered := s.projects[row.Project].workspace(row.Workspace)
+		entry := s.inbox[key]
+		if !registered || entry == nil || p.epoch != inputBody.Epoch || entry.Epoch != p.epoch || entry.Workspace != ws.ID || entry.Version != inputBody.Version || entry.Status != "pending" || s.deliveries[key] != "" {
+			s.mu.Unlock()
+			http.Error(w, "요청이 만료되었거나 다른 창에서 처리 중입니다. 요청함을 확인하세요.", 409)
+			return
+		}
+		original := entry.AttentionRequest
+		if err := validateAttentionReply(original, inputBody.AttentionReply); err != nil {
+			s.mu.Unlock()
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		s.deliveries[key] = "sending"
+		copy := *entry
+		copy.Status = "sending"
+		s.inbox[key] = &copy
+		s.emit("", "attention", obj{"session": key.Session})
+		s.mu.Unlock()
+
+		scope := p.inWorkspace(row.Project, ws)
+		status, err := s.dispatchAttention(ctx, r.Context(), scope, key, original, inputBody.AttentionReply)
+		s.mu.Lock()
+		switch status {
+		case "expired", "accepted":
+			delete(s.inbox, key)
+			s.deliveries[key] = "accepted"
+		case "uncertain":
+			s.deliveries[key] = status
+		default:
+			delete(s.deliveries, key)
+		}
+		if item := s.inbox[key]; item != nil {
+			copy := *item
+			copy.Status = status
+			if status == "changed" {
+				copy.Status = "offline"
+			}
+			s.inbox[key] = &copy
+		}
+		s.markNativeChange(p.ID, ws.ID, row.Native)
+		s.emit("", "attention", obj{"session": key.Session})
+		s.mu.Unlock()
+		// Re-read the remaining requests even if the submitting browser has gone.
+		select {
+		case p.refreshRequests <- scope:
+		default:
+		}
+		if err == nil {
+			w.WriteHeader(204)
+			return
+		}
+		code := http.StatusConflict
+		if status == "pending" {
+			code = http.StatusBadGateway
+		}
+		http.Error(w, err.Error(), code)
+	})
+}
+
+func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key attentionKey, original AttentionRequest, reply AttentionReply) (string, error) {
+	requests, err := p.attentionRequests(readCtx)
+	if err != nil {
+		return "pending", errors.New("Provider 대기 목록을 확인할 수 없습니다.")
+	}
+	var target *AttentionRequest
+	for i := range requests {
+		req := &requests[i]
+		if req.ID == key.ID && req.Kind == key.Kind && req.Native == original.Native {
+			target = req
+			break
+		}
+	}
+	if target == nil {
+		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
+	}
+	if !reflect.DeepEqual(original, *target) {
+		return "changed", errors.New("요청 내용이 변경되었습니다. 새 내용을 확인하세요.")
+	}
+	// V1's request-ID reply path is global. Confirm the owning session still
+	// belongs to the displayed workspace before submitting either protocol.
+	value, err := p.call(readCtx, http.MethodGet, p.sessionPath(original.Native), nil)
+	if err != nil {
+		if nativeStatus(err) == http.StatusNotFound {
+			return "expired", errors.New("요청을 보낸 세션이 더 이상 없습니다.")
+		}
+		return "pending", errors.New("세션의 작업 경로를 확인할 수 없습니다.")
+	}
+	info := object(p.unwrap(value))
+	if info["id"] != original.Native || p.sessionDirectory(info) != p.workspace {
+		return "changed", errors.New("요청의 작업 경로가 변경되었습니다. 원래 세션을 다시 확인하세요.")
+	}
+	if readCtx.Err() != nil {
+		return "pending", errors.New("요청 확인이 취소되었습니다.")
+	}
+	claimed, err := s.claimReceipt(p, key)
+	if err != nil {
+		return "pending", errors.New("응답 전송 기록을 저장할 수 없습니다.")
+	}
+	if !claimed {
+		return "uncertain", errors.New("이전 응답의 전달 여부를 확인 중입니다.")
+	}
+	err = p.replyAttention(ctx, *target, reply)
+	if err == nil {
+		return "accepted", nil
+	}
+	switch nativeStatus(err) {
+	case http.StatusNotFound, http.StatusConflict, http.StatusGone:
+		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		if s.clearReceipt(p, key) == nil {
+			return "changed", errors.New("Provider가 응답을 거절했습니다. 최신 요청 내용을 확인하세요.")
+		}
+	}
+	return "uncertain", errors.New("Provider의 응답을 확인할 수 없습니다. 전달 여부가 확인될 때까지 다시 전송하지 않습니다.")
+}

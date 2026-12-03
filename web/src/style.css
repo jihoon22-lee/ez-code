@@ -1083,3 +1083,176 @@ footer {
   border-radius: 5px;
   padding: 4px 8px;
 }
+.attention-trigger,
+.attention-session-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.attention-session-link {
+  align-self: flex-start;
+  margin-top: 6px;
+  color: var(--mint);
+}
+.attention-count {
+  min-width: 18px;
+  padding: 1px 4px;
+  background: var(--mint);
+  color: #142b1b;
+  border-radius: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.attention-modal {
+  width: min(660px, 94vw);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.attention-modal-bar,
+.attention-card-title,
+.attention-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.attention-modal-bar {
+  justify-content: flex-end;
+  font-size: 12px;
+}
+.attention-modal-bar p {
+  margin-right: auto;
+}
+.attention-link {
+  color: var(--mint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.attention-list {
+  display: grid;
+  gap: 10px;
+  overflow: auto;
+  min-height: 0;
+}
+.attention-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: #151c18;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.attention-card-title > span {
+  color: var(--mint);
+}
+.attention-card-title h3 {
+  font-size: 14px;
+  font-weight: 650;
+}
+.attention-card-title button {
+  margin-left: auto;
+}
+.attention-context {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+}
+.attention-context dt,
+.attention-empty {
+  color: var(--muted);
+}
+.attention-resources ul {
+  margin-top: 4px;
+  color: var(--muted);
+}
+.attention-card form {
+  margin-top: 0;
+}
+.attention-controls,
+.attention-field {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.attention-field legend {
+  margin-bottom: 5px;
+  font-weight: 650;
+}
+.attention-field p {
+  color: var(--muted);
+}
+.attention-actions button:not(.primary),
+.attention-custom button {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.attention-field label.attention-option {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+}
+.attention-option input[type="checkbox"] {
+  width: auto;
+}
+.attention-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+}
+.attention-custom label {
+  flex: 1 0 55%;
+}
+.attention-notice,
+.attention-empty {
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .attention-modal {
+    padding: 16px;
+  }
+  .attention-trigger {
+    gap: 4px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 430px) {
+  header {
+    gap: 7px;
+    padding-inline: 9px;
+  }
+  .topname {
+    text-align: left;
+    line-height: 1.25;
+  }
+}
+.attention-notification {
+  position: fixed;
+  top: 62px;
+  right: 12px;
+  z-index: 2;
+  width: min(340px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid #425047;
+  border-radius: 8px;
+  background: #1c2421;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.attention-notification .attention-actions {
+  margin-top: 6px;
+}
+@media (max-width: 760px) {
+  .attention-notification {
+    top: 52px;
+  }
+}
