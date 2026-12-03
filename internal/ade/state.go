@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 type Session struct {
 	Key      string `json:"key"`
+	Project  string `json:"project"`
 	Native   string `json:"native"`
 	Provider string `json:"provider"`
 	Title    string `json:"title"`
@@ -35,6 +37,8 @@ type Event struct {
 type State struct {
 	mu         sync.Mutex
 	generation string
+	projects   map[string]Project
+	registry   *projectRegistry
 	providers  map[string]*Provider
 	health     map[string]Health
 	live       map[string]Message
@@ -47,7 +51,7 @@ type State struct {
 }
 
 func newState() *State {
-	return &State{live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	return &State{projects: map[string]Project{}, live: map[string]Message{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 }
 func (s *State) emit(key, kind string, data any) {
 	b, _ := json.Marshal(data)
@@ -81,7 +85,7 @@ func (s *State) providerViews() []obj {
 	return result
 }
 func (s *State) snapshot() obj {
-	return obj{"epoch": s.generation, "revision": s.revision, "workspace": "demo", "providers": s.providerViews(), "sessions": s.summaries()}
+	return obj{"epoch": s.generation, "revision": s.revision, "workspace": "demo", "projects": s.projectList(), "cloneRoot": s.cloneDirectory(), "providers": s.providerViews(), "sessions": s.summaries()}
 }
 func (s *State) setHealth(p *Provider, change func(*Health)) {
 	s.mu.Lock()
@@ -113,17 +117,38 @@ func (s *State) save(p *Provider, m obj, status string) {
 	if agent == "" {
 		agent = old.Agent
 	}
-	next := Session{key, id, p.ID, str(m["title"]), agent, status, int64(ms)}
+	next := Session{Key: key, Native: id, Provider: p.ID, Project: p.projectID, Title: str(m["title"]), Agent: agent, Status: status, Updated: int64(ms)}
 	if old != next {
 		s.sessions[key] = next
 		s.emit("", "session", next)
 	}
 }
+func (s *State) cloneDirectory() string {
+	if s.registry == nil {
+		return ""
+	}
+	return s.registry.cloneRoot
+}
 func (s *State) reconcile(ctx context.Context, p *Provider) error {
+	s.mu.Lock()
+	projects := s.projectList()
+	s.mu.Unlock()
+	var firstError error
+	for _, project := range projects {
+		if _, err := os.Stat(project.Directory); err != nil {
+			continue
+		}
+		if err := s.reconcileProject(ctx, p.inProject(project)); err != nil && firstError == nil {
+			firstError = err
+		}
+	}
+	return firstError
+}
+func (s *State) reconcileProject(ctx context.Context, p *Provider) error {
 	s.mu.Lock()
 	existing := map[string]bool{}
 	for k, row := range s.sessions {
-		if row.Provider == p.ID {
+		if row.Provider == p.ID && row.Project == p.projectID {
 			existing[k] = true
 		}
 	}
@@ -140,6 +165,13 @@ func (s *State) reconcile(ctx context.Context, p *Provider) error {
 	seen := map[string]bool{}
 	for _, v := range list {
 		m := object(v)
+		dir := str(m["directory"])
+		if p.v2() {
+			dir = str(object(m["location"])["directory"])
+		}
+		if dir != "" && dir != p.workspace {
+			continue
+		}
 		id := str(m["id"])
 		seen[p.ID+"~"+id] = true
 		status := "idle"
@@ -154,7 +186,7 @@ func (s *State) reconcile(ctx context.Context, p *Provider) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, row := range s.sessions {
-		if row.Provider == p.ID && existing[key] && !seen[key] {
+		if row.Provider == p.ID && row.Project == p.projectID && existing[key] && !seen[key] {
 			delete(s.sessions, key)
 			delete(s.live, key)
 			delete(s.textParts, key)

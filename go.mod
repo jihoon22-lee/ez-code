@@ -2,7 +2,10 @@ module ez-code
 
 go 1.27.4
 
-require tailscale.com v1.104.7
+require (
+	github.com/mattn/go-sqlite3 v1.14.53
+	tailscale.com v1.104.7
+)
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect

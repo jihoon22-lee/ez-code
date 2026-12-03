@@ -39,6 +39,7 @@ type Config struct{ ID, Name, Version, Protocol, Executable, Profile string }
 type Provider struct {
 	Config
 	workspace, address, password, epoch string
+	projectID                           string
 	pid                                 int
 	exited                              chan struct{}
 	models, agents                      []string
@@ -88,7 +89,7 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	req.SetBasicAuth("opencode", p.password)
 	req.Header.Set("Content-Type", "application/json")
 	if !p.v2() {
-		req.Header.Set("x-opencode-directory", p.workspace)
+		req.Header.Set("x-opencode-directory", url.PathEscape(p.workspace))
 	}
 	r, err := p.client.Do(req)
 	if err != nil {
@@ -228,8 +229,17 @@ func (p *Provider) choices(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Keep one native connection and credential per provider; scope directory per request.
+func (p *Provider) inProject(project Project) *Provider {
+	scoped := *p
+	scoped.workspace = project.Directory
+	scoped.projectID = project.ID
+	return &scoped
+}
 func (p *Provider) list(ctx context.Context) ([]any, error) {
-	path := p.path("/session", "/api/session?directory="+url.QueryEscape(p.workspace)+"&limit=100")
+	directory := url.QueryEscape(p.workspace)
+	path := p.path("/session?directory="+directory, "/api/session?directory="+directory+"&limit=100")
 	var all []any
 	for {
 		v, err := p.call(ctx, "GET", path, nil)

@@ -733,3 +733,71 @@ footer {
     font-size: 11px;
   }
 }
+.project-picker,
+.session-group,
+.project-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-picker select,
+.status-select {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  color: inherit;
+  min-width: 0;
+  font-size: 12px;
+}
+.project-picker {
+  margin-bottom: 8px;
+}
+.project-picker select {
+  flex: 1;
+}
+.project-picker .icon {
+  flex: none;
+}
+.status-select {
+  margin: 0 0 8px;
+}
+.session-group {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 10px 6px 4px;
+}
+.session-group small {
+  margin-left: auto;
+}
+.project-source {
+  margin-top: 16px;
+}
+.project-source button {
+  padding: 7px 10px;
+  border-radius: 5px;
+}
+.project-source button[aria-pressed="true"] {
+  background: #293a32;
+  color: var(--mint);
+}
+.destination code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.modal label.github-login {
+  flex-direction: row;
+  align-items: center;
+}
+.github-login input {
+  width: auto;
+}
+
+.list-controls {
+  display: flex;
+  gap: 6px;
+}
+.list-controls select {
+  width: 50%;
+  min-width: 0;
+}

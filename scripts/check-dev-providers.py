@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-root = Path.home() / ".local/share/ez-code-dev"
+from instance import ROOT as root
 
 
 def sha(path):

@@ -17,5 +17,4 @@ stop:
 stop-all:
 	./scripts/dev stop-all
 smoke:
-	./scripts/smoke-test.py
-	pnpm -C web e2e
+	./scripts/test-stack

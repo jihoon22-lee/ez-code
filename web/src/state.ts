@@ -8,7 +8,14 @@ export type Provider = {
   models: string[];
   health: { api: boolean; stream: boolean; process: boolean };
 };
+export type Project = {
+  id: string;
+  name: string;
+  directory: string;
+  repository?: string;
+};
 export type Session = {
+  project: string;
   key: string;
   native: string;
   title: string;
@@ -18,6 +25,8 @@ export type Session = {
   updated: number;
 };
 export type Snapshot = {
+  projects: Project[];
+  cloneRoot: string;
   epoch: string;
   revision: number;
   providers: Provider[];
@@ -30,10 +39,18 @@ export function upsert(sessions: Session[], item: Session) {
   );
 }
 export const useStore = create<{
+  projects: Project[];
+  cloneRoot: string;
   providers: Provider[];
   sessions: Session[];
   connected: boolean;
-}>(() => ({ providers: [], sessions: [], connected: false }));
+}>(() => ({
+  projects: [],
+  cloneRoot: "",
+  providers: [],
+  sessions: [],
+  connected: false,
+}));
 export async function api<T>(
   path: string,
   body?: unknown,
@@ -65,3 +82,42 @@ export const statusText = (s: string) =>
     retry: "재시도 중",
   })[s] ?? "확인 중";
 export const running = (s: string) => ["busy", "running", "retry"].includes(s);
+
+export function sessionStatus(session: Session, providers: Provider[]) {
+  if (!providers.find((p) => p.id === session.provider)?.health.api)
+    return "offline";
+  return session.status === "busy" ? "running" : session.status;
+}
+export const statusOptions: Record<string, string> = {
+  running: "실행 중",
+  idle: "대기",
+  retry: "재시도 중",
+  succeeded: "완료",
+  interrupted: "중단",
+  failed: "실패",
+  offline: "오프라인",
+};
+export function filterSessions(
+  sessions: Session[],
+  projects: Project[],
+  providers: Provider[],
+  project: string,
+  status: string,
+  query: string,
+) {
+  const needle = query.trim().toLowerCase();
+  return sessions.filter(
+    (s) =>
+      (!project || project === s.project) &&
+      (!status || sessionStatus(s, providers) === status) &&
+      [
+        s.title,
+        s.native,
+        s.provider,
+        projects.find((p) => p.id === s.project)?.name,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+  );
+}

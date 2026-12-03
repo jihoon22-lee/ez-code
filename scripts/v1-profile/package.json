@@ -1,0 +1,7 @@
+{
+  "name": "ez-code-opencode-v1-profile",
+  "private": true,
+  "dependencies": {
+    "@opencode-ai/plugin": "1.19.6"
+  }
+}
