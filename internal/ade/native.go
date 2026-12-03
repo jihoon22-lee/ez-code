@@ -40,6 +40,7 @@ type Provider struct {
 	Config
 	workspace, address, password, epoch string
 	projectID                           string
+	workspaceID                         string
 	pid                                 int
 	exited                              chan struct{}
 	models, agents                      []string
@@ -231,32 +232,85 @@ func (p *Provider) choices(ctx context.Context) error {
 }
 
 // Keep one native connection and credential per provider; scope directory per request.
-func (p *Provider) inProject(project Project) *Provider {
+func (p *Provider) inWorkspace(projectID string, w Workspace) *Provider {
 	scoped := *p
-	scoped.workspace = project.Directory
-	scoped.projectID = project.ID
+	scoped.workspace = w.Directory
+	scoped.projectID = projectID
+	scoped.workspaceID = w.ID
 	return &scoped
 }
 func (p *Provider) list(ctx context.Context) ([]any, error) {
 	directory := url.QueryEscape(p.workspace)
 	path := p.path("/session?directory="+directory, "/api/session?directory="+directory+"&limit=100")
 	var all []any
+	cursors := map[string]bool{}
 	for {
 		v, err := p.call(ctx, "GET", path, nil)
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, rows(p.unwrap(v))...)
+		items, ok := p.unwrap(v).([]any)
+		if !ok {
+			return nil, errors.New("invalid native session list")
+		}
+		for _, item := range items {
+			if !nativeID(object(item)["id"]) {
+				return nil, errors.New("native session list is missing an ID")
+			}
+		}
+		all = append(all, items...)
 		if !p.v2() {
 			break
 		}
-		next := str(object(object(v)["cursor"])["next"])
+		cursor := object(v)["cursor"]
+		if cursor == nil {
+			break
+		}
+		fields, ok := cursor.(obj)
+		if !ok {
+			return nil, errors.New("invalid native session cursor")
+		}
+		value := fields["next"]
+		next, ok := value.(string)
+		if value != nil && !ok || cursors[next] {
+			return nil, errors.New("invalid native session continuation")
+		}
 		if next == "" {
 			break
 		}
+		cursors[next] = true
 		path = "/api/session?cursor=" + url.QueryEscape(next)
 	}
 	return all, nil
+}
+func nativeID(value any) bool {
+	id := str(value)
+	return id != "" && strings.TrimSpace(id) == id
+}
+func (p *Provider) activity(ctx context.Context) (map[string]string, error) {
+	raw, err := p.call(ctx, "GET", p.path("/session/status", "/api/session/active"), nil)
+	if err != nil {
+		return nil, err
+	}
+	data, ok := p.unwrap(raw).(obj)
+	if !ok {
+		return nil, errors.New("invalid native session status map")
+	}
+	statuses := make(map[string]string, len(data))
+	for id, value := range data {
+		status := str(object(value)["type"])
+		if !nativeID(id) || status != "idle" && !executing(status) {
+			return nil, errors.New("invalid native session status")
+		}
+		statuses[id] = status
+	}
+	return statuses, nil
+}
+func (p *Provider) sessionDirectory(m obj) string {
+	if p.v2() {
+		return str(object(m["location"])["directory"])
+	}
+	return str(m["directory"])
 }
 func (p *Provider) sessionPath(id string) string {
 	return p.path("/session/", "/api/session/") + url.PathEscape(id)
@@ -335,7 +389,11 @@ func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func
 			var e obj
 			if len(lines) > 0 && json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil {
 				if !p.v2() {
-					e = object(e["payload"])
+					directory, payload := e["directory"], object(e["payload"])
+					if payload != nil {
+						payload["directory"] = directory
+					}
+					e = payload
 				}
 				if e != nil {
 					onEvent(e)

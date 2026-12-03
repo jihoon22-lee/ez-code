@@ -87,20 +87,18 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
-func Gateway(ctx context.Context, dist string) error {
-	var cfg Access
-	b, err := os.ReadFile(filepath.Join(Root(), "access.json"))
+func daemonTransport() *http.Transport {
+	return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket())
+	}}
+}
+func checkIPC(ctx context.Context, tr *http.Transport) error {
+	client := http.Client{Transport: tr, Timeout: 8 * time.Second}
+	request, err := http.NewRequestWithContext(ctx, "GET", "http://daemon/ipc", nil)
 	if err != nil {
 		return err
 	}
-	if err = json.Unmarshal(b, &cfg); err != nil {
-		return err
-	}
-	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket())
-	}}
-	client := http.Client{Transport: tr, Timeout: 8 * time.Second}
-	res, err := client.Get("http://daemon/ipc")
+	res, err := client.Do(request)
 	if err != nil {
 		return err
 	}
@@ -110,8 +108,29 @@ func Gateway(ctx context.Context, dist string) error {
 	}
 	err = json.NewDecoder(res.Body).Decode(&hello)
 	res.Body.Close()
-	if err != nil || hello.Version != 1 || !slices.Contains(hello.Features, "a2ui-1.0") || !slices.Contains(hello.Features, "sse") {
-		return errors.New("incompatible daemon")
+	if err != nil || res.StatusCode != http.StatusOK || !slices.Contains(hello.Features, "project-workspaces") || hello.Version != 1 || !slices.Contains(hello.Features, "a2ui-1.0") || !slices.Contains(hello.Features, "sse") {
+		return errors.New("호환되지 않는 Daemon입니다. 활성 작업 종료 후 Daemon을 업데이트하세요.")
+	}
+	return nil
+}
+func CheckIPC(ctx context.Context) error {
+	tr := daemonTransport()
+	defer tr.CloseIdleConnections()
+	return checkIPC(ctx, tr)
+}
+func Gateway(ctx context.Context, dist string) error {
+	var cfg Access
+	b, err := os.ReadFile(filepath.Join(Root(), "access.json"))
+	if err != nil {
+		return err
+	}
+	if err = json.Unmarshal(b, &cfg); err != nil {
+		return err
+	}
+	tr := daemonTransport()
+	defer tr.CloseIdleConnections()
+	if err := checkIPC(ctx, tr); err != nil {
+		return err
 	}
 	sessionFile := filepath.Join(Root(), "gateway-cookie")
 	cookie, err := os.ReadFile(sessionFile)

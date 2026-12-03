@@ -8,13 +8,22 @@ export type Provider = {
   models: string[];
   health: { api: boolean; stream: boolean; process: boolean };
 };
+export type Workspace = {
+  id: string;
+  directory: string;
+  host: string;
+  previousProject?: string;
+};
 export type Project = {
+  workspaces: Workspace[];
   id: string;
   name: string;
   directory: string;
   repository?: string;
 };
 export type Session = {
+  workspace: string;
+  attention: { known: boolean; permissions: number; questions: number };
   project: string;
   key: string;
   native: string;
@@ -33,6 +42,23 @@ export type Snapshot = {
   sessions: Session[];
 };
 export type Message = { id: string; role: string; text: string };
+export function hasWorkspaceRegistry(projects: unknown) {
+  return (
+    Array.isArray(projects) &&
+    projects.every((project) => Array.isArray(project?.workspaces))
+  );
+}
+
+export function findProject(projects: Project[], id: string) {
+  if (!id) return undefined;
+  return (
+    projects.find((project) => project.id === id) ??
+    projects.find((project) =>
+      project.workspaces.some((workspace) => workspace.previousProject === id),
+    )
+  );
+}
+
 export function upsert(sessions: Session[], item: Session) {
   return [item, ...sessions.filter((s) => s.key !== item.key)].sort(
     (a, b) => b.updated - a.updated || a.key.localeCompare(b.key),

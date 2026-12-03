@@ -41,6 +41,27 @@ func input(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
+
+// A pre-workspace client may reopen a project that was merged into its Git
+// parent. Preserve its original working directory when no workspace is supplied.
+func (s *State) resolveProjectRef(id, workspace string) (string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[id]; ok {
+		return id, workspace
+	}
+	for _, project := range s.projects {
+		for _, work := range project.Workspaces {
+			if work.PreviousProject != "" && work.PreviousProject == id {
+				if workspace == "" {
+					workspace = work.ID
+				}
+				return project.ID, workspace
+			}
+		}
+	}
+	return id, workspace
+}
 func Daemon(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -72,7 +93,12 @@ func Daemon(parent context.Context) error {
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
-	model, err := demoModel(ctx, &s.requests)
+	var barrier *modelBarrier
+	if os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" && os.Getenv("EZ_CODE_INSTANCE_ROOT") != "" {
+		barrier = &modelBarrier{}
+		defer barrier.release()
+	}
+	model, err := demoModel(ctx, &s.requests, barrier)
 	if err != nil {
 		return err
 	}
@@ -135,9 +161,15 @@ func Daemon(parent context.Context) error {
 		go s.monitor(ctx, p)
 	}
 	mux := http.NewServeMux()
+	if barrier != nil {
+		mux.HandleFunc("POST /ipc/test-model/hold", func(w http.ResponseWriter, r *http.Request) { barrier.hold(); w.WriteHeader(204) })
+		mux.HandleFunc("POST /ipc/test-model/release", func(w http.ResponseWriter, r *http.Request) { barrier.release(); w.WriteHeader(204) })
+	}
 	s.projectRoutes(mux, ctx)
+	s.dashboardRoutes(mux)
+	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
+		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {
@@ -154,7 +186,7 @@ func Daemon(parent context.Context) error {
 	})
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Provider, Title, Agent, Model, Project string }
+		var in struct{ Provider, Title, Agent, Model, Project, Workspace string }
 		if !input(w, r, &in) {
 			return
 		}
@@ -169,6 +201,14 @@ func Daemon(parent context.Context) error {
 		if in.Project == "" {
 			in.Project = "demo"
 		}
+		in.Project, in.Workspace = s.resolveProjectRef(in.Project, in.Workspace)
+		lock := s.projectLock(in.Project)
+		if lock == nil {
+			http.Error(w, "등록된 프로젝트를 선택하세요.", 400)
+			return
+		}
+		lock.RLock()
+		defer lock.RUnlock()
 		s.mu.Lock()
 		project, ok := s.projects[in.Project]
 		s.mu.Unlock()
@@ -176,11 +216,16 @@ func Daemon(parent context.Context) error {
 			http.Error(w, "등록된 프로젝트를 선택하세요.", 400)
 			return
 		}
-		if _, err := os.Stat(project.Directory); err != nil {
+		workspace, ok := project.workspace(in.Workspace)
+		if !ok {
+			http.Error(w, "프로젝트에 속한 작업 경로를 선택하세요.", 400)
+			return
+		}
+		if _, err := os.Stat(workspace.Directory); err != nil {
 			http.Error(w, "프로젝트 폴더를 찾을 수 없습니다.", 409)
 			return
 		}
-		p = p.inProject(project)
+		p = p.inWorkspace(project.ID, workspace)
 		m, err := p.create(ctx, in.Title, in.Agent, in.Model)
 		if err != nil {
 			nativeError(w, err)
@@ -193,7 +238,7 @@ func Daemon(parent context.Context) error {
 		if str(m["agent"]) == "" {
 			m["agent"] = in.Agent
 		}
-		s.save(p, m, "")
+		s.save(p, m, "", nil)
 		writeJSON(w, obj{"key": p.ID + "~" + str(m["id"])})
 	})
 	lookup := func(w http.ResponseWriter, r *http.Request) (Session, *Provider) {
@@ -204,7 +249,12 @@ func Daemon(parent context.Context) error {
 			http.NotFound(w, r)
 			return row, nil
 		}
-		return row, s.providers[row.Provider].inProject(s.projects[row.Project])
+		ws, ok := s.projects[row.Project].workspace(row.Workspace)
+		if !ok {
+			http.NotFound(w, r)
+			return row, nil
+		}
+		return row, s.providers[row.Provider].inWorkspace(row.Project, ws)
 	}
 	mux.HandleFunc("GET /api/sessions/{key}", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)
@@ -248,6 +298,16 @@ func Daemon(parent context.Context) error {
 		writeJSON(w, surface(row, !h.API, r.URL.Query().Get("delta") != "1"))
 	})
 	mux.HandleFunc("POST /api/sessions/{key}/prompt", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		projectID := s.sessions[r.PathValue("key")].Project
+		s.mu.Unlock()
+		lock := s.projectLock(projectID)
+		if lock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		lock.RLock()
+		defer lock.RUnlock()
 		row, p := lookup(w, r)
 		if p == nil {
 			return
@@ -260,7 +320,13 @@ func Daemon(parent context.Context) error {
 			http.Error(w, "메시지를 입력하세요.", 400)
 			return
 		}
+		s.mu.Lock()
+		s.submitting[row.Key] = true
+		s.mu.Unlock()
 		if err := p.prompt(ctx, row.Native, in.Text, row.Agent); err != nil {
+			s.mu.Lock()
+			delete(s.submitting, row.Key)
+			s.mu.Unlock()
 			nativeError(w, err)
 			return
 		}

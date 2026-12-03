@@ -33,7 +33,7 @@ const schema = z
             .object({
               surfaceId: id,
               path: z.literal("/status"),
-              value: z.string().max(40),
+              value: z.string().max(200),
             })
             .strict(),
         })

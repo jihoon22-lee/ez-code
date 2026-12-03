@@ -3,6 +3,7 @@ package ade
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -25,7 +26,7 @@ func TestProjectsSurviveRestartAndResolveAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	dup, err := reg.register("two", alias, "")
-	if err != nil || item != dup {
+	if err != nil || !reflect.DeepEqual(item, dup) {
 		t.Fatal(dup, err)
 	}
 	if _, err = reg.register("missing", filepath.Join(root, "missing"), ""); err == nil {

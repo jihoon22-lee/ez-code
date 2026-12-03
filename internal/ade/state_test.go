@@ -24,7 +24,7 @@ func TestNativeEventReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := newState()
-			s.save(p, obj{"id": "sessionID", "title": "demo"}, "busy")
+			s.save(p, obj{"id": "sessionID", "title": "demo"}, "busy", nil)
 			for _, e := range events {
 				s.nativeEvent(context.Background(), p, e)
 			}
