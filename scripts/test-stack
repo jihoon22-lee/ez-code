@@ -2,26 +2,95 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export EZ_CODE_TEST_MODEL_CONTROL=1
-export EZ_CODE_INSTANCE_ROOT
-EZ_CODE_INSTANCE_ROOT=$(mktemp -d)
-cleanup() {
-  if [[ $? -ne 0 && -f "$EZ_CODE_INSTANCE_ROOT/daemon.log" ]]; then tail -12 "$EZ_CODE_INSTANCE_ROOT/daemon.log" >&2; fi
-  ./scripts/dev stop-all
-  rm -rf -- "$EZ_CODE_INSTANCE_ROOT"
+release_token=${EZ_RELEASE_API_TOKEN:-}
+unset EZ_RELEASE_API_TOKEN
+tests=("$@")
+if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both); fi
+for test in "${tests[@]}"; do
+  case "$test" in
+    v1|v2|recovery|choices|both) ;;
+    *) echo "Usage: $0 [v1|v2|recovery|choices|both ...]" >&2; exit 2 ;;
+  esac
+done
+
+suite=$(mktemp -d)
+clean_suite() {
+  if [[ -f "$suite/cleanup-failed" ]]; then
+    echo "An isolated process could not be stopped. Its PID records remain in $suite" >&2
+  else
+    rm -rf -- "$suite"
+  fi
 }
-trap cleanup EXIT
-if [[ -d "$HOME/.local/share/ez-code-dev/runtimes/opencode-v1.19.6" && -d "$HOME/.local/share/ez-code-dev/runtimes/opencode-v2.4.3" ]]; then
-  mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
-  for version in v1.19.6 v2.4.3; do
-    ln -s "$HOME/.local/share/ez-code-dev/runtimes/opencode-$version" "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version"
-  done
-fi
-./scripts/setup-dev-providers.py
-mkdir -p "$EZ_CODE_INSTANCE_ROOT/build"
-go build -o "$EZ_CODE_INSTANCE_ROOT/build/ez-code" ./cmd/ez-code
+trap clean_suite EXIT
+mkdir "$suite/build" "$suite/runtimes"
+go build -o "$suite/build/ez-code" ./cmd/ez-code
 pnpm -C web exec tsc --noEmit
-pnpm -C web exec vite build --outDir "$EZ_CODE_INSTANCE_ROOT/build/web"
-./scripts/dev start
-./scripts/check-dev-providers.py
-./scripts/smoke-test.py
-pnpm -C web exec playwright test --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+pnpm -C web exec vite build --outDir "$suite/build/web"
+
+run_stack() (
+  local test=$1 version selection versions runtime
+  export EZ_CODE_INSTANCE_ROOT
+  EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/$test.XXXXXX")
+  stop_stack() {
+    if [[ $? -ne 0 && -f "$EZ_CODE_INSTANCE_ROOT/daemon.log" ]]; then
+      tail -12 "$EZ_CODE_INSTANCE_ROOT/daemon.log" >&2
+    fi
+    if ! ./scripts/dev stop-all; then
+      touch "$suite/cleanup-failed"
+      return 1
+    fi
+  }
+  trap stop_stack EXIT
+  case "$test" in
+    v1) selection=v1; versions=(v1.19.6) ;;
+    v2) selection=v2; versions=(v2.4.3) ;;
+    *) selection=both; versions=(v1.19.6 v2.4.3) ;;
+  esac
+  mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
+  ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
+  # Share only pinned release files. Each configuration gets fresh profiles and runtime state.
+  for version in "${versions[@]}"; do
+    runtime="$suite/runtimes/opencode-$version"
+    if [[ ! -d "$runtime" && ${EZ_CODE_SMOKE_DOWNLOAD:-0} != 1 ]]; then
+      runtime="$HOME/.local/share/ez-code-dev/runtimes/opencode-$version"
+    fi
+    if [[ -d "$runtime" ]]; then
+      ln -s "$runtime" "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version"
+    fi
+  done
+  EZ_RELEASE_API_TOKEN="$release_token" ./scripts/setup-dev-providers.py --providers "$selection"
+  for version in "${versions[@]}"; do
+    runtime="$suite/runtimes/opencode-$version"
+    if [[ ! -e "$runtime" ]]; then
+      ln -s "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version" "$runtime"
+    fi
+  done
+  if [[ $test == v1 || $test == v2 ]]; then
+    cp "$EZ_CODE_INSTANCE_ROOT/providers.json" "$EZ_CODE_INSTANCE_ROOT/providers.first.json"
+    ./scripts/setup-dev-providers.py
+    cmp "$EZ_CODE_INSTANCE_ROOT/providers.first.json" "$EZ_CODE_INSTANCE_ROOT/providers.json"
+  fi
+  if [[ $test == choices ]]; then
+    python3 scripts/provider-choices-test.py
+    exit
+  fi
+  if [[ $test == recovery ]]; then
+    python3 scripts/provider-lifecycle-test.py prepare-failure
+  fi
+  ./scripts/dev start
+  if [[ $test == recovery ]]; then
+    python3 scripts/provider-lifecycle-test.py recovery
+  fi
+  ./scripts/check-dev-providers.py
+  case "$test" in
+    v1|v2) python3 scripts/provider-lifecycle-test.py "$test" ;;
+    both)
+      ./scripts/smoke-test.py
+      pnpm -C web exec playwright test --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      ;;
+  esac
+)
+
+for test in "${tests[@]}"; do
+  run_stack "$test"
+done

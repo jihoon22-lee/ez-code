@@ -22,7 +22,7 @@
 | 프런트엔드 | 당시 프로덕션 JS는 gzip 약 102 kB, 지연 로딩 A2UI 청크는 gzip 약 140 kB였다. A2UI 청크에 Vite 기본 크기 경고가 있었으며 모바일 장시간 성능은 후속 측정 대상이다. |
 | 복구 | Gateway 장애 중 실행 유지를 검증했다. Provider 프로세스 종료나 Daemon 교체 중 실행 중인 작업의 승계는 후속 범위다. |
 
-## 다중 프로젝트·다중 세션 Vertical Slice
+## PR #3 (`9f5e642`) · 다중 프로젝트·다중 세션 Vertical Slice
 
 여러 프로젝트를 등록하면 같은 호스트와 OS 사용자의 Daemon 하나에서 찾고 실행할 수 있다. 각 Provider는 Native serve 하나를 사용하고 요청 경로로 Workspace를 구분한다. Daemon이 등록·세션·실행 상태·Native 이벤트·A2UI Surface 수명을 소유하며 Gateway는 로컬 정적 번들과 브라우저 연결을 제공한다. 운영 중 Gateway만 교체해도 Daemon과 Provider의 작업은 이어져야 한다.
 
@@ -41,37 +41,69 @@
 
 `make test`는 Go race와 Vitest를 실행한다. `make smoke`는 두 공식 바이너리와 전용 프로필로 데스크톱·모바일 및 동시 실행 Playwright 시나리오를 실행한다. PR의 CI에서 같은 검증을 통과한 커밋을 main에 병합한다. 외부 유료 모델의 자연스러운 도구 호출, 비공개 저장소 실계정 복제, 휴대폰 기종별 장시간 부하는 별도 검증 대상으로 남아 있다.
 
-## 후속 Phase
+## Phase 2A 검증 결과
 
-### 실행 상태, Provider 관리와 대기 요청
+- 독립된 V1 전용·V2 전용 인스턴스에서 해당 공식 아카이브만 내려받아 SHA-256, 프로필·DB·로그 분리, 실제 세션 CRUD, 로컬 모델 응답과 중단을 확인했다. 한쪽의 실행 파일이 없어도 다른 쪽에서 작업을 처리했고, 실행 파일 복구 후 실패한 항목만 다시 시작했다.
+- 두 버전 각각에 사용자 정의 모델 2개와 Agent를 설정했다. Daemon 재기동 후 저장된 선택과 실제 로컬 모델 요청의 모델 ID·Agent 지시문이 일치했다. V2 기동 직후 빈 모델 목록을 관측한 경우 Native 목록을 다시 읽어 화면에 반영한다.
+- Chromium 데스크톱·모바일에서 한 Provider를 재시작·종료하는 동안 다른 쪽의 PID·실행 세대·활성 스트림이 유지됐다. 활성 작업 확인 취소, 확인 후 종료, 오래된 요청 거절을 검증했다. 두 Provider를 모두 종료한 뒤 브라우저와 Daemon을 재시작해도 정지 선택과 오프라인 요약이 복구됐고, 웹에서 한쪽을 시작해 기존 세션에서 새 응답을 받았다.
+- 예기치 않은 Native 리더 종료와 정상 취소에서 해당 프로세스 그룹의 자식이 종료되는지 Linux 테스트로 확인했다. 외부 유료 모델 및 휴대폰 실기기에서의 개별 Provider 조작은 별도 검증 대상으로 남아 있다.
 
-- [ ] Native Adapter를 확장해 Provider 프로세스·API·SSE, 세션 실행, Run 결과, Step, Tool, Job, 하위 세션을 구분한다. 각 상태에 근거 이벤트나 REST 관측과 epoch를 연결한다. V1 idle은 성공의 단독 근거로 사용하지 않는다.
-- [ ] Provider별 시작·중지·재시작과 상태·오류를 제공한다. 활성 작업을 확인해 중단 영향을 표시하고, 한 Provider의 기동 실패 중에도 다른 Provider가 사용 가능한지 검증한다. 프로세스 교체 후 새 epoch와 복구 가능한 이력을 확인한다.
-- [ ] 승인·질문 대기함에서 상세 요청, 승인·거부·답변, 취소·만료를 제공한다. V1 permission/question과 V2 세션별 permission/form을 실제 요청으로 검증한다. V2 experimental job은 선택 기능으로 두고 Job·Tool 상태는 Native 증거가 있는 경우 표시한다. 동시 응답과 Gateway 재시작 시 중복 답변을 막는다. [V1 공식 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json) · [V2 공식 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json)
-- [ ] REST 상세와 SSE의 revision을 맞추고 늦은 응답, 중복 이벤트, replay 범위 초과, 느린 소비자와 SSE 단절을 시험한다. 재접속 시 실행·대기 상태를 다시 확인하고 프롬프트 재전송은 0회여야 한다.
+WSL에서 `scripts/measure-provider-baseline.py --checkout <경로>`로 각 버전을 한 번 측정했다. 전용 프로필과 설치된 공식 바이너리로 두 Native API·SSE가 준비된 시간, 2초 뒤 프로세스별 RSS, 동시 프롬프트 접수부터 Daemon 소켓의 첫 텍스트 이벤트까지를 기록했다. 프런트엔드 렌더 시간과 모델 계정 네트워크 지연은 이 측정에 포함되지 않는다.
 
-### 프로젝트 설정, 세션 화면과 맥락 도구
+| 항목 | PR #3 | Phase 2A 개발 중 |
+|---|---:|---:|
+| 두 Provider 준비 (초) | 23.28 | 21.92 |
+| Daemon / Gateway RSS (KiB) | 17,996 / 14,184 | 18,636 / 14,108 |
+| V1 / V2 RSS (KiB) | 334,760 / 319,072 | 333,632 / 275,816 |
+| V1 / V2 첫 텍스트 (ms) | 547 / 189 | 688 / 188 |
 
-- [ ] Project 이름, Workspace 관리, 기본 Provider·모델·모드, 기존 프로젝트·세션 가져오기와 GitHub 저장소 검색을 추가한다. 현재 등록과 선택을 마이그레이션하고 기본 모델·모드는 Native 조회로 확인한 값으로 제한한다.
-- [ ] 여러 프로젝트의 세션을 탭과 분할 화면에 열고 모바일에서는 패널을 전환한다. 탭별 선택·초안·스크롤 복원, 세션 기록 페이지 나누기, Command Palette, 상세 구독 정리를 추가한다. 동시 스트리밍 중 입력·본문·중단 대상이 섞이지 않아야 한다.
-- [ ] 등록 Workspace의 파일 트리·제한된 읽기·Git 상태·diff·지연 로딩 CodeMirror 6을 추가한다. GitHub PR·이슈 조회는 사용자가 선택한 읽기 권한과 연결한다. 심볼릭 링크를 포함한 등록 경로 밖의 접근을 차단한다.
-- [ ] 등록 Workspace의 PTY를 Daemon에서 관리하고 xterm.js에서 연다. 재연결과 명시적 종료를 구분하고 출력 재생 한도를 둔다. 탭 닫기나 Gateway 재기동 후 복원과 종료 후 자원 정리를 검증한다.
-- [ ] 앱이 생성하는 A2UI를 Provider·Tool·Todo·Git·성능·협업 상태로 확장한다. Native Tool·Plugin·MCP의 버전별 지원을 검증한 뒤 Agent가 생성하는 표·리뷰·폼을 추가한다. 스키마·카탈로그·크기·깊이·소유권을 검증하고 Action은 승인된 동작으로 연결한다. 하나의 세션에서 만든 Surface가 다른 세션 상태를 변경할 수 없어야 한다. [A2UI 1.0 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)
+## 남은 작업 통합 실행 계획
 
-### 다중 Agent 협업
+**PR #3 이후 첫 단계인 2A를 검증했다. 다음 단계는 2B 실행 상태 추적이다.** 아래 12개 소단계를 각각 실행 가능한 제품 변경과 PR 하나로 묶는다. 번호는 향후 PR 번호와 독립적이다. 2A부터 5B까지 표기 순서대로 병합하고, 매번 병합된 main에서 다음 브랜치를 만든다.
 
-- [ ] Handoff와 순차 위임에서 Workflow·Task·Run·Session을 저장하고 목표, 파일 참조, 요약, 결과의 전달과 중복 방지를 검증한다. 같은 프로젝트 안에서 시작하며, 다른 프로젝트를 사용하는 위임은 사용자가 대상 프로젝트와 전달 범위를 명시적으로 허용할 때만 진행한다.
-- [ ] 병렬 읽기 분석과 교차 리뷰 결과를 추적한다. 동일 프로젝트 쓰기는 직렬화하고 독립 Worktree 쓰기는 생성·충돌 확인·회수를 검증한 뒤 제공한다. 동시 실행·깊이·횟수 제한과 취소 전파를 다루고 한쪽 실패에도 성공 결과를 보존한다.
+기존 회귀 기준은 독립 Project 3개 × 실제 Provider 2개, 동시 실행 중 Gateway 강제 종료·복구, Worktree 등록 해제·재등록과 이력 보존이다. 그 위에서 마지막 관측값과 현재 상태, Native에서 확인한 기능과 fixture로만 검증한 기능을 구별한다. 모든 새 화면은 전역 Project 선택을 바꾸지 않고도 다른 Project에서 진행 중인 작업을 보존해야 한다.
 
-### 성능, 안정성, 배포
+### Phase 2 · 실행을 관측하고 제어하기
 
-- [ ] 같은 WSL·브라우저·fixture에서 세션 100개, 메시지 1만 개, 활성 스트림 2개, 큰 파일 트리와 느린 소비자를 측정한다. Provider 추론, Daemon 지연·RSS, Gateway 중계, 브라우저 입력·렌더링을 각각 측정하고 가상화와 렌더링 최적화 전후를 기록한다.
-- [ ] 격리 환경에서 장시간 스트리밍·재접속, Gateway 반복 재시작, Provider 장애, 버퍼 초과와 저장 공간 부족을 재현한다. Go race, FD·메모리 추이, Tailscale·localhost 접근제어, Origin, 세션·파일·터미널·Surface 권한, 로그 노출을 확인한다.
-- [ ] 버전과 체크섬이 있는 실행 파일과 정적 번들로 Gateway 단독 업데이트·롤백을 검증한다. Daemon은 새 작업 접수를 멈추고 활성 작업이 없을 때 교체한다. 메타데이터 백업·마이그레이션·복원, Gateway–Daemon 버전 호환, 새 루트에서 설치와 복구를 검증한다.
+- [x] **2A. 단일·복수 Provider 운영과 웹 제어** — 브랜치 `phase/2a-provider-lifecycle`. V1만 등록·설치한 구성, V2만 등록·설치한 구성, 둘 다 사용하는 구성을 지원한다. Daemon 기동과 각 Provider 기동을 분리한다. 데모는 기본 프로필로 제공하고 모델·모드는 실행 중인 Provider의 Native API에서 확인한다.
+  - **웹 조작.** PC와 모바일의 설정 → Provider에서 각 항목의 상태·오류와 **시작 / 재시작 / 종료** 버튼을 제공한다. 인증된 Gateway를 통해 Daemon이 선택한 Provider ID의 관리 프로세스만 조작한다. 처리 중에는 진행 상태를 표시하고 중복 클릭·동시 요청이 프로세스를 두 개 띄우지 않게 한다. 실행이나 승인·질문 대기가 있으면 영향을 받는 프로젝트·세션을 먼저 보여주고, 사용자가 중단을 확인하면 진행한다.
+  - **종료 후 동작.** 명시적으로 종료한 Provider는 정지 상태를 저장하고 다음 웹 시작 요청까지 유지한다. 마지막 Provider를 종료해도 Daemon·Gateway·프로젝트 탐색·Provider 설정은 계속 사용할 수 있다. 기존 세션은 마지막 관측 시각과 함께 오프라인으로 표시한다. 새 세션 생성 화면은 실행 가능한 Provider만 선택할 수 있고, 모두 정지돼 있으면 웹 시작 버튼으로 안내한다.
+  - **통과** — 격리 테스트에서 ① V1 단독과 V2 단독 각각 세션 생성·응답·중단, ② 둘 다 실행한 상태에서 한쪽을 웹으로 재시작·종료해도 다른 쪽의 PID·epoch와 스트리밍 작업 유지, ③ 마지막 Provider 종료 후 새로고침 및 Daemon 재기동에도 정지 유지, 웹에서 다시 시작한 뒤 기존 세션 조회와 새 실행 성공, ④ 한 Provider의 기동 실패 중에도 다른 Provider 사용 및 실패 원인 표시를 확인한다. 재시작한 대상만 새 epoch를 받고 이전 프롬프트는 자동 재전송되지 않는다.
+- [ ] **2B. Run·Step·Tool·Job 상태와 복구** — 브랜치 `phase/2b-execution-state`. 2A의 capability와 epoch를 바탕으로 실행 결과, 단계, 도구, 백그라운드 Job, 하위 세션을 별도 식별자로 추적한다. 세션 타임라인과 전체 작업 목록에 관측 근거·시각을 표시한다. 기존 SSE 정규화·범위별 REST 재조회·replay를 재사용한다. **통과** — 성공·실패·중단·출력 없는 활성 실행·Tool 실패를 구별한다. 중복 이벤트, 늦은 REST, Provider SSE 재연결, 버퍼 밖 cursor, 느린 브라우저를 시험해 최종 스냅샷이 Native 상태와 일치한다. V1 idle은 성공으로 집계하지 않고 재접속으로 발생한 추가 모델 호출은 0회다. V2 전용 Job은 지원이 확인된 프로필에서만 노출한다.
+- [ ] **2C. 승인·질문에 실제로 응답하는 대기함** — 브랜치 `phase/2c-attention`. 현재 집계된 개수에서 요청의 Project·Workspace·Session과 상세 내용으로 이동하게 한다. V1 permission/question과 V2 permission/form에 맞춰 승인·거부·답변을 전달한다. 만료·취소·중복 클릭·전달 결과 불명을 처리하고 앱 내 알림에서 원래 세션을 연다. **통과** — 제한된 테스트 도구와 결정적 모델로 두 Native 서버에서 요청을 발생시킨다. 두 브라우저가 동시에 답해도 실제 답변은 한 번만 반영된다. Gateway를 끊었다 복구하면 남은 요청만 보이고, 마지막 요청 처리 후 등록 해제가 가능하다. 실제 재현이 어려운 버전별 동작은 fixture 결과와 별도로 기록한다. [V1 공식 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json) · [V2 공식 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json)
 
-## 검증과 병합
+### Phase 3 · 여러 프로젝트에서 일하는 화면과 도구
 
-각 Phase는 앞 PR이 병합된 최신 main에서 시작한다. 구현과 테스트 및 이 문서의 검증 기록을 한 PR에서 검토한다. 단위 테스트, Go race와 웹 빌드, 격리된 실제 V1·V2 통합, 데스크톱·모바일 Playwright를 실행한다. 프로토콜이나 스트리밍이 바뀌면 정제한 fixture와 고정 버전의 두 바이너리를 검증한다. 명령·커밋·결과·미검증 범위를 기록하고 추가 커밋이 생기면 CI를 다시 확인한다. 실모델 인증·비용이나 사용자 프로필이 필요한 검증은 허락을 받은 뒤 진행한다.
+- [ ] **3A. 프로젝트 관리·설정·Import** — 브랜치 `phase/3a-project-management`. 기존 폴더 등록·GitHub 복제를 확장해 새 폴더 생성, 이름·즐겨찾기·정렬·검색, 기본 Provider·모델·모드, Workspace 추가·해제를 제공한다. 연결한 Provider의 Native API에서 프로젝트·세션을 발견하고 미리보기에서 사용자가 고른 항목만 연결한다. GitHub 저장소 검색은 호스트 계정 사용을 선택한 경우 제공한다. **통과** — 기존 SQLite를 마이그레이션한 후 Project·Workspace·세션 연결과 마지막 화면이 유지된다. 중복 Import로 세션이 늘어나지 않고 같은 Git common directory만 자동으로 묶인다. 기본 Provider가 정지됐으면 웹에서 시작하거나 실행 중인 다른 Provider를 직접 선택할 수 있다. 기본 모델을 사용할 수 없으면 재선택을 요청한다. Import 자동화는 격리 프로필로 수행한다.
+- [ ] **3B. 프로젝트 간 탭·Split View·전역 검색** — 브랜치 `phase/3b-session-navigation`. 탭·분할 패널마다 세션, 입력 초안, 스크롤, 상세 구독을 소유하게 한다. Native 버전에 맞춘 이전 메시지 페이지 조회, Command Palette, 프로젝트·세션·작업 검색과 모바일 패널 전환을 연결한다. **통과** — 서로 다른 프로젝트에서 같은 이름의 세션 두 개를 열고 동시에 입력·스트리밍·중단해도 대상이 정확하다. 100개를 넘는 메시지에서 이전 기록을 중복·누락 없이 불러온다. 탭을 닫으면 상세 구독이 해제되고 새로고침 후 유효한 레이아웃·초안이 복원된다.
+- [ ] **3C. Workspace 파일·Git·GitHub 조회** — 브랜치 `phase/3c-workspace-tools`. 요청에 등록된 Workspace ID를 담고 Daemon이 실제 경로를 결정한다. 지연 로딩 파일 트리, 텍스트·코드 뷰어, Git 변경·diff, GitHub PR·이슈 목록과 상세를 프로젝트 안에 배치한다. 코드 뷰어는 CodeMirror 6을 필요할 때 로드한다. **통과** — 두 Worktree의 같은 상대경로에서 각기 다른 내용·diff가 보인다. 심볼릭 링크 및 상위 경로 이탈은 거절하고 대용량·바이너리는 제한된 형태로 표시한다. GitHub 인증 실패 중에도 로컬 파일과 Git 조회가 동작한다. 파일 저장을 추가할 경우 외부 변경 감지·충돌 처리까지 별도 검증한다.
+- [ ] **3D. Daemon 소유 터미널** — 브랜치 `phase/3d-terminal`. Workspace에 연결된 PTY의 생성, 입출력, 리사이즈, 제한된 출력 재생, 명시적 종료를 제공한다. Gateway는 중계하고 xterm.js는 터미널을 열 때 로드한다. 미종료 PTY는 프로젝트 등록 해제와 Daemon 업데이트의 활성 작업 확인에 포함한다. **통과** — 두 프로젝트의 터미널에서 다른 작업을 실행한다. 브라우저 이동·모바일 재접속·Gateway SIGKILL 후에도 원래 출력과 종료 코드를 확인할 수 있다. 한쪽을 종료한 후 해당 자식 프로세스·FD·리스너만 정리된다.
+- [ ] **3E. A2UI 카탈로그·구조화된 응답** — 브랜치 `phase/3e-a2ui-catalog`. 현재 상태 텍스트 Surface에서 Tool·Todo·Plan·Git·성능 Surface로 확장한다. 공통 토큰과 로컬 카탈로그·스키마를 사용한다. 실제 OpenCode 확장 경로를 버전별 검증한 뒤 생성형 표·리뷰·입력 폼을 도입한다. 일반 응답은 안전한 Markdown과 코드를 함께 표시한다. **통과** — 상태 갱신은 추가 모델 호출 없이 부분 반영된다. 결정적 모델이 실제 Native 도구를 통해 제출한 폼의 답변이 원래 소유 세션으로 돌아간다. 잘못된 스키마·미등록 Action·다른 소유자·과도한 깊이/크기는 거절되고 텍스트를 읽을 수 있다. 브라우저 런타임의 외부 CDN·폰트·스키마 요청은 0건이다. [A2UI 1.0 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)
+
+### Phase 4 · 세션 간 협업
+
+- [ ] **4A. Handoff·순차 위임과 결과 수집** — 브랜치 `phase/4a-handoff`. 2B의 Run과 3A의 Workspace를 사용해 Workflow·Task·부모/자식 세션·결과 참조를 SQLite에 연결한다. 사용자가 선택한 목표·요약·파일 참조를 대상 세션에 전달하고 진행 및 결과를 원래 세션과 대시보드에 표시한다. 기본 범위는 같은 Project다. **통과** — V1→V2 위임 후 원래 세션에서 결과를 확인한다. 수락 직후 단절·재시작·취소를 주입해 중복 실행이 없고, 전달 여부 불명은 확인 대기로 남는다. 다른 Project로 보내려면 대상과 데이터 범위에 대한 명시적 허가가 필요하다.
+- [ ] **4B. 병렬 분석·교차 리뷰·쓰기 조정** — 브랜치 `phase/4b-parallel-review`. 읽기 전용 병렬 분석, 결과 취합, 교차 리뷰를 추가하고 검증한 Custom Tool 또는 MCP에서 동일한 Daemon 위임 기능을 호출한다. 동일 Workspace 쓰기는 직렬화하고 별도 Worktree 쓰기는 생성·변경 검토·충돌 처리·회수를 한 흐름으로 제공한다. 동시 실행 수·위임 깊이·횟수를 구성하고 순환·교착·취소를 처리한다. **통과** — 두 Agent의 분석과 상호 리뷰 근거가 보이고 한쪽 실패에도 다른 결과가 보존된다. 동일 Workspace 동시 쓰기·순환 위임·미승인 프로젝트 접근은 차단된다. 취소 후 잠금과 임시 Worktree의 정리 상태를 확인한다.
+
+### Phase 5 · 측정, 안정성, 배포
+
+- [ ] **5A. 성능·장시간 복구·접근제어** — 브랜치 `phase/5a-reliability`. 2A 시작 시 채집한 기준과 동일한 WSL·브라우저·fixture로 세션 100개, 메시지 1만 개, 활성 스트림 2개 이상, 대형 파일 트리와 느린 소비자를 측정한다. Provider 추론, Daemon 처리 지연·RSS·FD, Gateway 중계, 브라우저 입력 지연·DOM·렌더 횟수를 분리한다. 관측된 병목에 가상화, 세분화 구독, Markdown 재사용과 배치 렌더링을 적용한다. **통과** — 전후 측정 조건·수치를 남긴다. 1시간 스트리밍·재접속, 버퍼 초과, 디스크 부족, Provider 장애에서 중복 실행이 없고 정리 후 FD·구독·터미널이 기준 범위로 돌아온다. Origin, 페어링, WhoIs, 파일·PTY·Surface 소유권과 로그를 검증한다. 장시간 시험은 현재 20분 한도의 기본 CI와 분리해 해당 PR에서 결과를 확인한다.
+- [ ] **5B. 버전 배포·업데이트·롤백** — 브랜치 `phase/5b-release`. Go 실행 파일과 로컬 정적 자산을 버전·체크섬 단위로 묶고 DB 백업·마이그레이션·복원, IPC capability 호환 표와 릴리스 후보 설치 절차를 만든다. Gateway는 독립 교체하고 Daemon은 신규 접수를 닫은 뒤 활성 Run·대기 요청·PTY·Workflow를 확인하고 교체한다. **통과** — 새 전용 루트에서 설치→샘플 등록→동시 실행→Gateway 업데이트→롤백을 재현한다. 비호환 조합은 기존 Daemon을 종료하지 않고 이유를 표시한다. 이전 DB 백업으로 복구한 뒤 Project/Workspace ID와 Native 이력을 확인한다. 로컬 릴리스 후보·검증 기록이 이 단계의 산출물이다.
+
+### 연속 실행과 인계
+
+1. **시작.** 첫 미완료 번호와 직전 병합 커밋을 확인한다. `git status -sb`로 사용자 변경을 확인한 뒤 최신 main에서 해당 브랜치를 만든다. 2A에서 추가한 단일 Provider 기동 실패 테스트와 성능 기준값을 이후 변경의 회귀 검증에 사용한다.
+2. **구현.** 한 PR 안에서 Daemon 계약·상태, 화면, fixture·브라우저 시나리오를 분담할 수 있다. 공통 타입·SQLite 마이그레이션은 한 담당자가 통합한다. 새 버전 전용 동작은 capability로 표시하며 API·이벤트 이름은 고정 태그와 실제 바이너리에서 확인한다. 테스트에 사용자 프로젝트·개인 DB·인증정보를 사용하지 않는다.
+3. **검증과 병합.** 최소 실행은 `go vet ./...`, `make build`, `make test`, `make smoke`다. 장애 시험은 격리 인스턴스에서 실행한다. GitHub의 최신 PR 커밋에서 **Go and native providers**와 **Web build and tests**가 모두 성공하고 해당 단계의 인수 조건이 충족되면 병합한다. 실패는 같은 PR에서 수정한다. 수정 후에는 새 커밋의 CI를 다시 확인한다.
+4. **인계와 재개.** 해당 체크박스에 PR 링크·검증한 커밋·실행 명령·통과 결과·남은 실환경 검증을 기록한다. 실제 OpenCode + 결정적 모델, 정제 fixture, 실계정 결과를 구별한다. 중간에 멈추면 현재 브랜치·마지막 성공 검사·다음 실패 사례를 기록한다. 재개 시 이미 검증한 Phase를 반복하지 않고 그 지점부터 계속한다.
+5. **운영 반영.** 병합 뒤 적용할 때 활성 작업을 확인한다. Gateway만 바뀌면 기존 Daemon과 Provider의 PID·epoch를 유지해 교체한다. Daemon 또는 DB가 바뀌면 비활성 시점에 백업·적용하고, 기존 세션 목록·샘플 프로젝트·Tailscale HTTPS를 확인한다. 사용자 작업이 진행 중이면 로컬 반영을 대기 상태로 기록하고 격리된 개발은 계속한다.
+
+| 추가 입력이 필요한 작업 | 그동안 계속할 수 있는 작업 |
+|---|---|
+| 외부 모델 계정 연결·유료 호출 | 두 공식 OpenCode와 결정적 모델로 일반 경로를 검증한다. 실제 모델 검증은 전용 프로필·허용 모델·호출 수·비용 한도를 합의한 뒤 진행한다. |
+| 기존 사용자 OpenCode Import, 비공개 GitHub, 실제 프로젝트에 쓰기 | 격리 프로필·임시 Git 저장소·공개 저장소·응답 fixture로 기능을 완성한다. 실제 접근은 사용자가 선택한 출처·권한 범위로 제한한다. |
+| 프로젝트 경계를 넘는 작업 전달 | 같은 Project에서 위임·리뷰를 검증하고, 임시 프로젝트 두 개로 허가·거부 흐름을 시험한다. 실제 교차 전달은 요청별 허가로 처리한다. |
+| 실기기·외부 게시·선택적 중앙 인증 | 모바일 뷰포트와 Tailscale 접속, 로컬 릴리스 후보까지 검증한다. 공개 릴리스 게시와 중앙 인증 도입은 별도 결정으로 남긴다. |
 
 ## 다중 프로젝트 UX 벤치마크
 
@@ -79,4 +111,4 @@
 |---|---|---|
 | 세션 탐색 | devin-web은 검색과 대기 요청 필터를 먼저 적용한다. 프로젝트 그룹은 이름순을 유지하고 같은 그룹의 세션을 최근 활동순으로 정렬한다. [SessionSidebar](https://github.com/jihoon22-lee/devin-web/blob/c34abc1b71e7c6ff587ebb3fbc1c3ed62d66df36/components/SessionSidebar.tsx) | 프로젝트·상태·검색을 조합해 같은 결과를 프로젝트별 또는 상태별로 묶는다. 각 세션에 Provider 버전을 표시한다. |
 | 프로젝트 추가 | Paseo는 기존 폴더 열기와 GitHub 복제를 구분한다. 복제 목적지를 먼저 보여주고 서버의 성공 응답으로 프로젝트를 선택한다. [등록 흐름](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/src/add-project-flow/use-add-project-actions.ts) · [복제 화면](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/src/add-project-flow/clone-tab.tsx) | 로컬 경로 입력과 GitHub 복제를 제공한다. 저장소 이름이나 HTTPS URL로 복제 위치를 보여주고, 정규화한 등록 경로가 중복되면 기존 프로젝트를 반환한다. |
-| 검증 | Paseo는 실제 GitHub 복제 흐름을 브라우저 테스트로 검증한다. [실제 복제 테스트](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/e2e/browser/add-project-github.real.spec.ts) | 격리 인스턴스에서 공개 저장소 복제와 등록·필터·재시작 복원을 검증한다. 이번 단계에서는 다중 프로젝트 동시 실행과 Gateway 장애를 추가한다. |
+| 검증 | Paseo는 실제 GitHub 복제 흐름을 브라우저 테스트로 검증한다. [실제 복제 테스트](https://github.com/getpaseo/paseo/blob/bcab3c785029aa2fe7e3b742d44d1f8df6f1ac5b/packages/app/e2e/browser/add-project-github.real.spec.ts) | 격리 인스턴스에서 공개 저장소 복제와 등록·필터·재시작 복원을 검증한다. PR #3에서 다중 프로젝트 동시 실행과 Gateway 장애 복구까지 검증했다. |

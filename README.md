@@ -21,22 +21,28 @@ make start
 ./scripts/dev status
 ```
 
+처음 설치할 때 V1만 쓰려면 `make setup PROVIDERS=v1`, V2만 쓰려면 `make setup PROVIDERS=v2`를 사용합니다. 기본값은 두 버전입니다. 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
+
 - **휴대폰**에서 PC와 같은 사용자 계정으로 Tailscale을 연결하고 `status`에 표시된 HTTPS 주소를 엽니다. Gateway가 실제 TCP 상대에 대해 tailscaled의 WhoIs를 호출하고 최초 등록한 노드 소유자의 로그인명과 일치하는 요청을 허용합니다. 해당 포트로 연결할 수 있는 tailnet 접근 정책이 필요합니다.
 - **PC**에서 출력된 localhost 주소를 엽니다. 처음 연결하는 브라우저는 `./scripts/dev pair`로 출력한 일회용 코드를 입력합니다. 이후 같은 브라우저의 로그인은 Gateway 재시작 후에도 유지됩니다.
 - 사이드바의 **프로젝트 등록(+)**에서 WSL 폴더를 등록하거나 GitHub 저장소를 복제합니다. 공개 저장소는 로그인 없이 사용할 수 있습니다. 비공개 저장소는 체크박스로 이번 복제에 호스트의 GitHub CLI 자격 증명 사용을 선택합니다.
 - 프로젝트·상태 필터와 검색은 함께 적용됩니다. 세션 목록 보기에서 프로젝트별·상태별로 전환합니다.
 - **새 세션**에서 프로젝트, 작업 경로(Workspace), Provider, 모델, Agent 모드를 선택합니다. 데모 모델 응답 중 **중단**을 누르거나, 다른 Provider의 세션으로 이동할 수 있습니다. 모바일에서는 왼쪽 위 목록 버튼으로 세션을 전환합니다.
+- **설정 → Provider**에서 각 Provider를 시작·재시작·종료할 수 있습니다. 한쪽만 사용하려면 다른 쪽을 종료하세요. 실행 중인 작업이나 승인·질문 대기가 있으면 해당 프로젝트와 세션을 확인한 뒤 진행합니다. 종료 선택은 Daemon을 다시 시작한 후에도 유지됩니다.
+- 모든 Provider를 종료해도 프로젝트와 기존 세션 요약을 탐색할 수 있습니다. 오프라인 목록에 마지막 관측 시각이 표시됩니다. 대화 이력을 다시 읽거나 메시지를 보내려면 해당 Provider를 시작하세요. 기존 세션의 모델·모드가 변경된 경우 현재 선택 가능한 모델·모드로 새 세션을 만들 수 있습니다.
 
 | 명령 | 동작 |
 |---|---|
 | `make restart` | Gateway만 다시 시작 |
+| `./scripts/dev provider list` | Provider ID, 상태 및 관측 결과 확인 |
+| `./scripts/dev provider start provider-v1` | 지정한 Provider 시작. 같은 형식으로 `restart`, `stop` 지원 |
 | `make stop` | Gateway 종료. 진행 중인 작업은 Daemon에서 계속 실행 |
 | `./scripts/dev stop-daemon` | Daemon과 해당 프로세스가 시작한 Provider 종료 |
 | `make stop-all` | Gateway, Daemon, 개발 Provider 종료 |
 | `make build` | Go 실행 파일, TypeScript 검사, Vite 정적 번들 생성 |
 | `make test` | Go race 테스트와 Vitest 실행 |
 | `./scripts/check-dev-providers.py` | 실행 파일·열린 DB·로그·Workspace를 점검하고 임시 세션 CRUD 및 목록 격리 확인 |
-| `make smoke` | 격리된 임시 인스턴스에서 두 Provider와 Gateway 강제 종료·복구, Playwright 브라우저 검증 |
+| `make smoke` | 단독·동시 실행, 시작 실패 복구, Gateway 강제 종료 및 브라우저 조작을 전용 인스턴스에서 검증 |
 
 Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright install chromium`으로 사용자 브라우저 캐시에 설치합니다. 스모크 테스트는 데모 세션을 만들고 임시 Gateway와 Daemon의 재시작, 실제 GitHub 복제와 프로젝트 필터를 검증한 뒤 임시 인스턴스를 정리합니다. Daemon 실행 파일을 업데이트할 때는 실행 중인 작업이 끝난 뒤 `make stop-all && make start`를 사용합니다.
 
@@ -52,6 +58,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 - 실행 파일과 설치 영수증은 `~/.local/share/ez-code-dev/runtimes/`, 전용 HOME·XDG·임시 경로는 `profiles/`, 데모 Git 저장소는 `test-workspaces/demo/`에 있습니다. 기존 OpenCode 바이너리, 프로필, 인증 파일은 개발 스택에서 사용하지 않습니다.
 - `providers.json`에 Provider ID, 표시 이름, 버전, 프로토콜, 실행 파일과 프로필 경로를 저장합니다. 각 요청은 선택한 등록 경로를 사용하며 두 프로필은 별도의 OpenCode DB를 사용합니다. 이 구조는 사용자 계정 내 저장 경로 격리입니다.
+- 다른 모델 구성을 사용하려면 해당 항목의 `nativeConfig`에 전용 프로필의 `config/` 아래 파일명을 지정하고 그 Provider를 재시작합니다. 파일은 해당 OpenCode 버전의 Native 설정 형식을 사용합니다. 앱은 V1의 연결된 모델과 V2의 활성 모델, 사용 가능한 기본 Agent 모드를 읽습니다. 설정·인증 파일은 전용 프로필에서 직접 관리합니다.
 - Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 IP 주소에서만 수신합니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
 - Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 100개 메시지를 표시합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
 

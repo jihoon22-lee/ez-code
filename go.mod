@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/mattn/go-sqlite3 v1.14.53
+	golang.org/x/sys v0.49.0
 	tailscale.com v1.104.7
 )
 
@@ -28,6 +29,5 @@ require (
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
 )

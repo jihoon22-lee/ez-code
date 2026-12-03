@@ -125,7 +125,21 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	for _, p := range s.providers {
+	for _, p := range s.providerList() {
+		if c := s.controls[p.ID]; c != nil {
+			if !c.admission.TryRLock() {
+				http.Error(w, p.Name+" 상태 변경 후 다시 시도하세요.", 409)
+				return
+			}
+			defer c.admission.RUnlock()
+			s.mu.Lock()
+			ready := c.lifecycle == "running" && s.providers[p.ID].epoch == p.epoch && s.health[p.ID].API
+			s.mu.Unlock()
+			if !ready {
+				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
+				return
+			}
+		}
 		for _, work := range project.Workspaces {
 			if err := s.refreshScope(r.Context(), p.inWorkspace(project.ID, work), true); err != nil {
 				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -110,69 +109,28 @@ func Daemon(parent context.Context) error {
 	if err = json.Unmarshal(b, &configs); err != nil {
 		return err
 	}
-	for _, c := range configs {
-		if c.ID == "" || strings.ContainsAny(c.ID, "~/") || s.providers[c.ID] != nil {
-			return errors.New("invalid provider id")
-		}
-		p, err := startProvider(ctx, c, filepath.Join(Root(), "test-workspaces/demo"), model)
-		if err != nil {
-			return err
-		}
-		for attempt := 0; attempt < 80; attempt++ {
-			err = p.choices(ctx)
-			if err == nil {
-				break
-			}
-			time.Sleep(250 * time.Millisecond)
-		}
-		if err != nil {
-			return err
-		}
-		if _, err = p.call(ctx, "GET", p.path("/project", "/api/project"), nil); err != nil {
-			return err
-		}
-		if err = s.reconcile(ctx, p); err != nil {
-			return err
-		}
-		s.providers[c.ID] = p
-		s.health[c.ID] = Health{Process: true, API: true}
+	if err = s.initProviders(ctx, configs, demoDir, model); err != nil {
+		return err
 	}
-	// Verify both servers reject credentials for another profile on a protected resource.
-	for _, p := range s.providers {
-		for _, other := range s.providers {
-			if p == other {
-				continue
-			}
-			probe := *p
-			probe.password = other.password
-			req, _ := http.NewRequestWithContext(ctx, "GET", probe.address+p.path("/session", "/api/session"), nil)
-			req.SetBasicAuth("opencode", probe.password)
-			res, err := probe.client.Do(req)
-			if err != nil {
-				return err
-			}
-			res.Body.Close()
-			if res.StatusCode != 401 && res.StatusCode != 403 {
-				return fmt.Errorf("%s accepted foreign credentials (%d)", p.ID, res.StatusCode)
-			}
-		}
-	}
-	for _, p := range s.providers {
-		go s.monitor(ctx, p)
-	}
+	defer func() { cancel(); s.closeProviders() }()
 	mux := http.NewServeMux()
 	if barrier != nil {
 		mux.HandleFunc("POST /ipc/test-model/hold", func(w http.ResponseWriter, r *http.Request) { barrier.hold(); w.WriteHeader(204) })
 		mux.HandleFunc("POST /ipc/test-model/release", func(w http.ResponseWriter, r *http.Request) { barrier.release(); w.WriteHeader(204) })
 	}
+	mux.HandleFunc("POST /api/providers/{id}/{action}", s.providerAction(ctx, demoDir, model))
 	s.projectRoutes(mux, ctx)
 	s.dashboardRoutes(mux)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
+		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {
+			if errors.Is(err, errNoProvider) {
+				http.Error(w, err.Error(), 409)
+				return
+			}
 			nativeError(w, err)
 			return
 		}
@@ -190,8 +148,13 @@ func Daemon(parent context.Context) error {
 		if !input(w, r, &in) {
 			return
 		}
-		p := s.providers[in.Provider]
-		if p == nil || !slices.Contains(p.agents, in.Agent) || !slices.Contains(p.models, in.Model) || len(in.Title) > 240 {
+		p, release := s.admit(w, in.Provider)
+		if p == nil {
+			return
+		}
+		defer release()
+		choices := p.choices()
+		if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) || len(in.Title) > 240 {
 			http.Error(w, "선택 항목을 확인하세요.", 400)
 			return
 		}
@@ -238,6 +201,10 @@ func Daemon(parent context.Context) error {
 		if str(m["agent"]) == "" {
 			m["agent"] = in.Agent
 		}
+		if nativeModel(m) == "" {
+			provider, model, _ := strings.Cut(in.Model, "/")
+			m["model"] = obj{"providerID": provider, "id": model}
+		}
 		s.save(p, m, "", nil)
 		writeJSON(w, obj{"key": p.ID + "~" + str(m["id"])})
 	})
@@ -261,15 +228,32 @@ func Daemon(parent context.Context) error {
 		if p == nil {
 			return
 		}
+		s.mu.Lock()
+		current := s.providers[p.ID].epoch == p.epoch
+		online := s.health[p.ID].API
+		s.mu.Unlock()
+		if !current {
+			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			return
+		}
+		if !online {
+			writeJSON(w, obj{"messages": []Message{}, "session": row, "offline": true})
+			return
+		}
 		msgs, err := p.messages(r.Context(), row.Native)
+		s.mu.Lock()
+		current = s.providers[p.ID].epoch == p.epoch
+		live, ok := s.live[row.Key]
+		rev := s.revision
+		s.mu.Unlock()
+		if !current {
+			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			return
+		}
 		if err != nil {
 			nativeError(w, err)
 			return
 		}
-		s.mu.Lock()
-		live, ok := s.live[row.Key]
-		rev := s.revision
-		s.mu.Unlock()
 		if ok {
 			found := false
 			for i, m := range msgs {
@@ -316,14 +300,34 @@ func Daemon(parent context.Context) error {
 		if !input(w, r, &in) {
 			return
 		}
+		current, release := s.admit(w, p.ID)
+		if current == nil {
+			return
+		}
+		defer release()
+		if current.epoch != p.epoch {
+			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			return
+		}
 		if strings.TrimSpace(in.Text) == "" {
 			http.Error(w, "메시지를 입력하세요.", 400)
 			return
 		}
 		s.mu.Lock()
+		row, ok := s.sessions[row.Key]
+		if !ok {
+			s.mu.Unlock()
+			http.NotFound(w, r)
+			return
+		}
+		if !sessionChoicesAvailable(p, row) {
+			s.mu.Unlock()
+			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
+			return
+		}
 		s.submitting[row.Key] = true
 		s.mu.Unlock()
-		if err := p.prompt(ctx, row.Native, in.Text, row.Agent); err != nil {
+		if err := p.prompt(ctx, row.Native, in.Text, row.Agent, row.Model); err != nil {
 			s.mu.Lock()
 			delete(s.submitting, row.Key)
 			s.mu.Unlock()
@@ -335,6 +339,15 @@ func Daemon(parent context.Context) error {
 	mux.HandleFunc("POST /api/sessions/{key}/interrupt", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)
 		if p == nil {
+			return
+		}
+		current, release := s.admit(w, p.ID)
+		if current == nil {
+			return
+		}
+		defer release()
+		if current.epoch != p.epoch {
+			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
 			return
 		}
 		_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+p.path("/abort", "/interrupt"), obj{})
@@ -356,4 +369,11 @@ func Daemon(parent context.Context) error {
 func nativeError(w http.ResponseWriter, err error) {
 	log.Printf("native API: %v", err)
 	http.Error(w, "Provider 요청에 실패했습니다.", 502)
+}
+
+func sessionChoicesAvailable(p *Provider, row Session) bool {
+	choices := p.choices()
+	return len(choices.agents) > 0 && len(choices.models) > 0 &&
+		(row.Agent == "" || slices.Contains(choices.agents, row.Agent)) &&
+		(row.Model == "" || slices.Contains(choices.models, row.Model))
 }

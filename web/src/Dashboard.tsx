@@ -1,6 +1,12 @@
 import { lazy, Suspense } from "react";
 import { Activity, ChevronRight, FolderGit2 } from "lucide-react";
-import { running, type Project, type Provider, type Session } from "./state";
+import {
+  providerOnline,
+  running,
+  type Project,
+  type Provider,
+  type Session,
+} from "./state";
 const Surface = lazy(() =>
   import("./Surface").then((m) => ({ default: m.Surface })),
 );
@@ -28,7 +34,7 @@ export function Dashboard({
   function revision(rows: Session[]) {
     return [
       connection,
-      ...providers.map((p) => p.id + p.health.api),
+      ...providers.map((p) => p.id + p.epoch + providerOnline(p)),
       ...rows.map((s) =>
         [
           s.key,
@@ -41,7 +47,7 @@ export function Dashboard({
     ].join("|");
   }
   const online = items.filter((s) =>
-    providers.some((p) => p.id === s.provider && p.health.api),
+    providers.some((p) => p.id === s.provider && providerOnline(p)),
   );
   const active = online.filter((s) => running(s.status)),
     waiting = online.filter(

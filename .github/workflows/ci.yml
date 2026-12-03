@@ -22,11 +22,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - run: go vet ./... && go test -race ./... && go build -o bin/ez-code ./cmd/ez-code
-      - name: Provision official releases
-        env:
-          EZ_RELEASE_API_TOKEN: ${{ github.token }}
-        run: ./scripts/setup-dev-providers.py
+      - run: go vet ./... && go test -race ./...
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
@@ -37,7 +33,10 @@ jobs:
           export PATH="$RUNNER_TEMP/ez-tools/node_modules/.bin:$PATH"
           pnpm -C web install --frozen-lockfile
           pnpm -C web exec playwright install --with-deps --only-shell chromium
-      - name: Verify native sessions, gateway recovery and project registration in a private instance
+      - name: Verify single and dual native providers and recovery in private instances
+        env:
+          EZ_CODE_SMOKE_DOWNLOAD: '1'
+          EZ_RELEASE_API_TOKEN: ${{ github.token }}
         run: make smoke
 
   frontend:

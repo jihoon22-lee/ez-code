@@ -16,10 +16,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type obj = map[string]any
@@ -35,7 +40,10 @@ func token() string {
 	return hex.EncodeToString(b[:])
 }
 
-type Config struct{ ID, Name, Version, Protocol, Executable, Profile string }
+type Config struct {
+	ID, Name, Version, Protocol, Executable, Profile string
+	NativeConfig                                     string `json:"nativeConfig,omitempty"`
+}
 type Provider struct {
 	Config
 	workspace, address, password, epoch string
@@ -43,7 +51,7 @@ type Provider struct {
 	workspaceID                         string
 	pid                                 int
 	exited                              chan struct{}
-	models, agents                      []string
+	catalog                             *atomic.Pointer[nativeCatalog]
 	client                              *http.Client
 }
 
@@ -78,6 +86,9 @@ func (p *Provider) call(ctx context.Context, method, path string, body any) (any
 	return result, err
 }
 func (p *Provider) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	if p.client == nil {
+		return nil, errors.New("provider offline")
+	}
 	select {
 	case <-p.exited:
 		return nil, errors.New("provider process exited")
@@ -133,7 +144,7 @@ func (p *Provider) configure(base string) obj {
 }
 func startProvider(ctx context.Context, c Config, workspace, base string) (*Provider, error) {
 	p := &Provider{
-		Config: c, workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		Config: c, catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		client: &http.Client{
 			Transport:     &http.Transport{MaxIdleConnsPerHost: 8},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -149,86 +160,201 @@ func startProvider(ctx context.Context, c Config, workspace, base string) (*Prov
 	port := fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
 	l.Close()
 	p.address = "http://127.0.0.1:" + port
-	cfg, err := json.Marshal(p.configure(base))
-	if err != nil {
-		return nil, err
-	}
 	cfgpath := filepath.Join(c.Profile, "config", "ez-config.json")
-	if err = os.WriteFile(cfgpath, cfg, 0600); err != nil {
-		return nil, err
+	if c.NativeConfig == "" {
+		cfg, err := json.Marshal(p.configure(base))
+		if err != nil {
+			return nil, err
+		}
+		if err = os.WriteFile(cfgpath, cfg, 0600); err != nil {
+			return nil, err
+		}
+	} else {
+		dir, err := filepath.EvalSymlinks(filepath.Join(c.Profile, "config"))
+		if err != nil {
+			return nil, err
+		}
+		candidate := c.NativeConfig
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(dir, candidate)
+		}
+		path, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			return nil, err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil, errors.New("nativeConfig must be inside the dedicated config directory")
+		}
+		cfgpath = path
 	}
 	cmd := exec.CommandContext(ctx, c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
 	cmd.Dir = workspace
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
+	var ownership sync.Mutex
+	group := 0
+	cmd.Cancel = func() error {
+		ownership.Lock()
+		defer ownership.Unlock()
+		if group == 0 {
+			return os.ErrProcessDone
+		}
+		err := unix.Kill(-group, unix.SIGTERM)
+		if errors.Is(err, unix.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "OPENCODE_CONFIG=" + cfgpath, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_SHARE=1", "OPENCODE_DISABLE_FILEWATCHER=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", p.path("OPENCODE_SERVER_PASSWORD=", "OPENCODE_PASSWORD=") + p.password}
 	for key, folder := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp", "XDG_RUNTIME_DIR": "runtime"} {
 		cmd.Env = append(cmd.Env, key+"="+filepath.Join(c.Profile, folder))
 	}
-	if err = cmd.Start(); err != nil {
+	// Linux delivers Pdeathsig when the spawning *thread* exits. Keep that
+	// thread alive through Wait even when Go retires other worker threads.
+	started := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		ownership.Lock()
+		err := cmd.Start()
+		if err == nil {
+			group = cmd.Process.Pid
+		}
+		ownership.Unlock()
+		started <- err
+		if err == nil {
+			// Observe exit without reaping so the leader's PID still identifies
+			// our process group while we terminate any remaining children.
+			var info unix.Siginfo
+			for {
+				err = unix.Waitid(unix.P_PID, cmd.Process.Pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+				if !errors.Is(err, unix.EINTR) {
+					break
+				}
+			}
+			ownership.Lock()
+			if err == nil {
+				_ = unix.Kill(-group, unix.SIGKILL)
+			}
+			group = 0
+			ownership.Unlock()
+			_ = cmd.Wait()
+		}
+		close(p.exited)
+		p.client.CloseIdleConnections()
+	}()
+	if err = <-started; err != nil {
 		return nil, err
 	}
 	p.pid = cmd.Process.Pid
-	done := make(chan error, 1)
-	go func() { err := cmd.Wait(); close(p.exited); done <- err; p.client.CloseIdleConnections() }()
-	for i := 0; i < 150; i++ {
-		if _, err = p.health(ctx); err == nil {
+	probe, finish := context.WithTimeout(ctx, 30*time.Second)
+	defer finish()
+	for {
+		if _, err = p.health(probe); err == nil {
 			return p, nil
 		}
 		select {
-		case e := <-done:
-			return nil, fmt.Errorf("%s exited: %v", c.ID, e)
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-p.exited:
+			return nil, errors.New("native server exited before readiness")
+		case <-probe.Done():
+			_ = cmd.Process.Kill()
+			<-p.exited
+			return nil, probe.Err()
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	cmd.Process.Kill()
-	return nil, fmt.Errorf("%s health: %w", c.ID, err)
 }
 func (p *Provider) health(ctx context.Context) (any, error) {
 	return p.call(ctx, "GET", p.path("/global/health", "/api/info"), nil)
 }
-func (p *Provider) choices(ctx context.Context) error {
-	p.agents = nil
-	p.models = nil
+
+type nativeCatalog struct {
+	models, agents []string
+}
+
+func (p *Provider) choices() nativeCatalog {
+	if p.catalog != nil {
+		if current := p.catalog.Load(); current != nil {
+			return *current
+		}
+	}
+	return nativeCatalog{models: []string{}, agents: []string{}}
+}
+
+func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) {
 	v, err := p.call(ctx, "GET", p.path("/provider", "/api/model"), nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if p.v2() {
-		for _, x := range rows(p.unwrap(v)) {
-			m := object(x)
-			if str(m["providerID"]) == "demo" && (str(m["id"]) == "demo" || str(m["modelID"]) == "demo") {
-				p.models = []string{"demo/demo"}
-			}
-		}
-	} else {
-		for _, x := range rows(object(v)["all"]) {
-			m := object(x)
-			if m["id"] == "demo" && object(m["models"])["demo"] != nil {
-				p.models = []string{"demo/demo"}
-			}
-		}
+	if p.v2() && rows(p.unwrap(v)) == nil || !p.v2() && (rows(object(v)["all"]) == nil || rows(object(v)["connected"]) == nil) {
+		return nil, errors.New("invalid native model catalog")
 	}
+	options := &nativeCatalog{models: p.modelChoices(v), agents: []string{}}
 	v, err = p.call(ctx, "GET", p.path("/agent", "/api/agent"), nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, x := range rows(p.unwrap(v)) {
+	agents := rows(p.unwrap(v))
+	if agents == nil {
+		return nil, errors.New("invalid native agent catalog")
+	}
+	for _, x := range agents {
 		m := object(x)
 		if m["hidden"] == true || m["mode"] == "subagent" {
 			continue
 		}
-		id := str(m[p.path("name", "id")])
-		if id != "" {
-			p.agents = append(p.agents, id)
+		if id := str(m[p.path("name", "id")]); id != "" {
+			options.agents = append(options.agents, id)
 		}
 	}
-	slices.Sort(p.agents)
-	if len(p.models) == 0 || len(p.agents) == 0 {
-		return fmt.Errorf("%s: local model or primary agent absent", p.ID)
+	slices.Sort(options.agents)
+	return options, nil
+}
+
+func (p *Provider) modelChoices(v any) []string {
+	ids := []string{}
+	add := func(provider, model string) {
+		if provider == "" || model == "" {
+			return
+		}
+		id := provider + "/" + model
+		if p.NativeConfig != "" || id == "demo/demo" {
+			ids = append(ids, id)
+		}
 	}
-	return nil
+	if p.v2() {
+		for _, x := range rows(p.unwrap(v)) {
+			m := object(x)
+			if m["enabled"] == true {
+				add(str(m["providerID"]), str(m["id"]))
+			}
+		}
+	} else {
+		connected := map[string]bool{}
+		for _, id := range rows(object(v)["connected"]) {
+			connected[str(id)] = true
+		}
+		for _, x := range rows(object(v)["all"]) {
+			m := object(x)
+			id := str(m["id"])
+			if connected[id] {
+				for key := range object(m["models"]) {
+					add(id, key)
+				}
+			}
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+func nativeModel(m obj) string {
+	ref := object(m["model"])
+	provider, id := str(ref["providerID"]), str(ref["id"])
+	if provider == "" || id == "" {
+		return ""
+	}
+	return provider + "/" + id
 }
 
 // Keep one native connection and credential per provider; scope directory per request.
@@ -316,20 +442,28 @@ func (p *Provider) sessionPath(id string) string {
 	return p.path("/session/", "/api/session/") + url.PathEscape(id)
 }
 func (p *Provider) create(ctx context.Context, title, agent, model string) (obj, error) {
-	if !slices.Contains(p.agents, agent) || !slices.Contains(p.models, model) {
+	choices := p.choices()
+	if !slices.Contains(choices.agents, agent) || !slices.Contains(choices.models, model) {
 		return nil, errors.New("unsupported model or agent")
 	}
-	body := obj{"title": title, "agent": agent, "model": obj{"id": "demo", "providerID": "demo"}}
+	provider, id, _ := strings.Cut(model, "/")
+	body := obj{"title": title, "agent": agent, "model": obj{"id": id, "providerID": provider}}
 	if p.v2() {
 		body["location"] = obj{"directory": p.workspace}
 	}
 	v, err := p.call(ctx, "POST", p.path("/session", "/api/session"), body)
 	return object(p.unwrap(v)), err
 }
-func (p *Provider) prompt(ctx context.Context, id, text, agent string) error {
+func (p *Provider) prompt(ctx context.Context, id, text, agent, model string) error {
 	body := obj{"text": text}
 	if !p.v2() {
-		body = obj{"agent": agent, "model": obj{"providerID": "demo", "modelID": "demo"}, "parts": []obj{{"type": "text", "text": text}}}
+		body = obj{"parts": []obj{{"type": "text", "text": text}}}
+		if agent != "" {
+			body["agent"] = agent
+		}
+		if provider, id, ok := strings.Cut(model, "/"); ok {
+			body["model"] = obj{"providerID": provider, "modelID": id}
+		}
 	}
 	_, err := p.call(ctx, "POST", p.sessionPath(id)+p.path("/prompt_async", "/prompt"), body)
 	return err

@@ -1,6 +1,7 @@
 import { Dashboard } from "./Dashboard";
 import { Unregister } from "./Unregister";
 import { AddProject } from "./Projects";
+import { LastObserved, ProviderSettings } from "./ProviderSettings";
 import {
   lazy,
   Suspense,
@@ -32,6 +33,7 @@ import {
   Radio,
   Search,
   Server,
+  Settings,
   Square,
   Terminal,
   X,
@@ -42,7 +44,10 @@ import {
   filterSessions,
   findProject,
   hasWorkspaceRegistry,
+  providerOnline,
   running,
+  sessionConnection,
+  sessionOptionsAvailable,
   sessionStatus,
   statusOptions,
   statusText,
@@ -77,58 +82,63 @@ function Create({
   project,
   providers,
   choose,
-  open,
   setOpen,
   initial,
+  openProviderSettings,
 }: {
   projects: Project[];
   project: string;
   providers: Provider[];
   choose: (id: string, project?: string) => void;
-  open: boolean;
   setOpen: (v: boolean) => void;
   initial: string;
+  openProviderSettings: () => void;
 }) {
+  const initialProvider = providers.find((provider) => provider.id === initial);
   const [id, setID] = useState(initial);
-  const [target, setTarget] = useState(project);
+  const [target, setTarget] = useState(
+    project ||
+      projects.find((p) => p.id === "demo")?.id ||
+      projects[0]?.id ||
+      "",
+  );
   const [workspace, setWorkspace] = useState("");
   const paths = projects.find((p) => p.id === target)?.workspaces ?? [];
   const work = paths.find((w) => w.id === workspace) ?? paths[0];
-  const p = providers.find((p) => p.id === id) ?? providers[0];
-  const [agent, setAgent] = useState("build"),
-    [model, setModel] = useState("demo/demo"),
+  const online = providers.filter(providerOnline);
+  const p = online.find((p) => p.id === id);
+  const [agent, setAgent] = useState(initialProvider?.agents?.[0] ?? ""),
+    [model, setModel] = useState(initialProvider?.models?.[0] ?? ""),
     [title, setTitle] = useState(""),
     [err, setErr] = useState(""),
     [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (open) {
-      setID(initial);
-      setTarget(
-        project ||
-          projects.find((p) => p.id === "demo")?.id ||
-          projects[0]?.id ||
-          "",
-      );
-      setWorkspace("");
-      setTitle("");
-      setErr("");
-    }
-  }, [open, initial, project]);
-  useEffect(() => {
-    setAgent(p?.agents[0] ?? "");
-    setModel(p?.models[0] ?? "");
-  }, [p?.id]);
+  const validModel = !!p?.models?.includes(model);
+  const validAgent = !!p?.agents?.includes(agent);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open onOpenChange={setOpen}>
       <DialogContent title="새 세션">
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!p || saving) return;
+            if (!p || !work || !validModel || !validAgent || saving) return;
+            const current = useStore
+              .getState()
+              .providers.find((provider) => provider.id === id);
+            if (
+              !providerOnline(current) ||
+              current.epoch !== p.epoch ||
+              !current.models?.includes(model) ||
+              !current.agents?.includes(agent)
+            ) {
+              setErr(
+                "Provider 상태가 바뀌었습니다. Provider와 옵션을 확인하세요.",
+              );
+              return;
+            }
             setSaving(true);
             try {
               const res = await api<{ key: string }>("/api/sessions", {
-                provider: p.id,
+                provider: id,
                 project: target,
                 workspace: work?.id,
                 agent,
@@ -177,36 +187,96 @@ function Create({
           />
           <label>
             Provider
-            <select value={p?.id ?? ""} onChange={(e) => setID(e.target.value)}>
-              {providers.map((v) => (
-                <option key={v.id} value={v.id} disabled={!v.health.api}>
+            <select
+              aria-label="Provider"
+              value={p?.id ?? ""}
+              disabled={!online.length}
+              onChange={(e) => {
+                const next = online.find(
+                  (provider) => provider.id === e.target.value,
+                );
+                if (!next) return;
+                setID(next.id);
+                setAgent(next.agents?.[0] ?? "");
+                setModel(next.models?.[0] ?? "");
+                setErr("");
+              }}
+            >
+              {!p && (
+                <option value="" disabled>
+                  {online.length ? "Provider 선택" : "실행 중인 Provider 없음"}
+                </option>
+              )}
+              {online.map((v) => (
+                <option key={v.id} value={v.id}>
                   {v.name}
                 </option>
               ))}
             </select>
           </label>
-          <div className="fields">
-            <label>
-              모델
-              <select value={model} onChange={(e) => setModel(e.target.value)}>
-                {p?.models.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Agent 모드
-              <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-                {p?.agents.map((a) => (
-                  <option key={a}>{a}</option>
-                ))}
-              </select>
-            </label>
-          </div>
+          {p && (
+            <div className="fields">
+              <label>
+                모델
+                <select
+                  value={validModel ? model : ""}
+                  onChange={(e) => setModel(e.target.value)}
+                >
+                  {!validModel && (
+                    <option value="" disabled>
+                      모델 선택
+                    </option>
+                  )}
+                  {p.models?.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Agent 모드
+                <select
+                  value={validAgent ? agent : ""}
+                  onChange={(e) => setAgent(e.target.value)}
+                >
+                  {!validAgent && (
+                    <option value="" disabled>
+                      모드 선택
+                    </option>
+                  )}
+                  {p.agents?.map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+          {!online.length ? (
+            <div className="provider-create-notice" role="status">
+              <p>새 세션을 만들려면 Provider를 시작하세요.</p>
+              <button type="button" onClick={openProviderSettings}>
+                Provider 설정 열기 <ArrowRight size={14} />
+              </button>
+            </div>
+          ) : !p && id ? (
+            <p role="status">
+              선택한 Provider가 오프라인입니다. 사용 가능한 Provider를
+              선택하세요.
+            </p>
+          ) : p && (!p.models?.length || !p.agents?.length) ? (
+            <div className="provider-create-notice" role="status">
+              <p>
+                이 Provider에서 사용 가능한 모델과 Agent 모드를 확인할 수
+                없습니다.
+              </p>
+              <button type="button" onClick={openProviderSettings}>
+                Provider 설정 열기 <ArrowRight size={14} />
+              </button>
+            </div>
+          ) : null}
           {err && <p role="alert">{err}</p>}
           <button
             className="primary"
-            disabled={saving || !work || !p?.health.api}
+            disabled={saving || !work || !p || !validModel || !validAgent}
           >
             {saving ? "생성 중…" : "세션 만들기"}
             <ArrowRight size={15} />
@@ -258,7 +328,13 @@ function Login({ done }: { done: () => void }) {
     </main>
   );
 }
-function History({ messages }: { messages: Message[] }) {
+function History({
+  messages,
+  assistant,
+}: {
+  messages: Message[];
+  assistant: string;
+}) {
   const ref = useRef<HTMLDivElement>(null),
     stick = useRef(true);
   const v = useVirtualizer({
@@ -286,7 +362,7 @@ function History({ messages }: { messages: Message[] }) {
         <div className="empty">
           <MessageSquare />
           <h3>대화를 시작하세요</h3>
-          <p>아래에서 로컬 데모 모델에 메시지를 보낼 수 있어요.</p>
+          <p>아래에서 메시지를 보낼 수 있어요.</p>
         </div>
       ) : (
         <div style={{ height: v.getTotalSize(), position: "relative" }}>
@@ -307,7 +383,7 @@ function History({ messages }: { messages: Message[] }) {
                   {m.role === "user" ? "나" : <Terminal size={16} />}
                 </div>
                 <div>
-                  <strong>{m.role === "user" ? "사용자" : "OpenCode"}</strong>
+                  <strong>{m.role === "user" ? "사용자" : assistant}</strong>
                   <p>{m.text || "…"}</p>
                 </div>
               </article>
@@ -321,12 +397,14 @@ function History({ messages }: { messages: Message[] }) {
 function App() {
   const providers = useStore((s) => s.providers),
     sessions = useStore((s) => s.sessions),
-    connected = useStore((s) => s.connected);
+    connected = useStore((s) => s.connected),
+    generation = useStore((s) => s.generation);
   const [auth, setAuth] = useState<"load" | "pair" | "ok">("load"),
     [retry, setRetry] = useState(0),
     [error, setError] = useState("");
   const [key, setKey] = useState(() => localStorage.getItem("ez.active") ?? ""),
     [mobileNav, setNav] = useState(false);
+  const selection = useRef({ key });
   const [query, setQuery] = useState(""),
     [status, setStatus] = useState(""),
     [projectID, setProjectID] = useState(
@@ -340,24 +418,35 @@ function App() {
     ),
     [dialog, setDialog] = useState(false),
     [preferred, setPreferred] = useState("");
-  const [messages, setMessages] = useState<Message[]>([]),
-    [draft, setDraft] = useState(""),
-    [sending, setSending] = useState(false);
-  const [generation, setGeneration] = useState("");
-  const [readError, setReadError] = useState("");
+  const [settingsMenu, setSettingsMenu] = useState(false),
+    [providerSettings, setProviderSettings] = useState(false);
+  const [history, setHistory] = useState<{
+    scope: string;
+    messages: Message[];
+    error: string;
+  }>();
+  const [draft, setDraft] = useState(""),
+    [sending, setSending] = useState(() => new Set<string>());
   const projects = useStore((s) => s.projects),
     cloneRoot = useStore((s) => s.cloneRoot);
   const project = findProject(projects, projectID);
   const active = sessions.find((s) => s.key === key),
     provider = providers.find((p) => p.id === active?.provider);
+  const scope = sessionConnection({ sessions, providers, generation }, key);
+  const canPrompt =
+    !!active && !!provider && sessionOptionsAvailable(active, provider);
+  const currentHistory = history?.scope === scope ? history : undefined;
   const choose = useCallback((id: string) => {
-    setKey(id);
+    if (selection.current.key !== id) {
+      selection.current = { key: id };
+      setKey(id);
+      setDraft("");
+      setHistory(undefined);
+    }
     localStorage.setItem("ez.active", id);
     setNav(false);
+    setProviderSettings(false);
     setError("");
-    setDraft("");
-    setReadError("");
-    setMessages([]);
   }, []);
   const changeProject = (id: string) => {
     setProjectID(id);
@@ -371,12 +460,18 @@ function App() {
     if (currentProjectID !== projectID) setProjectID(currentProjectID);
   }, [auth, currentProjectID, projectID]);
   const create = (id = "") => {
-    if (!projects.length) {
+    if (!projects.length && providers.some(providerOnline)) {
       setAdding(true);
       return;
     }
-    setPreferred(id || providers.find((p) => p.health.api)?.id || "");
+    setPreferred(id || providers.find(providerOnline)?.id || "");
     setDialog(true);
+  };
+  const openProviderSettings = () => {
+    setSettingsMenu(false);
+    setDialog(false);
+    setNav(false);
+    setProviderSettings(true);
   };
   const verifyRegistry = useCallback((projects: unknown) => {
     if (hasWorkspaceRegistry(projects)) return true;
@@ -393,6 +488,7 @@ function App() {
           const last = localStorage.getItem("ez.active");
           if (last && !s.sessions.some((row) => row.key === last)) {
             localStorage.removeItem("ez.active");
+            selection.current = { key: "" };
             setKey("");
           }
           setProjectID((id) => findProject(s.projects, id)?.id ?? "");
@@ -402,6 +498,7 @@ function App() {
             cloneRoot: s.cloneRoot,
             providers: s.providers,
             sessions: s.sessions,
+            generation: s.epoch,
           });
           setAuth("ok");
           setError("");
@@ -420,12 +517,16 @@ function App() {
   useEffect(() => {
     if (auth !== "ok") return;
     const ctrl = new AbortController();
+    const visit = selection.current;
+    const alive = () => !ctrl.signal.aborted && selection.current === visit;
+    const currentScope = () => sessionConnection(useStore.getState(), key);
     let latestTextSeq = 0;
     let pending = false,
       busy = false,
       timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
-      if (!key || ctrl.signal.aborted) return;
+      const scope = currentScope();
+      if (!scope || !alive()) return;
       if (busy) {
         pending = true;
         return;
@@ -438,16 +539,22 @@ function App() {
           undefined,
           ctrl.signal,
         );
-        if (!ctrl.signal.aborted) {
-          setReadError("");
+        if (alive() && currentScope() === scope) {
           if (since === latestTextSeq) {
-            setMessages(d.messages);
+            setHistory({ scope, messages: d.messages ?? [], error: "" });
           } else {
             pending = true;
           }
         }
       } catch (e) {
-        if (!ctrl.signal.aborted) setReadError(String(e));
+        if (alive() && currentScope() === scope) {
+          setHistory((old) => ({
+            scope,
+            messages: old?.scope === scope ? old.messages : [],
+            error:
+              e instanceof Error ? e.message : "대화를 불러오지 못했습니다.",
+          }));
+        }
       } finally {
         busy = false;
         if (pending) {
@@ -457,7 +564,7 @@ function App() {
       }
     };
     const schedule = () => {
-      if (!timer)
+      if (alive() && !timer)
         timer = setTimeout(() => {
           timer = undefined;
           void refresh();
@@ -466,9 +573,14 @@ function App() {
     const es = new EventSource(
       "/api/events?session=" + encodeURIComponent(key),
     );
-    es.onopen = () => useStore.setState({ connected: true });
-    es.onerror = () => useStore.setState({ connected: false });
+    es.onopen = () => {
+      if (alive()) useStore.setState({ connected: true });
+    };
+    es.onerror = () => {
+      if (alive()) useStore.setState({ connected: false });
+    };
     es.addEventListener("snapshot", (e) => {
+      if (!alive()) return;
       const d: Snapshot = JSON.parse(e.data);
       if (!verifyRegistry(d.projects)) return;
       useStore.setState({
@@ -476,23 +588,32 @@ function App() {
         cloneRoot: d.cloneRoot,
         providers: d.providers,
         sessions: d.sessions,
+        generation: d.epoch,
       });
-      setGeneration(d.epoch);
+      if (!currentScope()) setHistory(undefined);
       schedule();
     });
     es.addEventListener("projects", (e) => {
+      if (!alive()) return;
       const projects: Project[] = JSON.parse(e.data);
       if (verifyRegistry(projects)) useStore.setState({ projects });
     });
-    es.addEventListener("providers", (e) =>
-      useStore.setState({ providers: JSON.parse(e.data) }),
-    );
+    es.addEventListener("providers", (e) => {
+      if (!alive()) return;
+      const previous = currentScope();
+      useStore.setState({ providers: JSON.parse(e.data) });
+      const next = currentScope();
+      if (!next) setHistory(undefined);
+      if (next && next !== previous) schedule();
+    });
     es.addEventListener("session", (e) => {
+      if (!alive()) return;
       const d: Session = JSON.parse(e.data);
       useStore.setState((s) => ({ sessions: upsert(s.sessions, d) }));
       if (d.key === key) schedule();
     });
     es.addEventListener("remove", (e) => {
+      if (!alive()) return;
       const id = JSON.parse(e.data);
       useStore.setState((s) => ({
         sessions: s.sessions.filter((x) => x.key !== id),
@@ -500,13 +621,20 @@ function App() {
       if (key === id) choose("");
     });
     es.addEventListener("text", (e) => {
+      const scope = currentScope();
+      if (!scope || !alive()) return;
       latestTextSeq++;
       const msg: Message = JSON.parse(e.data);
-      setMessages((old) =>
-        old.some((m) => m.id === msg.id)
-          ? old.map((m) => (m.id === msg.id ? msg : m))
-          : [...old, msg],
-      );
+      setHistory((old) => {
+        const messages = old?.scope === scope ? old.messages : [];
+        return {
+          scope,
+          messages: messages.some((m) => m.id === msg.id)
+            ? messages.map((m) => (m.id === msg.id ? msg : m))
+            : [...messages, msg],
+          error: "",
+        };
+      });
     });
     es.addEventListener("detail", schedule);
     es.addEventListener("resync", schedule);
@@ -517,26 +645,44 @@ function App() {
     };
   }, [auth, key, choose, verifyRegistry]);
   const send = async () => {
+    const latest = useStore.getState();
+    const current = latest.sessions.find((session) => session.key === key);
+    const serving = latest.providers.find(
+      (provider) => provider.id === current?.provider,
+    );
     if (
-      !active ||
-      !provider?.health.api ||
+      !current ||
+      !serving ||
+      !sessionOptionsAvailable(current, serving) ||
+      !scope ||
+      scope !== sessionConnection(latest, key) ||
       !connected ||
-      running(active.status) ||
+      running(current.status) ||
       !draft.trim() ||
-      sending
+      sending.has(key)
     )
       return;
-    setSending(true);
+    const visit = selection.current;
+    const sameSession = () =>
+      selection.current === visit &&
+      scope === sessionConnection(useStore.getState(), key);
+    setSending((pending) => new Set(pending).add(key));
     try {
       await api("/api/sessions/" + encodeURIComponent(key) + "/prompt", {
         text: draft,
       });
-      setDraft("");
-      setError("");
+      if (sameSession()) {
+        setDraft("");
+        setError("");
+      }
     } catch (e) {
-      setError(String(e));
+      if (sameSession()) setError(String(e));
     } finally {
-      setSending(false);
+      setSending((pending) => {
+        const next = new Set(pending);
+        next.delete(key);
+        return next;
+      });
     }
   };
   if (auth === "pair") return <Login done={() => setRetry((n) => n + 1)} />;
@@ -587,11 +733,11 @@ function App() {
   const version = (id: string) =>
     providers.find((p) => p.id === id)?.version.split(".")[0] ?? "?";
   const observedStatus = (s: Session) =>
-    providers.find((p) => p.id === s.provider)?.health.api
+    providerOnline(providers.find((p) => p.id === s.provider))
       ? statusText(s.status)
       : "오프라인";
   const online = providers.filter(
-    (p) => p.health.api && p.health.stream,
+    (p) => providerOnline(p) && p.health.stream,
   ).length;
   const sessionButton = (s: Session) => (
     <button
@@ -622,6 +768,14 @@ function App() {
           <Dot on={connected} />
           {connected ? "Daemon 연결됨" : "다시 연결 중"}
         </span>
+        <button
+          className="icon settings-trigger"
+          aria-label="설정"
+          aria-haspopup="dialog"
+          onClick={() => setSettingsMenu(true)}
+        >
+          <Settings size={18} />
+        </button>
       </header>
       <div className="layout">
         <aside>
@@ -660,7 +814,9 @@ function App() {
             </button>
           </div>
           <button
-            className={"nav " + (!active ? "selected" : "")}
+            className={
+              "nav " + (!active && !providerSettings ? "selected" : "")
+            }
             onClick={() => choose("")}
           >
             <LayoutDashboard size={16} />
@@ -800,7 +956,7 @@ function App() {
               <div className="provider-row" key={p.id}>
                 <Cpu size={15} />
                 <span>{p.name}</span>
-                <Dot on={p.health.api && p.health.stream} />
+                <Dot on={providerOnline(p) && p.health.stream} />
               </div>
             ))}
           </div>
@@ -814,19 +970,23 @@ function App() {
             >
               <PanelLeft size={17} />
             </button>
-            <FolderGit2 size={14} />
-            {currentName}
+            {providerSettings ? (
+              <Settings size={14} />
+            ) : (
+              <FolderGit2 size={14} />
+            )}
+            {providerSettings ? "설정" : currentName}
             <ChevronRight size={13} />
-            {active ? "세션" : "개요"}
+            {providerSettings ? "Provider" : active ? "세션" : "개요"}
           </div>
-          {(error || (active && readError)) && (
+          {!providerSettings && (error || currentHistory?.error) && (
             <div className="error" role="alert">
-              {error || readError}
+              {error || currentHistory?.error}
               <button
                 className="icon"
                 onClick={() => {
                   setError("");
-                  setReadError("");
+                  setHistory((old) => old && { ...old, error: "" });
                 }}
                 aria-label="오류 닫기"
               >
@@ -834,7 +994,8 @@ function App() {
               </button>
             </div>
           )}
-          {active && provider ? (
+          <ProviderSettings providers={providers} visible={providerSettings} />
+          {providerSettings ? null : active && provider ? (
             <section className="chat">
               <div className="chat-title">
                 <button
@@ -856,9 +1017,9 @@ function App() {
                   <Activity size={14} />
                   <Suspense fallback="연결 중">
                     <Surface
-                      key={generation + key}
+                      key={`${generation}:${provider.epoch}:${key}:${!!scope}`}
                       id={key}
-                      revision={active.status + provider.health.api + connected}
+                      revision={active.status + !!scope + connected}
                     />
                   </Suspense>
                 </div>
@@ -866,10 +1027,20 @@ function App() {
               <div className="chat-meta">
                 <Cpu size={14} />
                 {provider.name}
-                <i />
-                demo/demo
+                {active.model && (
+                  <>
+                    <i />
+                    <span>{active.model}</span>
+                  </>
+                )}
                 <i />
                 {active.agent || "기본"}
+                {!scope && (
+                  <>
+                    <i />
+                    <LastObserved at={provider.lastSeen} />
+                  </>
+                )}
               </div>
               {activeWorkspace && (
                 <div className="mt-2 flex items-start gap-2 text-xs text-[var(--muted)]">
@@ -884,7 +1055,41 @@ function App() {
                   </code>
                 </div>
               )}
-              <History messages={messages} />
+              {scope ? (
+                currentHistory ? (
+                  <History
+                    key={scope}
+                    messages={currentHistory.messages}
+                    assistant={provider.name}
+                  />
+                ) : (
+                  <div className="history empty" role="status">
+                    대화 기록을 불러오는 중…
+                  </div>
+                )
+              ) : (
+                <div className="history empty">
+                  <MessageSquare />
+                  <p>Provider를 시작하면 대화 기록을 볼 수 있습니다.</p>
+                  <button type="button" onClick={openProviderSettings}>
+                    Provider 설정 열기 <ArrowRight size={14} />
+                  </button>
+                </div>
+              )}
+              {scope && !canPrompt && (
+                <div
+                  className="provider-create-notice chat-option-notice"
+                  role="status"
+                >
+                  <p>
+                    이 세션의 모델 또는 Agent 모드를 사용할 수 없습니다. 새
+                    세션에서 지원하는 모델과 모드를 선택하세요.
+                  </p>
+                  <button type="button" onClick={() => create(provider.id)}>
+                    새 세션 열기 <ArrowRight size={14} />
+                  </button>
+                </div>
+              )}
               <form
                 className="composer"
                 onSubmit={(e) => {
@@ -895,6 +1100,7 @@ function App() {
                 <textarea
                   aria-label="메시지"
                   placeholder="메시지를 입력하세요…"
+                  disabled={!scope || !canPrompt}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
@@ -910,17 +1116,29 @@ function App() {
                 />
                 <div>
                   <span>
-                    <Dot on={provider.health.api} />
-                    로컬 데모 모델
+                    <Dot on={!!scope} />
+                    {scope ? "Provider 연결됨" : "Provider 오프라인"}
                   </span>
-                  {running(active.status) ? (
+                  {scope && running(active.status) ? (
                     <button
                       type="button"
-                      onClick={() =>
-                        api("/api/sessions/" + key + "/interrupt", {}).catch(
-                          (e) => setError(String(e)),
-                        )
-                      }
+                      disabled={!connected}
+                      onClick={() => {
+                        const visit = selection.current;
+                        api(
+                          "/api/sessions/" +
+                            encodeURIComponent(key) +
+                            "/interrupt",
+                          {},
+                        ).catch((e) => {
+                          if (
+                            selection.current === visit &&
+                            scope ===
+                              sessionConnection(useStore.getState(), key)
+                          )
+                            setError(String(e));
+                        });
+                      }}
                     >
                       <Square size={14} />
                       중단
@@ -930,7 +1148,11 @@ function App() {
                       className="primary"
                       aria-label="메시지 보내기"
                       disabled={
-                        !draft.trim() || !provider.health.api || sending
+                        !draft.trim() ||
+                        !scope ||
+                        !canPrompt ||
+                        !connected ||
+                        sending.has(key)
                       }
                     >
                       <ArrowUp size={17} />
@@ -985,8 +1207,8 @@ function App() {
                         <Braces size={20} />
                       </div>
                       <small className="pill">
-                        <Dot on={p.health.api && p.health.stream} />
-                        {p.health.api && p.health.stream
+                        <Dot on={providerOnline(p) && p.health.stream} />
+                        {providerOnline(p) && p.health.stream
                           ? "온라인"
                           : "오프라인"}
                       </small>
@@ -995,7 +1217,7 @@ function App() {
                     <code>{p.id}</code>
                     <button
                       onClick={() => create(p.id)}
-                      disabled={!p.health.api}
+                      disabled={!providerOnline(p)}
                     >
                       세션 생성
                       <ArrowRight size={14} />
@@ -1011,18 +1233,25 @@ function App() {
                 <small>{selected.length}개</small>
               </div>
               <div className="recent">
-                {ordered.slice(0, 8).map((s) => (
-                  <button key={s.key} onClick={() => choose(s.key)}>
-                    <MessageSquare size={16} />
-                    <strong>{s.title}</strong>
-                    <code>
-                      {projects.find((p) => p.id === s.project)?.name} · v
-                      {version(s.provider)}
-                    </code>
-                    <small>{observedStatus(s)}</small>
-                    <ChevronRight size={14} />
-                  </button>
-                ))}
+                {ordered.slice(0, 8).map((s) => {
+                  const owner = providers.find((p) => p.id === s.provider);
+                  const offline = !providerOnline(owner);
+                  return (
+                    <button key={s.key} onClick={() => choose(s.key)}>
+                      <MessageSquare size={16} />
+                      <strong>{s.title}</strong>
+                      <code>
+                        {projects.find((p) => p.id === s.project)?.name} · v
+                        {version(s.provider)}
+                      </code>
+                      <small className="recent-status">
+                        {observedStatus(s)}
+                        {offline && <LastObserved at={owner?.lastSeen} />}
+                      </small>
+                      <ChevronRight size={14} />
+                    </button>
+                  );
+                })}
                 {!ordered.length && (
                   <div className="empty">
                     <Box />
@@ -1074,18 +1303,31 @@ function App() {
         cloneRoot={cloneRoot}
         registered={(p) => changeProject(p.id)}
       />
-      <Create
-        projects={projects}
-        project={project?.id ?? ""}
-        providers={providers}
-        choose={(id, target) => {
-          if (project && target) setProjectID(target);
-          choose(id);
-        }}
-        open={dialog}
-        setOpen={setDialog}
-        initial={preferred}
-      />
+      {dialog && (
+        <Create
+          projects={projects}
+          project={project?.id ?? ""}
+          providers={providers}
+          choose={(id, target) => {
+            if (project && target) setProjectID(target);
+            choose(id);
+          }}
+          setOpen={setDialog}
+          initial={preferred}
+          openProviderSettings={openProviderSettings}
+        />
+      )}
+      <Dialog open={settingsMenu} onOpenChange={setSettingsMenu}>
+        <DialogContent title="설정">
+          <button
+            className="settings-option"
+            type="button"
+            onClick={openProviderSettings}
+          >
+            <Server size={16} /> Provider <ChevronRight size={15} />
+          </button>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
