@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Activity, ChevronRight, FolderGit2 } from "lucide-react";
+import { Activity, ChevronRight, FolderGit2, Star } from "lucide-react";
 import {
   providerOnline,
   running,
@@ -12,6 +12,7 @@ const Surface = lazy(() =>
 );
 export function Dashboard({
   projects,
+  displayedProjects,
   project,
   sessions,
   providers,
@@ -20,6 +21,7 @@ export function Dashboard({
   openSession,
 }: {
   projects: Project[];
+  displayedProjects: Project[];
   project?: Project;
   sessions: Session[];
   providers: Provider[];
@@ -27,7 +29,7 @@ export function Dashboard({
   openProject: (id: string) => void;
   openSession: (id: string) => void;
 }) {
-  const visible = project ? [project] : projects;
+  const visible = project ? [project] : displayedProjects;
   const items = project
     ? sessions.filter((s) => s.project === project.id)
     : sessions;
@@ -64,6 +66,9 @@ export function Dashboard({
           </Suspense>
         </div>
       )}
+      {visible.length === 0 && projects.length > 0 && (
+        <p className="hint">검색 조건에 맞는 프로젝트가 없습니다.</p>
+      )}
       <div className="project-cards">
         {visible.map((p) => (
           <section className="dashboard-project" key={p.id} data-project={p.id}>
@@ -73,6 +78,13 @@ export function Dashboard({
             >
               <FolderGit2 size={16} />
               <strong>{p.name}</strong>
+              {p.favorite && (
+                <Star
+                  size={13}
+                  className="project-star"
+                  aria-label="즐겨찾기"
+                />
+              )}
               <small>작업 경로 {p.workspaces.length}</small>
               <ChevronRight size={14} />
             </button>

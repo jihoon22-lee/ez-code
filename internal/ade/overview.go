@@ -111,6 +111,20 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	target := r.PathValue("workspace")
+	workspaces := project.Workspaces
+	if target != "" {
+		work, found := project.workspace(target)
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		if len(workspaces) == 1 {
+			http.Error(w, "마지막 작업 경로는 프로젝트 등록 해제를 사용하세요.", 409)
+			return
+		}
+		workspaces = []Workspace{work}
+	}
 	for _, p := range s.providerList() {
 		if c := s.controls[p.ID]; c != nil {
 			if !c.admission.TryRLock() {
@@ -126,7 +140,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		for _, work := range project.Workspaces {
+		for _, work := range workspaces {
 			if err := s.refreshScope(r.Context(), p.inWorkspace(project.ID, work), true); err != nil {
 				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
 				return
@@ -137,7 +151,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	var blockers []string
 	for key, row := range s.sessions {
-		if row.Project != id {
+		if row.Project != id || target != "" && row.Workspace != target {
 			continue
 		}
 		switch {
@@ -154,19 +168,29 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "작업 종료 또는 응답 후 등록을 해제하세요. "+strings.Join(blockers, ", "), 409)
 		return
 	}
-	if err := s.registry.unlink(id, project.Workspaces...); err != nil {
-		http.Error(w, "등록 정보를 저장하지 못했습니다.", 500)
-		return
+	if target == "" {
+		if err := s.registry.unlink(id, project.Workspaces...); err != nil {
+			http.Error(w, "등록 정보를 저장하지 못했습니다.", 500)
+			return
+		}
+		delete(s.projects, id)
+		delete(s.projectLife, id)
+	} else {
+		updated, err := s.registry.detachWorkspace(id, target)
+		if err != nil {
+			http.Error(w, "작업 경로를 해제할 수 없습니다.", 409)
+			return
+		}
+		s.projects[id] = updated
 	}
-	delete(s.projects, id)
-	delete(s.projectLife, id)
-	for _, ws := range project.Workspaces {
+	s.forgetImports(workspaces...)
+	for _, ws := range workspaces {
 		for provider := range s.providers {
 			delete(s.scopeLocks, provider+"~"+ws.ID)
 		}
 	}
 	for key, row := range s.sessions {
-		if row.Project == id {
+		if row.Project == id && (target == "" || row.Workspace == target) {
 			s.removeSession(key)
 		}
 	}

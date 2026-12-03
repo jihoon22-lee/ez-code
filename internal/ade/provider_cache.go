@@ -60,7 +60,7 @@ func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
 		return stopped, nil
 	}
 	for _, row := range sessions {
-		if row.Provider != p.ID || row.Key != p.ID+"~"+row.Native {
+		if row.Provider != p.ID || row.Key != p.ID+"~"+row.Native || !s.importAllows(row.Workspace, p.ID, row.Native) {
 			continue
 		}
 		if _, registered := s.projects[row.Project].workspace(row.Workspace); registered {

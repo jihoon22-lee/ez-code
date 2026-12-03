@@ -7,6 +7,12 @@ import {
 } from "./Execution";
 import { Unregister } from "./Unregister";
 import { AddProject } from "./Projects";
+import {
+  ProjectListControls,
+  ProjectSettings,
+  visibleProjects,
+  type ProjectSort,
+} from "./ProjectSettings";
 import { LastObserved, ProviderSettings } from "./ProviderSettings";
 import {
   lazy,
@@ -101,22 +107,27 @@ function Create({
   initial: string;
   openProviderSettings: () => void;
 }) {
-  const initialProvider = providers.find((provider) => provider.id === initial);
-  const [id, setID] = useState(initial);
   const [target, setTarget] = useState(
-    project ||
-      projects.find((p) => p.id === "demo")?.id ||
-      projects[0]?.id ||
-      "",
+    project || projects.find((p) => p.id === "demo")?.id || projects[0]?.id || "",
   );
+  const online = providers.filter(providerOnline);
+  function choices(target: string, preferred: string) {
+    const defaults = projects.find((project) => project.id === target);
+    const id = preferred || defaults?.defaultProvider || online[0]?.id || "";
+    const provider = providers.find((provider) => provider.id === id);
+    const useDefaults = id === defaults?.defaultProvider;
+    return {
+      id,
+      agent: (useDefaults && defaults?.defaultAgent) || provider?.agents?.[0] || "",
+      model: (useDefaults && defaults?.defaultModel) || provider?.models?.[0] || "",
+    };
+  }
+  const [{ id, agent, model }, setOptions] = useState(() => choices(target, initial));
   const [workspace, setWorkspace] = useState("");
   const paths = projects.find((p) => p.id === target)?.workspaces ?? [];
   const work = paths.find((w) => w.id === workspace) ?? paths[0];
-  const online = providers.filter(providerOnline);
   const p = online.find((p) => p.id === id);
-  const [agent, setAgent] = useState(initialProvider?.agents?.[0] ?? ""),
-    [model, setModel] = useState(initialProvider?.models?.[0] ?? ""),
-    [title, setTitle] = useState(""),
+  const [title, setTitle] = useState(""),
     [err, setErr] = useState(""),
     [saving, setSaving] = useState(false);
   const validModel = !!p?.models?.includes(model);
@@ -166,7 +177,12 @@ function Create({
             <select
               aria-labelledby="session-project-label"
               value={target}
-              onChange={(e) => setTarget(e.target.value)}
+              onChange={(e) => {
+                setTarget(e.target.value);
+                setWorkspace("");
+                setOptions(choices(e.target.value, initial));
+                setErr("");
+              }}
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -204,13 +220,7 @@ function Create({
               value={p?.id ?? ""}
               disabled={!online.length}
               onChange={(e) => {
-                const next = online.find(
-                  (provider) => provider.id === e.target.value,
-                );
-                if (!next) return;
-                setID(next.id);
-                setAgent(next.agents?.[0] ?? "");
-                setModel(next.models?.[0] ?? "");
+                setOptions(choices(target, e.target.value));
                 setErr("");
               }}
             >
@@ -232,7 +242,7 @@ function Create({
                 모델
                 <select
                   value={validModel ? model : ""}
-                  onChange={(e) => setModel(e.target.value)}
+                  onChange={(e) => setOptions((before) => ({ ...before, model: e.target.value }))}
                 >
                   {!validModel && (
                     <option value="" disabled>
@@ -248,7 +258,7 @@ function Create({
                 Agent 모드
                 <select
                   value={validAgent ? agent : ""}
-                  onChange={(e) => setAgent(e.target.value)}
+                  onChange={(e) => setOptions((before) => ({ ...before, agent: e.target.value }))}
                 >
                   {!validAgent && (
                     <option value="" disabled>
@@ -270,10 +280,12 @@ function Create({
               </button>
             </div>
           ) : !p && id ? (
-            <p role="status">
-              선택한 Provider가 오프라인입니다. 사용 가능한 Provider를
-              선택하세요.
-            </p>
+            <div className="provider-create-notice" role="status">
+              <p>선택한 Provider가 오프라인입니다. 시작하거나 사용 가능한 Provider를 선택하세요.</p>
+              <button type="button" onClick={openProviderSettings}>
+                Provider 설정 열기 <ArrowRight size={14} />
+              </button>
+            </div>
           ) : p && (!p.models?.length || !p.agents?.length) ? (
             <div className="provider-create-notice" role="status">
               <p>
@@ -284,6 +296,10 @@ function Create({
                 Provider 설정 열기 <ArrowRight size={14} />
               </button>
             </div>
+          ) : p && (!validModel || !validAgent) ? (
+            <p role="status">
+              저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 사용할 옵션을 다시 선택하세요.
+            </p>
           ) : null}
           {err && <p role="alert">{err}</p>}
           <button
@@ -424,6 +440,7 @@ function App() {
       () => localStorage.getItem("ez.project") ?? "",
     ),
     [adding, setAdding] = useState(false),
+    [editingProject, setEditingProject] = useState(false),
     [removing, setRemoving] = useState(false),
     [collapsed, setCollapsed] = useState<Set<string>>(() => new Set()),
     [groupBy, setGroupBy] = useState(
@@ -431,6 +448,15 @@ function App() {
     ),
     [dialog, setDialog] = useState(false),
     [preferred, setPreferred] = useState("");
+  const [projectSearch, setProjectSearch] = useState("");
+  const [projectSort, setProjectSort] = useState<ProjectSort>(() => {
+    const saved = localStorage.getItem("ez.projectSort");
+    return saved === "name" || saved === "path" ? saved : "saved";
+  });
+  const updateProjectSort = (sort: ProjectSort) => {
+    localStorage.setItem("ez.projectSort", sort);
+    setProjectSort(sort);
+  };
   const [attentionScope, setAttentionScope] = useState<string | null>(null);
   const [settingsMenu, setSettingsMenu] = useState(false),
     [providerSettings, setProviderSettings] = useState(false);
@@ -444,6 +470,14 @@ function App() {
   const projects = useStore((s) => s.projects),
     cloneRoot = useStore((s) => s.cloneRoot);
   const project = findProject(projects, projectID);
+  const displayedProjects = visibleProjects(projects, projectSearch, projectSort);
+  const updateProjects = (changed: Project[]) => {
+    useStore.setState((state) => {
+      const next = new Map(state.projects.map((project) => [project.id, project]));
+      for (const project of changed) next.set(project.id, project);
+      return { projects: [...next.values()] };
+    });
+  };
   const active = sessions.find((s) => s.key === key),
     provider = providers.find((p) => p.id === active?.provider);
   const scope = sessionConnection({ sessions, providers, generation }, key);
@@ -478,7 +512,7 @@ function App() {
       setAdding(true);
       return;
     }
-    setPreferred(id || providers.find(providerOnline)?.id || "");
+    setPreferred(id);
     setDialog(true);
   };
   const openProviderSettings = () => {
@@ -748,11 +782,14 @@ function App() {
     status,
     query,
   );
+  const visibleProjectIDs = new Set(displayedProjects.map((p) => p.id));
+  const sidebarSessions = project || !projectSearch.trim()
+    ? selected
+    : selected.filter((s) => visibleProjectIDs.has(s.project));
   const ordered = [...selected].sort((a, b) => b.updated - a.updated);
   const groups =
     groupBy === "project"
-      ? projects
-          .filter((p) => !project || p.id === project.id)
+      ? (project ? [project] : displayedProjects)
           .map((p) => ({
             id: p.id,
             name: p.name,
@@ -764,7 +801,7 @@ function App() {
           id,
           name,
           description: name,
-          items: selected.filter((s) => sessionStatus(s, providers) === id),
+          items: sidebarSessions.filter((s) => sessionStatus(s, providers) === id),
           workspaces: [],
         }));
   const activeProject = projects.find((p) => p.id === active?.project);
@@ -856,7 +893,8 @@ function App() {
               }}
             >
               <option value="">전체 프로젝트</option>
-              {projects.map((p) => (
+              {(project && !visibleProjectIDs.has(project.id)
+                ? [project, ...displayedProjects] : displayedProjects).map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} · {p.directory}
                 </option>
@@ -870,6 +908,13 @@ function App() {
               <Plus size={18} />
             </button>
           </div>
+          <ProjectListControls
+            query={projectSearch}
+            setQuery={setProjectSearch}
+            sort={projectSort}
+            setSort={updateProjectSort}
+            inSidebar
+          />
           <button
             className={
               "nav " + (!active && !providerSettings ? "selected" : "")
@@ -880,7 +925,7 @@ function App() {
             프로젝트 개요
           </button>
           <div className="side-title sessions-heading">
-            세션 <span>{selected.length}</span>
+            세션 <span>{sidebarSessions.length}</span>
             <button
               className="icon"
               aria-label="새 세션 추가"
@@ -994,9 +1039,9 @@ function App() {
                   )}
                 </div>
               ))}
-            {selected.length === 0 && (
+            {sidebarSessions.length === 0 && (
               <p className="hint">
-                {query || status
+                {query || status || projectSearch.trim()
                   ? "일치하는 세션이 없습니다."
                   : "아직 세션이 없습니다."}
               </p>
@@ -1255,13 +1300,26 @@ function App() {
                 {project?.directory ??
                   "등록된 프로젝트 " + projects.length + "개"}
               </div>
-              {project && (
-                <button className="unlink" onClick={() => setRemoving(true)}>
-                  프로젝트 등록 해제
-                </button>
+              {project ? (
+                <div className="project-actions">
+                  <button type="button" onClick={() => setEditingProject(true)}>
+                    <Settings size={14} /> 프로젝트 설정
+                  </button>
+                  <button className="unlink" onClick={() => setRemoving(true)}>
+                    프로젝트 등록 해제
+                  </button>
+                </div>
+              ) : (
+                <ProjectListControls
+                  query={projectSearch}
+                  setQuery={setProjectSearch}
+                  sort={projectSort}
+                  setSort={updateProjectSort}
+                />
               )}
               <Dashboard
                 projects={projects}
+                displayedProjects={displayedProjects}
                 project={project}
                 sessions={sessions}
                 providers={providers}
@@ -1387,19 +1445,34 @@ function App() {
           }}
         />
       )}
+      {editingProject && project && (
+        <ProjectSettings
+          key={project.id}
+          project={project}
+          providers={providers}
+          close={() => setEditingProject(false)}
+          update={(project) => updateProjects([project])}
+        />
+      )}
       <AddProject
         open={adding}
         onOpenChange={setAdding}
         cloneRoot={cloneRoot}
-        registered={(p) => changeProject(p.id)}
+        providers={providers}
+        imported={updateProjects}
+        openProviderSettings={openProviderSettings}
+        registered={(p) => {
+          updateProjects([p]);
+          changeProject(p.id);
+        }}
       />
       {dialog && (
         <Create
           projects={projects}
-          project={project?.id ?? ""}
+          project={project?.id ?? active?.project ?? ""}
           providers={providers}
           choose={(id, target) => {
-            if (project && target) setProjectID(target);
+            if ((project || active) && target) setProjectID(target);
             choose(id);
           }}
           setOpen={setDialog}
