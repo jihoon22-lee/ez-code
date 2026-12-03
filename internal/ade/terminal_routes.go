@@ -1,0 +1,260 @@
+package ade
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+const terminalInputLimit = 16 << 10
+
+type terminalSize struct {
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+func (size terminalSize) valid() bool {
+	return size.Cols >= 2 && size.Cols <= 512 && size.Rows >= 1 && size.Rows <= 256
+}
+
+func (s *State) terminalRoutes(mux *http.ServeMux) {
+	const scope = "/api/workspaces/{workspace}/terminals"
+	mux.HandleFunc("GET "+scope, s.listTerminals)
+	mux.HandleFunc("POST "+scope, s.startTerminal)
+	mux.HandleFunc("GET "+scope+"/{terminal}/events", s.streamTerminal)
+	mux.HandleFunc("POST "+scope+"/{terminal}/input", s.inputTerminal)
+	mux.HandleFunc("POST "+scope+"/{terminal}/resize", s.resizeTerminal)
+	mux.HandleFunc("DELETE "+scope+"/{terminal}", s.closeTerminal)
+}
+
+func (s *State) listTerminals(w http.ResponseWriter, r *http.Request) {
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	writeJSON(w, obj{"epoch": s.terminals.epoch, "items": s.terminals.list(workspace.ID)})
+}
+
+func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Session string `json:"session"`
+		terminalSize
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if in.terminalSize == (terminalSize{}) {
+		in.terminalSize = terminalSize{Cols: 80, Rows: 24}
+	}
+	if !in.valid() {
+		http.Error(w, "터미널 크기를 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	project, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	if in.Session != "" {
+		s.mu.Lock()
+		session, exists := s.sessions[in.Session]
+		s.mu.Unlock()
+		if !exists || session.Project != project.ID || session.Workspace != workspace.ID {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	view, err := s.terminals.start(project.ID, workspace, in.Session, in.Cols, in.Rows)
+	if errors.Is(err, errTerminalLimit) {
+		http.Error(w, "실행 중인 터미널을 닫은 후 다시 시도하세요.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		terminalActionError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(view)
+}
+
+func (s *State) terminalTarget(w http.ResponseWriter, r *http.Request, epoch string) (*terminalSession, func()) {
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return nil, nil
+	}
+	if epoch == "" || epoch != s.terminals.epoch {
+		release()
+		http.Error(w, "Daemon이 다시 시작되었습니다. 터미널 목록을 새로고침하세요.", http.StatusConflict)
+		return nil, nil
+	}
+	terminal := s.terminals.lookup(workspace.ID, r.PathValue("terminal"))
+	if terminal == nil {
+		release()
+		http.NotFound(w, r)
+		return nil, nil
+	}
+	return terminal, release
+}
+
+func terminalActionError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errTerminalClosed) {
+		http.Error(w, "터미널이 종료되었거나 닫히는 중입니다.", http.StatusConflict)
+		return
+	}
+	http.Error(w, "터미널 요청을 완료하지 못했습니다.", http.StatusBadGateway)
+}
+
+func (s *State) inputTerminal(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Epoch string `json:"epoch"`
+		Data  string `json:"data"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(in.Data)
+	if err != nil || len(data) == 0 || len(data) > terminalInputLimit {
+		http.Error(w, "터미널 입력은 1~16 KiB의 Base64 데이터여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	terminal, release := s.terminalTarget(w, r, in.Epoch)
+	if terminal == nil {
+		return
+	}
+	defer release()
+	if err := terminal.input(data); err != nil {
+		terminalActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *State) resizeTerminal(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Epoch string `json:"epoch"`
+		terminalSize
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if !in.valid() {
+		http.Error(w, "터미널 크기를 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	terminal, release := s.terminalTarget(w, r, in.Epoch)
+	if terminal == nil {
+		return
+	}
+	defer release()
+	if err := terminal.resize(in.Cols, in.Rows); err != nil {
+		terminalActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *State) closeTerminal(w http.ResponseWriter, r *http.Request) {
+	terminal, release := s.terminalTarget(w, r, r.URL.Query().Get("epoch"))
+	if terminal == nil {
+		return
+	}
+	defer release()
+	if err := terminal.stop(); err != nil {
+		terminalActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *State) streamTerminal(w http.ResponseWriter, r *http.Request) {
+	terminal, release := s.terminalTarget(w, r, r.URL.Query().Get("epoch"))
+	if terminal == nil {
+		return
+	}
+	// A disconnected client must not hold the project registration lock.
+	release()
+	cursor := r.Header.Get("Last-Event-ID")
+	if cursor == "" {
+		cursor = r.URL.Query().Get("cursor")
+	}
+	var after uint64
+	if cursor != "" {
+		var err error
+		after, err = strconv.ParseUint(cursor, 10, 64)
+		if err != nil {
+			http.Error(w, "올바른 터미널 커서를 입력하세요.", http.StatusBadRequest)
+			return
+		}
+	}
+	terminal.mu.Lock()
+	beyond := after > terminal.replay.End()
+	terminal.mu.Unlock()
+	if beyond {
+		http.Error(w, "터미널 기록 위치가 변경되었습니다.", http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+
+	write := func(kind string, id uint64, body any) bool {
+		_ = controller.SetWriteDeadline(time.Now().Add(8 * time.Second))
+		if id != 0 {
+			if _, err := fmt.Fprintf(w, "id: %d\n", id); err != nil {
+				return false
+			}
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, raw)
+		return err == nil && controller.Flush() == nil
+	}
+
+	var previous string
+	for r.Context().Err() == nil {
+		terminal.mu.Lock()
+		start, end, data, gap := terminal.replay.Read(after, terminalReadChunk)
+		view, wake := terminal.view, terminal.wake
+		terminal.mu.Unlock()
+		if gap && !write("gap", 0, obj{"first": start}) {
+			return
+		}
+		if len(data) != 0 {
+			if !write("output", end, obj{"data": base64.StdEncoding.EncodeToString(data)}) {
+				return
+			}
+			after = end
+			continue
+		}
+		if view.Status != previous {
+			if !write("status", 0, view) {
+				return
+			}
+			previous = view.Status
+		}
+		if view.Status == "exited" || view.Status == "failed" {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-wake:
+		case <-heartbeat.C:
+			_ = controller.SetWriteDeadline(time.Now().Add(8 * time.Second))
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil || controller.Flush() != nil {
+				return
+			}
+		}
+	}
+}

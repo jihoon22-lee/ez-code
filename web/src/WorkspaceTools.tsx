@@ -1,3 +1,4 @@
+import { TerminalTools } from "./TerminalTools";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
@@ -7,6 +8,7 @@ import {
   GitBranch,
   GitPullRequest,
   Link,
+  Terminal,
 } from "lucide-react";
 import { api, type Project } from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
@@ -69,6 +71,7 @@ const tools = [
   { id: "git", title: "Git 변경", icon: GitBranch },
   { id: "pulls", title: "GitHub PR", icon: GitPullRequest },
   { id: "issues", title: "GitHub 이슈", icon: CircleDot },
+  { id: "terminal", title: "터미널", icon: Terminal },
 ] as const;
 type Tool = (typeof tools)[number]["id"];
 const sizeFormat = new Intl.NumberFormat("ko-KR", {
@@ -672,12 +675,14 @@ export function WorkspaceTools({
   project,
   initial,
   session,
+  sessionKey,
   close,
   returnFocus,
 }: {
   project: Project;
   initial?: string;
   session?: string;
+  sessionKey?: string;
   close: () => void;
   returnFocus: () => void;
 }) {
@@ -763,6 +768,12 @@ export function WorkspaceTools({
               workspace={workspace.id}
               selection={diff}
               select={setDiff}
+            />
+          ) : tool === "terminal" ? (
+            <TerminalTools
+              project={project.id}
+              workspace={workspace.id}
+              session={workspace.id === initial ? sessionKey : undefined}
             />
           ) : (
             <RemoteView key={tool} workspace={workspace.id} kind={tool} />

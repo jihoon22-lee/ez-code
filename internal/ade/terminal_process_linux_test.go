@@ -1,0 +1,251 @@
+package ade
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestTerminalPrivateHelper(t *testing.T) {
+	if os.Getenv("EZ_TERMINAL_PRIVATE_HELPER_TEST") == "1" {
+		os.Exit(RunTerminalHelper())
+	}
+}
+
+type terminalProcessFixture struct {
+	terminalProcess
+	mu      sync.Mutex
+	output  bytes.Buffer
+	readEnd chan struct{}
+	waitEnd chan struct{}
+	exit    int
+	err     error
+}
+
+func startTerminalFixture(t *testing.T, workspace string) *terminalProcessFixture {
+	t.Helper()
+	command := exec.Command(os.Args[0], "-test.run=^TestTerminalPrivateHelper$")
+	command.Env = []string{
+		"EZ_TERMINAL_PRIVATE_HELPER_TEST=1", "HOME=" + workspace,
+		"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GORACE=atexit_sleep_ms=0", "SHOULD_NOT_REACH_SHELL=fixture-secret",
+	}
+	command.Stderr = os.Stderr
+	process, err := startWorkspacePTYCommand(Workspace{Directory: workspace}, 100, 30, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &terminalProcessFixture{terminalProcess: process, readEnd: make(chan struct{}), waitEnd: make(chan struct{})}
+	go func() {
+		defer close(f.readEnd)
+		buffer := make([]byte, 1024)
+		for {
+			n, err := f.Read(buffer)
+			if n > 0 {
+				f.mu.Lock()
+				f.output.Write(buffer[:n])
+				f.mu.Unlock()
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		f.exit, f.err = f.Wait()
+		close(f.waitEnd)
+	}()
+	t.Cleanup(func() {
+		_ = f.Close()
+		select {
+		case <-f.waitEnd:
+		case <-time.After(8 * time.Second):
+			t.Error("terminal helper remained alive after fixture cleanup")
+		}
+	})
+	return f
+}
+
+func (f *terminalProcessFixture) send(t *testing.T, command string) {
+	t.Helper()
+	if _, err := io.WriteString(f, command); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func terminalFixtureWait(t *testing.T, observation func() bool, reason string) {
+	t.Helper()
+	deadline := time.Now().Add(6 * time.Second)
+	for !observation() {
+		if time.Now().After(deadline) {
+			t.Fatal(reason)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (f *terminalProcessFixture) expect(t *testing.T, text string) {
+	t.Helper()
+	terminalFixtureWait(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return strings.Contains(f.output.String(), text)
+	}, "missing terminal output: "+text)
+}
+
+func (f *terminalProcessFixture) finish(t *testing.T) int {
+	t.Helper()
+	select {
+	case <-f.waitEnd:
+	case <-time.After(8 * time.Second):
+		t.Fatal("terminal helper did not settle")
+	}
+	select {
+	case <-f.readEnd:
+	case <-time.After(2 * time.Second):
+		t.Fatal("terminal output reader did not drain")
+	}
+	if f.err != nil {
+		t.Fatal(f.err)
+	}
+	return f.exit
+}
+
+func detachedTerminalFixture(t *testing.T, f *terminalProcessFixture, program, marker string) (int, terminalChildIdentity) {
+	t.Helper()
+	f.send(t, fmt.Sprintf("python3 %s %s </dev/null >/dev/null 2>&1\n", program, marker))
+	var pid int
+	var identity terminalChildIdentity
+	helper := f.terminalProcess.(*workspacePTY).helper.Process.Pid
+	terminalFixtureWait(t, func() bool {
+		data, err := os.ReadFile(marker)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil {
+			return false
+		}
+		identity, err = terminalChild(pid)
+		return err == nil && identity.parent == helper
+	}, "detached fixture process was not adopted by its terminal helper")
+	return pid, identity
+}
+
+func assertTerminalFixtureGone(t *testing.T, pid int, identity terminalChildIdentity) {
+	t.Helper()
+	if now, err := terminalChild(pid); err == nil && now.start == identity.start {
+		t.Fatalf("terminal descendant %d survived cleanup", pid)
+	}
+}
+
+func TestWorkspacePTYControlsAndOwnedDescendants(t *testing.T) {
+	base := t.TempDir()
+	aDir, bDir := filepath.Join(base, "a"), filepath.Join(base, "b")
+	for _, folder := range []string{aDir, bDir} {
+		if err := os.Mkdir(folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture := filepath.Join(base, "detach.py")
+	if err := os.WriteFile(fixture, []byte(`
+import os, signal, sys, time
+if os.fork():
+    os._exit(0)
+os.setsid()
+if os.fork():
+    os._exit(0)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open(sys.argv[1], "w") as out:
+    out.write(str(os.getpid()))
+time.sleep(60)
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, b := startTerminalFixture(t, aDir), startTerminalFixture(t, bDir)
+	a.send(t, "pwd; stty size; printf '\\nfiltered-%s\\n' \"${SHOULD_NOT_REACH_SHELL:-yes}\"\n")
+	a.expect(t, aDir)
+	a.expect(t, "30 100")
+	a.expect(t, "filtered-yes")
+	b.send(t, "pwd\n")
+	b.expect(t, bDir)
+	if err := a.Resize(139, 42); err != nil {
+		t.Fatal(err)
+	}
+	a.send(t, "stty size\n")
+	a.expect(t, "42 139")
+
+	detachedPID, detached := detachedTerminalFixture(t, a, fixture, filepath.Join(base, "pid-a"))
+	a.send(t, "bash -c 'trap \"\" HUP TERM; printf \"\\nfg-%s\\n\" ready; exec sleep 60'\n")
+	a.expect(t, "fg-ready")
+	master, err := a.terminalProcess.(*workspacePTY).master.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shellSID, foregroundPID int
+	var sidErr, foregroundErr error
+	err = master.Control(func(fd uintptr) {
+		shellSID, sidErr = unix.IoctlGetInt(int(fd), unix.TIOCGSID)
+		foregroundPID, foregroundErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+	})
+	if err != nil || sidErr != nil || foregroundErr != nil || foregroundPID == shellSID {
+		t.Fatalf("foreground job did not get a distinct group: %d %v %v %v", foregroundPID, err, sidErr, foregroundErr)
+	}
+	foreground, err := terminalChild(foregroundPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if rc := a.finish(t); rc != 137 && rc != 143 {
+		t.Fatalf("signalled shell exit = %d", rc)
+	}
+	assertTerminalFixtureGone(t, detachedPID, detached)
+	assertTerminalFixtureGone(t, foregroundPID, foreground)
+	if err := a.Close(); err != nil {
+		t.Fatalf("terminal close is not idempotent: %v", err)
+	}
+	if _, err := a.Write([]byte("unexpected")); err == nil {
+		t.Fatalf("closed master accepted input: %v", err)
+	}
+	b.send(t, "printf '\\nother-%s\\n' alive; exit 23\n")
+	b.expect(t, "other-alive")
+	if rc := b.finish(t); rc != 23 {
+		t.Fatalf("ordinary terminal exit status = %d", rc)
+	}
+
+	c := startTerminalFixture(t, aDir)
+	pid, identity := detachedTerminalFixture(t, c, fixture, filepath.Join(base, "pid-c"))
+	c.send(t, "\x04")
+	if rc := c.finish(t); rc != 0 {
+		t.Fatalf("terminal EOF exit status = %d", rc)
+	}
+	assertTerminalFixtureGone(t, pid, identity)
+}
+
+func TestWorkspacePTYBoundsBlockedInput(t *testing.T) {
+	f := startTerminalFixture(t, t.TempDir())
+	f.send(t, "stty raw -echo; printf '\\ninput-%s\\n' blocked; exec sleep 60\n")
+	f.expect(t, "input-blocked")
+	begin := time.Now()
+	n, err := f.Write(bytes.Repeat([]byte{'x'}, 1<<20))
+	if err == nil || !errors.Is(err, os.ErrDeadlineExceeded) || n == 1<<20 || time.Since(begin) > 2*time.Second {
+		t.Fatalf("blocked PTY write returned %d, %v after %s", n, err, time.Since(begin))
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.finish(t)
+}
