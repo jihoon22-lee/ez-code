@@ -1,0 +1,340 @@
+package ade
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type obj = map[string]any
+
+func object(v any) obj { m, _ := v.(map[string]any); return m }
+func str(v any) string { s, _ := v.(string); return s }
+func rows(v any) []any { a, _ := v.([]any); return a }
+func token() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b[:])
+}
+
+type Config struct{ ID, Name, Version, Protocol, Executable, Profile string }
+type Provider struct {
+	Config
+	workspace, address, password, epoch string
+	pid                                 int
+	exited                              chan struct{}
+	models, agents                      []string
+	client                              *http.Client
+}
+
+func (p *Provider) v2() bool { return p.Protocol == "v2" }
+func (p *Provider) path(one, two string) string {
+	if p.v2() {
+		return two
+	}
+	return one
+}
+func (p *Provider) call(ctx context.Context, method, path string, body any) (any, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(data)
+	}
+	r, err := p.request(ctx, method, path, reader)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	if r.StatusCode == 204 {
+		return nil, nil
+	}
+	var result any
+	err = json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&result)
+	return result, err
+}
+func (p *Provider) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	select {
+	case <-p.exited:
+		return nil, errors.New("provider process exited")
+	default:
+	}
+	req, err := http.NewRequestWithContext(ctx, method, p.address+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth("opencode", p.password)
+	req.Header.Set("Content-Type", "application/json")
+	if !p.v2() {
+		req.Header.Set("x-opencode-directory", p.workspace)
+	}
+	r, err := p.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if r.StatusCode < 200 || r.StatusCode >= 300 {
+		// Native error bodies may include config, prompts or credentials.
+		r.Body.Close()
+		return nil, fmt.Errorf("%s %s: HTTP %d", method, strings.Split(path, "?")[0], r.StatusCode)
+	}
+	return r, nil
+}
+func (p *Provider) unwrap(v any) any {
+	if p.v2() {
+		return object(v)["data"]
+	}
+	return v
+}
+func (p *Provider) configure(base string) obj {
+	if p.v2() {
+		modelProvider := obj{
+			"name": "Local Demo", "package": "@opencode/ai/providers/openai-compatible",
+			"settings": obj{"baseURL": base}, "models": obj{"demo": obj{}},
+		}
+		return obj{
+			"update": "disable", "model": "demo/demo", "share": "disabled", "automations": false,
+			"providers": obj{"demo": modelProvider},
+		}
+	}
+	modelProvider := obj{
+		"id": "demo", "name": "Local Demo", "npm": "@ai-sdk/openai-compatible", "env": []string{},
+		"options": obj{"apiKey": "local-demo", "baseURL": base},
+		"models":  obj{"demo": obj{"id": "demo", "name": "Local Demo", "limit": obj{"context": 100000, "output": 4096}}},
+	}
+	return obj{
+		"model": "demo/demo", "small_model": "demo/demo", "autoupdate": false,
+		"enabled_providers": []string{"demo"}, "permission": "deny", "formatter": false, "lsp": false,
+		"provider": obj{"demo": modelProvider},
+	}
+}
+func startProvider(ctx context.Context, c Config, workspace, base string) (*Provider, error) {
+	p := &Provider{
+		Config: c, workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		client: &http.Client{
+			Transport:     &http.Transport{MaxIdleConnsPerHost: 8},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+	if c.Protocol != "v1" && c.Protocol != "v2" {
+		return nil, errors.New("unsupported native protocol")
+	}
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	port := fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+	p.address = "http://127.0.0.1:" + port
+	cfg, err := json.Marshal(p.configure(base))
+	if err != nil {
+		return nil, err
+	}
+	cfgpath := filepath.Join(c.Profile, "config", "ez-config.json")
+	if err = os.WriteFile(cfgpath, cfg, 0600); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
+	cmd.Dir = workspace
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "OPENCODE_CONFIG=" + cfgpath, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_SHARE=1", "OPENCODE_DISABLE_FILEWATCHER=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", p.path("OPENCODE_SERVER_PASSWORD=", "OPENCODE_PASSWORD=") + p.password}
+	for key, folder := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp", "XDG_RUNTIME_DIR": "runtime"} {
+		cmd.Env = append(cmd.Env, key+"="+filepath.Join(c.Profile, folder))
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	p.pid = cmd.Process.Pid
+	done := make(chan error, 1)
+	go func() { err := cmd.Wait(); close(p.exited); done <- err; p.client.CloseIdleConnections() }()
+	for i := 0; i < 150; i++ {
+		if _, err = p.health(ctx); err == nil {
+			return p, nil
+		}
+		select {
+		case e := <-done:
+			return nil, fmt.Errorf("%s exited: %v", c.ID, e)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	cmd.Process.Kill()
+	return nil, fmt.Errorf("%s health: %w", c.ID, err)
+}
+func (p *Provider) health(ctx context.Context) (any, error) {
+	return p.call(ctx, "GET", p.path("/global/health", "/api/info"), nil)
+}
+func (p *Provider) choices(ctx context.Context) error {
+	p.agents = nil
+	p.models = nil
+	v, err := p.call(ctx, "GET", p.path("/provider", "/api/model"), nil)
+	if err != nil {
+		return err
+	}
+	if p.v2() {
+		for _, x := range rows(p.unwrap(v)) {
+			m := object(x)
+			if str(m["providerID"]) == "demo" && (str(m["id"]) == "demo" || str(m["modelID"]) == "demo") {
+				p.models = []string{"demo/demo"}
+			}
+		}
+	} else {
+		for _, x := range rows(object(v)["all"]) {
+			m := object(x)
+			if m["id"] == "demo" && object(m["models"])["demo"] != nil {
+				p.models = []string{"demo/demo"}
+			}
+		}
+	}
+	v, err = p.call(ctx, "GET", p.path("/agent", "/api/agent"), nil)
+	if err != nil {
+		return err
+	}
+	for _, x := range rows(p.unwrap(v)) {
+		m := object(x)
+		if m["hidden"] == true || m["mode"] == "subagent" {
+			continue
+		}
+		id := str(m[p.path("name", "id")])
+		if id != "" {
+			p.agents = append(p.agents, id)
+		}
+	}
+	slices.Sort(p.agents)
+	if len(p.models) == 0 || len(p.agents) == 0 {
+		return fmt.Errorf("%s: local model or primary agent absent", p.ID)
+	}
+	return nil
+}
+func (p *Provider) list(ctx context.Context) ([]any, error) {
+	path := p.path("/session", "/api/session?directory="+url.QueryEscape(p.workspace)+"&limit=100")
+	var all []any
+	for {
+		v, err := p.call(ctx, "GET", path, nil)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, rows(p.unwrap(v))...)
+		if !p.v2() {
+			break
+		}
+		next := str(object(object(v)["cursor"])["next"])
+		if next == "" {
+			break
+		}
+		path = "/api/session?cursor=" + url.QueryEscape(next)
+	}
+	return all, nil
+}
+func (p *Provider) sessionPath(id string) string {
+	return p.path("/session/", "/api/session/") + url.PathEscape(id)
+}
+func (p *Provider) create(ctx context.Context, title, agent, model string) (obj, error) {
+	if !slices.Contains(p.agents, agent) || !slices.Contains(p.models, model) {
+		return nil, errors.New("unsupported model or agent")
+	}
+	body := obj{"title": title, "agent": agent, "model": obj{"id": "demo", "providerID": "demo"}}
+	if p.v2() {
+		body["location"] = obj{"directory": p.workspace}
+	}
+	v, err := p.call(ctx, "POST", p.path("/session", "/api/session"), body)
+	return object(p.unwrap(v)), err
+}
+func (p *Provider) prompt(ctx context.Context, id, text, agent string) error {
+	body := obj{"text": text}
+	if !p.v2() {
+		body = obj{"agent": agent, "model": obj{"providerID": "demo", "modelID": "demo"}, "parts": []obj{{"type": "text", "text": text}}}
+	}
+	_, err := p.call(ctx, "POST", p.sessionPath(id)+p.path("/prompt_async", "/prompt"), body)
+	return err
+}
+
+type Message struct {
+	ID   string `json:"id"`
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+func (p *Provider) messages(ctx context.Context, id string) ([]Message, error) {
+	v, err := p.call(ctx, "GET", p.sessionPath(id)+p.path("/message?limit=100", "/message?limit=100&order=desc"), nil)
+	if err != nil {
+		return nil, err
+	}
+	items := rows(p.unwrap(v))
+	if p.v2() {
+		slices.Reverse(items)
+	}
+	result := []Message{}
+	for _, x := range items {
+		m := object(x)
+		info := object(m["info"])
+		parts := rows(m["parts"])
+		msg := Message{str(info["id"]), str(info["role"]), ""}
+		if p.v2() {
+			msg = Message{str(m["id"]), str(m["type"]), str(m["text"])}
+			parts = rows(m["content"])
+		}
+		if msg.Role != "user" && msg.Role != "assistant" {
+			continue
+		}
+		for _, part := range parts {
+			b := object(part)
+			if b["type"] == "text" {
+				msg.Text += str(b["text"])
+			}
+		}
+		result = append(result, msg)
+	}
+	return result, nil
+}
+func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj)) error {
+	r, err := p.request(ctx, "GET", p.path("/global/event", "/api/event"), nil)
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	onConnect()
+	scan := bufio.NewScanner(r.Body)
+	scan.Buffer(make([]byte, 4096), 4<<20)
+	var lines []string
+	for scan.Scan() {
+		line := scan.Text()
+		if line == "" {
+			var e obj
+			if len(lines) > 0 && json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil {
+				if !p.v2() {
+					e = object(e["payload"])
+				}
+				if e != nil {
+					onEvent(e)
+				}
+			}
+			lines = nil
+		} else if strings.HasPrefix(line, "data:") {
+			lines = append(lines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+		}
+	}
+	return scan.Err()
+}
