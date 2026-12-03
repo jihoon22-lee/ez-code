@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Manage only the local ez-code development processes and their own Serve route."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+import time
+import urllib.request
+
+os.umask(0o077)
+repo = Path(__file__).resolve().parents[1]
+root = Path.home() / ".local/share/ez-code-dev"
+exe = repo / "bin/ez-code"
+root.mkdir(parents=True, exist_ok=True)
+lock = (root / "control.lock").open("a")
+fcntl.flock(lock, fcntl.LOCK_EX)
+
+
+def get_json(*args):
+    return json.loads(subprocess.check_output(args, timeout=8))
+
+
+def read(name):
+    return json.loads((root / name).read_text())
+
+
+def save(name, value):
+    tmp = root / (name + ".tmp")
+    tmp.write_text(json.dumps(value))
+    tmp.replace(root / name)
+
+
+def identity(pid):
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        return (fields[19], args[:2])
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def owned(role):
+    try:
+        item = read(role + ".pid")
+    except FileNotFoundError:
+        return None
+    current = identity(item["pid"])
+    if current and current == (item["start"], [os.fsencode(exe), role.encode()]):
+        return item["pid"]
+    return None
+
+
+def stop(role, hard=False):
+    pid = owned(role)
+    if not pid:
+        return
+    os.kill(pid, signal.SIGKILL if hard else signal.SIGTERM)
+    for _ in range(100):
+        if owned(role) is None:
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f"{role} did not stop")
+
+
+def serve_status():
+    return get_json("tailscale", "serve", "status", "--json") or {}
+
+
+def free_port(avoid):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        result = sock.getsockname()[1]
+    return free_port(avoid) if result in avoid else result
+
+
+def access():
+    if (root / "access.json").exists():
+        return read("access.json")
+    ts = get_json("tailscale", "status", "--json")
+    node = ts["Self"]
+    if not node["Online"] or node.get("Tags"):
+        raise RuntimeError("personal Tailscale device required")
+    owner = ts["User"][str(node["UserID"])]["LoginName"]
+    conf = serve_status()
+    used = {int(x) for x in conf.get("TCP", {})}
+    used.update(int(x.rsplit(":", 1)[1]) for x in conf.get("Web", {}))
+    used.update(int(x.rsplit(":", 1)[1]) for x in conf.get("AllowFunnel", {}))
+    public = 19443
+    while public in used:
+        public += 1
+    while True:
+        try:
+            with socket.socket() as s:
+                s.bind(("0.0.0.0", public))
+            if public not in used:
+                break
+        except OSError:
+            pass
+        public += 1
+    local = free_port({public})
+    cfg = dict(
+        Local=local,
+        Public=public,
+        DNS=node["DNSName"].rstrip("."),
+        Owner=owner,
+    )
+    save("access.json", cfg)
+    return cfg
+
+
+def start(role, cfg):
+    if owned(role):
+        return
+    args = [exe, role]
+    if role == "gateway":
+        args.append(repo / "web/dist")
+    with (root / (role + ".log")).open("ab") as log:
+        proc = subprocess.Popen(
+            args,
+            start_new_session=True,
+            stdout=log,
+            stderr=log,
+            stdin=subprocess.DEVNULL,
+        )
+    current = identity(proc.pid)
+    if not current:
+        raise RuntimeError(f"{role} exited on startup")
+    save(role + ".pid", dict(pid=proc.pid, start=current[0]))
+    for _ in range(400):
+        if proc.poll() is not None:
+            raise RuntimeError(f"{role} exited. See {root}/{role}.log")
+        try:
+            if role == "daemon":
+                subprocess.run(
+                    [
+                        "curl",
+                        "-fsS",
+                        "--max-time",
+                        "1",
+                        "--unix-socket",
+                        root / "daemon.sock",
+                        "http://daemon/ipc",
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{cfg['Local']}/", timeout=1
+                ):
+                    pass
+            return
+        except (subprocess.SubprocessError, OSError):
+            time.sleep(0.15)
+    stop(role)
+    raise RuntimeError(f"{role} readiness timed out")
+
+
+def urls(cfg):
+    print(
+        f"PC       http://localhost:{cfg['Local']}\nTailscale https://{cfg['DNS']}:{cfg['Public']}"
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "command",
+        choices=[
+            "start",
+            "restart",
+            "stop",
+            "stop-all",
+            "stop-daemon",
+            "pair",
+            "status",
+        ],
+    )
+    command = parser.parse_args().command
+    if command == "pair":
+        value = secrets.token_hex(12)
+        (root / "pair-code").write_text(value)
+        print(value)
+        return
+    if command == "stop":
+        stop("gateway")
+        return
+    if command == "stop-daemon":
+        stop("daemon")
+        return
+    if command == "stop-all":
+        stop("gateway")
+        stop("daemon")
+        return
+    cfg = access()
+    if command == "status":
+        print("Daemon", owned("daemon"), "Gateway", owned("gateway"))
+        urls(cfg)
+        return
+    if command == "restart":
+        stop("gateway")
+        if not owned("daemon"):
+            raise RuntimeError("daemon is offline")
+    else:
+        start("daemon", cfg)
+    start("gateway", cfg)
+    urls(cfg)
+
+
+if __name__ == "__main__":
+    main()

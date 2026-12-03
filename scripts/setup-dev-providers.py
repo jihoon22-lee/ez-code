@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Provision pinned OpenCode archives into user-private development profiles."""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
+os.umask(0o077)
+root = Path.home() / ".local/share/ez-code-dev"
+root.mkdir(mode=0o700, parents=True, exist_ok=True)
+lock = (root / "setup.lock").open("a")
+fcntl.flock(lock, fcntl.LOCK_EX)
+versions = [("provider-v1", "1.19.6"), ("provider-v2", "2.4.3")]
+original = shutil.which("opencode")
+
+
+def checksum(path):
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def original_state():
+    return (os.path.realpath(original), checksum(original)) if original else None
+
+
+def verify_version(binary, version, env, workspace):
+    output = subprocess.check_output(
+        [binary, "--version"], env=env, cwd=workspace, text=True
+    )
+    if output.strip() not in (version, f"opencode v{version}"):
+        raise RuntimeError(f"Unexpected version output: {output!r}")
+    return output.strip()
+
+
+before = original_state()
+workspace = root / "test-workspaces/demo"
+workspace.mkdir(parents=True, exist_ok=True)
+if not (workspace / ".git").exists():
+    subprocess.run(
+        ["git", "-c", "init.templateDir=", "init", "-qb", "main", workspace], check=True
+    )
+    (workspace / "hello.txt").write_text("ez-code 데모 워크스페이스\n")
+git_env = {
+    "HOME": str(root / "profiles/git-home"),
+    "PATH": "/usr/bin:/bin",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "LANG": "C.UTF-8",
+}
+if subprocess.run(
+    ["git", "rev-parse", "--verify", "HEAD"],
+    cwd=workspace,
+    env=git_env,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+).returncode:
+    subprocess.run(
+        ["git", "add", "--", "hello.txt"], cwd=workspace, env=git_env, check=True
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=ez-code",
+            "-c",
+            "user.email=demo@localhost",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-qm",
+            "Initialize isolated demo",
+        ],
+        cwd=workspace,
+        env=git_env,
+        check=True,
+    )
+assert platform.system() == "Linux" and platform.machine() == "x86_64", (
+    "Linux x86_64 required"
+)
+baseline = (
+    "-baseline" if "avx2" not in Path("/proc/cpuinfo").read_text().split() else ""
+)
+asset = f"opencode-linux-x64{baseline}.tar.gz"
+providers = []
+for ident, version in versions:
+    profile = root / "profiles" / ident
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "OPENCODE_DISABLE_AUTOUPDATE": "1",
+    }
+    for key, folder in {
+        "HOME": "home",
+        "XDG_CONFIG_HOME": "config",
+        "XDG_DATA_HOME": "data",
+        "XDG_CACHE_HOME": "cache",
+        "XDG_STATE_HOME": "state",
+        "TMPDIR": "tmp",
+        "XDG_RUNTIME_DIR": "runtime",
+    }.items():
+        path = profile / folder
+        path.mkdir(parents=True, exist_ok=True)
+        env[key] = str(path)
+    dest = root / "runtimes" / f"opencode-v{version}"
+    dest.parent.mkdir(exist_ok=True)
+    receipt = dest / "release.json"
+    if not receipt.is_file():
+        release_url = (
+            f"https://api.github.com/repos/anomalyco/opencode/releases/tags/v{version}"
+        )
+        request = urllib.request.Request(release_url)
+        if release_token:
+            request.add_header("Authorization", "Bearer " + release_token)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            release = json.load(response)
+        entry = next(a for a in release["assets"] if a["name"] == asset)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temporary:
+            stage = Path(temporary)
+            archive = stage / asset
+            subprocess.run(
+                [
+                    "curl",
+                    "-fLsS",
+                    "--retry",
+                    "3",
+                    "-o",
+                    archive,
+                    entry["browser_download_url"],
+                ],
+                check=True,
+            )
+            if "sha256:" + checksum(archive) != entry["digest"]:
+                raise RuntimeError("Release archive SHA-256 mismatch")
+            unpacked = stage / "runtime"
+            unpacked.mkdir()
+            with tarfile.open(archive) as package:
+                package.extractall(unpacked, filter="data")
+            (binary,) = (file for file in unpacked.rglob("opencode") if file.is_file())
+            data = {
+                "asset": asset,
+                "digest": entry["digest"],
+                "binary": str(binary.relative_to(unpacked)),
+                "files": {
+                    str(p.relative_to(unpacked)): checksum(p)
+                    for p in unpacked.rglob("*")
+                    if p.is_file()
+                },
+            }
+            (unpacked / "release.json").write_text(json.dumps(data))
+            verify_version(binary, version, env, workspace)
+            unpacked.rename(dest)
+    data = json.loads(receipt.read_text())
+    if not all(checksum(dest / p) == digest for p, digest in data["files"].items()):
+        raise RuntimeError(f"Installed files differ from receipt: {dest}")
+    binary = dest / data["binary"]
+    output = verify_version(binary, version, env, workspace)
+    providers.append(
+        dict(
+            id=ident,
+            name=f"OpenCode {version}",
+            version=version,
+            protocol="v" + version.split(".")[0],
+            executable=str(binary),
+            profile=str(profile),
+        )
+    )
+    print(f"{ident}: {output.strip()} · {data['digest']}", flush=True)
+config = root / "providers.json"
+if not config.exists():
+    config.write_text(json.dumps(providers, indent=2))
+if original_state() != before:
+    raise RuntimeError("Original OpenCode changed")
+print("Original OpenCode unchanged:", before)

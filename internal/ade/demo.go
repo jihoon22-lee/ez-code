@@ -1,0 +1,65 @@
+package ade
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"sync/atomic"
+	"time"
+)
+
+// Serve a deterministic chat-completions stream to the real native engines.
+func demoModel(ctx context.Context, requests *atomic.Uint64) (string, error) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Stream bool `json:"stream"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&input) != nil {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		requests.Add(1)
+		reply := []string{"데모 작업을 시작했습니다. ", "두 Provider는 독립된 환경에서 실행됩니다. ", "현재 세션의 이벤트를 수집하고 있습니다. ", "Gateway 연결이 끊겨도 작업은 계속됩니다. ", "로컬 모델 응답을 완료했습니다."}
+		id := "chatcmpl-" + token()[:12]
+		if !input.Stream {
+			var text string
+			for _, part := range reply {
+				text += part
+			}
+			writeJSON(w, obj{"id": id, "model": "demo", "object": "chat.completion", "choices": []obj{{"index": 0, "message": obj{"role": "assistant", "content": text}, "finish_reason": "stop"}}})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flush := w.(http.Flusher)
+		emit := func(delta obj, finish any) {
+			b, _ := json.Marshal(obj{"id": id, "object": "chat.completion.chunk", "created": time.Now().Unix(), "model": "demo", "choices": []obj{{"index": 0, "delta": delta, "finish_reason": finish}}})
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			flush.Flush()
+		}
+		emit(obj{"role": "assistant"}, nil)
+		for _, part := range reply {
+			emit(obj{"content": part}, nil)
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(900 * time.Millisecond):
+			}
+		}
+		emit(obj{}, "stop")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+		flush.Flush()
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go srv.Serve(listener)
+	go func() { <-ctx.Done(); srv.Close() }()
+	return "http://" + listener.Addr().String() + "/v1", nil
+}

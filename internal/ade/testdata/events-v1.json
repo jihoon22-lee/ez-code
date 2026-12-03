@@ -1,0 +1,151 @@
+[
+  {
+    "type": "message.part.updated",
+    "properties": {
+      "sessionID": "sessionID",
+      "part": {
+        "type": "text",
+        "text": "",
+        "messageID": "messageID",
+        "sessionID": "sessionID",
+        "id": "partID"
+      }
+    }
+  },
+  {
+    "type": "session.status",
+    "properties": {
+      "sessionID": "sessionID",
+      "status": {
+        "type": "busy"
+      }
+    }
+  },
+  {
+    "type": "session.status",
+    "properties": {
+      "sessionID": "sessionID",
+      "status": {
+        "type": "busy"
+      }
+    }
+  },
+  {
+    "type": "message.part.updated",
+    "properties": {
+      "sessionID": "sessionID",
+      "part": {
+        "id": "partID",
+        "messageID": "messageID",
+        "sessionID": "sessionID",
+        "type": "step-start"
+      }
+    }
+  },
+  {
+    "type": "message.part.updated",
+    "properties": {
+      "sessionID": "sessionID",
+      "part": {
+        "id": "partID",
+        "messageID": "messageID",
+        "sessionID": "sessionID",
+        "type": "text",
+        "text": ""
+      }
+    }
+  },
+  {
+    "type": "message.part.delta",
+    "properties": {
+      "sessionID": "sessionID",
+      "messageID": "messageID",
+      "partID": "partID",
+      "field": "text",
+      "delta": "테스트"
+    }
+  },
+  {
+    "type": "message.part.delta",
+    "properties": {
+      "sessionID": "sessionID",
+      "messageID": "messageID",
+      "partID": "partID",
+      "field": "text",
+      "delta": "테스트"
+    }
+  },
+  {
+    "type": "message.part.delta",
+    "properties": {
+      "sessionID": "sessionID",
+      "messageID": "messageID",
+      "partID": "partID",
+      "field": "text",
+      "delta": "테스트"
+    }
+  },
+  {
+    "type": "message.part.delta",
+    "properties": {
+      "sessionID": "sessionID",
+      "messageID": "messageID",
+      "partID": "partID",
+      "field": "text",
+      "delta": "테스트"
+    }
+  },
+  {
+    "type": "message.part.delta",
+    "properties": {
+      "sessionID": "sessionID",
+      "messageID": "messageID",
+      "partID": "partID",
+      "field": "text",
+      "delta": "테스트"
+    }
+  },
+  {
+    "type": "message.part.updated",
+    "properties": {
+      "sessionID": "sessionID",
+      "part": {
+        "id": "partID",
+        "messageID": "messageID",
+        "sessionID": "sessionID",
+        "type": "text",
+        "text": ""
+      }
+    }
+  },
+  {
+    "type": "message.part.updated",
+    "properties": {
+      "sessionID": "sessionID",
+      "part": {
+        "id": "partID",
+        "messageID": "messageID",
+        "sessionID": "sessionID",
+        "type": "step-finish"
+      }
+    }
+  },
+  {
+    "type": "session.status",
+    "properties": {
+      "sessionID": "sessionID",
+      "status": {
+        "type": "busy"
+      }
+    }
+  },
+  {
+    "type": "session.status",
+    "properties": {
+      "sessionID": "sessionID",
+      "status": {
+        "type": "idle"
+      }
+    }
+  }
+]

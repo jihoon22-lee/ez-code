@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Go and native providers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test -race ./... && go build -o bin/ez-code ./cmd/ez-code
+      - name: Provision official releases
+        env:
+          EZ_RELEASE_API_TOKEN: ${{ github.token }}
+        run: ./scripts/setup-dev-providers.py
+      - name: Verify native session isolation
+        run: |
+          set -o pipefail
+          ./bin/ez-code daemon &
+          daemon_pid=$!
+          trap 'kill "$daemon_pid" 2>/dev/null || true; wait "$daemon_pid" || true' EXIT
+          for attempt in {1..120}; do
+            kill -0 "$daemon_pid" || exit 1
+            if curl -fsS --max-time 1 --unix-socket "$HOME/.local/share/ez-code-dev/daemon.sock" http://daemon/api/state 2>/dev/null | jq -e '(.providers | length == 2) and all(.providers[]; .health.stream and .health.api)' >/dev/null; then
+              ./scripts/check-dev-providers.py
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+
+  frontend:
+    name: Web build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install pinned pnpm in runner temp
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ez-tools" pnpm@9.15.9
+          echo "$RUNNER_TEMP/ez-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm -C web install --frozen-lockfile
+      - run: pnpm -C web build && pnpm -C web test
