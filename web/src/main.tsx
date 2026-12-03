@@ -1,10 +1,15 @@
 import { AttentionInbox, invalidateAttention } from "./Attention";
 import { Dashboard } from "./Dashboard";
+import { GlobalTasks, invalidateExecution } from "./Execution";
+import { Conversation } from "./Conversation";
+import { ConversationEvents } from "./ConversationEvents";
 import {
-  GlobalTasks,
-  SessionExecution,
-  invalidateExecution,
-} from "./Execution";
+  CommandPalette,
+  SessionPanes,
+  SessionTabs,
+  useNarrowView,
+  useSessionNavigation,
+} from "./SessionNavigation";
 import { Unregister } from "./Unregister";
 import { AddProject } from "./Projects";
 import {
@@ -14,23 +19,13 @@ import {
   type ProjectSort,
 } from "./ProjectSettings";
 import { LastObserved, ProviderSettings } from "./ProviderSettings";
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Dialog, DialogContent } from "./ui/dialog";
 import * as Label from "@radix-ui/react-label";
 import {
   Activity,
-  ArrowLeft,
   ArrowRight,
-  ArrowUp,
-  Bell,
   Box,
   Braces,
   Check,
@@ -47,34 +42,25 @@ import {
   Search,
   Server,
   Settings,
-  Square,
   Terminal,
   X,
 } from "lucide-react";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   api,
   filterSessions,
   findProject,
   hasWorkspaceRegistry,
   providerOnline,
-  running,
-  sessionConnection,
-  sessionOptionsAvailable,
   sessionStatus,
   statusOptions,
   statusText,
   upsert,
   useStore,
-  type Message,
   type Project,
   type Provider,
   type Session,
   type Snapshot,
 } from "./state";
-const Surface = lazy(() =>
-  import("./Surface").then((m) => ({ default: m.Surface })),
-);
 import "./style.css";
 
 function Brand() {
@@ -356,74 +342,8 @@ function Login({ done }: { done: () => void }) {
     </main>
   );
 }
-function History({
-  messages,
-  assistant,
-}: {
-  messages: Message[];
-  assistant: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null),
-    stick = useRef(true);
-  const v = useVirtualizer({
-    count: messages.length,
-    getScrollElement: () => ref.current,
-    estimateSize: () => 110,
-    overscan: 5,
-    getItemKey: (i) => messages[i].id,
-  });
-  useEffect(() => {
-    if (stick.current && messages.length)
-      v.scrollToIndex(messages.length - 1, { align: "end" });
-  }, [messages, v]);
-  return (
-    <div
-      className="history"
-      ref={ref}
-      onScroll={() => {
-        const n = ref.current;
-        if (n)
-          stick.current = n.scrollHeight - n.scrollTop - n.clientHeight < 120;
-      }}
-    >
-      {messages.length === 0 ? (
-        <div className="empty">
-          <MessageSquare />
-          <h3>대화를 시작하세요</h3>
-          <p>아래에서 메시지를 보낼 수 있어요.</p>
-        </div>
-      ) : (
-        <div style={{ height: v.getTotalSize(), position: "relative" }}>
-          {v.getVirtualItems().map((item) => {
-            const m = messages[item.index];
-            return (
-              <article
-                key={m.id}
-                ref={v.measureElement}
-                data-index={item.index}
-                style={{
-                  position: "absolute",
-                  width: "100%",
-                  transform: "translateY(" + item.start + "px)",
-                }}
-              >
-                <div className={"avatar " + m.role}>
-                  {m.role === "user" ? "나" : <Terminal size={16} />}
-                </div>
-                <div>
-                  <strong>{m.role === "user" ? "사용자" : assistant}</strong>
-                  <p>{m.text || "…"}</p>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
 function App() {
-  const [liveEvents] = useState(() => new EventTarget());
+  const [liveEvents] = useState(() => new ConversationEvents());
   const providers = useStore((s) => s.providers),
     sessions = useStore((s) => s.sessions),
     connected = useStore((s) => s.connected),
@@ -431,9 +351,13 @@ function App() {
   const [auth, setAuth] = useState<"load" | "pair" | "ok">("load"),
     [retry, setRetry] = useState(0),
     [error, setError] = useState("");
-  const [key, setKey] = useState(() => localStorage.getItem("ez.active") ?? ""),
-    [mobileNav, setNav] = useState(false);
-  const selection = useRef({ key });
+  const [inConversation, setConversation] = useState(
+    () => !!localStorage.getItem("ez.active"),
+  );
+  const navigation = useSessionNavigation(sessions, auth === "ok");
+  const key = inConversation ? navigation.active : "";
+  const narrow = useNarrowView();
+  const [mobileNav, setNav] = useState(false);
   const [query, setQuery] = useState(""),
     [status, setStatus] = useState(""),
     [projectID, setProjectID] = useState(
@@ -447,7 +371,8 @@ function App() {
       () => localStorage.getItem("ez.sessionGroups") || "project",
     ),
     [dialog, setDialog] = useState(false),
-    [preferred, setPreferred] = useState("");
+    [preferred, setPreferred] = useState(""),
+    [newSessionProject, setNewSessionProject] = useState("");
   const [projectSearch, setProjectSearch] = useState("");
   const [projectSort, setProjectSort] = useState<ProjectSort>(() => {
     const saved = localStorage.getItem("ez.projectSort");
@@ -460,13 +385,6 @@ function App() {
   const [attentionScope, setAttentionScope] = useState<string | null>(null);
   const [settingsMenu, setSettingsMenu] = useState(false),
     [providerSettings, setProviderSettings] = useState(false);
-  const [history, setHistory] = useState<{
-    scope: string;
-    messages: Message[];
-    error: string;
-  }>();
-  const [draft, setDraft] = useState(""),
-    [sending, setSending] = useState(() => new Set<string>());
   const projects = useStore((s) => s.projects),
     cloneRoot = useStore((s) => s.cloneRoot);
   const project = findProject(projects, projectID);
@@ -478,24 +396,20 @@ function App() {
       return { projects: [...next.values()] };
     });
   };
-  const active = sessions.find((s) => s.key === key),
-    provider = providers.find((p) => p.id === active?.provider);
-  const scope = sessionConnection({ sessions, providers, generation }, key);
-  const canPrompt =
-    !!active && !!provider && sessionOptionsAvailable(active, provider);
-  const currentHistory = history?.scope === scope ? history : undefined;
-  const choose = useCallback((id: string) => {
-    if (selection.current.key !== id) {
-      selection.current = { key: id };
-      setKey(id);
-      setDraft("");
-      setHistory(undefined);
-    }
-    localStorage.setItem("ez.active", id);
+  const active = sessions.find((s) => s.key === key);
+  const choose = (id: string, owner?: string) => {
+    if (id) navigation.open(id);
+    if (owner) setProjectID(owner);
+    setConversation(!!id);
     setNav(false);
     setProviderSettings(false);
     setError("");
-  }, []);
+  };
+  useEffect(() => {
+    if (auth !== "ok") return;
+    if (key) localStorage.setItem("ez.active", key);
+    else localStorage.removeItem("ez.active");
+  }, [auth, key]);
   const changeProject = (id: string) => {
     setProjectID(id);
     choose("");
@@ -507,12 +421,13 @@ function App() {
     else localStorage.removeItem("ez.project");
     if (currentProjectID !== projectID) setProjectID(currentProjectID);
   }, [auth, currentProjectID, projectID]);
-  const create = (id = "") => {
+  const create = (id = "", owner = active?.project ?? project?.id ?? "") => {
     if (!projects.length && providers.some(providerOnline)) {
       setAdding(true);
       return;
     }
     setPreferred(id);
+    setNewSessionProject(owner);
     setDialog(true);
   };
   const openProviderSettings = () => {
@@ -533,12 +448,6 @@ function App() {
     api<Snapshot>("/api/state")
       .then((s) => {
         if (live && verifyRegistry(s.projects)) {
-          const last = localStorage.getItem("ez.active");
-          if (last && !s.sessions.some((row) => row.key === last)) {
-            localStorage.removeItem("ez.active");
-            selection.current = { key: "" };
-            setKey("");
-          }
           setProjectID((id) => findProject(s.projects, id)?.id ?? "");
 
           useStore.setState({
@@ -564,76 +473,25 @@ function App() {
   }, [retry, verifyRegistry]);
   useEffect(() => {
     if (auth !== "ok") return;
-    const ctrl = new AbortController();
-    const visit = selection.current;
-    const alive = () => !ctrl.signal.aborted && selection.current === visit;
-    const currentScope = () => sessionConnection(useStore.getState(), key);
-    let latestTextSeq = 0;
-    let pending = false,
-      busy = false,
-      timer: ReturnType<typeof setTimeout> | undefined;
-    const refresh = async () => {
-      const scope = currentScope();
-      if (!scope || !alive()) return;
-      if (busy) {
-        pending = true;
-        return;
-      }
-      busy = true;
-      try {
-        const since = latestTextSeq;
-        const d = await api<{ messages: Message[]; revision: number }>(
-          "/api/sessions/" + encodeURIComponent(key),
-          undefined,
-          ctrl.signal,
-        );
-        if (alive() && currentScope() === scope) {
-          if (since === latestTextSeq) {
-            setHistory({ scope, messages: d.messages ?? [], error: "" });
-          } else {
-            pending = true;
-          }
-        }
-      } catch (e) {
-        if (alive() && currentScope() === scope) {
-          setHistory((old) => ({
-            scope,
-            messages: old?.scope === scope ? old.messages : [],
-            error:
-              e instanceof Error ? e.message : "대화를 불러오지 못했습니다.",
-          }));
-        }
-      } finally {
-        busy = false;
-        if (pending) {
-          pending = false;
-          schedule();
-        }
-      }
+    let live = true;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const refreshSurfaces = () => {
+      invalidateExecution(liveEvents);
+      invalidateAttention(liveEvents);
     };
-    const schedule = () => {
-      if (alive() && !timer)
-        timer = setTimeout(() => {
-          timer = undefined;
-          void refresh();
-        }, 100);
-    };
-    const es = new EventSource(
-      "/api/events?session=" + encodeURIComponent(key),
-    );
-    es.onopen = () => {
-      if (alive()) {
+    liveEvents.addEventListener("open", () => {
+      if (live) {
         useStore.setState({ connected: true });
-        invalidateExecution(liveEvents);
-        invalidateAttention(liveEvents);
+        refreshSurfaces();
       }
-    };
-    es.onerror = () => {
-      if (alive()) useStore.setState({ connected: false });
-    };
-    es.addEventListener("snapshot", (e) => {
-      if (!alive()) return;
-      const d: Snapshot = JSON.parse(e.data);
+    }, options);
+    liveEvents.addEventListener("error", () => {
+      if (live) useStore.setState({ connected: false });
+    }, options);
+    liveEvents.addEventListener("summary:snapshot", (e) => {
+      if (!live) return;
+      const d: Snapshot = JSON.parse((e as MessageEvent).data);
       if (!verifyRegistry(d.projects)) return;
       useStore.setState({
         projects: d.projects,
@@ -642,125 +500,53 @@ function App() {
         sessions: d.sessions,
         generation: d.epoch,
       });
-      if (!currentScope()) setHistory(undefined);
-      invalidateExecution(liveEvents);
-      invalidateAttention(liveEvents);
-      schedule();
-    });
-    es.addEventListener("projects", (e) => {
-      if (!alive()) return;
-      const projects: Project[] = JSON.parse(e.data);
+      refreshSurfaces();
+    }, options);
+    liveEvents.addEventListener("summary:projects", (e) => {
+      if (!live) return;
+      const projects: Project[] = JSON.parse((e as MessageEvent).data);
       if (verifyRegistry(projects)) {
         useStore.setState({ projects });
-        invalidateExecution(liveEvents);
-        invalidateAttention(liveEvents);
+        refreshSurfaces();
       }
-    });
-    es.addEventListener("providers", (e) => {
-      if (!alive()) return;
-      const previous = currentScope();
-      useStore.setState({ providers: JSON.parse(e.data) });
-      const next = currentScope();
-      if (!next) setHistory(undefined);
-      if (next && next !== previous) schedule();
-      invalidateExecution(liveEvents);
-      invalidateAttention(liveEvents);
-    });
-    es.addEventListener("session", (e) => {
-      if (!alive()) return;
-      const d: Session = JSON.parse(e.data);
+    }, options);
+    liveEvents.addEventListener("summary:providers", (e) => {
+      if (!live) return;
+      useStore.setState({ providers: JSON.parse((e as MessageEvent).data) });
+      refreshSurfaces();
+    }, options);
+    liveEvents.addEventListener("summary:session", (e) => {
+      if (!live) return;
+      const d: Session = JSON.parse((e as MessageEvent).data);
       useStore.setState((s) => ({ sessions: upsert(s.sessions, d) }));
-      if (d.key === key) schedule();
-    });
-    es.addEventListener("remove", (e) => {
-      if (!alive()) return;
-      const id = JSON.parse(e.data);
+    }, options);
+    liveEvents.addEventListener("summary:remove", (e) => {
+      if (!live) return;
+      const id = JSON.parse((e as MessageEvent).data);
       useStore.setState((s) => ({
         sessions: s.sessions.filter((x) => x.key !== id),
       }));
-      if (key === id) choose("");
       invalidateExecution(liveEvents, id);
       invalidateAttention(liveEvents);
-    });
-    es.addEventListener("text", (e) => {
-      const scope = currentScope();
-      if (!scope || !alive()) return;
-      latestTextSeq++;
-      const msg: Message = JSON.parse(e.data);
-      setHistory((old) => {
-        const messages = old?.scope === scope ? old.messages : [];
-        return {
-          scope,
-          messages: messages.some((m) => m.id === msg.id)
-            ? messages.map((m) => (m.id === msg.id ? msg : m))
-            : [...messages, msg],
-          error: "",
-        };
-      });
-    });
-    es.addEventListener("detail", schedule);
-    es.addEventListener("execution", (e) => {
-      if (!alive()) return;
-      const data: { session: string } = JSON.parse(e.data);
+    }, options);
+    liveEvents.addEventListener("summary:execution", (e) => {
+      if (!live) return;
+      const data: { session: string } = JSON.parse((e as MessageEvent).data);
       invalidateExecution(liveEvents, data.session);
-    });
-    es.addEventListener("attention", () => {
-      if (alive()) invalidateAttention(liveEvents);
-    });
-    es.addEventListener("resync", () => {
-      schedule();
-      if (alive()) {
-        invalidateExecution(liveEvents);
-        invalidateAttention(liveEvents);
-      }
-    });
+    }, options);
+    liveEvents.addEventListener("summary:attention", () => {
+      if (live) invalidateAttention(liveEvents);
+    }, options);
+    liveEvents.addEventListener("summary:resync", () => {
+      if (live) refreshSurfaces();
+    }, options);
+    liveEvents.start();
     return () => {
-      es.close();
-      ctrl.abort();
-      clearTimeout(timer);
+      live = false;
+      listeners.abort();
+      liveEvents.stop();
     };
-  }, [auth, key, choose, liveEvents, verifyRegistry]);
-  const send = async () => {
-    const latest = useStore.getState();
-    const current = latest.sessions.find((session) => session.key === key);
-    const serving = latest.providers.find(
-      (provider) => provider.id === current?.provider,
-    );
-    if (
-      !current ||
-      !serving ||
-      !sessionOptionsAvailable(current, serving) ||
-      !scope ||
-      scope !== sessionConnection(latest, key) ||
-      !connected ||
-      running(current.status) ||
-      !draft.trim() ||
-      sending.has(key)
-    )
-      return;
-    const visit = selection.current;
-    const sameSession = () =>
-      selection.current === visit &&
-      scope === sessionConnection(useStore.getState(), key);
-    setSending((pending) => new Set(pending).add(key));
-    try {
-      await api("/api/sessions/" + encodeURIComponent(key) + "/prompt", {
-        text: draft,
-      });
-      if (sameSession()) {
-        setDraft("");
-        setError("");
-      }
-    } catch (e) {
-      if (sameSession()) setError(String(e));
-    } finally {
-      setSending((pending) => {
-        const next = new Set(pending);
-        next.delete(key);
-        return next;
-      });
-    }
-  };
+  }, [auth, liveEvents, verifyRegistry]);
   if (auth === "pair") return <Login done={() => setRetry((n) => n + 1)} />;
   if (auth === "load")
     return (
@@ -805,9 +591,6 @@ function App() {
           workspaces: [],
         }));
   const activeProject = projects.find((p) => p.id === active?.project);
-  const activeWorkspace = activeProject?.workspaces.find(
-    (w) => w.id === active?.workspace,
-  );
   const currentName = activeProject?.name ?? project?.name ?? "전체 프로젝트";
   const version = (id: string) =>
     providers.find((p) => p.id === id)?.version.split(".")[0] ?? "?";
@@ -847,6 +630,17 @@ function App() {
           <Dot on={connected} />
           {connected ? "Daemon 연결됨" : "다시 연결 중"}
         </span>
+        <CommandPalette
+          projects={projects}
+          sessions={sessions}
+          providers={providers}
+          onProject={changeProject}
+          onSession={choose}
+          actions={[
+            { id: "new-session", title: "새 세션 만들기", invoke: () => create() },
+            { id: "provider-settings", title: "Provider 설정", invoke: openProviderSettings },
+          ]}
+        />
         <AttentionInbox
           key={generation}
           events={liveEvents}
@@ -1081,208 +875,50 @@ function App() {
             <ChevronRight size={13} />
             {providerSettings ? "Provider" : active ? "세션" : "개요"}
           </div>
-          {!providerSettings && (error || currentHistory?.error) && (
-            <div className="error" role="alert">
-              {error || currentHistory?.error}
-              <button
-                className="icon"
-                onClick={() => {
-                  setError("");
-                  setHistory((old) => old && { ...old, error: "" });
-                }}
-                aria-label="오류 닫기"
-              >
-                <X size={14} />
-              </button>
-            </div>
+          {!providerSettings && (
+            <SessionTabs
+              navigation={navigation}
+              sessions={sessions}
+              projects={projects}
+              providers={providers}
+              onSelect={choose}
+              selected={!!key}
+              onToggleSplit={() => {
+                navigation.toggleSplit();
+                setConversation(true);
+              }}
+            />
           )}
           <ProviderSettings providers={providers} visible={providerSettings} />
-          {providerSettings ? null : active && provider ? (
-            <section className="chat">
-              <div className="chat-title">
-                <button
-                  className="icon"
-                  onClick={() => choose("")}
-                  aria-label="개요로 돌아가기"
-                >
-                  <ArrowLeft size={18} />
-                </button>
-                <div>
-                  <div className="eyebrow">
-                    <MessageSquare size={13} />
-                    세션
-                  </div>
-                  <h1>{active.title}</h1>
-                </div>
-                <div className="spacer" />
-                <div className="surface-wrap">
-                  <Activity size={14} />
-                  <Suspense fallback="연결 중">
-                    <Surface
-                      key={`${generation}:${provider.epoch}:${key}:${!!scope}`}
-                      id={key}
-                      revision={active.status + !!scope + connected}
+          {providerSettings ? null : key ? (
+            !(mobileNav && narrow) && (
+              <SessionPanes
+                navigation={navigation}
+                renderSession={(paneKey) => {
+                  const session = sessions.find((s) => s.key === paneKey);
+                  if (!session)
+                    return <p className="hint" role="status">세션을 불러오는 중…</p>;
+                  const owner = projects.find((p) => p.id === session.project);
+                  return (
+                    <Conversation
+                      key={session.key}
+                      session={session}
+                      provider={providers.find((p) => p.id === session.provider)}
+                      workspace={owner?.workspaces.find((w) => w.id === session.workspace)}
+                      projectName={owner?.name}
+                      showProject={navigation.layout.split}
+                      events={liveEvents}
+                      connected={connected}
+                      generation={generation}
+                      back={() => choose("")}
+                      openAttention={() => setAttentionScope(session.key)}
+                      openProviderSettings={openProviderSettings}
+                      newSession={(provider) => create(provider, session.project)}
                     />
-                  </Suspense>
-                </div>
-              </div>
-              <div className="chat-meta">
-                <Cpu size={14} />
-                {provider.name}
-                {active.model && (
-                  <>
-                    <i />
-                    <span>{active.model}</span>
-                  </>
-                )}
-                <i />
-                {active.agent || "기본"}
-                {!scope && (
-                  <>
-                    <i />
-                    <LastObserved at={provider.lastSeen} />
-                  </>
-                )}
-              </div>
-              {activeWorkspace && (
-                <div className="mt-2 flex items-start gap-2 text-xs text-[var(--muted)]">
-                  <FolderGit2
-                    className="shrink-0"
-                    size={14}
-                    aria-hidden="true"
-                  />
-                  <span className="sr-only">작업 경로</span>
-                  <code className="min-w-0 break-all">
-                    {activeWorkspace.directory}
-                  </code>
-                </div>
-              )}
-              {!!(active.attention?.permissions || active.attention?.questions) && (
-                <button
-                  className="attention-session-link"
-                  type="button"
-                  aria-haspopup="dialog"
-                  onClick={() => setAttentionScope(active.key)}
-                >
-                  <Bell size={14} /> 세션 요청 보기
-                  <span>
-                    {(active.attention?.permissions ?? 0) +
-                      (active.attention?.questions ?? 0)}개
-                  </span>
-                </button>
-              )}
-              <SessionExecution
-                key={key}
-                events={liveEvents}
-                generation={generation}
-                session={key}
-              />
-              {scope ? (
-                currentHistory ? (
-                  <History
-                    key={scope}
-                    messages={currentHistory.messages}
-                    assistant={provider.name}
-                  />
-                ) : (
-                  <div className="history empty" role="status">
-                    대화 기록을 불러오는 중…
-                  </div>
-                )
-              ) : (
-                <div className="history empty">
-                  <MessageSquare />
-                  <p>Provider를 시작하면 대화 기록을 볼 수 있습니다.</p>
-                  <button type="button" onClick={openProviderSettings}>
-                    Provider 설정 열기 <ArrowRight size={14} />
-                  </button>
-                </div>
-              )}
-              {scope && !canPrompt && (
-                <div
-                  className="provider-create-notice chat-option-notice"
-                  role="status"
-                >
-                  <p>
-                    이 세션의 모델 또는 Agent 모드를 사용할 수 없습니다. 새
-                    세션에서 지원하는 모델과 모드를 선택하세요.
-                  </p>
-                  <button type="button" onClick={() => create(provider.id)}>
-                    새 세션 열기 <ArrowRight size={14} />
-                  </button>
-                </div>
-              )}
-              <form
-                className="composer"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void send();
+                  );
                 }}
-              >
-                <textarea
-                  aria-label="메시지"
-                  placeholder="메시지를 입력하세요…"
-                  disabled={!scope || !canPrompt}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === "Enter" &&
-                      !e.shiftKey &&
-                      !e.nativeEvent.isComposing
-                    ) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                />
-                <div>
-                  <span>
-                    <Dot on={!!scope} />
-                    {scope ? "Provider 연결됨" : "Provider 오프라인"}
-                  </span>
-                  {scope && running(active.status) ? (
-                    <button
-                      type="button"
-                      disabled={!connected}
-                      onClick={() => {
-                        const visit = selection.current;
-                        api(
-                          "/api/sessions/" +
-                            encodeURIComponent(key) +
-                            "/interrupt",
-                          {},
-                        ).catch((e) => {
-                          if (
-                            selection.current === visit &&
-                            scope ===
-                              sessionConnection(useStore.getState(), key)
-                          )
-                            setError(String(e));
-                        });
-                      }}
-                    >
-                      <Square size={14} />
-                      중단
-                    </button>
-                  ) : (
-                    <button
-                      className="primary"
-                      aria-label="메시지 보내기"
-                      disabled={
-                        !draft.trim() ||
-                        !scope ||
-                        !canPrompt ||
-                        !connected ||
-                        sending.has(key)
-                      }
-                    >
-                      <ArrowUp size={17} />
-                    </button>
-                  )}
-                </div>
-              </form>
-            </section>
+              />
+            )
           ) : (
             <section className="overview">
               <div className="eyebrow">
@@ -1469,11 +1105,10 @@ function App() {
       {dialog && (
         <Create
           projects={projects}
-          project={project?.id ?? active?.project ?? ""}
+          project={newSessionProject}
           providers={providers}
           choose={(id, target) => {
-            if ((project || active) && target) setProjectID(target);
-            choose(id);
+            choose(id, newSessionProject ? target : undefined);
           }}
           setOpen={setDialog}
           initial={preferred}

@@ -330,7 +330,7 @@ test("개요와 등록 해제는 승인·질문 대기 및 확인 불가 상태�
     session("question", "질문 대기 세션", 0, 1),
   ];
   await page.route("**/api/state", (route) => route.fulfill({ json: state }));
-  await page.route("**/api/events?session=*", (route) =>
+  await page.route("**/api/events?multiplex=1*", (route) =>
     route.fulfill({
       contentType: "text/event-stream",
       body: `event: snapshot\ndata: ${JSON.stringify(state)}\n\n`,

@@ -104,8 +104,8 @@ test("전체 작업에서 세션을 열고 타임라인의 오래된 응답을 �
         nextOffset: 50,
       } });
     }
-    if (path.startsWith("/api/sessions/") && !path.endsWith("/execution"))
-      return route.fulfill({ json: { messages: [], revision: 1 } });
+    if (path.endsWith("/messages"))
+      return route.fulfill({ json: { messages: [], revision: 1, epoch: snapshot.providers[0].epoch } });
     return route.fulfill({ status: 404 });
   });
   let detailRequests = 0;

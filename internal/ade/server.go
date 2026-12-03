@@ -128,10 +128,12 @@ func Daemon(parent context.Context) error {
 	mux.HandleFunc("DELETE /api/projects/{project}/workspaces/{workspace}", s.unregister)
 	s.dashboardRoutes(mux)
 	s.executionRoutes(mux)
+	s.historyRoutes(mux)
+	mux.HandleFunc("GET /api/search", s.search)
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
+		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {
@@ -324,7 +326,7 @@ func Daemon(parent context.Context) error {
 		if p == nil {
 			return
 		}
-		var in struct{ Text string }
+		var in struct{ Text, Epoch, Generation string }
 		if !input(w, r, &in) {
 			return
 		}
@@ -333,7 +335,7 @@ func Daemon(parent context.Context) error {
 			return
 		}
 		defer release()
-		if current.epoch != p.epoch {
+		if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
 			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
 			return
 		}
@@ -369,12 +371,16 @@ func Daemon(parent context.Context) error {
 		if p == nil {
 			return
 		}
+		var in struct{ Epoch, Generation string }
+		if r.ContentLength != 0 && !input(w, r, &in) {
+			return
+		}
 		current, release := s.admit(w, p.ID)
 		if current == nil {
 			return
 		}
 		defer release()
-		if current.epoch != p.epoch {
+		if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
 			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
 			return
 		}

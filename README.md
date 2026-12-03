@@ -31,6 +31,7 @@ make start
 - GitHub 탭에서 호스트의 GitHub CLI 로그인을 선택하면 저장소를 검색해 복제 대상을 고를 수 있습니다.
 - 프로젝트·상태 필터와 검색은 함께 적용됩니다. 세션 목록 보기에서 프로젝트별·상태별로 전환합니다.
 - **새 세션**에서 프로젝트, 작업 경로(Workspace), Provider, 모델, Agent 모드를 선택합니다. 데모 모델 응답 중 **중단**을 누르거나, 다른 Provider의 세션으로 이동할 수 있습니다. 모바일에서는 왼쪽 위 목록 버튼으로 세션을 전환합니다.
+- **명령 팔레트**(`Ctrl+K` 또는 `⌘K`)에서 프로젝트·세션·작업을 검색합니다. 서로 다른 프로젝트의 세션을 탭으로 열고 **분할 보기**에서 두 대화를 함께 볼 수 있습니다. 각 대화의 입력 초안과 표시 중인 세션은 브라우저에 저장됩니다.
 - **전체 프로젝트 → 전체 작업**에서 여러 프로젝트의 실행·단계·도구를 찾아 원래 세션을 열 수 있습니다. 대화의 **실행 타임라인**에는 Native 관측 시각과 근거가 표시됩니다. V1의 유휴 상태만 관측한 실행은 결과 확인 불가로 남고, 도구 결과와 V2 실행 결과는 각각 기록합니다.
 - 상단의 **요청함**에서 프로젝트와 세션을 확인한 후 권한을 승인·거절하거나 질문에 답합니다. 항상 허용을 선택할 때는 표시된 저장 범위를 확인하세요. 응답 확인 중 연결이 끊기면 대기함이 Native 요청 상태를 다시 조회합니다.
 - **설정 → Provider**에서 각 Provider를 시작·재시작·종료할 수 있습니다. 한쪽만 사용하려면 다른 쪽을 종료하세요. 실행 중인 작업이나 승인·질문 대기가 있으면 해당 프로젝트와 세션을 확인한 뒤 진행합니다. 종료 선택은 Daemon을 다시 시작한 후에도 유지됩니다.
@@ -65,7 +66,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 - `providers.json`에 Provider ID, 표시 이름, 버전, 프로토콜, 실행 파일과 프로필 경로를 저장합니다. 각 요청은 선택한 등록 경로를 사용하며 두 프로필은 별도의 OpenCode DB를 사용합니다. 이 구조는 사용자 계정 내 저장 경로 격리입니다.
 - 다른 모델 구성을 사용하려면 해당 항목의 `nativeConfig`에 전용 프로필의 `config/` 아래 파일명을 지정하고 그 Provider를 재시작합니다. 파일은 해당 OpenCode 버전의 Native 설정 형식을 사용합니다. 앱은 V1의 연결된 모델과 V2의 활성 모델, 사용 가능한 기본 Agent 모드를 읽습니다. 설정·인증 파일은 전용 프로필에서 직접 관리합니다.
 - Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 IP 주소에서만 수신합니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
-- Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 100개 메시지를 표시합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
+- Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
 
 실행 상태와 이후 범위는 [로드맵](ROADMAP.md)에 기록합니다. 버전별 API 계약의 근거는 [OpenCode V1 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json), [V2 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json), [A2UI 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)입니다.
 

@@ -5,11 +5,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both attention); fi
+if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both attention history); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v1|v2|recovery|choices|both|attention) ;;
-    *) echo "Usage: $0 [v1|v2|recovery|choices|both|attention ...]" >&2; exit 2 ;;
+    v1|v2|recovery|choices|both|attention|history) ;;
+    *) echo "Usage: $0 [v1|v2|recovery|choices|both|attention|history ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -87,6 +87,10 @@ run_stack() (
   fi
   ./scripts/check-dev-providers.py
   case "$test" in
+    history)
+      python3 scripts/history-test.py
+      EZ_CODE_TEST_HISTORY=1 pnpm -C web exec playwright test history-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      ;;
     v1|v2) python3 scripts/provider-lifecycle-test.py "$test" ;;
     both)
       ./scripts/smoke-test.py

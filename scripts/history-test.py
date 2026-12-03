@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Exercise paginated history through the loopback Gateway and pinned providers."""
+
+import base64
+import http.client
+import json
+import os
+import uuid
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from instance import ISOLATED, ROOT, daemon_json, wait_until
+
+LIMIT = 40
+
+
+class Native:
+    def __init__(self, provider, config, workspace):
+        self.config = config
+        self.workspace = workspace
+        self.protocol = config["protocol"]
+        self.prefix = "/session" if self.protocol == "v1" else "/api/session"
+        self.process = Path("/proc") / str(provider["pid"])
+        self.start_time = self.process_time()
+        args = (self.process / "cmdline").read_bytes().split(b"\0")
+        assert b"serve" in args and args[args.index(b"--hostname") + 1] == b"127.0.0.1"
+        assert (self.process / "exe").resolve() == Path(config["executable"]).resolve()
+        profile = Path(config["profile"]).resolve()
+        assert profile.is_relative_to(ROOT / "profiles")
+        allowed = {
+            b"HOME",
+            b"XDG_DATA_HOME",
+            b"OPENCODE_SERVER_PASSWORD"
+            if self.protocol == "v1"
+            else b"OPENCODE_PASSWORD",
+        }
+        environment = {}
+        for entry in (self.process / "environ").read_bytes().split(b"\0"):
+            key, sep, value = entry.partition(b"=")
+            if sep and key in allowed:
+                environment[key] = value
+        assert os.fsdecode(environment[b"HOME"]) == str(profile / "home")
+        assert os.fsdecode(environment[b"XDG_DATA_HOME"]) == str(profile / "data")
+        credential_key = next(key for key in allowed if key.startswith(b"OPENCODE_"))
+        credential = base64.b64encode(
+            b"opencode:" + environment[credential_key]
+        ).decode()
+        self.headers = {
+            "Authorization": "Basic " + credential,
+            "Content-Type": "application/json",
+        }
+        if self.protocol == "v1":
+            self.headers["x-opencode-directory"] = quote(str(workspace), safe="")
+        self.port = int(args[args.index(b"--port") + 1])
+        assert self.process_time() == self.start_time
+
+    def process_time(self):
+        return (self.process / "stat").read_text().rsplit(")", 1)[1].split()[19]
+
+    def request(self, method, path, body=None):
+        assert self.process_time() == self.start_time
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        try:
+            connection.request(
+                method, path, None if body is None else json.dumps(body), self.headers
+            )
+            with connection.getresponse() as response:
+                content = response.read()
+                assert 200 <= response.status < 300, (
+                    self.protocol,
+                    method,
+                    path,
+                    response.status,
+                )
+                if not content:
+                    return None
+                value = json.loads(content)
+                return value if self.protocol == "v1" else value["data"]
+        finally:
+            connection.close()
+
+    def messages(self, session):
+        return self.prefix + "/" + quote(session, safe="") + "/message"
+
+    def new_v1_user_message(self, session, text):
+        return self.request(
+            "POST",
+            self.messages(session),
+            {
+                "noReply": True,
+                "parts": [{"type": "text", "text": text}],
+            },
+        )
+
+
+def gateway(path, status=200):
+    access = json.loads((ROOT / "access.json").read_text())
+    assert not access.get("Public"), "History requires the private loopback Gateway"
+    connection = http.client.HTTPConnection("127.0.0.1", access["Local"], timeout=18)
+    try:
+        cookie = (ROOT / "gateway-cookie").read_text().strip()
+        connection.request("GET", path, headers={"Cookie": "ez_session=" + cookie})
+        with connection.getresponse() as response:
+            content = response.read()
+            assert response.status == status, (path, response.status, status)
+            return json.loads(content) if status == 200 else None
+    finally:
+        connection.close()
+
+
+def message_route(session):
+    return "/api/sessions/" + quote(session, safe="") + "/messages"
+
+
+def page(session, cursor=""):
+    query = {"limit": LIMIT}
+    if cursor:
+        query["cursor"] = cursor
+    data = gateway(message_route(session) + "?" + urlencode(query))
+    assert isinstance(data["messages"], list) and not data.get("offline")
+    return data
+
+
+def flatten(session, first):
+    pages = [first]
+    seen = set()
+    while cursor := pages[-1].get("older"):
+        assert cursor not in seen and len(pages) <= 10, "older cursor failed to advance"
+        seen.add(cursor)
+        pages.append(page(session, cursor))
+    return [
+        message for result in reversed(pages) for message in result["messages"]
+    ], pages
+
+
+def registered_workspace(protocol):
+    workspace = ROOT / "test-workspaces" / ("history-" + protocol)
+    workspace.mkdir()
+    project = daemon_json("/api/projects", {"directory": str(workspace)})
+    return workspace, project
+
+
+def create(provider, project):
+    return daemon_json(
+        "/api/sessions",
+        {
+            "provider": provider["id"],
+            "project": project["id"],
+            "workspace": project["workspaces"][0]["id"],
+            "agent": "build",
+            "model": "demo/demo",
+            "title": "Pagination fixture",
+        },
+    )["key"]
+
+
+def v1_history(provider, config):
+    workspace, project = registered_workspace("v1")
+    native = Native(provider, config, workspace)
+    session = create(provider, project)
+    sid = session.split("~", 1)[1]
+    requests = daemon_json("/ipc")["modelRequests"]
+    originals = [
+        native.new_v1_user_message(sid, f"V1 fixture {index:03d}")
+        for index in range(120)
+    ]
+    first = page(session)
+    assert first["epoch"] == provider["epoch"] and len(first["messages"]) == LIMIT
+    assert isinstance(first["older"], str) and first["older"]
+    newly_added = native.new_v1_user_message(sid, "new V1 head message")["info"]["id"]
+    chronological, pages = flatten(session, first)
+    assert [message["id"] for message in chronological] == [
+        m["info"]["id"] for m in originals
+    ]
+    assert [len(result["messages"]) for result in pages] == [40, 40, 40]
+    assert page(session)["messages"][-1]["id"] == newly_added
+    assert daemon_json("/ipc")["modelRequests"] == requests
+
+    old = originals[0]
+    message_id = old["info"]["id"]
+    appended = {
+        **old["parts"][0],
+        "id": "prt_" + uuid.uuid4().hex,
+        "text": "appended old part",
+    }
+    native.request(
+        "PATCH",
+        native.messages(sid)
+        + "/"
+        + quote(message_id, safe="")
+        + "/part/"
+        + appended["id"],
+        appended,
+    )
+    refreshed = gateway(message_route(session) + "/" + quote(message_id, safe=""))
+    assert refreshed["epoch"] == provider["epoch"]
+    assert refreshed["message"]["id"] == message_id
+    assert "appended old part" in refreshed["message"]["text"]
+    assert "V1 fixture 000" in refreshed["message"]["text"]
+    assert chronological[0]["text"] != refreshed["message"]["text"]
+    print(
+        "V1 history: 120 ordered unique records, stable older cursor during new append, same message ID after late part",
+        flush=True,
+    )
+    return first["older"], {"key": session, "earliest": refreshed["message"]["text"]}
+
+
+def v2_history(provider, config, foreign_cursor):
+    workspace, project = registered_workspace("v2")
+    native = Native(provider, config, workspace)
+    template = create(provider, project).split("~", 1)[1]
+    info = native.request("GET", native.prefix + "/" + template)
+    info["id"] = "ses_" + uuid.uuid4().hex
+    rows = []
+    for index in range(180):
+        # Equal timestamps and descending IDs ensure that only Native sequence
+        # order produces the correct result, even across filtered idle rows.
+        row = {
+            "id": f"msg_history_fixture_{180 - index:04}",
+            "time": {"created": 5000},
+            "type": "idle",
+            "outcome": "succeeded",
+        }
+        if index % 3 == 0:
+            row.update({"type": "user", "text": f"V2 fixture {index:03d}"})
+            del row["outcome"]
+        elif index % 3 == 1:
+            row.update(
+                {
+                    "time": {"created": 5000, "completed": 5000},
+                    "type": "assistant",
+                    "agent": "build",
+                    "model": {"id": "demo", "providerID": "demo"},
+                    "finish": "stop",
+                    "content": [{"type": "text", "text": f"V2 fixture {index:03d}"}],
+                }
+            )
+            del row["outcome"]
+        rows.append(row)
+    imported = native.request(
+        "POST",
+        "/api/experimental/session/import",
+        {
+            "info": info,
+            "messages": rows,
+            "location": {"directory": str(workspace)},
+        },
+    )
+    sid = imported["id"]
+    session = provider["id"] + "~" + sid
+    wait_until(
+        lambda: any(
+            row["key"] == session and row["project"] == project["id"]
+            for row in daemon_json("/api/state")["sessions"]
+        ),
+        message="Native imported history did not appear in the registered workspace",
+    )
+    gateway(message_route(session) + "?" + urlencode({"cursor": foreign_cursor}), 409)
+    hidden_head = gateway(message_route(session) + "?limit=1")
+    assert hidden_head["messages"] == [] and hidden_head["older"]
+    after_hidden = gateway(
+        message_route(session)
+        + "?"
+        + urlencode({"limit": 1, "cursor": hidden_head["older"]})
+    )
+    assert [message["id"] for message in after_hidden["messages"]] == [rows[-2]["id"]]
+    first = page(session)
+    assert first["epoch"] == provider["epoch"] and first["older"]
+    prior_older = page(session, first["older"])
+    requests = daemon_json("/ipc")["modelRequests"]
+    daemon_json("/ipc/test-model/hold", method="POST")
+    try:
+        daemon_json(
+            "/api/sessions/" + quote(session, safe="") + "/prompt",
+            {"text": "Continue the isolated history."},
+        )
+
+        def current_assistant():
+            newest = page(session)["messages"]
+            return next(
+                (
+                    m
+                    for m in newest
+                    if m["role"] == "assistant"
+                    and not m["id"].startswith("msg_history_fixture_")
+                ),
+                None,
+            )
+
+        live = wait_until(
+            current_assistant, message="No assistant row while local stream was held"
+        )
+        live_route = message_route(session) + "/" + quote(live["id"], safe="")
+        before_finish = gateway(live_route)
+        assert before_finish["message"]["text"] == "", before_finish
+        assert before_finish["epoch"] == provider["epoch"]
+        during = page(session, first["older"])
+        assert prior_older["messages"] == during["messages"]
+    finally:
+        daemon_json("/ipc/test-model/release", method="POST")
+
+    def completed():
+        result = gateway(live_route)
+        return result if "완료했습니다." in result["message"]["text"] else None
+
+    final = wait_until(
+        completed, message="Canonical single-message update did not arrive"
+    )
+    assert final["message"]["id"] == live["id"]
+    assert daemon_json("/ipc")["modelRequests"] == requests + 1
+    chronological, pages = flatten(session, first)
+    expected = [row["id"] for row in rows if row["type"] in ("user", "assistant")]
+    assert [message["id"] for message in chronological] == expected and len(
+        expected
+    ) == 120
+    assert len(pages) == 5 and not pages[-1].get("older")
+    print(
+        "V2 history: 180 native rows / 120 visible IDs in order, cursor stable across a new streamed turn, same message ID updated",
+        flush=True,
+    )
+    return {"key": session, "earliest": chronological[0]["text"]}
+
+
+def main():
+    assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1", (
+        "Run an isolated test-stack history mode"
+    )
+    configs = {
+        config["protocol"]: config
+        for config in json.loads((ROOT / "providers.json").read_text())
+    }
+    assert configs["v1"]["version"] == "1.19.6" and configs["v2"]["version"] == "2.4.3"
+    providers = {p["id"]: p for p in daemon_json("/api/state")["providers"]}
+    values = [providers[configs[protocol]["id"]] for protocol in ("v1", "v2")]
+    assert all(p["health"]["api"] and p["health"]["stream"] for p in values)
+    foreign, v1_fixture = v1_history(values[0], configs["v1"])
+    v2_fixture = v2_history(values[1], configs["v2"], foreign)
+    fd = os.open(
+        ROOT / "history-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+    )
+    with os.fdopen(fd, "w") as output:
+        json.dump([v1_fixture, v2_fixture], output)
+
+
+if __name__ == "__main__":
+    main()

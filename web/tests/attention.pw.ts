@@ -198,8 +198,8 @@ test("요청함은 원래 세션을 열고, 입력을 유지하고, 바뀐 요�
         }
         if (path.endsWith("/execution") || path === "/api/tasks")
           return route.fulfill({ json: { items: [], revision } });
-        if (path === "/api/sessions/opencode~native-0")
-          return route.fulfill({ json: { messages: [], revision } });
+        if (path === "/api/sessions/opencode~native-0/messages")
+          return route.fulfill({ json: { messages: [], revision, epoch: snapshot.providers[0].epoch } });
         return route.fulfill({ status: 404 });
       });
     }
