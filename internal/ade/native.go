@@ -238,7 +238,8 @@ func (p *Provider) inProject(project Project) *Provider {
 	return &scoped
 }
 func (p *Provider) list(ctx context.Context) ([]any, error) {
-	path := p.path("/session", "/api/session?directory="+url.QueryEscape(p.workspace)+"&limit=100")
+	directory := url.QueryEscape(p.workspace)
+	path := p.path("/session?directory="+directory, "/api/session?directory="+directory+"&limit=100")
 	var all []any
 	for {
 		v, err := p.call(ctx, "GET", path, nil)

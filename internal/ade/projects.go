@@ -59,7 +59,11 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		}
 		result = append(result, p)
 	}
-	return r, result, rows.Err()
+	if err := rows.Err(); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
+	return r, result, nil
 }
 func (r *projectRegistry) register(id, path, repo string) (Project, error) {
 	var p Project
@@ -109,6 +113,10 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 	dest := filepath.Join(r.cloneRoot, filepath.FromSlash(name))
 	err = r.db.QueryRow("SELECT id,name,directory,repository FROM projects WHERE directory=? AND repository=?", dest, name).Scan(&p.ID, &p.Name, &p.Directory, &p.Repository)
 	if err == nil {
+		info, statErr := os.Stat(dest)
+		if statErr != nil || !info.IsDir() {
+			return p, errors.New("기존 프로젝트의 복제 폴더를 찾을 수 없습니다.")
+		}
 		return p, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
