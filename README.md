@@ -43,7 +43,7 @@ ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 지속적으로 �
 
 ## 실행
 
-검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. Python 3.12 이상, C 컴파일러, curl, make, 동작 중인 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한을 사용합니다.
+검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. 빌드에는 Python 3.12 이상, C 컴파일러, curl, make가 필요합니다. 휴대폰 접속을 추가할 때는 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한이 필요합니다.
 
 ```sh
 make setup
@@ -53,6 +53,7 @@ make start
 
 처음 설치할 때 V1만 쓰려면 `make setup PROVIDERS=v1`, V2만 쓰려면 `make setup PROVIDERS=v2`를 사용합니다. 기본값은 두 버전입니다. 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
+- 새 인스턴스는 **localhost**에서 시작합니다. 휴대폰 접속을 추가하려면 WSL에서 `./scripts/dev access tailscale`을 실행하세요. `./scripts/dev access local`로 PC 전용 접속으로 돌아갑니다. 두 명령은 실행 중인 Gateway에만 적용하며 PC 포트와 진행 중인 Agent 작업을 보존합니다.
 - **휴대폰**에서 PC와 같은 사용자 계정으로 Tailscale을 연결하고 `status`에 표시된 HTTPS 주소를 엽니다. Gateway가 실제 TCP 상대에 대해 tailscaled의 WhoIs를 호출하고 최초 등록한 노드 소유자의 로그인명과 일치하는 요청을 허용합니다. 해당 포트로 연결할 수 있는 tailnet 접근 정책이 필요합니다.
 - **PC**에서 출력된 localhost 주소를 엽니다. 처음 연결하는 브라우저는 `./scripts/dev pair`로 발급한 코드를 10분 안에 한 번 입력합니다. **설정 → 로컬 브라우저 연결**에서 현재 PC 브라우저를 로그아웃하거나 선택한 브라우저의 연결만 해제할 수 있습니다. 다른 브라우저의 로그인은 Gateway 재시작 후에도 유지됩니다. 이전 버전에서 페어링한 브라우저들은 공유 연결 하나로 표시됩니다. 각 브라우저를 개별 관리하려면 새로 페어링하세요. 이전 인증 방식을 쓰는 Gateway 버전으로 되돌리면 PC 브라우저는 다시 페어링해야 합니다.
 - 사이드바의 **프로젝트 등록(+)**에서 WSL 폴더를 등록하거나 GitHub 저장소를 복제합니다. 공개 저장소는 로그인 없이 사용할 수 있습니다. 비공개 저장소는 체크박스로 이번 복제에 호스트의 GitHub CLI 자격 증명 사용을 선택합니다.

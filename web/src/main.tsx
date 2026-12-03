@@ -651,9 +651,7 @@ function App() {
     providerOnline(providers.find((p) => p.id === s.provider))
       ? statusText(s.status)
       : "오프라인";
-  const online = providers.filter(
-    (p) => providerOnline(p) && p.health.stream,
-  ).length;
+  const online = providers.filter(providerOnline).length;
   return (
     <div className={"app " + (mobileNav ? "show-nav" : "")}>
       <header>
@@ -824,7 +822,7 @@ function App() {
               <div className="provider-row" key={p.id}>
                 <Cpu size={15} />
                 <span>{p.name}</span>
-                <Dot on={providerOnline(p) && p.health.stream} />
+                <Dot on={providerOnline(p)} />
               </div>
             ))}
           </div>
@@ -978,10 +976,8 @@ function App() {
                         <Braces size={20} />
                       </div>
                       <small className="pill">
-                        <Dot on={providerOnline(p) && p.health.stream} />
-                        {providerOnline(p) && p.health.stream
-                          ? "온라인"
-                          : "오프라인"}
+                        <Dot on={providerOnline(p)} />
+                        {providerOnline(p) ? (p.health.stream ? "온라인" : "API 연결됨 · 이벤트 재연결 중") : "오프라인"}
                       </small>
                     </div>
                     <h3>{p.name}</h3>

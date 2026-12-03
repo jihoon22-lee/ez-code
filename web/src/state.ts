@@ -7,6 +7,10 @@ export type Provider = {
   agents: string[] | null;
   models: string[] | null;
   health: { api: boolean; stream: boolean; process: boolean };
+  demoProfile?: boolean;
+  configDirectory?: string;
+  configRegistry?: string;
+  nativeConfigFile?: string;
   capabilities?: { scopedReview?: { available: boolean; reason?: string } };
   lifecycle:
     "starting" | "running" | "stopping" | "stopped" | "failed" | "restarting";

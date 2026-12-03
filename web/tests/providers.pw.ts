@@ -511,3 +511,53 @@ test("PC와 모바일에서 Provider를 제어하고 마지막 종료 뒤에도 
     await mobileContext.close();
   }
 });
+
+test("API와 이벤트 상태를 구분하고 모델 설정·마지막 관측·빈 카탈로그를 안내한다", async ({ page }) => {
+  const { installBrowserOnlyFixture } = await import("./performance-fixture");
+  await installBrowserOnlyFixture(page);
+  const configured = {
+    id: "dev", name: "로컬 개발 모델", version: "2.4.3", epoch: "epoch",
+    lifecycle: "running", models: ["local/coder"], agents: ["build"],
+    health: { process: true, api: true, stream: false }, demoProfile: false,
+    configDirectory: "/fixture/profiles/dev/config", configRegistry: "/fixture/providers.json",
+    nativeConfigFile: "models/custom.json",
+  };
+  const project = { id: "sample", name: "샘플", directory: "/fixture/sample", workspaces: [
+    { id: "work", host: "local", directory: "/fixture/sample" },
+  ] };
+  await page.route("**/api/state", route => route.fulfill({ json: {
+    epoch: "generation", revision: 1, cloneRoot: "/fixture", providers: [configured], projects: [project], sessions: [],
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base);
+  const overviewCard = page.locator(".provider-grid .card");
+  await expect(overviewCard).toContainText("API 연결됨 · 이벤트 재연결 중");
+  await expect(overviewCard.getByRole("button", { name: "세션 생성" })).toBeEnabled();
+  await openSettings(page);
+  const panel = providerCard(page, "dev");
+  const details = panel.locator(".provider-model-setup");
+  await details.locator("summary").click();
+  await expect(panel).toContainText("API 연결됨 · 이벤트 재연결 중");
+  await expect(details).toContainText("사용자 지정 프로필 · models/custom.json");
+  await expect(details).toContainText("사용 가능한 모델 · local/coder");
+  await expect(details).toContainText("/fixture/profiles/dev/config");
+  await expect(details).toContainText("/fixture/providers.json");
+
+  configured.health.api = false;
+  await page.reload();
+  await openSettings(page);
+  await details.locator("summary").click();
+  await expect(details).toContainText("마지막으로 확인한 모델 · local/coder");
+  await expect(details).not.toContainText("사용 가능한 모델 · local/coder");
+
+  configured.health.api = true;
+  configured.models = [];
+  await page.reload();
+  await overviewCard.getByRole("button", { name: "세션 생성" }).click();
+  const dialog = page.getByRole("dialog", { name: "새 세션" });
+  await expect(dialog.getByRole("button", { name: "세션 만들기" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Provider 설정 열기" }).click();
+  await details.locator("summary").click();
+  await expect(details).toContainText("사용 가능한 모델이 없습니다.");
+  await expect(details).toContainText("사용자 지정 프로필");
+});

@@ -165,18 +165,20 @@ func (c *providerControl) readLaunchConfig() (Config, error) {
 }
 func (s *State) launch(ctx context.Context, c *providerControl, workspace, model string) error {
 	runCtx, cancel := context.WithCancel(ctx)
+	cfg := c.config
 	fail := func(p *Provider, msg string) error {
 		cancel()
 		if p != nil {
 			<-p.exited
 		}
-		s.publish(c, inactiveProvider(c.config), "failed", msg, Health{})
+		s.publish(c, inactiveProvider(cfg), "failed", msg, Health{})
 		return errors.New(msg)
 	}
 	if c.invalid != "" {
 		return fail(nil, c.invalid)
 	}
-	cfg, err := c.readLaunchConfig()
+	var err error
+	cfg, err = c.readLaunchConfig()
 	if err != nil {
 		return fail(nil, err.Error())
 	}
