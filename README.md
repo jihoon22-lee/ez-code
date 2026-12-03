@@ -4,6 +4,33 @@ ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 지속적으로 �
 
 전체 프로젝트 화면에서 실행·승인·질문·오류를 확인하고, 원하는 프로젝트의 Workspace에서 세션을 엽니다. OpenCode 1.19.6과 2.4.3은 각각 한 서버로 등록된 여러 프로젝트를 처리합니다. 기본 모델 `demo/demo`는 모델 계정이나 API 결제 없이 정해진 한국어 응답을 생성합니다. [로드맵](ROADMAP.md)
 
+## v0.1.0 설치
+
+배포 대상은 x86_64 Linux이며 Ubuntu 26.04 WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 정적 웹 앱이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. OpenCode V1의 플러그인 설치에는 Node.js와 npm도 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
+
+빈 다운로드 폴더에서 다음 명령을 실행하세요. [v0.1.0 릴리스](https://github.com/jihoon22-lee/ez-code/releases/tag/v0.1.0)
+
+```sh
+release_url=https://github.com/jihoon22-lee/ez-code/releases/download/v0.1.0
+archive=ez-code-v0.1.0-linux-amd64.tar.gz
+curl -fLO "$release_url/$archive"
+curl -fLO "$release_url/SHA256SUMS"
+sha256sum -c SHA256SUMS && tar -xzf "$archive"
+cd ez-code-v0.1.0-linux-amd64
+```
+
+**처음 설치할 때**는 빈 인스턴스 경로를 명시합니다. 아래 경로에서는 나중에 `./scripts/dev access tailscale`로 모바일 접속을 추가할 수 있습니다. 공식 OpenCode 런타임은 이 경로 안에 내려받아 릴리스 SHA-256을 검증합니다. 한 버전만 사용하려면 `--providers v1` 또는 `--providers v2`를 선택하세요.
+
+```sh
+export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
+./scripts/dev release install ./app --providers both
+./scripts/dev start
+./scripts/dev status
+./scripts/dev pair
+```
+
+`status`에 표시된 PC 주소를 열고 마지막 명령이 터미널에 출력한 일회용 코드로 연결합니다. 두 번째 독립 인스턴스에는 다른 빈 경로를 지정할 수 있으며 그 인스턴스는 localhost 전용입니다. 관리 명령은 압축을 푼 디렉터리에서 실행하세요. **이미 운영 중이면** 아래 업데이트 절차를 사용합니다.
+
 ## 프로젝트와 작업 경로
 
 - **Project**는 등록한 작업 경로와 세션을 묶는 논리적 단위입니다. **Workspace**는 세션을 실제로 실행하는 경로입니다. Git Worktree도 Workspace로 등록할 수 있습니다. Worktree의 Git 공통 디렉터리가 같다고 확인되면 한 Project로 묶고, 별도 복제본과 Git 저장소가 아닌 폴더는 독립 Project로 유지합니다.
@@ -41,7 +68,7 @@ ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 지속적으로 �
 
 **작업 경로 도구 → 관리 Worktree**에서 현재 브랜치의 커밋을 기준으로 독립 작업 경로를 만들 수 있습니다. 같은 작업 경로의 쓰기는 한 번에 하나씩 처리하며 서로 다른 Worktree에서는 동시에 진행할 수 있습니다. 변경을 적용하면 검토한 내용으로 만든 커밋을 원본 브랜치에 반영합니다. 원본 커밋이나 로컬 변경이 달라지면 다시 검토해야 합니다. Worktree를 보관하면 해당 작업 경로의 미추적·무시 파일도 전용 보관 디렉터리에 남습니다.
 
-## 실행
+## 소스에서 빌드해 실행
 
 검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. 빌드에는 Python 3.12 이상, C 컴파일러, curl, make가 필요합니다. 휴대폰 접속을 추가할 때는 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한이 필요합니다.
 
@@ -109,30 +136,26 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-아래 예시는 RC2를 별도의 새 루트에 설치합니다. 로컬에 검증된 릴리스 디렉터리가 이미 있으면 빌드 단계는 건너뜁니다. 소스를 수정한 뒤 새 패키지를 만들 때는 새 버전명을 사용하세요. 아래 버전명과 경로는 로컬에서 선택할 수 있습니다. `--providers v1` 또는 `--providers v2`를 지정하면 해당 버전 하나만 준비합니다.
+**기존 RC2에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로를 사용한다면 다음과 같습니다.
 
 ```sh
-candidate="$HOME/.local/share/ez-code-releases/v0.1.0-rc.2"
-mkdir -p "$(dirname "$candidate")"
-./scripts/dev release build v0.1.0-rc.2 --commit HEAD --output "$candidate"
-
-export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-preview"
-./scripts/dev release install "$candidate" --runtimes "$HOME/.local/share/ez-code-dev/runtimes" --providers both
-./scripts/dev start
-./scripts/dev release status
-```
-
-전용 테스트 루트는 로컬 접속용입니다. 운영 인스턴스를 관리할 때는 해당 루트를 선택하거나 새 셸에서 기본값을 사용하세요. 이미 설치한 인스턴스에 다음 버전을 반영할 때는 릴리스 디렉터리를 `stage`하고 역할별로 활성화합니다.
-
-```sh
-./scripts/dev release stage "$candidate"
+export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
+./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.1.0-rc.2
-./scripts/dev release activate gateway v0.1.0-rc.2
+./scripts/dev release activate daemon v0.1.0
+./scripts/dev release activate gateway v0.1.0
 ./scripts/dev release status
 ```
 
-RC1에서 RC2로 올릴 때는 일반 메시지 수신 확인 기능이 추가된 Daemon을 먼저 활성화합니다. 이전 Gateway는 새 Daemon과 통신할 수 있습니다. Gateway만 바꾸는 다른 업데이트에서도 실행 중인 Daemon과의 호환성을 먼저 확인합니다. 열린 터미널이나 Agent 실행 중에도 Gateway만 교체하거나 `./scripts/dev release rollback gateway`로 이전 웹 버전을 복구할 수 있습니다. Daemon 교체는 새 작업 접수를 잠그고 Native 실행·백그라운드 Job·입력 요청·PTY·워크플로의 상태를 확인한 뒤 SQLite를 백업합니다.
+Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. RC2로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
+
+```sh
+./scripts/dev release rollback gateway
+./scripts/dev check-idle
+./scripts/dev release rollback daemon
+```
+
+소스 체크아웃에서 다음 버전을 준비할 때는 `./scripts/dev release build <버전> --commit <커밋> --output <새 디렉터리>`로 빌드한 다음 `./scripts/package-release.py <빌드 디렉터리> <빈 출력 디렉터리>`를 실행합니다. 이미 준비된 고정 Native 런타임을 새 설치에 재사용하려면 `release install`에 `--runtimes <runtimes 경로>`를 추가합니다.
 
 이전 Daemon과 레지스트리로 돌아가려면 `./scripts/dev release rollback daemon`을 사용하세요. 새 버전이 추가 작업을 접수한 경우 자동 복원을 보류하고 현재 DB와 백업을 보존합니다. 업데이트 도중 중단된 경우 `./scripts/dev release recover`로 트랜잭션을 복구합니다. Native 프로필과 대화 이력은 별도로 유지합니다. 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
 
