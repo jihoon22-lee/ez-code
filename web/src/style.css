@@ -1256,3 +1256,149 @@ footer {
     top: 52px;
   }
 }
+.project-list-controls {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+.project-list-controls input,
+.project-list-controls select {
+  min-width: 0;
+  padding: 7px 9px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.project-list-controls input {
+  flex: 1;
+}
+.project-picker + .project-list-controls {
+  flex-direction: column;
+  margin: 0 0 8px;
+  gap: 5px;
+}
+.project-star {
+  color: var(--mint);
+  fill: currentColor;
+}
+.project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+}
+.project-register-modal,
+.project-settings-modal {
+  width: min(580px, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+}
+.project-register-modal .project-source {
+  flex-wrap: wrap;
+}
+.project-settings-modal .project-favorite,
+.project-register-modal .import-choice {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+}
+.project-favorite input,
+.import-choice input {
+  width: auto;
+}
+.workspace-settings {
+  margin-top: 20px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.workspace-settings h3,
+.import-results h3 {
+  font-size: 14px;
+  font-weight: 650;
+}
+.workspace-settings li,
+.import-summary li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.workspace-settings .dialog-actions,
+.workspace-settings .unlink {
+  margin: 0;
+}
+.workspace-settings p,
+.project-settings-modal p[role="status"] {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.import-results,
+.repository-results {
+  max-height: min(330px, 42dvh);
+  overflow: auto;
+  margin-top: 12px;
+}
+.import-results section + section {
+  margin-top: 14px;
+}
+.import-results section > p {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 4px 0 6px;
+}
+.import-choice,
+.repository-results button {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  padding: 7px 4px;
+}
+.import-choice span,
+.repository-results button {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.import-choice code,
+.repository-results span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.native-import > button,
+.import-summary,
+.import-complete {
+  margin-top: 10px;
+}
+.import-summary summary {
+  cursor: pointer;
+}
+.native-import > p[role],
+.import-complete p {
+  font-size: 12px;
+  margin-top: 10px;
+}
+.import-complete button,
+.import-more,
+.workspace-settings .unlink,
+.import-summary button {
+  color: var(--mint);
+  font-size: 12px;
+}
+.repository-results button[aria-pressed="true"] {
+  background: var(--panel);
+}
+@media (max-width: 600px) {
+  .project-register-modal,
+  .project-settings-modal {
+    padding: 16px;
+  }
+}

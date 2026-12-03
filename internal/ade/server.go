@@ -92,6 +92,9 @@ func Daemon(parent context.Context) error {
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
+	if err = s.initImports(); err != nil {
+		return err
+	}
 	var barrier *modelBarrier
 	if os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" && os.Getenv("EZ_CODE_INSTANCE_ROOT") != "" {
 		barrier = &modelBarrier{}
@@ -120,12 +123,15 @@ func Daemon(parent context.Context) error {
 	}
 	mux.HandleFunc("POST /api/providers/{id}/{action}", s.providerAction(ctx, demoDir, model))
 	s.projectRoutes(mux, ctx)
+	s.importRoutes(mux)
+	mux.HandleFunc("POST /api/github/repositories", searchRepositories)
+	mux.HandleFunc("DELETE /api/projects/{project}/workspaces/{workspace}", s.unregister)
 	s.dashboardRoutes(mux)
 	s.executionRoutes(mux)
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
+		writeJSON(w, obj{"version": 1, "features": []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management"}, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
 	mux.HandleFunc("POST /ipc/check", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkNative(ctx); err != nil {
@@ -150,16 +156,6 @@ func Daemon(parent context.Context) error {
 		if !input(w, r, &in) {
 			return
 		}
-		p, release := s.admit(w, in.Provider)
-		if p == nil {
-			return
-		}
-		defer release()
-		choices := p.choices()
-		if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) || len(in.Title) > 240 {
-			http.Error(w, "선택 항목을 확인하세요.", 400)
-			return
-		}
 		if strings.TrimSpace(in.Title) == "" {
 			in.Title = "새 세션"
 		}
@@ -179,6 +175,32 @@ func Daemon(parent context.Context) error {
 		s.mu.Unlock()
 		if !ok {
 			http.Error(w, "등록된 프로젝트를 선택하세요.", 400)
+			return
+		}
+		if in.Provider == "" {
+			in.Provider = project.DefaultProvider
+		}
+		defaults := in.Provider != "" && in.Provider == project.DefaultProvider
+		if defaults {
+			if in.Model == "" {
+				in.Model = project.DefaultModel
+			}
+			if in.Agent == "" {
+				in.Agent = project.DefaultAgent
+			}
+		}
+		p, release := s.admit(w, in.Provider)
+		if p == nil {
+			return
+		}
+		defer release()
+		choices := p.choices()
+		if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) {
+			http.Error(w, "사용 가능한 모델과 Agent 모드를 다시 선택하세요.", 400)
+			return
+		}
+		if len(in.Title) > 240 {
+			http.Error(w, "세션 이름을 줄여 주세요.", 400)
 			return
 		}
 		workspace, ok := project.workspace(in.Workspace)
@@ -206,6 +228,10 @@ func Daemon(parent context.Context) error {
 		if nativeModel(m) == "" {
 			provider, model, _ := strings.Cut(in.Model, "/")
 			m["model"] = obj{"providerID": provider, "id": model}
+		}
+		if err = s.allowCreatedSession(workspace.ID, p.ID, str(m["id"])); err != nil {
+			http.Error(w, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.", 500)
+			return
 		}
 		s.save(p, m, "", nil)
 		writeJSON(w, obj{"key": p.ID + "~" + str(m["id"])})

@@ -27,11 +27,16 @@ type Workspace struct {
 	PreviousProject string `json:"previousProject,omitempty"`
 }
 type Project struct {
-	ID         string      `json:"id"`
-	Name       string      `json:"name"`
-	Directory  string      `json:"directory"`
-	Repository string      `json:"repository,omitempty"`
-	Workspaces []Workspace `json:"workspaces"`
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	Directory       string      `json:"directory"`
+	Repository      string      `json:"repository,omitempty"`
+	DefaultProvider string      `json:"defaultProvider,omitempty"`
+	DefaultModel    string      `json:"defaultModel,omitempty"`
+	DefaultAgent    string      `json:"defaultAgent,omitempty"`
+	Workspaces      []Workspace `json:"workspaces"`
+	Order           int         `json:"order"`
+	Favorite        bool        `json:"favorite"`
 }
 
 func (p Project) workspace(id string) (Workspace, bool) {
@@ -54,9 +59,10 @@ type projectReader interface {
 }
 
 func listProjects(db projectReader, id string) ([]Project, error) {
-	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
+	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,
+w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
 FROM projects p JOIN workspaces w ON p.id=w.project
-WHERE (?='' OR p.id=?) ORDER BY p.name,p.id,(w.directory=p.directory) DESC,w.directory`, id, id)
+WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,p.id,(w.directory=p.directory) DESC,w.directory`, id, id)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +71,7 @@ WHERE (?='' OR p.id=?) ORDER BY p.name,p.id,(w.directory=p.directory) DESC,w.dir
 	for rows.Next() {
 		var p Project
 		var w Workspace
-		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
 			return nil, err
 		}
 		if len(projects) == 0 || projects[len(projects)-1].ID != p.ID {
@@ -162,7 +168,7 @@ func (r *projectRegistry) migrate(demo string) error {
 	case stored != r.host:
 		return errors.New("이 등록 목록은 다른 호스트에 속합니다. 이 호스트에서 프로젝트를 등록하세요.")
 	}
-	if version > 2 {
+	if version > 3 {
 		return errors.New("project database version is newer than this daemon")
 	}
 	switch version {
@@ -175,10 +181,16 @@ func (r *projectRegistry) migrate(demo string) error {
 		if _, err = tx.Exec("ALTER TABLE workspaces ADD COLUMN previous_project TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
-	case 2:
+	case 3:
 		return tx.Commit()
 	}
-	if _, err = tx.Exec("PRAGMA user_version=2"); err != nil {
+	if err = migrateProjectSettings(tx); err != nil {
+		return err
+	}
+	if err = initImportTables(tx); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("PRAGMA user_version=3"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -234,71 +246,88 @@ func migrateLegacyProjectRows(tx *sql.Tx, demo string) error {
 	}
 	return nil
 }
-func (r *projectRegistry) register(id, path, repo string) (Project, error) {
-	var p Project
+func registeredProjectDirectory(path string) (string, error) {
 	if strings.HasPrefix(path, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return p, err
+			return "", err
 		}
 		path = filepath.Join(home, path[2:])
 	}
 	if !filepath.IsAbs(path) {
-		return p, errors.New("로컬 폴더의 절대 경로를 입력하세요.")
+		return "", errors.New("로컬 폴더의 절대 경로를 입력하세요.")
 	}
 	path, err := filepath.EvalSymlinks(filepath.Clean(path))
 	if err != nil {
-		return p, errors.New("로컬 폴더를 찾을 수 없습니다.")
+		return "", errors.New("로컬 폴더를 찾을 수 없습니다.")
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() || path == "/" {
-		return p, errors.New("프로젝트 폴더를 선택하세요.")
+		return "", errors.New("프로젝트 폴더를 선택하세요.")
+	}
+	return path, nil
+}
+
+func (r *projectRegistry) register(id, path, repo string) (Project, error) {
+	path, err := registeredProjectDirectory(path)
+	if err != nil {
+		return Project{}, err
 	}
 	common := commonGitDirectory(path)
 	tx, err := r.db.Begin()
 	if err != nil {
-		return p, err
+		return Project{}, err
 	}
 	defer tx.Rollback()
-	var owner string
-	err = tx.QueryRow("SELECT project FROM workspaces WHERE directory=?", path).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		if common != "" {
-			err = tx.QueryRow("SELECT project FROM workspaces WHERE git_common=? LIMIT 1", common).Scan(&owner)
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			owner = id
-			_, err = tx.Exec("INSERT INTO projects VALUES(?,?,?,?)", id, filepath.Base(path), path, repo)
-		}
-		if err == nil {
-			_, err = tx.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES(?,?,?,?)", "ws-"+id, owner, path, common)
-		}
-	}
+	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, repo, common)
 	if err != nil {
-		return p, err
+		return Project{}, err
 	}
-	projects, err := listProjects(tx, owner)
-	if err != nil {
-		return p, err
-	}
-	if len(projects) != 1 {
-		return p, errors.New("등록한 프로젝트를 찾을 수 없습니다.")
-	}
-	return projects[0], tx.Commit()
+	return commitProject(tx, owner)
 }
+
+func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, common string) (workspaceID, ownerProjectID string, created bool, err error) {
+	err = tx.QueryRow("SELECT id,project FROM workspaces WHERE directory=?", path).Scan(&workspaceID, &ownerProjectID)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return workspaceID, ownerProjectID, false, err
+	}
+	if common != "" {
+		err = tx.QueryRow("SELECT project FROM workspaces WHERE git_common=? ORDER BY project LIMIT 1", common).Scan(&ownerProjectID)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		ownerProjectID = id
+		_, err = tx.Exec(`INSERT INTO projects(id,name,directory,repository,sort_order)
+VALUES(?,?,?,?,(SELECT COALESCE(MAX(sort_order),-1)+1 FROM projects))`, id, filepath.Base(path), path, repository)
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	workspaceID = "ws-" + id
+	_, err = tx.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES(?,?,?,?)", workspaceID, ownerProjectID, path, common)
+	return workspaceID, ownerProjectID, err == nil, err
+}
+
 func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
+	if id == "" {
+		return sql.ErrNoRows
+	}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if len(checked) > 0 {
-		current, err := listProjects(tx, id)
-		if err != nil {
-			return err
-		}
-		if len(current) != 1 || !slices.Equal(current[0].Workspaces, checked) {
-			return errors.New("작업 경로가 변경되었습니다. 다시 확인하세요.")
+	current, err := listProjects(tx, id)
+	if err != nil {
+		return err
+	}
+	if len(checked) > 0 && (len(current) != 1 || !slices.Equal(current[0].Workspaces, checked)) {
+		return errors.New("작업 경로가 변경되었습니다. 다시 확인하세요.")
+	}
+	for _, project := range current {
+		for _, workspace := range project.Workspaces {
+			if err = unlinkImportWorkspace(tx, workspace.ID); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {
@@ -401,15 +430,11 @@ func (s *State) projectList() []Project {
 	for _, p := range s.projects {
 		result = append(result, p)
 	}
-	slices.SortFunc(result, func(a, b Project) int {
-		if n := strings.Compare(a.Name, b.Name); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Directory, b.Directory)
-	})
+	slices.SortFunc(result, compareProjects)
 	return result
 }
 func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
+	s.projectManagementRoutes(mux)
 	mux.HandleFunc("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Directory, Repository string
@@ -433,17 +458,11 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		s.mu.Lock()
-		latest, err := listProjects(s.registry.db, p.ID)
-		if err != nil || len(latest) != 1 {
-			s.mu.Unlock()
+		p, err = s.updatedProject(p.ID)
+		if err != nil {
 			http.Error(w, "등록 목록을 조회하지 못했습니다.", 500)
 			return
 		}
-		p = latest[0]
-		s.projects[p.ID] = p
-		s.emit("", "projects", s.projectList())
-		s.mu.Unlock()
 		writeJSON(w, p)
 	})
 }

@@ -44,6 +44,7 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	imports         importState
 	attentionSecret []byte
 	inbox           map[attentionKey]*inboxEntry
 	deliveries      map[attentionKey]string
@@ -160,6 +161,9 @@ func (s *State) save(p *Provider, m obj, status string, observation *Attention) 
 	key := p.ID + "~" + id
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.importAllows(p.workspaceID, p.ID, id) {
+		return
+	}
 	if s.registry != nil {
 		if _, ok := s.projects[p.projectID]; !ok {
 			return
@@ -335,6 +339,12 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 		id := str(m["id"])
 		key := p.ID + "~" + id
+		if !s.importAllows(p.workspaceID, p.ID, id) {
+			if strict && (executing(active[id]) || pending[id].Permissions+pending[id].Questions > 0) {
+				return errors.New("연결하지 않은 Native 세션의 작업이 진행 중입니다.")
+			}
+			continue
+		}
 		seen[key] = true
 		if lock.changed[id] {
 			continue

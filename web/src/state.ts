@@ -25,6 +25,11 @@ export type Project = {
   name: string;
   directory: string;
   repository?: string;
+  favorite?: boolean;
+  order?: number;
+  defaultProvider?: string;
+  defaultModel?: string;
+  defaultAgent?: string;
 };
 export type Session = {
   workspace: string;
@@ -89,9 +94,10 @@ export async function api<T>(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  method = body === undefined ? "GET" : "POST",
 ): Promise<T> {
   const r = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
+    method,
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,

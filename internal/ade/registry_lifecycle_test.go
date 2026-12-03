@@ -59,7 +59,7 @@ func TestRegistryGroupsOnlyWorktreeRootsWithSharedGitMetadata(t *testing.T) {
 	workspace := func(id, directory string) Workspace {
 		return Workspace{ID: id, Directory: directory, Host: reg.host}
 	}
-	primary := Project{ID: "main", Name: filepath.Base(main), Directory: main, Repository: "owner/repo", Workspaces: []Workspace{workspace("ws-main", main)}}
+	primary := Project{ID: "main", Order: 1, Name: filepath.Base(main), Directory: main, Repository: "owner/repo", Workspaces: []Workspace{workspace("ws-main", main)}}
 	group := primary
 	group.Workspaces = append([]Workspace{workspace("ws-main", main)}, workspace("ws-linked", linked))
 
@@ -70,9 +70,9 @@ func TestRegistryGroupsOnlyWorktreeRootsWithSharedGitMetadata(t *testing.T) {
 		{"main", main, "owner/repo", primary},
 		{"linked", alias, "", group},
 		{"duplicate", linked, "", group},
-		{"clone", clone, "owner/repo", Project{ID: "clone", Name: "clone", Directory: clone, Repository: "owner/repo", Workspaces: []Workspace{workspace("ws-clone", clone)}}},
-		{"plain", plain, "", Project{ID: "plain", Name: "plain", Directory: plain, Workspaces: []Workspace{workspace("ws-plain", plain)}}},
-		{"subdirectory", inside, "", Project{ID: "subdirectory", Name: "subdirectory", Directory: inside, Workspaces: []Workspace{workspace("ws-subdirectory", inside)}}},
+		{"clone", clone, "owner/repo", Project{ID: "clone", Order: 2, Name: "clone", Directory: clone, Repository: "owner/repo", Workspaces: []Workspace{workspace("ws-clone", clone)}}},
+		{"plain", plain, "", Project{ID: "plain", Order: 3, Name: "plain", Directory: plain, Workspaces: []Workspace{workspace("ws-plain", plain)}}},
+		{"subdirectory", inside, "", Project{ID: "subdirectory", Order: 4, Name: "subdirectory", Directory: inside, Workspaces: []Workspace{workspace("ws-subdirectory", inside)}}},
 	} {
 		t.Run(item.id, func(t *testing.T) {
 			got, err := reg.register(item.id, item.dir, item.repo)
@@ -107,11 +107,11 @@ INSERT INTO projects VALUES ('legacy','Saved display name',?,'owner/repo'),('lin
 	}
 	want := []Project{
 		{ID: "missing", Name: "Offline project", Directory: missing, Workspaces: []Workspace{{ID: "ws-missing", Directory: missing, Host: host}}},
-		{ID: "legacy", Name: "Saved display name", Directory: main, Repository: "owner/repo", Workspaces: []Workspace{
+		{ID: "legacy", Order: 1, Name: "Saved display name", Directory: main, Repository: "owner/repo", Workspaces: []Workspace{
 			{ID: "ws-legacy", Directory: main, Host: host},
 			{ID: "ws-linked", Directory: linked, Host: host, PreviousProject: "linked"},
 		}},
-		{ID: "demo", Name: "demo", Directory: demo, Workspaces: []Workspace{{ID: "ws-demo", Directory: demo, Host: host}}},
+		{ID: "demo", Order: 2, Name: "demo", Directory: demo, Workspaces: []Workspace{{ID: "ws-demo", Directory: demo, Host: host}}},
 	}
 	for _, phase := range []string{"migration", "restart"} {
 		t.Run(phase, func(t *testing.T) {
@@ -161,8 +161,8 @@ PRAGMA user_version=1;`, main, main, commonGitDirectory(main), linked, commonGit
 		t.Fatalf("projects after v1 migration = %+v, want %+v", got, want)
 	}
 	var version int
-	if err = reg.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
-		t.Fatalf("schema version after migration = %d, want 2: %v", version, err)
+	if err = reg.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+		t.Fatalf("schema version after migration = %d, want 3: %v", version, err)
 	}
 }
 
