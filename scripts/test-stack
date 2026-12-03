@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 scripts/access-mode-test.py
 export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN

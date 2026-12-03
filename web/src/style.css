@@ -1524,3 +1524,15 @@ footer {
 .sidebar-workspace svg, .sidebar-rows .session-group svg {
   flex: none;
 }
+
+.provider-model-setup {
+  width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.provider-model-setup summary {
+  cursor: pointer;
+}
+.provider-model-setup p {
+  margin-top: 6px;
+}

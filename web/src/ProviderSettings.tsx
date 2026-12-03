@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Cpu } from "lucide-react";
-import { type Provider } from "./state";
+import { providerOnline, type Provider } from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
 
 type Action = "start" | "restart" | "stop";
@@ -181,6 +181,28 @@ export function ProviderSettings({
               {!action && p.lifecycle === "running" && !p.health.api && (
                 <p className="provider-degraded">API 연결 확인 중</p>
               )}
+              {p.lifecycle === "running" && p.health.api && (
+                <p>API 연결됨 · {p.health.stream ? "이벤트 연결됨" : "이벤트 재연결 중"}</p>
+              )}
+              <details className="provider-model-setup">
+                <summary>모델 및 연결 설정</summary>
+                {p.demoProfile === true && <p>로컬 데모 프로필 · 데모 모델은 정해진 응답을 반환합니다.</p>}
+                {p.demoProfile === false && <p>사용자 지정 프로필{p.nativeConfigFile && <> · <code>{p.nativeConfigFile}</code></>}</p>}
+                {providerOnline(p) ? (
+                  p.models?.length
+                    ? <p>사용 가능한 모델 · {p.models.join(", ")}</p>
+                    : <p>사용 가능한 모델이 없습니다. 전용 프로필의 구성과 인증을 확인하세요.</p>
+                ) : (
+                  <>
+                    <p>API 연결 후 사용 가능한 모델을 확인할 수 있습니다.</p>
+                    {!!p.models?.length && <p>마지막으로 확인한 모델 · {p.models.join(", ")}</p>}
+                  </>
+                )}
+                {p.configDirectory && <p>전용 설정 폴더 <code>{p.configDirectory}</code></p>}
+                <p>전용 설정 폴더에 이 OpenCode 버전의 모델 설정 파일을 저장하세요.
+                  {" "}<code>{p.configRegistry || "providers.json"}</code>에서 ID가 <code>{p.id}</code>인 항목의
+                  {" "}<code>nativeConfig</code>에 파일명을 지정하고 이 Provider를 다시 시작하세요.</p>
+              </details>
               {message && <p role="alert">{message}</p>}
               <div className="provider-actions">
                 {(Object.keys(actions) as Action[]).map((operation) => (

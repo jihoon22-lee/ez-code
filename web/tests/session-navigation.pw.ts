@@ -354,6 +354,11 @@ for (const [provider, fault] of [
       const title = "일반 전송 수신 확인 " + provider;
       const session = await fixture(page, provider, "전송-", title);
       await paletteOpen(page, session.key, title);
+      const obsolete = await page.request.post(base + "/api/sessions/" + encodeURIComponent(session.key) + "/prompt", {
+        headers: { Origin: base },
+        data: { text: "잘못된 경로는 보내지 않음", requestID: "cd".repeat(16), project: "old-project", workspace: "old-worktree" },
+      });
+      expect(obsolete.status()).toBe(409);
       const probe: ReceiptProbe = {
         path: "/api/sessions/" + encodeURIComponent(session.key),
         fault,

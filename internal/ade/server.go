@@ -417,7 +417,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				return
 			}
 		}
-		var in struct{ Text, Epoch, Generation, RequestID string }
+		var in struct{ Text, Epoch, Generation, RequestID, Project, Workspace string }
 		if !input(w, r, &in) {
 			return
 		}
@@ -452,6 +452,14 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		if in.RequestID != "" {
 			s.mu.Unlock()
+			// Earlier receipt-aware clients supplied only the session key.
+			// New clients also pin their visible owner during admission.
+			explicitOwner := in.Project != "" || in.Workspace != ""
+			if (explicitOwner && (in.Project != row.Project || in.Workspace != row.Workspace)) ||
+				p.projectID != row.Project || p.workspaceID != row.Workspace {
+				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
+				return
+			}
 			rec, err := s.submitIdentifiedPrompt(ctx, p, row, in.RequestID, in.Text)
 			if errors.Is(err, errPromptConflict) {
 				http.Error(w, err.Error(), 409)

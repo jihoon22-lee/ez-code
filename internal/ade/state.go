@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -164,6 +165,19 @@ func (s *State) providerViews() []obj {
 		choices := p.choices()
 		jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
 		v := obj{"id": k, "capabilities": obj{"jobs": jobs, "scopedReview": p.nativeReviewCapability()}, "name": p.Name, "version": p.Version, "agents": choices.agents, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		v["demoProfile"] = p.NativeConfig == ""
+		if p.Profile != "" {
+			directory := filepath.Join(p.Profile, "config")
+			v["configDirectory"] = directory
+			v["configRegistry"] = filepath.Join(Root(), "providers.json")
+			name := p.NativeConfig
+			if filepath.IsAbs(name) {
+				name, _ = filepath.Rel(directory, name)
+			}
+			if filepath.IsLocal(name) {
+				v["nativeConfigFile"] = filepath.Clean(name)
+			}
+		}
 		if c := s.controls[k]; c != nil {
 			v["lifecycle"] = c.lifecycle
 			v["error"] = c.problem

@@ -240,7 +240,7 @@ export function usePromptComposer(
         {
           epoch: serving.epoch,
           generation: latest.generation,
-          ...(saved ? { text: saved.text, requestID: saved.id } : {}),
+          ...(saved ? { text: saved.text, requestID: saved.id, project: saved.project, workspace: saved.workspace } : {}),
         },
       );
       if (saved) applyReceipt(saved, receipt);

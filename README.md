@@ -43,7 +43,7 @@ ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 지속적으로 �
 
 ## 실행
 
-검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. Python 3.12 이상, C 컴파일러, curl, make, 동작 중인 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한을 사용합니다.
+검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. 빌드에는 Python 3.12 이상, C 컴파일러, curl, make가 필요합니다. 휴대폰 접속을 추가할 때는 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한이 필요합니다.
 
 ```sh
 make setup
@@ -53,6 +53,7 @@ make start
 
 처음 설치할 때 V1만 쓰려면 `make setup PROVIDERS=v1`, V2만 쓰려면 `make setup PROVIDERS=v2`를 사용합니다. 기본값은 두 버전입니다. 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
+- 새 인스턴스는 **localhost**에서 시작합니다. 휴대폰 접속을 추가하려면 WSL에서 `./scripts/dev access tailscale`을 실행하세요. `./scripts/dev access local`로 PC 전용 접속으로 돌아갑니다. 두 명령은 실행 중인 Gateway에만 적용하며 PC 포트와 진행 중인 Agent 작업을 보존합니다.
 - **휴대폰**에서 PC와 같은 사용자 계정으로 Tailscale을 연결하고 `status`에 표시된 HTTPS 주소를 엽니다. Gateway가 실제 TCP 상대에 대해 tailscaled의 WhoIs를 호출하고 최초 등록한 노드 소유자의 로그인명과 일치하는 요청을 허용합니다. 해당 포트로 연결할 수 있는 tailnet 접근 정책이 필요합니다.
 - **PC**에서 출력된 localhost 주소를 엽니다. 처음 연결하는 브라우저는 `./scripts/dev pair`로 발급한 코드를 10분 안에 한 번 입력합니다. **설정 → 로컬 브라우저 연결**에서 현재 PC 브라우저를 로그아웃하거나 선택한 브라우저의 연결만 해제할 수 있습니다. 다른 브라우저의 로그인은 Gateway 재시작 후에도 유지됩니다. 이전 버전에서 페어링한 브라우저들은 공유 연결 하나로 표시됩니다. 각 브라우저를 개별 관리하려면 새로 페어링하세요. 이전 인증 방식을 쓰는 Gateway 버전으로 되돌리면 PC 브라우저는 다시 페어링해야 합니다.
 - 사이드바의 **프로젝트 등록(+)**에서 WSL 폴더를 등록하거나 GitHub 저장소를 복제합니다. 공개 저장소는 로그인 없이 사용할 수 있습니다. 비공개 저장소는 체크박스로 이번 복제에 호스트의 GitHub CLI 자격 증명 사용을 선택합니다.
@@ -102,18 +103,18 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 ## 성능과 복구 시험
 
-`make perf-native`는 전용 프로필의 두 실제 OpenCode와 로컬 결정적 모델을 사용해 세션 100개, 표시할 메시지 1만 개와 파일 1,100개에서 측정합니다. `make perf-soak`는 두 모델 스트림이 동시에 열린 시점부터 1시간 동안 실행하며 Native 이벤트 연결과 Gateway를 중단하고 복구합니다. 결과는 명령이 출력한 사용자 캐시의 전용 디렉터리에 저장합니다. 기존 세션을 그대로 두고 실행할 수 있습니다.
+`make perf-native`는 전용 프로필의 두 실제 OpenCode와 로컬 결정적 모델을 사용해 세션 100개, 표시할 메시지 1만 개와 파일 1,100개에서 측정합니다. `make perf-soak`는 두 모델 스트림이 동시에 열린 시점부터 1시간 동안 실행하며 Native 이벤트 연결과 Gateway를 중단하고 복구합니다. 결과는 명령이 출력한 사용자 캐시의 전용 디렉터리에 저장합니다. 기존 세션을 그대로 두고 실행할 수 있습니다. `make perf-stream`은 두 실제 Provider의 128KiB 한글 응답과 Gateway 재접속 후 본문 복구를 검증합니다.
 
 ## 로컬 릴리스 설치와 업데이트
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-현재 체크아웃에서 릴리스를 만들고 별도의 새 루트에 설치하는 예입니다. 아래 버전명과 경로는 로컬에서 선택할 수 있습니다. `--providers v1` 또는 `--providers v2`를 지정하면 해당 버전 하나만 준비합니다.
+아래 예시는 RC2를 별도의 새 루트에 설치합니다. 로컬에 검증된 릴리스 디렉터리가 이미 있으면 빌드 단계는 건너뜁니다. 소스를 수정한 뒤 새 패키지를 만들 때는 새 버전명을 사용하세요. 아래 버전명과 경로는 로컬에서 선택할 수 있습니다. `--providers v1` 또는 `--providers v2`를 지정하면 해당 버전 하나만 준비합니다.
 
 ```sh
-candidate="$HOME/.local/share/ez-code-releases/v0.1.0-rc.1"
+candidate="$HOME/.local/share/ez-code-releases/v0.1.0-rc.2"
 mkdir -p "$(dirname "$candidate")"
-./scripts/dev release build v0.1.0-rc.1 --commit HEAD --output "$candidate"
+./scripts/dev release build v0.1.0-rc.2 --commit HEAD --output "$candidate"
 
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-preview"
 ./scripts/dev release install "$candidate" --runtimes "$HOME/.local/share/ez-code-dev/runtimes" --providers both
@@ -125,13 +126,13 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-preview"
 
 ```sh
 ./scripts/dev release stage "$candidate"
-./scripts/dev release activate gateway v0.1.0-rc.1
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.1.0-rc.1
+./scripts/dev release activate daemon v0.1.0-rc.2
+./scripts/dev release activate gateway v0.1.0-rc.2
 ./scripts/dev release status
 ```
 
-Gateway는 기존 Daemon과 호환되는지 먼저 확인합니다. 열린 터미널이나 Agent 실행 중에도 Gateway만 교체하거나 `./scripts/dev release rollback gateway`로 이전 웹 버전을 복구할 수 있습니다. Daemon 교체는 새 작업 접수를 잠그고 Native 실행·백그라운드 Job·입력 요청·PTY·워크플로의 상태를 확인한 뒤 SQLite를 백업합니다.
+RC1에서 RC2로 올릴 때는 일반 메시지 수신 확인 기능이 추가된 Daemon을 먼저 활성화합니다. 이전 Gateway는 새 Daemon과 통신할 수 있습니다. Gateway만 바꾸는 다른 업데이트에서도 실행 중인 Daemon과의 호환성을 먼저 확인합니다. 열린 터미널이나 Agent 실행 중에도 Gateway만 교체하거나 `./scripts/dev release rollback gateway`로 이전 웹 버전을 복구할 수 있습니다. Daemon 교체는 새 작업 접수를 잠그고 Native 실행·백그라운드 Job·입력 요청·PTY·워크플로의 상태를 확인한 뒤 SQLite를 백업합니다.
 
 이전 Daemon과 레지스트리로 돌아가려면 `./scripts/dev release rollback daemon`을 사용하세요. 새 버전이 추가 작업을 접수한 경우 자동 복원을 보류하고 현재 DB와 백업을 보존합니다. 업데이트 도중 중단된 경우 `./scripts/dev release recover`로 트랜잭션을 복구합니다. Native 프로필과 대화 이력은 별도로 유지합니다. 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
 

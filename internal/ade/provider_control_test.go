@@ -1,6 +1,9 @@
 package ade
 
 import (
+	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -99,5 +102,33 @@ func TestNativeSelectionAndCatalogChanges(t *testing.T) {
 				t.Fatal("empty catalog must disable submission")
 			}
 		})
+	}
+}
+
+func TestFailedCustomLaunchReportsAttemptedProfile(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("EZ_CODE_INSTANCE_ROOT", root)
+	cfg := Config{ID: "local", Profile: filepath.Join(root, "profile"), Protocol: "v1", Executable: filepath.Join(root, "missing-executable")}
+	if err := os.MkdirAll(filepath.Join(cfg.Profile, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := &providerControl{config: cfg}
+	s := newState()
+	s.controls = map[string]*providerControl{cfg.ID: c}
+	cfg.NativeConfig = filepath.Join(cfg.Profile, "config", "custom.json")
+	data, err := json.Marshal([]Config{cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "providers.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.launch(context.Background(), c, t.TempDir(), ""); err == nil {
+		t.Fatal("missing config unexpectedly launched")
+	}
+	view := s.providerViews()[0]
+	if view["lifecycle"] != "failed" || view["demoProfile"] != false || view["nativeConfigFile"] != "custom.json" ||
+		view["configRegistry"] != filepath.Join(root, "providers.json") {
+		t.Fatalf("incorrect setup diagnostics: %v", view)
 	}
 }

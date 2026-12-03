@@ -144,6 +144,10 @@ def wait_for_choices():
             ):
                 return None
             assert child_agent not in provider["agents"], provider["agents"]
+            assert provider["demoProfile"] is False
+            assert provider["nativeConfigFile"] == "choice-fixture.json"
+            assert Path(provider["configRegistry"]) == root / "providers.json"
+            assert Path(provider["configDirectory"]) == root / "profiles" / provider["id"] / "config"
         return available
 
     return wait_until(

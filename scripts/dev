@@ -98,19 +98,24 @@ def free_port(avoid):
 def access():
     if (root / "access.json").exists():
         return read("access.json")
+    cfg = dict(Local=free_port(set()), Public=0)
+    save("access.json", cfg)
+    return cfg
+
+
+def tailnet_access(local):
     if ISOLATED:
-        cfg = dict(Local=free_port(set()), Public=0)
-        save("access.json", cfg)
-        return cfg
+        raise RuntimeError("별도 테스트 인스턴스는 localhost 전용입니다.")
     ts = get_json("tailscale", "status", "--json")
     node = ts["Self"]
-    if not node["Online"] or node.get("Tags"):
+    if not node["Online"] or node.get("Tags") or not node.get("DNSName"):
         raise RuntimeError("personal Tailscale device required")
     owner = ts["User"][str(node["UserID"])]["LoginName"]
     conf = serve_status()
     used = {int(x) for x in conf.get("TCP", {})}
     used.update(int(x.rsplit(":", 1)[1]) for x in conf.get("Web", {}))
     used.update(int(x.rsplit(":", 1)[1]) for x in conf.get("AllowFunnel", {}))
+    used.add(local)
     public = 19443
     while public in used:
         public += 1
@@ -123,15 +128,35 @@ def access():
         except OSError:
             pass
         public += 1
-    local = free_port({public})
-    cfg = dict(
+    return dict(
         Local=local,
         Public=public,
         DNS=node["DNSName"].rstrip("."),
         Owner=owner,
     )
-    save("access.json", cfg)
-    return cfg
+
+
+def change_access(mode):
+    previous = access()
+    if bool(previous.get("Public")) == (mode == "tailscale"):
+        urls(previous)
+        return
+    local = previous["Local"]
+    updated = tailnet_access(local) if mode == "tailscale" else dict(Local=local, Public=0)
+    live = bool(owned("gateway"))
+    if live:
+        subprocess.run([role_paths("gateway")[0], "check-ipc"], check=True)
+        stop("gateway")
+    save("access.json", updated)
+    if live:
+        try:
+            start("gateway", updated)
+        except (RuntimeError, OSError):
+            if mode == "tailscale":
+                save("access.json", previous)
+                start("gateway", previous)
+            raise
+    urls(updated)
 
 
 def start(role, cfg, *, hold=None, version=release.SELECTED):
@@ -256,6 +281,8 @@ def main():
         "status",
     ):
         commands.add_parser(name)
+    access_cmd = commands.add_parser("access", help="select localhost or optional Tailscale HTTPS")
+    access_cmd.add_argument("mode", choices=("local", "tailscale"))
     provider = commands.add_parser(
         "provider", help="manage Providers through the local daemon"
     )
@@ -288,6 +315,7 @@ def main():
         release.run(sys.modules[__name__], args)
         return
     if release.pending(root) and command in {
+        "access",
         "start",
         "restart",
         "stop",
@@ -295,10 +323,13 @@ def main():
         "stop-all",
     }:
         raise RuntimeError("Run scripts/dev release recover before changing processes")
-    if command in {"start", "restart"} and (root / "release-install.json").exists():
+    if command in {"start", "restart", "access"} and (root / "release-install.json").exists():
         raise RuntimeError(
             "Complete installation by repeating scripts/dev release install"
         )
+    if command == "access":
+        change_access(args.mode)
+        return
     if command == "check-idle":
         info = daemon_json("/ipc/update-readiness")
         if not info["ready"]:
