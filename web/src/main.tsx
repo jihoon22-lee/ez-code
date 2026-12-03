@@ -22,6 +22,7 @@ import {
   ProjectSettings,
   visibleProjects,
   type ProjectSort,
+  type ProjectSettingField,
 } from "./ProjectSettings";
 import { SessionCollection } from "./SessionCollection";
 import { ProviderSettings } from "./ProviderSettings";
@@ -182,6 +183,27 @@ function App() {
   };
   const projects = useStore((s) => s.projects),
     cloneRoot = useStore((s) => s.cloneRoot);
+  const [editingField, setEditingField] = useState<ProjectSettingField>();
+  const [projectNotice, setProjectNotice] = useState("");
+  const savingFavorites = useRef(new Set<string>());
+  function editProject(id: string, field?: ProjectSettingField) {
+    setEditingField(field);
+    setEditingID(id);
+  }
+  async function toggleFavorite(project: Project) {
+    if (savingFavorites.current.has(project.id)) return;
+    savingFavorites.current.add(project.id);
+    setProjectNotice("");
+    try {
+      // Registry events also carry changes made by other paired browsers.
+      await api("/api/projects/" + encodeURIComponent(project.id),
+        { favorite: !project.favorite }, undefined, "PATCH");
+    } catch (error) {
+      setProjectNotice(project.name + " · " + (error instanceof Error ? error.message : "즐겨찾기를 저장하지 못했습니다."));
+    } finally {
+      savingFavorites.current.delete(project.id);
+    }
+  }
   const editingProject = projects.find((p) => p.id === editingID);
   const removingProject = projects.find((p) => p.id === removingID);
   const [attentionScope, setAttentionScope] = useState<string | null>(null);
@@ -208,9 +230,10 @@ function App() {
     if (collection === "running") return providerOnline(providerByID.get(session.provider)) && running(session.status);
     return !project || session.project === project.id;
   }).sort((a, b) => b.updated - a.updated || a.key.localeCompare(b.key)), [sessions, collection, project, pins, providerByID]);
-  const rawSeen = useSeenSession(!providerSettings && !(mobileNav && narrow) ? key : "", active?.updated);
-  const seen = useMemo(() => readNumbers(rawSeen), [rawSeen]);
   const showTools = !!project && !providerSettings && dockOpen;
+  const reading = !providerSettings && !settingsMenu && attentionScope === null && !(narrow && (mobileNav || showTools));
+  const rawSeen = useSeenSession(reading ? key : "", active?.updated);
+  const seen = useMemo(() => readNumbers(rawSeen), [rawSeen]);
   const updateProjects = (changed: Project[]) => {
     useStore.setState((state) => {
       const next = new Map(state.projects.map((project) => [project.id, project]));
@@ -461,6 +484,9 @@ function App() {
           <Settings size={18} />
         </button>
       </header>
+      {projectNotice && <div className="project-notice" role="alert">
+        {projectNotice}<button onClick={() => setProjectNotice("")}>닫기</button>
+      </div>}
       <div className="layout">
         <aside>
           <nav className="shell-nav" aria-label="전체 탐색">
@@ -519,10 +545,18 @@ function App() {
             filterScope={JSON.stringify([groupBy, projectSearch, projectSort, status, query])}
             active={key} visible={!narrow || mobileNav} choose={choose} currentProject={project?.id}
             openProject={changeProject} create={(id) => create("", id, "")} pins={pins} seen={seen}
-            projectActions={(id) => [
-              { label: "프로젝트 설정", run: () => { setEditingID(id); } },
-              { label: "등록 해제", run: () => { setRemovingID(id); } }
-            ]}
+            projectActions={(id) => {
+              const target = projectByID.get(id);
+              if (!target) return [];
+              return [
+                { label: "이름 변경", run: () => editProject(id, "name") },
+                { label: target.favorite ? "즐겨찾기 해제" : "즐겨찾기 추가", run: () => void toggleFavorite(target) },
+                { label: "프로젝트 순서", run: () => editProject(id, "order") },
+                { label: "작업 경로 관리", run: () => editProject(id, "workspace") },
+                { label: "프로젝트 설정", run: () => editProject(id) },
+                { label: "등록 해제", run: () => setRemovingID(id) },
+              ];
+            }}
             sessionActions={(session) => [
               { label: pins[session.key] ? "고정 해제" : "세션 고정", run: () => {
                 const next = readNumbers(localStorage.getItem("ez.pins") ?? "");
@@ -607,7 +641,7 @@ function App() {
                   >
                     <FolderGit2 size={14} /> 작업 경로 도구
                   </button>
-                  <button type="button" onClick={() => setEditingID(project.id)}>
+                  <button type="button" onClick={() => editProject(project.id)}>
                     <Settings size={14} /> 프로젝트 설정
                   </button>
                   <button className="unlink" onClick={() => setRemovingID(project.id)}>
@@ -687,6 +721,7 @@ function App() {
         <ProjectSettings
           key={editingProject.id}
           project={editingProject}
+          initialField={editingField}
           providers={providers}
           close={() => setEditingID("")}
           update={(project) => updateProjects([project])}

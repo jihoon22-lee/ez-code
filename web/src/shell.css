@@ -127,3 +127,5 @@ aside { padding: 16px 10px 8px; width: clamp(238px, 19vw, 310px); }
 
 .tools-sheet .line > h2 { margin-right: auto; }
 .workspace-context select { display: block; width: 100%; min-width: 0; }
+
+.project-notice { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; background: var(--danger-bg); color: var(--danger); }

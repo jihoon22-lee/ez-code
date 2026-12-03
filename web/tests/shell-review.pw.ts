@@ -44,6 +44,14 @@ test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널
     projects.push(await response.json());
   }
   const snapshot = async (): Promise<Snapshot> => (await page.request.get(base + "/api/state")).json();
+  const projectRow = page.getByRole("button", { name: names[0] + " 개요", exact: true });
+  await projectRow.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "즐겨찾기 추가" }).click();
+  await expect(projectRow.locator("[aria-label=즐겨찾기]")).toBeVisible();
+  await projectRow.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "이름 변경" }).click();
+  await expect(page.getByRole("textbox", { name: "프로젝트 이름" })).toBeFocused();
+  await page.keyboard.press("Escape");
   const c = await page.request.post(base + "/api/sessions", { headers, data: { project: projects[2].id,
     workspace: projects[2].workspaces[0].id, provider: "provider-v2", model: "demo/demo", agent: "build", title: "색상 토큰 정리" } });
   expect(c.ok()).toBeTruthy();

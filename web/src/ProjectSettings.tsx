@@ -117,15 +117,19 @@ function Choice({
   );
 }
 
+export type ProjectSettingField = "name" | "order" | "workspace";
+
 export function ProjectSettings({
   project,
   providers,
   close,
   update,
+  initialField,
 }: {
   project: Project;
   providers: Provider[];
   close: () => void;
+  initialField?: ProjectSettingField;
   update: (project: Project) => void;
 }) {
   const [original, setOriginal] = useState(() => settings(project));
@@ -136,6 +140,7 @@ export function ProjectSettings({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const operation = useRef(false);
+  const initialInput = useRef<HTMLInputElement>(null);
   const defaults = providers.find(
     (provider) => provider.id === draft.defaultProvider,
   );
@@ -173,6 +178,13 @@ export function ProjectSettings({
       <DialogContent
         title="프로젝트 설정"
         className="modal project-settings-modal"
+        onOpenAutoFocus={(event) => {
+          if (initialInput.current) {
+            event.preventDefault();
+            initialInput.current.focus();
+            if (initialField === "name") initialInput.current.select();
+          }
+        }}
       >
         <form
           onSubmit={(e) => {
@@ -197,6 +209,7 @@ export function ProjectSettings({
             프로젝트 이름
             <input
               required
+              ref={initialField === "name" ? initialInput : undefined}
               value={draft.name}
               onChange={(e) => edit("name", e.target.value)}
               disabled={!!busy}
@@ -215,6 +228,7 @@ export function ProjectSettings({
             <label>
               프로젝트 순서
               <input
+                ref={initialField === "order" ? initialInput : undefined}
                 type="number"
                 min={0}
                 max={2_147_483_647}
@@ -351,6 +365,7 @@ export function ProjectSettings({
               추가할 작업 경로
               <input
                 required
+                ref={initialField === "workspace" ? initialInput : undefined}
                 value={directory}
                 disabled={!!busy}
                 onChange={(e) => setDirectory(e.target.value)}

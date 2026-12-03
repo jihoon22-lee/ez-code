@@ -12,7 +12,7 @@ import {
   type Range,
 } from "@tanstack/react-virtual";
 import { ActionMenu, type MenuAction } from "./ui/action-menu";
-import { Activity, ChevronRight, FolderGit2, GitBranch, MessageSquare, Plus, Pin } from "lucide-react";
+import { Activity, ChevronRight, FolderGit2, GitBranch, MessageSquare, Plus, Pin, Star } from "lucide-react";
 import {
   observedSessionStatus,
   statusOptions,
@@ -330,7 +330,7 @@ export function SessionSidebar({
         </button>
         <button className="session-group" title={row.description} data-current={currentProject === id}
           aria-label={row.name + " 개요"} onClick={() => openProject(id)}>
-          <FolderGit2 size={15} /><span>{row.name}</span><small>{row.count}</small>
+          <FolderGit2 size={15} /><span>{row.name}</span>{projectByID.get(id)?.favorite && <Star size={12} aria-label="즐겨찾기" />}<small>{row.count}</small>
         </button>
         <button className="tree-add" onClick={() => create(id)} aria-label={row.name + " 새 세션"}><Plus size={14} /></button>
       </ActionMenu>;
