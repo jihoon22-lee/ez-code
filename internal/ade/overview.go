@@ -126,6 +126,10 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		workspaces = []Workspace{work}
 	}
 	for _, workspace := range workspaces {
+		if s.workflows.active(project.ID, workspace.ID) {
+			http.Error(w, "이 작업 경로의 워크플로를 마친 후 등록을 해제하세요.", 409)
+			return
+		}
 		if s.surfaces.hasPending(project.ID, workspace.ID) {
 			http.Error(w, "화면 입력 요청에 응답하거나 작업을 종료한 후 등록을 해제하세요.", 409)
 			return

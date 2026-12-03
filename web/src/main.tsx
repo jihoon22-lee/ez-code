@@ -63,6 +63,9 @@ import {
 } from "./state";
 import "./style.css";
 
+const WorkflowList = lazy(() =>
+  import("./Workflows").then(({ WorkflowList }) => ({ default: WorkflowList })),
+);
 const WorkspaceTools = lazy(() =>
   import("./WorkspaceTools").then((module) => ({ default: module.WorkspaceTools })),
 );
@@ -936,6 +939,7 @@ function App() {
                       openAttention={() => setAttentionScope(session.key)}
                       openProviderSettings={openProviderSettings}
                       openWorkspaceTools={owner ? (trigger) => openTools(owner.id, trigger, session) : undefined}
+                      openWorkflowSession={choose}
                       newSession={(provider) => create(provider, session.project)}
                     />
                   );
@@ -993,6 +997,11 @@ function App() {
                 openProject={changeProject}
                 openSession={choose}
               />
+              {!project && (
+                <Suspense fallback={null}>
+                  <WorkflowList key={generation} events={liveEvents} projects={projects} openSession={choose} />
+                </Suspense>
+              )}
               {!project && (
                 <GlobalTasks
                   events={liveEvents}

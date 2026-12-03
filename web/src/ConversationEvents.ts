@@ -8,6 +8,7 @@ const summaries = [
   "remove",
   "execution",
   "attention",
+  "workflow",
   "resync",
 ];
 
