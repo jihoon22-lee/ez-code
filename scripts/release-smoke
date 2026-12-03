@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -119,6 +120,18 @@ def main():
         source = root / "source"
         checkout_commit(REPO, revision, source)
         outputs = artifacts(source, root)
+        # Exercise the public distribution format in the same install/rollback
+        # scenarios as a local build, including the shipped control program.
+        public = root / "public"
+        public.mkdir()
+        subprocess.run([REPO / "scripts/package-release.py", outputs[0], public], check=True)
+        subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=public, check=True)
+        archive, = public.glob("*.tar.gz")
+        with tarfile.open(archive, "r:gz") as tar:
+            tar.extractall(public, filter="data")
+        bundle = public / archive.name.removesuffix(".tar.gz")
+        subprocess.run([bundle / "scripts/dev", "--help"], cwd=public, check=True, stdout=subprocess.DEVNULL)
+        outputs[0] = bundle / "app"
         selections = (
             ("both", "v1", "v2") if args.providers == "all" else (args.providers,)
         )

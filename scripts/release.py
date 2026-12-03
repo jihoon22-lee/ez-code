@@ -391,38 +391,7 @@ def stage(root, directory):
     return manifest["version"]
 
 
-def install(dev, args):
-    require(
-        dev.ISOLATED and os.environ.get("EZ_CODE_INSTANCE_ROOT"),
-        "Install requires an explicit dedicated EZ_CODE_INSTANCE_ROOT",
-    )
-    root = dev.root
-    allowed = {"control.lock", "release-install.json"}
-    marker = root / "release-install.json"
-    require(
-        marker.exists() or set(item.name for item in root.iterdir()) <= allowed,
-        "Install requires a fresh dedicated instance root",
-    )
-    require(
-        not dev.owned("daemon") and not dev.owned("gateway"), "This instance is running"
-    )
-    manifest = verify(Path(args.artifact).resolve(strict=True))
-    target = manifest["version"]
-    source = Path(args.runtimes).resolve(strict=True)
-    request = {"release": target, "runtimes": str(source), "providers": args.providers}
-    selected = (
-        PROVIDER_VERSIONS
-        if args.providers == "both"
-        else {args.providers: PROVIDER_VERSIONS[args.providers]}
-    )
-    if marker.exists():
-        recorded = read(marker)
-        recorded.setdefault("providers", "both")
-        require(
-            recorded == request,
-            "An incomplete installation has different inputs",
-        )
-    atomic_json(marker, request)
+def link_pinned_runtimes(root, source, selected):
     runtimes = root / "runtimes"
     runtimes.mkdir(exist_ok=True)
     for version in selected.values():
@@ -454,6 +423,8 @@ def install(dev, args):
                 f"Native runtime checksum mismatch for {name}",
             )
         link = runtimes / name
+        if link == runtime:
+            continue
         if link.is_symlink():
             require(
                 link.resolve(strict=True) == runtime, "Existing runtime link differs"
@@ -461,6 +432,46 @@ def install(dev, args):
         else:
             link.symlink_to(runtime, target_is_directory=True)
     sync_directory(runtimes)
+
+
+def install(dev, args):
+    require(
+        os.environ.get("EZ_CODE_INSTANCE_ROOT"),
+        "Install requires an explicit dedicated EZ_CODE_INSTANCE_ROOT",
+    )
+    root = dev.root
+    allowed = {"control.lock", "release-install.json"}
+    marker = root / "release-install.json"
+    require(
+        marker.exists() or set(item.name for item in root.iterdir()) <= allowed,
+        "Install requires a fresh dedicated instance root",
+    )
+    require(
+        not dev.owned("daemon") and not dev.owned("gateway"), "This instance is running"
+    )
+    manifest = verify(Path(args.artifact).resolve(strict=True))
+    target = manifest["version"]
+    source = Path(args.runtimes).resolve(strict=True) if args.runtimes else None
+    request = {
+        "release": target,
+        "runtimes": str(source) if source is not None else None,
+        "providers": args.providers,
+    }
+    selected = (
+        PROVIDER_VERSIONS
+        if args.providers == "both"
+        else {args.providers: PROVIDER_VERSIONS[args.providers]}
+    )
+    if marker.exists():
+        recorded = read(marker)
+        recorded.setdefault("providers", "both")
+        require(
+            recorded == request,
+            "An incomplete installation has different inputs",
+        )
+    atomic_json(marker, request)
+    if source is not None:
+        link_pinned_runtimes(root, source, selected)
     stage(root, args.artifact)
     subprocess.run(
         [dev.repo / "scripts/setup-dev-providers.py", "--providers", args.providers],
@@ -930,7 +941,9 @@ def add_commands(commands):
     build_parser.add_argument("--output", required=True)
     install_parser = actions.add_parser("install")
     install_parser.add_argument("artifact")
-    install_parser.add_argument("--runtimes", required=True)
+    install_parser.add_argument(
+        "--runtimes", help="reuse verified pins from this directory (default: download into the instance)"
+    )
     install_parser.add_argument(
         "--providers",
         choices=(*PROVIDER_VERSIONS, "both"),

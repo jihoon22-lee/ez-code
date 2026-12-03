@@ -302,12 +302,32 @@ def check_single_provider(args):
     protocol = args.providers
     version = PROVIDER_VERSIONS[protocol]
     runtime = f"opencode-v{version}"
-    with tempfile.TemporaryDirectory(prefix="ez-release-one-pin-") as directory:
-        runtimes = Path(directory)
-        (runtimes / runtime).symlink_to((args.runtimes / runtime).resolve(strict=True))
-        command(
-            "install", args.baseline, "--runtimes", runtimes, "--providers", protocol
-        )
+    if protocol == "v2":
+        # Simulate a failed first download, then retry the exact request.
+        # No installed or shared runtime is available in this instance.
+        install = [CONTROL, "release", "install", args.baseline, "--providers", protocol]
+        with tempfile.TemporaryDirectory(prefix="ez-release-offline-") as tools:
+            curl = Path(tools) / "curl"
+            curl.write_text("#!/bin/sh\nexit 22\n")
+            curl.chmod(0o700)
+            result = subprocess.run(
+                install, env={**os.environ, "PATH": tools + os.pathsep + os.environ["PATH"]},
+                capture_output=True, text=True,
+            )
+            assert result.returncode != 0, result.stdout
+        assert (ROOT / "release-install.json").is_file()
+        assert not (ROOT / "release-daemon.json").exists()
+        command("install", args.baseline, "--providers", "both", fail="different inputs")
+        command("install", args.baseline, "--providers", protocol)
+        assert not (ROOT / "runtimes" / runtime).is_symlink()
+    else:
+        with tempfile.TemporaryDirectory(prefix="ez-release-one-pin-") as directory:
+            runtimes = Path(directory)
+            (runtimes / runtime).symlink_to((args.runtimes / runtime).resolve(strict=True))
+            command(
+                "install", args.baseline, "--runtimes", runtimes, "--providers", protocol
+            )
+    command("install", args.baseline, "--providers", protocol, fail="fresh dedicated")
     config = json.loads((ROOT / "providers.json").read_text())
     assert [(row["protocol"], row["version"]) for row in config] == [
         (protocol, version)
