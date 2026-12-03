@@ -289,3 +289,53 @@ func TestWorkspaceWritesWithIntentionallyStoppedOtherProvider(t *testing.T) {
 		t.Fatal("unconfirmed Provider state allowed a writer")
 	}
 }
+
+func TestWorkflowWriterReleasesAfterSiblingWorkspaceReclaimed(t *testing.T) {
+	s, w := testWorkflowState(t)
+	project := s.projects["source"]
+	source := project.Workspaces[0]
+	first := Workspace{ID: "first-child", Directory: t.TempDir()}
+	second := Workspace{ID: "second-child", Directory: t.TempDir()}
+	project.Workspaces = append(project.Workspaces, first, second)
+	s.projects[project.ID] = project
+	destination := func(workspace Workspace) workflowStep {
+		return workflowStep{workflowStepRef: workflowStepRef{Workspace: workspace.ID}, Project: project.ID, Directory: workspace.Directory}
+	}
+	firstDest, secondDest := destination(first), destination(second)
+	ctx := context.Background()
+	wf := workflowStored{
+		Scope: workflowScope{Source: workflowSession{Project: project.ID, Workspace: source.ID}, Steps: []workflowStep{firstDest, secondDest}},
+		Record: workflowRecord{ID: "cancelled-parallel", Parallel: true, Status: "cancelled", Tasks: []workflowTask{
+			{ID: "first-task", Status: "cancelled", Destination: firstDest},
+			{ID: "second-task", Status: "cancelled", Destination: secondDest},
+		}},
+	}
+	if err := w.insert(ctx, wf); err != nil {
+		t.Fatal(err)
+	}
+	physical, err := workspacePhysical(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.registry.db.Exec("INSERT INTO workflow_write_leases(physical,workflow,task,project,workspace) VALUES(?,?,?,?,?)", physical, wf.Record.ID, "second-task", project.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The first lease is already gone and reclaim detached only the first child.
+	project.Workspaces = []Workspace{source, second}
+	s.projects[project.ID] = project
+	// An unverifiable physical identity must still retain its own lease.
+	if _, err := s.registry.db.Exec("UPDATE workflow_write_leases SET physical='different'"); err != nil {
+		t.Fatal(err)
+	}
+	w.releaseCompletedWrites(ctx)
+	if reserved, err := w.workspaceReserved(ctx, second); err != nil || !reserved {
+		t.Fatalf("unverified lease was removed: %v, %v", reserved, err)
+	}
+	if _, err := s.registry.db.Exec("UPDATE workflow_write_leases SET physical=?", physical); err != nil {
+		t.Fatal(err)
+	}
+	w.releaseCompletedWrites(ctx)
+	if reserved, err := w.workspaceReserved(ctx, second); err != nil || reserved {
+		t.Fatalf("settled sibling lease was not removed: %v, %v", reserved, err)
+	}
+}

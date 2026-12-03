@@ -12,7 +12,10 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+
+from profile_refresh import recover_v1_refresh, swap_v1_refresh
 
 release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
 os.umask(0o077)
@@ -71,6 +74,18 @@ def package_metadata(path):
     return value if isinstance(value, dict) else {}
 
 
+@contextmanager
+def v1_refresh_lock():
+    with (root / "daemon.lock").open("a") as daemon_lock:
+        try:
+            fcntl.flock(daemon_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as err:
+            raise RuntimeError(
+                "Stop the idle Daemon before refreshing the managed V1 plugin SDK"
+            ) from err
+        yield
+
+
 def prepare_v1_dependencies(profile, env):
     # V1 installs its plugin SDK in the config directory on first use. Resolve it
     # before serving so cold dependency installation cannot block the event loop.
@@ -80,10 +95,29 @@ def prepare_v1_dependencies(profile, env):
     if target.resolve() != target or receipt.parent.resolve() != receipt.parent:
         return
     target.mkdir(exist_ok=True)
+    modules = target / "node_modules"
+    stage = receipt.parent / "ez-code-v1-refresh"
+    destinations = [
+        ("node_modules", modules),
+        ("package.json", target / "package.json"),
+        ("package-lock.json", target / "package-lock.json"),
+        ("receipt", receipt),
+    ]
+    if stage.is_symlink():
+        raise RuntimeError("Managed V1 SDK refresh path is a symbolic link")
+    if stage.exists():
+        with v1_refresh_lock():
+            recover_v1_refresh(stage, destinations)
     # Recognize the previous shipped profile without replacing user manifests.
     legacy = {
         "package.json": "c7a38fad99f6e0b88d15121be4bf7aa9930d39f3d194dd20bac6109079461001",
         "package-lock.json": "8879e00ad6d9a0ab35babb838587175122a289ef71b7d6bbe4516131f588106e",
+    }
+    # Native's original dependency-only manifest resolved the same SDK graph
+    # before ez-code added its own package name. Match those exact files too.
+    first_native = {
+        "package.json": "1637175c728b04a5a3ed2168ea620d7e775f9aa92c302caaf50f725b26de8b52",
+        "package-lock.json": "2a6e204e38db23c6010cab96a3608505362f44db3fea1344989a07fffec7f9b0",
     }
     checksums = {name: checksum(source / name) for name in legacy}
     previous_receipt = package_metadata(receipt) if not receipt.is_symlink() else {}
@@ -92,10 +126,14 @@ def prepare_v1_dependencies(profile, env):
         if path.is_symlink() or (
             path.exists()
             and checksum(path)
-            not in (legacy[name], checksums[name], previous_receipt.get(name))
+            not in (
+                legacy[name],
+                first_native[name],
+                checksums[name],
+                previous_receipt.get(name),
+            )
         ):
             return
-    modules = target / "node_modules"
     expected = json.loads((source / "package.json").read_text())["overrides"]
     expected.update({"@opencode-ai/plugin": "1.19.6", "@opencode-ai/sdk": "1.19.6"})
     if (
@@ -120,15 +158,9 @@ def prepare_v1_dependencies(profile, env):
         "NPM_CONFIG_USERCONFIG": "/dev/null",
         "NPM_CONFIG_GLOBALCONFIG": str(profile / "config/npm-global.conf"),
     }
-    with (root / "daemon.lock").open("a") as daemon_lock:
+    with v1_refresh_lock():
+        stage.mkdir(mode=0o700)
         try:
-            fcntl.flock(daemon_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as err:
-            raise RuntimeError(
-                "Stop the idle Daemon before refreshing the managed V1 plugin SDK"
-            ) from err
-        with tempfile.TemporaryDirectory(dir=target) as scratch:
-            stage = Path(scratch)
             for name in legacy:
                 shutil.copyfile(source / name, stage / name)
             subprocess.run(
@@ -137,20 +169,11 @@ def prepare_v1_dependencies(profile, env):
                 env=npm_env,
                 check=True,
             )
-            previous_modules = stage / "old-node_modules"
-            if modules.exists() or modules.is_symlink():
-                modules.rename(previous_modules)
-            try:
-                (stage / "node_modules").rename(modules)
-            except OSError:
-                if previous_modules.exists() or previous_modules.is_symlink():
-                    previous_modules.rename(modules)
-                raise
-            for name in legacy:
-                (stage / name).replace(target / name)
-            staged_receipt = stage / "receipt"
-            staged_receipt.write_text(json.dumps(checksums) + "\n")
-            staged_receipt.replace(receipt)
+            (stage / "receipt").write_text(json.dumps(checksums) + "\n")
+        except BaseException:
+            shutil.rmtree(stage)
+            raise
+        swap_v1_refresh(stage, destinations)
 
 
 before = original_state()
