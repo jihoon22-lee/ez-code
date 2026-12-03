@@ -109,6 +109,17 @@ export class ConversationEvents extends EventTarget {
         if (type === "snapshot" || type === "resync") resetPanels();
       });
     }
+    source.addEventListener("surface", (event) => {
+      if (!current()) return;
+      try {
+        const { key, providerEpoch } = JSON.parse(event.data) as DetailPayload;
+        if ([...this.interests].some((interest) => interest.session === key && interest.epoch === providerEpoch)) {
+          this.dispatchEvent(new CustomEvent("scoped:surface", { detail: key }));
+        }
+      } catch {
+        // The next snapshot or reconnect will reconcile visible panels.
+      }
+    });
     source.addEventListener("detail", (event) => {
       if (!current()) return;
       const { key, providerEpoch, messageID } = JSON.parse(

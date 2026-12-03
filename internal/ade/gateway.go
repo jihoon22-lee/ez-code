@@ -93,7 +93,7 @@ func daemonTransport() *http.Transport {
 	}}
 }
 
-var gatewayFeatures = []string{"sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals"}
+var gatewayFeatures = []string{"sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces"}
 
 func checkIPC(ctx context.Context, tr *http.Transport) error {
 	client := http.Client{Transport: tr, Timeout: 8 * time.Second}

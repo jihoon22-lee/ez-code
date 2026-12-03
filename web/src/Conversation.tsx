@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 import {
   Activity,
@@ -76,6 +76,8 @@ function editDraft(key: string, text: string) {
   }
 }
 
+const SessionInsights = lazy(() => import("./WorkInsights").then(({ SessionInsights }) => ({ default: SessionInsights })));
+
 export function Conversation({
   session,
   provider,
@@ -106,6 +108,7 @@ export function Conversation({
   newSession: (provider: string) => void;
 }) {
   const key = session.key;
+  const [insights, showInsights] = useState(false);
   const scope = sessionConnection(useStore.getState(), key);
   const history = useConversationHistory(
     key,
@@ -246,6 +249,11 @@ export function Conversation({
           </span>
         </button>
       )}
+      <button type="button" className="attention-session-link" aria-expanded={insights}
+        onClick={() => showInsights(!insights)}>세션 인사이트</button>
+      {insights && <Suspense fallback="불러오는 중">
+        <SessionInsights key={generation + ":" + key} session={key} scope={scope} events={events} />
+      </Suspense>}
       <SessionExecution events={events} generation={generation} session={key} />
       {scope ? (
         <>

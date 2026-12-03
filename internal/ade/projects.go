@@ -168,7 +168,7 @@ func (r *projectRegistry) migrate(demo string) error {
 	case stored != r.host:
 		return errors.New("이 등록 목록은 다른 호스트에 속합니다. 이 호스트에서 프로젝트를 등록하세요.")
 	}
-	if version > 3 {
+	if version > 4 {
 		return errors.New("project database version is newer than this daemon")
 	}
 	switch version {
@@ -181,16 +181,24 @@ func (r *projectRegistry) migrate(demo string) error {
 		if _, err = tx.Exec("ALTER TABLE workspaces ADD COLUMN previous_project TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
-	case 3:
+	case 4:
 		return tx.Commit()
 	}
-	if err = migrateProjectSettings(tx); err != nil {
+	if version < 3 {
+		if err = migrateProjectSettings(tx); err != nil {
+			return err
+		}
+		if err = initImportTables(tx); err != nil {
+			return err
+		}
+	}
+	if err = initSurfaceTables(tx); err != nil {
 		return err
 	}
-	if err = initImportTables(tx); err != nil {
+	if err = initPlanTable(tx); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("PRAGMA user_version=3"); err != nil {
+	if _, err = tx.Exec("PRAGMA user_version=4"); err != nil {
 		return err
 	}
 	return tx.Commit()
