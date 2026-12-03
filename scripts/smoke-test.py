@@ -1,68 +1,19 @@
 #!/usr/bin/env python3
 """Live acceptance check. Only terminate the verified development gateway."""
 
-import http.client
 import json
-import os
-import signal
 import subprocess
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, wait_until
+from instance import ISOLATED, wait_until, identities, kill_gateway, gateway, gateway_cookie, gateway_json
 from instance import ROOT as root
 from instance import daemon_json as api
 
 control = Path(__file__).with_name("dev")
 if not ISOLATED:
     raise SystemExit("Use make smoke to run in a private test instance")
-binary = root / "build/ez-code"
-
-
-def identities():
-    ipc = api("/ipc")
-    return (
-        ipc["pid"],
-        ipc["epoch"],
-        [(p["id"], p["pid"], p["epoch"]) for p in api("/api/state")["providers"]],
-    )
-
-
-def kill_gateway():
-    item = json.loads((root / "gateway.pid").read_text())
-    pid = item["pid"]
-    process = Path("/proc") / str(pid)
-    assert process.joinpath("cmdline").read_bytes().split(b"\0")[:2] == [
-        os.fsencode(binary),
-        b"gateway",
-    ]
-    assert (
-        process.joinpath("stat").read_text().rsplit(")", 1)[1].split()[19]
-        == item["start"]
-    )
-    os.kill(pid, signal.SIGKILL)
-
-
-def gateway():
-    access = json.loads((root / "access.json").read_text())
-    assert not access.get("Public"), "Smoke requires a loopback-only Gateway"
-    return http.client.HTTPConnection("127.0.0.1", access["Local"], timeout=10)
-
-
-def gateway_cookie():
-    return "ez_session=" + (root / "gateway-cookie").read_text().strip()
-
-
-def gateway_json(path):
-    conn = gateway()
-    try:
-        conn.request("GET", path, headers={"Cookie": gateway_cookie()})
-        response = conn.getresponse()
-        assert response.status == 200, (path, response.status)
-        return json.loads(response.read())
-    finally:
-        conn.close()
 
 
 def observe_event(key, kind, cursor="", matches=lambda _: True):

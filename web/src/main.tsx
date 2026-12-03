@@ -1127,6 +1127,7 @@ function App() {
             project={toolsProject}
             initial={toolsTarget.workspace}
             session={toolsSession?.title}
+            sessionKey={toolsSession?.key}
             close={() => setToolsTarget(undefined)}
             returnFocus={() => toolsTrigger.current?.focus()}
           />

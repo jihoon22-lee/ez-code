@@ -11,6 +11,9 @@ import (
 
 func main() {
 	syscall.Umask(0077)
+	if len(os.Args) == 2 && os.Args[1] == "terminal-helper" {
+		os.Exit(ade.RunTerminalHelper())
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()
 	var err error

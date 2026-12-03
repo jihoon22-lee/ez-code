@@ -1,0 +1,218 @@
+package ade
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeTerminalProcess struct {
+	pipe   *io.PipeReader
+	output *io.PipeWriter
+	wait   chan int
+	mu     sync.Mutex
+	input  []byte
+	size   terminalSize
+}
+
+func fakeTerminal(cols, rows uint16) *fakeTerminalProcess {
+	r, w := io.Pipe()
+	return &fakeTerminalProcess{pipe: r, output: w, wait: make(chan int, 1), size: terminalSize{cols, rows}}
+}
+
+func (p *fakeTerminalProcess) Read(data []byte) (int, error) {
+	return p.pipe.Read(data)
+}
+func (p *fakeTerminalProcess) Write(data []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.input = append(p.input, data...)
+	return len(data), nil
+}
+func (p *fakeTerminalProcess) Resize(cols, rows uint16) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.size = terminalSize{cols, rows}
+	return nil
+}
+func (p *fakeTerminalProcess) Close() error {
+	return p.output.Close()
+}
+func (p *fakeTerminalProcess) Wait() (int, error) {
+	return <-p.wait, nil
+}
+
+func setupTerminalRoutes(t *testing.T) (*State, *http.ServeMux, chan *fakeTerminalProcess) {
+	t.Helper()
+	s := newState()
+	s.projects["project-a"] = Project{ID: "project-a", Workspaces: []Workspace{{ID: "a", Directory: "/safe/a"}, {ID: "sibling", Directory: "/safe/sibling"}}}
+	s.projects["project-b"] = Project{ID: "project-b", Workspaces: []Workspace{{ID: "b", Directory: "/safe/b"}}}
+	s.sessions["provider~linked"] = Session{Key: "provider~linked", Project: "project-a", Workspace: "a"}
+	processes := make(chan *fakeTerminalProcess, terminalActiveLimit)
+	s.terminals = newTerminalRegistry("daemon-epoch", func(workspace Workspace, cols, rows uint16) (terminalProcess, error) {
+		if workspace.Directory != "/safe/a" {
+			t.Errorf("unexpected workspace %+v", workspace)
+		}
+		process := fakeTerminal(cols, rows)
+		processes <- process
+		return process, nil
+	})
+	mux := http.NewServeMux()
+	s.terminalRoutes(mux)
+	return s, mux, processes
+}
+
+func terminalRequest(t *testing.T, mux *http.ServeMux, method, path, body string, status int) *httptest.ResponseRecorder {
+	t.Helper()
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(method, path, strings.NewReader(body)))
+	if response.Code != status {
+		t.Fatalf("%s %s: HTTP %d, want %d: %s", method, path, response.Code, status, response.Body)
+	}
+	return response
+}
+
+func createFixtureTerminal(t *testing.T, mux *http.ServeMux) terminalView {
+	t.Helper()
+	response := terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals",
+		`{"session":"provider~linked","cols":90,"rows":24}`, 201)
+	var view terminalView
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Session != "provider~linked" || view.Workspace != "a" || view.Project != "project-a" ||
+		view.Epoch != "daemon-epoch" || view.Status != "running" || view.ID == "" {
+		t.Fatalf("invalid terminal view %+v", view)
+	}
+	return view
+}
+
+func waitForTerminal(t *testing.T, terminal *terminalSession) {
+	t.Helper()
+	select {
+	case <-terminal.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("terminal wasn't reaped")
+	}
+}
+
+func TestTerminalRoutesKeepWorkspaceEpochAndActiveClose(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	terminalRequest(t, mux, "POST", "/api/workspaces/sibling/terminals", `{"session":"provider~linked"}`, 404)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	target := "/api/workspaces/a/terminals/" + view.ID
+	terminalRequest(t, mux, "POST", target+"/input", `{"epoch":"old","data":"YWJj"}`, 409)
+	terminalRequest(t, mux, "POST", "/api/workspaces/b/terminals/"+view.ID+"/input",
+		`{"epoch":"daemon-epoch","data":"YWJj"}`, 404)
+	terminalRequest(t, mux, "POST", target+"/input", `{"epoch":"daemon-epoch","data":"YWJjAA=="}`, 204)
+	terminalRequest(t, mux, "POST", target+"/resize", `{"epoch":"daemon-epoch","cols":110,"rows":32}`, 204)
+	terminalRequest(t, mux, "POST", target+"/resize", `{"epoch":"daemon-epoch","cols":900,"rows":32}`, 400)
+	if !bytes.Equal(process.input, []byte{'a', 'b', 'c', 0}) || process.size != (terminalSize{110, 32}) {
+		t.Fatalf("input/resize mismatch: %q %+v", process.input, process.size)
+	}
+
+	terminalRequest(t, mux, "DELETE", target+"?epoch=daemon-epoch", "", 204)
+	if active := s.terminals.active("a"); len(active) != 1 || active[0].Status != "closing" {
+		t.Fatalf("closing terminal disappeared before reap: %+v", active)
+	}
+	if len(s.terminals.active("b")) != 0 {
+		t.Fatal("active terminal leaked to another workspace")
+	}
+	terminalRequest(t, mux, "POST", target+"/input", `{"epoch":"daemon-epoch","data":"YWJj"}`, 409)
+	process.wait <- 130
+	terminal := s.terminals.lookup("a", view.ID)
+	waitForTerminal(t, terminal)
+	final := terminal.snapshot()
+	if final.Status != "exited" || final.ExitCode == nil || *final.ExitCode != 130 || len(s.terminals.active()) != 0 {
+		t.Fatalf("unexpected settled terminal %+v", final)
+	}
+	terminalRequest(t, mux, "DELETE", target+"?epoch=daemon-epoch", "", 204)
+}
+
+func TestTerminalReplayGapAndLastEventID(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	data := append(bytes.Repeat([]byte("01234567"), (terminalReplayCapacity+32)/8), []byte("last byte")...)
+	if _, err := process.output.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	_ = process.Close()
+	process.wait <- 0
+	waitForTerminal(t, s.terminals.lookup("a", view.ID))
+
+	url := "/api/workspaces/a/terminals/" + view.ID + "/events?epoch=daemon-epoch"
+	full := terminalRequest(t, mux, "GET", url, "", 200).Body.String()
+	if !strings.Contains(full, "event: gap\ndata: {\"first\":41}") || !strings.Contains(full, "event: status") {
+		t.Fatalf("missing replay gap or state: %q", full[:min(100, len(full))])
+	}
+	request := httptest.NewRequest("GET", url+"&cursor=0", nil)
+	request.Header.Set("Last-Event-ID", "262176")
+	resumed := httptest.NewRecorder()
+	mux.ServeHTTP(resumed, request)
+	if resumed.Code != 200 || strings.Contains(resumed.Body.String(), "event: gap") ||
+		!strings.Contains(resumed.Body.String(), base64.StdEncoding.EncodeToString([]byte("last byte"))) {
+		t.Fatalf("unexpected resumed stream %d: %s", resumed.Code, resumed.Body.String())
+	}
+	terminalRequest(t, mux, "GET", url+"&cursor=999999", "", 409)
+}
+
+func TestTerminalStreamDoesNotHoldWorkspaceRegistration(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	req, err := http.NewRequestWithContext(context.Background(), "GET",
+		server.URL+"/api/workspaces/a/terminals/"+view.ID+"/events?epoch=daemon-epoch", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	lock := s.projectLock("project-a")
+	if !lock.TryLock() {
+		t.Fatal("SSE request prevented project lifecycle locking")
+	}
+	lock.Unlock()
+	_ = process.Close()
+	process.wait <- 0
+	waitForTerminal(t, s.terminals.lookup("a", view.ID))
+}
+
+func TestTerminalWorkspaceLimitReleasesOnlyAfterReap(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	views := make([]terminalView, terminalWorkspaceLimit)
+	runners := make([]*fakeTerminalProcess, terminalWorkspaceLimit)
+	for i := range views {
+		views[i], runners[i] = createFixtureTerminal(t, mux), <-processes
+	}
+	url := "/api/workspaces/a/terminals/" + views[0].ID + "?epoch=daemon-epoch"
+	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
+	terminalRequest(t, mux, "DELETE", url, "", 204)
+	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
+	runners[0].wait <- 0
+	waitForTerminal(t, s.terminals.lookup("a", views[0].ID))
+	views[0], runners[0] = createFixtureTerminal(t, mux), <-processes
+
+	for i, runner := range runners {
+		_ = runner.Close()
+		runner.wait <- 0
+		waitForTerminal(t, s.terminals.lookup("a", views[i].ID))
+	}
+	if len(s.terminals.active()) != 0 {
+		t.Fatal("active count not released")
+	}
+}

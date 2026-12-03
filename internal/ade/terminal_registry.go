@@ -1,0 +1,294 @@
+package ade
+
+import (
+	"cmp"
+	"errors"
+	"io"
+	"slices"
+	"sync"
+	"time"
+)
+
+const (
+	terminalReplayCapacity = 256 << 10
+	terminalReadChunk      = 8 << 10
+	terminalWorkspaceLimit = 4
+	terminalActiveLimit    = 16
+	terminalEndedLimit     = 16
+)
+
+var (
+	errTerminalLimit   = errors.New("too many active terminals")
+	errTerminalClosed  = errors.New("terminal is not running")
+	errTerminalCleanup = errors.New("terminal cleanup is unconfirmed")
+)
+
+type terminalView struct {
+	ID        string `json:"id"`
+	Epoch     string `json:"epoch"`
+	Project   string `json:"project"`
+	Workspace string `json:"workspace"`
+	Session   string `json:"session,omitempty"`
+	Status    string `json:"status"`
+	Started   int64  `json:"started"`
+	Ended     int64  `json:"ended,omitempty"`
+	ExitCode  *int   `json:"exitCode,omitempty"`
+}
+
+type terminalSession struct {
+	mu        sync.Mutex
+	operation sync.Mutex
+	view      terminalView
+	process   terminalProcess
+	replay    *terminalReplay
+	wake      chan struct{}
+	done      chan struct{}
+}
+
+type terminalFactory func(Workspace, uint16, uint16) (terminalProcess, error)
+
+type terminalRegistry struct {
+	mu       sync.Mutex
+	epoch    string
+	spawn    terminalFactory
+	entries  map[string]*terminalSession
+	shutdown bool
+}
+
+func newTerminalRegistry(epoch string, spawn terminalFactory) *terminalRegistry {
+	return &terminalRegistry{epoch: epoch, spawn: spawn, entries: map[string]*terminalSession{}}
+}
+
+func (r *terminalRegistry) start(project string, workspace Workspace, session string, cols, rows uint16) (terminalView, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.shutdown {
+		return terminalView{}, errTerminalClosed
+	}
+
+	active, scoped := 0, 0
+	for _, terminal := range r.entries {
+		view := terminal.snapshot()
+		if isTerminalActive(view) {
+			active++
+			if view.Workspace == workspace.ID {
+				scoped++
+			}
+		}
+	}
+	if active >= terminalActiveLimit || scoped >= terminalWorkspaceLimit {
+		return terminalView{}, errTerminalLimit
+	}
+	process, err := r.spawn(workspace, cols, rows)
+	if err != nil {
+		return terminalView{}, err
+	}
+	id := token()[:24]
+	view := terminalView{ID: id, Epoch: r.epoch, Project: project, Workspace: workspace.ID,
+		Session: session, Status: "running", Started: time.Now().UnixMilli()}
+	terminal := &terminalSession{view: view, process: process, replay: newTerminalReplay(terminalReplayCapacity),
+		wake: make(chan struct{}), done: make(chan struct{})}
+	r.entries[id] = terminal
+	go terminal.run(r.trim)
+	return view, nil
+}
+
+func (r *terminalRegistry) lookup(workspace, id string) *terminalSession {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	terminal := r.entries[id]
+	if terminal == nil || terminal.view.Workspace != workspace {
+		return nil
+	}
+	return terminal
+}
+
+func isTerminalActive(view terminalView) bool {
+	// A failed cleanup has no confirmed exit time. Keep it in the active set.
+	return view.Ended == 0
+}
+
+func (r *terminalRegistry) list(workspace string) []terminalView {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	items := []terminalView{}
+	for _, terminal := range r.entries {
+		view := terminal.snapshot()
+		if workspace == "" || view.Workspace == workspace {
+			items = append(items, view)
+		}
+	}
+	slices.SortFunc(items, func(a, b terminalView) int {
+		if match := cmp.Compare(b.Started, a.Started); match != 0 {
+			return match
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return items
+}
+
+func (r *terminalRegistry) active(workspaces ...string) []terminalView {
+	items := r.list("")
+	return slices.DeleteFunc(items, func(view terminalView) bool {
+		return !isTerminalActive(view) || len(workspaces) > 0 && !slices.Contains(workspaces, view.Workspace)
+	})
+}
+
+func (r *terminalRegistry) trim() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ended := []terminalView{}
+	for _, terminal := range r.entries {
+		view := terminal.snapshot()
+		if !isTerminalActive(view) {
+			ended = append(ended, view)
+		}
+	}
+	if len(ended) <= terminalEndedLimit {
+		return
+	}
+	slices.SortFunc(ended, func(a, b terminalView) int {
+		if match := cmp.Compare(b.Ended, a.Ended); match != 0 {
+			return match
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	for _, view := range ended[terminalEndedLimit:] {
+		delete(r.entries, view.ID)
+	}
+}
+
+func (r *terminalRegistry) closeAll() {
+	r.mu.Lock()
+	r.shutdown = true
+	active := []*terminalSession{}
+	for _, terminal := range r.entries {
+		if isTerminalActive(terminal.snapshot()) {
+			active = append(active, terminal)
+		}
+	}
+	r.mu.Unlock()
+	var pending sync.WaitGroup
+	timer := time.NewTimer(8 * time.Second)
+	defer timer.Stop()
+	done := make(chan struct{})
+	for _, terminal := range active {
+		pending.Go(func() {
+			if terminal.stop() == nil {
+				select {
+				case <-terminal.done:
+				case <-done:
+				}
+			}
+		})
+	}
+	settled := make(chan struct{})
+	go func() {
+		pending.Wait()
+		close(settled)
+	}()
+	select {
+	case <-settled:
+	case <-timer.C:
+	}
+	close(done)
+}
+
+func (t *terminalSession) snapshot() terminalView {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.view
+}
+
+func (t *terminalSession) notify() {
+	close(t.wake)
+	t.wake = make(chan struct{})
+}
+
+func (t *terminalSession) run(trim func()) {
+	type outcome struct {
+		code int
+		err  error
+	}
+	wait := make(chan outcome, 1)
+	go func() {
+		code, err := t.process.Wait()
+		wait <- outcome{code, err}
+	}()
+	buffer := make([]byte, terminalReadChunk)
+	for {
+		n, err := t.process.Read(buffer)
+		if n > 0 {
+			t.mu.Lock()
+			t.replay.Append(buffer[:n])
+			t.notify()
+			t.mu.Unlock()
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				_ = t.process.Close()
+			}
+			break
+		}
+	}
+
+	exit := <-wait
+	t.mu.Lock()
+	if exit.err == nil {
+		t.view.Status, t.view.Ended, t.view.ExitCode = "exited", time.Now().UnixMilli(), &exit.code
+	} else {
+		t.view.Status = "failed"
+	}
+	t.notify()
+	close(t.done)
+	t.mu.Unlock()
+	trim()
+}
+
+func (t *terminalSession) stop() error {
+	t.mu.Lock()
+	before := t.view
+	if before.Status == "failed" {
+		t.mu.Unlock()
+		return errTerminalCleanup
+	}
+	if before.Status == "closing" || before.Ended != 0 {
+		t.mu.Unlock()
+		return nil
+	}
+	t.view.Status = "closing"
+	t.notify()
+	t.mu.Unlock()
+	if err := t.process.Close(); err != nil {
+		t.mu.Lock()
+		if t.view.Status == "closing" {
+			t.view.Status = before.Status
+			t.notify()
+		}
+		t.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (t *terminalSession) input(data []byte) error {
+	t.operation.Lock()
+	defer t.operation.Unlock()
+	if t.snapshot().Status != "running" {
+		return errTerminalClosed
+	}
+	n, err := t.process.Write(data)
+	if err == nil && n != len(data) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+func (t *terminalSession) resize(cols, rows uint16) error {
+	t.operation.Lock()
+	defer t.operation.Unlock()
+	if t.snapshot().Status != "running" {
+		return errTerminalClosed
+	}
+	return t.process.Resize(cols, rows)
+}

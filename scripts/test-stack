@@ -95,6 +95,7 @@ run_stack() (
     both)
       ./scripts/smoke-test.py
       pnpm -C web exec playwright test --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      python3 scripts/terminal-test.py
       python3 scripts/project-management-test.py
       python3 scripts/import-test.py
       ;;

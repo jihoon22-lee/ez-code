@@ -217,6 +217,7 @@ def main():
         "stop",
         "stop-all",
         "stop-daemon",
+        "check-idle",
         "pair",
         "sample-projects",
         "status",
@@ -246,6 +247,12 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     lock = (root / "control.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX)
+    if command == "check-idle":
+        info = daemon_json("/ipc/update-readiness")
+        if not info["ready"]:
+            parser.exit(1, "업데이트 대기 · " + ", ".join(info["blockers"]) + "\n")
+        print("Daemon 업데이트 가능")
+        return
     if command == "sample-projects":
         if not owned("daemon"):
             raise RuntimeError("Start the daemon before registering sample projects")

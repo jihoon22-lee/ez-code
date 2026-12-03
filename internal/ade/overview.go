@@ -125,6 +125,12 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		}
 		workspaces = []Workspace{work}
 	}
+	for _, workspace := range workspaces {
+		if active := s.terminals.active(workspace.ID); len(active) > 0 {
+			http.Error(w, fmt.Sprintf("이 작업 경로의 터미널 %d개를 종료한 후 등록을 해제하세요.", len(active)), http.StatusConflict)
+			return
+		}
+	}
 	for _, p := range s.providerList() {
 		if c := s.controls[p.ID]; c != nil {
 			if !c.admission.TryRLock() {
