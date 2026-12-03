@@ -306,7 +306,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		msgs, err := p.messages(r.Context(), row.Native)
 		s.mu.Lock()
 		current = s.providers[p.ID].epoch == p.epoch
-		live, ok := s.live[row.Key]
+		preview := s.live[row.Key]
+		var live Message
+		if preview != nil {
+			live = preview.message()
+		}
 		rev := s.revision
 		s.mu.Unlock()
 		if !current {
@@ -317,12 +321,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			nativeError(w, err)
 			return
 		}
-		if ok {
+		if preview != nil {
 			found := false
 			for i, m := range msgs {
 				if m.ID == live.ID {
 					found = true
-					if len(live.Text) > len(m.Text) {
+					if len(live.Text) > len(m.Text) && strings.HasPrefix(live.Text, m.Text) {
 						msgs[i] = live
 					}
 					break

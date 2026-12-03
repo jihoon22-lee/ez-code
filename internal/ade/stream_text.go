@@ -1,0 +1,118 @@
+package ade
+
+import (
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	maxPreviewBytes = 256 << 10
+	maxReplayBytes  = 4 << 20
+	maxReplayEvents = 512
+)
+
+// The Builder is append-only and lives behind a pointer. Its immutable
+// String views can be sent after releasing State.mu without copying a prefix
+// on every Native event. Only legacy clients request cumulative text.
+type textPreview struct {
+	id         string
+	body       strings.Builder
+	truncated  bool
+	unverified bool
+	references int // replay entries retaining this backing buffer
+}
+
+func (p *textPreview) message() Message {
+	return Message{ID: p.id, Role: "assistant", Text: p.body.String(), Truncated: p.truncated, Unverified: p.unverified}
+}
+
+type textDelta struct {
+	Key           string `json:"key"`
+	ProviderEpoch string `json:"providerEpoch"`
+	ID            string `json:"id"`
+	Offset        int    `json:"offset"` // UTF-8 bytes before this delta
+	Delta         string `json:"delta"`
+	Truncated     bool   `json:"truncated,omitempty"`
+	Unverified    bool   `json:"unverified,omitempty"`
+}
+
+func (s *State) appendLiveText(key, id, chunk string) {
+	if chunk == "" {
+		return
+	}
+	p := s.live[key]
+	if p == nil || p.id != id {
+		p = &textPreview{id: id}
+		s.live[key] = p
+	}
+	if p.truncated {
+		return
+	}
+	offset := p.body.Len()
+	if remaining := maxPreviewBytes - offset; len(chunk) > remaining {
+		end := remaining
+		for end > 0 && !utf8.RuneStart(chunk[end]) {
+			end--
+		}
+		chunk = chunk[:end]
+		p.truncated = true
+	}
+	oldCap := p.body.Cap()
+	p.body.WriteString(chunk)
+	if p.references > 0 {
+		s.replayBytes += p.body.Cap() - oldCap
+	}
+	s.emit(key, "text-delta", textDelta{ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated, Unverified: p.unverified})
+}
+
+func (s *State) retainEvent(e Event) {
+	if p := e.preview; p != nil {
+		if p.references == 0 {
+			s.replayBytes += p.body.Cap()
+		}
+		p.references++
+	}
+	s.replayBytes += len(e.Data)
+	s.history = append(s.history, e)
+	for len(s.history) > maxReplayEvents || s.replayBytes > maxReplayBytes {
+		old := s.history[0]
+		s.replayBytes -= len(old.Data)
+		if p := old.preview; p != nil {
+			p.references--
+			if p.references == 0 {
+				s.replayBytes -= p.body.Cap()
+			}
+		}
+		s.replayFloor = old.Seq
+		s.history[0] = Event{}
+		s.history = s.history[1:]
+	}
+}
+
+type wireEvent struct {
+	seq    uint64
+	kind   string
+	data   json.RawMessage
+	legacy scopedText
+}
+
+// Capture the immutable prefix under the state lock. A slow legacy subscriber
+// serializes its own full views outside the broker's critical section.
+func (e Event) forClient(delta bool) wireEvent {
+	if delta || e.preview == nil {
+		return wireEvent{seq: e.Seq, kind: e.Kind, data: e.Data}
+	}
+	msg := e.preview.message()
+	msg.Text = msg.Text[:e.end]
+	msg.Truncated, msg.Unverified = e.truncated, e.unverified
+	return wireEvent{seq: e.Seq, kind: "text", legacy: scopedText{msg, e.Key, e.ProviderEpoch}}
+}
+
+func (e wireEvent) payload() []byte {
+	if e.data != nil {
+		return e.data
+	}
+	b, _ := json.Marshal(e.legacy)
+	return b
+}

@@ -523,9 +523,11 @@ func (p *Provider) sendPrompt(ctx context.Context, id, text, agent, model, messa
 }
 
 type Message struct {
-	ID   string `json:"id"`
-	Role string `json:"role"`
-	Text string `json:"text"`
+	ID         string `json:"id"`
+	Role       string `json:"role"`
+	Text       string `json:"text"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Unverified bool   `json:"unverified,omitempty"`
 }
 
 func (p *Provider) messages(ctx context.Context, id string) ([]Message, error) {
@@ -549,9 +551,9 @@ func (p *Provider) messages(ctx context.Context, id string) ([]Message, error) {
 func (p *Provider) messageProjection(item obj) (Message, bool) {
 	info := object(item["info"])
 	parts := rows(item["parts"])
-	message := Message{str(info["id"]), str(info["role"]), ""}
+	message := Message{ID: str(info["id"]), Role: str(info["role"])}
 	if p.v2() {
-		message = Message{str(item["id"]), str(item["type"]), str(item["text"])}
+		message = Message{ID: str(item["id"]), Role: str(item["type"]), Text: str(item["text"])}
 		parts = rows(item["content"])
 	}
 	if message.Role != "user" && message.Role != "assistant" {

@@ -53,7 +53,7 @@ export type Snapshot = {
   providers: Provider[];
   sessions: Session[];
 };
-export type Message = { id: string; role: string; text: string };
+export type Message = { id: string; role: string; text: string; truncated?: boolean; unverified?: boolean };
 export function hasWorkspaceRegistry(projects: unknown) {
   return (
     Array.isArray(projects) &&

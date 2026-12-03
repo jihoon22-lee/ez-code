@@ -30,7 +30,7 @@ func TestNativeEventReplay(t *testing.T) {
 			}
 			found := false
 			for _, e := range s.history {
-				if e.Key == "demo~sessionID" && e.Kind == "text" && strings.Contains(string(e.Data), "테스트") {
+				if e.Key == "demo~sessionID" && e.Kind == "text-delta" && strings.Contains(string(e.Data), "테스트") {
 					found = true
 				}
 			}

@@ -24,3 +24,7 @@ perf-native:
 	python3 scripts/native-soak.py --duration 110 --browser-checkout . --browser-soak --bounded
 perf-soak:
 	python3 scripts/native-soak.py --duration 3600 --native-reconnect --browser-checkout . --browser-soak --bounded
+
+.PHONY: perf-stream
+perf-stream:
+	python3 scripts/native-soak.py --duration 52 --pace .5 --outage-seconds 3 --sessions 4 --messages 12 --files 20 --browser-checkout . --browser-soak --browser-soak-only --native-reconnect --output-bytes 131072

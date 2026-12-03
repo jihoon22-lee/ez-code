@@ -95,7 +95,7 @@ func daemonTransport() *http.Transport {
 
 const ipcVersion = 1
 
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`

@@ -41,7 +41,7 @@ try {
         this.addEventListener("open", () => stats.opens++);
         this.addEventListener("error", () => stats.errors++);
         this.addEventListener("snapshot", () => stats.resets++);
-        this.addEventListener("text", event => {
+        const receive = event => {
           const receivedAt = performance.timeOrigin + performance.now();
           const packet = JSON.parse(event.data);
           const index = tabs.indexOf(packet.key);
@@ -49,11 +49,13 @@ try {
           const protocol = index === 0 ? "v1" : "v2";
           const ids = stats.assistantIds[protocol];
           if (!ids.includes(packet.id)) ids.push(packet.id);
-          const text = packet.text.slice(-4096);
+          const text = packet.delta ?? packet.text;
           for (const match of text.matchAll(/FX(\d{6})\|/g)) {
             stats.received[protocol][Number(match[1])] ??= receivedAt;
           }
-        });
+        };
+        this.addEventListener("text", receive);
+        this.addEventListener("text-delta", receive);
       }
     };
   }, keys);
@@ -66,12 +68,17 @@ try {
   if (stats.opens < 2 || stats.errors < 1 || Object.values(stats.assistantIds).some(ids => ids.length !== 1)) {
     throw Error("Browser did not recover both live panes across the Gateway outage");
   }
-  const rendered = [];
   for (const { key } of sessions) {
-    const pane = page.locator(`[data-session-key="${key}"]`);
-    rendered.push(await pane.locator(".history").locator("article").last().innerText({ timeout: 12000 }));
+    const response = await context.request.get(base + "/api/sessions/" + encodeURIComponent(key) + "/messages?limit=6");
+    if (!response.ok()) throw Error("Canonical Native history could not be loaded");
+    const rows = (await response.json()).messages;
+    const expected = rows.at(-1)?.text?.trimEnd();
+    if (!expected?.includes("FX")) throw Error("Final Native assistant message is missing");
+    await page.waitForFunction(({ key, expected }) => {
+      const node = document.querySelector(`[data-session-key="${CSS.escape(key)}"] .history article:last-of-type .conversation-markdown`);
+      return node?.textContent.trimEnd() === expected;
+    }, { key, expected }, { timeout: 30000 });
   }
-  if (rendered.some(text => !text.includes("FX"))) throw Error("Browser conversation lost live text");
   delete stats.assistantIds;
   writeFileSync(join(fixtureRoot, "browser-soak.json"), JSON.stringify(stats) + "\n", { mode: 0o600 });
 } finally {

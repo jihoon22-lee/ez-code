@@ -89,8 +89,7 @@ func TestMultiplexedSnapshotReplayAndScope(t *testing.T) {
 	for _, key := range []string{"p~a", "p~b", "p~other"} {
 		s.sessions[key] = Session{Key: key, Provider: "p"}
 		msg := Message{ID: "message", Role: "assistant", Text: "partial-" + key}
-		s.live[key] = msg
-		s.emit(key, "text", msg)
+		s.appendLiveText(key, msg.ID, msg.Text)
 	}
 	s.emit("", "resync", nil)
 	read := func(cursor, path string) *httptest.ResponseRecorder {

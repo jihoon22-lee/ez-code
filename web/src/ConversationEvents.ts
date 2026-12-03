@@ -1,3 +1,4 @@
+import { StreamText, type TextDelta } from "./stream-text";
 import type { Message } from "./state";
 
 const summaries = [
@@ -39,6 +40,7 @@ export class ConversationEvents extends EventTarget {
   private signature = "";
   private started = false;
   private queued = false;
+  private gapTimer?: ReturnType<typeof setTimeout>;
 
   start() {
     this.started = true;
@@ -47,6 +49,7 @@ export class ConversationEvents extends EventTarget {
 
   stop() {
     this.started = false;
+    clearTimeout(this.gapTimer);
     this.source?.close();
     this.source = undefined;
     this.signature = "";
@@ -79,9 +82,11 @@ export class ConversationEvents extends EventTarget {
     const signature = JSON.stringify(owners);
     if (this.source && signature === this.signature) return;
     this.source?.close();
+    clearTimeout(this.gapTimer);
 
     const query = new URLSearchParams({ multiplex: "1" });
     for (const [session] of owners) query.append("session", session);
+    if (owners.length) query.set("textDelta", "1");
     const source = new EventSource("/api/events?" + query);
     this.source = source;
     this.signature = signature;
@@ -131,14 +136,45 @@ export class ConversationEvents extends EventTarget {
           interest.detail(messageID);
       }
     });
+    const streams = new Map<string, StreamText>();
+    const gaps = new Set<string>();
+    const scoped = (key: string, epoch: string) => [...this.interests].filter(
+      (interest) => interest.session === key && interest.epoch === epoch,
+    );
+    const stream = (key: string) => {
+      let value = streams.get(key);
+      if (!value) streams.set(key, value = new StreamText());
+      return value;
+    };
     source.addEventListener("text", (event) => {
       if (!current()) return;
-      const { key, providerEpoch, id, role, text } = JSON.parse(
-        event.data,
-      ) as DetailPayload & Message;
-      for (const interest of this.interests) {
-        if (interest.session === key && interest.epoch === providerEpoch)
-          interest.text({ id, role, text }, revisionOf(event.lastEventId));
+      const { key, providerEpoch, id, role, text, truncated, unverified } = JSON.parse(event.data) as DetailPayload & Message;
+      const listeners = scoped(key, providerEpoch);
+      if (!listeners.length) return;
+      const message = { id, role, text, truncated, unverified };
+      stream(key).reset(message);
+      gaps.delete(key);
+      for (const interest of listeners) interest.text(message, revisionOf(event.lastEventId));
+    });
+    source.addEventListener("text-delta", (event) => {
+      if (!current()) return;
+      const update = JSON.parse(event.data) as DetailPayload & TextDelta;
+      const listeners = scoped(update.key, update.providerEpoch);
+      if (!listeners.length || gaps.has(update.key)) return;
+      const message = stream(update.key).append(update);
+      if (message === "gap") {
+        gaps.add(update.key);
+        clearTimeout(this.gapTimer);
+        // An automatic reconnect can send replay then a full anchor in the
+        // same batch. If no anchor arrives, a fresh subscription requests one.
+        this.gapTimer = setTimeout(() => {
+          if (current() && gaps.size) {
+            this.signature = "";
+            this.schedule();
+          }
+        }, 100);
+      } else if (message) {
+        for (const interest of listeners) interest.text(message, revisionOf(event.lastEventId));
       }
     });
   }

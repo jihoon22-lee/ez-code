@@ -41,11 +41,16 @@ def load_script(path, name):
 
 
 class Measurements:
-    def __init__(self, duration, pace, burst, native_reconnect):
+    def __init__(self, duration, pace, burst, native_reconnect, output_bytes):
         self.duration = duration
         self.pace = pace
         self.burst = burst
         self.native_reconnect = native_reconnect
+        count = len(self.schedule())
+        base = len(token_text(0).encode()) * count
+        if output_bytes and not base <= output_bytes <= 256 << 10:
+            raise ValueError(f"output-bytes must be between {base} and 262144 for this schedule")
+        self.padding, self.extra = divmod(max(0, output_bytes - base), count)
         self.lock = threading.Lock()
         self.calls = collections.Counter()
         self.model = {}
@@ -53,6 +58,11 @@ class Measurements:
         self.cancel = threading.Event()
         self.stream_start = None
         self.both_active = threading.Barrier(2, action=self.sync_clock)
+
+    def output(self, ordinal):
+        pad = self.padding + int(ordinal < self.extra)
+        triples, singles = divmod(pad, 3)
+        return token_text(ordinal).rstrip("\n") + "한" * triples + "." * singles + "\n"
 
     def sync_clock(self):
         self.stream_start = time.monotonic() + .2
@@ -142,7 +152,7 @@ class FixtureModel(BaseHTTPRequestHandler):
                 if data.cancel.wait(max(0.0, start + offset - time.monotonic())):
                     return
                 data.report(version, ordinal, wall_ms())
-                send({"content": token_text(ordinal)})
+                send({"content": data.output(ordinal)})
             send({}, "stop")
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -377,13 +387,11 @@ class SSEObserver:
             converted = self.convert(packet.get("event"), json.loads(packet["data"]))
             packet.clear()
             if converted:
-                protocol, message, content, full = converted
-                # Native delta observations retain each exact chunk. The app
-                # response includes the entire text. Only tail markers are new.
-                tail = content[-4096:] if full else content
+                protocol, message, content = converted
+                # An initial or reset snapshot can include markers missed during disconnection.
                 with self.lock:
                     self.message_ids[protocol].add(message)
-                    for match in MARKERS.finditer(tail):
+                    for match in MARKERS.finditer(content):
                         self.markers[protocol].setdefault(int(match[1]), now)
 
     def summary(self, model):
@@ -415,22 +423,22 @@ def native_projection(protocol, expected_session, event, packet):
     message = fields.get("messageID", fields.get("assistantMessageID"))
     if not message:
         return None
-    return protocol, message, fields.get("delta", ""), False
+    return protocol, message, fields.get("delta", "")
 
 
 def app_projection(key_to_protocol, event, packet):
-    if event != "text":
+    if event not in ("text", "text-delta"):
         return None
     if packet.get("key") not in key_to_protocol:
         return None
-    return key_to_protocol[packet["key"]], packet["id"], packet["text"], True
+    return key_to_protocol[packet["key"]], packet["id"], packet.get("delta", packet.get("text", ""))
 
 
 class ConnectionFactory:
     def __init__(self, instance, seeded):
         self.instance = instance
         self.keys = {m["key"]: protocol for protocol, m in seeded.items()}
-        self.path = "/api/events?" + urlencode([("multiplex", 1), *[("session", k) for k in self.keys]])
+        self.path = "/api/events?" + urlencode([("multiplex", 1), ("textDelta", 1), *[("session", k) for k in self.keys]])
         access = json.loads((instance.ROOT / "access.json").read_text())
         assert access.get("Public") == 0, "SSE benchmark requires private loopback access"
         self.port = access["Local"]
@@ -698,7 +706,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
             assert not args.native_reconnect or upstream_restart, "Native upstream recovery did not complete"
         assert data.calls == {"v1": 1, "v2": 1}, "Native model invocations were duplicated"
         expected = len(data.schedule())
-        result = "".join(token_text(i) for i in range(expected))
+        result = "".join(data.output(i) for i in range(expected))
         def final_text_available():
             for p in VERSIONS:
                 key = quote(seeded[p]["key"], safe="")
@@ -834,9 +842,9 @@ def main(args):
     sys.modules["instance"] = instance
     attention = load_script(args.checkout / "scripts/attention-test.py", "attention_fixture")
     history = load_script(args.checkout / "scripts/history-test.py", "history_fixture")
-    measure = Measurements(args.duration, args.pace, args.burst, args.native_reconnect)
-    if len(measure.schedule()) * len(token_text(0)) > 64 << 10:
-        raise SystemExit("The configured output would exceed the Daemon 64 KiB live preview")
+    measure = Measurements(args.duration, args.pace, args.burst, args.native_reconnect, args.output_bytes)
+    if len(measure.schedule()) * len(token_text(0)) > 256 << 10:
+        raise SystemExit("The configured output would exceed the Daemon 256 KiB live preview")
     def control(command):
         subprocess.run([args.checkout / "scripts/dev", command], cwd=args.checkout, check=True)
     model = ThreadingHTTPServer(("127.0.0.1", 0), FixtureModel)
@@ -877,6 +885,7 @@ if __name__ == "__main__":
     parser.add_argument("--checkout", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--browser-checkout", type=Path)
     parser.add_argument("--native-reconnect", action="store_true", help="Test Provider event reconnect through private Daemon control")
+    parser.add_argument("--output-bytes", type=int, default=0, help="Pad the indexed response with Korean text to the exact UTF-8 byte length")
     parser.add_argument("--browser-soak", action="store_true", help="Monitor actual app Chromium EventSource across Gateway outage")
     parser.add_argument("--browser-soak-only", action="store_true", help="Skip split input performance while running browser reconnect probe")
     parser.add_argument("--binary", type=Path)
