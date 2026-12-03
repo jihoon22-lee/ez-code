@@ -19,7 +19,24 @@ def main():
     (directory / "keep.txt").write_text("retained")
     code, _ = daemon_request("/api/projects/new", {"directory": str(directory)})
     assert code >= 400 and (directory / "keep.txt").read_text() == "retained"
-    providers = {item["id"]: item for item in api("/api/state")["providers"]}
+
+    def configured_providers():
+        rows = api("/api/state")["providers"]
+        if len(rows) == 2 and all(
+            p["lifecycle"] == "running"
+            and all(p["health"].values())
+            and p["models"]
+            and p["agents"]
+            for p in rows
+        ):
+            return {item["id"]: item for item in rows}
+        return None
+
+    providers = wait_until(
+        configured_providers,
+        timeout=80,
+        message="Native model and agent catalogs were not ready",
+    )
     native = providers["provider-v2"]
     model, agent = native["models"][0], native["agents"][0]
     settings = {
