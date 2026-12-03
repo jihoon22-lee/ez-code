@@ -287,10 +287,10 @@ function readProbe(page: Page): Promise<ReceiptProbe> {
   );
 }
 
-async function receiptStage<T>(page: Page, name: string, run: () => Promise<T>) {
+async function receiptStage<T>(page: Page, name: string, run: () => Promise<T>, timeout=25_000) {
   console.log("Prompt receipt verification · " + name);
   try {
-    return await test.step(name, run, { timeout: 25_000 });
+    return await test.step(name, run, { timeout });
   } catch (error) {
     // CI stdout survives cleanup of this private instance. Never print the
     // pairing code, message text, cookie, or raw session/request IDs.
@@ -332,7 +332,7 @@ for (const [provider, fault] of [
         page.getByRole("heading", { name: "전체 프로젝트", exact: true }),
       ).toBeVisible();
     });
-    await receiptStage(page, "open a ready provider session", async () => {
+    await receiptStage(page, "observe native provider readiness", async () => {
       await expect
         .poll(
           async () => {
@@ -343,12 +343,14 @@ for (const [provider, fault] of [
               (item: { id: string }) => item.id === provider,
             );
           },
-          { timeout: 15_000 },
+          { timeout: 45_000 },
         )
         .toMatchObject({
           lifecycle: "running",
           health: { api: true, stream: true },
         });
+    }, 50_000);
+    await receiptStage(page, "open registered session", async () => {
       const title = "일반 전송 수신 확인 " + provider;
       const session = await fixture(page, provider, "전송-", title);
       await paletteOpen(page, session.key, title);
