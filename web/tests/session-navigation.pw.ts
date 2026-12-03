@@ -221,118 +221,229 @@ test("서로 다른 프로젝트의 같은 이름 세션을 분할해 독립적�
   await expect.poll(subscriptions).toEqual([a.key]);
 });
 
-test("실제 두 Provider가 접수한 일반 메시지는 브라우저가 수신증을 잃고 새로고침해도 한 번만 실행된다", async ({
-  page,
-}) => {
-  test.setTimeout(90_000);
-  await page.goto(base);
-  await page
-    .getByLabel("페어링 코드")
-    .fill(
-      execFileSync(resolve("../scripts/dev"), ["pair"], {
-        encoding: "utf8",
-      }).trim(),
-    );
-  await page.getByRole("button", { name: "연결하기" }).click();
-  await expect(
-    page.getByRole("heading", { name: "전체 프로젝트", exact: true }),
-  ).toBeVisible();
-  for (const provider of ["provider-v1", "provider-v2"]) {
-    await expect
-      .poll(
-        async () => {
-          const state = await (
-            await page.request.get(base + "/api/state")
-          ).json();
-          return state.providers.find(
-            (item: { id: string }) => item.id === provider,
-          );
-        },
-        { timeout: 30000 },
-      )
-      .toMatchObject({
-        lifecycle: "running",
-        health: { api: true, stream: true },
-      });
-    const title = "일반 메시지 수신 확인 " + provider;
-    const session = await fixture(page, provider, "전송-", title);
-    const path = "/api/sessions/" + encodeURIComponent(session.key);
-    await paletteOpen(page, session.key, title);
-    const ids: string[] = [];
-    let receiptsReadable = false;
-    await page.route("**" + path + "/prompt-receipts/*", (route) =>
-      receiptsReadable ? route.continue() : route.fulfill({ status: 503 }),
-    );
-    await page.route("**" + path + "/prompt", async (route) => {
-      ids.push(route.request().postDataJSON().requestID);
-      if (ids.length !== 1) return route.continue();
-      const response = await route.fetch();
-      expect(await response.json()).toMatchObject({
-        requestID: ids[0],
-        status: "accepted",
-      });
-      return route.abort("connectionreset");
+type ReceiptProbe = {
+  path: string;
+  fault: "lost-receipt" | "before-submit" | "none";
+  readable: boolean;
+  ids: string[];
+  forwarded: number;
+  receiptReads: number;
+  ack?: { http: number; status?: string; matched: boolean };
+};
+const probeSlot = "fixture.promptReceipt";
+
+async function installReceiptProbe(page: Page) {
+  await page.addInitScript((slot) => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (...args: Parameters<typeof fetch>) => {
+      const stored = sessionStorage.getItem(slot);
+      if (!stored) return request(...args);
+      const data: ReceiptProbe = JSON.parse(stored);
+      const [input, init] = args;
+      const path = new URL(
+        input instanceof Request ? input.url : String(input),
+        location.href,
+      ).pathname;
+      if (path.startsWith(data.path + "/prompt-receipts/")) {
+        data.receiptReads++;
+        sessionStorage.setItem(slot, JSON.stringify(data));
+        if (!data.readable) return new Response(null, { status: 503 });
+      }
+      if (path !== data.path + "/prompt" || init?.method !== "POST")
+        return request(...args);
+      const id = JSON.parse(String(init.body)).requestID;
+      const fault = data.fault;
+      data.fault = "none";
+      data.ids.push(id);
+      if (fault !== "before-submit") data.forwarded++;
+      sessionStorage.setItem(slot, JSON.stringify(data));
+      if (fault === "before-submit")
+        throw new TypeError("fixture: request did not leave browser");
+      // Keep the real browser -> Gateway -> Native request. Only its return
+      // value is lost to the app. Every handler settles, even on a bad receipt.
+      const response = await request(...args);
+      if (fault === "lost-receipt") {
+        const ack = await response.json().catch(() => null);
+        const current: ReceiptProbe = JSON.parse(sessionStorage.getItem(slot)!);
+        current.ack = {
+          http: response.status,
+          status: ack?.status,
+          matched: ack?.requestID === id,
+        };
+        sessionStorage.setItem(slot, JSON.stringify(current));
+        throw new TypeError(
+          "fixture: accepted response did not reach the application",
+        );
+      }
+      return response;
+    };
+  }, probeSlot);
+}
+
+function readProbe(page: Page): Promise<ReceiptProbe> {
+  return page.evaluate(
+    (slot) => JSON.parse(sessionStorage.getItem(slot)!),
+    probeSlot,
+  );
+}
+
+async function receiptStage<T>(page: Page, name: string, run: () => Promise<T>) {
+  console.log("Prompt receipt verification · " + name);
+  try {
+    return await test.step(name, run, { timeout: 25_000 });
+  } catch (error) {
+    // CI stdout survives cleanup of this private instance. Never print the
+    // pairing code, message text, cookie, or raw session/request IDs.
+    const probe = await Promise.race([
+      readProbe(page).catch(() => null),
+      new Promise<null>(resolve => setTimeout(() => resolve(null),1000)),
+    ]);
+    if (probe) console.error("Receipt state", {
+      attempts: probe.ids.length, distinct: new Set(probe.ids).size,
+      forwarded: probe.forwarded, receiptReads: probe.receiptReads, ack: probe.ack,
     });
-    const text = "같은 내용, 별도 의도의 전송 시험";
+    throw error;
+  }
+}
+
+for (const [provider, fault] of [
+  ["provider-v1", "lost-receipt"],
+  ["provider-v2", "lost-receipt"],
+  ["provider-v1", "before-submit"],
+] as const) {
+  const description =
+    fault === "lost-receipt"
+      ? "수신증을 잃고 새로고침"
+      : "최초 접수 전 연결 단절";
+  test(`${provider} 일반 전송 · ${description}`, async ({ page }) => {
+    test.setTimeout(90_000);
+    page.setDefaultTimeout(12_000);
+    page.setDefaultNavigationTimeout(12_000);
+    await installReceiptProbe(page);
+    await receiptStage(page, "pair browser", async () => {
+      await page.goto(base, { waitUntil: "domcontentloaded" });
+      const code = execFileSync(resolve("../scripts/dev"), ["pair"], {
+        encoding: "utf8",
+        timeout: 8000,
+      }).trim();
+      await page.getByLabel("페어링 코드").fill(code);
+      await page.getByRole("button", { name: "연결하기" }).click();
+      await expect(
+        page.getByRole("heading", { name: "전체 프로젝트", exact: true }),
+      ).toBeVisible();
+    });
+    await receiptStage(page, "open a ready provider session", async () => {
+      await expect
+        .poll(
+          async () => {
+            const state = await (
+              await page.request.get(base + "/api/state", { timeout: 5000 })
+            ).json();
+            return state.providers.find(
+              (item: { id: string }) => item.id === provider,
+            );
+          },
+          { timeout: 15_000 },
+        )
+        .toMatchObject({
+          lifecycle: "running",
+          health: { api: true, stream: true },
+        });
+      const title = "일반 전송 수신 확인 " + provider;
+      const session = await fixture(page, provider, "전송-", title);
+      await paletteOpen(page, session.key, title);
+      const probe: ReceiptProbe = {
+        path: "/api/sessions/" + encodeURIComponent(session.key),
+        fault,
+        readable: fault === "before-submit",
+        ids: [],
+        forwarded: 0,
+        receiptReads: 0,
+      };
+      await page.evaluate(
+        ([slot, raw]) => sessionStorage.setItem(slot, raw),
+        [probeSlot, JSON.stringify(probe)],
+      );
+    });
     const input = page.getByRole("textbox", { name: "메시지", exact: true });
     const send = page.getByRole("button", {
       name: "메시지 보내기",
       exact: true,
     });
-    await input.fill(text);
-    await send.click();
-    await expect(
-      page.getByText("메시지 수신 여부를 확인 중입니다."),
-    ).toBeVisible();
-    await page.reload();
-    await expect(
-      page.getByText("메시지 수신 여부를 확인 중입니다."),
-    ).toBeVisible();
-    await expect(input).toHaveValue(text);
-    expect(ids).toHaveLength(1);
-    receiptsReadable = true;
-    // The restored panel polls its receipt as soon as the Gateway responds.
-    await expect(input).toHaveValue("");
-    await expect(
-      page.locator("article").getByText(text, { exact: true }),
-    ).toHaveCount(1);
-    expect(ids).toHaveLength(1);
-    await input.fill(text);
-    await send.click();
-    await expect(
-      page.locator("article").getByText(text, { exact: true }),
-    ).toHaveCount(2);
-    await expect(input).toHaveValue("");
-    expect(ids).toHaveLength(2);
-    expect(ids[0]).not.toBe(ids[1]);
-    await page.unroute("**" + path + "/prompt-receipts/*");
-    await page.unroute("**" + path + "/prompt");
-    if (provider === "provider-v1") {
-      const retries: string[] = [];
-      await page.route("**" + path + "/prompt", (route) => {
-        retries.push(route.request().postDataJSON().requestID);
-        return retries.length === 1
-          ? route.abort("internetdisconnected")
-          : route.continue();
-      });
-      await input.fill("접수 전 네트워크 중단");
+    const retry = page.getByRole("button", {
+      name: "같은 전송 ID로 다시 접수",
+    });
+    const text = "같은 내용, 별도 의도의 전송 시험";
+    await receiptStage(page, "interrupt the selected delivery boundary", async () => {
+      await input.fill(text);
       await send.click();
-      await expect(
-        page.getByRole("button", { name: "같은 전송 ID로 다시 접수" }),
-      ).toBeVisible();
-      await page.reload();
-      const retry = page.getByRole("button", {
-        name: "같은 전송 ID로 다시 접수",
-      });
-      await expect(retry).toBeEnabled();
-      expect(retries).toHaveLength(1);
-      await retry.click();
-      await expect(input).toHaveValue("");
-      expect(retries).toEqual([retries[0], retries[0]]);
-      await page.unroute("**" + path + "/prompt");
-    }
-  }
-});
+      if (fault === "lost-receipt") {
+        await expect
+          .poll(async () => (await readProbe(page)).ack, { timeout: 12_000 })
+          .toEqual({ http: 202, status: "accepted", matched: true });
+        await expect(
+          page.getByText("메시지 수신 여부를 확인 중입니다."),
+        ).toBeVisible();
+      } else {
+        await expect(retry).toBeEnabled();
+        expect((await readProbe(page)).forwarded).toBe(0);
+      }
+    });
+    await receiptStage(page,
+      "reload and reconcile the persisted operation",
+      async () => {
+        const reads = (await readProbe(page)).receiptReads;
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect
+          .poll(async () => (await readProbe(page)).receiptReads, {
+            timeout: 12_000,
+          })
+          .toBeGreaterThan(reads);
+        await expect(input).toHaveValue(text);
+        expect((await readProbe(page)).ids).toHaveLength(1);
+        if (fault === "lost-receipt") {
+          await expect(
+            page.getByText("메시지 수신 여부를 확인 중입니다."),
+          ).toBeVisible();
+          await page.evaluate((slot) => {
+            const probe: ReceiptProbe = JSON.parse(
+              sessionStorage.getItem(slot)!,
+            );
+            probe.readable = true;
+            sessionStorage.setItem(slot, JSON.stringify(probe));
+          }, probeSlot);
+        } else {
+          await expect(retry).toBeEnabled();
+          await retry.click();
+        }
+        await expect(input).toHaveValue("", { timeout: 12_000 });
+        await expect(
+          page.locator("article").getByText(text, { exact: true }),
+        ).toHaveCount(1, { timeout: 12_000 });
+        const result = await readProbe(page);
+        expect(result.forwarded).toBe(1);
+        expect(result.ids).toHaveLength(fault === "lost-receipt" ? 1 : 2);
+        expect(new Set(result.ids).size).toBe(1);
+      },
+    );
+    if (fault === "lost-receipt")
+      await receiptStage(page,
+        "send an intentional second identical message",
+        async () => {
+          await input.fill(text);
+          await expect(send).toBeEnabled({ timeout: 12_000 });
+          await send.click();
+          await expect(
+            page.locator("article").getByText(text, { exact: true }),
+          ).toHaveCount(2, { timeout: 12_000 });
+          await expect(input).toHaveValue("");
+          const result = await readProbe(page);
+          expect(result.forwarded).toBe(2);
+          expect(new Set(result.ids).size).toBe(2);
+        },
+      );
+  });
+}
 
 test.describe("작은 화면의 터치·키보드 조작", () => {
   test.use({ hasTouch: true, isMobile: true });
