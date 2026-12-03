@@ -1,0 +1,201 @@
+package ade
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type githubViewer struct {
+	endpoint string
+	client   *http.Client
+}
+
+func publicGitHub() githubViewer {
+	return githubViewer{"https://api.github.com", &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || len(via) > 2 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}}
+}
+
+func githubOrigin(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if rest, ok := strings.CutPrefix(raw, "git@github.com:"); ok {
+		return repositoryName(strings.TrimSuffix(rest, ".git"))
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "ssh" && u.Scheme != "git") {
+		return "", errors.New("연결된 GitHub 저장소가 없습니다.")
+	}
+	return repositoryName(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git"))
+}
+
+func workspaceRepository(ctx context.Context, ws Workspace) (string, error) {
+	root, err := openWorkspaceRoot(ws.Directory)
+	if err != nil {
+		return "", errors.New("이 작업 경로에서 Git 저장소를 찾을 수 없습니다.")
+	}
+	defer root.Close()
+	raw, err := (gitWorkspace{root: root}).git(ctx, 4096, "config", "--local", "--no-includes", "--get", "remote.origin.url")
+	if err != nil {
+		return "", errors.New("GitHub origin이 설정되어 있지 않습니다.")
+	}
+	return githubOrigin(string(raw))
+}
+
+type githubRecord struct {
+	Number  int    `json:"number"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	Updated string `json:"updated_at"`
+	User    struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Body        string          `json:"body"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+func (record githubRecord) view(repository, kind string, detail bool) obj {
+	segment := "issues"
+	if kind == "pulls" {
+		segment = "pull"
+	}
+	item := obj{"number": record.Number, "title": record.Title, "state": record.State, "updated": record.Updated, "author": record.User.Login, "url": fmt.Sprintf("https://github.com/%s/%s/%d", repository, segment, record.Number)}
+	if detail {
+		item["body"] = record.Body
+	}
+	return item
+}
+
+func (viewer githubViewer) read(ctx context.Context, path string, authenticated bool) ([]byte, error) {
+	const maxResponse = 8 << 20
+	if authenticated {
+		cmd, err := hostGitHubCommand(ctx, "api", "--hostname", "github.com", "--method", "GET", "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10", path)
+		if err != nil {
+			return nil, err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, err
+		}
+		if err = cmd.Start(); err != nil {
+			return nil, err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(out, maxResponse+1))
+		out.Close()
+		if err = cmd.Wait(); err != nil || readErr != nil || len(data) > maxResponse {
+			return nil, errors.New("GitHub CLI에서 조회하지 못했습니다. 호스트 로그인을 확인하세요.")
+		}
+		return data, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", viewer.endpoint+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "ez-code")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
+	res, err := viewer.client.Do(req)
+	if err != nil {
+		return nil, errors.New("GitHub API에 연결할 수 없습니다.")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("GitHub 조회에 실패했습니다 (HTTP %d). 공개 접근 또는 호스트 로그인을 확인하세요.", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
+	if err != nil || len(data) > maxResponse {
+		return nil, errors.New("GitHub 응답을 읽을 수 없습니다.")
+	}
+	return data, nil
+}
+
+func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
+	mux.HandleFunc("POST /api/workspaces/{workspace}/github/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		kind := r.PathValue("kind")
+		if kind != "issues" && kind != "pulls" {
+			http.NotFound(w, r)
+			return
+		}
+		var in struct {
+			UseGitHubLogin bool
+			Page, Number   int
+			State          string
+		}
+		if !input(w, r, &in) {
+			return
+		}
+		if in.Page == 0 {
+			in.Page = 1
+		}
+		if in.State == "" {
+			in.State = "open"
+		}
+		if in.Page < 1 || in.Page > 10000 || in.Number < 0 || in.State != "open" && in.State != "closed" && in.State != "all" {
+			http.Error(w, "조회 범위를 확인하세요.", 400)
+			return
+		}
+		_, ws, release, ok := s.acquireWorkspace(w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		repo, err := workspaceRepository(ctx, ws)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		const perPage = 30
+		path := "/repos/" + repo + "/" + kind
+		if in.Number != 0 {
+			path += "/" + strconv.Itoa(in.Number)
+		} else {
+			path += "?" + url.Values{"state": {in.State}, "page": {strconv.Itoa(in.Page)}, "per_page": {strconv.Itoa(perPage)}, "sort": {"updated"}, "direction": {"desc"}}.Encode()
+		}
+		data, err := viewer.read(ctx, path, in.UseGitHubLogin)
+		if err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		if in.Number != 0 {
+			var item githubRecord
+			if json.Unmarshal(data, &item) != nil || item.Number != in.Number {
+				http.Error(w, "GitHub 응답을 확인할 수 없습니다.", 502)
+				return
+			}
+			if kind == "issues" && len(item.PullRequest) > 0 {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, obj{"repository": repo, "item": item.view(repo, kind, true)})
+			return
+		}
+		var rows []githubRecord
+		if json.Unmarshal(data, &rows) != nil || rows == nil || len(rows) > perPage {
+			http.Error(w, "GitHub 목록을 확인할 수 없습니다.", 502)
+			return
+		}
+		items := make([]obj, 0, len(rows))
+		for _, item := range rows {
+			if item.Number > 0 && (kind != "issues" || len(item.PullRequest) == 0) {
+				items = append(items, item.view(repo, kind, false))
+			}
+		}
+		result := obj{"repository": repo, "items": items}
+		if len(rows) == perPage {
+			result["nextPage"] = in.Page + 1
+		}
+		writeJSON(w, result)
+	})
+}
