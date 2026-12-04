@@ -121,6 +121,23 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				writeJSON(w, q)
 				return
 			}
+			// The response to adding a prompt can be lost after the worker has
+			// already delivered and removed its row. Keep the same receipt ID.
+			var deliveredBinding, deliveredHash string
+			receiptErr := tx.QueryRow("SELECT binding,body_hash FROM prompt_receipts WHERE request_id=?", in.ID).Scan(&deliveredBinding, &deliveredHash)
+			if receiptErr == nil {
+				binding, bindingErr := promptBinding(p, row.Native)
+				if bindingErr != nil || binding != deliveredBinding || handoffDigest(in.Text) != deliveredHash {
+					http.Error(w, "전송 ID 충돌", 409)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if !errors.Is(receiptErr, sql.ErrNoRows) {
+				http.Error(w, "접수 확인 실패", 500)
+				return
+			}
 			var count, total int
 			err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", row.Key).Scan(&count, &total)
 			if err != nil || count >= 32 || total >= 512 {

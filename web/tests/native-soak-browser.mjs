@@ -78,12 +78,13 @@ try {
     const response = await context.request.get(base + "/api/sessions/" + encodeURIComponent(key) + "/messages?limit=6");
     if (!response.ok()) throw Error("Canonical Native history could not be loaded");
     const rows = (await response.json()).messages;
-    const expected = rows.at(-1)?.text?.trimEnd();
-    if (!expected?.includes("FX")) throw Error("Final Native assistant message is missing");
-    await page.waitForFunction(({ key, expected }) => {
-      const node = document.querySelector(`[data-session-key="${CSS.escape(key)}"] .history article:last-of-type .conversation-markdown`);
-      return node?.textContent.trimEnd() === expected;
-    }, { key, expected }, { timeout: 30000 });
+    const message = rows.findLast((row) => row.role === "assistant");
+    if (!message?.text.includes("FX")) throw Error("Final Native assistant message is missing");
+    await page.waitForFunction(({ key, id, expected }) => {
+      const selector = `[data-session-key="${CSS.escape(key)}"] .history [data-message-id="${CSS.escape(id)}"] .conversation-markdown`;
+      const text = Array.from(document.querySelectorAll(selector), (node) => node.textContent.trimEnd()).join("");
+      return text === expected;
+    }, { key, id: message.id, expected: message.text }, { timeout: 30000 });
   }
   delete stats.assistantIds;
   writeFileSync(join(fixtureRoot, "browser-soak.json"), JSON.stringify(stats) + "\n", { mode: 0o600 });

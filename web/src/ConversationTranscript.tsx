@@ -187,6 +187,7 @@ export function ConversationHistory({
               <article
                 key={message.id}
                 ref={v.measureElement}
+                data-message-id={message.id}
                 data-index={item.index}
                 style={{
                   position: "absolute",

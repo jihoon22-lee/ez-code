@@ -144,9 +144,22 @@ export function ComposerTools({
   function change(action: string, item?: Queued) {
     return run(async () => {
       const value = action === "add" ? text : editing?.text;
+      const slot = "ez.queue-add:" + session.key;
+      let id = item?.id;
+      if (action === "add") {
+        const previous = JSON.parse(sessionStorage.getItem(slot) ?? "null");
+        id =
+          previous?.text === value && previous?.workspace === scope.workspace
+            ? previous.id
+            : newRequestID();
+        sessionStorage.setItem(
+          slot,
+          JSON.stringify({ id, text: value, workspace: scope.workspace }),
+        );
+      }
       await api(url + "/queue", {
         ...scope,
-        id: item?.id ?? newRequestID(),
+        id,
         action,
         text: value,
         revision: item?.revision ?? 0,
@@ -156,6 +169,7 @@ export function ComposerTools({
         localStorage.getItem("ez.draft:" + session.key) === value
       )
         edit("");
+      if (action === "add") sessionStorage.removeItem(slot);
       setEditing(undefined);
       await refresh();
     });
@@ -390,7 +404,8 @@ export function ComposerTools({
           <label>
             모델
             <select
-              aria-label="모델" value={session.model ?? ""}
+              aria-label="모델"
+              value={session.model ?? ""}
               disabled={!ready || busy || running(session.status)}
               onChange={(e) => option("model", e.target.value)}
             >
@@ -400,7 +415,8 @@ export function ComposerTools({
           <label>
             Agent 모드
             <select
-              aria-label="Agent 모드" value={session.agent}
+              aria-label="Agent 모드"
+              value={session.agent}
               disabled={!ready || busy || running(session.status)}
               onChange={(e) => option("agent", e.target.value)}
             >
@@ -411,7 +427,8 @@ export function ComposerTools({
             <label>
               Variant
               <select
-                aria-label="Variant" value={session.variant ?? ""}
+                aria-label="Variant"
+                value={session.variant ?? ""}
                 disabled={!ready || busy || running(session.status)}
                 onChange={(e) =>
                   option("model", session.model!, e.target.value)
