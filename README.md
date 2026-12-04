@@ -2,7 +2,7 @@
 
 ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 함께 사용하는 개발 플랫폼입니다. Daemon이 OpenCode 1.19.6과 2.4.3의 실행과 이력을 관리합니다. 기본 모델 `demo/demo`는 계정이나 API 결제 없이 정해진 한국어 응답을 제공합니다.
 
-## v0.2.0 후보에서 작업하기
+## v0.2.0에서 작업하기
 
 - **프로젝트와 세션** · 프로젝트 행의 **+**로 세션을 엽니다. 다른 프로젝트로 이동해도 트리와 실행 상태가 유지됩니다. 헤더의 **ez-code**는 전체 개요를 열고 **요청함**은 모든 프로젝트의 승인·질문을 보여 줍니다. 세션 메뉴에서 고정, 분기, ez-code 보관·복원을 선택할 수 있습니다. Native 세션 삭제는 이름을 입력해 확인합니다.
 - **대화** · 메시지와 도구 실행, 권한 요청, 선택 양식과 위임 결과를 한 타임라인에서 확인합니다. Composer에서 확인된 모델·Agent를 선택하고 세션별 초안을 작성합니다. 실행 중인 세션에는 후속 요청을 대기열에 넣어 수정하거나 순서를 바꿀 수 있습니다.
@@ -10,19 +10,19 @@ ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 함께 사용하�
 - **다른 Agent와 협업** · 세션의 **협업**에서 변경 리뷰, 이어가기, 같은 질문, 위임, 병렬 분석을 선택합니다. 전달할 내용과 대상 Provider를 확인하고 승인하면 원래 타임라인에 결과가 표시됩니다. 프로젝트 간 전송과 반환은 각각 승인합니다. 고급 워크플로는 **작업 내역**에서 엽니다.
 - **테마와 복원** · **설정 → 화면 테마**에서 시스템 설정, 라이트 또는 다크를 선택합니다. 활성 세션과 탭, 초안, 파일 선택을 복원하고 대기 중인 생성 양식의 입력은 같은 브라우저 탭에서 유지합니다. [검증 기록과 지원 범위](ROADMAP.md)
 
-## v0.1.0 설치
+## v0.2.0 설치
 
 배포 대상은 x86_64 Linux이며 Ubuntu 26.04 WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 정적 웹 앱이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. OpenCode V1의 플러그인 설치에는 Node.js와 npm도 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
-빈 다운로드 폴더에서 다음 명령을 실행하세요. [v0.1.0 릴리스](https://github.com/jihoon22-lee/ez-code/releases/tag/v0.1.0)
+빈 다운로드 폴더에서 다음 명령을 실행하세요. [v0.2.0 릴리스](https://github.com/jihoon22-lee/ez-code/releases/tag/v0.2.0)
 
 ```sh
-release_url=https://github.com/jihoon22-lee/ez-code/releases/download/v0.1.0
-archive=ez-code-v0.1.0-linux-amd64.tar.gz
+release_url=https://github.com/jihoon22-lee/ez-code/releases/download/v0.2.0
+archive=ez-code-v0.2.0-linux-amd64.tar.gz
 curl -fLO "$release_url/$archive"
 curl -fLO "$release_url/SHA256SUMS"
 sha256sum -c SHA256SUMS && tar -xzf "$archive"
-cd ez-code-v0.1.0-linux-amd64
+cd ez-code-v0.2.0-linux-amd64
 ```
 
 **처음 설치할 때**는 빈 인스턴스 경로를 명시합니다. 아래 경로에서는 나중에 `./scripts/dev access tailscale`로 모바일 접속을 추가할 수 있습니다. 공식 OpenCode 런타임은 이 경로 안에 내려받아 릴리스 SHA-256을 검증합니다. 한 버전만 사용하려면 `--providers v1` 또는 `--providers v2`를 선택하세요.
@@ -60,9 +60,9 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 
 ## 구조화된 응답과 작업 계획
 
-대화에서 **세션 인사이트**를 열면 생성된 표·리뷰·입력 양식, 관측한 도구 실행과 작업 계획을 확인할 수 있습니다. 계획은 직접 추가하거나 완료 처리할 수 있고, 다른 브라우저에서 먼저 수정했으면 새 버전을 확인한 뒤 저장합니다. Native 할 일 조회는 해당 API가 있는 OpenCode V1에서 제공합니다. 작업 경로 도구의 인사이트에서는 Git 변경 요약과 Daemon 성능을 확인할 수 있습니다.
+대화에는 Agent가 생성한 표·차트·체크리스트·리뷰·입력 양식이 해당 호출과 함께 표시됩니다. **작업 내역 → 세션 인사이트**에서는 생성 화면과 도구 기록을 다시 열 수 있습니다. 계획은 직접 추가하거나 완료 처리할 수 있고, 다른 브라우저에서 먼저 수정했으면 새 버전을 확인한 뒤 저장합니다. Native 할 일 조회는 해당 API가 있는 OpenCode V1에서 제공합니다. 작업 경로 도구의 인사이트에서는 Git 변경 요약과 Daemon 성능을 확인할 수 있습니다.
 
-두 OpenCode 전용 프로필에 등록하는 `ez_surface` 도구는 모델이 표, 리뷰 또는 입력 양식을 대화에 보낼 때 사용합니다. 양식의 **보내기**는 해당 도구를 실행한 세션으로 답합니다. Gateway를 재시작한 뒤에도 대기 중인 양식에 답할 수 있습니다. Daemon이나 Provider가 재시작되어 원래 도구 호출이 끝난 양식은 읽기 전용으로 표시합니다. 일반 텍스트와 코드 블록은 Markdown으로 읽을 수 있습니다.
+두 OpenCode 전용 프로필에 등록하는 `ez_surface` 도구는 모델이 구조화된 결과나 입력 양식을 대화에 보낼 때 사용합니다. 양식의 **보내기**는 해당 도구를 실행한 세션으로 답합니다. Gateway를 재시작한 뒤에도 대기 중인 양식에 답할 수 있습니다. Daemon이나 Provider가 재시작되어 원래 도구 호출이 끝난 양식은 읽기 전용으로 표시합니다. 일반 텍스트와 코드 블록은 Markdown으로 읽을 수 있습니다.
 
 ## 세션 간 작업 위임
 
@@ -142,18 +142,18 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**기존 RC2에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로를 사용한다면 다음과 같습니다.
+**v0.1.0에서 v0.2.0으로 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로를 사용한다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.1.0
-./scripts/dev release activate gateway v0.1.0
+./scripts/dev release activate daemon v0.2.0
+./scripts/dev release activate gateway v0.2.0
 ./scripts/dev release status
 ```
 
-Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. RC2로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
+Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행됩니다. Daemon 교체는 접수를 잠그고 Native 실행·백그라운드 Job·대기 요청·PTY·워크플로를 확인한 뒤 SQLite를 백업합니다. 이전 v0.1.0으로 두 역할을 되돌릴 때는 Gateway를 먼저 롤백합니다.
 
 ```sh
 ./scripts/dev release rollback gateway

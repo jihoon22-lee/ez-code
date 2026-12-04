@@ -24,6 +24,7 @@ type Entry = {
   text: string;
   edit: number;
   pending?: boolean;
+  readingFile?: boolean;
   attempt?: PromptAttempt;
   sentEdit?: number;
   unseen?: boolean;
@@ -66,6 +67,50 @@ function editDraft(key: string, text: string) {
     else localStorage.removeItem("ez.draft:" + key);
   } catch {
     // The draft remains available in this browser tab.
+  }
+}
+
+function setDraftFiles(key: string, attachments: PromptAttachment[]) {
+  const slot = "ez.files:" + key;
+  try {
+    if (attachments.length) localStorage.setItem(slot, JSON.stringify(attachments));
+    else localStorage.removeItem(slot);
+  } catch {
+    throw Error("첨부 파일을 저장할 브라우저 공간이 부족합니다.");
+  }
+  updateEntry(key, (before) => ({ ...before, attachments, edit: before.edit + 1 }));
+}
+
+async function attachDraftFile(key: string, file: File) {
+  const draft = entryFor(key);
+  if (draft.readingFile || draft.pending || draft.attempt) return;
+  if (file.size > 1024 * 1024) throw Error("첨부 파일은 1 MiB까지 지원합니다.");
+  updateEntry(key, (before) => ({ ...before, readingFile: true }));
+  try {
+    if (!file.type.startsWith("image/")) {
+      if (file.size > 40000) throw Error("텍스트 첨부는 40 KB까지 지원합니다.");
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      const next = entryFor(key).text + "\n\n" + file.name + "\n" + content;
+      if (content.includes("\0") || new TextEncoder().encode(next).length > 65536)
+        throw Error("UTF-8 텍스트 파일과 메시지 길이를 확인하세요.");
+      editDraft(key, next);
+      return;
+    }
+    const files = entryFor(key).attachments ?? [];
+    if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type) || files.length >= 4)
+      throw Error("PNG, JPEG, GIF, WebP 이미지를 네 개까지 첨부할 수 있습니다.");
+    const totalBytes = files.reduce((total, f) =>
+      total + f.data.length * 3 / 4 - (f.data.endsWith("==") ? 2 : f.data.endsWith("=") ? 1 : 0), file.size);
+    if (totalBytes > 1024 * 1024) throw Error("전체 이미지 크기는 1 MiB까지 지원합니다.");
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1]);
+      reader.onerror = () => reject(Error("파일을 읽지 못했습니다."));
+      reader.readAsDataURL(file);
+    });
+    setDraftFiles(key, [...files, { name: file.name, mime: file.type, data }]);
+  } finally {
+    updateEntry(key, (before) => ({ ...before, readingFile: false }));
   }
 }
 
@@ -192,7 +237,7 @@ export function usePromptComposer(
       return;
     if (
       action === "prompt" &&
-      (!sessionOptionsAvailable(target, serving) ||
+      (draft.readingFile || !sessionOptionsAvailable(target, serving) ||
         running(target.status) ||
         (!retry && !!draft.attempt) ||
         (!retry && !draft.text.trim()))
@@ -273,7 +318,8 @@ export function usePromptComposer(
     issue,
     attempt,
     mutate,
-    setFiles: (attachments: PromptAttachment[]) => {localStorage.setItem("ez.files:"+key,JSON.stringify(attachments)); updateEntry(key,(before)=>({...before,attachments,edit:before.edit+1}));},
+    setFiles: (attachments: PromptAttachment[]) => setDraftFiles(key, attachments),
+    attachFile: (file: File) => attachDraftFile(key, file),
     editText: (text: string) => editDraft(key, text),
     dismissIssue: () =>
       updateEntry(key, (before) => ({ ...before, issue: undefined })),

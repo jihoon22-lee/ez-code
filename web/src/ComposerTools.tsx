@@ -28,6 +28,7 @@ type Props = {
   edit: (text: string) => void;
   files: PromptAttachment[];
   setFiles: (files: PromptAttachment[]) => void;
+  attachFile: (file: File) => Promise<void>;
   plan: (tab: "plan" | "todo") => void;
   tools: () => void;
   pending: boolean;
@@ -41,6 +42,7 @@ export function ComposerTools({
   edit,
   files,
   setFiles,
+  attachFile,
   plan,
   tools,
   pending,
@@ -173,45 +175,6 @@ export function ComposerTools({
       setEditing(undefined);
       await refresh();
     });
-  }
-  async function attach(file: File) {
-    if (file.size > 1024 * 1024)
-      throw Error("첨부 파일은 1 MiB까지 지원합니다.");
-    if (!file.type.startsWith("image/")) {
-      if (file.size > 40000) throw Error("텍스트 첨부는 40 KB까지 지원합니다.");
-      const content = new TextDecoder("utf-8", { fatal: true }).decode(
-        await file.arrayBuffer(),
-      );
-      if (
-        content.includes("\0") ||
-        new TextEncoder().encode(text + content).length > 60000
-      )
-        throw Error("UTF-8 텍스트 파일과 메시지 길이를 확인하세요.");
-      if (mount.current) edit(text + "\n\n" + file.name + "\n" + content);
-      return;
-    }
-    if (
-      !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(
-        file.type,
-      ) ||
-      files.length >= 4
-    )
-      throw Error(
-        "PNG, JPEG, GIF, WebP 이미지를 네 개까지 첨부할 수 있습니다.",
-      );
-    const data = await new Promise<string>((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result).split(",")[1]);
-      r.onerror = () => reject(Error("파일을 읽지 못했습니다."));
-      r.readAsDataURL(file);
-    });
-    if (
-      files.reduce((sum, f) => sum + f.data.length, data.length) >
-      Math.ceil((1024 * 1024) / 3) * 4
-    )
-      throw Error("전체 이미지 크기는 1 MiB까지 지원합니다.");
-    if (mount.current)
-      setFiles([...files, { name: file.name, mime: file.type, data }]);
   }
   function option(field: "model" | "agent", value: string, variant = "") {
     void run(async () => {
@@ -366,7 +329,7 @@ export function ComposerTools({
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = "";
-          if (f) void run(() => attach(f));
+          if (f) void run(() => attachFile(f));
         }}
       />
       <div className="composer-tools-row">

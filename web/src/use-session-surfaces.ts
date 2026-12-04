@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { api } from "./state";
+import { boundedJSON } from "./bounded-json";
 import type { ConversationEvents } from "./ConversationEvents";
 const id = z.string().min(1).max(240);
 export const generatedEntry = z
@@ -100,11 +101,18 @@ export function useGeneratedEntries({
         .object({ surfaces: z.array(z.unknown()).max(128) })
         .strict()
         .parse(response);
-      const entries = new Map();
+      const entries = new Map<string, GeneratedEntry>();
       for (const input of result.surfaces) {
         const parsed = generatedEntry.safeParse(input);
-        if (parsed.success && parsed.data.session === session)
-          entries.set(parsed.data.id, parsed.data);
+        if (!parsed.success || parsed.data.session !== session) continue;
+        const entry = parsed.data;
+        // Bound model data before comparing cached entries as well as before rendering.
+        try {
+          boundedJSON(entry.messages, { values: 4096, depth: 12 });
+        } catch {
+          entry.messages = null;
+        }
+        entries.set(entry.id, entry);
       }
       if (!signal.aborted)
         setEntries((before) => {
