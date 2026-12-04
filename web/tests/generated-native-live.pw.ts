@@ -53,7 +53,14 @@ test("두 고정 Native의 생성 화면을 복원하고 원래 세션의 양식
     const panel=await openSurface(page,sessions[protocol].panel,"UI "+protocol+" panel");
     await expect(panel.getByRole("heading",{name:"Build metrics"})).toBeVisible();
     await expect(panel.getByText("Second build",{exact:true})).toBeVisible();
-    if(process.env.EZ_EXPERIENCE_SHOTS){mkdirSync(process.env.EZ_EXPERIENCE_SHOTS,{recursive:true});await page.screenshot({path:join(process.env.EZ_EXPERIENCE_SHOTS,"m3-inline-chart-"+protocol+".png")});}
+    await expect(panel.getByRole("columnheader",{name:"Compile"})).toBeVisible();
+    await expect(panel.getByRole("table",{name:"ms"})).toBeVisible();
+    if(process.env.EZ_EXPERIENCE_SHOTS){
+      mkdirSync(process.env.EZ_EXPERIENCE_SHOTS,{recursive:true});
+      await page.screenshot({path:join(process.env.EZ_EXPERIENCE_SHOTS,"m3-inline-chart-"+protocol+".png")});
+      const size=page.viewportSize();
+      if(size){await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(process.env.EZ_EXPERIENCE_SHOTS,"m3-mobile-"+protocol+".png")});await page.setViewportSize(size);}
+    }
     await panel.getByRole("button",{name:"Evidence file · surface-evidence.txt"}).click();
     const dock=page.getByRole("region",{name:"작업 경로 도구"});
     await expect(dock.getByText("surface-evidence.txt",{exact:true}).last()).toBeVisible();

@@ -3,6 +3,9 @@
 import concurrent.futures
 import os
 import subprocess
+import secrets
+import tempfile
+from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from instance import (
@@ -14,6 +17,96 @@ from instance import (
     kill_gateway,
     wait_until,
 )
+
+
+def native_composer(provider):
+    directory = Path(
+        tempfile.mkdtemp(
+            prefix="native-input-" + provider["version"], dir=ROOT / "test-workspaces"
+        )
+    )
+    (directory / "sample.txt").write_text("Scoped text reference")
+    project = api("/api/projects", {"directory": str(directory)})
+    workspace = project["workspaces"][0]["id"]
+    session = api(
+        "/api/sessions",
+        {
+            "project": project["id"],
+            "workspace": workspace,
+            "provider": provider["id"],
+            "agent": "build",
+            "model": "demo/demo",
+            "title": "Native inputs",
+        },
+    )
+    path = "/api/sessions/" + quote(session["key"], safe="")
+
+    def loaded_choices():
+        choices = api(path + "/native-choices")
+        return (
+            choices if all(choices[k] for k in ("command", "agent", "skill")) else None
+        )
+
+    choices = wait_until(loaded_choices, timeout=25)
+    owner = dict(
+        project=project["id"],
+        workspace=workspace,
+        epoch=provider["epoch"],
+        generation=api("/api/state")["epoch"],
+    )
+
+    def send(text, native):
+        body = dict(**owner, text=text, requestID=secrets.token_hex(16), native=native)
+        receipt = api(path + "/prompt", body)
+        assert receipt["status"] == "accepted", receipt["status"]
+        assert api(path + "/prompt", body) == receipt
+        return receipt
+
+    def ref(kind, value):
+        return {"kind": kind, "value": value, "workspace": workspace}
+
+    # Use one controlled invocation for each branch. A separate provider receives
+    # no session IDs or content from this project.
+    api("/ipc/test-model/hold", method="POST")
+    try:
+        send(
+            "Read scoped fixture",
+            {
+                "references": [
+                    ref("file", "sample.txt"),
+                    ref("skill", choices["skill"][0]["id"]),
+                ]
+            },
+        )
+        wait_until(
+            lambda: any(
+                v["kind"] == "run" and v["status"] == "running"
+                for v in api(path + "/execution")["items"]
+            )
+        )
+        send("Keep the answer short", {"delivery": "steer"})
+    finally:
+        api("/ipc/test-model/release", method="POST")
+    wait_until(
+        lambda: any(
+            m["text"] == "Keep the answer short" for m in api(path)["messages"]
+        ),
+        timeout=35,
+    )
+    wait_until(
+        lambda: api(path)["session"]["status"] in ("idle", "succeeded"), timeout=35
+    )
+    assert api(path + "/insights/usage")["messages"]
+    assert api(path + "/insights/tasks")["messages"]
+    cmd = next(
+        (c["id"] for c in choices["command"] if c["id"] == "init"),
+        choices["command"][0]["id"],
+    )
+    send("Use the isolated fixture", {"references": [ref("command", cmd)]})
+    print(
+        provider["version"],
+        "scoped catalog, Native file/skill, steering, Native command and usage Surface verified",
+    )
 
 
 def main():
@@ -114,6 +207,9 @@ def main():
     print(
         "Six V2 conversations completed across three projects, both upstream streams reopened, two Gateway replacements, six model calls."
     )
+
+    for provider in providers:
+        native_composer(provider)
 
 
 if __name__ == "__main__":

@@ -36,3 +36,5 @@
 .catalog-checklist {list-style:none;padding:0}.catalog-options {display:flex; flex-wrap:wrap; gap:.5rem}
 .work-reference {color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
 .catalog-status strong,.catalog-badge strong {padding:.12rem .45rem;background:var(--surface);border:1px solid var(--border);border-radius:.35rem}
+
+.series-key { display:inline-block; width:.7em; height:.7em; margin-inline-end:.35em; }

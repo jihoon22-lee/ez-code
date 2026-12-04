@@ -4,48 +4,40 @@ import { MessageProcessor } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 import { api } from "./state";
 import { statusEnvelopes } from "./catalog";
-export function Surface({
-  id,
-  revision,
-  kind = "session",
-}: {
-  id: string;
-  revision: string;
-  kind?: "session" | "project" | "overview";
-}) {
+type StatusProps = { id:string; revision:string; kind?:"session"|"project"|"overview" };
+export function Surface(props:StatusProps) {
+  return <StatusSurface key={JSON.stringify([props.kind,props.id])} {...props}/>;
+}
+function StatusSurface({id,revision,kind="session"}:StatusProps) {
   const [processor] = useState(() => new MessageProcessor([basicCatalog]));
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
-  const initialized = useRef(false);
-  useEffect(() => () => processor.dispose(), [processor]);
+  const schedule = useRef<() => void>(() => {});
   useEffect(() => {
     const ctrl = new AbortController();
-    const endpoint =
-      kind === "overview"
-        ? "/api/overview"
-        : (kind === "project" ? "/api/projects/" : "/api/sessions/") +
-          encodeURIComponent(id);
-    const owner = kind === "project" ? "project-" + id : id;
-    const path =
-      endpoint + "/surface" + (initialized.current ? "?delta=1" : "");
-    api<Parameters<typeof processor.processMessages>[0]>(
-      path,
-      undefined,
-      ctrl.signal,
-    )
-      .then((data) => {
-        processor.processMessages(
-          statusEnvelopes(data, owner, initialized.current),
-        );
-        initialized.current = true;
-        setReady(true);
-        setError(false);
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setError(true);
-      });
-    return () => ctrl.abort();
-  }, [id, revision, processor, kind]);
+    const endpoint = kind==="overview"?"/api/overview":(kind==="project"?"/api/projects/":"/api/sessions/")+encodeURIComponent(id);
+    const owner = kind==="project"?"project-"+id:id;
+    let initialized=false, busy=false, dirty=false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh() {
+      timer=undefined;
+      if(ctrl.signal.aborted || busy)return;
+      busy=true;dirty=false;
+      try {
+        const messages=await api<Parameters<typeof processor.processMessages>[0]>(endpoint+"/surface"+(initialized?"?delta=1":""),undefined,ctrl.signal);
+        if(ctrl.signal.aborted)return;
+        processor.processMessages(statusEnvelopes(messages,owner,initialized));
+        initialized=true;setReady(true);setError(false);
+      } catch {if(!ctrl.signal.aborted)setError(true);}
+      finally {busy=false;if(dirty && !ctrl.signal.aborted)schedule.current();}
+    }
+    schedule.current=()=>{
+      dirty=true;
+      if(!busy && timer===undefined)timer=setTimeout(refresh,initialized?60:0);
+    };
+    return ()=>{ctrl.abort();clearTimeout(timer);schedule.current=()=>{};processor.dispose();};
+  },[processor,kind,id]);
+  useEffect(()=>schedule.current(),[revision]);
   const surface =
     ready &&
     processor.getSurface(

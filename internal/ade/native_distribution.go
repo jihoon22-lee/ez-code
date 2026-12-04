@@ -206,7 +206,7 @@ func (p *Provider) nativeCapabilities() obj {
 	} else {
 		delete(reasons, "modelSpeed")
 	}
-	return obj{"reasons": reasons, "jobs": jobs, "jobCancellation": additional && jobs, "nativeFirstToken": additional,
+	return obj{"nativeInputs": p.v2() && p.manageSessions, "reasons": reasons, "jobs": jobs, "jobCancellation": additional && jobs, "nativeFirstToken": additional,
 		"modelSpeed": len(speeds) > 0, "manageSessions": p.manageSessions, "scopedReview": p.nativeReviewCapability(),
 		"verifiedDistribution": p.upstream}
 }

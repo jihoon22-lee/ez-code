@@ -11,8 +11,9 @@ export default tool({
     title: z.string().min(1).max(120),
     layout: z.enum(["row","column"]).optional(),
     blocks: z.array(z.object({
-      kind:z.enum(["heading","text","markdown","card","badge","status","metric","progress","bar","line","pie","comparison","checklist","file","diff","code","finding","tool","workflow"]), label:z.string().min(1).max(240), text:z.string().max(4096).optional(),
+      kind:z.enum(["heading","text","markdown","card","badge","status","metric","progress","bar","line","series","pie","comparison","checklist","file","diff","code","finding","tool","workflow"]), label:z.string().min(1).max(240), text:z.string().max(4096).optional(),
       path:z.string().max(1024).optional(), value:z.number().min(0).max(100).optional(),
+      unit:z.string().max(240).optional(),series:z.array(z.object({label:z.string(),points:z.array(z.object({label:z.string(),value:z.number().min(0).max(1e12)}).strict()).min(1).max(24)}).strict()).min(1).max(4).optional(),
       points:z.array(z.object({label:z.string(),value:z.number().min(0).max(1e12)}).strict()).max(24).optional(),
       items:z.array(z.object({label:z.string(),done:z.boolean()}).strict()).max(24).optional(),
     }).strict()).min(1).max(12).optional(),

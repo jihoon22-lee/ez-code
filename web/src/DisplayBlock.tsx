@@ -7,7 +7,12 @@ const body = z.string().max(4096);
 const sample = z
   .object({ label, value: z.number().finite().min(0).max(1e12) })
   .strict();
+const seriesBlock = z.object({kind:z.literal("series"),label,unit:label,series:z.array(z.object({
+  label,points:z.array(sample).min(1).max(24)
+}).strict()).min(1).max(4)}).strict().refine(b=>new Set(b.series.map(s=>s.label)).size===b.series.length && b.series.every(s=>
+  s.points.length===b.series[0].points.length && s.points.every((p,i)=>p.label===b.series[0].points[i].label)));
 export const blockSchema = z.union([
+  seriesBlock,
   z
     .object({
       kind: z.enum([
@@ -145,6 +150,15 @@ function Plot({
   );
 }
 export function DisplayBlock({ block }: { block: Block }) {
+  if (block.kind==="series") {
+    const maximum=Math.max(...block.series.flatMap(s=>s.points.map(p=>p.value)),1);
+    return <figure className="catalog-chart"><figcaption>{block.label} · {block.unit}</figcaption>
+      <svg aria-hidden="true" viewBox="0 0 240 80">{block.series.map((s,n)=><polyline key={s.label}
+        points={s.points.map((p,i)=>(4+232*i/Math.max(1,s.points.length-1))+","+(76-72*p.value/maximum)).join(" ")}
+        fill="none" stroke={"var(--series-"+n+")"} strokeWidth="2"/>)}</svg>
+      <table><caption>{block.unit}</caption><thead><tr><th scope="col">항목</th>{block.series.map((s,n)=><th key={s.label} scope="col"><i style={{backgroundColor:"var(--series-"+n+")"}} className="series-key"/>{s.label}</th>)}</tr></thead>
+      <tbody>{block.series[0].points.map((p,i)=><tr key={i}><th scope="row">{p.label}</th>{block.series.map(s=><td key={s.label}>{s.points[i].value}</td>)}</tr>)}</tbody></table></figure>;
+  }
   if ("points" in block)
     return (
       <figure className="catalog-chart">

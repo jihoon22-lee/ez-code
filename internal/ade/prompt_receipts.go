@@ -22,6 +22,7 @@ type promptReceipt struct {
 	bodyHash string
 }
 
+var errSteerIdle = errors.New("실행이 끝났습니다. 일반 메시지로 보내세요.")
 var errPromptConflict = errors.New("다른 세션 또는 메시지에 사용된 전송 ID입니다.")
 
 func initPromptReceipts(db *sql.DB) error {
@@ -96,6 +97,9 @@ func (rec *promptReceipt) observe(ctx context.Context, db *sql.DB, p *Provider, 
 }
 
 func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Session, id, text string, files ...promptAttachment) (promptReceipt, error) {
+	return s.submitNativePrompt(ctx, p, row, id, text, nativePromptOptions{}, files...)
+}
+func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session, id, text string, opt nativePromptOptions, files ...promptAttachment) (promptReceipt, error) {
 	db := s.registry.db
 	binding, err := promptBinding(p, row.Native)
 	if err != nil {
@@ -104,6 +108,26 @@ func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Ses
 	rec := promptReceipt{ID: id, binding: binding, bodyHash: handoffDigest(text), Status: "uncertain"}
 	if len(files) > 0 {
 		rec.bodyHash += ":" + handoffDigest(files)
+	}
+	if opt.Delivery != "" || len(opt.References) > 0 {
+		rec.bodyHash += ":" + handoffDigest(opt)
+	}
+	// Observe an earlier operation even if the catalog or file has since changed.
+	if existing, err := findPromptReceipt(ctx, db, id, binding); err == nil {
+		if existing.bodyHash != rec.bodyHash {
+			return existing, errPromptConflict
+		}
+		err = existing.observe(ctx, db, p, row.Native)
+		return existing, err
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return rec, err
+	}
+	if opt.Delivery == "steer" && !executing(row.Status) {
+		return rec, errSteerIdle
+	}
+	body, command, err := p.nativeInput(ctx, opt)
+	if err != nil {
+		return rec, err
 	}
 	rec.Message = fmt.Sprintf("msg_%012x%s", (uint64(time.Now().UnixMilli())<<12)&((1<<48)-1), token()[:14])
 	insert, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain') ON CONFLICT(request_id) DO NOTHING`, id, binding, rec.bodyHash, rec.Message)
@@ -128,7 +152,7 @@ func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Ses
 	s.mu.Lock()
 	s.submitting[row.Key] = true
 	s.mu.Unlock()
-	value, err := p.dispatchPrompt(ctx, row.Native, text, row.Agent, row.Model, row.Variant, rec.Message, files...)
+	value, err := p.dispatchNativeInput(ctx, row.Native, text, row.Agent, row.Model, row.Variant, rec.Message, body, command, files...)
 	status := "accepted"
 	if err != nil {
 		if !errors.Is(handoffWriteError(err), errHandoffRejected) {
@@ -138,7 +162,7 @@ func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Ses
 		delete(s.submitting, row.Key)
 		s.mu.Unlock()
 		status = "rejected"
-	} else if p.v2() && !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
+	} else if p.v2() && command == "" && !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
 		return rec, nil
 	}
 	err = rec.settle(ctx, db, status)

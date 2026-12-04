@@ -16,7 +16,7 @@ export type Provider = {
   configDirectory?: string;
   configRegistry?: string;
   nativeConfigFile?: string;
-  capabilities?: { jobs?: boolean; jobCancellation?: boolean; nativeFirstToken?: boolean; modelSpeed?: boolean; verifiedDistribution?: boolean; reasons?: Record<string,string>; manageSessions?:boolean; scopedReview?: { available: boolean; reason?: string } };
+  capabilities?: { nativeInputs?: boolean; jobs?: boolean; jobCancellation?: boolean; nativeFirstToken?: boolean; modelSpeed?: boolean; verifiedDistribution?: boolean; reasons?: Record<string,string>; manageSessions?:boolean; scopedReview?: { available: boolean; reason?: string } };
   lifecycle:
     "starting" | "running" | "stopping" | "stopped" | "failed" | "restarting";
   error?: string;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, ChevronRight } from "lucide-react";
 import { LastObserved } from "./ProviderSettings";
-import { api, type Project, type Provider, type Session } from "./state";
+import { api, useStore, type Project, type Provider, type Session } from "./state";
 
 export type ExecutionItem = {
   message?: string; part?: string; started?: number;
@@ -19,6 +19,7 @@ export type ExecutionItem = {
   phase?: string;
   phaseSource?: string;
   phaseObserved?: number;
+  nativeFirstToken?: number; firstOutputObserved?: number;
 };
 
 type ExecutionSnapshot = {
@@ -158,6 +159,17 @@ function executionKey(item: ExecutionItem, id = item.id) {
 }
 
 function ExecutionDetails({ item }: { item: ExecutionItem }) {
+  const canCancel=useStore(s=>s.connected && s.providers.some(p=>p.id===item.provider && p.epoch===item.epoch && p.capabilities?.jobCancellation));
+  const [cancelState,setCancelState]=useState("");
+  async function cancelJob() {
+    if(!canCancel || !window.confirm("이 세션의 백그라운드 작업을 취소할까요?")) return;
+    setCancelState("요청 중");
+    try {
+      await api("/api/sessions/"+encodeURIComponent(item.session)+"/jobs/"+encodeURIComponent(item.id.slice(4))+"/cancel",
+        {project:item.project,workspace:useStore.getState().sessions.find(row=>row.key===item.session)?.workspace,epoch:item.epoch,generation:useStore.getState().generation});
+      setCancelState("취소 요청 접수");
+    } catch(err){setCancelState(err instanceof Error?err.message:"요청 결과를 확인하세요.");}
+  }
   return (
     <>
       <div className="execution-item-heading">
@@ -173,6 +185,11 @@ function ExecutionDetails({ item }: { item: ExecutionItem }) {
         </span>
         <LastObserved at={item.observed} />
       </div>
+      {item.firstOutputObserved && <small>첫 출력 관측 <time>{new Date(item.firstOutputObserved).toLocaleTimeString()}</time></small>}
+      {item.nativeFirstToken && <small>Native 첫 토큰 <time>{new Date(item.nativeFirstToken).toLocaleTimeString()}</time></small>}
+      {item.kind==="job" && item.status==="running" && item.id.startsWith("job:") && canCancel &&
+        <button type="button" disabled={!!cancelState} onClick={()=>void cancelJob()}>Job 취소</button>}
+      {cancelState && <small role="status">{cancelState}</small>}
       {item.phase && (
         <div className="execution-item-meta">
           <span>관측된 구간 {phases[item.phase] ?? item.phase}</span>

@@ -615,7 +615,11 @@ func (p *Provider) sendPrompt(ctx context.Context, id, text, agent, model, messa
 }
 
 func (p *Provider) dispatchPrompt(ctx context.Context, id, text, agent, model, variant, messageID string, files ...promptAttachment) (any, error) {
-	body := obj{"text": text}
+	return p.dispatchNativeInput(ctx, id, text, agent, model, variant, messageID, obj{}, "", files...)
+}
+
+func (p *Provider) dispatchNativeInput(ctx context.Context, id, text, agent, model, variant, messageID string, body obj, command string, files ...promptAttachment) (any, error) {
+	body["text"] = text
 	if !p.v2() {
 		body = obj{"parts": []obj{{"type": "text", "text": text}}}
 		if variant != "" {
@@ -631,11 +635,15 @@ func (p *Provider) dispatchPrompt(ctx context.Context, id, text, agent, model, v
 	for _, file := range files {
 		uri := "data:" + file.Mime + ";base64," + file.Data
 		if p.v2() {
-			attachments, _ := body["files"].([]obj)
+			attachments := rows(body["files"])
 			body["files"] = append(attachments, obj{"name": file.Name, "uri": uri})
 		} else {
 			body["parts"] = append(body["parts"].([]obj), obj{"type": "file", "filename": file.Name, "mime": file.Mime, "url": uri})
 		}
+	}
+	if command != "" {
+		body["name"] = command
+		return p.call(ctx, "POST", p.sessionPath(id)+"/command", body)
 	}
 	if messageID != "" {
 		body[p.path("messageID", "id")] = messageID

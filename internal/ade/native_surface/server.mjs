@@ -37,8 +37,9 @@ export default {
         kind: { type: "string", enum: ["table", "review", "form", "panel"] },
         title: text(120, 1),
         layout: {type:"string",enum:["row","column"]},
-        blocks:list(shape({kind:{type:"string",enum:["heading","text","markdown","card","badge","status","metric","progress","bar","line","pie","comparison","checklist","file","diff","code","finding","tool","workflow"]},label:text(240,1),text:text(4096),path:text(1024),value:{type:"number",minimum:0,maximum:100},
-          points:list(shape({label:text(240,1),value:{type:"number",minimum:0,maximum:1e12}},["label","value"]),24),
+        blocks:list(shape({kind:{type:"string",enum:["heading","text","markdown","card","badge","status","metric","progress","bar","line","series","pie","comparison","checklist","file","diff","code","finding","tool","workflow"]},label:text(240,1),text:text(4096),path:text(1024),value:{type:"number",minimum:0,maximum:100},
+          unit:text(240,1),series:list(shape({label:text(240,1),points:list(shape({label:text(240,1),value:{type:"number",minimum:0,maximum:1e12}},["label","value"]),24)},["label","points"]),4),
+      points:list(shape({label:text(240,1),value:{type:"number",minimum:0,maximum:1e12}},["label","value"]),24),
           items:list(shape({label:text(240,1),done:{type:"boolean"}},["label","done"]),24)
         },["kind","label"]),12),
         columns: list(text(120), 12),
