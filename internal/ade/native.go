@@ -61,6 +61,7 @@ type Config struct {
 	NativeConfig                                     string `json:"nativeConfig,omitempty"`
 }
 type Provider struct {
+	manageSessions  bool
 	workflowTools   bool
 	jobSupport      *atomic.Int32
 	recovery        chan struct{}

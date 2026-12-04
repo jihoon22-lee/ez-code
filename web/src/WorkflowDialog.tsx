@@ -1,7 +1,8 @@
 import { boundedJSON } from "./bounded-json";
-import { useRef, useState } from "react";
-import { api, providerOnline, scopedReviewAvailable, type Project, type Provider, type Session } from "./state";
+import { useEffect,useRef, useState } from "react";
+import { api, providerOnline, scopedReviewAvailable, type Message,type Project, type Provider, type Session } from "./state";
 import { Dialog, DialogContent } from "./ui/dialog";
+import {quickActions,quickDraft,availableTargets,reviewChanges,type QuickAction} from "./quick-workflow";
 import { WorkflowDestination } from "./WorkflowDestination";
 import { WorkflowGraph } from "./WorkflowGraph";
 import { previewSchema, workflowDraft, workflowGraphDraft, type Destination, type Draft, type FileRef, type GraphNode, type Preview } from "./workflow-contract";
@@ -27,8 +28,8 @@ function useWorking() {
   return { busy, run };
 }
 
-export function WorkflowDialog({ source, projects, providers, close, refresh, returnFocus }: {
-  source: Session;
+export function WorkflowDialog({ source, projects, providers, close, refresh, returnFocus,quick }: {
+  source: Session; quick?:{action:QuickAction;messages:Message[]};
   projects: Project[];
   providers: Provider[];
   close: () => void;
@@ -36,9 +37,11 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
   returnFocus: () => void;
 }) {
   const origin = projects.find(({ id }) => id === source.project);
-  const [draft, setDraft] = useState<Draft>({ source: source.key, goal: "", summary: "", files: [], steps: [{ ...blank, workspace: source.workspace }] });
-  const [parallel, setParallel] = useState(false);
-  const [nodes, setNodes] = useState<GraphNode[]>([{ ...blank, workspace: source.workspace, key: "step-1", mode: "write", after: [], delegates: [] }]);
+  const [preset]=useState(()=>quick && quickDraft(quick.action,source,providers,quick.messages));
+ const [preparing,setPreparing]=useState(quick?.action==="review");
+  const [draft, setDraft] = useState<Draft>(preset?.draft ?? { source: source.key, goal: "", summary: "", files: [], steps: [{ ...blank, workspace: source.workspace }] });
+  const [parallel, setParallel] = useState(quick?.action==="parallel" || quick?.action==="review");
+  const [nodes, setNodes] = useState<GraphNode[]>(preset?.nodes ?? [{ ...blank, workspace: source.workspace, key: "step-1", mode: "write", after: [], delegates: [] }]);
   const [preview, setPreview] = useState<Preview>();
   const [allow, setAllow] = useState(false);
   const [message, setMessage] = useState("");
@@ -49,6 +52,19 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
     const item = workspaces.find(({ workspace }) => workspace.id === key);
     return item ? item.project.name + " · " + item.workspace.directory : key;
   };
+  useEffect(()=>{
+    if(quick?.action!=="review")return;
+    const controller=new AbortController();
+    reviewChanges(source.workspace,controller.signal).then(summary=>{if(!controller.signal.aborted)setDraft(d=>({...d,summary}));})
+      .catch(()=>{if(!controller.signal.aborted)setMessage("Git 변경을 읽지 못했습니다. 전달할 검토 범위를 직접 입력하세요.");})
+      .finally(()=>{if(!controller.signal.aborted)setPreparing(false)});
+    return ()=>controller.abort();
+  },[quick?.action,source.workspace]);
+  function changeQuickTarget(id:string){
+    if(!quick)return;
+    const next=quickDraft(quick.action,source,providers,quick.messages,id);
+    setDraft(d=>({...d,steps:next.draft.steps}));setNodes(next.nodes);
+  }
   function setStep(index: number, value: Destination) {
     setDraft((previous) => ({ ...previous, steps: previous.steps.map((step, i) => i === index ? value : step) }));
   }
@@ -147,7 +163,7 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) close(); }}>
-    <DialogContent title="워크플로 위임" className="modal workflow-dialog"
+    <DialogContent title={quick?quickActions[quick.action]:"워크플로 위임"} className="modal workflow-dialog"
       onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus(); }}>
       <p className="hint">원래 세션 · {origin?.name} · {source.title}</p>
       {message && <p role="alert">{message}</p>}
@@ -188,7 +204,15 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
         </div>
       ) : <form className="workflow-form" onSubmit={(event) => { event.preventDefault(); void prepare(); }}>
         <label>목표<textarea value={draft.goal} required maxLength={900} onChange={(event) => setDraft({ ...draft, goal: event.target.value })} /></label>
-        <label>전달할 요약<textarea value={draft.summary} maxLength={4096} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} /></label>
+        <label>전달할 요약<textarea disabled={preparing} value={draft.summary} maxLength={4096} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} /></label>
+        {quick ? <section className="quick-destination">
+          {quick.action!=="parallel" && <label>대상 Provider<select value={draft.steps[0]?.provider??""} onChange={e=>changeQuickTarget(e.target.value)}>
+            {availableTargets(quick.action,source,providers).map(p=><option key={p.id} value={p.id}>{p.name} {p.version}</option>)}
+          </select></label>}
+          <p>작업 경로 · {labelWorkspace(source.workspace)}</p>
+          {draft.steps.map(step=><p key={step.provider}>{step.provider} · {step.model} · {step.agent}</p>)}
+          {preparing && <p role="status">검토할 Git 변경을 읽는 중…</p>}
+        </section> : <>
         <section aria-label="파일 참조">
           {draft.files.map((file, index) => <fieldset key={index}>
             <legend>파일 참조 {index + 1}</legend>
@@ -212,8 +236,8 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
               {draft.steps.length > 1 && <button type="button" onClick={() => setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) })}>단계 삭제</button>}
             </fieldset>)}
             <div><button type="button" disabled={draft.steps.length >= 4} onClick={() => setDraft({ ...draft, steps: [...draft.steps, { ...blank }] })}>단계 추가</button></div>
-          </section>}
-        <div className="actions"><button type="submit" className="primary" disabled={busy}>전송 내용 미리보기</button></div>
+          </section>}</>}
+        <div className="actions"><button type="submit" className="primary" disabled={busy||preparing}>전송 내용 미리보기</button></div>
       </form>}
     </DialogContent>
   </Dialog>;

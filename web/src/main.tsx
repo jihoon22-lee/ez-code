@@ -7,6 +7,7 @@ import { Dashboard } from "./Dashboard";
 import { GlobalTasks, invalidateExecution } from "./Execution";
 import { SessionSidebar } from "./SessionSidebar";
 import { WorkspaceReference } from "./WorkspaceReference";
+import {SessionManagement,sessionOperations,type SessionOperation} from "./SessionManagement";
 import { Conversation } from "./Conversation";
 import { ConversationEvents } from "./ConversationEvents";
 import {
@@ -153,7 +154,8 @@ function App() {
   const narrow = useNarrowView();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [theme, setTheme] = useTheme();
-  const [collection, setCollection] = useState<"" | "running" | "pinned">("");
+  const [managing,setManaging]=useState<{session:Session;provider:Provider;action:SessionOperation;generation:string}>();
+  const [collection, setCollection] = useState<"" | "running" | "pinned" | "archived">("");
   const [rawPins, savePins] = usePreference("ez.pins");
   const pins = useMemo(() => readNumbers(rawPins), [rawPins]);
   const [taskTarget, setTaskTarget] = useState<{ session: string; id: string; epoch: string }>();
@@ -205,6 +207,12 @@ function App() {
       savingFavorites.current.delete(project.id);
     }
   }
+  function managementActions(session:Session){
+    const provider=providers.find(p=>p.id===session.provider);
+    if(!providerOnline(provider)||!provider.capabilities?.manageSessions)return [];
+    const actions:SessionOperation[]=["rename","fork",session.archived?"restore":"archive","delete"];
+    return actions.map(action=>({label:sessionOperations[action],run:()=>setManaging({session,provider,action,generation})}));
+  }
   const editingProject = projects.find((p) => p.id === editingID);
   const removingProject = projects.find((p) => p.id === removingID);
   const [attentionScope, setAttentionScope] = useState<string | null>(null);
@@ -225,8 +233,10 @@ function App() {
   const providerByID = useMemo(() => new Map(providers.map((item) => [item.id, item])), [providers]);
   const visibleProjectIDs = useMemo(() => new Set(displayedProjects.map((item) => item.id)), [displayedProjects]);
   const sidebarSessions = useMemo(() => filterSessions(sessions, projectByID, providerByID, "", status, query)
-    .filter((session) => visibleProjectIDs.has(session.project)), [sessions, projectByID, providerByID, status, query, visibleProjectIDs]);
+    .filter((session) => visibleProjectIDs.has(session.project) && (!session.archived || running(session.status) || session.attention.permissions+session.attention.questions>0)), [sessions, projectByID, providerByID, status, query, visibleProjectIDs]);
   const ordered = useMemo(() => sessions.filter((session) => {
+    if(collection==="archived")return !!session.archived;
+    if(!collection && session.archived)return false;
     if (collection === "pinned") return !!pins[session.key];
     if (collection === "running") return providerOnline(providerByID.get(session.provider)) && running(session.status);
     return !project || session.project === project.id;
@@ -427,7 +437,7 @@ function App() {
     );
   const activeProject = projects.find((p) => p.id === active?.project);
   const currentName = activeProject?.name ?? project?.name ?? "전체 프로젝트";
-  const collectionName = collection === "running" ? "실행 중인 세션" : "고정 세션";
+  const collectionName = collection === "archived" ? "보관한 세션" : collection === "running" ? "실행 중인 세션" : "고정 세션";
   const toolsView = showTools && project && <Suspense fallback={<p role="status">도구를 여는 중…</p>}>
     <WorkspaceTools key={JSON.stringify([project.id, key])} project={project} initial={active?.workspace}
       session={active?.title} sessionKey={active?.key} mobile={narrow} close={() => setDockOpen(false)} home={() => { setDockOpen(false); changeProject(""); }}
@@ -511,6 +521,7 @@ function App() {
           </div>
           <details className="tree-filters"><summary><SlidersHorizontal size={13}/>검색 필터</summary>
           <ProjectListControls query={projectSearch} setQuery={setProjectSearch} sort={projectSort} setSort={updateProjectSort} inSidebar />
+          <button type="button" onClick={()=>{changeProject("");setCollection("archived")}}>보관한 세션</button>
           <div className="list-controls">
             <select
               className="status-select"
@@ -539,6 +550,7 @@ function App() {
             </select>
           </div>
           </details>
+          {managing && <SessionManagement {...managing} close={()=>setManaging(undefined)} open={choose}/>}
           <SessionSidebar
             sessions={sidebarSessions} projects={displayedProjects}
             projectByID={projectByID} providerByID={providerByID}
@@ -565,7 +577,8 @@ function App() {
                 if (next[session.key]) delete next[session.key]; else next[session.key] = 1;
                 savePins(JSON.stringify(next));
               } },
-              { label: "분할 열기", run: () => { choose(session.key, session.project, "secondary"); } }
+              { label: "분할 열기", run: () => { choose(session.key, session.project, "secondary"); } },
+              ...managementActions(session)
             ]}
           />
         </aside>
@@ -679,8 +692,9 @@ function App() {
               />
               </>}
               <div className="section-heading"><h2><Layers3 size={16} />{collection ? "세션" : "최근 세션"}</h2><small>{ordered.length}개</small></div>
-              <SessionCollection sessions={collection ? ordered : ordered.slice(0, 8)}
-                projects={projectByID} providers={providerByID} open={choose} />
+              {collection==="archived" && ordered.map(item=><div className="archive-item" key={item.key}><button onClick={()=>choose(item.key,item.project)}>{item.title}</button>{managementActions(item).filter(action=>action.label===sessionOperations.restore).map(action=><button key={action.label} onClick={action.run}>{action.label}</button>)}</div>)}
+              {collection!=="archived" && <SessionCollection sessions={collection ? ordered : ordered.slice(0, 8)}
+                projects={projectByID} providers={providerByID} open={choose} />}
                 {!ordered.length && (
                   <div className="empty">
                     <Box />

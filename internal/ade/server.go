@@ -99,6 +99,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	defer registry.db.Close()
 	s.registry = registry
+	if err := s.loadArchives(); err != nil {
+		return err
+	}
 	if err := initPromptReceipts(registry.db); err != nil {
 		return err
 	}
@@ -291,6 +294,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s.queueRoutes(mux, lookup)
 	s.composerRoutes(mux, lookup)
+	s.managementRoutes(mux, lookup)
 	mux.HandleFunc("GET /api/sessions/{key}", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)
 		if p == nil {

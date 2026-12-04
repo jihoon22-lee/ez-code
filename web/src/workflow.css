@@ -20,3 +20,4 @@
 
 .workflow-form .workflow-option { display: flex; gap: .4rem; align-items: center; }
 .workflow-form .workflow-option input { width: auto; }
+.quick-workflows {display:inline-flex}.quick-workflows .menu-trigger {width:auto;padding-inline:.5rem}.quick-destination,.workflow-turn {display:grid;gap:.3rem}.workflow-turn small,.workflow-turn span {color:var(--muted);font-size:.82rem}.workflow-turn pre {white-space:pre-wrap;overflow-wrap:anywhere}.workflow-turn button,.archive-item button{padding:.18rem .4rem}.archive-item{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}

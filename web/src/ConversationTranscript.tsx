@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useMemo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { MessageSquare, Terminal } from "lucide-react";
 import { useSessionRequests } from "./Attention";
+import {WorkflowTimelineCard} from "./Workflows";
+import type {Workflow} from "./workflow-contract";
 import { ConversationParts } from "./ConversationParts";
 import type { SessionSurfaces } from "./use-session-surfaces";
 import { GeneratedCard } from "./WorkInsights";
@@ -44,7 +46,7 @@ export function ConversationHistory({
   assistant,
   session,
   scope,
-  surfaces,
+  surfaces,workflows,openSession,
 }: {
   messages: Message[];
   older?: string;
@@ -53,14 +55,24 @@ export function ConversationHistory({
   assistant: string;
   session: string;
   scope: string;
-  surfaces: SessionSurfaces;
+  surfaces: SessionSurfaces;workflows?:Workflow[];openSession:(key:string)=>void;
 }) {
+  const workflowTurns=useMemo(()=>{
+    const turns=new Map<string,{workflow:Workflow;result:boolean}>();
+    for(const workflow of workflows??[]){
+      turns.set("workflow:"+workflow.id,{workflow,result:false});
+      if(["failed","interrupted","cancelled","blocked"].includes(workflow.status) || workflow.tasks.some(t=>t.result && (t.session===session || !t.returnRequired || t.returned)))
+        turns.set("workflow-result:"+workflow.id,{workflow,result:true});
+    }
+    return turns;
+  },[workflows,session]);
   const messages = useMemo(() => {
-    if (!execution?.length) return history;
+    if (!execution?.length && !workflowTurns.size) return history;
     const turns = new Map(history.map((m) => [m.id, m]));
     const added = new Map<string, NonNullable<Message["parts"]>>();
     const events: Message[] = [];
-    for (const item of execution) {
+    for(const [id,turn] of workflowTurns)events.push({id,created:turn.result?turn.workflow.updated:turn.workflow.created,role:"workflow",text:""});
+    for (const item of execution??[]) {
       const owner = item.message && turns.get(item.message);
       if (
         item.kind === "step" ||
@@ -108,7 +120,7 @@ export function ConversationHistory({
       );
     }
     return [...ordered, ...events.slice(i)];
-  }, [history, execution]);
+  }, [history, execution,workflowTurns]);
 
   const requests = useSessionRequests(session);
   const known = new Set(messages.map((m) => m.id));
@@ -200,7 +212,7 @@ export function ConversationHistory({
                   <strong>
                     {message.role === "user"
                       ? "사용자"
-                      : message.role === "event"
+                      : message.role === "workflow" ? (workflowTurns.get(message.id)?.result?"위임 결과":"Agent 협업") : message.role === "event"
                         ? "실행 기록"
                         : assistant}
                   </strong>
@@ -216,7 +228,7 @@ export function ConversationHistory({
                       완료 후 기록을 확인합니다.
                     </p>
                   )}
-                  {message.role === "user" ? (
+                  {workflowTurns.has(message.id)? <WorkflowTimelineCard {...workflowTurns.get(message.id)!} session={session} open={openSession}/> : message.role === "user" ? (
                     <p>{message.text}</p>
                   ) : (
                     <ConversationParts

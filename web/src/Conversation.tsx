@@ -11,6 +11,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import {useWorkflows} from "./use-session-workflows";
 import {useGeneratedEntries} from "./use-session-surfaces";
 import { useConversationHistory } from "./ConversationHistory";
 import { SessionExecution,useExecution } from "./Execution";
@@ -33,6 +34,7 @@ const Surface = lazy(() =>
   import("./Surface").then((m) => ({ default: m.Surface })),
 );
 
+const QuickWorkflowMenu=lazy(()=>import("./Workflows").then(m=>({default:m.QuickWorkflowMenu})));
 const SessionWorkflows = lazy(() =>
   import("./Workflows").then(({ SessionWorkflows }) => ({ default: SessionWorkflows })),
 );
@@ -75,6 +77,7 @@ export function Conversation({
   const toolsButton=useRef<HTMLButtonElement>(null);
   const [insights, showInsights] = useState(false);
   const scope = sessionConnection(useStore.getState(), key);
+  const workflows=useWorkflows(events,key);
   const surfaces=useGeneratedEntries({session:key,scope,events});
   const history = useConversationHistory(
     key,
@@ -169,6 +172,7 @@ export function Conversation({
             </span>
           </button>
         )}
+        <Suspense fallback={null}><QuickWorkflowMenu session={session} messages={history.data.messages} refresh={workflows.refresh}/></Suspense>
         <button type="button" aria-expanded={!!plan} onClick={()=>setPlan(plan?undefined:"todo")}>할 일·계획</button>
         {plan && <section className="turn-plan"><nav aria-label="세션 계획"><button type="button" onClick={()=>setPlan("todo")}>Native 할 일</button><button type="button" onClick={()=>setPlan("plan")}>작업 계획</button></nav>
           <Suspense fallback="불러오는 중"><TurnPlan key={scope+plan} owner={key} area="sessions" kind={plan} scope={scope} events={events}/></Suspense></section>}
@@ -182,7 +186,7 @@ export function Conversation({
           <SessionInsights key={generation + ":" + key} session={key} scope={scope} events={events} surfaces={surfaces} />
         </Suspense>}
         <Suspense fallback={null}>
-          <SessionWorkflows session={session} events={events} openSession={openWorkflowSession} />
+          <SessionWorkflows session={session} data={workflows} openSession={openWorkflowSession} />
         </Suspense>
         <SessionExecution data={execution} target={taskTarget} />
           </div></details></div>
@@ -224,7 +228,7 @@ export function Conversation({
           {history.data.loaded || history.data.messages.length ? (
             <Suspense fallback={<div className="history">대화를 여는 중…</div>}><ConversationHistory
               key={scope}
-              older={history.data.older} loadOlder={history.loadOlder} execution={execution.result?.snapshot?.items} scope={scope} surfaces={surfaces}
+              older={history.data.older} loadOlder={history.loadOlder} execution={execution.result?.snapshot?.items} scope={scope} surfaces={surfaces} workflows={workflows.items} openSession={openWorkflowSession}
               messages={history.data.messages}
               assistant={title}
               session={key}
