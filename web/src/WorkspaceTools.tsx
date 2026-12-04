@@ -42,6 +42,7 @@ type Changes = {
 };
 type DiffSelection = { path: string; side: Side };
 type DiffResult = DiffSelection & {
+ reviewed?:string;
   diff: string;
   binary?: boolean;
   truncated?: boolean;
@@ -213,11 +214,12 @@ const changeLabels: Record<string, string> = {
 
 function GitDiff({
   workspace,
-  selection,
+  selection,refresh,
 }: {
   workspace: string;
-  selection: DiffSelection;
+  selection: DiffSelection; refresh:()=>void;
 }) {
+const [confirm,setConfirm]=useState(""); const [notice,setNotice]=useState(""); const [busy,setBusy]=useState(false);const lock=useRef(false);
   const { result, retry } = useResource<DiffResult>(
     endpoint(workspace, "/diff", {
       path: selection.path,
@@ -238,6 +240,16 @@ function GitDiff({
         <strong>{diff.path}</strong>
         <small>{sides[diff.side]}</small>
       </div>
+      {diff.reviewed && (confirm===diff.reviewed ? <div className="actions">
+        <span>{diff.side==="staged"?"표시된 변경을 스테이징에서 해제할까요?":"표시된 변경을 스테이징할까요?"}</span>
+        <button type="button" disabled={busy} onClick={async()=>{
+          if(lock.current)return;lock.current=true;setBusy(true);
+          try{await api(endpoint(workspace,"/diff",{path:diff.path,side:diff.side}),{reviewed:confirm});refresh();}
+          catch{setNotice("적용 결과를 확인해 주세요. 최신 Diff를 다시 불러옵니다.");refresh();}
+          finally{lock.current=false;setBusy(false);setConfirm("");retry();}
+        }}>적용</button><button type="button" disabled={busy} onClick={()=>setConfirm("")}>취소</button>
+      </div>:<button type="button" onClick={()=>{setNotice("");setConfirm(diff.reviewed!)}}>{diff.side==="staged"?"스테이징 해제":"변경 스테이징"}</button>)}
+      {notice && <p role="status">{notice}</p>}
       {diff.binary && (
         <p className="workspace-hint">바이너리 변경은 미리 볼 수 없습니다.</p>
       )}
@@ -338,7 +350,7 @@ function GitView({
       </div>
       <div className="workspace-view" aria-label="Git diff 보기">
         {git.available && selection ? (
-          <GitDiff workspace={workspace} selection={selection} />
+          <GitDiff key={JSON.stringify([workspace,selection.path,selection.side])} workspace={workspace} selection={selection} refresh={retry} />
         ) : (
           <p className="workspace-hint">
             변경 항목을 선택하면 diff를 볼 수 있습니다.

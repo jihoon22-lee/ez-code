@@ -3,10 +3,10 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { MessageSquare, Terminal } from "lucide-react";
 import { useSessionRequests } from "./Attention";
 import { ConversationParts } from "./ConversationParts";
-import { useGeneratedEntries, GeneratedCard } from "./WorkInsights";
+import type { SessionSurfaces } from "./use-session-surfaces";
+import { GeneratedCard } from "./WorkInsights";
 import type { ExecutionItem } from "./Execution";
 import type { Message } from "./state";
-import type { ConversationEvents } from "./ConversationEvents";
 type Anchor = { id?: string; within?: number };
 const savedAnchors = new Map<string, Anchor>();
 
@@ -44,8 +44,7 @@ export function ConversationHistory({
   assistant,
   session,
   scope,
-  events,
-  openFile,
+  surfaces,
 }: {
   messages: Message[];
   older?: string;
@@ -54,8 +53,7 @@ export function ConversationHistory({
   assistant: string;
   session: string;
   scope: string;
-  events: ConversationEvents;
-  openFile?: (path: string) => void;
+  surfaces: SessionSurfaces;
 }) {
   const messages = useMemo(() => {
     if (!execution?.length) return history;
@@ -111,7 +109,7 @@ export function ConversationHistory({
     }
     return [...ordered, ...events.slice(i)];
   }, [history, execution]);
-  const surfaces = useGeneratedEntries({ session, scope, events });
+
   const requests = useSessionRequests(session);
   const known = new Set(messages.map((m) => m.id));
   const ref = useRef<HTMLDivElement>(null);
@@ -223,7 +221,6 @@ export function ConversationHistory({
                   ) : (
                     <ConversationParts
                       message={message}
-                      openFile={openFile}
                       attached={(call) => {
                         const matches = (owner?: string) =>
                           call

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -31,12 +32,16 @@ type surfaceSection struct {
 }
 
 type surfaceField struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Type    string   `json:"type,omitempty"`
+	Options []string `json:"options,omitempty"`
 }
 
 type surfaceDocument struct {
 	Kind     string           `json:"kind"`
+	Layout   string           `json:"layout,omitempty"`
+	Blocks   []surfaceBlock   `json:"blocks,omitempty"`
 	Title    string           `json:"title"`
 	Columns  []string         `json:"columns,omitempty"`
 	Rows     [][]string       `json:"rows,omitempty"`
@@ -74,10 +79,12 @@ func (doc surfaceDocument) validHeader() bool {
 }
 
 func (doc surfaceDocument) valid() bool {
-	if !doc.validHeader() {
+	if !doc.validHeader() || (doc.Kind != "panel" && (doc.Layout != "" || doc.Blocks != nil)) {
 		return false
 	}
 	switch doc.Kind {
+	case "panel":
+		return doc.Columns == nil && doc.Rows == nil && doc.Sections == nil && doc.Fields == nil && (doc.Layout == "" || doc.Layout == "row" || doc.Layout == "column") && len(doc.Blocks) > 0 && len(doc.Blocks) <= 12 && !slices.ContainsFunc(doc.Blocks, func(block surfaceBlock) bool { return !block.valid() })
 	case "table":
 		if len(doc.Columns) == 0 || len(doc.Columns) > 8 || len(doc.Rows) == 0 || len(doc.Rows) > 24 || doc.Sections != nil || doc.Fields != nil {
 			return false
@@ -116,7 +123,7 @@ func (doc surfaceDocument) valid() bool {
 		for _, field := range doc.Fields {
 			canonical := strings.ToLower(field.ID)
 			if !surfaceFieldID.MatchString(field.ID) || canonical == "constructor" || canonical == "prototype" ||
-				!surfaceLabel(field.Label) || fields[canonical] {
+				!field.validControl() || !surfaceLabel(field.Label) || fields[canonical] {
 				return false
 			}
 			fields[canonical] = true
@@ -133,7 +140,7 @@ func (doc surfaceDocument) validAnswer(values map[string]string) bool {
 	}
 	for _, field := range doc.Fields {
 		answer, ok := values[field.ID]
-		if !ok || !surfaceText(answer, 1024, true) {
+		if !ok || !field.accepts(answer) {
 			return false
 		}
 	}
@@ -217,6 +224,21 @@ func generatedSurfaceMessages(id string, doc surfaceDocument, pending bool) []ob
 	children := []string{"title"}
 	var updates []obj
 	switch doc.Kind {
+	case "panel":
+		childIDs := make([]string, len(doc.Blocks))
+		axis := "Column"
+		if doc.Layout == "row" {
+			axis = "Row"
+		}
+		for i := range doc.Blocks {
+			childIDs[i] = "block_" + strconv.Itoa(i)
+		}
+		children = append(children, "layout")
+		components = append(components, obj{"id": "layout", "component": axis, "children": childIDs})
+		for i, child := range childIDs {
+			components = append(components, obj{"id": child, "component": "EzDisplay", "block": surfaceBinding("/blocks/" + strconv.Itoa(i))})
+		}
+		updates = append(updates, surfaceEnvelope(id, "updateDataModel", obj{"path": "/blocks", "value": doc.Blocks}))
 	case "table":
 		components = append(components, obj{"id": "table", "component": "EzTable",
 			"columns": surfaceBinding("/table/columns"), "rows": surfaceBinding("/table/rows"),
@@ -237,9 +259,23 @@ func generatedSurfaceMessages(id string, doc surfaceDocument, pending bool) []ob
 			for i, field := range doc.Fields {
 				id := "field_" + strconv.Itoa(i)
 				value := surfaceBinding("/values/" + field.ID)
-				components = append(components, obj{"id": id, "component": "TextField", "label": field.Label, "value": value})
+				component := obj{"id": id, "component": "TextField", "label": field.Label, "value": value}
+				if field.Type != "" && field.Type != "text" {
+					component["component"] = "EzChoice"
+					component["field"] = field.ID
+					component["type"] = field.Type
+					options := field.Options
+					if options == nil {
+						options = []string{}
+					}
+					component["options"] = options
+				}
+				components = append(components, component)
 				children = append(children, id)
 				values[field.ID], context[field.ID] = "", value
+				if field.Type == "checkbox" {
+					values[field.ID] = "false"
+				}
 			}
 			components = append(components, surfaceLiteral("submit_label", "caption", "보내기"),
 				obj{"id": "submit", "component": "Button", "child": "submit_label",

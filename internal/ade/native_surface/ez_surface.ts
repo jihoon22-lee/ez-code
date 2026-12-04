@@ -5,10 +5,17 @@ import { callSurfaceBroker } from "../ez-code-surface/transport.mjs";
 const z = tool.schema;
 
 export default tool({
-  description: "Display a table, review, or form in the local app. Include a plain-text fallback. A form waits for the user's answer.",
+  description: "Display a table, review, form, or panel of charts, metrics, checklists and workspace references in the local app. Include a plain-text fallback. A form waits for the user's answer.",
   args: {
-    kind: z.enum(["table", "review", "form"]),
+    kind: z.enum(["table", "review", "form", "panel"]),
     title: z.string().min(1).max(120),
+    layout: z.enum(["row","column"]).optional(),
+    blocks: z.array(z.object({
+      kind:z.enum(["heading","text","markdown","card","badge","status","metric","progress","bar","line","pie","comparison","checklist","file","diff","code","finding","tool","workflow"]), label:z.string().min(1).max(240), text:z.string().max(4096).optional(),
+      path:z.string().max(1024).optional(), value:z.number().min(0).max(100).optional(),
+      points:z.array(z.object({label:z.string(),value:z.number().min(0).max(1e12)}).strict()).max(24).optional(),
+      items:z.array(z.object({label:z.string(),done:z.boolean()}).strict()).max(24).optional(),
+    }).strict()).min(1).max(12).optional(),
     columns: z.array(z.string().max(120)).max(12).optional(),
     rows: z.array(z.array(z.string().max(1024)).max(12)).max(80).optional(),
     sections: z.array(z.object({
@@ -18,6 +25,7 @@ export default tool({
     fields: z.array(z.object({
       id: z.string().min(1).max(64),
       label: z.string().min(1).max(120),
+      type:z.enum(["text","radio","select","checkbox"]).optional(),options:z.array(z.string().min(1).max(240)).max(12).optional(),
     }).strict()).max(16).optional(),
     fallback: z.string().min(1).max(8192),
   },

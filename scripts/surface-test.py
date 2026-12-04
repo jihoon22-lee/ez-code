@@ -25,7 +25,7 @@ gate = threading.Lock()
 document = {
     "kind": "form",
     "title": "Pick a color",
-    "fields": [{"id": "color", "label": "Color"}],
+    "fields": [{"id": "color", "label": "Color"}, {"id":"format","label":"Format","type":"select","options":["summary","full"]},{"id":"priority","label":"Priority","type":"radio","options":["normal","urgent"]},{"id":"reviewed","label":"Reviewed","type":"checkbox"}],
     "fallback": "Please select the color in the local app.",
 }
 
@@ -39,7 +39,7 @@ class Model(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         scene = next(
             name
-            for name in ("form", "review", "table", "cancel")
+            for name in ("form", "review", "table", "panel", "cancel")
             if any(
                 f"native surface fixture {name}" in str(message["content"])
                 for message in body["messages"]
@@ -64,6 +64,10 @@ class Model(BaseHTTPRequestHandler):
                     "sections": [{"title": "Evidence", "text": "A local marker."}],
                     "fallback": "A local marker.",
                 },
+                "panel": {"kind":"panel","layout":"column","title":"Build metrics","fallback":"Two builds measured.","blocks":[
+                    {"kind":"bar","label":"Build duration","points":[{"label":"First build","value":24},{"label":"Second build","value":12}]},
+                    {"kind":"checklist","label":"Checks","items":[{"label":"Compiled","done":True}]},
+                    {"kind":"file","label":"Evidence file","path":"surface-evidence.txt"}]},
                 "table": {
                     "kind": "table",
                     "title": "Fixture table",
@@ -166,7 +170,8 @@ def main():
                 pr = daemon_json(
                     "/api/projects", {"directory": str(ROOT / f"attention-{protocol}")}
                 )
-                for kind in ("table", "review", "form"):
+                (ROOT / f"attention-{protocol}" / "surface-evidence.txt").write_text("Scoped Native evidence.")
+                for kind in ("table", "review", "panel", "form"):
                     key = daemon_json(
                         "/api/sessions",
                         {
@@ -231,11 +236,11 @@ def main():
             for proto in PROTOCOLS:
                 wait_until(
                     lambda: any(
-                        "sapphire" in text for _, text in records[(proto, "form")]
+                        all(value in text for value in ("sapphire","full","urgent","true")) for _, text in records[(proto, "form")]
                     ),
                     timeout=25,
                 )
-                for kind in ("table", "review", "form"):
+                for kind in ("table", "review", "panel", "form"):
                     assert len(records[(proto, kind)]) == 2, (
                         "Native tool must execute and settle exactly once"
                     )
@@ -255,7 +260,7 @@ def main():
                 ]
                 assert surface["id"] == ident and surface["state"] != "pending"
             print(
-                "Both Native providers published table, review, form; owning tools received one browser answer, reports survived restart."
+                "Both Native providers published table, review, chart panel and mixed form; owning tools received one browser answer, reports survived restart."
             )
         finally:
             model.shutdown()

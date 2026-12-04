@@ -45,6 +45,7 @@ type gitStatus struct {
 }
 
 type gitDiff struct {
+	Reviewed  string `json:"reviewed,omitempty"`
 	Path      string `json:"path"`
 	Side      string `json:"side"`
 	Diff      string `json:"diff"`
@@ -472,39 +473,98 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, status)
 	})
-	mux.HandleFunc("GET /api/workspaces/{workspace}/diff", func(w http.ResponseWriter, r *http.Request) {
-		_, workspace, release, ok := s.acquireWorkspace(w, r)
-		if !ok {
+	mux.HandleFunc("GET /api/workspaces/{workspace}/diff", s.workspaceDiff)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/diff", s.workspaceDiff)
+}
+func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	path, side := r.URL.Query().Get("path"), r.URL.Query().Get("side")
+	if !validGitPath(path) || side != "staged" && side != "unstaged" {
+		http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	var approved struct {
+		Reviewed string `json:"reviewed"`
+	}
+	if r.Method == http.MethodPost {
+		if !input(w, r, &approved) {
 			return
 		}
-		defer release()
-		path, side := r.URL.Query().Get("path"), r.URL.Query().Get("side")
-		if !validGitPath(path) || side != "staged" && side != "unstaged" {
-			http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
+		if len(approved.Reviewed) != 64 {
+			http.Error(w, "검토한 변경을 선택하세요.", 400)
 			return
 		}
-		root, err := openWorkspaceRoot(workspace.Directory)
+		releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
 		if err != nil {
-			gitUnavailable(w, err)
+			http.Error(w, err.Error(), 409)
 			return
 		}
-		defer root.Close()
-		ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
-		defer cancel()
-		g, available, err := discoverGit(ctx, root)
-		if err != nil {
-			gitUnavailable(w, err)
+		defer releaseWrite()
+	}
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	if !available {
+		http.NotFound(w, r)
+		return
+	}
+	diff, err := g.diff(ctx, path, side)
+	if err != nil {
+		gitDiffError(w, err)
+		return
+	}
+	diff.Reviewed = g.reviewToken(workspace.ID, diff)
+	if r.Method == http.MethodPost {
+		if err := g.applyReviewed(ctx, workspace.ID, diff, approved.Reviewed); err != nil {
+			http.Error(w, "변경 내용이나 Git 인덱스가 바뀌었습니다. Diff를 다시 확인하세요.", 409)
 			return
 		}
-		if !available {
-			http.NotFound(w, r)
-			return
-		}
-		diff, err := g.diff(ctx, path, side)
-		if err != nil {
-			gitDiffError(w, err)
-			return
-		}
-		writeJSON(w, diff)
-	})
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, diff)
+}
+func (g gitWorkspace) reviewToken(workspace string, diff gitDiff) string {
+	if g.prefix != "" || diff.Binary || diff.Truncated || diff.Diff == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{workspace, g.head, diff.Side, diff.Path, diff.Diff}, "\x00"))))
+}
+func (g gitWorkspace) applyReviewed(ctx context.Context, workspace string, diff gitDiff, token string) error {
+	if token == "" || token != g.reviewToken(workspace, diff) {
+		return errGitConflict
+	}
+	file, err := os.CreateTemp("", "ez-reviewed-*.patch")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.WriteString(diff.Diff)
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	args := []string{"apply", "--cached", "--whitespace=nowarn"}
+	if diff.Side == "staged" {
+		args = append(args, "--reverse")
+	}
+	_, err = g.git(ctx, 8192, append(args, "--", file.Name())...)
+	return err
 }

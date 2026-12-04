@@ -1,3 +1,4 @@
+import {Reference} from "./WorkspaceReference";
 import { Fragment, type ReactNode } from "react";
 import type { ConversationPart, Message } from "./state";
 import { LocalMarkdown } from "./LocalMarkdown";
@@ -31,11 +32,9 @@ const inspection = new Set(["read", "grep", "glob", "search", "list"]);
 export function ConversationParts({
   message,
   attached,
-  openFile,
 }: {
   message: Message;
   attached: (call?: string) => ReactNode;
-  openFile?: (path: string) => void;
 }) {
   let offset = 0;
   const parts = message.parts ?? [];
@@ -50,14 +49,7 @@ export function ConversationParts({
               <small>{statuses[part.status] ?? part.status}</small>
             )}
           </summary>
-          {part.path &&
-            (openFile ? (
-              <button type="button" onClick={() => openFile(part.path!)}>
-                {part.path}
-              </button>
-            ) : (
-              <code>{part.path}</code>
-            ))}
+          {part.path && <Reference path={part.path} diff={part.kind==="patch" || ["edit","write","apply_patch"].includes(part.name??"")}/>}
           {part.detail && <pre>{part.detail}</pre>}
         </details>
         {part.call && attached(part.call)}

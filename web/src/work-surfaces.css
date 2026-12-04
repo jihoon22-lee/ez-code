@@ -26,3 +26,13 @@
 }
 .work-plan { display: grid; gap: .35rem; margin-top: .6rem; }
 .work-plan input:not([type="checkbox"]) { min-width: 0; flex: 1; }
+.catalog-chart,.catalog-metric,.catalog-card { margin: .35rem 0; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: .5rem; min-width:0; }
+.catalog-chart figcaption,.catalog-metric dt {font-size:.85rem;color:var(--muted);}
+.catalog-plot {width:100%;max-width:26rem; height:6rem;color:var(--accent);--series-0:#269b86;--series-1:#7387b5;--series-2:#b08141;--series-3:#478daa;--series-4:#986ea3;--series-5:#888d48;}
+.plot-values {display:flex;flex-wrap:wrap;gap:.35rem 1rem;font-size:.82rem}
+.plot-values div,.catalog-progress {display:flex;align-items:baseline;gap:.4rem}
+.catalog-metric dd {font-size:1.35rem;font-weight:650}
+.catalog-progress {flex-wrap:wrap}.catalog-progress progress{width:100%;accent-color:var(--accent)}
+.catalog-checklist {list-style:none;padding:0}.catalog-options {display:flex; flex-wrap:wrap; gap:.5rem}
+.work-reference {color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
+.catalog-status strong,.catalog-badge strong {padding:.12rem .45rem;background:var(--surface);border:1px solid var(--border);border-radius:.35rem}

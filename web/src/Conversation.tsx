@@ -11,6 +11,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import {useGeneratedEntries} from "./use-session-surfaces";
 import { useConversationHistory } from "./ConversationHistory";
 import { SessionExecution,useExecution } from "./Execution";
 import type { ConversationEvents } from "./ConversationEvents";
@@ -74,6 +75,7 @@ export function Conversation({
   const toolsButton=useRef<HTMLButtonElement>(null);
   const [insights, showInsights] = useState(false);
   const scope = sessionConnection(useStore.getState(), key);
+  const surfaces=useGeneratedEntries({session:key,scope,events});
   const history = useConversationHistory(
     key,
     scope,
@@ -177,7 +179,7 @@ export function Conversation({
         <button type="button" className="attention-session-link" aria-expanded={insights}
           onClick={() => showInsights(!insights)}>세션 인사이트</button>
         {insights && <Suspense fallback="불러오는 중">
-          <SessionInsights key={generation + ":" + key} session={key} scope={scope} events={events} />
+          <SessionInsights key={generation + ":" + key} session={key} scope={scope} events={events} surfaces={surfaces} />
         </Suspense>}
         <Suspense fallback={null}>
           <SessionWorkflows session={session} events={events} openSession={openWorkflowSession} />
@@ -222,7 +224,7 @@ export function Conversation({
           {history.data.loaded || history.data.messages.length ? (
             <Suspense fallback={<div className="history">대화를 여는 중…</div>}><ConversationHistory
               key={scope}
-              older={history.data.older} loadOlder={history.loadOlder} execution={execution.result?.snapshot?.items} scope={scope} events={events}
+              older={history.data.older} loadOlder={history.loadOlder} execution={execution.result?.snapshot?.items} scope={scope} surfaces={surfaces}
               messages={history.data.messages}
               assistant={title}
               session={key}

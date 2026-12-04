@@ -98,6 +98,14 @@ test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널
     await panel.getByRole("button", { name: "Git 변경", exact: true }).click();
     await panel.getByRole("button", { name: "routes.ts 스테이징 안 됨 diff" }).click();
     await expect(panel.locator(".cm-content")).toContainText('+export const routes');
+    await panel.getByRole("button",{name:"변경 스테이징",exact:true}).click();
+    await panel.getByRole("button",{name:"적용",exact:true}).click();
+    await panel.getByRole("button",{name:"routes.ts 스테이징됨 diff"}).click();
+    await expect(panel.locator(".cm-content")).toContainText("+export const routes");
+    await panel.getByRole("button",{name:"스테이징 해제",exact:true}).click();
+    await panel.getByRole("button",{name:"적용",exact:true}).click();
+    await panel.getByRole("button",{name:"routes.ts 스테이징 안 됨 diff"}).click();
+    await expect(panel.locator(".cm-content")).toContainText("+export const routes");
     const separator = page.getByRole("separator", { name: "작업 도구 너비 조절" });
     const before = (await panel.boundingBox())!.width;
     await separator.focus(); await separator.press("ArrowLeft");
