@@ -75,6 +75,7 @@ export function Conversation({
   const key = session.key;
   const [plan, setPlan] = useState<"todo"|"plan">();
   const toolsButton=useRef<HTMLButtonElement>(null);
+  const [choices, setChoices] = useState(false);
   const [insights, showInsights] = useState(false);
   const scope = sessionConnection(useStore.getState(), key);
   const workflows=useWorkflows(events,key);
@@ -301,7 +302,7 @@ export function Conversation({
           void mutate("prompt");
         }}
       >
-        <ComposerTools session={session} provider={provider} generation={generation} connected={connected} pending={!!(current.pending||current.attempt||current.readingFile)}
+        <ComposerTools choices={choices} session={session} provider={provider} generation={generation} connected={connected} pending={!!(current.pending||current.attempt||current.readingFile)}
           text={current.text} edit={editText} files={current.attachments ?? []} setFiles={setFiles} attachFile={attachFile} plan={setPlan} tools={()=>toolsButton.current?.click()}/>
         {current.readingFile && <span role="status">첨부 파일을 읽는 중…</span>}
         <textarea ref={input} rows={1}
@@ -322,8 +323,8 @@ export function Conversation({
           }}
         />
         <div>
-          <span className="chat-meta"><Cpu size={13}/>{title}<i />{session.model}<i />{session.agent || "기본"}
-            {!scope && <LastObserved at={provider?.lastSeen} />}</span>
+          <button type="button" className="chat-meta" aria-label="모델·모드" title="모델·모드" aria-expanded={choices} onClick={()=>setChoices(v=>!v)}><Cpu size={13}/>{title}<i />{session.model}<i />{session.agent || "기본"}
+            {!scope && <LastObserved at={provider?.lastSeen} />}</button>
           {scope && running(session.status) ? (
             <button
               type="button"

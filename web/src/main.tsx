@@ -551,7 +551,7 @@ function App() {
           </div>
           </details>
           {managing && <SessionManagement {...managing} close={()=>setManaging(undefined)} open={choose}/>}
-          <SessionSidebar
+          <SessionSidebar allSessions={sessions}
             sessions={sidebarSessions} projects={displayedProjects}
             projectByID={projectByID} providerByID={providerByID}
             byStatus={groupBy === "status"} includeEmpty={!query && !status}

@@ -44,6 +44,8 @@ test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널
     projects.push(await response.json());
   }
   const snapshot = async (): Promise<Snapshot> => (await page.request.get(base + "/api/state")).json();
+  const providers = (await snapshot()).providers.sort((a,b)=>a.version.localeCompare(b.version, undefined, {numeric:true}));
+  expect(providers).toHaveLength(2);
   const projectRow = page.getByRole("button", { name: names[0] + " 개요", exact: true });
   await projectRow.click({ button: "right" });
   await page.getByRole("menuitem", { name: "즐겨찾기 추가" }).click();
@@ -53,7 +55,7 @@ test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널
   await expect(page.getByRole("textbox", { name: "프로젝트 이름" })).toBeFocused();
   await page.keyboard.press("Escape");
   const c = await page.request.post(base + "/api/sessions", { headers, data: { project: projects[2].id,
-    workspace: projects[2].workspaces[0].id, provider: "provider-v2", model: "demo/demo", agent: "build", title: "색상 토큰 정리" } });
+    workspace: projects[2].workspaces[0].id, provider: providers[1].id, model: "demo/demo", agent: "build", title: "색상 토큰 정리" } });
   expect(c.ok()).toBeTruthy();
   const keyC = (await c.json()).key;
   const row = (s: Session) => page.locator(".session-list button.session").filter({ hasText: s.title });
@@ -75,10 +77,10 @@ test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널
   let sentTo = "";
   barrier("hold");
   try {
-    const a = await start(0, "provider-v1", "세션 라우트 검토", "새 세션 라우트의 변경 내용을 확인해 주세요.");
+    const a = await start(0, providers[0].id, "세션 라우트 검토", "새 세션 라우트의 변경 내용을 확인해 주세요.");
     await draft.fill("라우트 테스트도 확인해 주세요.");
     sentTo = a.key;
-    const b = await start(1, "provider-v2", "모바일 탐색 개선", "가로 화면에서 프로젝트 전환 동작을 점검해 주세요.");
+    const b = await start(1, providers[1].id, "모바일 탐색 개선", "가로 화면에서 프로젝트 전환 동작을 점검해 주세요.");
     const other = (await snapshot()).sessions.find((s) => s.key === keyC)!;
     await row(other).click();
     for (const name of names) await expect(page.getByRole("button", { name: name + " 개요", exact: true })).toBeVisible();
