@@ -10,6 +10,7 @@ import "./work-surfaces.css";
 
 const sessionTabs = [
   ["surfaces", "생성 화면", "Native 모델이 이 세션에서 만든 화면"],
+  ["collaboration","협업","현재 세션이 보냈거나 받은 위임 작업"],
   ["usage","컨텍스트·사용량","Native 세션이 보고한 컨텍스트와 사용량"],
   ["tasks","하위 작업","세션과 별도로 추적되는 하위 Agent 및 백그라운드 작업"],
   ["tools", "도구 실행", "Daemon이 이 세션에서 관측한 Native 도구 기록"],
@@ -93,10 +94,11 @@ export function GeneratedCard({ entry, session, scope, base, refresh }: {
 
 export function SessionInsights({ session, scope, events, surfaces,native }: { native:boolean; session: string; scope: string; events: ConversationEvents; surfaces:SessionSurfaces }) {
   const [tab, choose] = useState<(typeof sessionTabs)[number][0]>("surfaces");
+  const collaboration = useStore(s=>s.features.includes("collaboration-insight"));
   const description = sessionTabs.find(([id]) => id === tab)?.[2];
   return <div className="work-surfaces">
     <nav aria-label="세션 인사이트">
-      {sessionTabs.filter(([id])=>native || (id!=="usage" && id!=="tasks")).map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => choose(id)}>{label}</button>)}
+      {sessionTabs.filter(([id])=>(id!=="collaboration" || collaboration) && (native || (id!=="usage" && id!=="tasks"))).map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => choose(id)}>{label}</button>)}
     </nav>
     <p className="work-surface-source">{description}</p>
     {tab === "surfaces" ? <GeneratedPanel key={scope} session={session} scope={scope} surfaces={surfaces} />
@@ -122,7 +124,7 @@ function Retry({ error, refresh }: { error: string; refresh: () => void }) {
 
 export function InsightPanel({ owner, scope, area, kind, events }: {
   owner: string; scope: string; area: "sessions" | "workspaces";
-  kind: "usage" | "tasks" | "tools" | "todo" | "plan" | "git" | "performance"; events?: ConversationEvents;
+  kind: "collaboration" | "usage" | "tasks" | "tools" | "todo" | "plan" | "git" | "performance"; events?: ConversationEvents;
 }) {
   const url = "/api/" + area + "/" + encodeURIComponent(owner) + "/insights/" + kind;
   const [result, setResult] = useState<Insight>();

@@ -157,6 +157,18 @@ test("다섯 프로젝트에서 실행 중인 두 Native 세션과 파일 패널
   await draft.press("Enter");
   await expect.poll(() => submitted).toEqual([base + "/api/sessions/" + encodeURIComponent(sentTo) + "/prompt"]);
   await expect(panel.locator(".cm-content")).toContainText("+export");
+  await panel.getByRole("button",{name:"파일",exact:true}).click();
+  await panel.getByRole("button",{name:"파일 검색",exact:true}).click();
+  await panel.getByLabel("작업 경로 검색어").fill("routes.ts");
+  await panel.getByRole("button",{name:"검색",exact:true}).click();
+  const finder=panel.locator(".workspace-finder");
+  await finder.getByRole("button",{name:"routes.ts",exact:true}).click();
+  await expect(panel.locator(".cm-content")).toContainText("export const routes");
+  await panel.getByLabel("검색 대상").selectOption("text");
+  await panel.getByLabel("작업 경로 검색어").fill("export const routes");
+  await panel.getByRole("button",{name:"검색",exact:true}).click();
+  await expect(finder.getByText("routes.ts · 1행",{exact:true})).toBeVisible();
+  if(screenshots)await page.screenshot({path:join(screenshots,"workspace-search.png")});
   await row(session).click({ button: "right" });
   await page.getByRole("menuitem", { name: "세션 고정", exact: true }).click();
   await page.getByRole("button", { name: "고정 세션", exact: true }).click();

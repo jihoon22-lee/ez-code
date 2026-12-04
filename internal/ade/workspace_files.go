@@ -433,6 +433,7 @@ func writeWorkspaceFileError(w http.ResponseWriter, err error) {
 }
 
 func (s *State) fileRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/workspaces/{workspace}/search", s.workspaceSearch)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/tree", func(w http.ResponseWriter, r *http.Request) {
 		path, token, err := workspaceFileQuery(r, true)
 		if err != nil {

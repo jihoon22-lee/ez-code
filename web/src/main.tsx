@@ -241,6 +241,10 @@ function App() {
     if (collection === "running") return providerOnline(providerByID.get(session.provider)) && running(session.status);
     return !project || session.project === project.id;
   }).sort((a, b) => b.updated - a.updated || a.key.localeCompare(b.key)), [sessions, collection, project, pins, providerByID]);
+  const [toolWorkspace]=usePreference("ez.tools.workspace."+JSON.stringify([project?.id,key]),active?.workspace??"");
+  const widthKey="ez.tools.width."+JSON.stringify([project?.id,key,toolWorkspace]);
+  const savedWidth=Number(localStorage.getItem(widthKey)||localStorage.getItem("ez.tools.width"))||40;
+  const dockWidth=Math.max(24,Math.min(68,savedWidth));
   const showTools = !!project && !providerSettings && dockOpen;
   const reading = !providerSettings && !settingsMenu && attentionScope === null && !(narrow && (mobileNav || showTools));
   const rawSeen = useSeenSession(reading ? key : "", active?.updated);
@@ -312,6 +316,7 @@ function App() {
           useStore.setState({
             projects: s.projects,
             cloneRoot: s.cloneRoot,
+            features: s.features ?? [],
             providers: s.providers,
             sessions: s.sessions,
             generation: s.epoch,
@@ -371,6 +376,7 @@ function App() {
       useStore.setState({
         projects: d.projects,
         cloneRoot: d.cloneRoot,
+        features: d.features ?? [],
         providers: d.providers,
         sessions: d.sessions,
         generation: d.epoch,
@@ -583,7 +589,11 @@ function App() {
           />
         </aside>
         <Group className="work-area" orientation="horizontal" onLayoutChanged={(layout, change) => {
-          if (change.isUserInteraction && layout.tools) localStorage.setItem("ez.tools.width", String(layout.tools));
+          if (change.isUserInteraction && layout[widthKey]) {
+            const width = String(layout[widthKey]);
+            localStorage.setItem(widthKey, width);
+            localStorage.setItem("ez.tools.width", width);
+          }
         }}>
         <Panel id="work" minSize="32%" className="work-column">
         <main className="main">
@@ -726,7 +736,7 @@ function App() {
         </Panel>
         {showTools && !narrow && <>
           <Separator className="dock-divider" aria-label="작업 도구 너비 조절" />
-          <Panel id="tools" defaultSize={Math.max(24, Math.min(65, Number(localStorage.getItem("ez.tools.width")) || 40)) + "%"} minSize="24%" maxSize="68%">{toolsView}</Panel>
+          <Panel id={widthKey} key={widthKey} defaultSize={dockWidth+"%"} minSize="24%" maxSize="68%">{toolsView}</Panel>
         </>}
         </Group>
       </div>

@@ -38,7 +38,7 @@ export function availableTargets(
       providerOnline(p) &&
       p.agents?.length &&
       p.models?.length &&
-      (action === "parallel" || p.id !== source.provider) &&
+      (action === "parallel" || p.id !== source.provider || (action==="ask" && p.models?.some(model=>model!==source.model))) &&
       (!(action === "review" || action === "parallel") ||
         scopedReviewAvailable(p)),
   );
@@ -66,8 +66,12 @@ export function quickDraft(
   const selected =
     action === "parallel"
       ? choices.slice(0, 4)
-      : choices.filter((p) => p.id === (target ?? choices[0]?.id));
-  const steps = selected.map((p) => destination(p, source));
+      : choices.filter((p) => p.id === (target ?? choices.find(p=>p.id!==source.provider)?.id ?? choices[0]?.id));
+  const steps = selected.map(p=>{
+    const step=destination(p,source);
+    if(action==="ask" && p.id===source.provider)step.model=p.models!.find(m=>m!==source.model)!;
+    return step;
+  });
   const question =
     [...messages].reverse().find((m) => m.role === "user")?.text ?? "";
   const answer =

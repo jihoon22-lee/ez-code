@@ -11,7 +11,7 @@ const resultMarker = "완료했습니다.";
 const goal = "Review the fixture changes";
 const summary = "Use the selected local fixture";
 
-test("V1 원본 세션에서 V2 작업으로 위임하고 승인한 결과를 원래 세션으로 반환한다", async ({ page }) => {
+test("원본 세션에서 다른 Provider의 작업으로 위임하고 승인한 결과를 원래 세션으로 반환한다", async ({ page }) => {
   test.skip(!fixture, "Requires a prepared disposable V1 source and V2 workspace");
   test.setTimeout(120000);
   const input = JSON.parse(fixture!) as {

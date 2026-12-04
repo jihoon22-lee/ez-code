@@ -32,8 +32,9 @@ function message(error: unknown, fallback: string) {
 export function TerminalTools({
   project,
   workspace,
-  session,
+  session, preference,
 }: {
+  preference?:string;
   project: string;
   workspace: string;
   session?: string;
@@ -42,7 +43,8 @@ export function TerminalTools({
   const path =
     "/api/workspaces/" + encodeURIComponent(workspace) + "/terminals";
   const [list, setList] = useState<List>();
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(()=>preference?localStorage.getItem(preference)??"":"");
+  function selectTerminal(id:string){setSelected(id);if(preference)localStorage.setItem(preference,id);}
   const [listError, setListError] = useState("");
   const [actionError, setActionError] = useState("");
   const [pending, setPending] = useState("");
@@ -143,7 +145,7 @@ export function TerminalTools({
             : []),
         ],
       }));
-      setSelected(item.id);
+      selectTerminal(item.id);
     } catch (error) {
       setActionError(message(error, "터미널을 열지 못했습니다."));
     } finally {
@@ -202,7 +204,7 @@ export function TerminalTools({
             value={view?.id ?? ""}
             disabled={!usable?.items.length}
             onChange={(event) => {
-              setSelected(event.target.value);
+              selectTerminal(event.target.value);
               setConfirm(false);
               setActionError("");
             }}
