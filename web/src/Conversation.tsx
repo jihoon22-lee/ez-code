@@ -92,7 +92,7 @@ export function Conversation({
     issue,
     attempt,
     mutate,
-    editText, setFiles,
+    editText, setFiles, attachFile,
     dismissIssue,
     stopChecking,
     checkReceipt,
@@ -301,8 +301,9 @@ export function Conversation({
           void mutate("prompt");
         }}
       >
-        <ComposerTools session={session} provider={provider} generation={generation} connected={connected} pending={!!(current.pending||current.attempt)}
-          text={current.text} edit={editText} files={current.attachments ?? []} setFiles={setFiles} plan={setPlan} tools={()=>toolsButton.current?.click()}/>
+        <ComposerTools session={session} provider={provider} generation={generation} connected={connected} pending={!!(current.pending||current.attempt||current.readingFile)}
+          text={current.text} edit={editText} files={current.attachments ?? []} setFiles={setFiles} attachFile={attachFile} plan={setPlan} tools={()=>toolsButton.current?.click()}/>
+        {current.readingFile && <span role="status">첨부 파일을 읽는 중…</span>}
         <textarea ref={input} rows={1}
           aria-label="메시지"
           placeholder="메시지를 입력하세요…"
@@ -336,7 +337,7 @@ export function Conversation({
               className="primary"
               aria-label="메시지 보내기"
               disabled={
-                !!current.attempt ||
+                !!current.attempt || current.readingFile ||
                 !current.text.trim() ||
                 !scope ||
                 !canPrompt ||

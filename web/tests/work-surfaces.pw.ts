@@ -81,6 +81,7 @@ test("세션 화면은 검증된 양식만 제출하고 요약과 계획을 해�
       { ...forms, ...(retired ? { state: "retired", messages: doc(forms.id, [column("title", "fallback"), text("title", "h2", forms.title), text("fallback", "caption", forms.fallback)]) } : { messages: form }) },
       { ...review, messages: reviewDoc },
       { ...forms, id: "invalid", title: "범위가 다른 폼", fallback: "검증 실패 대체 텍스트", messages: form },
+      { ...forms, id: "too-large", title: "크기 제한", fallback: "표시 한도를 넘긴 화면입니다.", messages: Array(150).fill(0) },
       { ...forms, id: "wrong-session", title: "다른 세션", session: "not-the-owner", messages: form },
     ] } });
   });
@@ -119,6 +120,7 @@ test("세션 화면은 검증된 양식만 제출하고 요약과 계획을 해�
   await expect(markdown.locator("img, script")).toHaveCount(0);
   await openActivity(panel);
   await panel.getByRole("button", { name: "세션 인사이트" }).click();
+  await expect(panel.getByText("표시 한도를 넘긴 화면입니다.").last()).toBeVisible();
   await expect(panel.getByRole("heading", { name: "승인 색상" })).toBeVisible();
   await expect(panel.locator(".work-surface-review strong")).toHaveText("로컬 근거");
   await expect(panel.locator(".work-surface-review :is(img, code, a)")).toHaveCount(0);

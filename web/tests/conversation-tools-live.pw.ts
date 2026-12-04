@@ -73,6 +73,26 @@ test("두 Native 세션의 모델·Agent 설정과 대기열을 브라우저 종
       .locator(".conversation")
       .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
     await chat.getByRole("button", { name: "모델·모드" }).click();
+    await page.evaluate(() => {
+      const original = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async function () {
+        if (this.name === "draft.txt") {
+          await new Promise<void>(resolve => window.addEventListener("finish-file-read", () => resolve(), { once: true }));
+        }
+        return original.call(this);
+      };
+    });
+    const draft = chat.getByRole("textbox", { name: "메시지", exact: true });
+    await draft.fill("초안");
+    await chat.locator('input[type="file"]').setInputFiles({ name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("첨부 내용") });
+    await expect(chat.getByText("첨부 파일을 읽는 중…")).toBeVisible();
+    await draft.fill("읽는 동안 수정한 초안");
+    await expect(chat.getByRole("button", {name:"메시지 보내기"})).toBeDisabled();
+    await draft.press("Enter");
+    await page.evaluate(() => window.dispatchEvent(new Event("finish-file-read")));
+    await expect(draft).toHaveValue("읽는 동안 수정한 초안\n\ndraft.txt\n첨부 내용");
+    expect((await (await page.request.get(url + "/messages")).json()).messages).toHaveLength(0);
+    await draft.fill("");
     const options = chat.getByLabel("Agent 모드", { exact: true });
     const switched = page.waitForResponse(
       (r) => r.url() === url + "/composer" && r.request().method() === "PATCH",
