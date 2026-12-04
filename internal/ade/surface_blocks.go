@@ -14,18 +14,45 @@ type surfaceCheck struct {
 	Label string `json:"label"`
 	Done  *bool  `json:"done"`
 }
+type surfaceSeries struct {
+	Label  string     `json:"label"`
+	Values []*float64 `json:"values"`
+}
 type surfaceBlock struct {
-	Kind   string         `json:"kind"`
-	Label  string         `json:"label"`
-	Text   string         `json:"text,omitempty"`
-	Path   string         `json:"path,omitempty"`
-	Value  *float64       `json:"value,omitempty"`
-	Points []surfacePoint `json:"points,omitempty"`
-	Items  []surfaceCheck `json:"items,omitempty"`
+	Labels []string        `json:"labels,omitempty"`
+	Series []surfaceSeries `json:"series,omitempty"`
+	Unit   string          `json:"unit,omitempty"`
+	Kind   string          `json:"kind"`
+	Label  string          `json:"label"`
+	Text   string          `json:"text,omitempty"`
+	Path   string          `json:"path,omitempty"`
+	Value  *float64        `json:"value,omitempty"`
+	Points []surfacePoint  `json:"points,omitempty"`
+	Items  []surfaceCheck  `json:"items,omitempty"`
 }
 
 func (b surfaceBlock) valid() bool {
 	if !surfaceLabel(b.Label) {
+		return false
+	}
+	if b.Kind == "series" {
+		if len(b.Series) == 0 || len(b.Series) > 4 || !surfaceLabel(b.Unit) || b.Points != nil || b.Items != nil || b.Path != "" || b.Text != "" || b.Value != nil {
+			return false
+		}
+		if len(b.Labels) == 0 || len(b.Labels) > 24 || slices.ContainsFunc(b.Labels, func(label string) bool { return !surfaceLabel(label) }) {
+			return false
+		}
+		for i, series := range b.Series {
+			if !surfaceLabel(series.Label) || len(series.Values) != len(b.Labels) || slices.ContainsFunc(series.Values, func(v *float64) bool { return v == nil || math.IsNaN(*v) || *v < 0 || *v > 1e12 }) {
+				return false
+			}
+			if slices.ContainsFunc(b.Series[:i], func(previous surfaceSeries) bool { return previous.Label == series.Label }) {
+				return false
+			}
+		}
+		return true
+	}
+	if b.Series != nil || b.Labels != nil || b.Unit != "" {
 		return false
 	}
 	switch b.Kind {

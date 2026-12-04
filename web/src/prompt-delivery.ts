@@ -1,7 +1,9 @@
 // Keep the operation identity with its original owner until the daemon can
 // prove delivery. Reconnecting browsers only read receipts.
 export type PromptAttachment = { name:string; mime:string; data:string };
+export type NativeReference = {kind: "agent"|"skill"|"file"|"command"; value: string; workspace: string};
 export type PromptAttempt = {
+  native?: {delivery?: "steer"; references?: NativeReference[]};
   attachments?: PromptAttachment[];
   id: string;
   text: string;

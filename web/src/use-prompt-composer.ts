@@ -14,12 +14,14 @@ import {
   forgetAttempt,
   loadAttempt,
   storeAttempt,
+  type NativeReference,
   type PromptAttachment,
   type PromptAttempt,
   type PromptReceipt,
 } from "./prompt-delivery";
 
 type Entry = {
+  refs?: NativeReference[];
   attachments?: PromptAttachment[];
   text: string;
   edit: number;
@@ -37,6 +39,7 @@ const useComposers = create<{ entries: Record<string, Entry> }>(() => ({
 function readDraft(key: string): Entry {
   try {
     return {
+      refs: JSON.parse(localStorage.getItem("ez.nativeRefs:"+key) ?? "[]"),
       attachments: JSON.parse(localStorage.getItem("ez.files:"+key) ?? "[]"),
       text: localStorage.getItem("ez.draft:" + key) ?? "",
       edit: 0,
@@ -79,6 +82,12 @@ function setDraftFiles(key: string, attachments: PromptAttachment[]) {
     throw Error("첨부 파일을 저장할 브라우저 공간이 부족합니다.");
   }
   updateEntry(key, (before) => ({ ...before, attachments, edit: before.edit + 1 }));
+}
+
+function setDraftRefs(key:string,refs:NativeReference[]) {
+  if (refs.length) localStorage.setItem("ez.nativeRefs:"+key,JSON.stringify(refs));
+  else localStorage.removeItem("ez.nativeRefs:"+key);
+  updateEntry(key,before=>({...before,refs,edit:before.edit+1}));
 }
 
 async function attachDraftFile(key: string, file: File) {
@@ -148,14 +157,15 @@ export function usePromptComposer(
     if (
       receipt.status === "accepted" &&
       entryFor(key).text === saved.text && JSON.stringify(entryFor(key).attachments ?? [])===JSON.stringify(saved.attachments ?? []) &&
-      entryFor(key).edit === (entryFor(key).sentEdit ?? 0)
+      JSON.stringify(entryFor(key).refs ?? [])===JSON.stringify(saved.native?.references ?? []) && entryFor(key).edit === (entryFor(key).sentEdit ?? 0)
     ) {
-      updateEntry(key, (before) => ({ ...before, text: "", attachments: [], edit: before.edit + 1 }));
+      updateEntry(key, (before) => ({ ...before, text: "", attachments: [], refs: [], edit: before.edit + 1 }));
       // Other tabs keep their own composer in memory but persist drafts here
       // too. Only erase the shared draft if it still belongs to this send.
       const draftKey = "ez.draft:" + key;
       if (loadAttempt(key)?.id === saved.id && localStorage.getItem(draftKey) === saved.text) {
         localStorage.removeItem(draftKey);
+        if(localStorage.getItem("ez.nativeRefs:"+key)===JSON.stringify(saved.native?.references??[]))localStorage.removeItem("ez.nativeRefs:"+key);
         if (localStorage.getItem("ez.files:"+key)===JSON.stringify(saved.attachments ?? [])) localStorage.removeItem("ez.files:"+key);
       }
     }
@@ -221,7 +231,7 @@ export function usePromptComposer(
     session.workspace,
   ]);
 
-  async function mutate(action: "prompt" | "interrupt", retry = false) {
+  async function mutate(action: "prompt" | "interrupt" | "steer", retry = false) {
     const latest = useStore.getState();
     const target = latest.sessions.find((row) => row.key === key);
     const serving = latest.providers.find((row) => row.id === target?.provider);
@@ -236,9 +246,9 @@ export function usePromptComposer(
     )
       return;
     if (
-      action === "prompt" &&
+      action !== "interrupt" &&
       (draft.readingFile || !sessionOptionsAvailable(target, serving) ||
-        running(target.status) ||
+        (running(target.status) !== (action==="steer" || (retry && draft.attempt?.native?.delivery==="steer"))) ||
         (!retry && !!draft.attempt) ||
         (!retry && !draft.text.trim()))
     )
@@ -251,7 +261,7 @@ export function usePromptComposer(
     }));
     let saved: PromptAttempt | undefined;
     try {
-      if (action === "prompt") {
+      if (action !== "interrupt") {
         const existing = loadAttempt(key);
         if (existing && !retry) {
           updateEntry(key, (before) => ({ ...before, attempt: existing }));
@@ -270,6 +280,7 @@ export function usePromptComposer(
           return;
         saved = existing ?? {
           id: newRequestID(),
+          native: action==="steer" || draft.refs?.length ? {delivery: action==="steer" ? "steer" : undefined, references: draft.refs} : undefined,
           text: draft.text,
           attachments: draft.attachments?.length ? draft.attachments : undefined,
           project: target.project,
@@ -286,11 +297,11 @@ export function usePromptComposer(
         }));
       }
       const receipt = await api<PromptReceipt>(
-        "/api/sessions/" + encodeURIComponent(key) + "/" + action,
+        "/api/sessions/" + encodeURIComponent(key) + "/" + (action==="steer"?"prompt":action),
         {
           epoch: serving.epoch,
           generation: latest.generation,
-          ...(saved ? { text: saved.text, attachments: saved.attachments, requestID: saved.id, project: saved.project, workspace: saved.workspace } : {}),
+          ...(saved ? { text: saved.text, native: saved.native, attachments: saved.attachments, requestID: saved.id, project: saved.project, workspace: saved.workspace } : {}),
         },
       );
       if (saved) applyReceipt(saved, receipt);
@@ -318,6 +329,7 @@ export function usePromptComposer(
     issue,
     attempt,
     mutate,
+    setRefs: (refs:NativeReference[])=>setDraftRefs(key,refs),
     setFiles: (attachments: PromptAttachment[]) => setDraftFiles(key, attachments),
     attachFile: (file: File) => attachDraftFile(key, file),
     editText: (text: string) => editDraft(key, text),

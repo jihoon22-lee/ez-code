@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -378,7 +379,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			writeJSON(w, promptReceipt{ID: id, Status: "unseen"})
 			return
 		}
-		if errors.Is(err, errPromptConflict) {
+		if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
 			http.Error(w, err.Error(), 409)
 			return
 		}
@@ -391,6 +392,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		writeJSON(w, rec)
 	})
+	mux.HandleFunc("GET /api/sessions/{key}/native-choices", s.nativeComposerCatalog)
 	mux.HandleFunc("POST /api/sessions/{key}/prompt", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		projectID := s.sessions[r.PathValue("key")].Project
@@ -430,8 +432,14 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			Text, Epoch, Generation, RequestID, Project, Workspace string
 			Queued                                                 bool
 			Attachments                                            []promptAttachment
+			Native                                                 nativePromptOptions
 		}
 		if !inputLimit(w, r, &in, 2<<20) {
+			return
+		}
+		structured := len(in.Native.References) > 0 || in.Native.Delivery != ""
+		if structured && (in.RequestID == "" || in.Project == "" || in.Workspace == "" || in.Epoch == "" || in.Generation == "" || in.Queued) {
+			http.Error(w, errNativeInput.Error(), 400)
 			return
 		}
 		if !validAttachments(in.Attachments) || len(in.Text) > 65536 || len(in.Attachments) > 0 && in.RequestID == "" {
@@ -482,8 +490,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
 				return
 			}
-			rec, err := s.submitIdentifiedPrompt(ctx, p, row, in.RequestID, in.Text, in.Attachments...)
-			if errors.Is(err, errPromptConflict) {
+			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
+			if errors.Is(err, errNativeInput) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
 				http.Error(w, err.Error(), 409)
 				return
 			}
@@ -508,6 +520,66 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			return
 		}
 		w.WriteHeader(202)
+	})
+	mux.HandleFunc("POST /api/sessions/{key}/jobs/{job}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		row, p := lookup(w, r)
+		if p == nil {
+			return
+		}
+		var owner struct{ Project, Workspace, Epoch, Generation string }
+		if !input(w, r, &owner) {
+			return
+		}
+		if row.Project != owner.Project || row.Workspace != owner.Workspace || owner.Generation != s.generation || !nativeID(r.PathValue("job")) {
+			http.Error(w, "작업 소유 범위가 변경됐습니다.", 409)
+			return
+		}
+		lock := s.projectLock(row.Project)
+		if lock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		lock.RLock()
+		defer lock.RUnlock()
+		current, release := s.admit(w, p.ID)
+		if current == nil {
+			return
+		}
+		defer release()
+		s.mu.Lock()
+		latest, found := s.sessions[row.Key]
+		s.mu.Unlock()
+		if !found || latest.Workspace != owner.Workspace || latest.Project != owner.Project {
+			http.Error(w, "작업 경로가 변경됐습니다.", 409)
+			return
+		}
+		if current.epoch != p.epoch || current.epoch != owner.Epoch || current.nativeCapabilities()["jobCancellation"] != true {
+			http.Error(w, "Job 취소를 사용할 수 없습니다.", 409)
+			return
+		}
+		managed, err := s.workflows.managedChild(r.Context(), row.Key)
+		if err != nil || managed {
+			http.Error(w, "워크플로에서 관리하는 작업입니다.", 409)
+			return
+		}
+		value, err := p.call(r.Context(), "GET", "/api/experimental/job?sessionID="+url.QueryEscape(row.Native), nil)
+		if err != nil {
+			nativeError(w, err)
+			return
+		}
+		jobID := r.PathValue("job")
+		if !slices.ContainsFunc(rows(p.unwrap(value)), func(raw any) bool {
+			job := object(raw)
+			return job["id"] == jobID && job["sessionID"] == row.Native && job["status"] == "running"
+		}) {
+			http.Error(w, "실행 중인 세션 Job을 찾을 수 없습니다.", 409)
+			return
+		}
+		if _, err = p.call(r.Context(), "POST", "/api/experimental/job/"+url.PathEscape(jobID)+"/cancel", nil); err != nil {
+			nativeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/sessions/{key}/interrupt", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)

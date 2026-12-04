@@ -155,6 +155,53 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 	var table insightTable
 	var plan sessionPlan
 	switch kind {
+	case "usage":
+		if !p.v2() || !online || !p.manageSessions {
+			http.Error(w, "Native 사용량을 조회할 수 없습니다.", 409)
+			return
+		}
+		value, err := p.call(r.Context(), "GET", p.sessionPath(scope.Session), nil)
+		if err != nil {
+			nativeError(w, err)
+			return
+		}
+		info := object(p.unwrap(value))
+		if info["id"] != scope.Session {
+			http.Error(w, "세션 소유 범위가 변경됐습니다.", 409)
+			return
+		}
+		table = insightTable{title: "Native 사용량", columns: []string{"항목", "관측값"}, empty: "Native 사용량 기록이 없습니다."}
+		tokens := object(info["tokens"])
+		for _, field := range []string{"input", "output", "reasoning", "total"} {
+			if n, ok := tokens[field].(float64); ok {
+				table.rows = append(table.rows, []string{field, strconv.FormatFloat(n, 'f', -1, 64) + " tokens"})
+			}
+		}
+		if n, ok := info["cost"].(float64); ok {
+			table.rows = append(table.rows, []string{"Native 비용", strconv.FormatFloat(n, 'f', -1, 64)})
+		}
+		value, err = p.call(r.Context(), "GET", p.sessionPath(scope.Session)+"/context", nil)
+		if err != nil {
+			nativeError(w, err)
+			return
+		}
+		if items, ok := p.unwrap(value).([]any); ok {
+			table.rows = append(table.rows, []string{"현재 컨텍스트 항목", strconv.Itoa(len(items))})
+		}
+	case "tasks":
+		table = insightTable{title: "하위 Agent·백그라운드 작업", columns: []string{"종류", "작업", "상태"}, empty: "관측된 하위 작업이 없습니다."}
+		s.mu.Lock()
+		if record := s.executions[scope.Key]; record != nil {
+			for _, e := range record.tracker.items() {
+				if e.Kind == "job" || e.Kind == "subagent" {
+					table.rows = append(table.rows, []string{e.Kind, boundedInsight(e.Title), e.Status})
+					if len(table.rows) >= 48 {
+						break
+					}
+				}
+			}
+		}
+		s.mu.Unlock()
 	case "tools":
 		table = insightTable{title: "도구 실행", columns: []string{"도구", "상태", "출처"}, empty: "관측된 도구 실행이 없습니다."}
 		s.mu.Lock()

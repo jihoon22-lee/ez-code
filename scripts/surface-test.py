@@ -66,6 +66,9 @@ class Model(BaseHTTPRequestHandler):
                 },
                 "panel": {"kind":"panel","layout":"column","title":"Build metrics","fallback":"Two builds measured.","blocks":[
                     {"kind":"bar","label":"Build duration","points":[{"label":"First build","value":24},{"label":"Second build","value":12}]},
+                    {"kind":"series","label":"Build stages","unit":"ms","labels":["Before","After"],"series":[
+                        {"label":"Compile","values":[22,15]},
+                        {"label":"Test","values":[12,9]}]},
                     {"kind":"checklist","label":"Checks","items":[{"label":"Compiled","done":True}]},
                     {"kind":"file","label":"Evidence file","path":"surface-evidence.txt"}]},
                 "table": {

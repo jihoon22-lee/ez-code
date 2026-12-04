@@ -8,7 +8,7 @@ import {
   type Session,
 } from "./state";
 import { newRequestID } from "./request-id";
-import type { PromptAttachment } from "./prompt-delivery";
+import type { NativeReference, PromptAttachment } from "./prompt-delivery";
 
 type Queued = {
   id: string;
@@ -20,6 +20,7 @@ type Queued = {
 };
 type Entry = { name: string; path: string; kind: string };
 type Props = {
+  refs: NativeReference[]; setRefs:(refs:NativeReference[])=>void; steer:()=>void;
   choices: boolean;
   session: Session;
   provider?: Provider;
@@ -36,7 +37,7 @@ type Props = {
 };
 export function ComposerTools({
   session,
-  choices,
+  choices, refs, setRefs, steer,
   provider,
   generation,
   connected,
@@ -66,6 +67,29 @@ export function ComposerTools({
   const ready = connected && providerOnline(provider);
   const token = text.match(/(?:^|\s)@([^\s@]*)$/)?.[1];
   const dir = token?.slice(0, token.lastIndexOf("/") + 1) ?? "";
+  const native = !!provider?.capabilities?.nativeInputs;
+  type Choice = {id:string; name:string};
+  const [catalog,setCatalog]=useState<Record<string,Choice[]>>({});
+  const discover = ready && native && (token!==undefined || text.startsWith("/"));
+  useEffect(()=>{
+    setCatalog({});
+    if(!discover)return;
+    const ctrl=new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    const load=(retry:boolean)=>void api<Record<string,Choice[]>>(url+"/native-choices",undefined,ctrl.signal).then(value=>{
+      if(ctrl.signal.aborted)return;
+      setCatalog(value);
+      if(retry && (!value.command?.length || !value.skill?.length)) timer=setTimeout(()=>load(false),900);
+    },()=>{});
+    load(true);
+    return ()=>{ctrl.abort();clearTimeout(timer);};
+  },[discover,url,generation,session.workspace,provider?.epoch]);
+  function reference(kind:NativeReference["kind"],value:string) {
+    if (refs.some(r=>r.kind===kind && r.value===value) || refs.length>=8)return;
+    const next=kind==="command"?refs.filter(r=>r.kind!=="command"):refs;
+    setRefs([...next,{kind,value,workspace:session.workspace}]);
+    edit(token===undefined?"":text.slice(0,text.length-token.length-1));
+  }
   const commands = ["/plan", "/todo", "/files"].filter(
     (c) =>
       text.startsWith("/") && c.startsWith(text.trim()) && !text.includes(" "),
@@ -277,6 +301,8 @@ export function ComposerTools({
           ))}
         </ol>
       )}
+      {!!refs.length && <div className="composer-reference-list">{refs.map((r,i)=><button type="button" key={r.kind+r.value} disabled={pending} aria-label={r.value+" 참조 제거"} onClick={()=>setRefs(refs.filter((_,n)=>n!==i))}>{r.kind} · {r.value} ×</button>)}</div>}
+      {discover && (token!==undefined?["agent"]:["command","skill"]).map(kind=>(catalog[kind]??[]).filter(c=>c.name.toLowerCase().includes((token??text.slice(1)).toLowerCase())).slice(0,8).map(c=><button type="button" key={kind+c.id} disabled={pending} onClick={()=>reference(kind as NativeReference["kind"],c.id)}>Native {kind} · {c.name}</button>))}
       {token !== undefined &&
         entries
           .filter(
@@ -289,7 +315,7 @@ export function ComposerTools({
             <button
               key={e.path}
               type="button"
-              onClick={() =>
+              onClick={() => native && e.kind==="file" ? reference("file",e.path) :
                 edit(
                   text.slice(0, text.length - token.length) +
                     e.path +
@@ -310,7 +336,7 @@ export function ComposerTools({
             else plan(c === "/plan" ? "plan" : "todo");
           }}
         >
-          {c}
+          앱 {c}
         </button>
       ))}
       {files.map((file, i) => (
@@ -343,11 +369,12 @@ export function ComposerTools({
         >
           <Paperclip size={15} />
         </button>
+        {native && running(session.status) && <button type="button" disabled={!ready||busy||pending||!text.trim()} onClick={steer}>실행 중 지시</button>}
         {running(session.status) && (
           <button
             type="button"
             disabled={
-              !ready || busy || pending || !text.trim() || !!files.length
+              !ready || busy || pending || !text.trim() || !!refs.length || !!files.length
             }
             onClick={() => void change("add")}
           >

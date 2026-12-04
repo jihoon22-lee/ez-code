@@ -28,7 +28,8 @@
 .work-plan input:not([type="checkbox"]) { min-width: 0; flex: 1; }
 .catalog-chart,.catalog-metric,.catalog-card { margin: .35rem 0; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: .5rem; min-width:0; }
 .catalog-chart figcaption,.catalog-metric dt {font-size:.85rem;color:var(--muted);}
-.catalog-plot {width:100%;max-width:26rem; height:6rem;color:var(--accent);--series-0:#269b86;--series-1:#7387b5;--series-2:#b08141;--series-3:#478daa;--series-4:#986ea3;--series-5:#888d48;}
+.catalog-plot {width:100%;max-width:26rem; height:6rem;color:var(--accent);}
+.catalog-chart {--series-0:#269b86;--series-1:#7387b5;--series-2:#b08141;--series-3:#478daa;--series-4:#986ea3;--series-5:#888d48;}
 .plot-values {display:flex;flex-wrap:wrap;gap:.35rem 1rem;font-size:.82rem}
 .plot-values div,.catalog-progress {display:flex;align-items:baseline;gap:.4rem}
 .catalog-metric dd {font-size:1.35rem;font-weight:650}
@@ -36,3 +37,10 @@
 .catalog-checklist {list-style:none;padding:0}.catalog-options {display:flex; flex-wrap:wrap; gap:.5rem}
 .work-reference {color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
 .catalog-status strong,.catalog-badge strong {padding:.12rem .45rem;background:var(--surface);border:1px solid var(--border);border-radius:.35rem}
+
+.series-key { display:inline-block; width:.7em; height:.7em; margin-inline-end:.35em; }
+
+.series-chart table { width:100%; border-collapse:collapse; font-size:.8rem; font-variant-numeric:tabular-nums; }
+.series-chart th, .series-chart td { padding:.2rem .4rem; text-align:end; border-bottom:1px solid var(--border); }
+.series-chart th:first-child { text-align:start; }
+.series-chart caption { text-align:end; color:var(--muted); }

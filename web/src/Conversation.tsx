@@ -89,6 +89,7 @@ export function Conversation({
   );
   const {
     current,
+    setRefs,
     canPrompt,
     issue,
     attempt,
@@ -184,7 +185,7 @@ export function Conversation({
         <button type="button" className="attention-session-link" aria-expanded={insights}
           onClick={() => showInsights(!insights)}>세션 인사이트</button>
         {insights && <Suspense fallback="불러오는 중">
-          <SessionInsights key={generation + ":" + key} session={key} scope={scope} events={events} surfaces={surfaces} />
+          <SessionInsights native={!!provider?.capabilities?.nativeInputs} key={generation + ":" + key} session={key} scope={scope} events={events} surfaces={surfaces} />
         </Suspense>}
         <Suspense fallback={null}>
           <SessionWorkflows session={session} data={workflows} openSession={openWorkflowSession} />
@@ -302,7 +303,7 @@ export function Conversation({
           void mutate("prompt");
         }}
       >
-        <ComposerTools choices={choices} session={session} provider={provider} generation={generation} connected={connected} pending={!!(current.pending||current.attempt||current.readingFile)}
+        <ComposerTools refs={current.refs ?? []} setRefs={setRefs} steer={()=>void mutate("steer")} choices={choices} session={session} provider={provider} generation={generation} connected={connected} pending={!!(current.pending||current.attempt||current.readingFile)}
           text={current.text} edit={editText} files={current.attachments ?? []} setFiles={setFiles} attachFile={attachFile} plan={setPlan} tools={()=>toolsButton.current?.click()}/>
         {current.readingFile && <span role="status">첨부 파일을 읽는 중…</span>}
         <textarea ref={input} rows={1}
