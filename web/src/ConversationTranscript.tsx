@@ -69,7 +69,6 @@ export function ConversationHistory({
   const messages = useMemo(() => {
     if (!execution?.length && !workflowTurns.size) return history;
     const turns = new Map(history.map((m) => [m.id, m]));
-    const added = new Map<string, NonNullable<Message["parts"]>>();
     const events: Message[] = [];
     for(const [id,turn] of workflowTurns)events.push({id,created:turn.result?turn.workflow.updated:turn.workflow.created,role:"workflow",text:""});
     for (const item of execution??[]) {
@@ -89,12 +88,8 @@ export function ConversationHistory({
         status: item.status,
         detail: item.phase,
       };
-      if (owner) {
-        const parts = added.get(owner.id) ?? [];
-        parts.push(part);
-        added.set(owner.id, parts);
-      } else
-        events.push({
+      // A message ID alone does not establish a position among its Native parts.
+      events.push({
           id: "execution:" + id,
           created: item.started || item.observed,
           role: "event",
@@ -112,12 +107,7 @@ export function ConversationHistory({
         events[i].created! <= message.created
       )
         ordered.push(events[i++]);
-      const extra = added.get(message.id);
-      ordered.push(
-        extra
-          ? { ...message, parts: [...(message.parts ?? []), ...extra] }
-          : message,
-      );
+      ordered.push(message);
     }
     return [...ordered, ...events.slice(i)];
   }, [history, execution,workflowTurns]);

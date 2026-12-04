@@ -20,6 +20,7 @@ type Queued = {
 };
 type Entry = { name: string; path: string; kind: string };
 type Props = {
+  choices: boolean;
   session: Session;
   provider?: Provider;
   generation: string;
@@ -35,6 +36,7 @@ type Props = {
 };
 export function ComposerTools({
   session,
+  choices,
   provider,
   generation,
   connected,
@@ -52,7 +54,6 @@ export function ComposerTools({
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<Queued>();
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [choices, setChoices] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const mount = useRef(true);
   const url = "/api/sessions/" + encodeURIComponent(session.key);
@@ -341,13 +342,6 @@ export function ComposerTools({
           onClick={() => picker.current?.click()}
         >
           <Paperclip size={15} />
-        </button>
-        <button
-          type="button"
-          aria-expanded={choices}
-          onClick={() => setChoices(!choices)}
-        >
-          모델·모드
         </button>
         {running(session.status) && (
           <button

@@ -256,6 +256,16 @@ test("both Native protocols recover scoped requests and consume one browser repl
     const [v1, v2] = setups;
     const requestV1 = await start(v1, "question-answer");
     const requestV2 = await start(v2, "question-answer");
+    const tree = await first.newPage();
+    await tree.goto(origin);
+    const toggle = tree.getByRole("button", {name:v1.project.name + " 펼침 전환", exact:true});
+    await toggle.click();
+    await tree.reload();
+    await expect(toggle).toHaveAttribute("aria-expanded","false");
+    const alert = tree.getByRole("button", {name:v1.project.name + " 응답 필요 1건 열기", exact:true});
+    await alert.click();
+    await expect(tree.locator("[data-session-key]").first()).toHaveAttribute("data-session-key",requestV1.session.key);
+    await tree.close();
     expect(
       (await attention(second.request)).map((row) => row.session).sort(),
     ).toEqual([requestV1.session.key, requestV2.session.key].sort());

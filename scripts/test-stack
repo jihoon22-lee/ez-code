@@ -51,7 +51,7 @@ run_stack() (
   }
   trap stop_stack EXIT
   case "$test" in
-    dual-*) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
+    shell|dual-*) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
     v1) selection=v1; versions=(v1.19.6) ;;
     v2) selection=v2; versions=(v2.4.3) ;;
     *) selection=both; versions=(v1.19.6 v2.4.3) ;;

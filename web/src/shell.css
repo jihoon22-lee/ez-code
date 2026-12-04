@@ -129,3 +129,11 @@ aside { padding: 16px 10px 8px; width: clamp(238px, 19vw, 310px); }
 .workspace-context select { display: block; width: 100%; min-width: 0; }
 
 .project-notice { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; background: var(--danger-bg); color: var(--danger); }
+.sidebar-rows .session { height: 46px; gap: 7px; }
+.tree-line .tree-session-copy { display: grid; gap: 2px; text-align: start; }
+.tree-session-copy strong, .sidebar-rows .tree-session-copy small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tree-session-copy strong { font-weight: 550; line-height: 1.2; }
+.sidebar-rows .tree-session-copy small { max-width: none; margin: 0; color: var(--muted); font-size: 11px; }
+.tree-line .branch-attention { display: inline-flex; align-items: center; gap: 3px; color: var(--mint); background: var(--selected); border-radius: var(--radius); padding: 3px 5px; }
+.composer button.chat-meta { width: auto; min-width: 0; height: auto; color: var(--muted); background: transparent; }
+.composer button.chat-meta:is(:hover,:focus-visible,[aria-expanded="true"]) { color: var(--mint); }

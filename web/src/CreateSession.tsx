@@ -27,19 +27,28 @@ export function CreateSession({
     project || projects.find((p) => p.id === "demo")?.id || projects[0]?.id || "",
   );
   const online = providers.filter(providerOnline);
+  function lastUsed(target: string): { id?: string; agent?: string; model?: string; workspace?: string } {
+    try { return JSON.parse(localStorage.getItem("ez.create:" + target) ?? "{}") ?? {}; }
+    catch { return {}; }
+  }
   function choices(target: string, preferred: string) {
     const defaults = projects.find((project) => project.id === target);
-    const id = preferred || defaults?.defaultProvider || online[0]?.id || "";
+    const last = lastUsed(target);
+    const id = preferred || defaults?.defaultProvider || online.find(item => item.id === last.id)?.id || online[0]?.id || "";
     const provider = providers.find((provider) => provider.id === id);
     const useDefaults = id === defaults?.defaultProvider;
     return {
       id,
-      agent: (useDefaults && defaults?.defaultAgent) || provider?.agents?.[0] || "",
-      model: (useDefaults && defaults?.defaultModel) || provider?.models?.[0] || "",
+      agent: (useDefaults && defaults?.defaultAgent) || (id === last.id && last.agent && provider?.agents?.includes(last.agent) && last.agent) || provider?.agents?.[0] || "",
+      model: (useDefaults && defaults?.defaultModel) || (id === last.id && last.model && provider?.models?.includes(last.model) && last.model) || provider?.models?.[0] || "",
     };
   }
   const [{ id, agent, model }, setOptions] = useState(() => choices(target, initial));
-  const [workspace, setWorkspace] = useState(initialWorkspace);
+  function recentWorkspace(target: string) {
+    const previous = lastUsed(target).workspace;
+    return projects.find(p => p.id===target)?.workspaces.find(w=>w.id===previous)?.id ?? "";
+  }
+  const [workspace, setWorkspace] = useState(() => initialWorkspace || recentWorkspace(target));
   const paths = projects.find((p) => p.id === target)?.workspaces ?? [];
   const work = workspace ? paths.find((w) => w.id === workspace) : paths[0];
   const p = online.find((p) => p.id === id);
@@ -93,6 +102,7 @@ export function CreateSession({
                 model,
                 title,
               });
+              try { localStorage.setItem("ez.create:" + target, JSON.stringify({id, agent, model, workspace: work.id})); } catch { /* Session already created. */ }
               restoreOpener.current = false;
               choose(res.key, target);
               setOpen(false);
@@ -110,7 +120,7 @@ export function CreateSession({
               value={target}
               onChange={(e) => {
                 setTarget(e.target.value);
-                setWorkspace("");
+                setWorkspace(recentWorkspace(e.target.value));
                 setOptions(choices(e.target.value, initial));
                 setErr("");
               }}
