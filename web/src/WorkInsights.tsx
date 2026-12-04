@@ -1,9 +1,10 @@
+import { useRefresh,type SessionSurfaces } from "./use-session-surfaces";
 import { boundedJSON } from "./bounded-json";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import type { ConversationEvents } from "./ConversationEvents";
 import { api, sessionConnection, useStore } from "./state";
-import { generatedEntry, generatedMessages } from "./generated-catalog";
+import { panelMessages, generatedEntry, generatedMessages } from "./generated-catalog";
 import { tableMessages, WorkSurface, type WorkMessage } from "./WorkSurface";
 import "./work-surfaces.css";
 
@@ -19,80 +20,12 @@ const planSchema = z.object({
 }).strict();
 const insightSchema = z.object({
   id: z.string(), title: z.string().max(240), fallback: z.string().max(128_000),
-  empty: z.boolean(), messages: z.unknown(), plan: planSchema.optional(),
+  catalogView:z.literal("panel").optional(),empty: z.boolean(), messages: z.unknown(), plan: planSchema.optional(),
 }).strict();
 type Insight = Omit<z.infer<typeof insightSchema>, "messages"> & { messages: WorkMessage[] };
 type Plan = z.infer<typeof planSchema>;
-const wait = 20_000;
-
-function useRefresh(scope: string, load: (signal: AbortSignal) => Promise<void>, events?: ConversationEvents, key?: string) {
-  const [error, setError] = useState("");
-  const retry = useRef<() => void>(() => {});
-  useEffect(() => {
-    let request: AbortController | undefined;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = () => {
-      clearTimeout(timer);
-      request?.abort();
-      if (document.hidden) return;
-      const controller = new AbortController();
-      request = controller;
-      void load(controller.signal).then(
-        () => { if (!controller.signal.aborted) setError(""); },
-        () => { if (!controller.signal.aborted) setError("화면을 불러오지 못했습니다."); },
-      ).finally(() => {
-        if (!controller.signal.aborted) timer = setTimeout(refresh, wait);
-      });
-    };
-    const onSurface = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === key) refresh();
-    };
-    retry.current = refresh;
-    refresh();
-    document.addEventListener("visibilitychange", refresh);
-    events?.addEventListener("open", refresh);
-    events?.addEventListener("summary:snapshot", refresh);
-    events?.addEventListener("summary:resync", refresh);
-    events?.addEventListener("scoped:surface", onSurface);
-    return () => {
-      clearTimeout(timer);
-      request?.abort();
-      retry.current = () => {};
-      document.removeEventListener("visibilitychange", refresh);
-      events?.removeEventListener("open", refresh);
-      events?.removeEventListener("summary:snapshot", refresh);
-      events?.removeEventListener("summary:resync", refresh);
-      events?.removeEventListener("scoped:surface", onSurface);
-    };
-  }, [scope, load, events, key]);
-  return { error, refresh: useCallback(() => retry.current(), []) };
-}
-
-export function useGeneratedEntries({ session, scope, events }: { session: string; scope: string; events: ConversationEvents }) {
-  const [entries, setEntries] = useState<z.infer<typeof generatedEntry>[]>();
-  const base = "/api/sessions/" + encodeURIComponent(session) + "/surfaces";
-  const load = useCallback(async (signal: AbortSignal) => {
-    const response = await api<{ surfaces?: unknown }>(base, undefined, signal);
-    if (!Array.isArray(response?.surfaces) || response.surfaces.length > 128) throw Error("화면 목록이 올바르지 않습니다.");
-    const result = z.object({ surfaces: z.array(z.unknown()).max(128) }).strict().parse(response);
-    const entries = new Map();
-    for (const input of result.surfaces) {
-      const parsed = generatedEntry.safeParse(input);
-      if (parsed.success && parsed.data.session === session) entries.set(parsed.data.id, parsed.data);
-    }
-    if (!signal.aborted) setEntries((before) => {
-      const old = new Map(before?.map((item) => [item.id, item]));
-      return [...entries.values()].map((entry) => {
-        const previous = old.get(entry.id);
-        return previous && JSON.stringify(previous) === JSON.stringify(entry) ? previous : entry;
-      });
-    });
-  }, [base, session]);
-  const { error, refresh } = useRefresh(scope, load, events, session);
-  return {entries, refresh, error, base};
-}
-function GeneratedPanel(props: {session: string; scope: string; events: ConversationEvents}) {
-  const {entries, refresh, error, base} = useGeneratedEntries(props);
+function GeneratedPanel(props: {session: string; scope: string; surfaces:SessionSurfaces}) {
+  const {entries, refresh, error, base} = props.surfaces;
   const {session, scope} = props;
   return <>
     {error && <Retry error={error} refresh={refresh} />}
@@ -147,7 +80,7 @@ export function GeneratedCard({ entry, session, scope, base, refresh }: {
   }, [base, entry, refresh, scope, session]);
   return <article className="work-surface-card">
     {document ? <div inert={entry.state === "pending" && (!scope || blocked.current)}>
-      <WorkSurface id={entry.id} messages={document.messages} fallback={entry.fallback} onAction={submit} review={entry.kind === "review"} />
+      <WorkSurface id={entry.id} messages={document.messages} draft={entry.kind==="form"?{key:"ez.surface.draft."+JSON.stringify([session,entry.id]),version:entry.state==="pending"?entry.version:undefined,fields:document.fields}:undefined} fallback={entry.fallback} onAction={submit} review={entry.kind === "review"} />
     </div>
       : <><h3>{entry.title}</h3><p className="work-surface-fallback">{entry.fallback}</p></>}
     {entry.state === "pending" && !scope && <p role="status">Provider가 오프라인입니다.</p>}
@@ -156,7 +89,7 @@ export function GeneratedCard({ entry, session, scope, base, refresh }: {
   </article>;
 }
 
-export function SessionInsights({ session, scope, events }: { session: string; scope: string; events: ConversationEvents }) {
+export function SessionInsights({ session, scope, events, surfaces }: { session: string; scope: string; events: ConversationEvents; surfaces:SessionSurfaces }) {
   const [tab, choose] = useState<(typeof sessionTabs)[number][0]>("surfaces");
   const description = sessionTabs.find(([id]) => id === tab)?.[2];
   return <div className="work-surfaces">
@@ -164,7 +97,7 @@ export function SessionInsights({ session, scope, events }: { session: string; s
       {sessionTabs.map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => choose(id)}>{label}</button>)}
     </nav>
     <p className="work-surface-source">{description}</p>
-    {tab === "surfaces" ? <GeneratedPanel key={scope} session={session} scope={scope} events={events} />
+    {tab === "surfaces" ? <GeneratedPanel key={scope} session={session} scope={scope} surfaces={surfaces} />
       : <InsightPanel key={tab + ":" + scope} owner={session} area="sessions" kind={tab} scope={scope} events={events} />}
   </div>;
 }
@@ -196,11 +129,16 @@ export function InsightPanel({ owner, scope, area, kind, events }: {
     const before = last.current;
     try {
       const input = insightSchema.parse(boundedJSON(
-        await api(url + (before ? "?delta=1" : ""), undefined, signal), { values: 4096, depth: 12 },
+        await api(url + "?" + new URLSearchParams({...before?{delta:"1"}:{},...area==="workspaces"?{presentation:"panel"}:{}}), undefined, signal), { values: 4096, depth: 12 },
       ));
       const expect = "insight-" + kind + "-" + owner;
       if (input.id !== expect) throw Error("화면 소유 범위가 다릅니다.");
-      const messages = tableMessages(input.messages, expect, before?.messages);
+      let messages:WorkMessage[];
+      if(input.catalogView==="panel"){
+        if(area!=="workspaces" || !Array.isArray(input.messages)) throw Error("작업 경로 범위가 다릅니다.");
+        const payload=input.messages.length===1 && before ? [...before.messages.slice(0,2),...input.messages] : input.messages;
+        messages=input.empty && !payload.length ? [] : panelMessages(payload,{id:expect,title:input.title,session:owner,state:"ready"},owner);
+      }else messages=tableMessages(input.messages, expect,before?.messages);
       if (signal.aborted) return;
       const next = {
         ...input, messages: before && JSON.stringify(before.messages) === JSON.stringify(messages) ? before.messages : messages,
@@ -211,11 +149,11 @@ export function InsightPanel({ owner, scope, area, kind, events }: {
       if (!signal.aborted) last.current = undefined;
       throw error;
     }
-  }, [url, kind, owner]);
+  }, [url, kind, owner,area]);
   const { error, refresh } = useRefresh(scope, load, events, area === "sessions" ? owner : undefined);
   if (!result) return error ? <Retry error={error} refresh={refresh} /> : <p>불러오는 중</p>;
   return <>
-    <h3>{result.title}</h3>
+    {(!result.catalogView || result.empty) && <h3>{result.title}</h3>}
     {error && <Retry error={error} refresh={refresh} />}
     {result.empty ? <p>{result.fallback}</p>
       : <WorkSurface id={result.id} messages={result.messages} fallback={result.fallback} />}

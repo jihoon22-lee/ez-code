@@ -514,7 +514,7 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 		}
 		item.State = "ready"
 		if doc.Kind == "form" {
-			if !doc.validHeader() || doc.Columns != nil || doc.Rows != nil || doc.Sections != nil || doc.Fields != nil {
+			if !doc.validHeader() || doc.Layout != "" || doc.Blocks != nil || doc.Columns != nil || doc.Rows != nil || doc.Sections != nil || doc.Fields != nil {
 				return nil, errSurfaceDocument
 			}
 			item.State = "retired"

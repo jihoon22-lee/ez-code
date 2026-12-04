@@ -291,5 +291,39 @@ func (s *State) workspaceInsight(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	writeJSON(w, table.render("insight-"+kind+"-"+work.ID, r.URL.Query().Get("delta") == "1"))
+	id := "insight-" + kind + "-" + work.ID
+	delta := r.URL.Query().Get("delta") == "1"
+	if r.URL.Query().Get("presentation") == "panel" {
+		out := obj{"id": id, "title": table.title, "empty": len(table.rows) == 0, "fallback": table.empty, "catalogView": "panel", "messages": []obj{}}
+		if len(table.rows) > 0 {
+			doc := surfaceDocument{Kind: "panel", Title: table.title, Layout: "row", Fallback: table.title}
+			if kind == "performance" {
+				for _, row := range table.rows {
+					doc.Blocks = append(doc.Blocks, surfaceBlock{Kind: "metric", Label: row[0], Text: row[1]})
+				}
+			} else {
+				block := surfaceBlock{Kind: "comparison", Label: "변경 파일 수"}
+				for _, row := range table.rows {
+					if n, err := strconv.ParseFloat(row[2], 64); err == nil {
+						block.Points = append(block.Points, surfacePoint{Label: row[0] + " · " + row[1], Value: &n})
+					} else {
+						doc.Blocks = append(doc.Blocks, surfaceBlock{Kind: "status", Label: row[0], Text: row[1]})
+					}
+				}
+				if len(block.Points) > 0 {
+					doc.Blocks = append(doc.Blocks, block)
+				}
+			}
+			// Workspace status can change its set of groups. Send its small graph
+			// on each read. The performance layout has four stable metric slots.
+			messages := generatedSurfaceMessages(id, doc, false)
+			if delta && kind == "performance" {
+				messages = messages[2:]
+			}
+			out["messages"], out["fallback"] = messages, table.title
+		}
+		writeJSON(w, out)
+		return
+	}
+	writeJSON(w, table.render(id, delta))
 }

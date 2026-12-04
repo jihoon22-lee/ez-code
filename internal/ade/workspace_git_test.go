@@ -164,3 +164,45 @@ func TestWorkspaceGitUnbornSubdirectoryAndUnsafeFiles(t *testing.T) {
 		t.Fatalf("symlink diff %+v %v", diff, err)
 	}
 }
+
+func TestReviewedIndexChangesKeepWorktreeAndScope(t *testing.T) {
+	dir := t.TempDir()
+	fixtureGit(t, dir, "init", "-q", "--template=")
+	makeGitFile(t, dir, "notes.txt", "first\n")
+	fixtureGit(t, dir, "add", "notes.txt")
+	fixtureGit(t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "base")
+	makeGitFile(t, dir, "notes.txt", "second\n")
+	g := gitFixtureWorkspace(t, dir)
+	ctx := context.Background()
+	before, err := g.diff(ctx, "notes.txt", "unstaged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := g.reviewToken("workspace", before)
+	makeGitFile(t, dir, "notes.txt", "third\n")
+	changed, err := g.diff(ctx, "notes.txt", "unstaged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.applyReviewed(ctx, "workspace", changed, token) == nil || g.applyReviewed(ctx, "other", before, token) == nil {
+		t.Fatal("stale or wrong workspace accepted")
+	}
+	if err := g.applyReviewed(ctx, "workspace", changed, g.reviewToken("workspace", changed)); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := g.diff(ctx, "notes.txt", "staged")
+	if err != nil || !strings.Contains(staged.Diff, "+third") {
+		t.Fatalf("staged diff %v %v", staged, err)
+	}
+	if err := g.applyReviewed(ctx, "workspace", staged, g.reviewToken("workspace", staged)); err != nil {
+		t.Fatal(err)
+	}
+	staged, err = g.diff(ctx, "notes.txt", "staged")
+	if err != nil || staged.Diff != "" {
+		t.Fatal("index did not return to original")
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
+	if err != nil || string(content) != "third\n" {
+		t.Fatal("workspace content changed")
+	}
+}

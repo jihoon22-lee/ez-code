@@ -114,7 +114,7 @@ func createSurfaceFixture(t *testing.T, protocol string) surfaceFixture {
 
 func surfaceFormRequest(name string) nativeSurfaceRequest {
 	return nativeSurfaceRequest{Session: "ses_owner", Message: "msg_" + name, Call: name,
-		Document: surfaceDocument{Kind: "form", Title: "Choose", Fallback: "Reply in text.", Fields: []surfaceField{{"choice", "A choice"}}}}
+		Document: surfaceDocument{Kind: "form", Title: "Choose", Fallback: "Reply in text.", Fields: []surfaceField{{ID: "choice", Label: "A choice"}}}}
 }
 
 func surfaceTableRequest(name string) nativeSurfaceRequest {
@@ -404,8 +404,26 @@ func TestGeneratedSurfaceOwnerRetentionAndPendingLimits(t *testing.T) {
 		t.Fatal("pending form leaked across workspace")
 	}
 	invalid := surfaceFormRequest("duplicate").Document
-	invalid.Fields = append(invalid.Fields, surfaceField{"Choice", "duplicate alias"})
+	invalid.Fields = append(invalid.Fields, surfaceField{ID: "Choice", Label: "duplicate alias"})
 	if invalid.valid() {
 		t.Fatal("case-insensitive duplicate keys made an unanswerable form")
+	}
+}
+
+func TestPanelBindingsAndChoiceAnswers(t *testing.T) {
+	number := 1.0
+	doc := surfaceDocument{Kind: "panel", Title: "Measured", Fallback: "One point", Layout: "row", Blocks: []surfaceBlock{{Kind: "line", Label: "Series", Points: []surfacePoint{{Label: "Build", Value: &number}}}}}
+	if !doc.valid() || len(generatedSurfaceMessages("owned", doc, false)) != 3 {
+		t.Fatal("valid panel rejected")
+	}
+	for _, block := range []surfaceBlock{{Kind: "file", Label: "Outside", Path: "../other"}, {Kind: "markdown", Label: "Extra", Points: []surfacePoint{}}, {Kind: "line", Label: "Missing value", Points: []surfacePoint{{Label: "x"}}}} {
+		doc.Blocks = []surfaceBlock{block}
+		if doc.valid() {
+			t.Fatal("unexpected block accepted")
+		}
+	}
+	doc = surfaceDocument{Kind: "form", Title: "Owner", Fallback: "Answer", Fields: []surfaceField{{ID: "choice", Label: "Option", Type: "select", Options: []string{"One", "Two"}}, {ID: "done", Label: "Reviewed", Type: "checkbox"}}}
+	if !doc.valid() || !doc.validAnswer(map[string]string{"choice": "One", "done": "true"}) || doc.validAnswer(map[string]string{"choice": "Third", "done": "true"}) || doc.validAnswer(map[string]string{"choice": "Two", "done": ""}) {
+		t.Fatal("form validation failed")
 	}
 }

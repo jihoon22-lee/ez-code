@@ -6,6 +6,7 @@ import { AttentionInbox, invalidateAttention } from "./Attention";
 import { Dashboard } from "./Dashboard";
 import { GlobalTasks, invalidateExecution } from "./Execution";
 import { SessionSidebar } from "./SessionSidebar";
+import { WorkspaceReference } from "./WorkspaceReference";
 import { Conversation } from "./Conversation";
 import { ConversationEvents } from "./ConversationEvents";
 import {
@@ -597,12 +598,21 @@ function App() {
                   if (!session)
                     return <p className="hint" role="status">세션을 불러오는 중…</p>;
                   const owner = projects.find((p) => p.id === session.project);
-                  return (
+                  const work=owner?.workspaces.find(w=>w.id===session.workspace);
+                  return (<WorkspaceReference.Provider value={owner && work ? {directory:work.directory,open:(path,diff,trigger)=>{
+                    const scope=JSON.stringify([owner.id,session.key]);
+                    const view="ez.tools."+JSON.stringify([owner.id,session.key,work.id]);
+                    localStorage.setItem("ez.tools.workspace."+scope,work.id);
+                    localStorage.setItem(view+".tab",diff?"git":"files");
+                    localStorage.setItem(view+(diff?".diff":".file"),diff?JSON.stringify({path,side:"unstaged"}):path);
+                    window.dispatchEvent(new Event("ez-preference"));
+                    openTools(trigger);
+                  }} : undefined}>
                     <Conversation
                       key={session.key}
                       session={session}
                       provider={providers.find((p) => p.id === session.provider)}
-                      workspace={owner?.workspaces.find((w) => w.id === session.workspace)}
+                      workspace={work}
                       projectName={owner?.name}
                       taskTarget={taskTarget?.session === session.key ? taskTarget : undefined}
                       events={liveEvents}
@@ -614,7 +624,7 @@ function App() {
                       openWorkspaceTools={owner ? (trigger) => openTools(trigger) : undefined}
                       openWorkflowSession={choose}
                       newSession={(provider) => create(provider, session.project, session.workspace)}
-                    />
+                    /></WorkspaceReference.Provider>
                   );
                 }}
               />

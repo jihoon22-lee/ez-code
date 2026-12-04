@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { mkdirSync,readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 const fixture = process.env.EZ_CODE_TEST_SURFACE_SESSIONS;
-type Scenes = Record<"form" | "review" | "table", string>;
+type Scenes = Record<"form" | "review" | "panel" | "table", string>;
 
 async function openSurface(page: Page, key: string, title: string) {
   await page.keyboard.press("Control+k");
@@ -50,9 +50,29 @@ test("두 고정 Native의 생성 화면을 복원하고 원래 세션의 양식
     await expect(review.getByRole("heading", { level: 3, name: "Evidence" })).toBeVisible();
     await expect(review.locator(".work-surface-review").first()).toBeVisible();
     await expect(review.locator("img, a, script")).toHaveCount(0);
+    const panel=await openSurface(page,sessions[protocol].panel,"UI "+protocol+" panel");
+    await expect(panel.getByRole("heading",{name:"Build metrics"})).toBeVisible();
+    await expect(panel.getByText("Second build",{exact:true})).toBeVisible();
+    if(process.env.EZ_EXPERIENCE_SHOTS){mkdirSync(process.env.EZ_EXPERIENCE_SHOTS,{recursive:true});await page.screenshot({path:join(process.env.EZ_EXPERIENCE_SHOTS,"m3-inline-chart-"+protocol+".png")});}
+    await panel.getByRole("button",{name:"Evidence file · surface-evidence.txt"}).click();
+    const dock=page.getByRole("region",{name:"작업 경로 도구"});
+    await expect(dock.getByText("surface-evidence.txt",{exact:true}).last()).toBeVisible();
+    await expect(dock.getByText("Scoped Native evidence.",{exact:false}).first()).toBeVisible();
+    await dock.getByRole("button",{name:"인사이트",exact:true}).click();
+    await dock.getByRole("button",{name:"Daemon 성능",exact:true}).click();
+    await expect(dock.locator(".catalog-metric").filter({hasText:"전체 세션"})).toBeVisible();
+    await dock.getByRole("button",{name:"닫기"}).click();
     const form = await openSurface(page, sessions[protocol].form, "UI " + protocol + " form");
     await expect(form.getByRole("heading", { name: "Pick a color" })).toBeVisible();
     await form.getByRole("textbox", { name: "Color" }).fill("sapphire");
+    await form.getByLabel("Format").selectOption("full");
+    await form.getByLabel("urgent",{exact:true}).check();
+    await form.getByLabel("Reviewed").check();
+    await page.reload();
+    await expect(form.getByLabel("Color")).toHaveValue("sapphire");
+    await expect(form.getByLabel("Format")).toHaveValue("full");
+    await expect(form.getByLabel("urgent",{exact:true})).toBeChecked();
+    await expect(form.getByLabel("Reviewed")).toBeChecked();
     const response = page.waitForResponse((response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname.startsWith("/api/sessions/" + encodeURIComponent(sessions[protocol].form) + "/surfaces/") &&
