@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import platform
 import shutil
 import subprocess
@@ -15,6 +16,8 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
+from provider_registry import PRESETS, RELEASES, TARGETS
+from release import atomic_json
 from profile_refresh import recover_v1_refresh, swap_v1_refresh
 
 release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
@@ -22,29 +25,118 @@ os.umask(0o077)
 from instance import ROOT as root
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument(
-    "--providers",
-    choices=("v1", "v2", "both"),
-    help="install the selected releases; a fresh instance defaults to both and existing registrations are kept",
+choice = parser.add_mutually_exclusive_group()
+choice.add_argument("--providers", choices=PRESETS)
+choice.add_argument(
+    "--external",
+    metavar="ID",
+    help="register an existing binary without downloading assets",
 )
-selection = parser.parse_args().providers
+parser.add_argument("--executable", type=Path)
+parser.add_argument("--native-version")
+parser.add_argument("--protocol", choices=("v1", "v2"))
+parser.add_argument(
+    "--config", type=Path, help="absolute path to operator-owned Native config"
+)
+parser.add_argument("--name")
+parser.add_argument("--allow-env", action="append", default=[], metavar="NAME")
+parser.add_argument("--plugins", choices=("disabled", "managed"), default="disabled")
+parser.add_argument("--startup", choices=("auto", "manual"), default="auto")
+args = parser.parse_args()
+if args.external is not None:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.external):
+        parser.error("invalid external provider ID")
+    if (
+        not args.protocol
+        or not args.native_version
+        or not all(
+            path and path.is_absolute() and path.is_file()
+            for path in (args.executable, args.config)
+        )
+    ):
+        parser.error(
+            "external registration requires --native-version, --protocol, --executable and --config"
+        )
+elif any(
+    (
+        args.executable,
+        args.native_version,
+        args.protocol,
+        args.config,
+        args.name,
+        args.allow_env,
+        args.startup != "auto",
+        args.plugins != "disabled",
+    )
+):
+    parser.error("external provider options require --external")
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
 lock = (root / "setup.lock").open("a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 config = root / "providers.json"
-versions = {"v1": "1.19.6", "v2": "2.4.3"}
-if selection is None and config.exists():
-    registered = {
-        (item.get("protocol"), item.get("version"))
-        for item in json.loads(config.read_text())
-    }
-    protocols = [
-        protocol
-        for protocol, version in versions.items()
-        if (protocol, version) in registered
-    ]
+original_config = config.read_bytes() if config.exists() else None
+registered = json.loads(original_config) if original_config is not None else []
+targets = []
+if args.external:
+    targets.append((args.external, args.protocol, args.native_version))
+elif args.providers or original_config is None:
+    targets = [TARGETS[key] for key in PRESETS[args.providers or "both"]]
 else:
-    protocols = [selection] if selection in versions else list(versions)
+    # Refresh only recognized managed installations. Preserve operator registrations.
+    for ident, protocol, version in TARGETS.values():
+        if any(
+            row.get("id") == ident
+            and row.get("version") == version
+            and row.get("protocol") == protocol
+            and row.get("management", "managed") == "managed"
+            and row.get("profile") == str(root / "profiles" / ident)
+            and row.get("executable")
+            == str(root / "runtimes" / f"opencode-v{version}" / "opencode")
+            for row in registered
+        ):
+            targets.append((ident, protocol, version))
+for ident, protocol, version in targets:
+    profile = root / "profiles" / ident
+    executable = (
+        args.executable
+        if args.external
+        else root / "runtimes" / f"opencode-v{version}" / "opencode"
+    )
+    for row in registered:
+        other = Path(row["profile"]).resolve()
+        if row["id"] == ident:
+            if (
+                row["protocol"],
+                row["version"],
+                Path(row["executable"]),
+                other,
+                row.get("management", "managed"),
+            ) == (
+                protocol,
+                version,
+                executable,
+                profile.resolve(),
+                "external" if args.external else "managed",
+            ):
+                continue
+        elif (
+            other != profile.resolve()
+            and not other.is_relative_to(profile.resolve())
+            and not profile.resolve().is_relative_to(other)
+        ):
+            continue
+        raise SystemExit(
+            f"Conflicting registration: {row['id']} ({row['version']}, {other})"
+        )
+    if (
+        not any(row["id"] == ident for row in registered)
+        and (profile / "data/opencode/opencode.db").exists()
+    ):
+        raise SystemExit(
+            f"Existing Native database has no matching registration: {profile}"
+        )
+    if profile.resolve() != profile:
+        raise SystemExit(f"Provider profile must be dedicated: {profile}")
 original = shutil.which("opencode")
 
 
@@ -59,7 +151,7 @@ def original_state():
 
 def verify_version(binary, version, env, workspace):
     output = subprocess.check_output(
-        [binary, "--version"], env=env, cwd=workspace, text=True
+        [binary, "--version"], env=env, cwd=workspace, text=True, timeout=15
     )
     if output.strip() not in (version, f"opencode v{version}"):
         raise RuntimeError(f"Unexpected version output: {output!r}")
@@ -226,9 +318,7 @@ baseline = (
 )
 asset = f"opencode-linux-x64{baseline}.tar.gz"
 providers = []
-for protocol in protocols:
-    ident = f"provider-{protocol}"
-    version = versions[protocol]
+for ident, protocol, version in targets:
     profile = root / "profiles" / ident
     env = {
         "PATH": "/usr/bin:/bin",
@@ -245,8 +335,38 @@ for protocol in protocols:
         "XDG_RUNTIME_DIR": "runtime",
     }.items():
         path = profile / folder
+        if path.resolve() != path:
+            raise SystemExit(f"Provider directory must be dedicated: {path}")
         path.mkdir(parents=True, exist_ok=True)
         env[key] = str(path)
+    if args.external:
+        verify_version(args.executable, version, env, workspace)
+        help_text = subprocess.check_output(
+            [args.executable, "serve", "--help"],
+            cwd=workspace,
+            env=env,
+            text=True,
+            timeout=15,
+        )
+        if not all(option in help_text for option in ("--port", "--hostname")):
+            raise RuntimeError("External serve must support --port and --hostname")
+        providers.append(
+            dict(
+                id=ident,
+                name=args.name or ident,
+                protocol=protocol,
+                version=version,
+                executable=str(args.executable),
+                executableSHA256=checksum(args.executable),
+                profile=str(profile),
+                management="external",
+                nativeConfig=str(args.config),
+                startupPolicy=args.startup,
+                allowEnv=args.allow_env,
+                pluginPolicy=args.plugins,
+            )
+        )
+        continue
     if protocol == "v1":
         prepare_v1_dependencies(profile, env)
     dest = root / "runtimes" / f"opencode-v{version}"
@@ -277,7 +397,10 @@ for protocol in protocols:
                 ],
                 check=True,
             )
-            if "sha256:" + checksum(archive) != entry["digest"]:
+            if (
+                entry["digest"] != RELEASES[version][asset]["archive"]
+                or "sha256:" + checksum(archive) != entry["digest"]
+            ):
                 raise RuntimeError("Release archive SHA-256 mismatch")
             unpacked = stage / "runtime"
             unpacked.mkdir()
@@ -298,12 +421,20 @@ for protocol in protocols:
             verify_version(binary, version, env, workspace)
             unpacked.rename(dest)
     data = json.loads(receipt.read_text())
-    if not all(checksum(dest / p) == digest for p, digest in data["files"].items()):
+    pin = RELEASES[version][asset]
+    if (
+        data.get("asset") != asset
+        or data.get("digest") != pin["archive"]
+        or data.get("binary") != "opencode"
+        or data.get("files") != {"opencode": pin["executable"]}
+        or checksum(dest / "opencode") != pin["executable"]
+    ):
         raise RuntimeError(f"Installed files differ from receipt: {dest}")
     binary = dest / data["binary"]
     output = verify_version(binary, version, env, workspace)
     providers.append(
         dict(
+            management="managed",
             id=ident,
             name=f"OpenCode {version}",
             version=version,
@@ -313,16 +444,24 @@ for protocol in protocols:
         )
     )
     print(f"{ident}: {output.strip()} · {data['digest']}", flush=True)
-if not config.exists():
-    with tempfile.TemporaryDirectory(dir=root) as temporary:
-        staged = Path(temporary) / config.name
-        staged.write_text(json.dumps(providers, indent=2) + "\n")
-        try:
-            os.link(staged, config)
-        except FileExistsError:
-            pass  # Preserve registrations written while setup was running.
-else:
-    print("Existing Provider registrations kept")
+additions = []
+for row in providers:
+    existing = next((item for item in registered if item["id"] == row["id"]), None)
+    if existing is None:
+        additions.append(row)
+    elif args.external and existing != row:
+        raise SystemExit(
+            f"Existing registration differs: {row['id']} ({existing['profile']})"
+        )
+if (config.read_bytes() if config.exists() else None) != original_config:
+    raise RuntimeError("Provider registrations changed during setup")
+if original_config is None:
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        staged = Path(temp) / config.name
+        atomic_json(staged, additions)
+        os.link(staged, config)
+elif additions:
+    atomic_json(config, registered + additions)
 if original_state() != before:
     raise RuntimeError("Original OpenCode changed")
 print("Original OpenCode unchanged")

@@ -6,10 +6,10 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both shell experience attention history surfaces workflows parallel); fi
+if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both shell experience attention history surfaces workflows parallel dual-v2 dual-attention dual-surfaces); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel) ;;
+    v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces) ;;
     *) echo "Usage: $0 [v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel ...]" >&2; exit 2 ;;
   esac
 done
@@ -19,6 +19,7 @@ clean_suite() {
   if [[ -f "$suite/cleanup-failed" ]]; then
     echo "An isolated process could not be stopped. Its PID records remain in $suite" >&2
   else
+    if [[ -f "$suite/reconnect-root" ]]; then rm -rf -- "$(cat "$suite/reconnect-root")"; fi
     rm -rf -- "$suite"
   fi
 }
@@ -31,7 +32,14 @@ pnpm -C web exec vite build --outDir "$suite/build/web"
 run_stack() (
   local test=$1 version selection versions runtime
   export EZ_CODE_INSTANCE_ROOT
-  EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/$test.XXXXXX")
+  if [[ $test == dual-v2 ]]; then
+    mkdir -p "$HOME/.cache"
+    EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$HOME/.cache/ez-code-test-m1-XXXXXX")
+    echo "$EZ_CODE_INSTANCE_ROOT" > "$suite/reconnect-root"
+    export EZ_CODE_TEST_NATIVE_RECONNECT=1
+  else
+    EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/$test.XXXXXX")
+  fi
   stop_stack() {
     if [[ $? -ne 0 && -f "$EZ_CODE_INSTANCE_ROOT/daemon.log" ]]; then
       tail -12 "$EZ_CODE_INSTANCE_ROOT/daemon.log" >&2
@@ -43,6 +51,7 @@ run_stack() (
   }
   trap stop_stack EXIT
   case "$test" in
+    dual-*) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
     v1) selection=v1; versions=(v1.19.6) ;;
     v2) selection=v2; versions=(v2.4.3) ;;
     *) selection=both; versions=(v1.19.6 v2.4.3) ;;
@@ -53,7 +62,7 @@ run_stack() (
   for version in "${versions[@]}"; do
     runtime="$suite/runtimes/opencode-$version"
     if [[ ! -d "$runtime" && ${EZ_CODE_SMOKE_DOWNLOAD:-0} != 1 ]]; then
-      runtime="$HOME/.local/share/ez-code-dev/runtimes/opencode-$version"
+      runtime="${EZ_CODE_TEST_RUNTIMES:-$HOME/.local/share/ez-code-dev/runtimes}/opencode-$version"
     fi
     if [[ -d "$runtime" ]]; then
       ln -s "$runtime" "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version"
@@ -87,13 +96,16 @@ run_stack() (
     python3 scripts/workflow-test.py
     exit
   fi
-  if [[ $test == surfaces ]]; then
+  if [[ $test == surfaces || $test == dual-surfaces ]]; then
     python3 scripts/surface-test.py
     exit
   fi
-  if [[ $test == attention ]]; then
+  if [[ $test == attention || $test == dual-attention ]]; then
     python3 scripts/attention-test.py
     exit
+  fi
+  if [[ $test == dual-v2 ]]; then
+    EZ_REVIEW_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" EZ_HANDOFF_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" go test -race ./internal/ade -run '^TestActualPinned(ScopedNativeReview|NativeHandoffBothDirections)$' -count=1
   fi
   if [[ $test == recovery ]]; then
     python3 scripts/provider-lifecycle-test.py prepare-failure
@@ -104,6 +116,12 @@ run_stack() (
   fi
   ./scripts/check-dev-providers.py
   case "$test" in
+    dual-v2)
+      python3 scripts/dual-v2-test.py
+      external=$(mktemp -d "$suite/external.XXXXXX")
+      ln -s "$suite/build" "$external/build"
+      EZ_CODE_INSTANCE_ROOT="$external" python3 scripts/external-provider-test.py "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-v2.4.3/opencode"
+      ;;
     experience)
       EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;

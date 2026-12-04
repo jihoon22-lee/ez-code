@@ -17,11 +17,12 @@ import time
 import urllib.request
 from pathlib import Path
 
+from provider_registry import PRESETS, RELEASES, selected_versions
 from instance import daemon_json, daemon_request
 
 SELECTED = object()
-PROVIDER_VERSIONS = {"v1": "1.19.6", "v2": "2.4.3"}
-PINNED = tuple(PROVIDER_VERSIONS.values())
+PROVIDER_VERSIONS = selected_versions("both")
+PINNED = tuple(RELEASES)
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 JOURNAL = "release-transaction.json"
@@ -146,7 +147,7 @@ def verify(directory):
     manifest = read(manifest_path)
     safe_version(manifest.get("version"))
     require(
-        manifest.get("format") == 1
+        manifest.get("format") in (1, 2)
         and manifest.get("platform") == [platform.system(), platform.machine()],
         "Incompatible release format or platform",
     )
@@ -155,7 +156,7 @@ def verify(directory):
             re.fullmatch(r"[0-9a-f]{40,64}", manifest.get(name, "")),
             "Invalid Git origin in release manifest",
         )
-    require(manifest.get("runtimes") == list(PINNED), "Unexpected Native runtime pins")
+    require(manifest.get("runtimes") == list(PROVIDER_VERSIONS.values() if manifest["format"] == 1 else PINNED), "Unexpected Native runtime pins")
     require(
         manifest.get("files") == {name: digest(path) for name, path in files.items()},
         "Release file checksum mismatch",
@@ -337,15 +338,16 @@ def build(repo, args):
             )
             write_go_notices(source, artifact / "web")
             files = payload_files(artifact)
+            source_pins = source / "internal/ade/native_releases.json"
             atomic_json(
                 artifact / "manifest.json",
                 {
-                    "format": 1,
+                    "format": 2 if source_pins.is_file() else 1,
                     "version": version,
                     "commit": commit,
                     "tree": tree,
                     "platform": [platform.system(), platform.machine()],
-                    "runtimes": list(PINNED),
+                    "runtimes": list(read(source_pins) if source_pins.is_file() else PROVIDER_VERSIONS.values()),
                     "ipc": contract(files["ez-code"]),
                     "files": {name: digest(path) for name, path in files.items()},
                 },
@@ -422,6 +424,14 @@ def link_pinned_runtimes(root, source, selected):
                 and digest(path) == checksum,
                 f"Native runtime checksum mismatch for {name}",
             )
+        pin = RELEASES[version].get(entry.get("asset"))
+        require(
+            pin
+            and entry["digest"] == pin["archive"]
+            and entry["binary"] == "opencode"
+            and files == {"opencode": pin["executable"]},
+            f"Unrecognized official Native asset for {name}",
+        )
         link = runtimes / name
         if link == runtime:
             continue
@@ -457,11 +467,12 @@ def install(dev, args):
         "runtimes": str(source) if source is not None else None,
         "providers": args.providers,
     }
-    selected = (
-        PROVIDER_VERSIONS
-        if args.providers == "both"
-        else {args.providers: PROVIDER_VERSIONS[args.providers]}
+    selected = selected_versions(args.providers) if args.providers != "external" else {}
+    require(
+        set(selected.values()) <= set(manifest["runtimes"]),
+        "Provider selection exceeds release runtime pins",
     )
+    require(args.providers != "external" or manifest["format"] == 2,"External registration requires the new release format")
     if marker.exists():
         recorded = read(marker)
         recorded.setdefault("providers", "both")
@@ -473,16 +484,22 @@ def install(dev, args):
     if source is not None:
         link_pinned_runtimes(root, source, selected)
     stage(root, args.artifact)
-    subprocess.run(
-        [dev.repo / "scripts/setup-dev-providers.py", "--providers", args.providers],
-        check=True,
-    )
-    config = read(root / "providers.json")
-    require(
-        len(config) == len(selected)
-        and {item.get("protocol"): item.get("version") for item in config} == selected,
-        "Installed Provider registrations differ from the selected runtimes",
-    )
+    if selected:
+        subprocess.run(
+            [
+                dev.repo / "scripts/setup-dev-providers.py",
+                "--providers",
+                args.providers,
+            ],
+            check=True,
+        )
+        config = read(root / "providers.json")
+        require(
+            sorted(item.get("version") for item in config) == sorted(selected.values()),
+            "Installed Provider registrations differ from the selected runtimes",
+        )
+    else:
+        atomic_json(root / "providers.json", [])
     for role in ("daemon", "gateway"):
         atomic_json(
             root / f"release-{role}.json", {"current": target, "previous": None}
@@ -946,7 +963,7 @@ def add_commands(commands):
     )
     install_parser.add_argument(
         "--providers",
-        choices=(*PROVIDER_VERSIONS, "both"),
+        choices=(*PRESETS, "external"),
         default="both",
         help="Native Providers for the new instance (default: both)",
     )

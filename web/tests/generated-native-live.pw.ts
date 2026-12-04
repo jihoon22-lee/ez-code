@@ -19,7 +19,7 @@ async function openSurface(page: Page, key: string, title: string) {
 
 test("두 고정 Native의 생성 화면을 복원하고 원래 세션의 양식에 응답한다", async ({ page }) => {
   test.skip(!fixture, "Requires prepared live Native tool sessions");
-  const sessions = JSON.parse(fixture!) as Record<"v1" | "v2", Scenes>;
+  const sessions = JSON.parse(fixture!) as Record<string, Scenes>;
   const instance = process.env.EZ_CODE_INSTANCE_ROOT;
   if (!instance || realpathSync(instance) === join(homedir(), ".local/share/ez-code-dev")) {
     throw Error("A disposable instance is required");
@@ -40,7 +40,7 @@ test("두 고정 Native의 생성 화면을 복원하고 원래 세션의 양식
   await page.getByLabel("페어링 코드").fill(execFileSync(resolve("../scripts/dev"), ["pair"], { encoding: "utf8" }).trim());
   await page.getByRole("button", { name: "연결하기" }).click();
   await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
-  for (const protocol of ["v1", "v2"] as const) {
+  for (const protocol of Object.keys(sessions)) {
     const table = await openSurface(page, sessions[protocol].table, "UI " + protocol + " table");
     await expect(table.getByRole("heading", { name: "Fixture table" })).toBeVisible();
     await expect(table.getByRole("table")).toBeVisible();
@@ -70,7 +70,7 @@ test("두 고정 Native의 생성 화면을 복원하고 원래 세션의 양식
     await form.getByLabel("normal",{exact:true}).press("ArrowRight");
     await expect(form.getByLabel("urgent",{exact:true})).toBeChecked();
     await form.getByLabel("Reviewed").check();
-    if(protocol==="v1"){
+    if(protocol===Object.keys(sessions)[0]){
       const script="from instance import identities,kill_gateway; import subprocess; before=identities();kill_gateway();subprocess.run(['./scripts/dev','start'],check=True,stdout=subprocess.DEVNULL);assert identities()==before";
       execFileSync("python3",["-c",script],{cwd:resolve(".."),env:{...process.env,PYTHONPATH:resolve("../scripts")}});
     }

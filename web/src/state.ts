@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 export type Provider = {
+  protocol?: string;
   variants?: Record<string,string[]>;
   id: string;
   name: string;

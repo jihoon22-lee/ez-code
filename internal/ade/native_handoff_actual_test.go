@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,9 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,6 +58,144 @@ func waitHandoffActual(t *testing.T, p *Provider, ctx context.Context, spec nati
 	return outcome
 }
 
+// Read only this fixture's Native durable cursor. Live text deltas still come
+// from the Provider stream, and are deliberately not required in this log.
+func verifySessionLog(t *testing.T, p *Provider, session string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	path := "/api/experimental/session/" + url.PathEscape(session) + "/log"
+	open := func(query string) *bufio.Scanner {
+		res, err := p.request(ctx, http.MethodGet, path+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { res.Body.Close() })
+		if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+			t.Fatal("expected SSE log")
+		}
+		scanner := bufio.NewScanner(res.Body)
+		scanner.Buffer(make([]byte, 4096), 4<<20)
+		return scanner
+	}
+	next := func(scan *bufio.Scanner) obj {
+		for scan.Scan() {
+			line, ok := strings.CutPrefix(scan.Text(), "data:")
+			if !ok {
+				continue
+			}
+			var value obj
+			if err := json.Unmarshal([]byte(line), &value); err != nil {
+				t.Fatal(err)
+			}
+			return value
+		}
+		if err := scan.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	replay := open("?follow=false")
+	last := -1
+	types := map[string]bool{}
+	for item := next(replay); item != nil; item = next(replay) {
+		if item["type"] == "log.synced" {
+			continue
+		}
+		d := object(item["durable"])
+		seq, ok := d["seq"].(float64)
+		if !ok || d["aggregateID"] != session || int(seq) <= last {
+			t.Fatalf("invalid %s durable sequence, type=%s", p.Version, item["type"])
+		}
+		last = int(seq)
+		types[str(item["type"])] = true
+	}
+	if types["session.text.delta"] {
+		t.Fatal("unexpected durable text delta")
+	}
+	t.Logf("%s stored event types: %v, last durable seq %d", p.Version, types, last)
+	live := open("?follow=true&after=" + strconv.Itoa(max(last, 0)))
+	if item := next(live); item["type"] != "log.synced" {
+		t.Fatalf("%s cursor did not resume at the synced marker: %v", p.Version, item["type"])
+	}
+	if _, err := p.call(ctx, http.MethodPatch, p.sessionPath(session), obj{"title": "Verified durable follow"}); err != nil {
+		t.Fatal(err)
+	}
+	if last < 0 {
+		for live.Scan() {
+			if strings.HasPrefix(live.Text(), "data:") {
+				t.Fatal("unexpected live durable item with persistence disabled")
+			}
+		}
+		if !errors.Is(live.Err(), context.DeadlineExceeded) {
+			t.Fatalf("follow closed prematurely: %v", live.Err())
+		}
+		return
+	}
+	item := next(live)
+	if item["type"] != "session.renamed" || object(item["durable"])["aggregateID"] != session {
+		t.Fatalf("%s live follow type=%v", p.Version, item["type"])
+	}
+}
+
+func verifyNativeJob(t *testing.T, p *Provider, cancelled <-chan string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	session, err := p.create(ctx, "Disposable job fixture", "build", "demo/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := str(session["id"])
+	path := "/api/experimental/job?sessionID=" + url.QueryEscape(id)
+	if p.Version == "2.2.5" {
+		if _, err := p.call(ctx, "GET", path, nil); nativeStatus(err) != 404 {
+			t.Fatalf("unexpected job endpoint: %v", err)
+		}
+		return
+	}
+	_, err = p.call(ctx, "PATCH", p.sessionPath(id), obj{"permissions": []obj{{"action": "shell", "effect": "allow", "resource": "*"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.prompt(ctx, id, "Disposable background job", "build", "demo/demo"); err != nil {
+		t.Fatal(err)
+	}
+	jobID := ""
+
+	for ctx.Err() == nil {
+		v, err := p.call(ctx, "GET", path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range rows(p.unwrap(v)) {
+			job := object(value)
+
+			if job["sessionID"] != id || job["kind"] != "shell" {
+				continue
+			}
+			if jobID != "" && job["id"] == jobID && job["status"] == "cancelled" {
+				return
+			}
+			if jobID == "" && job["status"] == "running" {
+				jobID = str(job["id"])
+				if _, err := p.call(ctx, "POST", "/api/experimental/job/"+url.PathEscape(jobID)+"/cancel", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		select {
+		case result := <-cancelled:
+			if jobID == "" || !strings.Contains(result, `id="`+jobID+`"`) {
+				t.Fatal("wrong cancelled job result")
+			}
+			return
+		case <-time.After(40 * time.Millisecond):
+		}
+	}
+	t.Fatal("fixture job did not reach cancelled")
+}
+
 func TestActualPinnedNativeHandoffBothDirections(t *testing.T) {
 	root := os.Getenv("EZ_HANDOFF_REAL_ROOT")
 	if root == "" {
@@ -75,6 +216,7 @@ func TestActualPinnedNativeHandoffBothDirections(t *testing.T) {
 	workspace := Workspace{ID: "workspace-actual-handoff", Directory: filepath.Join(root, "test-workspaces/demo")}
 	const result = "The reviewed Native handoff was completed."
 	var calls, blockingCalls atomic.Int32
+	cancelled := make(chan string, 1)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Model    string
@@ -103,16 +245,28 @@ func TestActualPinnedNativeHandoffBothDirections(t *testing.T) {
 			}
 			return
 		}
-		if strings.Contains(text, "Native handoff approved") {
+		delta := obj{"content": result}
+		reason := "stop"
+		if strings.Contains(text, "Disposable background job") {
+			if body.Messages[len(body.Messages)-1]["role"] != "tool" {
+				reason = "tool_calls"
+				delta = obj{"tool_calls": []obj{{"index": 0, "id": "call_job_fixture", "type": "function", "function": obj{"name": "shell", "arguments": `{"command":"sleep 30","background":true}`}}}}
+			}
+		} else if strings.Contains(text, `<background-result kind="shell"`) && strings.Contains(text, `state="cancelled"`) {
+			select {
+			case cancelled <- text:
+			default:
+			}
+		} else if strings.Contains(text, "Native handoff approved") {
 			calls.Add(1)
 		} else {
-			t.Errorf("unexpected model input role sequence")
+			t.Error("unexpected fixture input")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		for i, delta := range []obj{{"role": "assistant"}, {"content": result}, {}} {
+		for i, delta := range []obj{{"role": "assistant"}, delta, {}} {
 			var finish any
 			if i == 2 {
-				finish = "stop"
+				finish = reason
 			}
 			chunk := obj{"id": "chatcmpl-handoff-fixture", "object": "chat.completion.chunk",
 				"model": body.Model, "created": 1, "choices": []obj{{"index": 0, "delta": delta, "finish_reason": finish}}}
@@ -147,9 +301,12 @@ func TestActualPinnedNativeHandoffBothDirections(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		providers[c.Protocol] = provider.inWorkspace("project-actual-handoff", workspace)
+		providers[c.ID] = provider.inWorkspace("project-actual-handoff", workspace)
 	}
-	for i, pair := range [][2]string{{"v1", "v2"}, {"v2", "v1"}} {
+	if len(configs) != 2 {
+		t.Fatal("requires two providers")
+	}
+	for i, pair := range [][2]string{{configs[0].ID, configs[1].ID}, {configs[1].ID, configs[0].ID}} {
 		source, target := providers[pair[0]], providers[pair[1]]
 		origin, err := source.create(ctx, "Source approved workflow", "build", "demo/demo")
 		if err != nil {
@@ -199,13 +356,17 @@ func TestActualPinnedNativeHandoffBothDirections(t *testing.T) {
 		if _, err := target.sendHandoff(ctx, spec, planned); err != nil || calls.Load() != int32(i+1) {
 			t.Fatalf("%s accepted prompt was not deduplicated: %v count=%d", target.Protocol, err, calls.Load())
 		}
+		if target.v2() {
+			verifySessionLog(t, target, planned.Session)
+			verifyNativeJob(t, target, cancelled)
+		}
 		originMessages, err := source.messages(ctx, str(origin["id"]))
 		if err != nil || len(originMessages) != 0 {
 			t.Fatalf("source session mutated during delivery: %d %v", len(originMessages), err)
 		}
-		t.Logf("%s to %s: lost receipts recovered, %s, one model call", source.Protocol, target.Protocol, outcome.State)
+		t.Logf("%s to %s: lost receipts recovered, %s, one model call", source.Version, target.Version, outcome.State)
 	}
-	for index, protocol := range []string{"v1", "v2"} {
+	for index, protocol := range []string{configs[0].ID, configs[1].ID} {
 		target := providers[protocol]
 		spec := nativeHandoffSpec{TaskID: "cancellation-" + protocol, Title: "Cancel approved child", Agent: "build",
 			Model: "demo/demo", Text: "Cancellation fixture", IntentAt: time.Now().UnixMilli()}

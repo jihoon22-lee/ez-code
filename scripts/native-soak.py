@@ -203,7 +203,7 @@ def prepare_root(args):
 
 
 def configure_model(root, port, helper):
-    helper.configure(port)
+    helper.configure(port, route_by_protocol=True)
     registrations = json.loads((root / "providers.json").read_text())
     for row in registrations:
         path = Path(row["profile"]) / "config/attention-fixture.json"
