@@ -143,7 +143,8 @@ test("프로젝트 간 위임은 전송과 결과 반환을 별도로 승인한�
   await dialog.getByRole("button", { name: "승인하고 위임" }).click();
   await expect(pane.getByText(goal + " · 완료")).toBeVisible();
   await expect(pane.getByText(evidence)).toHaveCount(0);
-  await pane.getByRole("button", { name: "대상 세션 열기" }).click();
+  const sourceHistory=pane.getByRole("region",{name:"워크플로 위임 현황"});
+  await sourceHistory.getByRole("button", { name: "대상 세션 열기" }).click();
   const child = page.locator("[data-session-key]").filter({ has: page.getByRole("heading", { name: target.title, exact: true }) });
   await openActivity(child);
   await child.getByRole("button", { name: "위임 내역" }).click();
@@ -157,10 +158,11 @@ test("프로젝트 간 위임은 전송과 결과 반환을 별도로 승인한�
   await returnDialog.getByRole("checkbox").check();
   await returnDialog.getByRole("button", { name: "승인하고 반환" }).click();
   await expect(returnDialog).toHaveCount(0);
-  await child.getByRole("button", { name: "원래 세션 열기" }).click();
+  await child.getByRole("region",{name:"워크플로 위임 현황"}).getByRole("button", { name: "원래 세션 열기" }).click();
   await openActivity(pane);
   await pane.getByRole("button", { name: "위임 내역" }).click();
-  await expect(pane.getByText(evidence, { exact: true })).toBeVisible();
+  await expect(sourceHistory.getByText(evidence,{exact:true})).toBeVisible();
+  await expect(pane.locator(".history").getByText(evidence,{exact:true})).toBeVisible();
   expect(returnCalls).toBe(1);
   loseAcknowledgement = true;
   dialog = await openPreview();
