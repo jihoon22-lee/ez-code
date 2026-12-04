@@ -27,8 +27,10 @@ from urllib.parse import quote, urlencode
 import uuid
 
 
-VERSIONS = {"v1": "1.19.6", "v2": "2.4.3"}
-LONG_TITLES = {"v1": "V1 indexed history fixture", "v2": "V2 indexed history fixture"}
+from provider_registry import selected_versions
+
+VERSIONS = selected_versions("both")
+LONG_TITLES = {"v2-225": "OpenCode 2.2.5 indexed history fixture", "v1": "V1 indexed history fixture", "v2": "V2 indexed history fixture"}
 MARKERS = re.compile(r"FX(\d{6})\|")
 RING_LIMIT = 512
 
@@ -195,23 +197,26 @@ def prepare_root(args):
     runtimes.mkdir()
     for version in VERSIONS.values():
         dirname = "opencode-v" + version
-        installed = (Path.home() / ".local/share/ez-code-dev/runtimes" / dirname)
+        installed = Path(os.environ.get("EZ_CODE_TEST_RUNTIMES", Path.home() / ".local/share/ez-code-dev/runtimes")) / dirname
         if installed.is_dir():
             (runtimes / dirname).symlink_to(installed, target_is_directory=True)
-    subprocess.run([args.checkout / "scripts/setup-dev-providers.py"], cwd=args.checkout, check=True)
+    subprocess.run([args.checkout / "scripts/setup-dev-providers.py","--providers",args.providers], cwd=args.checkout, check=True)
     return root
 
 
 def configure_model(root, port, helper):
-    helper.configure(port, route_by_protocol=True)
+    helper.configure(port)
     registrations = json.loads((root / "providers.json").read_text())
     for row in registrations:
         path = Path(row["profile"]) / "config/attention-fixture.json"
         config = json.loads(path.read_text())
+        base = f"http://127.0.0.1:{port}/{row['id'].removeprefix('provider-')}/v1"
         if row["protocol"] == "v1":
+            config["provider"]["fixture"]["options"]["baseURL"]=base
             model = config["provider"]["fixture"]["models"]["local"]
             config["permission"] = {"*": "deny"}
         else:
+            config["providers"]["fixture"]["settings"]["baseURL"]=base
             model = config["providers"]["fixture"]["models"]["local"]
             config["permissions"] = [{"action": "*", "resource": "*", "effect": "deny"}]
         model["limit"] = {"context": 2_000_000, "output": 150_000}
@@ -226,14 +231,14 @@ def create_session(instance, provider, project, title):
 
 
 def seed_native(root, instance, helper, providers, args):
-    config = {row["protocol"]: row for row in json.loads((root / "providers.json").read_text())}
+    config = {row["id"].removeprefix("provider-"): row for row in json.loads((root / "providers.json").read_text())}
     scopes = {}
     for protocol in VERSIONS:
         w = root / "test-workspaces" / ("perf-" + protocol)
         w.mkdir()
         scopes[protocol] = w, instance.daemon_json("/api/projects", {"directory": str(w)})
     for i in range(args.files):
-        (scopes["v1"][0] / f"entry-{i:04d}.md").write_text(f"# Indexed file {i:04d}\n\nDisposable workspace.\n")
+        (scopes[next(iter(VERSIONS))][0] / f"entry-{i:04d}.md").write_text(f"# Indexed file {i:04d}\n\nDisposable workspace.\n")
 
     def seed(protocol):
         started = time.monotonic()
@@ -287,9 +292,9 @@ def seed_native(root, instance, helper, providers, args):
             any(row["key"] == m["key"] for row in instance.daemon_json("/api/state")["sessions"])
             for m in seeded.values()), timeout=45, message="Fixture session registrations did not settle")
     descriptor = {
-        "sessions": [{k: m[k] for k in ("key", "title")} for m in seeded.values()],
+        "sessions": [{"key": m["key"], "title": m["title"], "slot": slot} for slot, m in seeded.items()],
         "knownSessionCount": args.sessions, "knownMessageCounts": [args.messages] * 2,
-        "workspace": seeded["v1"]["workspace"], "rootEntries": args.files,
+        "workspace": seeded[next(iter(VERSIONS))]["workspace"], "rootEntries": args.files,
         "sampleMs": args.sample_ms, "historyPages": args.history_pages, "treePages": args.tree_pages,
         "minimumTextEvents": 2, "cpuThrottleRate": 3, "typingSamples": 25,
     }
@@ -477,7 +482,8 @@ def proc_sample(pid):
     proc = Path("/proc") / str(pid)
     stat = proc.joinpath("stat").read_text().rsplit(")", 1)[1].split()
     rss = next(line for line in proc.joinpath("status").read_text().splitlines() if line.startswith("VmRSS:"))
-    return {"pid": pid, "rss_kib": int(rss.split()[1]), "fds": len(list(proc.joinpath("fd").iterdir())),
+    pss = next(line for line in proc.joinpath("smaps_rollup").read_text().splitlines() if line.startswith("Pss:"))
+    return {"pid": pid, "pss_kib": int(pss.split()[1]), "rss_kib": int(rss.split()[1]), "fds": len(list(proc.joinpath("fd").iterdir())),
             "cpu_ms": 1000 * (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")}
 
 
@@ -492,6 +498,7 @@ def sample_processes(instance):
 def summarize_samples(samples):
     return {role: {
         "rss_kib": percentiles([sample[role]["rss_kib"] for sample in samples]),
+        "pss_kib": percentiles([sample[role]["pss_kib"] for sample in samples]),
         "peak_fds": max(sample[role]["fds"] for sample in samples),
         "cpu_ms_deltas": round(sum(
             max(0, new[role]["cpu_ms"] - old[role]["cpu_ms"])
@@ -527,7 +534,7 @@ def reconnect_native_monitor(instance, factory, seeded):
     connection, _, headers = factory.gateway()
     try:
         headers["Origin"] = f"http://127.0.0.1:{factory.port}"
-        connection.request("POST", paths["v1"], headers=headers)
+        connection.request("POST", paths[next(iter(VERSIONS))], headers=headers)
         with connection.getresponse() as response:
             assert response.status != 204, "A Gateway client reached the IPC test route"
             response.read()
@@ -704,7 +711,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
 
             assert outage and direct_restart and overload_observed, "Recovery scenarios did not complete"
             assert not args.native_reconnect or upstream_restart, "Native upstream recovery did not complete"
-        assert data.calls == {"v1": 1, "v2": 1}, "Native model invocations were duplicated"
+        assert data.calls == dict.fromkeys(VERSIONS,1), "Native model invocations were duplicated"
         expected = len(data.schedule())
         result = "".join(data.output(i) for i in range(expected))
         def final_text_available():
@@ -754,6 +761,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
     for role in settled:
         assert settled[role]["fds"] <= baseline[role]["fds"] + args.fd_tolerance, (role, settled[role]["fds"], baseline[role]["fds"])
     summary = {
+        "native_versions": VERSIONS,
         "schema": 1, "fixture": {"sessions": args.sessions, "messages_per_long_session": args.messages, "root_files": args.files},
         "stream_duration_seconds": {p: round(data.model[p]["complete"] - data.model[p]["first_output"], 3) for p in VERSIONS},
         "simultaneous_stream_duration_seconds": round(overlap, 3),
@@ -860,7 +868,7 @@ def main(args):
         instance.wait_until(attention.providers_ready, timeout=90, message="Pinned Native providers did not become ready")
         processes.update(record_owned_processes(instance))
         print(f"Native providers ready in {time.monotonic()-started:.2f}s", flush=True)
-        configs = {p["id"]: p["protocol"] for p in json.loads((root / "providers.json").read_text())}
+        configs = {p["id"]: p["id"].removeprefix("provider-") for p in json.loads((root / "providers.json").read_text())}
         providers = {configs[p["id"]]: p for p in instance.daemon_json("/api/state")["providers"]}
         assert {p: item["version"] for p, item in providers.items()} == VERSIONS
         seeded = seed_native(root, instance, history, providers, args)
@@ -903,7 +911,9 @@ if __name__ == "__main__":
     parser.add_argument("--sample-ms", type=int, default=3000)
     parser.add_argument("--fd-tolerance", type=int, default=8)
     parser.add_argument("--bounded", action="store_true")
+    parser.add_argument("--providers", choices=("both", "dual-v2"), default="both")
     args = parser.parse_args()
+    VERSIONS = selected_versions(args.providers)
     args.checkout = args.checkout.resolve()
     if args.browser_checkout:
         args.browser_checkout = args.browser_checkout.resolve()

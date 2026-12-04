@@ -15,6 +15,7 @@ if (!Local || Public !== 0) throw Error("Soak requires a loopback-only Gateway")
 const { sessions } = JSON.parse(readFileSync(join(fixtureRoot, "performance.json"), "utf8"));
 if (sessions.length !== 2 || sessions[0].key === sessions[1].key) throw Error("Two distinct fixture sessions required");
 const keys = sessions.map(row => row.key);
+const slots = sessions.map(row => row.slot ?? row.key.split("~")[0].replace(/^provider-/, ""));
 const base = "http://localhost:" + Local;
 const browser = await chromium.launch({
   headless: true,
@@ -28,14 +29,14 @@ try {
     {cwd:scripts, encoding:"utf8"}).trim();
   await context.addCookies([{url:base, name:"ez_session", value:cookie, httpOnly:true}]);
   const page = await context.newPage();
-  await page.addInitScript(([first, second]) => {
-    const tabs = [first, second];
+  await page.addInitScript(({ tabs, slots }) => {
+    const [first, second] = tabs;
     localStorage.setItem("ez.active", first);
     localStorage.setItem("ez.sessionLayout", JSON.stringify({
       tabs, primary: first, secondary: second, focused: "primary", split: true, sizes: [50, 50],
     }));
     const stats = {
-      opens: 0, errors: 0, resets: 0, received: { v1: {}, v2: {} }, assistantIds: { v1: [], v2: [] },
+      opens: 0, errors: 0, resets: 0, received: Object.fromEntries(slots.map(slot => [slot, {}])), assistantIds: Object.fromEntries(slots.map(slot => [slot, []])),
     };
     window.__nativeSoak = stats;
     const Native = window.EventSource;
@@ -52,7 +53,7 @@ try {
           const packet = JSON.parse(event.data);
           const index = tabs.indexOf(packet.key);
           if (index === -1) return;
-          const protocol = index === 0 ? "v1" : "v2";
+          const protocol = slots[index];
           const ids = stats.assistantIds[protocol];
           if (!ids.includes(packet.id)) ids.push(packet.id);
           const text = packet.delta ?? packet.text;
@@ -64,7 +65,7 @@ try {
         this.addEventListener("text-delta", receive);
       }
     };
-  }, keys);
+  }, { tabs: keys, slots });
   await page.goto(base, { waitUntil: "domcontentloaded" });
   for (const { key } of sessions) await page.locator("[data-session-key]").filter({ has: page.getByRole("textbox", { name: "메시지" }) }).and(page.locator(`[data-session-key="${key}"]`)).waitFor({ timeout: 30000 });
   await page.waitForFunction(() => Object.values(window.__nativeSoak.received).every(rows => Object.keys(rows).length > 0), null, { timeout: 30000 });
