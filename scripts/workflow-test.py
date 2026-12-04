@@ -21,6 +21,7 @@ def main():
         )
 
     wait_until(ready, timeout=90)
+    source_provider, destination_provider = sorted(api("/api/state")["providers"], key=lambda p: p["version"])
     source_path = ROOT / "test-workspaces" / "handoff-source"
     target_path = source_path.with_name("handoff-target")
     source_project = api("/api/projects/new", {"directory": str(source_path)})
@@ -33,7 +34,7 @@ def main():
         {
             "project": source_project["id"],
             "workspace": source_project["workspaces"][0]["id"],
-            "provider": "provider-v1",
+            "provider": source_provider["id"],
             "title": title,
             "model": "demo/demo",
             "agent": "build",
@@ -45,7 +46,7 @@ def main():
         "source": source,
         "sourceTitle": title,
         "destination": target["workspaces"][0]["id"],
-        "destinationProvider": "provider-v2",
+        "destinationProvider": destination_provider["id"],
         "file": "review.txt",
     }
     subprocess.run(
@@ -69,7 +70,7 @@ def main():
     assert len(entries) == 1 and len(entries[0]["tasks"]) == 1
     child = entries[0]["tasks"][0]["session"]
     row = api("/api/sessions/" + child)["session"]
-    assert row["project"] == target["id"] and row["provider"] == "provider-v2"
+    assert row["project"] == target["id"] and row["provider"] == destination_provider["id"]
     sent = api("/api/sessions/" + child + "/messages")["messages"]
     text = "\n".join(message["text"] for message in sent)
     assert (
@@ -96,8 +97,10 @@ def main():
         env={**os.environ,"EZ_QUICK_REVIEW_TEST":json.dumps({"source":source,"title":title})},check=True)
     assert api("/ipc")["modelRequests"] == 1
     assert api("/api/sessions/"+source+"/messages")["messages"]==original
+    wait_until(lambda: api("/ipc/update-readiness?proof=release")["ready"], timeout=60,
+               message="Native inbox and background ownership did not return to idle")
     print(
-        "Cross-project review: approved file only, one V2 model request, unchanged V1 transcript; returned result and IDs persisted."
+        "Cross-project review: approved file only, one destination model request, unchanged source transcript; returned result and IDs persisted."
     )
 
 

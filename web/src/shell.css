@@ -47,7 +47,10 @@ aside { padding: 16px 10px 8px; width: clamp(238px, 19vw, 310px); }
 .branch-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .tree-line .menu-trigger, .tree-line .tree-add { opacity: 0; }
 .tree-line:is(:focus-within,:hover) :is(.menu-trigger,.tree-add) { opacity: 1; }
-@media (hover: none) { .tree-line .menu-trigger, .tree-line .tree-add { opacity: 1; } }
+@media (hover: none) {
+  .tree-line .menu-trigger, .tree-line .tree-add { opacity: 1; }
+  .tree-line:has(.session) .session { padding-right: 23px; }
+}
 .unread-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--mint); flex: none; }
 .session small[data-status="running"] { color: var(--mint); }
 .action-menu { min-width: 144px; padding: 4px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel); color: var(--text); z-index: 80; box-shadow: 0 6px 20px #0002; }

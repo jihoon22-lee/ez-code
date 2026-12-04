@@ -6,10 +6,10 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both shell experience attention history surfaces workflows parallel dual-v2 dual-attention dual-surfaces); fi
+if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both shell experience attention history surfaces workflows parallel dual-v2 dual-attention dual-surfaces dual-workflows); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces) ;;
+    v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
     *) echo "Usage: $0 [v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel ...]" >&2; exit 2 ;;
   esac
 done
@@ -89,6 +89,10 @@ run_stack() (
     EZ_REVIEW_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" go test -race ./internal/ade -run "^TestActualPinnedScopedNativeReview$" -count=1
     EZ_PARALLEL_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" go test -race ./internal/ade -run "^TestActualParallelWorkflow$" -count=1
     python3 scripts/parallel-worktree-test.py
+    exit
+  fi
+  if [[ $test == dual-workflows ]]; then
+    python3 scripts/workflow-test.py
     exit
   fi
   if [[ $test == workflows ]]; then

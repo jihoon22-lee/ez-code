@@ -11,6 +11,7 @@ import {
 import { api, type Project } from "./state";
 import { usePreference } from "./shell-preferences";
 import { Dialog, DialogContent } from "./ui/dialog";
+import { WorkspaceFinder } from "./WorkspaceFinder";
 import { WorkspaceTree } from "./WorkspaceTree";
 import "./workspace-tools.css";
 
@@ -384,15 +385,20 @@ function remoteLink(url: string, kind: RemoteKind, number: number) {
 
 function RemoteView({
   workspace,
-  kind,
+  kind, preference,
 }: {
   workspace: string;
+  preference:string;
   kind: RemoteKind;
 }) {
   const [login, setLogin] = useState(false);
-  const [state, setState] = useState<"open" | "closed" | "all">("open");
-  const [page, setPage] = useState(1);
-  const [number, setNumber] = useState<number>();
+  const [rawState,setState]=usePreference(preference+".state","open");
+  const state=["open","closed","all"].includes(rawState)?rawState:"open";
+  const [rawPage,savePage]=usePreference(preference+".page","1");
+  const page=Math.max(1,parseInt(rawPage,10)||1);
+  const [rawNumber,saveNumber]=usePreference(preference+".number");
+  const number=Number(rawNumber)>0?Number(rawNumber):undefined;
+  const setNumber=(n?:number)=>saveNumber(n?String(n):"");
   const title = kind === "pulls" ? "PR" : "이슈";
   const { result, retry } = useResource<RemoteResult>(
     endpoint(workspace, "/github/" + kind),
@@ -405,7 +411,7 @@ function RemoteView({
   const href = item && remoteLink(item.url, kind, item.number);
   const updatePage = (next: number) => {
     setNumber(undefined);
-    setPage(next);
+    savePage(String(next));
   };
   return (
     <section className="workspace-remote" aria-label={"GitHub " + title}>
@@ -597,7 +603,7 @@ export function WorkspaceTools({ project, initial, session, sessionKey, mobile, 
             <p className="workspace-hint">등록된 작업 경로가 없습니다.</p>
           ) : tool === "files" ? (
             <div className="workspace-local">
-              <WorkspaceTree workspace={workspace.id} selected={file} openFile={setFile} />
+              <div className="workspace-file-browser"><WorkspaceFinder workspace={workspace.id} openFile={setFile}/><WorkspaceTree workspace={workspace.id} selected={file} openFile={setFile} /></div>
               <div className="workspace-view" aria-label="파일 보기">
                 {file ? (
                   <FileView workspace={workspace.id} path={file} clear={() => setFile("")} />
@@ -617,13 +623,13 @@ export function WorkspaceTools({ project, initial, session, sessionKey, mobile, 
           ) : tool === "insights" ? (
             <Suspense fallback="불러오는 중"><WorkspaceInsights workspace={workspace.id} /></Suspense>
           ) : tool === "terminal" ? (
-            <TerminalTools
+            <TerminalTools preference={viewKey+".terminal"}
               project={project.id}
               workspace={workspace.id}
               session={workspace.id === initial ? sessionKey : undefined}
             />
           ) : (
-            <RemoteView key={tool} workspace={workspace.id} kind={tool} />
+            <RemoteView key={tool} preference={viewKey+"."+tool} workspace={workspace.id} kind={tool} />
           )}
         </div>
   </>;

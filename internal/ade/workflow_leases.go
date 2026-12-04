@@ -285,7 +285,7 @@ func workflowNativeIdle(ctx context.Context, p *Provider, directories map[string
 
 func workflowV2SessionIdle(ctx context.Context, p *Provider, id string) error {
 	jobs, err := p.executionJobs(ctx, id)
-	if err != nil || jobs == nil {
+	if err != nil || (jobs == nil && !p.managed225JobsIdle(ctx, id)) {
 		return errWorkspaceWriteReserved
 	}
 	for _, event := range jobs {

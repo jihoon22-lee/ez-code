@@ -207,10 +207,17 @@ export function WorkflowDialog({ source, projects, providers, close, refresh, re
         <label>전달할 요약<textarea disabled={preparing} value={draft.summary} maxLength={4096} onChange={(event) => setDraft({ ...draft, summary: event.target.value })} /></label>
         {quick ? <section className="quick-destination">
           {quick.action!=="parallel" && <label>대상 Provider<select value={draft.steps[0]?.provider??""} onChange={e=>changeQuickTarget(e.target.value)}>
-            {availableTargets(quick.action,source,providers).map(p=><option key={p.id} value={p.id}>{p.name} {p.version}</option>)}
+            {availableTargets(quick.action,source,providers).map(p=><option key={p.id} value={p.id}>{p.name.includes(p.version) ? p.name : p.name + " " + p.version}</option>)}
           </select></label>}
+          {quick.action==="ask" && draft.steps[0] && <label>대상 모델<select value={draft.steps[0].model} onChange={e=>setStep(0,{...draft.steps[0],model:e.target.value})}>
+            {providers.find(p=>p.id===draft.steps[0].provider)?.models?.filter(m=>draft.steps[0].provider!==source.provider || m!==source.model).map(m=><option key={m}>{m}</option>)}
+          </select></label>}
+          {quick.action==="review" && nodes.length===1 && source.model && source.agent &&
+            providers.some(p=>p.id===source.provider && providerOnline(p) && p.models?.includes(source.model!) && p.agents?.includes(source.agent)) &&
+            <label className="workflow-option"><input type="checkbox" checked={!!nodes[0].delegates.length} onChange={e=>setNodes([{...nodes[0],delegates:e.target.checked?[{alias:"source-agent",workspace:source.workspace,provider:source.provider,model:source.model!,agent:source.agent}]:[]}])}/>
+              검토 Agent가 원래 Provider에 후속 작업을 제안하도록 허용</label>}
           <p>작업 경로 · {labelWorkspace(source.workspace)}</p>
-          {draft.steps.map(step=><p key={step.provider}>{step.provider} · {step.model} · {step.agent}</p>)}
+          {draft.steps.map(step=><p key={step.provider}>{providers.find(p=>p.id===step.provider)?.name ?? step.provider} · {step.model} · {step.agent}</p>)}
           {preparing && <p role="status">검토할 Git 변경을 읽는 중…</p>}
         </section> : <>
         <section aria-label="파일 참조">

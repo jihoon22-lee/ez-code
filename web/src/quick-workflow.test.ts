@@ -50,6 +50,11 @@ describe("session collaboration shortcuts", () => {
       availableTargets("review", source, providers).map((p) => p.id),
     ).toEqual(["two"]);
   });
+  it("requires a distinct model when asking the same Provider",()=>{
+    const shared={...providers[0],models:["local/model","local/other"]};
+    const {draft}=quickDraft("ask",source,[shared],[]);
+    expect(draft.steps[0]).toMatchObject({provider:source.provider,model:"local/other",workspace:source.workspace});
+  });
   it("clips shared Unicode context on a complete character", () => {
     const value = fitContext("한🙂".repeat(700), 900);
     expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(900);

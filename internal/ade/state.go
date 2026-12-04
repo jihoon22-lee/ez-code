@@ -204,7 +204,7 @@ func (s *State) providerViews() []obj {
 	return result
 }
 func (s *State) snapshot() obj {
-	return obj{"epoch": s.generation, "revision": s.revision, "workspace": "demo", "projects": s.projectList(), "cloneRoot": s.cloneDirectory(), "providers": s.providerViews(), "sessions": s.summaries()}
+	return obj{"epoch": s.generation, "revision": s.revision, "workspace": "demo", "projects": s.projectList(), "cloneRoot": s.cloneDirectory(), "features": daemonFeatures, "providers": s.providerViews(), "sessions": s.summaries()}
 }
 func (s *State) setHealth(p *Provider, change func(*Health)) {
 	s.mu.Lock()

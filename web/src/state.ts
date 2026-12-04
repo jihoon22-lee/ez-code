@@ -57,6 +57,7 @@ export type Session = {
   updated: number;
 };
 export type Snapshot = {
+  features?: string[];
   projects: Project[];
   cloneRoot: string;
   epoch: string;
@@ -89,6 +90,7 @@ export function upsert(sessions: Session[], item: Session) {
   );
 }
 export const useStore = create<{
+  features: string[];
   projects: Project[];
   cloneRoot: string;
   providers: Provider[];
@@ -96,6 +98,7 @@ export const useStore = create<{
   connected: boolean;
   generation: string;
 }>(() => ({
+  features: [],
   projects: [],
   cloneRoot: "",
   providers: [],
