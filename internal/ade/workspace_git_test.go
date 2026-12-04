@@ -117,6 +117,15 @@ func TestWorkspaceGitLinkedWorktreesNeverInvokeFilters(t *testing.T) {
 			t.Errorf("%s/%s patch %+v error %v", tc.path, tc.side, diff, err)
 		}
 	}
+	for _, side := range []string{"unstaged", "staged"} {
+		diff, err := second.diff(ctx, "shared.txt", side)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := second.applyReviewed(ctx, "linked-workspace", diff, second.reviewToken("linked-workspace", diff)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a repository-configured command ran (%v)", err)
 	}

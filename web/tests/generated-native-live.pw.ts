@@ -66,8 +66,14 @@ test("두 고정 Native의 생성 화면을 복원하고 원래 세션의 양식
     await expect(form.getByRole("heading", { name: "Pick a color" })).toBeVisible();
     await form.getByRole("textbox", { name: "Color" }).fill("sapphire");
     await form.getByLabel("Format").selectOption("full");
-    await form.getByLabel("urgent",{exact:true}).check();
+    await form.getByLabel("normal",{exact:true}).check();
+    await form.getByLabel("normal",{exact:true}).press("ArrowRight");
+    await expect(form.getByLabel("urgent",{exact:true})).toBeChecked();
     await form.getByLabel("Reviewed").check();
+    if(protocol==="v1"){
+      const script="from instance import identities,kill_gateway; import subprocess; before=identities();kill_gateway();subprocess.run(['./scripts/dev','start'],check=True,stdout=subprocess.DEVNULL);assert identities()==before";
+      execFileSync("python3",["-c",script],{cwd:resolve(".."),env:{...process.env,PYTHONPATH:resolve("../scripts")}});
+    }
     await page.reload();
     await expect(form.getByLabel("Color")).toHaveValue("sapphire");
     await expect(form.getByLabel("Format")).toHaveValue("full");

@@ -8,7 +8,7 @@
   background: var(--side);
 }
 
-.session-tablist {
+.session-tab-scroll {
   display: flex;
   flex: 1;
   min-width: 0;
@@ -16,6 +16,16 @@
   scrollbar-width: thin;
 }
 
+.session-tab-grid {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.session-tablist {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  grid-template-columns: subgrid;
+}
 .session-tab {
   display: flex;
   align-items: center;
@@ -23,7 +33,7 @@
   flex: 0 0 auto;
   max-width: 225px;
   min-width: 100px;
-  padding: 0 5px;
+  padding: 0 34px 0 5px;
   border-right: 1px solid var(--border);
   border-bottom: 2px solid transparent;
 }
@@ -71,6 +81,11 @@
 }
 
 .session-tab-close {
+  grid-row: 1;
+  align-self: center;
+  justify-self: end;
+  margin-inline-end: 5px;
+  z-index: 1;
   width: 27px;
   height: 27px;
   border-radius: 5px;
