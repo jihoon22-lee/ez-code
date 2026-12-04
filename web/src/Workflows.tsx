@@ -44,10 +44,16 @@ export function QuickWorkflowMenu({session,messages,refresh}:{session:Session;me
 export function WorkflowTimelineCard({workflow,session,open,result}:{workflow:Workflow;session:string;open:(key:string)=>void;result:boolean}){
   return <section className="workflow-turn" data-workflow-id={workflow.id}>
     <strong>{result ? (workflow.tasks.every(t=>t.destination.mode==="review") ? "검토 결과" : "작업 결과") : workflow.goal}</strong>
+    {!result && <small>{statusLabel(workflow.status)}</small>}
+    {!result && workflow.proposals?.map(proposal=><div key={proposal.id}>
+      <strong>{proposal.approved?"승인한 위임":"Agent 위임 제안"}</strong>
+      <p>{proposal.goal}</p><small>{proposal.destination.provider}</small>
+    </div>)}
     {workflow.tasks.map(task=>{
       const target=task.session===session?workflow.source.session:task.session;
       const permitted=task.session===session || !task.returnRequired || task.returned;
       return <div key={task.id}><span>{task.destination.provider} · {task.destination.mode==="review"?"읽기 전용 검토":task.destination.agent}{result?" · "+statusLabel(task.status):""}</span>
+        {result && permitted && task.evidence && !task.result && <p>{task.evidence}</p>}
         {result && permitted && task.result && <LocalMarkdown text={task.result.text} mode="conversation"/>}
         {target && target!==session && <button type="button" onClick={()=>open(target)}>{target===workflow.source.session?"원래 세션 열기":"대상 세션 열기"}</button>}
       </div>;

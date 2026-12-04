@@ -61,7 +61,7 @@ export function ConversationHistory({
     const turns=new Map<string,{workflow:Workflow;result:boolean}>();
     for(const workflow of workflows??[]){
       turns.set("workflow:"+workflow.id,{workflow,result:false});
-      if(workflow.tasks.some(t=>t.result && (t.session===session || !t.returnRequired || t.returned)))
+      if(["failed","interrupted","cancelled","blocked"].includes(workflow.status) || workflow.tasks.some(t=>t.result && (t.session===session || !t.returnRequired || t.returned)))
         turns.set("workflow-result:"+workflow.id,{workflow,result:true});
     }
     return turns;
