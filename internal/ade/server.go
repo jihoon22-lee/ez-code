@@ -546,6 +546,13 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			return
 		}
 		defer release()
+		s.mu.Lock()
+		latest, found := s.sessions[row.Key]
+		s.mu.Unlock()
+		if !found || latest.Workspace != owner.Workspace || latest.Project != owner.Project {
+			http.Error(w, "작업 경로가 변경됐습니다.", 409)
+			return
+		}
 		if current.epoch != p.epoch || current.epoch != owner.Epoch || current.nativeCapabilities()["jobCancellation"] != true {
 			http.Error(w, "Job 취소를 사용할 수 없습니다.", 409)
 			return

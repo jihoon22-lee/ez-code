@@ -15,10 +15,11 @@ type surfaceCheck struct {
 	Done  *bool  `json:"done"`
 }
 type surfaceSeries struct {
-	Label  string         `json:"label"`
-	Points []surfacePoint `json:"points"`
+	Label  string     `json:"label"`
+	Values []*float64 `json:"values"`
 }
 type surfaceBlock struct {
+	Labels []string        `json:"labels,omitempty"`
 	Series []surfaceSeries `json:"series,omitempty"`
 	Unit   string          `json:"unit,omitempty"`
 	Kind   string          `json:"kind"`
@@ -38,14 +39,12 @@ func (b surfaceBlock) valid() bool {
 		if len(b.Series) == 0 || len(b.Series) > 4 || !surfaceLabel(b.Unit) || b.Points != nil || b.Items != nil || b.Path != "" || b.Text != "" || b.Value != nil {
 			return false
 		}
+		if len(b.Labels) == 0 || len(b.Labels) > 24 || slices.ContainsFunc(b.Labels, func(label string) bool { return !surfaceLabel(label) }) {
+			return false
+		}
 		for i, series := range b.Series {
-			if !surfaceLabel(series.Label) || !(surfaceBlock{Kind: "line", Label: series.Label, Points: series.Points}).valid() || len(series.Points) != len(b.Series[0].Points) {
+			if !surfaceLabel(series.Label) || len(series.Values) != len(b.Labels) || slices.ContainsFunc(series.Values, func(v *float64) bool { return v == nil || math.IsNaN(*v) || *v < 0 || *v > 1e12 }) {
 				return false
-			}
-			for n, point := range series.Points {
-				if point.Label != b.Series[0].Points[n].Label {
-					return false
-				}
 			}
 			if slices.ContainsFunc(b.Series[:i], func(previous surfaceSeries) bool { return previous.Label == series.Label }) {
 				return false
@@ -53,7 +52,7 @@ func (b surfaceBlock) valid() bool {
 		}
 		return true
 	}
-	if b.Series != nil || b.Unit != "" {
+	if b.Series != nil || b.Labels != nil || b.Unit != "" {
 		return false
 	}
 	switch b.Kind {

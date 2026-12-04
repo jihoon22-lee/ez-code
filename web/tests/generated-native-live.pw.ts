@@ -55,11 +55,14 @@ test("두 고정 Native의 생성 화면을 복원하고 원래 세션의 양식
     await expect(panel.getByText("Second build",{exact:true})).toBeVisible();
     await expect(panel.getByRole("columnheader",{name:"Compile"})).toBeVisible();
     await expect(panel.getByRole("table",{name:"ms"})).toBeVisible();
+    const chart=panel.locator(".series-chart");
+    await chart.scrollIntoViewIfNeeded();
+    expect(await chart.locator("polyline").evaluateAll(lines=>lines.map(line=>getComputedStyle(line).stroke))).toEqual(expect.arrayContaining([expect.stringMatching(/^rgb/)]));
     if(process.env.EZ_EXPERIENCE_SHOTS){
       mkdirSync(process.env.EZ_EXPERIENCE_SHOTS,{recursive:true});
       await page.screenshot({path:join(process.env.EZ_EXPERIENCE_SHOTS,"m3-inline-chart-"+protocol+".png")});
       const size=page.viewportSize();
-      if(size){await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(process.env.EZ_EXPERIENCE_SHOTS,"m3-mobile-"+protocol+".png")});await page.setViewportSize(size);}
+      if(size){await page.setViewportSize({width:390,height:844});await chart.scrollIntoViewIfNeeded();await page.screenshot({path:join(process.env.EZ_EXPERIENCE_SHOTS,"m3-mobile-"+protocol+".png")});await page.setViewportSize(size);}
     }
     await panel.getByRole("button",{name:"Evidence file · surface-evidence.txt"}).click();
     const dock=page.getByRole("region",{name:"작업 경로 도구"});
