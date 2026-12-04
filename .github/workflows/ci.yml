@@ -72,9 +72,11 @@ jobs:
   release:
     name: Local release install, update and rollback
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: go.mod
@@ -91,4 +93,5 @@ jobs:
         run: |
           fixtures=$(mktemp -d)
           EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers both
+          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers dual-v2
           ./scripts/release-smoke --runtimes "$fixtures/runtimes"

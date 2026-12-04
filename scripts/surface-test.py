@@ -19,7 +19,7 @@ spec = importlib.util.spec_from_file_location(
 )
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
-PROTOCOLS = ("v1", "v2")
+PROVIDERS = fixture.fixture_providers()
 records = collections.defaultdict(list)
 gate = threading.Lock()
 document = {
@@ -164,9 +164,9 @@ def main():
         try:
             subprocess.run(["./scripts/dev", "start"], check=True)
             wait_until(fixture.providers_ready, timeout=80)
-            keys = {p: {} for p in PROTOCOLS}
+            keys = {p: {} for p in PROVIDERS}
             reports = {}
-            for protocol in PROTOCOLS:
+            for protocol in PROVIDERS:
                 pr = daemon_json(
                     "/api/projects", {"directory": str(ROOT / f"attention-{protocol}")}
                 )
@@ -175,7 +175,7 @@ def main():
                     key = daemon_json(
                         "/api/sessions",
                         {
-                            "provider": "provider-" + protocol,
+                            "provider": protocol,
                             "project": pr["id"],
                             "workspace": pr["workspaces"][0]["id"],
                             "model": "fixture/local",
@@ -195,6 +195,7 @@ def main():
                     )
                     surface = rows[0]
                     assert surface["kind"] == kind and surface["session"] == key
+                    assert surface["message"] and surface["call"]
                     assert surface["state"] == (
                         "pending" if kind == "form" else "ready"
                     )
@@ -210,7 +211,7 @@ def main():
             assert not daemon_json("/ipc/update-readiness")["ready"]
             subprocess.run(["./scripts/dev", "start"], check=True)
             assert identities() == before
-            for p in PROTOCOLS:
+            for p in PROVIDERS:
                 key = keys[p]["form"]
                 assert (
                     daemon_json("/api/sessions/" + key + "/surfaces")["surfaces"][0][
@@ -233,7 +234,7 @@ def main():
                 env={**os.environ, "EZ_CODE_TEST_SURFACE_SESSIONS": json.dumps(keys)},
                 check=True,
             )
-            for proto in PROTOCOLS:
+            for proto in PROVIDERS:
                 wait_until(
                     lambda: any(
                         all(value in text for value in ("sapphire","full","urgent","true")) for _, text in records[(proto, "form")]

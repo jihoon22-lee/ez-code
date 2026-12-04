@@ -21,13 +21,15 @@ type NativeReviewCapability struct {
 }
 
 // Call once on the first ready health response, before publishing Provider.
-func (p *Provider) verifyNativeWorkflowVersion(health any) {
+func (p *Provider) verifyNativeWorkflowVersion(health any) string {
 	version := str(object(health)["version"])
 	if version == "" && p.v2() {
 		version = str(object(p.unwrap(health))["version"])
 	}
-	p.manageSessions = version == p.Version && (p.v2() && version == "2.4.3" || !p.v2() && version == "1.19.6")
+	p.upstream = p.upstream && version == p.Version
+	p.manageSessions = p.upstream && version == p.Version && workflowVersion(p.Config)
 	p.workflowTools = p.workflowTools && version == p.Version
+	return version
 }
 
 func (p *Provider) nativeReviewCapability() NativeReviewCapability {
@@ -40,9 +42,13 @@ func (p *Provider) nativeReviewCapability() NativeReviewCapability {
 	return NativeReviewCapability{Available: true, Mode: "scoped-tools", Operations: []string{"list", "read", "search"}}
 }
 
+func workflowVersion(c Config) bool {
+	return c.Protocol == "v1" && c.Version == "1.19.6" || c.Protocol == "v2" && (c.Version == "2.2.5" || c.Version == "2.4.3")
+}
+
 func verifyNativeWorkflowProfile(c Config) error {
-	if c.NativeConfig != "" || !filepath.IsAbs(c.Profile) ||
-		!(c.Protocol == "v1" && c.Version == "1.19.6" || c.Protocol == "v2" && c.Version == "2.4.3") {
+	if c.Management == "external" || c.NativeConfig != "" || !filepath.IsAbs(c.Profile) ||
+		!workflowVersion(c) {
 		return errReviewProfile
 	}
 	// Both pinned Linux providers discover host-managed configuration here

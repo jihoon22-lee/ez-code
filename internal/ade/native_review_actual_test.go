@@ -41,7 +41,7 @@ func TestActualPinnedScopedNativeReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range configs {
-		t.Run(c.Protocol, func(t *testing.T) {
+		t.Run(c.ID, func(t *testing.T) {
 			if !strings.HasPrefix(c.Profile, root+"/profiles/") || c.NativeConfig != "" {
 				t.Fatal("review probe requires managed scratch profiles")
 			}

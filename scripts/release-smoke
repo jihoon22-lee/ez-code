@@ -2,6 +2,7 @@
 """Build and exercise local releases from private Git fixture commits."""
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -135,12 +136,59 @@ def main():
         selections = (
             ("both", "v1", "v2") if args.providers == "all" else (args.providers,)
         )
+        for preset in ("dual-v2", "external") if args.providers == "all" else ():
+            instance = root / ("install-" + preset)
+            subprocess.run(
+                [
+                    bundle / "scripts/dev",
+                    "release",
+                    "install",
+                    outputs[0],
+                    "--providers",
+                    preset,
+                    "--runtimes",
+                    args.runtimes.resolve(),
+                ],
+                check=True,
+                env={**os.environ, "EZ_CODE_INSTANCE_ROOT": str(instance)},
+            )
+            rows = json.loads((instance / "providers.json").read_text())
+            assert sorted(row["version"] for row in rows) == (
+                ["2.2.5", "2.4.3"] if preset == "dual-v2" else []
+            )
+        previous = root / "v020-source"
+        if "both" in selections:
+            old_commit = git(REPO, "rev-parse", "v0.2.0^{commit}")
+            checkout_commit(REPO, old_commit, previous)
+            subprocess.run(
+                [
+                    previous / "scripts/dev",
+                    "release",
+                    "build",
+                    "v0.2.0",
+                    "--commit",
+                    old_commit,
+                    "--output",
+                    root / "v020",
+                ],
+                cwd=previous,
+                check=True,
+            )
         for selection in selections:
             subprocess.run(
                 [
                     "python3",
                     REPO / "scripts/release-test.py",
-                    *outputs,
+                    *(
+                        outputs
+                        if selection != "both"
+                        else [root / "v020", *outputs[1:]]
+                    ),
+                    *(
+                        ["--previous-control", previous / "scripts/dev"]
+                        if selection == "both"
+                        else []
+                    ),
                     "--runtimes",
                     args.runtimes.resolve(),
                     "--providers",

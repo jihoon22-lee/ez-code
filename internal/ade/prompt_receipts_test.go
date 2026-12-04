@@ -85,7 +85,7 @@ func TestPromptReceiptReservationSurvivesConcurrentLostResponses(t *testing.T) {
 func verifyActualPromptReceipts(t *testing.T, ctx context.Context, providers map[string]*Provider, calls *atomic.Int32) {
 	const text = "Native handoff approved. Repeat this ordinary prompt intentionally."
 	file := filepath.Join(t.TempDir(), "receipts.sqlite")
-	for _, protocol := range []string{"v1", "v2"} {
+	for protocol := range providers {
 		t.Run(protocol, func(t *testing.T) {
 			s := promptTestState(t, file)
 			p := *providers[protocol]

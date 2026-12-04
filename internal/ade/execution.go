@@ -13,21 +13,23 @@ const executionEventLimit = 512
 
 // ExecutionItem is a bounded observation of a native execution or one of its components.
 type ExecutionItem struct {
-	Message       string `json:"message,omitempty"`
-	Part          string `json:"part,omitempty"`
-	ID            string `json:"id"`
-	Parent        string `json:"parent,omitempty"`
-	Kind          string `json:"kind"`
-	Status        string `json:"status"`
-	Title         string `json:"title,omitempty"`
-	Source        string `json:"source"`
-	Observed      int64  `json:"observed"`
-	Started       int64  `json:"started,omitempty"`
-	Epoch         string `json:"epoch"`
-	ChildSession  string `json:"childSession,omitempty"`
-	Phase         string `json:"phase,omitempty"`
-	PhaseSource   string `json:"phaseSource,omitempty"`
-	PhaseObserved int64  `json:"phaseObserved,omitempty"`
+	Message             string `json:"message,omitempty"`
+	Part                string `json:"part,omitempty"`
+	ID                  string `json:"id"`
+	Parent              string `json:"parent,omitempty"`
+	Kind                string `json:"kind"`
+	Status              string `json:"status"`
+	Title               string `json:"title,omitempty"`
+	Source              string `json:"source"`
+	Observed            int64  `json:"observed"`
+	Started             int64  `json:"started,omitempty"`
+	Epoch               string `json:"epoch"`
+	ChildSession        string `json:"childSession,omitempty"`
+	Phase               string `json:"phase,omitempty"`
+	PhaseSource         string `json:"phaseSource,omitempty"`
+	PhaseObserved       int64  `json:"phaseObserved,omitempty"`
+	FirstOutputObserved int64  `json:"firstOutputObserved,omitempty"`
+	NativeFirstToken    int64  `json:"nativeFirstToken,omitempty"`
 }
 
 type executionEntry struct {
@@ -290,6 +292,22 @@ func trackExecutionEvent(typ string, data obj) bool {
 
 func (t *executionTracker) apply(p *Provider, session Session, typ string, data obj, event obj) bool {
 	changed := t.advance(p.epoch)
+	// Deltas are ephemeral. Record only the first actual nonempty output per step.
+	if p.v2() && (typ == "session.text.delta" || typ == "session.reasoning.delta") {
+		mid := str(data["assistantMessageID"])
+		if mid != "" && str(data["delta"]) != "" && event["source"] != "rest" {
+			row := t.row("step:" + mid)
+			if row == nil {
+				t.put(ExecutionItem{ID: "step:" + mid, Message: mid, Kind: "step", Status: "running", Source: "sse." + typ, Observed: executionTimestamp(event["created"])})
+				row = t.row("step:" + mid)
+			}
+			if row != nil && row.FirstOutputObserved == 0 {
+				row.FirstOutputObserved = time.Now().UnixMilli()
+				return true
+			}
+		}
+		return changed
+	}
 	if !trackExecutionEvent(typ, data) {
 		return changed
 	}
@@ -578,6 +596,12 @@ func (t *executionTracker) applyV2(typ string, data obj, source string, event ob
 		}
 		changed := t.put(ExecutionItem{ID: "step:" + message, Parent: parent, Kind: "step", Status: status,
 			Source: source, Observed: observed})
+		if typ == "session.step.first-token" {
+			if step := t.row("step:" + message); step != nil && step.NativeFirstToken == 0 {
+				step.NativeFirstToken = observed
+				changed = true
+			}
+		}
 		if typ == "session.step.started" {
 			changed = t.observePhase("step:"+message, parent, "step", source, observed) || changed
 		}

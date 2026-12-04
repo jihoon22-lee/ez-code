@@ -11,7 +11,13 @@ from threading import Lock, Thread
 from instance import ISOLATED, ROOT, daemon_json, wait_until
 
 SCRIPTS = Path(__file__).resolve().parent
-PROTOCOLS = ("v1", "v2")
+def fixture_providers():
+    return {
+        row["id"]: row["protocol"]
+        for row in json.loads((ROOT / "providers.json").read_text())
+    }
+
+
 MARKER = "ez attention fixture"
 QUESTION = {
     "questions": [
@@ -35,7 +41,7 @@ class FixtureModel(BaseHTTPRequestHandler):
 
     def do_POST(self):
         protocol = self.path.split("/", 2)[1]
-        if protocol not in PROTOCOLS or self.path != f"/{protocol}/v1/chat/completions":
+        if protocol not in self.server.providers or self.path != f"/{protocol}/v1/chat/completions":
             self.send_error(404)
             return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -96,7 +102,7 @@ class FixtureModel(BaseHTTPRequestHandler):
                 )
         args = (
             {
-                "filePath" if protocol == "v1" else "path": str(
+                "filePath" if self.server.providers[protocol] == "v1" else "path": str(
                     ROOT / f"attention-{protocol}" / "fixture.txt"
                 )
             }
@@ -138,17 +144,17 @@ class FixtureModel(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def configure(port):
+def configure(port, *, route_by_protocol=False):
     registrations = ROOT / "providers.json"
     providers = json.loads(registrations.read_text())
-    assert {provider["protocol"] for provider in providers} == set(PROTOCOLS)
+    assert len(providers) == 2
     for provider in providers:
-        protocol = provider["protocol"]
+        protocol = provider["protocol"] if route_by_protocol else provider["id"]
         base = f"http://127.0.0.1:{port}/{protocol}/v1"
         workspace = ROOT / f"attention-{protocol}"
         workspace.mkdir()
         (workspace / "fixture.txt").write_text("isolated attention file contents\n")
-        if protocol == "v1":
+        if provider["protocol"] == "v1":
             config = {
                 "model": "fixture/local",
                 "small_model": "fixture/local",
@@ -194,7 +200,7 @@ def configure(port):
         assert path.resolve().is_relative_to(ROOT / "profiles")
         with path.open("x") as target:
             json.dump(config, target)
-        provider["nativeConfig"] = path.name if protocol == "v1" else str(path)
+        provider["nativeConfig"] = path.name if provider["protocol"] == "v1" else str(path)
     registrations.write_text(json.dumps(providers))
 
 
@@ -214,6 +220,7 @@ def main():
         )
     os.umask(0o077)
     with ThreadingHTTPServer(("127.0.0.1", 0), FixtureModel) as server:
+        server.providers = fixture_providers()
         server.observation_lock = Lock()
         server.sequence = 0
         (ROOT / "attention-model.ndjson").touch()

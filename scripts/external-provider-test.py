@@ -1,0 +1,99 @@
+"""Verify offline operator registration in a fresh isolated instance."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from instance import ISOLATED, ROOT, daemon_json as api, wait_until
+
+assert ISOLATED and not (ROOT / "providers.json").exists()
+owned_config = ROOT / "operator.json"
+owned_config.write_text(
+    json.dumps(
+        {
+            "update": "disable",
+            "share": "disabled",
+            "model": "local/fixture",
+            "providers": {
+                "local": {
+                    "name": "Offline",
+                    "package": "@opencode/ai/providers/openai-compatible",
+                    "settings": {"baseURL": "http://127.0.0.1:1"},
+                    "models": {"fixture": {}},
+                }
+            },
+        }
+    )
+)
+binary = Path(sys.argv[1]).resolve(strict=True)
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+before = [digest(path) for path in (binary, owned_config)]
+cmd = [
+    "scripts/setup-dev-providers.py",
+    "--external",
+    "operator-v2",
+    "--protocol",
+    "v2",
+    "--native-version",
+    "2.4.3",
+    "--executable",
+    binary,
+    "--config",
+    owned_config,
+    "--name",
+    "Offline provider",
+    "--allow-env",
+    "FIXTURE_API_KEY",
+    "--startup",
+    "manual",
+]
+subprocess.run(cmd, check=True)
+registry = ROOT / "providers.json"
+registered = registry.read_bytes()
+subprocess.run(cmd, check=True)
+assert registry.read_bytes() == registered and not (ROOT / "runtimes").exists()
+try:
+    subprocess.run(
+        ["scripts/dev", "start"],
+        check=True,
+        env={
+            **os.environ,
+            "FIXTURE_API_KEY": "approved-local-value",
+            "UNLISTED_API_KEY": "not-inherited",
+        },
+    )
+    (provider,) = api("/api/state")["providers"]
+    assert provider["lifecycle"] == "stopped"
+    subprocess.run(["scripts/dev", "provider", "start", "operator-v2"], check=True)
+    provider = wait_until(
+        lambda: next(
+            (
+                p
+                for p in api("/api/state")["providers"]
+                if p["health"]["stream"] and "local/fixture" in p["models"]
+            ),
+            None,
+        )
+    )
+    assert not provider["capabilities"]["scopedReview"]["available"]
+    env = Path(f"/proc/{provider['pid']}/environ").read_bytes().split(b"\0")
+    assert b"FIXTURE_API_KEY=approved-local-value" in env
+    assert not any(
+        v.startswith((b"UNLISTED_API_KEY=", b"EZ_NATIVE_TOOL_SECRET=")) for v in env
+    )
+    assert not (ROOT / "profiles/operator-v2/config/ez-code-surface-kit").exists()
+finally:
+    subprocess.run(["scripts/dev", "stop-all"], check=True)
+assert before == [digest(path) for path in (binary, owned_config)]
+print(
+    "External binary and config preserved, manual start and isolated Native API/SSE verified."
+)

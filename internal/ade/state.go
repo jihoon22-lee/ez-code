@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -166,8 +167,7 @@ func (s *State) providerViews() []obj {
 	result := []obj{}
 	for k, p := range s.providers {
 		choices := p.choices()
-		jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
-		v := obj{"id": k, "capabilities": obj{"jobs": jobs, "manageSessions": p.manageSessions, "scopedReview": p.nativeReviewCapability()}, "name": p.Name, "version": p.Version, "agents": choices.agents, "variants": choices.variants, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		v := obj{"id": k, "management": p.Management, "protocol": p.Protocol, "modelSpeeds": choices.speeds, "capabilities": p.nativeCapabilities(), "name": p.Name, "version": p.Version, "agents": choices.agents, "variants": choices.variants, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
 		v["demoProfile"] = p.NativeConfig == ""
 		if p.Profile != "" {
 			directory := filepath.Join(p.Profile, "config")
@@ -182,6 +182,18 @@ func (s *State) providerViews() []obj {
 			}
 		}
 		if c := s.controls[k]; c != nil {
+			switch {
+			case c.lifecycle == "starting":
+				v["catalogState"] = "initializing"
+			case c.lifecycle != "running":
+				v["catalogState"] = "unavailable"
+			case c.catalogError:
+				v["catalogState"] = "error"
+			case len(choices.models) == 0 || len(choices.agents) == 0:
+				v["catalogState"] = "empty"
+			default:
+				v["catalogState"] = "ready"
+			}
 			v["lifecycle"] = c.lifecycle
 			v["error"] = c.problem
 			v["lastSeen"] = c.lastSeen
@@ -495,12 +507,23 @@ func (q *refreshQueue) add(scope *Provider, health, resync bool) {
 // Empty custom profiles can become usable after native initialization or login.
 func (s *State) refreshCatalog(ctx context.Context, p *Provider) time.Duration {
 	options, err := p.discoverChoices(ctx)
+	s.mu.Lock()
+	c := s.controls[p.ID]
+	current := s.providers[p.ID] == p
+	statusChanged := false
+	if current && c != nil {
+		statusChanged = c.catalogError != (err != nil)
+		c.catalogError = err != nil
+	}
 	if err != nil {
+		if statusChanged {
+			s.emit("", "providers", s.providerViews())
+		}
+		s.mu.Unlock()
 		return 5 * time.Second
 	}
-	s.mu.Lock()
 	old := p.choices()
-	if s.providers[p.ID] == p && (!slices.Equal(old.agents, options.agents) || !slices.Equal(old.models, options.models)) {
+	if current && (statusChanged || !slices.Equal(old.agents, options.agents) || !slices.Equal(old.models, options.models) || !maps.Equal(old.speeds, options.speeds) || !maps.EqualFunc(old.variants, options.variants, slices.Equal[[]string])) {
 		p.catalog.Store(options)
 		s.emit("", "providers", s.providerViews())
 	}

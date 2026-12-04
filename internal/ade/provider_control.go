@@ -25,6 +25,7 @@ type providerControl struct {
 	confirm   confirmation
 	invalid   string
 	// lifecycle, problem and lastSeen are published under State.mu.
+	catalogError       bool
 	lifecycle, problem string
 	lastSeen           int64
 }
@@ -71,9 +72,11 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 		if real, err := filepath.EvalSymlinks(path); err == nil {
 			path = real
 		}
-		if other := profiles[path]; other != nil {
-			other.invalid = "두 Provider의 프로필 경로가 같습니다."
-			c.invalid = other.invalid
+		for old, other := range profiles {
+			if path == old || strings.HasPrefix(path, old+string(filepath.Separator)) || strings.HasPrefix(old, path+string(filepath.Separator)) {
+				other.invalid = "두 Provider의 프로필 경로가 같습니다."
+				c.invalid = other.invalid
+			}
 		}
 		profiles[path] = c
 		if !filepath.IsAbs(config.Profile) {
@@ -86,7 +89,7 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 		if err != nil {
 			return err
 		}
-		if !stopped {
+		if !stopped && config.StartupPolicy != "manual" {
 			c.lifecycle = "starting"
 			boot = append(boot, c)
 		}
@@ -155,8 +158,8 @@ func (c *providerControl) readLaunchConfig() (Config, error) {
 	if count != 1 {
 		return c.config, errors.New("Provider 등록 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
-	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol {
-		return c.config, errors.New("프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management || next.Version != c.config.Version {
+		return c.config, errors.New("등록 방식, 버전, 프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
 	if !filepath.IsAbs(next.Executable) {
 		return c.config, errors.New("실행 파일에 절대 경로가 필요합니다.")
@@ -213,6 +216,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	finish()
 	s.mu.Lock()
 	s.providers[p.ID] = p
+	c.catalogError = false
 	s.mu.Unlock()
 	// Rehydrate persisted summaries before advertising readiness. An inaccessible
 	// workspace can be reconciled later without taking healthy workspaces down.

@@ -1,6 +1,10 @@
 import { create } from "zustand";
 
 export type Provider = {
+  protocol?: "v1" | "v2";
+  management?: "external" | "managed" | "";
+  catalogState?: "initializing" | "unavailable" | "ready" | "empty" | "error";
+  modelSpeeds?: Record<string, { base: string; id: string; faster: boolean }> | null;
   variants?: Record<string,string[]>;
   id: string;
   name: string;
@@ -12,7 +16,7 @@ export type Provider = {
   configDirectory?: string;
   configRegistry?: string;
   nativeConfigFile?: string;
-  capabilities?: { manageSessions?:boolean; scopedReview?: { available: boolean; reason?: string } };
+  capabilities?: { jobs?: boolean; jobCancellation?: boolean; nativeFirstToken?: boolean; modelSpeed?: boolean; verifiedDistribution?: boolean; reasons?: Record<string,string>; manageSessions?:boolean; scopedReview?: { available: boolean; reason?: string } };
   lifecycle:
     "starting" | "running" | "stopping" | "stopped" | "failed" | "restarting";
   error?: string;

@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Project, Provider, Session, Snapshot } from "../src/state";
 
-type Protocol = "v1" | "v2";
+type Protocol = string;
 type Scenario =
   | "permission-once"
   | "permission-always"
@@ -202,7 +202,7 @@ test("both Native protocols recover scoped requests and consume one browser repl
     const item = await waitForItem(first.request, session);
     const kind = scenario.startsWith("permission")
       ? "permission"
-      : protocol === "v1"
+      : provider.protocol === "v1"
         ? "question"
         : "form";
     expect(item).toMatchObject({
@@ -239,11 +239,8 @@ test("both Native protocols recover scoped requests and consume one browser repl
 
     const initial = await json<Snapshot>(first.request, "/api/state");
     const setups: Setup[] = [];
-    for (const protocol of ["v1", "v2"] as const) {
-      const provider = initial.providers.find(
-        (value) => value.id === "provider-" + protocol,
-      );
-      expect(provider).toBeTruthy();
+    for (const provider of initial.providers) {
+      const protocol = provider.id;
       const registered = await first.request.post("/api/projects", {
         headers,
         data: { directory: join(root, "attention-" + protocol) },

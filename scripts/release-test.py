@@ -88,7 +88,38 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
         send({"role": "assistant"})
-        if send_job:
+        if "release form fixture" in str(messages) and not continuation:
+            question = {
+                "questions": [
+                    {
+                        "header": "Release",
+                        "question": "Continue?",
+                        "multiple": False,
+                        "custom": False,
+                        "options": [
+                            {"label": "Yes", "description": "Continue fixture"},
+                            {"label": "No", "description": "Stop fixture"},
+                        ],
+                    }
+                ]
+            }
+            send(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_release_form",
+                            "type": "function",
+                            "function": {
+                                "name": "question",
+                                "arguments": json.dumps(question),
+                            },
+                        }
+                    ]
+                }
+            )
+            send({}, "tool_calls")
+        elif send_job:
             logfile = shlex.quote(str(ROOT / "release-background-go"))
             send(
                 {
@@ -135,7 +166,7 @@ def configure_model(server):
                 "models": {"demo": {}},
             }
         },
-        "permissions": [{"action": "shell", "resource": "*", "effect": "allow"}],
+        "permissions": [{"action":"question","resource":"*","effect":"allow"},{"action": "shell", "resource": "*", "effect": "allow"}],
     }
     (profile / "config/release-fixture.json").write_text(json.dumps(config))
     v2["nativeConfig"] = "release-fixture.json"
@@ -394,6 +425,7 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("incompatible", type=Path)
     parser.add_argument("failed", type=Path)
+    parser.add_argument("--previous-control", type=Path)
     parser.add_argument("--runtimes", required=True, type=Path)
     parser.add_argument("--providers", choices=("v1", "v2", "both"), default="both")
     args = parser.parse_args()
@@ -408,7 +440,20 @@ def main():
     )
     check_wal_backup()
     check_runtime_checksum(args.baseline)
-    command("install", args.baseline, "--runtimes", args.runtimes)
+    if args.previous_control:
+        subprocess.run(
+            [
+                args.previous_control,
+                "release",
+                "install",
+                args.baseline,
+                "--runtimes",
+                args.runtimes,
+            ],
+            check=True,
+        )
+    else:
+        command("install", args.baseline, "--runtimes", args.runtimes)
     for artifact in (args.candidate, args.incompatible, args.failed):
         command("stage", artifact)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
@@ -426,6 +471,23 @@ def main():
         v1_path = new_session("1.", project, "Active V1 Native run")
         v2_path = new_session("2.", project, "Active V2 Native background job")
 
+        form_project = api(
+            "/api/projects/new", {"directory": str(ROOT / "test-workspaces/form")}
+        )
+        form_path = new_session("2.", form_project, "Pending release input")
+        api(form_path + "/prompt", {"text": "release form fixture"})
+
+        def pending_form():
+            return next(
+                (
+                    row
+                    for row in gateway_json("/api/attention")["items"]
+                    if row["kind"] == "form" and row["project"] == form_project["id"]
+                ),
+                None,
+            )
+
+        original_form = wait_until(pending_form)
         _, send, term = terminal_start(workspace)
         shell_file = workspace_path / "release-pty-pid"
         wait_until(lambda: shell_file.exists() and shell_file.read_text().strip())
@@ -457,6 +519,7 @@ def main():
         command("activate", "gateway", candidate)
         assert gateway_version(args.candidate) != original_gateway
         confirm_browser_cookie(browser_cookie)
+        assert pending_form()==original_form
         assert identities() == native_identity
         assert active_execution(v1_path, "run", "running")["id"] == running["id"]
         assert active_execution(v2_path, "job", "running")["id"] == job["id"]
@@ -481,6 +544,17 @@ def main():
             flush=True,
         )
 
+        assert pending_form() == original_form
+        api(
+            form_path + "/attention/form/" + quote(original_form["id"], safe=""),
+            {
+                "action": "answer",
+                "answers": {"q0": "Yes"},
+                "epoch": original_form["epoch"],
+                "version": original_form["version"],
+            },
+        )
+        wait_until(lambda:pending_form() is None)
         (ROOT / "release-background-go").touch()
         api("/ipc/test-model/release", method="POST")
         wait_until(lambda: active_execution(v2_path, "job", "succeeded"), timeout=30)

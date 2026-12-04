@@ -37,6 +37,30 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 
 `status`에 표시된 PC 주소를 열고 마지막 명령이 터미널에 출력한 일회용 코드로 연결합니다. 두 번째 독립 인스턴스에는 다른 빈 경로를 지정할 수 있으며 그 인스턴스는 localhost 전용입니다. 관리 명령은 압축을 푼 디렉터리에서 실행하세요. **이미 운영 중이면** 아래 업데이트 절차를 사용합니다.
 
+### 두 V2 Provider와 외부 바이너리
+
+M1 개발판에서 `--providers dual-v2`는 OpenCode 2.2.5와 2.4.3을 독립 프로필에 준비합니다. `v1`, `v2`, `both`는 각각 기존 1.19.6, 2.4.3, 두 버전 조합을 가리킵니다. 아래 명령은 별도 개발 인스턴스에서 실행합니다.
+
+```sh
+export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-v2-lab"
+./scripts/setup-dev-providers.py --providers dual-v2
+```
+
+이미 등록된 2.4.3은 원래 ID와 프로필을 사용합니다. 2.2.5만 추가하려면 `--providers v2-225`를 지정합니다. 동일 ID의 실행 경로나 버전이 다르면 기존 등록을 확인해야 합니다. 새 등록은 Daemon의 다음 기동에 반영됩니다. 가동 중인 인스턴스는 먼저 `./scripts/dev check-idle`로 작업을 확인합니다.
+
+사내 바이너리만 사용하는 새 M1 패키지는 `./scripts/dev release install ./app --providers external`로 빈 레지스트리를 설치할 수 있습니다. 관리 런타임을 오프라인에서 재사용할 때는 `--providers dual-v2 --runtimes /absolute/path/to/runtimes`로 공식 설치 영수증을 함께 제공합니다. 외부 등록의 예는 다음과 같습니다.
+
+```sh
+./scripts/setup-dev-providers.py --external team-agent --name "Team Agent" \
+  --executable /opt/team/bin/agent --native-version 2.2.5 --protocol v2 \
+  --config /opt/team/config/agent.json --startup manual --allow-env TEAM_API_KEY
+./scripts/dev provider start team-agent
+```
+
+`--external`은 실행 파일의 SHA-256과 버전, loopback `serve --hostname/--port` 옵션을 확인합니다. Daemon이 같은 파일과 서버 버전을 다시 확인하며 사용자 지정 설정은 원래 경로에서 읽습니다. HOME·XDG·SQLite·런타임·임시 경로는 인스턴스의 전용 프로필을 사용합니다. 자식에게 전달할 인증·엔드포인트 환경변수 이름과 필요한 프록시·인증서 변수만 `--allow-env`로 지정합니다. 인증 값은 레지스트리에 저장하지 않습니다.
+
+외부 바이너리의 기본 플러그인 정책은 `disabled`입니다. 공식 해시와 일치하는 외부 런타임에 한해 `--plugins managed`로 전용 프로필의 ez-code Surface 연동을 선택할 수 있습니다. 외부 설정을 사용하는 프로필에서 읽기 전용 리뷰는 비활성입니다. 프로필은 데이터 분리를 제공하며 프로세스는 기존 OS 사용자 권한으로 실행됩니다.
+
 ## 프로젝트와 작업 경로
 
 - **Project**는 등록한 작업 경로와 세션을 묶는 논리적 단위입니다. **Workspace**는 세션을 실제로 실행하는 경로입니다. Git Worktree도 Workspace로 등록할 수 있습니다. Worktree의 Git 공통 디렉터리가 같다고 확인되면 한 Project로 묶고, 별도 복제본과 Git 저장소가 아닌 폴더는 독립 Project로 유지합니다.

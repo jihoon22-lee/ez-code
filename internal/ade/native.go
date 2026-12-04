@@ -58,9 +58,15 @@ func token() string {
 
 type Config struct {
 	ID, Name, Version, Protocol, Executable, Profile string
-	NativeConfig                                     string `json:"nativeConfig,omitempty"`
+	ExecutableSHA256                                 string   `json:"executableSHA256,omitempty"`
+	Management                                       string   `json:"management,omitempty"`
+	PluginPolicy                                     string   `json:"pluginPolicy,omitempty"`
+	StartupPolicy                                    string   `json:"startupPolicy,omitempty"`
+	AllowEnv                                         []string `json:"allowEnv,omitempty"`
+	NativeConfig                                     string   `json:"nativeConfig,omitempty"`
 }
 type Provider struct {
+	upstream        bool
 	manageSessions  bool
 	workflowTools   bool
 	jobSupport      *atomic.Int32
@@ -186,6 +192,22 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 	if c.Protocol != "v1" && c.Protocol != "v2" {
 		return nil, errors.New("unsupported native protocol")
 	}
+	allowedEnv, err := externalEnvironment(c)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := verifiedExecutable(c)
+	if err != nil {
+		return nil, err
+	}
+	if c.Management == "managed" && !verified {
+		return nil, errors.New("managed executable checksum differs from its pinned distribution")
+	}
+	if c.Management != "" || verified {
+		if err := validateNativeDirectories(c); err != nil {
+			return nil, err
+		}
+	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -201,6 +223,11 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 		}
 		if err = os.WriteFile(cfgpath, cfg, 0600); err != nil {
 			return nil, err
+		}
+	} else if c.Management == "external" {
+		cfgpath = c.NativeConfig
+		if info, err := os.Stat(cfgpath); err != nil || !info.Mode().IsRegular() {
+			return nil, errors.New("external Native config file is unavailable")
 		}
 	} else {
 		dir, err := filepath.EvalSymlinks(filepath.Join(c.Profile, "config"))
@@ -240,7 +267,8 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 	}
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "OPENCODE_CONFIG=" + cfgpath, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_SHARE=1", "OPENCODE_DISABLE_FILEWATCHER=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", p.path("OPENCODE_SERVER_PASSWORD=", "OPENCODE_PASSWORD=") + p.password}
-	if bridge != nil {
+	cmd.Env = append(cmd.Env, allowedEnv...)
+	if bridge != nil && verified && c.PluginPolicy != "disabled" && (c.Management != "external" || c.PluginPolicy == "managed") {
 		socketPath, secret, err := bridge(ctx, p)
 		if err != nil {
 			return nil, err
@@ -254,6 +282,23 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 	}
 	for key, folder := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp", "XDG_RUNTIME_DIR": "runtime"} {
 		cmd.Env = append(cmd.Env, key+"="+filepath.Join(c.Profile, folder))
+	}
+	if c.Management == "external" {
+		probe, finish := context.WithTimeout(ctx, 10*time.Second)
+		check := exec.CommandContext(probe, c.Executable, "--version")
+		check.Env = cmd.Env
+		check.Dir = workspace
+		raw, err := check.Output()
+		finish()
+		reported := strings.TrimPrefix(strings.TrimSpace(string(raw)), "opencode v")
+		if err != nil || reported != c.Version {
+			return nil, errors.New("external CLI version differs from registration")
+		}
+	}
+	if verified || c.Management == "external" {
+		if err := bindNativeProfile(c); err != nil {
+			return nil, err
+		}
 	}
 	// Linux delivers Pdeathsig when the spawning *thread* exits. Keep that
 	// thread alive through Wait even when Go retires other worker threads.
@@ -298,7 +343,18 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 	for {
 		var health any
 		if health, err = p.health(probe); err == nil {
-			p.verifyNativeWorkflowVersion(health)
+			p.upstream = verified
+			reported := p.verifyNativeWorkflowVersion(health)
+			if c.Management != "" && reported != c.Version {
+				err = errors.New("Native server reported a different version")
+			} else if c.Management == "external" {
+				err = p.verifyExternalAuthentication(probe)
+			}
+			if err != nil {
+				_ = cmd.Process.Kill()
+				<-p.exited
+				return nil, err
+			}
 			return p, nil
 		}
 		select {
@@ -316,7 +372,14 @@ func (p *Provider) health(ctx context.Context) (any, error) {
 	return p.call(ctx, "GET", p.path("/global/health", "/api/info"), nil)
 }
 
+type nativeModelSpeed struct {
+	Base   string `json:"base"`
+	ID     string `json:"id"`
+	Faster bool   `json:"faster"`
+}
+
 type nativeCatalog struct {
+	speeds         map[string]nativeModelSpeed
 	variants       map[string][]string
 	models, agents []string
 }
@@ -346,6 +409,15 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 			key := str(m["providerID"]) + "/" + str(m["id"])
 			if !slices.Contains(options.models, key) {
 				continue
+			}
+			if speed := object(object(m["experimental"])["speed"]); speed != nil {
+				base, id := str(speed["base"]), str(speed["id"])
+				if faster, ok := speed["faster"].(bool); ok && base != "" && id != "" {
+					if options.speeds == nil {
+						options.speeds = map[string]nativeModelSpeed{}
+					}
+					options.speeds[key] = nativeModelSpeed{base, id, faster}
+				}
 			}
 			for _, raw := range rows(m["variants"]) {
 				if id := str(object(raw)["id"]); id != "" {
