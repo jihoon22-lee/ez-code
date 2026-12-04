@@ -4,30 +4,46 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 )
 
 func TestGatewayNegotiatesProjectWorkspaceCapability(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		func() {
+	current := ReleaseContract().Provides
+	type handshakeCase struct {
+		name     string
+		features []string
+		missing  string
+	}
+	cases := []handshakeCase{
+		{"current", current, ""},
+		{"legacy", []string{"sse", "a2ui-1.0"}, "project-workspaces"},
+	}
+	for _, feature := range []string{"project-workspaces", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management"} {
+		if !slices.Contains(current, feature) {
+			t.Fatalf("Daemon did not advertise %s", feature)
+		}
+		features := slices.DeleteFunc(slices.Clone(current), func(value string) bool { return value == feature })
+		cases = append(cases, handshakeCase{feature, features, feature})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("EZ_CODE_INSTANCE_ROOT", t.TempDir())
-			l, err := net.Listen("unix", socket())
+			listener, err := net.Listen("unix", socket())
 			if err != nil {
 				t.Fatal(err)
 			}
-			srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				features := []string{"sse", "a2ui-1.0"}
-				if enabled {
-					features = append(features, "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "prompt-receipts")
-				}
-				writeJSON(w, obj{"version": 1, "features": features})
+			server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, obj{"version": 1, "features": tc.features})
 			})}
-			go srv.Serve(l)
-			defer srv.Close()
-			if err := CheckIPC(context.Background()); (err == nil) != enabled {
-				t.Fatalf("new capability %v: %v", enabled, err)
+			go server.Serve(listener)
+			defer server.Close()
+			err = CheckIPC(context.Background())
+			if tc.missing == "" && err != nil || tc.missing != "" && (err == nil || !strings.Contains(err.Error(), tc.missing)) {
+				t.Fatalf("missing %q, handshake returned %v", tc.missing, err)
 			}
-		}()
+		})
 	}
 }
 func TestLegacyProjectRefKeepsWorktree(t *testing.T) {
