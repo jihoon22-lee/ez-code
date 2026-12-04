@@ -1,10 +1,8 @@
 """Acceptance checks on two pinned V2 servers, three projects and a local model."""
 
 import concurrent.futures
-import json
 import os
 import subprocess
-from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from instance import (
@@ -59,6 +57,17 @@ def main():
                     )
                 )
             wait_until(lambda: api("/ipc")["modelRequests"] == count + 3)
+            # Disconnect only after first-output provenance was actually observed.
+            for path, provider in batch:
+                wait_until(
+                    lambda: any(
+                        e.get("firstOutputObserved")
+                        and (
+                            provider["version"] == "2.2.5" or e.get("nativeFirstToken")
+                        )
+                        for e in api(path + "/execution")["items"]
+                    )
+                )
             for provider in providers:
                 probe = "/ipc/test-model/native-events?" + urlencode(
                     {"provider": provider["id"], "epoch": provider["epoch"]}

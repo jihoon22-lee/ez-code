@@ -88,7 +88,38 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
         send({"role": "assistant"})
-        if send_job:
+        if "release form fixture" in str(messages) and not continuation:
+            question = {
+                "questions": [
+                    {
+                        "header": "Release",
+                        "question": "Continue?",
+                        "multiple": False,
+                        "custom": False,
+                        "options": [
+                            {"label": "Yes", "description": "Continue fixture"},
+                            {"label": "No", "description": "Stop fixture"},
+                        ],
+                    }
+                ]
+            }
+            send(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_release_form",
+                            "type": "function",
+                            "function": {
+                                "name": "question",
+                                "arguments": json.dumps(question),
+                            },
+                        }
+                    ]
+                }
+            )
+            send({}, "tool_calls")
+        elif send_job:
             logfile = shlex.quote(str(ROOT / "release-background-go"))
             send(
                 {

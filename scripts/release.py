@@ -499,7 +499,11 @@ def install(dev, args):
             "Installed Provider registrations differ from the selected runtimes",
         )
     else:
-        atomic_json(root / "providers.json", [])
+        registry = root / "providers.json"
+        if registry.exists():
+            require(read(registry) == [], "An incomplete external installation has existing registrations")
+        else:
+            atomic_json(registry, [])
     for role in ("daemon", "gateway"):
         atomic_json(
             root / f"release-{role}.json", {"current": target, "previous": None}

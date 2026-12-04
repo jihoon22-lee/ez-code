@@ -296,7 +296,12 @@ func (t *executionTracker) apply(p *Provider, session Session, typ string, data 
 	if p.v2() && (typ == "session.text.delta" || typ == "session.reasoning.delta") {
 		mid := str(data["assistantMessageID"])
 		if mid != "" && str(data["delta"]) != "" && event["source"] != "rest" {
-			if row := t.row("step:" + mid); row != nil && row.FirstOutputObserved == 0 {
+			row := t.row("step:" + mid)
+			if row == nil {
+				t.put(ExecutionItem{ID: "step:" + mid, Message: mid, Kind: "step", Status: "running", Source: "sse." + typ, Observed: executionTimestamp(event["created"])})
+				row = t.row("step:" + mid)
+			}
+			if row != nil && row.FirstOutputObserved == 0 {
 				row.FirstOutputObserved = time.Now().UnixMilli()
 				return true
 			}

@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -8,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 //go:embed native_releases.json
@@ -54,6 +57,36 @@ func verifiedExecutable(c Config) (bool, error) {
 	return false, nil
 }
 
+func validateNativeDirectories(c Config) error {
+	root, err := filepath.EvalSymlinks(c.Profile)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"home", "config", "data", "cache", "state", "runtime", "tmp"} {
+		dir := filepath.Join(root, name)
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return errors.New("provider profile requires private directories")
+		}
+	}
+	for _, name := range []string{"data/opencode", "data/opencode/opencode.db", "data/opencode/opencode.db-wal", "data/opencode/opencode.db-shm", "state/ez-code-native-identity.json"} {
+		info, err := os.Lstat(filepath.Join(root, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if name == "data/opencode" && !info.IsDir() || name != "data/opencode" && !info.Mode().IsRegular() {
+			return errors.New("invalid Native database or profile path")
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok && info.Mode().IsRegular() && stat.Nlink != 1 {
+			return errors.New("Native database and profile identity must have a single owner")
+		}
+	}
+	return nil
+}
+
 // Bind a version before Native opens its database. Legacy profiles acquire this
 // marker on their first verified launch under the existing registration.
 func bindNativeProfile(c Config) error {
@@ -73,6 +106,12 @@ func bindNativeProfile(c Config) error {
 	if err := match(); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if c.Version == "2.2.5" || c.Management == "external" {
+		_, err := os.Lstat(filepath.Join(c.Profile, "data", "opencode", "opencode.db"))
+		if !errors.Is(err, os.ErrNotExist) {
+			return errors.New("existing Native database has no verified version binding")
+		}
+	}
 	temp, err := os.CreateTemp(filepath.Dir(name), ".native-identity-*")
 	if err != nil {
 		return err
@@ -87,6 +126,22 @@ func bindNativeProfile(c Config) error {
 		return match()
 	}
 	return err
+}
+
+func (p *Provider) verifyExternalAuthentication(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.address+p.path("/session?limit=1", "/api/session?limit=1"), nil)
+	if err != nil {
+		return err
+	}
+	res, err := p.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized && res.StatusCode != http.StatusForbidden {
+		return errors.New("external Native API must reject unauthenticated session reads")
+	}
+	return nil
 }
 
 var credentialEnv = regexp.MustCompile("^[A-Z][A-Z0-9_]*_(API_KEY|TOKEN|BASE_URL|API_URL|ENDPOINT)$")

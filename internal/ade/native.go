@@ -203,17 +203,8 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 	if c.Management == "managed" && !verified {
 		return nil, errors.New("managed executable checksum differs from its pinned distribution")
 	}
-	if c.Management != "" {
-		for _, sub := range []string{"home", "config", "data", "cache", "state", "runtime", "tmp"} {
-			path := filepath.Join(c.Profile, sub)
-			real, err := filepath.EvalSymlinks(path)
-			if err != nil || real != path {
-				return nil, errors.New("provider profile requires private directories")
-			}
-		}
-	}
-	if verified || c.Management == "external" {
-		if err := bindNativeProfile(c); err != nil {
+	if c.Management != "" || verified {
+		if err := validateNativeDirectories(c); err != nil {
 			return nil, err
 		}
 	}
@@ -292,8 +283,6 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 	for key, folder := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "TMPDIR": "tmp", "XDG_RUNTIME_DIR": "runtime"} {
 		cmd.Env = append(cmd.Env, key+"="+filepath.Join(c.Profile, folder))
 	}
-	// Linux delivers Pdeathsig when the spawning *thread* exits. Keep that
-	// thread alive through Wait even when Go retires other worker threads.
 	if c.Management == "external" {
 		probe, finish := context.WithTimeout(ctx, 10*time.Second)
 		check := exec.CommandContext(probe, c.Executable, "--version")
@@ -306,6 +295,13 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 			return nil, errors.New("external CLI version differs from registration")
 		}
 	}
+	if verified || c.Management == "external" {
+		if err := bindNativeProfile(c); err != nil {
+			return nil, err
+		}
+	}
+	// Linux delivers Pdeathsig when the spawning *thread* exits. Keep that
+	// thread alive through Wait even when Go retires other worker threads.
 	started := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -350,9 +346,14 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 			p.upstream = verified
 			reported := p.verifyNativeWorkflowVersion(health)
 			if c.Management != "" && reported != c.Version {
-				_ = cmd.Cancel()
+				err = errors.New("Native server reported a different version")
+			} else if c.Management == "external" {
+				err = p.verifyExternalAuthentication(probe)
+			}
+			if err != nil {
+				_ = cmd.Process.Kill()
 				<-p.exited
-				return nil, errors.New("Native server reported a different version")
+				return nil, err
 			}
 			return p, nil
 		}
