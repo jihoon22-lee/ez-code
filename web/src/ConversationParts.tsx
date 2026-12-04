@@ -19,6 +19,7 @@ const labels: Record<string, string> = {
   file: "파일",
 };
 const statuses: Record<string, string> = {
+  unknown: "상태 미확인",
   completed: "완료",
   running: "실행 중",
   streaming: "입력 중",

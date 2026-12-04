@@ -31,7 +31,7 @@ export async function installPerformanceProbe(page: Page, synthetic: boolean) {
         maxStreams = Math.max(maxStreams, streams.size);
         streamsOpened++;
       }
-      source.addEventListener("text", (event) => {
+      const observeText = (event: Event) => {
         if (!measuring) return;
         try {
           const { key } = JSON.parse((event as MessageEvent).data);
@@ -39,7 +39,9 @@ export async function installPerformanceProbe(page: Page, synthetic: boolean) {
         } catch {
           // Live traffic may include a message for another visible owner.
         }
-      });
+      };
+      source.addEventListener("text", observeText);
+      source.addEventListener("text-delta", observeText);
       source.addEventListener("error", () => { if (measuring) streamErrors++; });
       const close = source.close.bind(source);
       source.close = () => { streams.delete(source); close(); };

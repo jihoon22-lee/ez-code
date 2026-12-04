@@ -48,3 +48,5 @@
 .prompt-queue {border-bottom:1px solid var(--border);padding:4px 0}
 .prompt-queue strong {min-width:0;flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .turn-plan {flex-basis:100%;max-height:30dvh;overflow:auto}
+
+.markdown-segment {display: contents}

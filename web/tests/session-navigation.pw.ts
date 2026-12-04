@@ -132,6 +132,7 @@ test("서로 다른 프로젝트의 같은 이름 세션을 분할해 독립적�
     .getByRole("textbox", { name: "메시지", exact: true })
     .fill("두 번째 초안");
   const tabs = page.getByRole("tablist", { name: "열린 세션" });
+  await expect(tabs.getByRole("button")).toHaveCount(0);
   await tabs.getByRole("tab", { name: new RegExp(a.project) }).click();
   await expect(page.locator(".session-list .session-group[data-current=true]")).toContainText(a.project);
   await page.getByRole("button", { name: "분할 보기", exact: true }).click();

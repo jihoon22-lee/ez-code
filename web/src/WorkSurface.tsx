@@ -1,5 +1,5 @@
 import { boundedJSON } from "./bounded-json";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import {
   A2uiSurface,
   useSignalValue,
@@ -121,6 +121,7 @@ const choice = createComponentImplementation(
   { name: "EzChoice", schema: choiceProps },
   ({ props, context }) => {
     const { label, field, type, options } = props;
+    const groupName = useId();
     const value =
       useSignalValue(
         context.dataContext.dataModel.getSignal<string>("/values/" + field),
@@ -145,6 +146,7 @@ const choice = createComponentImplementation(
             <label key={o}>
               <input
                 type="radio"
+                name={groupName}
                 checked={value === o}
                 onChange={() => set(o)}
               />{" "}

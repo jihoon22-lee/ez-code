@@ -82,7 +82,7 @@ func daemonTransport() *http.Transport {
 
 const ipcVersion = 1
 
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -94,7 +94,7 @@ func ReleaseContract() IPCReleaseContract {
 	return IPCReleaseContract{ipcVersion, slices.Clone(daemonFeatures), slices.Clone(gatewayFeatures)}
 }
 
-var gatewayFeatures = []string{"sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "prompt-receipts"}
+var gatewayFeatures = []string{"sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "prompt-receipts", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management"}
 
 func checkIPC(ctx context.Context, tr *http.Transport) error {
 	client := http.Client{Transport: tr, Timeout: 8 * time.Second}

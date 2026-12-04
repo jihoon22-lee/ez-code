@@ -214,6 +214,7 @@ export function SessionTabs({
 
   return (
     <div className="session-tabbar">
+      <div className="session-tab-scroll"><div className="session-tab-grid" style={{gridTemplateColumns:`repeat(${tabs.length}, max-content)`}}>
       <div className="session-tablist" role="tablist" aria-label="열린 세션">
         {tabs.map((key, index) => {
           const session = byKey.get(key)!;
@@ -260,19 +261,20 @@ export function SessionTabs({
                   · {providerLabel(session.provider, providers)}
                 </small>
               </button>
-              <button
-                aria-label={label + " 탭 닫기"}
+
+            </div>
+          );
+        })}
+      </div>
+      {tabs.map((key,index)=>(              <button key={key} style={{gridColumn:index+1}}
+                aria-label={sessionTabName(byKey.get(key)!,projects,providers) + " 탭 닫기"}
                 className="session-tab-close"
                 onClick={() => remove(index)}
                 title="탭 닫기"
                 type="button"
               >
                 <X aria-hidden="true" size={14} />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+              </button>))}</div></div>
       <button
         aria-label={layout.split ? "분할 보기 닫기" : "분할 보기"}
         aria-pressed={layout.split}
