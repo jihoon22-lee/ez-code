@@ -28,7 +28,7 @@ const values = envelope.extend({
 }).strict();
 
 export const generatedEntry = z.object({
-  id, session: id, message: id, kind: z.enum(["table", "review", "form"]),
+  id, session: id, message: id, call: z.string().max(240).optional(), kind: z.enum(["table", "review", "form"]),
   title: z.string().min(1).max(240), fallback: z.string().min(1).max(4096),
   created: z.number(), state: z.enum(["ready", "pending", "retired"]),
   messages: z.unknown(), version: z.string().min(1).max(240).optional(),

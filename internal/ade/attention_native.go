@@ -21,6 +21,8 @@ import (
 )
 
 type AttentionRequest struct {
+	Message        string   `json:"message,omitempty"`
+	Call           string   `json:"call,omitempty"`
 	ID             string   `json:"id"`
 	Native         string   `json:"native"`
 	Kind           string   `json:"kind"`
@@ -72,6 +74,16 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 			request := AttentionRequest{
 				ID: id, Native: sessionID, Kind: kind, Resources: []string{}, Fields: []obj{}, Decisions: []string{},
 				digest: sha256.Sum256(canonical),
+			}
+			anchor := object(data["tool"])
+			callKey := "callID"
+			if p.v2() {
+				anchor = object(data["source"])
+				callKey = "id"
+			}
+			if historyMessageID(str(anchor["messageID"])) {
+				request.Message = str(anchor["messageID"])
+				request.Call = str(anchor[callKey])
 			}
 			switch kind {
 			case "permission":

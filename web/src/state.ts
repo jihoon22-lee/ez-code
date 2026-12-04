@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 export type Provider = {
+  variants?: Record<string,string[]>;
   id: string;
   name: string;
   version: string;
@@ -37,6 +38,7 @@ export type Project = {
   defaultAgent?: string;
 };
 export type Session = {
+  variant?: string;
   workspace: string;
   attention: { known: boolean; permissions: number; questions: number };
   project: string;
@@ -57,7 +59,8 @@ export type Snapshot = {
   providers: Provider[];
   sessions: Session[];
 };
-export type Message = { id: string; role: string; text: string; truncated?: boolean; unverified?: boolean };
+export type ConversationPart = { id: string; kind: string; call?: string; name?: string; status?: string; detail?: string; path?: string; end?: number };
+export type Message = { created?:number; parts?: ConversationPart[]; id: string; role: string; text: string; truncated?: boolean; unverified?: boolean };
 export function hasWorkspaceRegistry(projects: unknown) {
   return (
     Array.isArray(projects) &&

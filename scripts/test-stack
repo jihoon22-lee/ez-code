@@ -6,11 +6,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both shell attention history surfaces workflows parallel); fi
+if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both shell experience attention history surfaces workflows parallel); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v1|v2|recovery|choices|both|shell|attention|history|surfaces|workflows|parallel) ;;
-    *) echo "Usage: $0 [v1|v2|recovery|choices|both|shell|attention|history|surfaces|workflows|parallel ...]" >&2; exit 2 ;;
+    v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel) ;;
+    *) echo "Usage: $0 [v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -104,6 +104,9 @@ run_stack() (
   fi
   ./scripts/check-dev-providers.py
   case "$test" in
+    experience)
+      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      ;;
     shell)
       EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;

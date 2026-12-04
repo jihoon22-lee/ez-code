@@ -134,6 +134,11 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "관리 Worktree를 회수한 뒤 등록을 해제하세요.", 409)
 			return
 		}
+		var queued int
+		if err := s.registry.db.QueryRowContext(r.Context(), "SELECT count(*) FROM prompt_queue WHERE project=? AND workspace=?", project.ID, workspace.ID).Scan(&queued); err != nil || queued != 0 {
+			http.Error(w, "프롬프트 대기열을 확인한 뒤 등록을 해제하세요.", 409)
+			return
+		}
 		if s.workflows.active(project.ID, workspace.ID) {
 			http.Error(w, "이 작업 경로의 워크플로를 마친 후 등록을 해제하세요.", 409)
 			return

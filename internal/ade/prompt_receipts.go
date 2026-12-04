@@ -63,9 +63,11 @@ func (rec *promptReceipt) settle(ctx context.Context, db *sql.DB, status string)
 		WHERE request_id=? RETURNING status`, status, rec.ID).Scan(&rec.Status)
 }
 
+func (rec *promptReceipt) textHash() string { h, _, _ := strings.Cut(rec.bodyHash, ":"); return h }
+
 func (rec *promptReceipt) inboxMatch(session string, item obj) bool {
 	return item["id"] == rec.Message && item["sessionID"] == session && item["type"] == "user" &&
-		handoffDigest(str(object(item["payload"])["text"])) == rec.bodyHash
+		handoffDigest(str(object(item["payload"])["text"])) == rec.textHash()
 }
 
 func (rec *promptReceipt) observe(ctx context.Context, db *sql.DB, p *Provider, session string) error {
@@ -75,7 +77,7 @@ func (rec *promptReceipt) observe(ctx context.Context, db *sql.DB, p *Provider, 
 	item, err := p.nativeMessage(ctx, session, rec.Message)
 	if err == nil {
 		msg, ok := p.messageProjection(item)
-		if ok && msg.Role == "user" && handoffDigest(msg.Text) == rec.bodyHash {
+		if ok && msg.Role == "user" && handoffDigest(msg.Text) == rec.textHash() {
 			return rec.settle(ctx, db, "accepted")
 		}
 	} else if p.v2() && nativeStatus(err) == http.StatusNotFound {
@@ -93,13 +95,16 @@ func (rec *promptReceipt) observe(ctx context.Context, db *sql.DB, p *Provider, 
 	return nil
 }
 
-func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Session, id, text string) (promptReceipt, error) {
+func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Session, id, text string, files ...promptAttachment) (promptReceipt, error) {
 	db := s.registry.db
 	binding, err := promptBinding(p, row.Native)
 	if err != nil {
 		return promptReceipt{}, err
 	}
 	rec := promptReceipt{ID: id, binding: binding, bodyHash: handoffDigest(text), Status: "uncertain"}
+	if len(files) > 0 {
+		rec.bodyHash += ":" + handoffDigest(files)
+	}
 	rec.Message = fmt.Sprintf("msg_%012x%s", (uint64(time.Now().UnixMilli())<<12)&((1<<48)-1), token()[:14])
 	insert, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain') ON CONFLICT(request_id) DO NOTHING`, id, binding, rec.bodyHash, rec.Message)
 	if err != nil {
@@ -123,7 +128,7 @@ func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Ses
 	s.mu.Lock()
 	s.submitting[row.Key] = true
 	s.mu.Unlock()
-	value, err := p.sendPrompt(ctx, row.Native, text, row.Agent, row.Model, rec.Message)
+	value, err := p.dispatchPrompt(ctx, row.Native, text, row.Agent, row.Model, row.Variant, rec.Message, files...)
 	status := "accepted"
 	if err != nil {
 		if !errors.Is(handoffWriteError(err), errHandoffRejected) {

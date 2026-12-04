@@ -1,6 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { MessageSquare, Terminal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ConversationEvents } from "./ConversationEvents";
 import {
   api,
@@ -9,10 +7,6 @@ import {
   useStore,
   type Message,
 } from "./state";
-
-const LocalMarkdown = lazy(() =>
-  import("./LocalMarkdown").then(({ LocalMarkdown }) => ({ default: LocalMarkdown })),
-);
 
 type Page = {
   messages: Message[];
@@ -130,7 +124,7 @@ export function useConversationHistory(
         // A replayed preview can land while the final Native read is in
         // progress. Read once more after the newer event before marking it final.
         if (live.sequence > requested && !activeNow()) refreshHead = true;
-        return previous;
+        return message.parts ? { ...previous, parts: message.parts } : previous;
       }
       if (
         activeNow() &&
@@ -138,7 +132,7 @@ export function useConversationHistory(
         previous.text.length > message.text.length &&
         previous.text.startsWith(message.text)
       )
-        return previous;
+        return message.parts ? { ...previous, parts: message.parts } : previous;
       return message;
     }
 
@@ -219,7 +213,7 @@ export function useConversationHistory(
       try {
         if (loadHead) {
           const page = await api<Page>(
-            path + "?limit=60",
+            path + "?limit=60&timeline=1",
             undefined,
             abort.signal,
           );
@@ -235,7 +229,7 @@ export function useConversationHistory(
           const settled = await Promise.allSettled(
             ids.map((id) =>
               api<MessageResult>(
-                path + "/" + encodeURIComponent(id),
+                path + "/" + encodeURIComponent(id) + "?timeline=1",
                 undefined,
                 abort.signal,
               ),
@@ -317,7 +311,7 @@ export function useConversationHistory(
       error = "";
       publish();
       try {
-        const query = new URLSearchParams({ limit: "60", cursor });
+        const query = new URLSearchParams({ limit: "60", timeline: "1", cursor });
         const page = await api<Page>(
           path + "?" + query,
           undefined,
@@ -383,7 +377,8 @@ export function useConversationHistory(
           (revision === state.revision && !activeNow() && state.native.has(message.id))
         )) return;
         stamps.set(message.id, { sequence: ++sequence, revision });
-        state = { ...state, messages: upsertMessage(state.messages, message) };
+        const previous = state.messages.find((item) => item.id === message.id);
+        state = { ...state, messages: upsertMessage(state.messages, previous?.parts ? { ...message, parts: previous.parts } : message) };
         if (!renderFrame) renderFrame = requestAnimationFrame(() => {
           renderFrame = 0;
           publish();
@@ -408,138 +403,4 @@ export function useConversationHistory(
     loadOlder: () => controller.current?.older(),
     retry: () => controller.current?.retry(),
   };
-}
-
-type Anchor = { id?: string; within?: number };
-const savedAnchors = new Map<string, Anchor>();
-
-function readAnchor(session: string): Anchor {
-  const saved = savedAnchors.get(session);
-  if (saved) return saved;
-  try {
-    const value = JSON.parse(
-      localStorage.getItem("ez.scroll:" + session) ?? "null",
-    );
-    if (value && typeof value.id === "string" && Number.isFinite(value.within))
-      return value;
-  } catch {
-    // The view can still follow the bottom when storage is unavailable.
-  }
-  return {};
-}
-
-function saveAnchor(session: string, anchor: Anchor) {
-  savedAnchors.set(session, anchor);
-  try {
-    if (anchor.id)
-      localStorage.setItem("ez.scroll:" + session, JSON.stringify(anchor));
-    else localStorage.removeItem("ez.scroll:" + session);
-  } catch {
-    // The in-memory anchor is still available on tab switches.
-  }
-}
-
-export function ConversationHistory({
-  messages,
-  assistant,
-  session,
-}: {
-  messages: Message[];
-  assistant: string;
-  session: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const initial = useRef(readAnchor(session));
-  const initialized = useRef(false);
-  const v = useVirtualizer({
-    count: messages.length,
-    getScrollElement: () => ref.current,
-    estimateSize: () => 110,
-    overscan: 5,
-    getItemKey: (i) => messages[i].id,
-    anchorTo: "end",
-    followOnAppend: true,
-    scrollEndThreshold: 120,
-  });
-  useLayoutEffect(() => {
-    if (initialized.current || !messages.length) return;
-    initialized.current = true;
-    const index = messages.findIndex(
-      (message) => message.id === initial.current.id,
-    );
-    if (index >= 0) {
-      v.scrollToIndex(index, { align: "start" });
-      if (initial.current.within) v.scrollBy(initial.current.within);
-    } else {
-      v.scrollToIndex(messages.length - 1, { align: "end" });
-    }
-  }, [messages, v]);
-
-  return (
-    <div
-      className="history"
-      ref={ref}
-      onScroll={() => {
-        const scroll = ref.current;
-        if (!scroll || !initialized.current) return;
-        if (
-          scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <
-          120
-        ) {
-          saveAnchor(session, {});
-          return;
-        }
-        const item = v
-          .getVirtualItems()
-          .find((item) => item.end > scroll.scrollTop);
-        if (item)
-          saveAnchor(session, {
-            id: String(item.key),
-            within: scroll.scrollTop - item.start,
-          });
-      }}
-    >
-      {messages.length === 0 ? (
-        <div className="empty">
-          <MessageSquare />
-          <h3>대화를 시작하세요</h3>
-          <p>아래에서 메시지를 보낼 수 있어요.</p>
-        </div>
-      ) : (
-        <div style={{ height: v.getTotalSize(), position: "relative" }}>
-          {v.getVirtualItems().map((item) => {
-            const message = messages[item.index];
-            return (
-              <article
-                key={message.id}
-                ref={v.measureElement}
-                data-index={item.index}
-                style={{
-                  position: "absolute",
-                  width: "100%",
-                  transform: `translateY(${item.start}px)`,
-                }}
-              >
-                <div className={"avatar " + message.role}>
-                  {message.role === "user" ? "나" : <Terminal size={16} />}
-                </div>
-                <div>
-                  <strong>
-                    {message.role === "user" ? "사용자" : assistant}
-                  </strong>
-                  {message.truncated && <p role="status">긴 답변의 앞부분을 표시합니다. 완료 후 전체 기록을 동기화합니다.</p>}
-                  {message.unverified && <p role="status">실시간 연결이 끊긴 동안 일부 내용이 빠졌을 수 있습니다. 완료 후 기록을 확인합니다.</p>}
-                  {message.role === "assistant" && message.text ? (
-                    <Suspense fallback={<p>{message.text}</p>}>
-                      <LocalMarkdown text={message.text} mode="conversation" />
-                    </Suspense>
-                  ) : <p>{message.text || "…"}</p>}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
 }

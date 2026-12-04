@@ -13,6 +13,8 @@ const executionEventLimit = 512
 
 // ExecutionItem is a bounded observation of a native execution or one of its components.
 type ExecutionItem struct {
+	Message       string `json:"message,omitempty"`
+	Part          string `json:"part,omitempty"`
 	ID            string `json:"id"`
 	Parent        string `json:"parent,omitempty"`
 	Kind          string `json:"kind"`
@@ -406,7 +408,7 @@ func (t *executionTracker) v1Part(part obj, source string, observed int64, rest 
 			Source: source, Observed: observed})
 	case "tool":
 		state := object(part["state"])
-		return t.put(ExecutionItem{ID: "tool:" + partID, Parent: "step:" + message, Kind: "tool",
+		return t.put(ExecutionItem{ID: "tool:" + partID, Message: message, Part: partID, Parent: "step:" + message, Kind: "tool",
 			Status: toolOutcome(str(state["status"])), Title: str(part["tool"]), Source: source, Observed: observed})
 	}
 	return false
@@ -594,7 +596,7 @@ func (t *executionTracker) applyV2(typ string, data obj, source string, event ob
 		case "session.tool.success":
 			status = "succeeded"
 		}
-		changed := t.put(ExecutionItem{ID: "tool:" + message + ":" + id, Parent: "step:" + message, Kind: "tool",
+		changed := t.put(ExecutionItem{ID: "tool:" + message + ":" + id, Message: message, Part: id, Parent: "step:" + message, Kind: "tool",
 			Status: status, Title: str(data["name"]), Source: source, Observed: observed})
 		if typ == "session.tool.input.started" || typ == "session.tool.called" {
 			changed = t.observePhase("step:"+message, parent, "tool", source, observed) || changed
