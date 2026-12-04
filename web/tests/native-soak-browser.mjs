@@ -80,11 +80,23 @@ try {
     const rows = (await response.json()).messages;
     const message = rows.findLast((row) => row.role === "assistant");
     if (!message?.text.includes("FX")) throw Error("Final Native assistant message is missing");
-    await page.waitForFunction(({ key, id, expected }) => {
+    const target={key,id:message.id,expected:message.text.trimEnd()};
+    try { await page.waitForFunction(({ key, id, expected }) => {
       const selector = `[data-session-key="${CSS.escape(key)}"] .history [data-message-id="${CSS.escape(id)}"] .conversation-markdown`;
       const text = Array.from(document.querySelectorAll(selector), (node) => node.textContent.trimEnd()).join("");
       return text === expected;
-    }, { key, id: message.id, expected: message.text }, { timeout: 30000 });
+    }, target, { timeout: 30000 }); } catch(error){
+      const report=await page.evaluate(({key,id,expected})=>{
+        const history=document.querySelector(`[data-session-key="${CSS.escape(key)}"] .history`);
+        const node=history?.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+        const body=Array.from(node?.querySelectorAll(".conversation-markdown") ?? [], n=>n.textContent.trimEnd()).join("");
+        let matched=0;while(matched<body.length && body[matched]===expected[matched])matched++;
+        return {pane:!!history, mounted:!!node, visibleRows:history?.querySelectorAll("[data-message-id]").length,
+          scroll:history?.scrollTop,height:history?.scrollHeight,view:history?.clientHeight,
+          expected:expected.length,rendered:body.length,matched,parts:node?.querySelectorAll(".conversation-markdown").length};
+      },target);
+      throw new Error("Canonical Native message did not reconcile: "+JSON.stringify(report),{cause:error});
+    }
   }
   delete stats.assistantIds;
   writeFileSync(join(fixtureRoot, "browser-soak.json"), JSON.stringify(stats) + "\n", { mode: 0o600 });
