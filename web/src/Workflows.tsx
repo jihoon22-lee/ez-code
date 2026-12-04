@@ -1,12 +1,17 @@
 import { boundedJSON } from "./bounded-json";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { api, useStore, type Project, type Session } from "./state";
 import type { ConversationEvents } from "./ConversationEvents";
 import { Dialog, DialogContent } from "./ui/dialog";
 import { FollowUpDialog, ProposalDialog } from "./WorkflowProposal";
+import {useWorkflows,type WorkflowData} from "./use-session-workflows";
+import {LocalMarkdown} from "./LocalMarkdown";
+import {ActionMenu} from "./ui/action-menu";
+import {quickActions,availableTargets,type QuickAction} from "./quick-workflow";
+import type {Message} from "./state";
 import { WorkflowDialog } from "./WorkflowDialog";
 import {
-  returnPreviewSchema, previewSchema, workflowList, type Preview, type Proposal, type ReturnPreview, type Workflow, type WorkflowTask,
+  returnPreviewSchema, previewSchema, type Preview, type Proposal, type ReturnPreview, type Workflow, type WorkflowTask,
 } from "./workflow-contract";
 import "./workflow.css";
 
@@ -24,88 +29,60 @@ function ownerLabel(projects: Project[], owner: { project: string; workspace: st
   return [project?.name ?? owner.project, workspace?.directory ?? owner.workspace].join(" · ");
 }
 
-function useWorkflows(events: ConversationEvents, session?: string) {
-  const [items, update] = useState<Workflow[]>();
-  const [error, setError] = useState("");
-  const refresh = useRef<() => void>(() => {});
-  useEffect(() => {
-    let timeout: ReturnType<typeof setTimeout>;
-    let active: AbortController | undefined;
-    const load = () => {
-      clearTimeout(timeout);
-      active?.abort();
-      if (document.hidden) return;
-      const request = new AbortController();
-      active = request;
-      const query = session ? "?" + new URLSearchParams({ session }) : "";
-      void api("/api/workflows" + query, undefined, request.signal).then((result) => {
-        if (request.signal.aborted) return;
-        const { workflows } = workflowList.parse(boundedJSON(result));
-        update(session ? workflows.filter((workflow) =>
-          workflow.source.session === session || workflow.tasks.some((task) => task.session === session),
-        ) : workflows);
-        setError("");
-      }).catch(() => {
-        if (!request.signal.aborted) setError("위임 상태를 확인할 수 없습니다.");
-      }).finally(() => {
-        if (!request.signal.aborted) timeout = setTimeout(load, 12000);
-      });
-    };
-    refresh.current = load;
-    load();
-    const kinds = ["open", "summary:snapshot", "summary:resync"];
-    kinds.forEach((kind) => events.addEventListener(kind, load));
-    const workflowChanged = (event: Event) => {
-      if (!session) { load(); return; }
-      try {
-        const row = JSON.parse((event as MessageEvent).data);
-        if (row.source === session || row.session === session) load();
-      } catch {
-        // A later snapshot or refresh will reconcile invalidations.
-      }
-    };
-    events.addEventListener("summary:workflow", workflowChanged);
-    document.addEventListener("visibilitychange", load);
-    return () => {
-      document.removeEventListener("visibilitychange", load);
-      kinds.forEach((kind) => events.removeEventListener(kind, load));
-      events.removeEventListener("summary:workflow", workflowChanged);
-      refresh.current = () => {};
-      clearTimeout(timeout);
-      active?.abort();
-    };
-  }, [events, session]);
-  return { items, error, refresh: useCallback(() => refresh.current(), []) };
+export function QuickWorkflowMenu({session,messages,refresh}:{session:Session;messages:Message[];refresh:()=>void}){
+  const projects=useStore(s=>s.projects),providers=useStore(s=>s.providers);
+  const [action,setAction]=useState<QuickAction>();
+  const trigger=useRef<HTMLDivElement>(null);
+  const actions=(Object.keys(quickActions) as QuickAction[]).filter(k=>availableTargets(k,session,providers).length>=(k==="parallel"?2:1));
+  if(!actions.length)return null;
+  return <div className="quick-workflows" ref={trigger}>
+    <ActionMenu label="Agent 협업" trigger="협업" actions={actions.map(k=>({label:quickActions[k],run:()=>setAction(k)}))}/>
+    {action && <WorkflowDialog source={session} projects={projects} providers={providers} quick={{action,messages}}
+      close={()=>setAction(undefined)} refresh={refresh} returnFocus={()=>trigger.current?.querySelector("button")?.focus()}/>}
+  </div>;
 }
-
-export function SessionWorkflows({ session, events, openSession }: {
-  session: Session; events: ConversationEvents; openSession: (key: string) => void;
+export function WorkflowTimelineCard({workflow,session,open,result}:{workflow:Workflow;session:string;open:(key:string)=>void;result:boolean}){
+  return <section className="workflow-turn" data-workflow-id={workflow.id}>
+    <strong>{result ? (workflow.tasks.every(t=>t.destination.mode==="review") ? "검토 결과" : "작업 결과") : workflow.goal}</strong>
+    {workflow.tasks.map(task=>{
+      const target=task.session===session?workflow.source.session:task.session;
+      const permitted=task.session===session || !task.returnRequired || task.returned;
+      return <div key={task.id}><span>{task.destination.provider} · {task.destination.mode==="review"?"읽기 전용 검토":task.destination.agent}{result?" · "+statusLabel(task.status):""}</span>
+        {result && permitted && task.result && <LocalMarkdown text={task.result.text} mode="conversation"/>}
+        {target && target!==session && <button type="button" onClick={()=>open(target)}>{target===workflow.source.session?"원래 세션 열기":"대상 세션 열기"}</button>}
+      </div>;
+    })}
+  </section>;
+}
+export function SessionWorkflows({ session, data, openSession }: {
+  session: Session; data:WorkflowData; openSession: (key: string) => void;
 }) {
   const projects = useStore((state) => state.projects);
   const providers = useStore((state) => state.providers);
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const refresh = useRef<(() => void) | undefined>(undefined);
-  const registerRefresh = useCallback((callback: () => void) => { refresh.current = callback; }, []);
   return <div className="workflow-entry">
     <button className="attention-session-link" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>위임 내역</button>
     <button className="attention-session-link" type="button" aria-haspopup="dialog" ref={trigger} onClick={() => setEditing(true)}>워크플로 위임</button>
     {open && <div className="workflow-panel">
-      <WorkflowList key={session.key} events={events} scope={session.key} projects={projects} openSession={openSession}
-        registerRefresh={registerRefresh} />
+      <WorkflowResults key={session.key} data={data} scope={session.key} projects={projects} openSession={openSession} />
     </div>}
     {editing && <WorkflowDialog source={session} projects={projects} providers={providers}
-      close={() => setEditing(false)} refresh={() => { setOpen(true); refresh.current?.(); }} returnFocus={() => trigger.current?.focus()} />}
+      close={() => setEditing(false)} refresh={() => { setOpen(true); data.refresh(); }} returnFocus={() => trigger.current?.focus()} />}
   </div>;
 }
 
-export function WorkflowList({ events, projects, scope, openSession, registerRefresh }: {
+export function WorkflowList({ events, projects, scope, openSession }: {
   events: ConversationEvents; projects: Project[]; scope?: string; openSession: (key: string) => void;
-  registerRefresh?: (callback: () => void) => void;
 }) {
-  const { items, error, refresh } = useWorkflows(events, scope);
-  useEffect(() => { registerRefresh?.(refresh); }, [registerRefresh, refresh]);
+  const data=useWorkflows(events,scope);
+  return <WorkflowResults {...{data,projects,scope,openSession}}/>;
+}
+function WorkflowResults({data,projects,scope,openSession}:{
+  data:WorkflowData; projects:Project[];scope?:string;openSession:(key:string)=>void;
+}){
+  const {items,error,refresh}=data;
   return <section className="workflow-list" aria-label="워크플로 위임 현황">
     {!scope && <h3>워크플로 위임</h3>}
     {error && <p role="alert">{error} <button type="button" onClick={refresh}>다시 불러오기</button></p>}

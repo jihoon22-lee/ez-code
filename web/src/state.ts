@@ -12,7 +12,7 @@ export type Provider = {
   configDirectory?: string;
   configRegistry?: string;
   nativeConfigFile?: string;
-  capabilities?: { scopedReview?: { available: boolean; reason?: string } };
+  capabilities?: { manageSessions?:boolean; scopedReview?: { available: boolean; reason?: string } };
   lifecycle:
     "starting" | "running" | "stopping" | "stopped" | "failed" | "restarting";
   error?: string;
@@ -38,6 +38,7 @@ export type Project = {
   defaultAgent?: string;
 };
 export type Session = {
+ archived?:boolean;
   variant?: string;
   workspace: string;
   attention: { known: boolean; permissions: number; questions: number };

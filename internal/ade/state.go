@@ -18,6 +18,7 @@ import (
 )
 
 type Session struct {
+	Archived     bool      `json:"archived,omitempty"`
 	Variant      string    `json:"variant,omitempty"`
 	ParentNative string    `json:"parentNative,omitempty"`
 	Model        string    `json:"model,omitempty"`
@@ -50,6 +51,7 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	archives        map[archiveKey]bool
 	nativeEventTest *nativeEventTestControl
 	managedTrees    *worktreeService
 	workflows       *workflows
@@ -86,7 +88,7 @@ type State struct {
 }
 
 func newState() *State {
-	s := &State{attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 	s.surfaces = newSurfaceBroker(s)
 	s.workflows = newWorkflows(s)
 	s.managedTrees = &worktreeService{state: s}
@@ -165,7 +167,7 @@ func (s *State) providerViews() []obj {
 	for k, p := range s.providers {
 		choices := p.choices()
 		jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
-		v := obj{"id": k, "capabilities": obj{"jobs": jobs, "scopedReview": p.nativeReviewCapability()}, "name": p.Name, "version": p.Version, "agents": choices.agents, "variants": choices.variants, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		v := obj{"id": k, "capabilities": obj{"jobs": jobs, "manageSessions": p.manageSessions, "scopedReview": p.nativeReviewCapability()}, "name": p.Name, "version": p.Version, "agents": choices.agents, "variants": choices.variants, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
 		v["demoProfile"] = p.NativeConfig == ""
 		if p.Profile != "" {
 			directory := filepath.Join(p.Profile, "config")
@@ -260,6 +262,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		next.Model = old.Model
 	}
 	next.Workspace = p.workspaceID
+	next.Archived = s.archives[archiveKey{next.Project, next.Workspace, next.Key}]
 	next.ParentNative = str(m["parentID"])
 	if next.ParentNative == "" {
 		next.ParentNative = old.ParentNative

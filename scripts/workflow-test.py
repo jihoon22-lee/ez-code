@@ -85,6 +85,17 @@ def main():
         entries[0]["tasks"]
         == api("/api/workflows?session=" + source)["workflows"][0]["tasks"]
     )
+    # A second workflow exercises the daily review action with real Git data.
+    def git(*args):
+        subprocess.run(["/usr/bin/git","-c","core.hooksPath=/dev/null",*args],cwd=source_path,check=True,stdout=subprocess.DEVNULL)
+    git("init","-q","--template=")
+    git("add","--","review.txt","private.txt")
+    git("-c","user.name=Fixture","-c","user.email=fixture@localhost","commit","-qm","Review base")
+    (source_path / "review.txt").write_text("REVIEW_THIS_CHANGE\n")
+    subprocess.run(["pnpm","-C","web","exec","playwright","test","quick-native.pw.ts","--output",str(ROOT/"quick-playwright")],
+        env={**os.environ,"EZ_QUICK_REVIEW_TEST":json.dumps({"source":source,"title":title})},check=True)
+    assert api("/ipc")["modelRequests"] == 1
+    assert api("/api/sessions/"+source+"/messages")["messages"]==original
     print(
         "Cross-project review: approved file only, one V2 model request, unchanged V1 transcript; returned result and IDs persisted."
     )

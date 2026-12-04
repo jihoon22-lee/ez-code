@@ -86,6 +86,11 @@ test("두 Native 세션의 모델·Agent 설정과 대기열을 브라우저 종
       await input.fill("변경 사항을 점검해 주세요.");
       await input.press("Enter");
       await expect(chat.getByTestId("status-surface")).toHaveText("실행 중");
+      const owner={project:project.id,workspace:project.workspaces[0].id,epoch:p.epoch,generation:state.epoch};
+      for(const change of [{action:"delete",title},{action:"archive",workspace:"foreign"},{action:"fork",epoch:"previous"}]){
+        const denied=await page.request.post(url+"/manage",{headers,data:{...owner,...change}});
+        expect(denied.status()).toBe(409);
+      }
       const list = chat.getByRole("list", { name: "프롬프트 대기열" });
       for (const text of ["첫 번째 확인", "두 번째 확인", "취소할 항목"]) {
         await input.fill(text);
@@ -152,5 +157,43 @@ test("두 Native 세션의 모델·Agent 설정과 대기열을 브라우저 종
       ]);
     await page.goto(base);
     await expect(chat.getByRole("heading", { name: title })).toBeVisible();
+    async function operation(name:string,op:string){
+      await page.getByRole("button",{name:name+" 메뉴",exact:true}).click();
+      await page.getByRole("menuitem",{name:op,exact:true}).click();
+      return page.getByRole("dialog",{name:op,exact:true});
+    }
+    const idle=()=>page.request.get(url).then(r=>r.json()).then(r=>r.session.status);
+    await expect.poll(idle,{timeout:15000}).not.toMatch(/running|busy|retry/);
+    const renamed=title+" 복원 확인";
+    const rename=await operation(title,"세션 이름 변경");
+    await rename.getByLabel("새 세션 이름").fill(renamed);
+    await rename.getByRole("button",{name:"세션 이름 변경"}).click();
+    await expect(rename).toHaveCount(0);
+    const fork=await operation(renamed,"대화 분기");
+    const createdFork=page.waitForResponse(r=>r.url()===url+"/manage"&&r.request().method()==="POST");
+    await fork.getByRole("button",{name:"대화 분기"}).click();
+    const forkResponse=await createdFork;expect(forkResponse.status()).toBe(200);const forkKey=(await forkResponse.json()).key;
+    expect(forkKey).not.toBe(key);
+    const forkUrl=base+"/api/sessions/"+encodeURIComponent(forkKey);
+    const copy=(await (await page.request.get(forkUrl)).json()).session;
+    expect(copy.provider).toBe(p.id);expect(copy.workspace).toBe(project.workspaces[0].id);
+    const archive=await operation(renamed,"ez-code에 보관");
+    await archive.getByRole("button",{name:"ez-code에 보관"}).click();
+    await expect(archive).toHaveCount(0);
+    await page.locator(".tree-filters summary").click();
+    await page.getByRole("button",{name:"보관한 세션",exact:true}).click();
+    const item=page.locator(".archive-item").filter({hasText:renamed});
+    await item.getByRole("button",{name:"보관 해제"}).click();
+    const restore=page.getByRole("dialog",{name:"보관 해제"});
+    await restore.getByRole("button",{name:"보관 해제"}).click();
+    await expect(item).toHaveCount(0);
+    if(await page.locator(".tree-filters").getAttribute("open")!==null)await page.locator(".tree-filters summary").click();
+    const deletion=await operation(copy.title,"Native 세션 삭제");
+    await expect(deletion.getByRole("button",{name:"Native 세션 삭제"})).toBeDisabled();
+    await deletion.getByLabel("삭제할 세션 이름").fill(copy.title);
+    await deletion.getByRole("button",{name:"Native 세션 삭제"}).click();
+    await expect(deletion).toHaveCount(0);
+    await expect.poll(async()=>(await page.request.get(forkUrl)).status()).toBe(404);
+    expect((await page.request.get(url+"/messages")).ok()).toBeTruthy();
   }
 });

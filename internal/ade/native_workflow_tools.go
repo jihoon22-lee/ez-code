@@ -22,14 +22,12 @@ type NativeReviewCapability struct {
 
 // Call once on the first ready health response, before publishing Provider.
 func (p *Provider) verifyNativeWorkflowVersion(health any) {
-	if !p.workflowTools {
-		return
-	}
 	version := str(object(health)["version"])
 	if version == "" && p.v2() {
 		version = str(object(p.unwrap(health))["version"])
 	}
-	p.workflowTools = version == p.Version
+	p.manageSessions = version == p.Version && (p.v2() && version == "2.4.3" || !p.v2() && version == "1.19.6")
+	p.workflowTools = p.workflowTools && version == p.Version
 }
 
 func (p *Provider) nativeReviewCapability() NativeReviewCapability {
