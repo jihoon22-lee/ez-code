@@ -10,6 +10,12 @@ import { Button, Input, Select } from "../../ui/primitives";
 
 type CollabAction = "review" | "compare" | "handoff" | "worktree";
 
+function randomHex32(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export function CollaborateModal() {
   const sessionKey = useUI((s) => s.collaborateSessionKey);
   const setSessionKey = useUI((s) => s.setCollaborateSessionKey);
@@ -63,15 +69,17 @@ export function CollaborateModal() {
 
       // Optional: create a dedicated git worktree for parallel work
       if (action === "worktree") {
-        const wt = await api<{ workspaceId?: string; workspace?: string }>("/api/managed-worktrees", {
-          method: "POST",
-          body: {
-            project: session.project,
-            sourceWorkspace: session.workspace,
-            branch: branchName.trim() || undefined,
+        const wt = await api<{ workspace?: string; workspaceId?: string }>(
+          `/api/workspaces/${encodeURIComponent(session.workspace)}/managed-worktrees`,
+          {
+            method: "POST",
+            body: {
+              requestId: randomHex32(),
+              branch: branchName.trim() || undefined,
+            },
           },
-        });
-        targetWorkspace = wt.workspaceId ?? wt.workspace ?? session.workspace;
+        );
+        targetWorkspace = wt.workspace ?? wt.workspaceId ?? session.workspace;
       }
 
       const titles: Record<CollabAction, string> = {
@@ -93,15 +101,34 @@ export function CollaborateModal() {
         },
       });
 
+      let lastUserMsg = "";
+      let recentSummary = "";
+      if ((action === "compare" || action === "handoff") && !promptText.trim()) {
+        try {
+          const detail = await api<{ messages?: { role: string; text: string }[] }>(
+            `/api/sessions/${encodeURIComponent(session.key)}`,
+          );
+          const msgs = detail.messages ?? [];
+          lastUserMsg = [...msgs].reverse().find((m) => m.role === "user")?.text?.trim() ?? "";
+          recentSummary = msgs
+            .slice(-4)
+            .filter((m) => m.role === "user" || m.role === "assistant")
+            .map((m) => `${m.role === "user" ? "사용자" : "에이전트"}: ${m.text.slice(0, 350)}`)
+            .join("\n\n");
+        } catch { /* ignore */ }
+      }
+
       const defaultPrompt: Record<CollabAction, string> = {
         review: "현재 워크스페이스의 Git 변경 사항을 읽기 전용으로 꼼꼼히 리뷰해줘. 버그, 회귀 위험, 보안 및 설계 개선점을 우선순위별로 정리해줘.",
-        compare: promptText.trim() || "원래 세션과 동일한 주제로 대안적 해법과 트레이드오프를 비교해줘.",
-        handoff: promptText.trim() || `"${session.title}" 세션에서 진행하던 작업을 이어받아 마무리해줘. 먼저 현재 워크스페이스 상태와 변경 내역을 확인해줘.`,
-        worktree: promptText.trim() || "이 독립 Git 워크트리에서 요청한 변경 작업을 안전하게 진행하고 테스트까지 검증해줘.",
+        compare: lastUserMsg || "원래 세션과 동일한 주제로 대안적 해법과 트레이드오프를 비교해줘.",
+        handoff: recentSummary
+          ? `"${session.title}" 세션에서 진행하던 작업을 이어받아 마무리해줘.\n\n[최근 대화 맥락]\n${recentSummary}\n\n먼저 현재 워크스페이스 상태와 변경 내역을 확인해줘.`
+          : `"${session.title}" 세션에서 진행하던 작업을 이어받아 마무리해줘. 먼저 현재 워크스페이스 상태와 변경 내역을 확인해줘.`,
+        worktree: "이 독립 Git 워크트리에서 요청한 변경 작업을 안전하게 진행하고 테스트까지 검증해줘.",
       };
 
       const messageToSend = promptText.trim() || defaultPrompt[action];
-      if (action === "review" || promptText.trim()) {
+      if (action === "review" || promptText.trim() || (action === "compare" && Boolean(lastUserMsg))) {
         await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
           method: "POST",
           body: { text: messageToSend },

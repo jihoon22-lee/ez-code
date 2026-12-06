@@ -1,41 +1,117 @@
 @import "tailwindcss";
 
+/* Runtime CSS variables (Dark default — Tokyo-Night / devin-web precision slate) */
+:root {
+  color-scheme: dark;
+  --bg: #090b11;
+  --panel: #0d1017;
+  --panel2: #131824;
+  --panel3: #1a2130;
+  --border: #1e2635;
+  --border2: #2a3547;
+  --text: #dbe1ec;
+  --dim: #8b94a7;
+  --faint: #788195;
+
+  --accent: #7aa2f7;
+  --accent-fg: #090b11;
+  --violet: #bb9af7;
+  --green: #9ece6a;
+  --red: #f7768e;
+  --yellow: #e0af68;
+  --cyan: #7dcfff;
+  --folder: #93a0bb;
+
+  --code-bg: #0b0e16;
+  --term: #0b0e14;
+  --scrim: rgb(0 0 0 / 60%);
+  --scrollbar: #232b3a;
+  --scrollbar-hover: #323f56;
+
+  /* Expose --color-* aliases so custom CSS and CodeMirror inline themes resolve live values */
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-panel3: var(--panel3);
+  --color-border: var(--border);
+  --color-border2: var(--border2);
+  --color-text: var(--text);
+  --color-dim: var(--dim);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-violet: var(--violet);
+  --color-green: var(--green);
+  --color-red: var(--red);
+  --color-yellow: var(--yellow);
+  --color-cyan: var(--cyan);
+  --color-folder: var(--folder);
+  --color-code-bg: var(--code-bg);
+  --color-term: var(--term);
+  --color-scrim: var(--scrim);
+  --color-scrollbar: var(--scrollbar);
+  --color-scrollbar-hover: var(--scrollbar-hover);
+}
+
+/* Light theme — cool crisp slate with WCAG AA contrast */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f6fa;
+  --panel: #ffffff;
+  --panel2: #eff2f7;
+  --panel3: #e3e8f0;
+  --border: #dce2ec;
+  --border2: #c5cedd;
+  --text: #161c28;
+  --dim: #4b566a;
+  --faint: #5e697d;
+  --accent: #2c5bd0;
+  --accent-fg: #ffffff;
+  --violet: #7444c9;
+  --green: #237a37;
+  --red: #c42a46;
+  --yellow: #9a6300;
+  --cyan: #0b7285;
+  --folder: #5a6884;
+  --code-bg: #f3f5f9;
+  --term: #0b0e14;
+  --scrim: rgb(15 23 42 / 38%);
+  --scrollbar: #c6cfdd;
+  --scrollbar-hover: #a7b4c9;
+}
+
 @theme inline {
-  /* Core dark surfaces (Tokyo-Night / devin-web precision slate) */
-  --color-bg: #090b11;
-  --color-panel: #0d1017;
-  --color-panel2: #131824;
-  --color-panel3: #1a2130;
-  --color-border: #1e2635;
-  --color-border2: #2a3547;
-  --color-text: #dbe1ec;
-  --color-dim: #8b94a7;
-  --color-faint: #788195;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-panel3: var(--panel3);
+  --color-border: var(--border);
+  --color-border2: var(--border2);
+  --color-text: var(--text);
+  --color-dim: var(--dim);
+  --color-faint: var(--faint);
 
-  /* Semantic accents */
-  --color-accent: #7aa2f7;
-  --color-accent-fg: #090b11;
-  --color-violet: #bb9af7;
-  --color-green: #9ece6a;
-  --color-red: #f7768e;
-  --color-yellow: #e0af68;
-  --color-cyan: #7dcfff;
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-violet: var(--violet);
+  --color-green: var(--green);
+  --color-red: var(--red);
+  --color-yellow: var(--yellow);
+  --color-cyan: var(--cyan);
 
-  /* Semantic status mapping */
-  --color-status-running: var(--color-accent);
-  --color-status-input: var(--color-yellow);
-  --color-status-locked: var(--color-violet);
-  --color-success: var(--color-green);
-  --color-danger: var(--color-red);
-  --color-warning: var(--color-yellow);
-  --color-folder: #93a0bb;
+  --color-status-running: var(--accent);
+  --color-status-input: var(--yellow);
+  --color-status-locked: var(--violet);
+  --color-success: var(--green);
+  --color-danger: var(--red);
+  --color-warning: var(--yellow);
+  --color-folder: var(--folder);
 
-  /* Special surfaces */
-  --color-code-bg: #0b0e16;
-  --color-term: #0b0e14;
-  --color-scrim: rgb(0 0 0 / 60%);
-  --color-scrollbar: #232b3a;
-  --color-scrollbar-hover: #323f56;
+  --color-code-bg: var(--code-bg);
+  --color-term: var(--term);
+  --color-scrim: var(--scrim);
+  --color-scrollbar: var(--scrollbar);
+  --color-scrollbar-hover: var(--scrollbar-hover);
 
   /* Typography */
   --font-sans: "Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, -apple-system, sans-serif;
@@ -43,37 +119,6 @@
 
   --text-2xs: 0.72rem;
   --text-xs: 0.78rem;
-}
-
-/* Light theme — cool crisp slate with WCAG AA contrast */
-:root[data-theme="light"] {
-  color-scheme: light;
-  --color-bg: #f5f6fa;
-  --color-panel: #ffffff;
-  --color-panel2: #eff2f7;
-  --color-panel3: #e3e8f0;
-  --color-border: #dce2ec;
-  --color-border2: #c5cedd;
-  --color-text: #161c28;
-  --color-dim: #4b566a;
-  --color-faint: #5e697d;
-  --color-accent: #2c5bd0;
-  --color-accent-fg: #ffffff;
-  --color-violet: #7444c9;
-  --color-green: #237a37;
-  --color-red: #c42a46;
-  --color-yellow: #9a6300;
-  --color-cyan: #0b7285;
-  --color-folder: #5a6884;
-  --color-code-bg: #f3f5f9;
-  --color-term: #0b0e14;
-  --color-scrim: rgb(15 23 42 / 38%);
-  --color-scrollbar: #c6cfdd;
-  --color-scrollbar-hover: #a7b4c9;
-}
-
-:root:not([data-theme="light"]) {
-  color-scheme: dark;
 }
 
 /* CPU Rendering Saver Mode — disables GPU-heavy blur, animations & transitions */

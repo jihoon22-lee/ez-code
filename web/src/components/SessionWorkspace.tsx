@@ -114,7 +114,7 @@ export function SessionWorkspace() {
       <div className="flex-1 min-h-0">
         {splitMode && rightSession && rightSession.key !== leftSession.key ? (
           <Group orientation="horizontal" className="h-full">
-            <Panel id="session-left" defaultSize={50} minSize={30} className="min-w-0 h-full">
+            <Panel id="session-left" defaultSize="50%" minSize="30%" className="min-w-0 h-full">
               <ChatPane
                 session={leftSession}
                 focused={focusedPane === "left"}
@@ -122,7 +122,7 @@ export function SessionWorkspace() {
               />
             </Panel>
             <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
-            <Panel id="session-right" defaultSize={50} minSize={30} className="min-w-0 h-full">
+            <Panel id="session-right" defaultSize="50%" minSize="30%" className="min-w-0 h-full">
               <ChatPane
                 session={rightSession}
                 focused={focusedPane === "right"}

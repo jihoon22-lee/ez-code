@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bell,
   Cpu,
@@ -32,7 +32,22 @@ import { ProviderManagerView } from "./modals/ProviderManagerView";
 import { SettingsModal } from "./modals/SettingsModal";
 import { TerminalPanel } from "./tools/TerminalPanel";
 
+function useIsDesktop() {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return isDesktop;
+}
+
 export function AppShell() {
+  const isDesktop = useIsDesktop();
   const authState = useAppStore((s) => s.authState);
   const connected = useAppStore((s) => s.connected);
   const projects = useAppStore((s) => s.projects);
@@ -147,25 +162,24 @@ export function AppShell() {
       {/* Compact Top Header (44px) */}
       <header className="h-11 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          {/* Mobile Drawer Trigger */}
-          <IconButton
-            aria-label="세션 목록 열기"
-            className="md:hidden touch-target"
-            onClick={() => setMobileNavOpen(true)}
-          >
-            <Menu size={16} />
-          </IconButton>
-
-          {/* Desktop Left Sidebar Toggle */}
-          <IconButton
-            aria-label="좌측 사이드바 전환"
-            title="좌측 사이드바 (⌘B)"
-            active={leftSidebarOpen}
-            className="hidden md:inline-flex"
-            onClick={toggleLeftSidebar}
-          >
-            <PanelLeft size={15} />
-          </IconButton>
+          {!isDesktop ? (
+            <IconButton
+              aria-label="세션 목록 열기"
+              className="touch-target"
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu size={16} />
+            </IconButton>
+          ) : (
+            <IconButton
+              aria-label="좌측 사이드바 전환"
+              title="좌측 사이드바 (⌘B)"
+              active={leftSidebarOpen}
+              onClick={toggleLeftSidebar}
+            >
+              <PanelLeft size={15} />
+            </IconButton>
+          )}
 
           {/* Brand -> 1-click Home / Overview */}
           <button
@@ -211,13 +225,15 @@ export function AppShell() {
 
         {/* Right Controls */}
         <div className="flex items-center gap-1 shrink-0">
-          <IconButton
-            aria-label="검색"
-            className="md:hidden touch-target"
-            onClick={() => setCommandPaletteOpen(true)}
-          >
-            <Search size={16} />
-          </IconButton>
+          {!isDesktop && (
+            <IconButton
+              aria-label="검색"
+              className="touch-target"
+              onClick={() => setCommandPaletteOpen(true)}
+            >
+              <Search size={16} />
+            </IconButton>
+          )}
 
           <Button
             size="xs"
@@ -245,15 +261,16 @@ export function AppShell() {
             {attention.length > 0 && <span className="font-mono text-[11px]">{attention.length}</span>}
           </button>
 
-          <IconButton
-            aria-label="우측 컨텍스트 사이드바 전환"
-            title="우측 사이드바 (⌘J)"
-            active={rightSidebarOpen}
-            className="hidden md:inline-flex"
-            onClick={toggleRightSidebar}
-          >
-            <PanelRight size={15} />
-          </IconButton>
+          {isDesktop && (
+            <IconButton
+              aria-label="우측 컨텍스트 사이드바 전환"
+              title="우측 사이드바 (⌘J)"
+              active={rightSidebarOpen}
+              onClick={toggleRightSidebar}
+            >
+              <PanelRight size={15} />
+            </IconButton>
+          )}
 
           <IconButton
             aria-label="설정"
@@ -266,74 +283,78 @@ export function AppShell() {
         </div>
       </header>
 
-      {/* Main 3-Pane Resizable Workspace (Desktop) */}
-      <div className="flex-1 min-h-0 hidden md:flex">
-        <Group orientation="horizontal" className="h-full w-full">
-          {leftSidebarOpen && (
-            <>
-              <Panel id="left-sidebar" defaultSize={19} minSize={14} maxSize={32} className="min-w-0 h-full">
-                <LeftSidebar />
-              </Panel>
-              <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
-            </>
-          )}
-
-          {/* Center Pane (+ optional Bottom Docked Terminal) */}
-          <Panel id="center-main" minSize={30} className="min-w-0 h-full">
-            {terminalDockedBottom ? (
-              <Group orientation="vertical" className="h-full">
-                <Panel id="center-top" defaultSize={70} minSize={35} className="min-h-0">
-                  {centerContent}
+      {/* Main Workspace: mount EITHER Desktop 3-Pane OR Mobile layout (never duplicate!) */}
+      {isDesktop ? (
+        <div className="flex-1 min-h-0 flex">
+          <Group orientation="horizontal" className="h-full w-full">
+            {leftSidebarOpen && (
+              <>
+                <Panel id="left-sidebar" defaultSize="20%" minSize="15%" maxSize="32%" className="min-w-0 h-full">
+                  <LeftSidebar />
                 </Panel>
-                <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
-                <Panel id="bottom-terminal" defaultSize={30} minSize={15} className="min-h-0">
-                  <TerminalPanel workspaceId={focusedWorkspaceId} dockedBottom />
-                </Panel>
-              </Group>
-            ) : (
-              centerContent
+                <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
+              </>
             )}
-          </Panel>
 
-          {rightSidebarOpen && (
-            <>
-              <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
-              <Panel id="right-sidebar" defaultSize={28} minSize={20} maxSize={48} className="min-w-0 h-full">
-                <RightSidebar />
-              </Panel>
-            </>
-          )}
-        </Group>
-      </div>
+            {/* Center Pane (+ optional Bottom Docked Terminal) */}
+            <Panel id="center-main" minSize="32%" className="min-w-0 h-full">
+              {terminalDockedBottom ? (
+                <Group orientation="vertical" className="h-full">
+                  <Panel id="center-top" defaultSize="66%" minSize="35%" className="min-h-0">
+                    {centerContent}
+                  </Panel>
+                  <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
+                  <Panel id="bottom-terminal" defaultSize="34%" minSize="18%" className="min-h-0">
+                    <TerminalPanel workspaceId={focusedWorkspaceId} dockedBottom />
+                  </Panel>
+                </Group>
+              ) : (
+                centerContent
+              )}
+            </Panel>
 
-      {/* Mobile Main Area (never hidden with display:none — slide-over drawers overlay cleanly!) */}
-      <div className="flex-1 min-h-0 md:hidden relative">
-        {centerContent}
-      </div>
-
-      {/* Mobile Left Slide-Over Drawer */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-40 md:hidden flex">
-          <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavOpen(false)} />
-          <div className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col">
-            <div className="h-11 px-3 border-b border-border flex items-center justify-between shrink-0">
-              <span className="font-mono font-bold text-[14px] text-text">프로젝트 · 세션</span>
-              <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
-                <X size={16} />
-              </IconButton>
-            </div>
-            <div className="flex-1 min-h-0">
-              <LeftSidebar mobile />
-            </div>
+            {rightSidebarOpen && (
+              <>
+                <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
+                <Panel id="right-sidebar" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
+                  <RightSidebar />
+                </Panel>
+              </>
+            )}
+          </Group>
+        </div>
+      ) : (
+        <>
+          {/* Mobile Main Area (never hidden with display:none — slide-over drawers overlay cleanly!) */}
+          <div className="flex-1 min-h-0 relative">
+            {centerContent}
           </div>
-        </div>
-      )}
 
-      {/* Mobile Full-Screen Context Tools Sheet */}
-      {mobileToolsOpen && (
-        <div className="fixed inset-0 z-40 md:hidden bg-panel flex flex-col">
-          <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
-        </div>
+          {/* Mobile Left Slide-Over Drawer */}
+          {mobileNavOpen && (
+            <div className="fixed inset-0 z-40 flex">
+              <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavOpen(false)} />
+              <div className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col">
+                <div className="h-11 px-3 border-b border-border flex items-center justify-between shrink-0">
+                  <span className="font-mono font-bold text-[14px] text-text">프로젝트 · 세션</span>
+                  <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
+                    <X size={16} />
+                  </IconButton>
+                </div>
+                <div className="flex-1 min-h-0">
+                  <LeftSidebar mobile />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Mobile Full-Screen Context Tools Sheet */}
+          {mobileToolsOpen && (
+            <div className="fixed inset-0 z-40 bg-panel flex flex-col">
+              <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
+            </div>
+          )}
+        </>
       )}
 
       {/* Modals & Toasts */}

@@ -1,5 +1,19 @@
 # 로드맵
 
+## v0.4.0 · OpenCode V2 다중 프로젝트 코딩 콕핏 전면 개편
+
+### 구현 및 병합 범위 (M1–M5)
+- **M1 (`v040/m1-v2-core`)**: OpenCode V1(1.19.6) 런타임 제거(기존 `providers.json`의 V1 항목은 안전하게 정지 처리), SQLite WAL·`busy_timeout=5000`·`synchronous=NORMAL`, 터미널 고빈도 I/O 워터마크 제외, 브라우저 세션 메모리 캐시, Tailscale WhoIs 60초 TTL 캐시, 64 KiB `stdout`/`stderr` 로그 버퍼 + 비밀 마스킹 + 라이브 Provider CRUD(`POST/PATCH/DELETE /api/providers`, `GET /api/providers/{id}/logs`), 사용자 개발 `PATH`·프로젝트 `opencode.json` 기본 전달, 실시간 `reasoning-delta`/`tool-update` SSE, 유령 `실행 기록` 버블 제거, `GET /api/projects/{project}/usage` 및 `GET /api/sessions/{key}/extensions` 추가.
+- **M2+M3 (`v040/m2-cockpit-shell`)**: `@a2ui/react`, `@a2ui/web_core`, `zod` 완전 제거(`pnpm -C web audit --prod` 취약점 0건), Tailwind v4 런타임 CSS 변수 기반 다크(Tokyo-Night) + 라이트(WCAG AA) 디자인 시스템 및 **CPU 절약 모드(`data-motion="reduced"`)** 구축, 3-Pane 리사이즈 콕핏(좌측 프로젝트·브랜치·세션 트리, 중앙 탭/2분할 비교, 우측 6탭 컨텍스트 도구), 모바일 슬라이드 오버 드로어·전체 화면 도구 시트, Shiki 지연 하이라이팅(`shiki/core` JS 엔진, WASM/CDN 0), 한국어 볼드(`**...**이`) `markdown-it` 규칙, 키보드 `@`/`/` 자동완성 및 이미지 붙여넣기·드롭 Composer 구현.
+- **M4 (`v040/m4-ide-tools`)**: `PUT /api/workspaces/{workspace}/file`(`openat2` + SHA-256 ETag 낙관적 동시성 + 원자적 `renameat`), `GET /files` 평면 목록, `rg` → `git grep` → `openat2` 텍스트 검색, Workspace Git 브랜치 실시간 표기, `GET /git` 브랜치·커밋·스테이징 목록, 1클릭 스테이징/해제·전체 스테이징·커밋·브랜치 전환·되돌리기, `github.com/coder/websocket` 기반 WebSocket PTY(`/terminals/{terminal}/ws`) + 사용자 `$SHELL` 실행 + Gateway CSP/Origin 검증, GitHub PR/이슈 코멘트·CI 체크 조회 추가.
+- **M5 (`v040/m5-collab-qa`)**: 관리 Worktree 사용자 지정 브랜치 생성 지원, 두 OpenCode V2 바이너리 간 1클릭 협업(Git 변경 리뷰·같은 질문 비교·세션 이어가기·워크트리 병렬 작업), 데스크톱·모바일 10종 실화면 Playwright 시각 검수 및 문서·릴리스 검증.
+
+### 실제 OpenCode V2(2.2.5 + 2.4.3) + 실모델(`pics/PICS LLM`) 격리 검증 결과
+- **격리 실행 검증**: 임시 인스턴스에서 OpenCode `2.2.5`와 `2.4.3` 두 바이너리를 동시에 띄워 `pics/PICS LLM`으로 실제 도구 호출(`read`), 스트리밍, 한국어 볼드(`**방법 1 (반복문)**이`), GFM 표, Shiki Go 코드 하이라이팅, 유령 `실행 기록` 0건, 실시간 토큰/캐시/RSS(`Usage/Load`), `Extensions`(Skills/Agents/Commands) 조회를 확인했다.
+- **IDE 도구 검증**: CodeMirror 6 파일 편집 후 디스크 저장·ETag 충돌(409)·`.git`/심볼릭 링크 차단, Git Diff·1클릭 스테이징·커밋·브랜치 전환·되돌리기, 실제 PTY WebSocket 입출력(`echo "EZ_WS_TERMINAL_OK"`)과 하단 도킹 전환을 확인했다.
+- **다중 OpenCode 협업 & 시각 검수**: OpenCode `2.4.3` ↔ `2.2.5` 1클릭 Git 변경 리뷰 및 2분할 비교, 라이트 테마 + CPU 절약 모드(`data-theme="light"`, `data-motion="reduced"`), Provider 진단 로그 모달, 모바일(390×844) 대화·슬라이드 오버 드로어·전체 화면 도구 시트를 10장 스크린샷으로 검수하고 `pageerror` 0건을 확인했다.
+- **남은 한계**: 물리 휴대폰 실기기 키보드 및 비공개 GitHub 저장소 실계정 조회는 별도 수동 확인 범위로 남는다.
+
 ## v0.2.0 · Milestone 1 사용자 검토
 
 - v0.1.0 기준선 `502e3b6`을 별도 빌드했다. 실제 V1·V2 프로필을 연결한 5개 프로젝트에서 프로젝트 선택 직후 사이드바가 5개에서 1개로 줄었고, 파일 도구를 열면 대화가 모달 뒤로 가려졌다.

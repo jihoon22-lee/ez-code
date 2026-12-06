@@ -250,6 +250,9 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		}
 	} else if c.Management == "external" {
 		cfgpath = c.NativeConfig
+		if !filepath.IsAbs(cfgpath) {
+			cfgpath = filepath.Join(c.Profile, "config", cfgpath)
+		}
 		if info, err := os.Stat(cfgpath); err != nil || !info.Mode().IsRegular() {
 			return nil, errors.New("external Native config file is unavailable")
 		}

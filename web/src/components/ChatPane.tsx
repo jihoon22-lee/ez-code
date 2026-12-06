@@ -319,6 +319,7 @@ export function ChatPane({
 
   return (
     <div
+      data-session-key={session.key}
       onMouseDown={onFocus}
       className={cn(
         "flex flex-col h-full min-w-0 bg-bg relative",
