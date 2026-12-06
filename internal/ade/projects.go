@@ -221,11 +221,15 @@ func (r *projectRegistry) migrate(demo string) error {
 func migrateLegacyProjectRows(tx *sql.Tx, demo string) error {
 	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL);
  CREATE TABLE workspaces(id TEXT PRIMARY KEY,project TEXT NOT NULL,directory TEXT UNIQUE NOT NULL,git_common TEXT NOT NULL,previous_project TEXT NOT NULL DEFAULT '');
- CREATE INDEX workspace_common ON workspaces(git_common);
- INSERT INTO projects SELECT 'demo','demo',?,''
- WHERE NOT EXISTS(SELECT 1 FROM projects);`, demo)
+ CREATE INDEX workspace_common ON workspaces(git_common);`)
 	if err != nil {
 		return err
+	}
+	if demo != "" {
+		if _, err = tx.Exec(`INSERT INTO projects SELECT 'demo','demo',?,''
+ WHERE NOT EXISTS(SELECT 1 FROM projects);`, demo); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("SELECT id,directory FROM projects ORDER BY rowid")
 	if err != nil {

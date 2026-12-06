@@ -93,7 +93,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s := newState()
 	defer s.terminals.closeAll()
-	demoDir := filepath.Join(Root(), "test-workspaces/demo")
+	testDemoMode := os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" || os.Getenv("EZ_CODE_DEMO_MODE") == "1"
+	demoDir := ""
+	if testDemoMode {
+		demoDir = filepath.Join(Root(), "test-workspaces/demo")
+	}
 	registry, projects, err := openProjects(Root(), demoDir)
 	if err != nil {
 		return err
@@ -124,9 +128,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		defer barrier.release()
 	}
-	model, err := startModel(ctx, &s.requests, barrier)
-	if err != nil {
-		return err
+	var model string
+	if testDemoMode {
+		model, err = startModel(ctx, &s.requests, barrier)
+		if err != nil {
+			return err
+		}
 	}
 	b, err := os.ReadFile(filepath.Join(Root(), "providers.json"))
 	if err != nil {

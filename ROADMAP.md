@@ -1,5 +1,10 @@
 # 로드맵
 
+## v0.4.1 · 운영 환경 가짜 `demo/demo` 완전 제거 및 듀얼 V2 실모델 운영 전환
+
+- **운영 모드 정리**: 일반 운영 기동(`EZ_CODE_TEST_MODEL_CONTROL` 미설정)에서 가짜 `demo/demo` 로컬 HTTP 모델 서버와 기본 `demo` 프로젝트 자동 생성을 완전히 비활성화했다. 테스트/격리 검증에서만 `EZ_CODE_TEST_MODEL_CONTROL=1`로 결정적 모델 fixture를 사용한다.
+- **운영 인스턴스 전환**: 레거시 OpenCode `1.19.6`(`provider-v1`) 및 기존 `demo`/`demo-client`/`demo-notes` 테스트 프로젝트·`demo/demo` 세션 10건을 정리하고, `provider-v2`(OpenCode `2.4.3`)와 `provider-v2-225`(OpenCode `2.2.5`) 양쪽에 `pics/PICS LLM`을 연결해 운영 환경에서 직접 실제 모델 응답·도구 호출을 검증했다.
+
 ## v0.4.0 · OpenCode V2 다중 프로젝트 코딩 콕핏 전면 개편
 
 ### 구현 및 병합 범위 (M1–M5)

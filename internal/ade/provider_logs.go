@@ -136,7 +136,10 @@ func useProjectConfig(c Config) bool {
 	if c.EnableProjectConfig != nil {
 		return *c.EnableProjectConfig
 	}
-	// Real/custom OpenCode V2 profiles load project opencode.json & MCPs by default;
-	// pure demo profiles stay isolated for deterministic tests.
-	return c.NativeConfig != "" || c.Management == "external"
+	// Production OpenCode V2 instances load project opencode.json & MCPs by default;
+	// isolated demo/test runs stay hermetically isolated for deterministic tests.
+	if os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" && c.NativeConfig == "" && c.Management != "external" {
+		return false
+	}
+	return true
 }

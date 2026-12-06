@@ -169,6 +169,11 @@ func (p *Provider) unwrap(v any) any {
 }
 func (p *Provider) configure(base string) obj {
 	if p.v2() {
+		if base == "" {
+			return obj{
+				"update": "disable", "share": "disabled", "automations": false,
+			}
+		}
 		modelProvider := obj{
 			"name": "Local Demo", "package": "@opencode/ai/providers/openai-compatible",
 			"settings": obj{"baseURL": base}, "models": obj{"demo": obj{}},
@@ -276,7 +281,13 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		cfgpath = path
 	}
 	cmd := exec.CommandContext(ctx, c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
-	cmd.Dir = workspace
+	cmdDir := workspace
+	if cmdDir == "" {
+		cmdDir = filepath.Join(c.Profile, "home")
+	} else if info, statErr := os.Stat(cmdDir); statErr != nil || !info.IsDir() {
+		cmdDir = filepath.Join(c.Profile, "home")
+	}
+	cmd.Dir = cmdDir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 	var ownership sync.Mutex
 	group := 0
