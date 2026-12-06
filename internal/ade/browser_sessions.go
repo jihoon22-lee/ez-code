@@ -58,11 +58,11 @@ func openBrowserSessions(root string) (*browserSessions, error) {
 	if err = file.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open("sqlite3", sqliteDSN(path))
 	if err != nil {
 		return nil, err
 	}
-	if err = configureSQLite(db, 1); err != nil {
+	if err = configureSQLite(db, 8); err != nil {
 		db.Close()
 		return nil, err
 	}

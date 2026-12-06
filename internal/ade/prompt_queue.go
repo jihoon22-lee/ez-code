@@ -188,8 +188,19 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			http.Error(w, "대기열 저장 실패", 500)
 			return
 		}
+		s.notifyQueue()
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func (s *State) notifyQueue() {
+	if s.wakeQueue == nil {
+		return
+	}
+	select {
+	case s.wakeQueue <- struct{}{}:
+	default:
+	}
 }
 
 // Only an unclaimed row may cause a Native submission. Recovery for a claimed
@@ -198,14 +209,17 @@ func (s *State) drainQueue(ctx context.Context) {
 	transport := daemonTransport()
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport, Timeout: 30 * time.Second}
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	// Event-driven via s.wakeQueue with a slow 30s safety sweep (no 1s idle DB churn).
+	fallback := time.NewTicker(30 * time.Second)
+	defer fallback.Stop()
 	db := s.registry.db
+	s.notifyQueue()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-s.wakeQueue:
+		case <-fallback.C:
 		}
 		rows, err := db.QueryContext(ctx, "SELECT "+queueColumns+" FROM prompt_queue q WHERE NOT EXISTS(SELECT 1 FROM prompt_queue older WHERE older.session=q.session AND older.position<q.position) ORDER BY position")
 		if err != nil {
@@ -251,6 +265,9 @@ func (s *State) drainQueue(ctx context.Context) {
 				resp.Body.Close()
 				if resp.StatusCode == http.StatusConflict {
 					db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
+				} else {
+					// Re-check receipt shortly after dispatch
+					time.AfterFunc(500*time.Millisecond, s.notifyQueue)
 				}
 				continue
 			}
@@ -260,6 +277,7 @@ func (s *State) drainQueue(ctx context.Context) {
 			req, _ := http.NewRequestWithContext(ctx, "GET", "http://daemon"+path+"/prompt-receipts/"+q.ID, nil)
 			resp, e := client.Do(req)
 			if e != nil {
+				time.AfterFunc(2*time.Second, s.notifyQueue)
 				continue
 			}
 			var rec promptReceipt
@@ -268,12 +286,17 @@ func (s *State) drainQueue(ctx context.Context) {
 			}
 			resp.Body.Close()
 			if e != nil || rec.ID != q.ID {
+				time.AfterFunc(2*time.Second, s.notifyQueue)
 				continue
 			}
 			if rec.Status == "accepted" {
 				db.ExecContext(ctx, "DELETE FROM prompt_queue WHERE id=?", q.ID)
+				s.notifyQueue()
 			} else if rec.Status == "uncertain" && q.State == "sending" {
 				db.ExecContext(ctx, "UPDATE prompt_queue SET state='checking',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
+				time.AfterFunc(1*time.Second, s.notifyQueue)
+			} else if rec.Status == "uncertain" {
+				time.AfterFunc(2*time.Second, s.notifyQueue)
 			} else if rec.Status == "rejected" || rec.Status == "unseen" {
 				db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
 			}

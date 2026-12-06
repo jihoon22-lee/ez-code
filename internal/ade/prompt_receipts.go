@@ -2,12 +2,17 @@ package ade
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,6 +29,51 @@ type promptReceipt struct {
 
 var errSteerIdle = errors.New("실행이 끝났습니다. 일반 메시지로 보내세요.")
 var errPromptConflict = errors.New("다른 세션 또는 메시지에 사용된 전송 ID입니다.")
+var (
+	errHandoffScope     = errors.New("Native scope could not be verified")
+	errHandoffRejected  = errors.New("Native rejected the request")
+	errHandoffUncertain = errors.New("Native receipt could not be confirmed")
+)
+
+func handoffDigest(value any) string {
+	raw, _ := json.Marshal(value)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *Provider) handoffBinding() (string, error) {
+	if p.ID == "" || p.workspaceID == "" || p.projectID == "" || p.epoch == "" ||
+		!filepath.IsAbs(p.workspace) || !filepath.IsAbs(p.Profile) || p.Protocol != "v2" {
+		return "", errHandoffScope
+	}
+	identity := []string{p.ID, p.Protocol, p.projectID, p.workspaceID}
+	for _, path := range []string{p.workspace, p.Profile} {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || resolved != path {
+			return "", errHandoffScope
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || !info.IsDir() {
+			return "", errHandoffScope
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return "", errHandoffScope
+		}
+		identity = append(identity, path, fmt.Sprintf("%d:%d", stat.Dev, stat.Ino))
+	}
+	return handoffDigest(identity), nil
+}
+
+func handoffWriteError(err error) error {
+	switch nativeStatus(err) {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
+		http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
+		return errHandoffRejected
+	default:
+		return errHandoffUncertain
+	}
+}
 
 func initPromptReceipts(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_receipts(

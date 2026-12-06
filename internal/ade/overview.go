@@ -34,67 +34,6 @@ func attentionCounts(requests []AttentionRequest) map[string]Attention {
 func executing(status string) bool {
 	return status == "running" || status == "busy" || status == "retry"
 }
-func (s *State) summary(project string) string {
-	var run, idle, done, failed, interrupted, offline, perm, question, unknown int
-	for _, row := range s.sessions {
-		if project != "" && row.Project != project {
-			continue
-		}
-		if !s.health[row.Provider].API {
-			offline++
-			continue
-		}
-		switch {
-		case executing(row.Status):
-			run++
-		case row.Status == "idle":
-			idle++
-		case row.Status == "succeeded":
-			done++
-		case row.Status == "failed":
-			failed++
-		case row.Status == "interrupted":
-			interrupted++
-		}
-		if row.Attention.Known {
-			perm += row.Attention.Permissions
-			question += row.Attention.Questions
-		} else {
-			unknown++
-		}
-	}
-	label := fmt.Sprintf("실행 %d · 대기 %d · 완료 %d · 오류 %d · 승인 %d · 질문 %d", run, idle, done, failed, perm, question)
-	if interrupted > 0 {
-		label += fmt.Sprintf(" · 중단 %d", interrupted)
-	}
-	if offline > 0 {
-		label += fmt.Sprintf(" · 오프라인 %d", offline)
-	}
-	if unknown > 0 {
-		label += fmt.Sprintf(" · 요청 확인 중 %d", unknown)
-	}
-	return label
-}
-func (s *State) dashboardRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/overview/surface", func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		label := s.summary("")
-		s.mu.Unlock()
-		writeJSON(w, statusSurface("overview", label, r.URL.Query().Get("delta") != "1"))
-	})
-	mux.HandleFunc("GET /api/projects/{project}/surface", func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("project")
-		s.mu.Lock()
-		_, ok := s.projects[id]
-		label := s.summary(id)
-		s.mu.Unlock()
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		writeJSON(w, statusSurface("project-"+id, label, r.URL.Query().Get("delta") != "1"))
-	})
-}
 func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("project")
 	lock := s.projectLock(id)
@@ -126,10 +65,6 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		workspaces = []Workspace{work}
 	}
 	for _, workspace := range workspaces {
-		if reserved, err := s.workflows.workspaceReserved(r.Context(), workspace); reserved || err != nil {
-			http.Error(w, "작업 경로의 쓰기 작업이 끝난 뒤 다시 시도하세요.", 409)
-			return
-		}
 		if s.managedTrees.busy(workspace.ID) {
 			http.Error(w, "관리 Worktree를 회수한 뒤 등록을 해제하세요.", 409)
 			return
@@ -137,10 +72,6 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		var queued int
 		if err := s.registry.db.QueryRowContext(r.Context(), "SELECT count(*) FROM prompt_queue WHERE project=? AND workspace=?", project.ID, workspace.ID).Scan(&queued); err != nil || queued != 0 {
 			http.Error(w, "프롬프트 대기열을 확인한 뒤 등록을 해제하세요.", 409)
-			return
-		}
-		if s.workflows.active(project.ID, workspace.ID) {
-			http.Error(w, "이 작업 경로의 워크플로를 마친 후 등록을 해제하세요.", 409)
 			return
 		}
 		if s.surfaces.hasPending(project.ID, workspace.ID) {

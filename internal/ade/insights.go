@@ -157,27 +157,6 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case "collaboration":
 		table = insightTable{title: "세션 협업", columns: []string{"목표", "Provider", "작업 상태"}, empty: "이 세션에 연결된 협업 작업이 없습니다."}
-		workflows, err := s.workflows.list(r.Context(), false)
-		if err != nil {
-			http.Error(w, "협업 내역을 조회할 수 없습니다.", 503)
-			return
-		}
-		for _, wf := range workflows {
-			source := wf.Record.Source
-			owner := source.Session == scope.Key && source.Project == scope.Project && source.Workspace == scope.Workspace
-			for _, task := range wf.Record.Tasks {
-				d := task.Destination
-				if owner || (task.Session == scope.Key && d.Project == scope.Project && d.Workspace == scope.Workspace) {
-					table.rows = append(table.rows, []string{boundedInsight(wf.Record.Goal), d.Provider, task.Status})
-					if len(table.rows) >= 48 {
-						break
-					}
-				}
-			}
-			if len(table.rows) >= 48 {
-				break
-			}
-		}
 	case "usage":
 		if !p.v2() || !online || !p.manageSessions {
 			http.Error(w, "Native 사용량을 조회할 수 없습니다.", 409)

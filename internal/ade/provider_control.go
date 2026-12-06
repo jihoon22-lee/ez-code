@@ -173,8 +173,11 @@ func (c *providerControl) readLaunchConfig() (Config, error) {
 	if count != 1 {
 		return c.config, errors.New("Provider 등록 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
-	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management || next.Version != c.config.Version {
-		return c.config, errors.New("등록 방식, 버전, 프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management {
+		return c.config, errors.New("등록 방식, 프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	}
+	if next.Version != c.config.Version && (c.config.Protocol != "v2" || compareSemver(next.Version, c.config.Version) < 0) {
+		return c.config, errors.New("버전 다운그레이드 또는 비호환 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
 	if !filepath.IsAbs(next.Executable) {
 		return c.config, errors.New("실행 파일에 절대 경로가 필요합니다.")
@@ -286,6 +289,7 @@ func (s *State) halt(c *providerControl, p *Provider) {
 	for key, row := range s.sessions {
 		if row.Provider == c.config.ID {
 			delete(s.live, key)
+			delete(s.liveReasoning, key)
 			delete(s.textParts, key)
 			delete(s.submitting, key)
 		}

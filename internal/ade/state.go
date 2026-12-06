@@ -55,9 +55,9 @@ type State struct {
 	archives        map[archiveKey]bool
 	nativeEventTest *nativeEventTestControl
 	managedTrees    *worktreeService
-	workflows       *workflows
 	surfaces        *surfaceBroker
 	terminals       *terminalRegistry
+	wakeQueue       chan struct{}
 	imports         importState
 	attentionSecret []byte
 	inbox           map[attentionKey]*inboxEntry
@@ -91,9 +91,8 @@ type State struct {
 }
 
 func newState() *State {
-	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{}), wakeQueue: make(chan struct{}, 1)}
 	s.surfaces = newSurfaceBroker(s)
-	s.workflows = newWorkflows(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
 	return s
@@ -316,7 +315,9 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		// A missed Native completion can arrive through REST before its SSE
 		// notice. Subsequent subscribers should read the canonical history.
 		delete(s.live, key)
+		delete(s.liveReasoning, key)
 		delete(s.textParts, key)
+		s.notifyQueue()
 	}
 	if old != next {
 		s.sessions[key] = next
@@ -845,6 +846,7 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 		delete(s.live, key)
 		delete(s.liveReasoning, key)
 		delete(s.textParts, key)
+		s.notifyQueue()
 	}
 	if status != "" && status != row.Status {
 		row.Status = status
@@ -898,27 +900,6 @@ func (s *State) eventScope(p *Provider, event, data obj, row Session) *Provider 
 	}
 	return nil
 }
-func surface(session Session, offline bool, structure bool) []obj {
-	id := session.Key
-	labels := map[string]string{"idle": "대기", "busy": "실행 중", "running": "실행 중", "succeeded": "완료", "interrupted": "중단", "failed": "실패", "retry": "재시도 중"}
-	label := labels[session.Status]
-	if label == "" {
-		label = "상태 확인 중"
-	}
-	if offline {
-		label = "오프라인"
-	}
-	return statusSurface(id, label, structure)
-}
-func statusSurface(owner, label string, structure bool) []obj {
-	id := "status-" + owner
-	result := []obj{}
-	if structure {
-		result = append(result, obj{"version": "1.0", "createSurface": obj{"surfaceId": id, "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}}, obj{"version": "1.0", "updateComponents": obj{"surfaceId": id, "components": []obj{{"id": "root", "component": "Text", "text": obj{"@path": "/status"}}}}})
-	}
-	return append(result, obj{"version": "1.0", "updateDataModel": obj{"surfaceId": id, "path": "/status", "value": label}})
-}
-
 type scopedText struct {
 	Message
 	Key           string `json:"key"`

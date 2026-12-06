@@ -8,8 +8,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+type branchCacheEntry struct {
+	branch  string
+	expires time.Time
+}
+
+var (
+	branchCacheMu sync.RWMutex
+	branchCache   = map[string]branchCacheEntry{}
+)
+
+func invalidateBranchCache(dir string) {
+	if dir == "" {
+		return
+	}
+	branchCacheMu.Lock()
+	delete(branchCache, dir)
+	branchCacheMu.Unlock()
+}
 
 type gitFlatChange struct {
 	Path   string `json:"path"`
@@ -25,8 +45,31 @@ type gitCommitSummary struct {
 }
 
 // workspaceGitBranch reads the active Git branch (or short detached HEAD)
-// directly from .git/HEAD without spawning a subprocess.
+// directly from .git/HEAD without spawning a subprocess, cached briefly so
+// State.projectList() never blocks on repeated filesystem reads.
 func workspaceGitBranch(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	now := time.Now()
+	branchCacheMu.RLock()
+	if entry, ok := branchCache[dir]; ok && now.Before(entry.expires) {
+		branchCacheMu.RUnlock()
+		return entry.branch
+	}
+	branchCacheMu.RUnlock()
+
+	branch := readWorkspaceGitBranchUncached(dir)
+	branchCacheMu.Lock()
+	if len(branchCache) > 256 {
+		clear(branchCache)
+	}
+	branchCache[dir] = branchCacheEntry{branch: branch, expires: now.Add(3 * time.Second)}
+	branchCacheMu.Unlock()
+	return branch
+}
+
+func readWorkspaceGitBranchUncached(dir string) string {
 	if dir == "" {
 		return ""
 	}
@@ -179,14 +222,6 @@ func (s *State) gitStageAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if s.registry != nil {
-		releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		defer releaseWrite()
-	}
 	root, err := openWorkspaceRoot(workspace.Directory)
 	if err != nil {
 		gitUnavailable(w, err)
@@ -231,14 +266,6 @@ func (s *State) gitCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if s.registry != nil {
-		releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		defer releaseWrite()
-	}
 	root, err := openWorkspaceRoot(workspace.Directory)
 	if err != nil {
 		gitUnavailable(w, err)
@@ -288,14 +315,6 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if s.registry != nil {
-		releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		defer releaseWrite()
-	}
 	root, err := openWorkspaceRoot(workspace.Directory)
 	if err != nil {
 		gitUnavailable(w, err)
@@ -322,6 +341,7 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "브랜치를 전환하지 못했습니다. 커밋되지 않은 변경을 확인하세요.", http.StatusConflict)
 		return
 	}
+	invalidateBranchCache(workspace.Directory)
 	// Broadcast updated project workspace branch names
 	s.mu.Lock()
 	s.emit("", "projects", s.projectList())
@@ -345,14 +365,6 @@ func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if s.registry != nil {
-		releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		defer releaseWrite()
-	}
 	root, err := openWorkspaceRoot(workspace.Directory)
 	if err != nil {
 		gitUnavailable(w, err)

@@ -527,14 +527,6 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "변경 경로를 확인하세요.", http.StatusBadRequest)
 				return
 			}
-			if s.registry != nil {
-				releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-				if err != nil {
-					http.Error(w, err.Error(), 409)
-					return
-				}
-				defer releaseWrite()
-			}
 			root, err := openWorkspaceRoot(workspace.Directory)
 			if err != nil {
 				gitUnavailable(w, err)
@@ -568,12 +560,6 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "검토한 변경을 선택하세요.", 400)
 			return
 		}
-		releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-		if err != nil {
-			http.Error(w, err.Error(), 409)
-			return
-		}
-		defer releaseWrite()
 	} else if !validGitPath(path) || side != "staged" && side != "unstaged" {
 		http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
 		return

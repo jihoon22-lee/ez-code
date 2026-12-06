@@ -307,7 +307,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		if _, err := os.Lstat(item.Directory); errors.Is(err, os.ErrNotExist) {
 			ctx, cancel := managedTimeout(r.Context())
 			defer cancel()
-			if t.state.workflows.active(pr.ID, item.Workspace) || t.state.surfaces.hasPending(pr.ID, item.Workspace) || len(t.state.terminals.active(item.Workspace)) != 0 {
+			if t.state.surfaces.hasPending(pr.ID, item.Workspace) || len(t.state.terminals.active(item.Workspace)) != 0 {
 				http.Error(w, "작업 경로를 아직 사용하고 있습니다.", 409)
 				return
 			}
@@ -326,14 +326,8 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := managedTimeout(r.Context())
 	defer cancel()
-	unlock, err := t.state.workflows.admitWorkspaceWrites(ctx, source, child)
-	if err != nil {
-		http.Error(w, "작업 경로를 사용 중입니다.", 409)
-		return
-	}
-	defer unlock()
 	for _, ws := range []Workspace{source, child} {
-		if t.state.workflows.active(pr.ID, ws.ID) || t.state.surfaces.hasPending(pr.ID, ws.ID) || t.state.workflows.workspaceWriteReady(ctx, ws, "") != nil {
+		if t.workspaceBusy(pr.ID, ws.ID) {
 			http.Error(w, "작업·응답 대기·터미널을 종료한 뒤 다시 시도하세요.", 409)
 			return
 		}
@@ -349,18 +343,13 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		ref, refErr := managedGit(ctx, source.Directory, "", 1024, "symbolic-ref", "--quiet", "HEAD")
 		if headErr == nil && head == item.Commit && refErr == nil && strings.TrimSpace(string(ref)) == item.Branch {
 			item.Status = "applied"
-			err = t.saveStatus(ctx, item)
-			if err == nil {
+			if saveErr := t.saveStatus(ctx, item); saveErr == nil {
 				writeJSON(w, item)
 				return
 			}
 		}
 	}
 	if item.Status == "removed" || item.Status == "archived" {
-		if err != nil {
-			http.Error(w, "회수 결과를 저장하지 못했습니다.", 500)
-			return
-		}
 		writeJSON(w, item)
 		return
 	}
@@ -487,17 +476,20 @@ func (t *worktreeService) busy(workspace string) bool {
 	return err != nil || count != 0
 }
 
-func (w *workflows) managedChild(ctx context.Context, session string) (bool, error) {
-	workflows, err := w.list(ctx, true)
-	if err != nil {
-		return false, err
+func (t *worktreeService) workspaceBusy(projectID, workspaceID string) bool {
+	s := t.state
+	if s.surfaces.hasPending(projectID, workspaceID) || len(s.terminals.active(workspaceID)) != 0 {
+		return true
 	}
-	for _, wf := range workflows {
-		for _, t := range wf.Record.Tasks {
-			if t.Session == session {
-				return true, nil
-			}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, row := range s.sessions {
+		if row.Workspace != workspaceID {
+			continue
+		}
+		if s.submitting[key] || executing(row.Status) || !row.Attention.Known || row.Attention.Permissions+row.Attention.Questions > 0 {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }

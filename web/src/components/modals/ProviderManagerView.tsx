@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ArrowLeft,
+  FileCode2,
   FileTerminal,
   Play,
   Plus,
@@ -28,6 +29,13 @@ export function ProviderManagerView() {
   const [editTarget, setEditTarget] = useState<Provider | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
   const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
+  const [configModal, setConfigModal] = useState<{
+    provider: Provider;
+    path: string;
+    content: string;
+    error: string;
+    saving: boolean;
+  } | null>(null);
   const [impactConfirm, setImpactConfirm] = useState<{
     provider: Provider;
     action: "restart" | "stop";
@@ -111,6 +119,48 @@ export function ProviderManagerView() {
       setLogModal({ title: `${p.name} 진단 로그`, logs: res.logs || res.error || "(출력된 로그가 없습니다)" });
     } catch (err) {
       toast("로그를 불러올 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function openConfigEditor(p: Provider) {
+    try {
+      const res = await api<{ path: string; content: string }>(`/api/providers/${encodeURIComponent(p.id)}/config`);
+      setConfigModal({ provider: p, path: res.path, content: res.content || "{}\n", error: "", saving: false });
+    } catch (err) {
+      toast("설정 파일을 불러올 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function saveConfigEditor(restartAfter: boolean) {
+    if (!configModal || configModal.saving) return;
+    try {
+      const parsed = JSON.parse(configModal.content);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        setConfigModal((m) => (m ? { ...m, error: "최상위 값은 JSON 객체({})여야 합니다." } : null));
+        return;
+      }
+    } catch (e) {
+      setConfigModal((m) => (m ? { ...m, error: `JSON 문법 오류: ${e instanceof Error ? e.message : String(e)}` } : null));
+      return;
+    }
+    setConfigModal((m) => (m ? { ...m, saving: true, error: "" } : null));
+    try {
+      await api(`/api/providers/${encodeURIComponent(configModal.provider.id)}/config`, {
+        method: "PUT",
+        body: { content: configModal.content },
+      });
+      const target = configModal.provider;
+      setConfigModal(null);
+      if (restartAfter && target.lifecycle === "running") {
+        toast("opencode.json 저장 완료 — Provider를 재시작합니다", "info");
+        await lifecycleAction(target, "restart");
+      } else {
+        toast("opencode.json을 저장했습니다. Provider 재시작 시 적용됩니다.", "success");
+      }
+    } catch (err) {
+      setConfigModal((m) =>
+        m ? { ...m, saving: false, error: err instanceof ApiError ? err.message : "설정을 저장하지 못했습니다." } : null,
+      );
     }
   }
 
@@ -267,6 +317,9 @@ export function ProviderManagerView() {
                   <Button size="xs" variant="ghost" onClick={() => void viewLogs(p)}>
                     <FileTerminal size={12} /> 로그
                   </Button>
+                  <Button size="xs" variant="ghost" onClick={() => void openConfigEditor(p)}>
+                    <FileCode2 size={12} /> opencode.json
+                  </Button>
                   <Button size="xs" variant="ghost" onClick={() => openEdit(p)}>
                     <Settings size={12} /> 편집
                   </Button>
@@ -342,6 +395,61 @@ export function ProviderManagerView() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Provider opencode.json Config Editor Modal */}
+      <Modal
+        open={Boolean(configModal)}
+        onOpenChange={(o) => { if (!o) setConfigModal(null); }}
+        title={`${configModal?.provider.name ?? ""} opencode.json 편집`}
+        description={configModal?.path}
+        className="max-w-2xl"
+      >
+        {configModal && (
+          <div className="space-y-3">
+            <textarea
+              rows={16}
+              spellCheck={false}
+              value={configModal.content}
+              onChange={(e) => setConfigModal((m) => (m ? { ...m, content: e.target.value, error: "" } : null))}
+              className="w-full rounded-lg bg-code-bg border border-border px-3 py-2.5 text-[12px] font-mono text-text outline-none focus:border-accent leading-relaxed"
+            />
+            {configModal.error && (
+              <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
+                {configModal.error}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  try {
+                    const formatted = JSON.stringify(JSON.parse(configModal.content), null, 2) + "\n";
+                    setConfigModal((m) => (m ? { ...m, content: formatted, error: "" } : null));
+                  } catch (e) {
+                    setConfigModal((m) =>
+                      m ? { ...m, error: `JSON 문법 오류: ${e instanceof Error ? e.message : String(e)}` } : null,
+                    );
+                  }
+                }}
+              >
+                JSON 포맷 정리
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" onClick={() => setConfigModal(null)}>취소</Button>
+                <Button variant="secondary" disabled={configModal.saving} onClick={() => void saveConfigEditor(false)}>
+                  저장
+                </Button>
+                {configModal.provider.lifecycle === "running" && (
+                  <Button variant="primary" disabled={configModal.saving} onClick={() => void saveConfigEditor(true)}>
+                    <RotateCw size={12} /> 저장 후 재시작
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Diagnostic Logs Modal */}

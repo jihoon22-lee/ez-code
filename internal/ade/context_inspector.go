@@ -6,9 +6,12 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 type sessionUsageSummary struct {
@@ -58,6 +61,16 @@ func readProcessRSSKiB(pid int) int64 {
 				}
 			}
 		}
+	}
+	return 0
+}
+
+// readHeapAllocKiB reads live heap allocation via runtime/metrics with zero STW pause.
+func readHeapAllocKiB() int64 {
+	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(samples)
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		return int64(samples[0].Value.Uint64() / 1024)
 	}
 	return 0
 }
@@ -113,7 +126,6 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 			Version:        p.Version,
 			Lifecycle:      lifecycle,
 			PID:            p.pid,
-			RSSKiB:         readProcessRSSKiB(p.pid),
 			ActiveSessions: activeByProvider[id],
 			TotalSessions:  totalByProvider[id],
 		})
@@ -122,6 +134,11 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 	replayBytes := s.replayBytes
 	liveStreams := len(s.live)
 	s.mu.Unlock()
+
+	// Read /proc/<pid>/status outside State.mu so disk/procfs never blocks SSE or state updates.
+	for i := range providers {
+		providers[i].RSSKiB = readProcessRSSKiB(providers[i].PID)
+	}
 
 	slices.SortFunc(targets, func(a, b target) int {
 		if a.row.Updated != b.row.Updated {
@@ -136,7 +153,52 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 		targets = targets[:32]
 	}
 
-	sessions := make([]sessionUsageSummary, 0, len(targets))
+	// Parallelize per-session Native usage queries with a bounded worker pool of 4.
+	sessions := make([]sessionUsageSummary, len(targets))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, t := range targets {
+		wg.Add(1)
+		go func(idx int, t target) {
+			defer wg.Done()
+			item := sessionUsageSummary{
+				Key:       t.row.Key,
+				Title:     t.row.Title,
+				Provider:  t.row.Provider,
+				Workspace: t.row.Workspace,
+				Model:     t.row.Model,
+				Status:    t.row.Status,
+				Updated:   t.row.Updated,
+			}
+			if t.p != nil {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				item.ProviderName = t.p.Name
+				callCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+				defer cancel()
+				if raw, err := t.p.call(callCtx, "GET", t.p.sessionPath(t.row.Native), nil); err == nil {
+					info := object(t.p.unwrap(raw))
+					if u := extractMessageUsage(info); u != nil {
+						item.InputTokens = u.Input
+						item.OutputTokens = u.Output
+						item.Reasoning = u.Reasoning
+						item.CacheRead = u.CacheRead
+						item.CacheWrite = u.CacheWrite
+						item.TotalTokens = u.Total
+						item.Cost = u.Cost
+					}
+				}
+				if raw, err := t.p.call(callCtx, "GET", t.p.sessionPath(t.row.Native)+"/context", nil); err == nil {
+					if items := rows(t.p.unwrap(raw)); items != nil {
+						item.ContextItems = len(items)
+					}
+				}
+			}
+			sessions[idx] = item
+		}(i, t)
+	}
+	wg.Wait()
+
 	var totals struct {
 		InputTokens  int64   `json:"inputTokens"`
 		OutputTokens int64   `json:"outputTokens"`
@@ -146,36 +208,7 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 		TotalTokens  int64   `json:"totalTokens"`
 		Cost         float64 `json:"cost"`
 	}
-	for _, t := range targets {
-		item := sessionUsageSummary{
-			Key:       t.row.Key,
-			Title:     t.row.Title,
-			Provider:  t.row.Provider,
-			Workspace: t.row.Workspace,
-			Model:     t.row.Model,
-			Status:    t.row.Status,
-			Updated:   t.row.Updated,
-		}
-		if t.p != nil {
-			item.ProviderName = t.p.Name
-			if raw, err := t.p.call(r.Context(), "GET", t.p.sessionPath(t.row.Native), nil); err == nil {
-				info := object(t.p.unwrap(raw))
-				if u := extractMessageUsage(info); u != nil {
-					item.InputTokens = u.Input
-					item.OutputTokens = u.Output
-					item.Reasoning = u.Reasoning
-					item.CacheRead = u.CacheRead
-					item.CacheWrite = u.CacheWrite
-					item.TotalTokens = u.Total
-					item.Cost = u.Cost
-				}
-			}
-			if raw, err := t.p.call(r.Context(), "GET", t.p.sessionPath(t.row.Native)+"/context", nil); err == nil {
-				if items := rows(t.p.unwrap(raw)); items != nil {
-					item.ContextItems = len(items)
-				}
-			}
-		}
+	for _, item := range sessions {
 		totals.InputTokens += item.InputTokens
 		totals.OutputTokens += item.OutputTokens
 		totals.Reasoning += item.Reasoning
@@ -183,11 +216,8 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 		totals.CacheWrite += item.CacheWrite
 		totals.TotalTokens += item.TotalTokens
 		totals.Cost += item.Cost
-		sessions = append(sessions, item)
 	}
 
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
 	slices.SortFunc(providers, func(a, b providerLoadSummary) int { return strings.Compare(a.ID, b.ID) })
 
 	writeJSON(w, obj{
@@ -197,7 +227,7 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 		"load": obj{
 			"daemonPID":    os.Getpid(),
 			"daemonRSSKiB": readProcessRSSKiB(os.Getpid()),
-			"heapAllocKiB": int64(mem.HeapAlloc / 1024),
+			"heapAllocKiB": readHeapAllocKiB(),
 			"goroutines":   runtime.NumGoroutine(),
 			"liveStreams":  liveStreams,
 			"replayEvents": replayEvents,
@@ -284,15 +314,30 @@ func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
 }
 
 func queryProviderExtensions(ctx context.Context, p *Provider, directory string) obj {
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	q := "?location%5Bdirectory%5D=" + url.QueryEscape(directory)
-	mcps := []extensionItem{}
-	skills := []extensionItem{}
-	plugins := []extensionItem{}
-	agents := []extensionItem{}
-	commands := []extensionItem{}
+
+	var (
+		mcps         = []extensionItem{}
+		fallbackMCPs = []extensionItem{}
+		skills       = []extensionItem{}
+		plugins      = []extensionItem{}
+		agents       = []extensionItem{}
+		commands     = []extensionItem{}
+		wg           sync.WaitGroup
+	)
+
+	// Run all 5 OpenCode V2 extension endpoints concurrently.
+	wg.Add(5)
 
 	// 1) MCP servers (/api/mcp)
-	if raw, err := p.call(ctx, "GET", "/api/mcp"+q, nil); err == nil {
+	go func() {
+		defer wg.Done()
+		raw, err := p.call(callCtx, "GET", "/api/mcp"+q, nil)
+		if err != nil {
+			return
+		}
 		data := p.unwrap(raw)
 		if m := object(data); m != nil {
 			for name, entry := range m {
@@ -323,10 +368,15 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 				}
 			}
 		}
-	}
+	}()
 
 	// 2) Skills (/api/skill)
-	if raw, err := p.call(ctx, "GET", "/api/skill"+q, nil); err == nil {
+	go func() {
+		defer wg.Done()
+		raw, err := p.call(callCtx, "GET", "/api/skill"+q, nil)
+		if err != nil {
+			return
+		}
 		for _, rawItem := range rows(p.unwrap(raw)) {
 			e := object(rawItem)
 			name := str(e["name"])
@@ -341,10 +391,15 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 				})
 			}
 		}
-	}
+	}()
 
 	// 3) Agents (/api/agent)
-	if raw, err := p.call(ctx, "GET", "/api/agent"+q, nil); err == nil {
+	go func() {
+		defer wg.Done()
+		raw, err := p.call(callCtx, "GET", "/api/agent"+q, nil)
+		if err != nil {
+			return
+		}
 		for _, rawItem := range rows(p.unwrap(raw)) {
 			e := object(rawItem)
 			if e["hidden"] == true {
@@ -362,10 +417,15 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 				})
 			}
 		}
-	}
+	}()
 
 	// 4) Commands (/api/command)
-	if raw, err := p.call(ctx, "GET", "/api/command"+q, nil); err == nil {
+	go func() {
+		defer wg.Done()
+		raw, err := p.call(callCtx, "GET", "/api/command"+q, nil)
+		if err != nil {
+			return
+		}
 		for _, rawItem := range rows(p.unwrap(raw)) {
 			e := object(rawItem)
 			name := str(e["name"])
@@ -380,10 +440,15 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 				})
 			}
 		}
-	}
+	}()
 
 	// 5) Plugins & configured MCP fallback from /api/config
-	if raw, err := p.call(ctx, "GET", "/api/config"+q, nil); err == nil {
+	go func() {
+		defer wg.Done()
+		raw, err := p.call(callCtx, "GET", "/api/config"+q, nil)
+		if err != nil {
+			return
+		}
 		cfg := object(p.unwrap(raw))
 		for _, rawPlugin := range rows(cfg["plugins"]) {
 			if name := str(rawPlugin); name != "" {
@@ -394,16 +459,19 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 				}
 			}
 		}
-		if len(mcps) == 0 {
-			for name, entry := range object(cfg["mcp"]) {
-				e := object(entry)
-				status := "enabled"
-				if enabled, ok := e["enabled"].(bool); ok && !enabled {
-					status = "disabled"
-				}
-				mcps = append(mcps, extensionItem{Name: name, Status: status, Source: str(e["type"])})
+		for name, entry := range object(cfg["mcp"]) {
+			e := object(entry)
+			status := "enabled"
+			if enabled, ok := e["enabled"].(bool); ok && !enabled {
+				status = "disabled"
 			}
+			fallbackMCPs = append(fallbackMCPs, extensionItem{Name: name, Status: status, Source: str(e["type"])})
 		}
+	}()
+
+	wg.Wait()
+	if len(mcps) == 0 && len(fallbackMCPs) > 0 {
+		mcps = fallbackMCPs
 	}
 
 	sortExt := func(items []extensionItem) {
