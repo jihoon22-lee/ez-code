@@ -268,6 +268,7 @@ func (s *State) gitStageAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "스테이징을 변경하지 못했습니다.", http.StatusBadGateway)
 		return
 	}
+	s.emitWorkspaceChanged(workspace.ID, "git")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -316,6 +317,7 @@ func (s *State) gitCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, _ := g.git(ctx, 128, "rev-parse", "--short", "HEAD")
+	s.emitWorkspaceChanged(workspace.ID, "git")
 	writeJSON(w, obj{"ok": true, "commit": strings.TrimSpace(string(hash))})
 }
 
@@ -367,6 +369,7 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 	// Broadcast updated project workspace branch names
 	s.mu.Lock()
 	s.emit("", "projects", s.projectList())
+	s.emit("", "workspace-changed", obj{"workspace": workspace.ID, "kinds": []string{"files", "git"}, "branch": branch})
 	s.mu.Unlock()
 	writeJSON(w, obj{"ok": true, "branch": branch})
 }
@@ -420,6 +423,7 @@ func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	s.emitWorkspaceChanged(workspace.ID, "files", "git")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -475,6 +479,187 @@ func (s *State) gitCommitDiff(w http.ResponseWriter, r *http.Request) {
 		"diff":      string(out),
 		"truncated": truncated,
 	})
+}
+
+func (s *State) emitWorkspaceChanged(workspaceID string, kinds ...string) {
+	if workspaceID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.emit("", "workspace-changed", obj{"workspace": workspaceID, "kinds": kinds})
+	s.mu.Unlock()
+}
+
+// gitHunk applies a single unified-diff hunk patch for stage / unstage / discard.
+func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action string `json:"action"`
+		Patch  string `json:"patch"`
+	}
+	if !inputLimit(w, r, &in, 512<<10) {
+		return
+	}
+	if in.Action != "stage" && in.Action != "unstage" && in.Action != "discard" {
+		http.Error(w, "action은 stage, unstage, discard 중 하나여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(in.Patch) == "" || !strings.Contains(in.Patch, "@@") {
+		http.Error(w, "유효한 Unified Diff Hunk 패치를 전달하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	file, err := os.CreateTemp("", "ez-hunk-*.patch")
+	if err != nil {
+		http.Error(w, "임시 패치 파일을 생성할 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
+	defer os.Remove(file.Name())
+	patch := in.Patch
+	if !strings.HasSuffix(patch, "\n") {
+		patch += "\n"
+	}
+	if _, err := file.WriteString(patch); err != nil {
+		_ = file.Close()
+		http.Error(w, "패치 파일을 기록할 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
+	if err := file.Close(); err != nil {
+		http.Error(w, "패치 파일을 닫을 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
+	var args []string
+	switch in.Action {
+	case "stage":
+		args = []string{"apply", "--cached", "--whitespace=nowarn", "--", file.Name()}
+	case "unstage":
+		args = []string{"apply", "--cached", "--reverse", "--whitespace=nowarn", "--", file.Name()}
+	case "discard":
+		args = []string{"apply", "--reverse", "--whitespace=nowarn", "--", file.Name()}
+	}
+	if _, err := g.git(ctx, 16<<10, args...); err != nil {
+		http.Error(w, "Hunk 패치를 적용하지 못했습니다. 변경 사항을 새로고침 후 다시 시도하세요.", http.StatusConflict)
+		return
+	}
+	if in.Action == "discard" {
+		s.emitWorkspaceChanged(workspace.ID, "files", "git")
+	} else {
+		s.emitWorkspaceChanged(workspace.ID, "git")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// gitCommitMessage synthesizes a concise Conventional Commit message from staged (or unstaged) changes.
+func (s *State) gitCommitMessage(w http.ResponseWriter, r *http.Request) {
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	status, err := g.status(ctx)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	source := status.Staged
+	if len(source) == 0 {
+		source = status.Unstaged
+	}
+	if len(source) == 0 {
+		writeJSON(w, obj{"message": ""})
+		return
+	}
+	added, modified, deleted, docsOnly, testsOnly := 0, 0, 0, true, true
+	scopes := map[string]int{}
+	names := make([]string, 0, 3)
+	for _, item := range source {
+		st := strings.ToUpper(item.Status)
+		switch {
+		case strings.Contains(st, "A") || strings.Contains(st, "?"):
+			added++
+		case strings.Contains(st, "D"):
+			deleted++
+		default:
+			modified++
+		}
+		lower := strings.ToLower(item.Path)
+		if !strings.HasSuffix(lower, ".md") && !strings.HasPrefix(lower, "docs/") {
+			docsOnly = false
+		}
+		if !strings.Contains(lower, "test") && !strings.Contains(lower, "spec") {
+			testsOnly = false
+		}
+		dir := filepath.Dir(item.Path)
+		if dir != "." && dir != "" {
+			top := strings.Split(dir, "/")[0]
+			if top != "" && top != "." {
+				scopes[top]++
+			}
+		}
+		if len(names) < 3 {
+			names = append(names, filepath.Base(item.Path))
+		}
+	}
+	kind := "chore"
+	switch {
+	case docsOnly:
+		kind = "docs"
+	case testsOnly:
+		kind = "test"
+	case added > 0 && modified == 0 && deleted == 0:
+		kind = "feat"
+	case deleted > 0 && added == 0 && modified == 0:
+		kind = "refactor"
+	default:
+		kind = "feat"
+	}
+	topScope := ""
+	topCount := 0
+	for sc, cnt := range scopes {
+		if cnt > topCount {
+			topScope, topCount = sc, cnt
+		}
+	}
+	prefix := kind
+	if topScope != "" {
+		prefix = kind + "(" + topScope + ")"
+	}
+	summary := strings.Join(names, ", ")
+	if len(source) > len(names) {
+		summary += " 외 " + itoa(len(source)-len(names)) + "개 파일 변경"
+	} else {
+		summary += " 업데이트"
+	}
+	writeJSON(w, obj{"message": prefix + ": " + summary})
 }
 
 func workspaceFDPath(root *os.File) string {

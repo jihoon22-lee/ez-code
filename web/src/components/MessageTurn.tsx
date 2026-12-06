@@ -9,21 +9,34 @@ import {
   FileCode2,
   FileDiff,
   FileSearch,
+  History,
+  Layers,
   RotateCcw,
   Terminal,
   Wrench,
+  X,
 } from "lucide-react";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
-import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry, Message } from "../lib/types";
+import type { GroupedTurn } from "../lib/turn-grouping";
+import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { EzMark } from "../ui/brand";
 import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
 
 const READ_TOOLS = new Set(["read", "grep", "glob", "search", "list", "ls", "find"]);
 const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "patch", "multiedit"]);
 const SHELL_TOOLS = new Set(["shell", "bash", "exec", "command"]);
+
+function toRelativePath(rawPath: string | undefined, workspaceDir?: string): string {
+  if (!rawPath) return "";
+  if (workspaceDir && rawPath.startsWith(workspaceDir)) {
+    return rawPath.slice(workspaceDir.length).replace(/^\/+/, "");
+  }
+  return rawPath;
+}
 
 // Split long streaming markdown into stable completed prefix blocks + live tail
 // so completed paragraphs & fenced code blocks don't re-parse on every 50ms delta.
@@ -49,11 +62,15 @@ function splitStreamingMarkdown(source: string): [string, string] {
 
 const MarkdownChunk = memo(function MarkdownChunk({
   text,
+  workspaceId,
   skipHighlight,
 }: {
   text: string;
+  workspaceId: string;
   skipHighlight?: boolean;
 }) {
+  const jumpToFile = useUI((s) => s.jumpToFile);
+  const runInTerminal = useUI((s) => s.runInTerminal);
   const [shikiRev, setShikiRev] = useState(0);
   const fencedLangs = useMemo(() => (text.includes("```") ? extractFencedLangs(text) : null), [text]);
 
@@ -69,21 +86,45 @@ const MarkdownChunk = memo(function MarkdownChunk({
 
   const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
-    const btn = target?.closest<HTMLButtonElement>("[data-copy-code]");
-    if (!btn) return;
-    const block = btn.closest(".ez-code-block");
-    const code = block?.querySelector("pre")?.textContent ?? "";
-    if (!code) return;
-    navigator.clipboard?.writeText(code).then(() => {
-      const prev = btn.textContent;
-      btn.textContent = "복사됨";
-      window.setTimeout(() => { btn.textContent = prev || "복사"; }, 1400);
-    }).catch(() => toast("클립보드 복사 실패", "error"));
-  }, []);
+    if (!target) return;
+
+    const fileBtn = target.closest<HTMLButtonElement>("[data-file-path]");
+    if (fileBtn) {
+      const path = fileBtn.dataset.filePath;
+      const line = fileBtn.dataset.fileLine ? Number(fileBtn.dataset.fileLine) : undefined;
+      if (path && workspaceId) {
+        jumpToFile(workspaceId, path, { line: Number.isFinite(line) ? line : undefined });
+      }
+      return;
+    }
+
+    const runBtn = target.closest<HTMLButtonElement>("[data-run-code]");
+    if (runBtn) {
+      const block = runBtn.closest(".ez-code-block");
+      const code = (block?.querySelector("pre")?.textContent ?? "").trim();
+      if (code && workspaceId) {
+        runInTerminal(workspaceId, code);
+        toast("터미널에 명령을 전달했습니다", "info");
+      }
+      return;
+    }
+
+    const copyBtn = target.closest<HTMLButtonElement>("[data-copy-code]");
+    if (copyBtn) {
+      const block = copyBtn.closest(".ez-code-block");
+      const code = block?.querySelector("pre")?.textContent ?? "";
+      if (!code) return;
+      navigator.clipboard?.writeText(code).then(() => {
+        const prev = copyBtn.textContent;
+        copyBtn.textContent = "복사됨";
+        window.setTimeout(() => { copyBtn.textContent = prev || "복사"; }, 1400);
+      }).catch(() => toast("클립보드 복사 실패", "error"));
+    }
+  }, [workspaceId, jumpToFile, runInTerminal]);
 
   return (
     <div
-      className="prose-ez text-[13.5px]"
+      className="prose-ez text-[14px]"
       onClick={onClick}
       dangerouslySetInnerHTML={{ __html: html }}
     />
@@ -92,87 +133,133 @@ const MarkdownChunk = memo(function MarkdownChunk({
 
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
+  workspaceId,
   skipHighlight,
   streaming,
 }: {
   text: string;
+  workspaceId: string;
   skipHighlight?: boolean;
   streaming?: boolean;
 }) {
   if (!streaming) {
-    return <MarkdownChunk text={text} skipHighlight={skipHighlight} />;
+    return <MarkdownChunk text={text} workspaceId={workspaceId} skipHighlight={skipHighlight} />;
   }
   const [prefix, tail] = splitStreamingMarkdown(text);
   if (!prefix) {
-    return <MarkdownChunk text={tail} skipHighlight={skipHighlight} />;
+    return <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} />;
   }
   return (
     <>
-      <MarkdownChunk text={prefix} skipHighlight={skipHighlight} />
-      {tail ? <MarkdownChunk text={tail} skipHighlight={skipHighlight} /> : null}
+      <MarkdownChunk text={prefix} workspaceId={workspaceId} skipHighlight={skipHighlight} />
+      {tail ? <MarkdownChunk text={tail} workspaceId={workspaceId} skipHighlight={skipHighlight} /> : null}
     </>
   );
 });
 
+function LiveElapsedBadge({ active }: { active: boolean }) {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setSecs(0);
+      return;
+    }
+    const start = Date.now();
+    const id = window.setInterval(() => {
+      setSecs(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+
+  if (!active || secs < 1) return null;
+  return (
+    <span className="text-[10.5px] font-mono tabular-nums text-status-running shrink-0">
+      {secs}s
+    </span>
+  );
+}
+
 export const MessageTurn = memo(function MessageTurn({
-  message,
+  turn,
   assistantLabel,
   workspaceId,
+  workspaceDir,
   surfaces,
   attentionItems,
   streaming,
   highlighted,
+  checkpointId,
   onRetry,
+  onRestoreCheckpoint,
   onSurfaceUpdated,
 }: {
-  message: Message;
+  turn: GroupedTurn;
   assistantLabel: string;
   workspaceId: string;
+  workspaceDir?: string;
   surfaces: GeneratedSurfaceEntry[];
   attentionItems: AttentionItem[];
   streaming?: boolean;
   highlighted?: boolean;
+  checkpointId?: string;
   onRetry?: (messageId: string, text: string) => void;
+  onRestoreCheckpoint?: (checkpointId: string, label: string) => void;
   onSurfaceUpdated: () => void;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const skipHighlight = Boolean(streaming && reducedMotion);
   const [copied, setCopied] = useState(false);
+  const [stepsExpanded, setStepsExpanded] = useState(false);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  const turnText = turn.kind === "user" ? turn.message.text : turn.text;
 
   function copyMessage() {
-    if (!message.text) return;
-    navigator.clipboard?.writeText(message.text).then(() => {
+    if (!turnText) return;
+    navigator.clipboard?.writeText(turnText).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1400);
     }).catch(() => {});
   }
 
-  // Group consecutive read/search tools for clean summary-first scanning.
-  // Called unconditionally before any role early-return (React Rules of Hooks).
-  const renderedNodes = useMemo(() => {
-    if (message.role === "user") return [] as React.ReactNode[];
-    const parts = message.parts ?? [];
-    const nodes: React.ReactNode[] = [];
-    let offset = 0;
+  // Build assistant body blocks: intermediate step timeline + final prose + inline surfaces/attention.
+  const assistantLayout = useMemo(() => {
+    if (turn.kind === "user") {
+      return { stepNodes: [] as React.ReactNode[], bodyNodes: [] as React.ReactNode[], stepCount: 0, readCount: 0, cmdCount: 0, editCount: 0, hasError: false };
+    }
+    const parts = turn.parts;
+    const allItems: { isStep: boolean; hasError?: boolean; node: React.ReactNode }[] = [];
+    let readCount = 0;
+    let cmdCount = 0;
+    let editCount = 0;
+    let hasError = false;
 
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       if (part.kind === "text") {
-        const end = Math.min(message.text.length, Math.max(offset, part.end ?? offset));
-        if (end > offset) {
-          nodes.push(
-            <MarkdownBlock
-              key={`text:${part.id}`}
-              text={message.text.slice(offset, end)}
-              skipHighlight={skipHighlight}
-              streaming={streaming}
-            />,
-          );
+        const start = Math.max(0, part.start ?? 0);
+        const end = Math.min(turn.text.length, Math.max(start, part.end ?? turn.text.length));
+        const slice = turn.text.slice(start, end);
+        if (slice.trim()) {
+          allItems.push({
+            isStep: false,
+            node: (
+              <MarkdownBlock
+                key={`text:${part.id}`}
+                text={slice}
+                workspaceId={workspaceId}
+                skipHighlight={skipHighlight}
+                streaming={streaming}
+              />
+            ),
+          });
         }
-        offset = end;
       } else if (part.kind === "reasoning") {
-        nodes.push(<ReasoningCard key={`reason:${part.id}`} part={part} />);
+        allItems.push({
+          isStep: true,
+          node: <ReasoningCard key={`reason:${part.id}`} part={part} />,
+        });
       } else if (part.kind === "tool" && READ_TOOLS.has((part.name ?? "").toLowerCase())) {
         const group: ConversationPart[] = [part];
         while (
@@ -182,87 +269,177 @@ export const MessageTurn = memo(function MessageTurn({
         ) {
           group.push(parts[++i]);
         }
-        nodes.push(
-          <ReadGroupCard
-            key={`readgroup:${part.id}`}
-            items={group}
-            workspaceId={workspaceId}
-            onJump={jumpToFile}
-          />,
-        );
+        readCount += group.length;
+        allItems.push({
+          isStep: true,
+          node: (
+            <ReadGroupCard
+              key={`readgroup:${part.id}`}
+              items={group}
+              workspaceId={workspaceId}
+              workspaceDir={workspaceDir}
+              onJump={jumpToFile}
+            />
+          ),
+        });
       } else {
-        nodes.push(
-          <ToolOperationCard
-            key={`op:${part.kind}:${part.id}`}
-            part={part}
-            workspaceId={workspaceId}
-            onJump={jumpToFile}
-          />,
-        );
+        const lower = (part.name ?? "").toLowerCase();
+        if (SHELL_TOOLS.has(lower) || part.kind === "shell") cmdCount++;
+        else if (EDIT_TOOLS.has(lower) || part.kind === "patch") editCount++;
+        const isErr = part.kind === "error" || part.status === "error" || part.status === "failed" || Boolean(part.error);
+        if (isErr) hasError = true;
+        allItems.push({
+          isStep: !isErr,
+          hasError: isErr,
+          node: (
+            <ToolOperationCard
+              key={`op:${part.kind}:${part.id}`}
+              part={part}
+              workspaceId={workspaceId}
+              workspaceDir={workspaceDir}
+              onJump={jumpToFile}
+            />
+          ),
+        });
         if (part.call) {
           const matchedSurfaces = surfaces.filter((s) => s.call === part.call);
           for (const s of matchedSurfaces) {
-            nodes.push(<RichCard key={s.id} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />);
+            allItems.push({
+              isStep: false,
+              node: <RichCard key={s.id} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
+            });
           }
           const matchedAttention = attentionItems.filter((a) => a.call === part.call);
           for (const a of matchedAttention) {
-            nodes.push(<AttentionCard key={a.id} item={a} inline />);
+            allItems.push({
+              isStep: false,
+              node: <AttentionCard key={a.id} item={a} inline />,
+            });
           }
         }
       }
     }
 
-    if (offset < message.text.length) {
-      nodes.push(
-        <MarkdownBlock
-          key="tail-text"
-          text={message.text.slice(offset)}
-          skipHighlight={skipHighlight}
-          streaming={streaming}
-        />,
-      );
+    if (parts.length === 0 && turn.text) {
+      allItems.push({
+        isStep: false,
+        node: (
+          <MarkdownBlock
+            key="plain-text"
+            text={turn.text}
+            workspaceId={workspaceId}
+            skipHighlight={skipHighlight}
+            streaming={streaming}
+          />
+        ),
+      });
     }
 
-    // Any message-level surfaces/attention not tied to a specific tool call
+    // Any turn-level surfaces/attention not tied to a specific tool call
     const attachedCalls = new Set(parts.map((p) => p.call).filter(Boolean));
     for (const s of surfaces) {
       if (!s.call || !attachedCalls.has(s.call)) {
-        nodes.push(<RichCard key={`unmatched-s:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />);
+        allItems.push({
+          isStep: false,
+          node: <RichCard key={`unmatched-s:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
+        });
       }
     }
     for (const a of attentionItems) {
       if (!a.call || !attachedCalls.has(a.call)) {
-        nodes.push(<AttentionCard key={`unmatched-a:${a.id}`} item={a} inline />);
+        allItems.push({
+          isStep: false,
+          node: <AttentionCard key={`unmatched-a:${a.id}`} item={a} inline />,
+        });
       }
     }
 
-    return nodes;
-  }, [message, workspaceId, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming]);
+    // Find the last prose block; when completed with >=3 intermediate steps before it,
+    // collapse intermediate steps into a Paseo-style summary accordion.
+    let lastProseIdx = -1;
+    for (let i = allItems.length - 1; i >= 0; i--) {
+      if (!allItems[i].isStep && !allItems[i].hasError) {
+        lastProseIdx = i;
+        break;
+      }
+    }
+    const leadingSteps = lastProseIdx > 0 ? allItems.slice(0, lastProseIdx) : [];
+    const canCollapse = !streaming && !hasError && leadingSteps.length >= 3 && leadingSteps.every((it) => it.isStep);
 
-  if (message.role === "user") {
+    if (canCollapse) {
+      return {
+        stepNodes: leadingSteps.map((x) => x.node),
+        bodyNodes: allItems.slice(lastProseIdx).map((x) => x.node),
+        stepCount: leadingSteps.length,
+        readCount,
+        cmdCount,
+        editCount,
+        hasError,
+      };
+    }
+
+    return {
+      stepNodes: [] as React.ReactNode[],
+      bodyNodes: allItems.map((x) => x.node),
+      stepCount: 0,
+      readCount,
+      cmdCount,
+      editCount,
+      hasError,
+    };
+  }, [turn, workspaceId, workspaceDir, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming]);
+
+  if (turn.kind === "user") {
+    const message = turn.message;
+    const imageParts = (message.parts ?? []).filter(
+      (p) => (p.detail && p.detail.startsWith("data:image/")) || /\.(png|jpe?g|gif|webp)$/i.test(p.name ?? ""),
+    );
+    const chipParts = (message.parts ?? []).filter((p) => !imageParts.includes(p));
+
     return (
       <div
         data-message-id={message.id}
         className={cn(
-          "group flex justify-end py-2 rounded-lg transition-colors",
+          "group flex justify-end py-2.5 rounded-lg transition-colors",
           highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
         )}
       >
-        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-accent/14 border border-accent/30 px-3.5 py-2.5 text-[13.5px] text-text space-y-1.5">
-          {message.parts && message.parts.length > 0 && (
+        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-accent/14 border border-accent/30 px-3.5 py-2.5 text-[14px] text-text space-y-2">
+          {imageParts.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {imageParts.map((p) =>
+                p.detail && p.detail.startsWith("data:image/") ? (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setLightboxSrc(p.detail!)}
+                    className="rounded-lg overflow-hidden border border-border hover:border-accent cursor-pointer"
+                  >
+                    <img src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
+                  </button>
+                ) : (
+                  <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
+                    <FileCode2 size={11} className="text-accent" />
+                    {p.name || "image"}
+                  </span>
+                ),
+              )}
+            </div>
+          )}
+          {chipParts.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {message.parts.map((p) => (
+              {chipParts.map((p) => (
                 <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
                   <FileCode2 size={11} className="text-accent" />
-                  {p.name || p.path || p.kind}
+                  {toRelativePath(p.name || p.path || p.kind, workspaceDir)}
                 </span>
               ))}
             </div>
           )}
           {message.text && <div className="whitespace-pre-wrap break-words leading-relaxed">{message.text}</div>}
           <div className="flex items-center justify-end gap-2 pt-0.5">
-            {message.text && (
-              <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+              {message.text && (
                 <button
                   type="button"
                   onClick={copyMessage}
@@ -272,54 +449,94 @@ export const MessageTurn = memo(function MessageTurn({
                   {copied ? <Check size={11} className="text-success" /> : <Copy size={11} />}
                   <span>{copied ? "복사됨" : "복사"}</span>
                 </button>
-                {onRetry && (
-                  <button
-                    type="button"
-                    onClick={() => onRetry(message.id, message.text)}
-                    title="다시 보내기 (입력창에 불러오기)"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
-                  >
-                    <RotateCcw size={11} />
-                    <span>다시 시도</span>
-                  </button>
-                )}
-              </div>
-            )}
+              )}
+              {onRetry && message.text && (
+                <button
+                  type="button"
+                  onClick={() => onRetry(message.id, message.text)}
+                  title="다시 보내기 (입력창에 불러오기)"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+                >
+                  <RotateCcw size={11} />
+                  <span>다시 시도</span>
+                </button>
+              )}
+              {checkpointId && onRestoreCheckpoint && (
+                <button
+                  type="button"
+                  onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
+                  title="이 턴 이전 워크스페이스 상태로 복원"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
+                >
+                  <History size={11} />
+                  <span>이전으로 복원</span>
+                </button>
+              )}
+            </div>
             {message.created ? (
               <span className="text-[10.5px] text-faint tabular-nums">{formatClockTime(message.created)}</span>
             ) : null}
           </div>
         </div>
+
+        {/* Image Lightbox */}
+        {lightboxSrc && (
+          <div
+            role="dialog"
+            aria-label="첨부 이미지 미리보기"
+            onClick={() => setLightboxSrc(null)}
+            className="fixed inset-0 z-50 bg-scrim flex items-center justify-center p-6"
+          >
+            <button
+              type="button"
+              aria-label="닫기"
+              onClick={() => setLightboxSrc(null)}
+              className="fixed top-4 right-4 h-9 w-9 rounded-full bg-panel border border-border2 text-text flex items-center justify-center cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+            <img
+              src={lightboxSrc}
+              alt="확대 미리보기"
+              className="max-w-full max-h-[88dvh] rounded-xl border border-border2 shadow-2xl object-contain"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        )}
       </div>
     );
   }
 
+  const summaryBits: string[] = [];
+  if (assistantLayout.readCount > 0) summaryBits.push(`읽기 ${assistantLayout.readCount}`);
+  if (assistantLayout.editCount > 0) summaryBits.push(`수정 ${assistantLayout.editCount}`);
+  if (assistantLayout.cmdCount > 0) summaryBits.push(`명령 ${assistantLayout.cmdCount}`);
+
   return (
     <article
-      data-message-id={message.id}
+      data-message-id={turn.id}
       className={cn(
-        "group py-3 border-b border-border/50 last:border-b-0 rounded-lg transition-colors",
+        "group py-3.5 border-b border-border/50 last:border-b-0 rounded-lg transition-colors",
         highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5">
-        <div className="h-5 w-5 rounded bg-panel2 border border-border flex items-center justify-center text-accent shrink-0">
-          <Terminal size={11} />
-        </div>
-        <span className="text-[12px] font-semibold text-text whitespace-nowrap shrink-0">{assistantLabel}</span>
-        {message.model && (
-          <span className="hidden sm:inline text-[11px] font-mono text-faint truncate max-w-[180px]">{message.model}</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2">
+        <EzMark size={18} />
+        <span className="text-[12.5px] font-semibold text-text whitespace-nowrap shrink-0">{assistantLabel}</span>
+        {turn.model && (
+          <span className="hidden sm:inline text-[11px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
         )}
-        {message.created ? (
-          <span className="text-[11px] text-faint whitespace-nowrap shrink-0">{formatClockTime(message.created)}</span>
+        {turn.created ? (
+          <span className="text-[11px] text-faint tabular-nums whitespace-nowrap shrink-0">{formatClockTime(turn.created)}</span>
         ) : null}
-        {message.usage && message.usage.total ? (
-          <span className="text-[10.5px] font-mono text-faint whitespace-nowrap shrink-0">
-            {formatTokens(message.usage.total)} tok
+        {turn.totalTokens > 0 ? (
+          <span className="text-[10.5px] font-mono tabular-nums text-faint whitespace-nowrap shrink-0">
+            {formatTokens(turn.totalTokens)} tok
           </span>
         ) : null}
+        <LiveElapsedBadge active={Boolean(streaming)} />
         <div className="ml-auto flex items-center gap-1 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          {message.text && (
+          {turn.text && (
             <button
               type="button"
               onClick={copyMessage}
@@ -333,7 +550,7 @@ export const MessageTurn = memo(function MessageTurn({
           {onRetry && (
             <button
               type="button"
-              onClick={() => onRetry(message.id, "")}
+              onClick={() => onRetry(turn.id, "")}
               title="직전 질문 다시 시도"
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0"
             >
@@ -344,13 +561,38 @@ export const MessageTurn = memo(function MessageTurn({
         </div>
       </div>
 
-      {message.truncated && (
+      {turn.truncated && (
         <div className="mb-2 text-[11.5px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5">
           긴 응답의 실시간 미리보기 한도에 도달했습니다. 완료 후 전체 내용이 자동 동기화됩니다.
         </div>
       )}
 
-      <div className="pl-7 space-y-2">{renderedNodes}</div>
+      <div className="pl-6.5 space-y-2.5">
+        {assistantLayout.stepNodes.length > 0 && (
+          <div className="rounded-lg bg-panel2/35 border border-border overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setStepsExpanded((o) => !o)}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer"
+            >
+              <Layers size={13} className="text-accent shrink-0" />
+              <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
+              {summaryBits.length > 0 && (
+                <span className="text-[11px] text-faint truncate">· {summaryBits.join(" · ")}</span>
+              )}
+              <span className="ml-auto text-faint shrink-0">
+                {stepsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </span>
+            </button>
+            {stepsExpanded && (
+              <div className="px-2.5 pb-2.5 pt-1.5 space-y-1.5 border-t border-border/60">
+                {assistantLayout.stepNodes}
+              </div>
+            )}
+          </div>
+        )}
+        {assistantLayout.bodyNodes}
+      </div>
     </article>
   );
 });
@@ -393,14 +635,18 @@ function ReasoningCard({ part }: { part: ConversationPart }) {
 function ReadGroupCard({
   items,
   workspaceId,
+  workspaceDir,
   onJump,
 }: {
   items: ConversationPart[];
   workspaceId: string;
+  workspaceDir?: string;
   onJump: (wsId: string, path: string, opts?: { diff?: boolean }) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const paths = items.map((i) => i.path || (typeof i.input?.pattern === "string" ? i.input.pattern : i.name)).filter(Boolean);
+  const paths = items
+    .map((i) => toRelativePath(i.path, workspaceDir) || (typeof i.input?.pattern === "string" ? i.input.pattern : i.name))
+    .filter(Boolean);
   const summary = items.length === 1
     ? `${items[0].name}: ${paths[0] ?? ""}`
     : `파일 읽기·검색 ${items.length}건`;
@@ -418,27 +664,30 @@ function ReadGroupCard({
       </button>
       {open && (
         <div className="px-2.5 pb-2 pt-1 space-y-1.5 border-t border-border/60">
-          {items.map((item) => (
-            <div key={item.id} className="text-[11.5px] space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-dim">{item.name}</span>
-                {item.path && (
-                  <button
-                    type="button"
-                    onClick={() => onJump(workspaceId, item.path!)}
-                    className="font-mono text-accent hover:underline truncate cursor-pointer"
-                  >
-                    {item.path}
-                  </button>
+          {items.map((item) => {
+            const rel = toRelativePath(item.path, workspaceDir);
+            return (
+              <div key={item.id} className="text-[11.5px] space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-dim">{item.name}</span>
+                  {rel && (
+                    <button
+                      type="button"
+                      onClick={() => onJump(workspaceId, rel)}
+                      className="font-mono text-accent hover:underline truncate cursor-pointer"
+                    >
+                      {rel}
+                    </button>
+                  )}
+                </div>
+                {item.output && (
+                  <pre className="p-2 rounded bg-code-bg border border-border text-[11px] font-mono text-dim overflow-x-auto max-h-40">
+                    {item.output}
+                  </pre>
                 )}
               </div>
-              {item.output && (
-                <pre className="p-2 rounded bg-code-bg border border-border text-[11px] font-mono text-dim overflow-x-auto max-h-40">
-                  {item.output}
-                </pre>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -448,10 +697,12 @@ function ReadGroupCard({
 function ToolOperationCard({
   part,
   workspaceId,
+  workspaceDir,
   onJump,
 }: {
   part: ConversationPart;
   workspaceId: string;
+  workspaceDir?: string;
   onJump: (wsId: string, path: string, opts?: { diff?: boolean }) => void;
 }) {
   const lower = (part.name ?? "").toLowerCase();
@@ -461,11 +712,12 @@ function ToolOperationCard({
   const isRunning = part.status === "running" || part.status === "pending";
   const [open, setOpen] = useState(isRunning || isError || Boolean(part.diff));
 
+  const relPath = toRelativePath(part.path, workspaceDir);
   const commandLine = typeof part.input?.command === "string" ? part.input.command : "";
   const headerText = isShell
     ? commandLine || part.title || part.name || "셸 명령"
     : isEdit
-      ? part.path || part.title || part.name || "파일 수정"
+      ? relPath || part.title || part.name || "파일 수정"
       : part.title || part.name || part.kind;
 
   return (
@@ -495,10 +747,10 @@ function ToolOperationCard({
           <span className="font-mono text-[11.5px] text-text truncate flex-1">{headerText}</span>
         </button>
 
-        {part.path && (
+        {relPath && (
           <button
             type="button"
-            onClick={() => onJump(workspaceId, part.path!, { diff: isEdit })}
+            onClick={() => onJump(workspaceId, relPath, { diff: isEdit })}
             className="text-[11px] text-accent hover:underline shrink-0 cursor-pointer"
           >
             {isEdit ? "Diff 열기" : "파일 열기"}
@@ -506,7 +758,7 @@ function ToolOperationCard({
         )}
 
         {part.durationMs !== undefined && part.durationMs > 0 && (
-          <span className="text-[10.5px] font-mono text-faint shrink-0">
+          <span className="text-[10.5px] font-mono tabular-nums text-faint shrink-0">
             {part.durationMs >= 1000 ? `${(part.durationMs / 1000).toFixed(1)}s` : `${part.durationMs}ms`}
           </span>
         )}

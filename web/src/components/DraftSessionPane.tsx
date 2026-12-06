@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { buildNativePromptBody } from "../lib/contracts";
 import type { Session } from "../lib/types";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
+import { newRequestID as requestId } from "../request-id";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
@@ -144,17 +146,19 @@ export function DraftSessionPane() {
           title: promptToSend ? promptToSend.slice(0, 60) : "",
         },
       });
-      useAppStore.getState().upsertSession({
+      const sessionObj: Session = {
         ...created,
         project: created.project || project.id,
         workspace: created.workspace || workspaceId,
         provider: created.provider || provider.id,
         model: created.model || model,
         agent: created.agent || agent,
+        variant: variant || created.variant,
         title: created.title || (promptToSend ? promptToSend.slice(0, 60) : "새 세션"),
         status: promptToSend ? "running" : created.status || "idle",
         updated: created.updated || Date.now(),
-      });
+      };
+      useAppStore.getState().upsertSession(sessionObj);
       try {
         localStorage.setItem(
           `ez.create:${project.id}`,
@@ -162,18 +166,36 @@ export function DraftSessionPane() {
         );
       } catch { /* ignore */ }
 
+      const gen = useAppStore.getState().generation;
+      if (variant && model) {
+        await api(`/api/sessions/${encodeURIComponent(created.key)}/composer`, {
+          method: "PATCH",
+          body: {
+            project: sessionObj.project,
+            workspace: sessionObj.workspace,
+            epoch: provider.epoch,
+            generation: gen,
+            field: "model",
+            value: model,
+            variant,
+          },
+        }).catch(() => { /* ignore variant fallback */ });
+      }
+
       openSession(created.key);
 
       if (promptToSend) {
         try {
+          const body = buildNativePromptBody({
+            text: promptToSend,
+            requestId: requestId(),
+            session: sessionObj,
+            epoch: provider.epoch,
+            generation: gen,
+          });
           await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
             method: "POST",
-            body: {
-              prompt: promptToSend,
-              model,
-              agent,
-              variant,
-            },
+            body,
           });
         } catch (err) {
           toast("프롬프트 전송 실패", "error", err instanceof ApiError ? err.message : undefined);

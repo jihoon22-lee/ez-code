@@ -60,6 +60,7 @@ export function Composer({
   const [attachments, setAttachments] = useState<AttachedFile[]>([]);
   const [references, setReferences] = useState<{ kind: "file" | "agent" | "skill"; value: string }[]>([]);
   const [catalog, setCatalog] = useState<WorkspaceCatalog>({ commands: [], skills: [], agents: [], files: [] });
+  const [searchedFiles, setSearchedFiles] = useState<string[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -98,48 +99,68 @@ export function Composer({
     setAcQuery(null);
   }, [session.key]);
 
-  // Load workspace catalog once per session/workspace for @ / autocomplete
+  // Load lightweight command/skill/agent catalog once per session (files are searched on-demand on @!)
   useEffect(() => {
     if (offline) return;
     const ac = new AbortController();
-    Promise.all([
-      api<{ agent?: { id: string; name: string }[]; command?: { id: string; name: string }[]; skill?: { id: string; name: string }[] }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/native-choices`,
-        { signal: ac.signal },
-      ).catch(() => null),
-      api<{ entries?: { path: string; kind: string }[] }>(
-        `/api/workspaces/${encodeURIComponent(session.workspace)}/files?limit=200`,
-        { signal: ac.signal },
-      ).catch(() => null),
-    ]).then(async ([nativeChoices, filesRes]) => {
-      if (ac.signal.aborted) return;
-      type ExtResp = { commands?: { name: string; description?: string }[]; skills?: { name: string; description?: string }[]; agents?: { name: string; description?: string }[] };
-      let ext: ExtResp | null = null;
-      if (!nativeChoices) {
-        ext = await api<ExtResp>(
-          `/api/sessions/${encodeURIComponent(session.key)}/extensions`,
-          { signal: ac.signal },
-        ).catch(() => null);
+    api<{ agent?: { id: string; name: string }[]; command?: { id: string; name: string }[]; skill?: { id: string; name: string }[] }>(
+      `/api/sessions/${encodeURIComponent(session.key)}/native-choices`,
+      { signal: ac.signal },
+    )
+      .catch(() => null)
+      .then(async (nativeChoices) => {
         if (ac.signal.aborted) return;
-      }
-      const commands = nativeChoices?.command
-        ? nativeChoices.command.map((c) => ({ id: c.id, name: c.name }))
-        : (ext?.commands ?? []).map((c) => ({ id: c.name, name: c.name, description: c.description }));
-      const skills = nativeChoices?.skill
-        ? nativeChoices.skill.map((s) => ({ id: s.id, name: s.name }))
-        : (ext?.skills ?? []).map((s) => ({ id: s.name, name: s.name, description: s.description }));
-      const agents = nativeChoices?.agent
-        ? nativeChoices.agent.map((a) => ({ id: a.id, name: a.name }))
-        : (ext?.agents ?? []).map((a) => ({ id: a.name, name: a.name, description: a.description }));
-      setCatalog({
-        commands,
-        skills,
-        agents,
-        files: (filesRes?.entries ?? []).filter((e) => e.kind === "file").map((e) => e.path),
+        type ExtResp = { commands?: { name: string; description?: string }[]; skills?: { name: string; description?: string }[]; agents?: { name: string; description?: string }[] };
+        let ext: ExtResp | null = null;
+        if (!nativeChoices) {
+          ext = await api<ExtResp>(
+            `/api/sessions/${encodeURIComponent(session.key)}/extensions`,
+            { signal: ac.signal },
+          ).catch(() => null);
+          if (ac.signal.aborted) return;
+        }
+        const commands = nativeChoices?.command
+          ? nativeChoices.command.map((c) => ({ id: c.id, name: c.name }))
+          : (ext?.commands ?? []).map((c) => ({ id: c.name, name: c.name, description: c.description }));
+        const skills = nativeChoices?.skill
+          ? nativeChoices.skill.map((s) => ({ id: s.id, name: s.name }))
+          : (ext?.skills ?? []).map((s) => ({ id: s.name, name: s.name, description: s.description }));
+        const agents = nativeChoices?.agent
+          ? nativeChoices.agent.map((a) => ({ id: a.id, name: a.name }))
+          : (ext?.agents ?? []).map((a) => ({ id: a.name, name: a.name, description: a.description }));
+        setCatalog({ commands, skills, agents, files: [] });
       });
-    });
     return () => { ac.abort(); };
-  }, [session.key, session.workspace, offline]);
+  }, [session.key, offline]);
+
+  // Smart @ fuzzy server file search (replaces upfront 200-file dump!)
+  useEffect(() => {
+    if (!acQuery || acQuery.trigger !== "@" || !session.workspace) {
+      setSearchedFiles([]);
+      return;
+    }
+    const term = acQuery.term.trim();
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      const url = term
+        ? `/api/workspaces/${encodeURIComponent(session.workspace)}/search?mode=name&q=${encodeURIComponent(term)}&limit=12`
+        : `/api/workspaces/${encodeURIComponent(session.workspace)}/files?limit=25`;
+      void api<{ matches?: { path: string }[]; entries?: { path: string; kind: string }[] }>(url, { signal: ac.signal })
+        .then((res) => {
+          if (ac.signal.aborted) return;
+          if (res.matches) {
+            setSearchedFiles(res.matches.map((m) => m.path));
+          } else {
+            setSearchedFiles((res.entries ?? []).filter((e) => e.kind === "file").map((e) => e.path));
+          }
+        })
+        .catch(() => { /* ignore */ });
+    }, term ? 130 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [acQuery, session.workspace]);
 
   // Fetch queue on session change / status change / mutation
   const queueSeqRef = useRef(0);
@@ -156,7 +177,7 @@ export function Composer({
     void refreshQueue();
   }, [refreshQueue, session.status]);
 
-  // Compute autocomplete suggestions
+  // Compute autocomplete suggestions (with smart server file hits + @git-diff / @terminal context chips)
   const acItems = useMemo(() => {
     if (!acQuery) return [];
     const term = acQuery.term.toLowerCase();
@@ -165,10 +186,16 @@ export function Composer({
       const skills = catalog.skills.map((s) => ({ kind: "skill" as const, value: s.id, label: s.name, desc: s.description || "Skill" }));
       return [...cmds, ...skills].filter((i) => i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term)).slice(0, 10);
     }
-    const agents = catalog.agents.map((a) => ({ kind: "agent" as const, value: a.id, label: a.name, desc: a.description || "에이전트" }));
-    const files = catalog.files.map((f) => ({ kind: "file" as const, value: f, label: f, desc: "파일" }));
-    return [...agents, ...files].filter((i) => i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term)).slice(0, 10);
-  }, [acQuery, catalog]);
+    const quickCtx = [
+      { kind: "context" as const, value: "git-diff", label: "git-diff", desc: "현재 워크스페이스 Git 변경 요약 첨부" },
+      { kind: "context" as const, value: "terminal", label: "terminal", desc: "최근 터미널 출력 컨텍스트 참조" },
+    ].filter((i) => !term || i.value.includes(term));
+    const agents = catalog.agents
+      .map((a) => ({ kind: "agent" as const, value: a.id, label: a.name, desc: a.description || "에이전트" }))
+      .filter((i) => !term || i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term));
+    const files = searchedFiles.map((f) => ({ kind: "file" as const, value: f, label: f, desc: "파일" }));
+    return [...quickCtx, ...agents, ...files].slice(0, 12);
+  }, [acQuery, catalog, searchedFiles]);
 
   function updateAutocomplete(value: string, cursor: number) {
     const before = value.slice(0, cursor);
@@ -184,14 +211,34 @@ export function Composer({
     }
   }
 
-  function applyAutocomplete(item: (typeof acItems)[number]) {
+  async function applyAutocomplete(item: (typeof acItems)[number]) {
     if (!acQuery) return;
+    const before = draft.slice(0, acQuery.start);
+    const after = draft.slice(acQuery.start + acQuery.term.length + 1);
     if (item.kind === "command") {
-      const replaced = `${draft.slice(0, acQuery.start)}/${item.value} ${draft.slice(acQuery.start + acQuery.term.length + 1)}`;
-      setDraft(session.key, replaced);
+      setDraft(session.key, `${before}/${item.value} ${after.trimStart()}`);
+    } else if (item.kind === "context") {
+      if (item.value === "git-diff") {
+        setAcQuery(null);
+        try {
+          const st = await api<{ branch?: string; staged?: { path: string }[]; unstaged?: { path: string }[] }>(
+            `/api/workspaces/${encodeURIComponent(session.workspace)}/git`,
+          );
+          const changed = [...(st.staged ?? []), ...(st.unstaged ?? [])].map((f) => f.path);
+          const summary = changed.length > 0
+            ? `[Git 변경 (${st.branch ?? "HEAD"}): ${changed.slice(0, 12).join(", ")}${changed.length > 12 ? ` 외 ${changed.length - 12}개` : ""}] `
+            : "[Git 변경 없음] ";
+          setDraft(session.key, `${before}${summary}${after.trimStart()}`);
+        } catch {
+          setDraft(session.key, `${before}@git-diff ${after.trimStart()}`);
+        }
+        textareaRef.current?.focus();
+        return;
+      }
+      setDraft(session.key, `${before}[터미널 출력 기준] ${after.trimStart()}`);
     } else {
-      const replaced = `${draft.slice(0, acQuery.start)}${draft.slice(acQuery.start + acQuery.term.length + 1)}`.trimStart();
-      setDraft(session.key, replaced);
+      // Keep inline @value readable inside the sentence instead of deleting it!
+      setDraft(session.key, `${before}@${item.value} ${after.trimStart()}`);
       setReferences((prev) =>
         prev.some((r) => r.kind === item.kind && r.value === item.value)
           ? prev
@@ -457,7 +504,7 @@ export function Composer({
                 type="button"
                 role="option"
                 aria-selected={idx === acIndex}
-                onMouseDown={(e) => { e.preventDefault(); applyAutocomplete(item); }}
+                onMouseDown={(e) => { e.preventDefault(); void applyAutocomplete(item); }}
                 className={cn(
                   "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-[12px] text-left cursor-pointer",
                   idx === acIndex ? "bg-accent/18 text-text" : "text-dim hover:bg-panel2",
@@ -581,7 +628,7 @@ export function Composer({
               }
               if (e.key === "Enter" || e.key === "Tab") {
                 e.preventDefault();
-                applyAutocomplete(acItems[acIndex]);
+                void applyAutocomplete(acItems[acIndex]);
                 return;
               }
               if (e.key === "Escape") {
@@ -714,7 +761,7 @@ export function Composer({
               type="button"
               size="xs"
               variant="primary"
-              disabled={offline || submitting || !draft.trim()}
+              disabled={offline || submitting || (!draft.trim() && attachments.length === 0)}
               onClick={() => void send()}
               aria-label="메시지 전송"
               className="h-7 px-2.5"

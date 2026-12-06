@@ -491,7 +491,9 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{workspace}/diff", s.workspaceDiff)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/diff", s.workspaceDiff)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/stage-all", s.gitStageAll)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/hunk", s.gitHunk)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/commit", s.gitCommit)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/commit-message", s.gitCommitMessage)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/checkout", s.gitCheckout)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/discard", s.gitDiscard)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/git/commit/{hash}", s.gitCommitDiff)
@@ -550,6 +552,7 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "스테이징을 변경하지 못했습니다.", http.StatusConflict)
 				return
 			}
+			s.emitWorkspaceChanged(workspace.ID, "git")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
