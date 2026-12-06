@@ -403,3 +403,17 @@ RC2의 다중 프로젝트·단독 및 복수 Provider·작업 복구 기능을 
 - M4 제품 빌드의 두 공개 V2에서 180.25초간 동시 응답, 모델 요청 각 1회, 세션별 메시지 5,002개 복원을 확인했다. 양쪽 Native SSE 재연결, Gateway 강제 종료·복귀, 재생 버퍼 초과 시 스냅샷, Chromium 분할 화면의 최종 메시지를 검증했다. 기존 v0.2.0의 장시간 기준은 1.19.6·2.4.3 조합이다.
 - 격리된 실 브라우저 Firefox 140.7.0 ESR, Firefox 161.0.1, Chrome 158.0.8127.107의 GPU 및 소프트웨어 렌더링에서 한글 입력, 분할, A2UI, 파일·Diff, 터미널, Gateway 재접속을 확인했다. 두 화면 크기와 두 테마에서 파일 검색·인계·컨텍스트를 포함한 28개 화면의 axe 검사 결과는 위반 0건이었다. 실물 휴대폰 기종 검증은 남는다.
 - 공개 v0.2.0 배포본으로 만든 세션 이력 및 등록 소유권의 업데이트·롤백과 두 V2 신규 설치, 외부 바이너리의 오프라인 등록·수동 시작·설정 보존을 격리 환경에서 검증했다. 유료 모델 및 사내 커스텀 바이너리는 별도 검증 대상이다. 공식 A2UI 0.17.0과 호환되는 Zod 3에는 고위험 공지 1건이 남아 입력 크기·깊이·컬렉션 수 제한과 엄격한 스키마 검사를 유지한다. [보안 공지](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+
+## v0.6.0 · Paseo 에이전트-퍼스트 콕핏 · 실시간 컴패니언 엔진 · 아키텍처 강화
+
+- **M1 백엔드 안정성·SSE 브로커·V1 정리**: 락 없는 Go 데이터 레이스 3건(`s.controls`, `c.problem`, `PATCH /api/providers/{id}`)과 `s.liveReasoning` 누수 수정. `git rev-parse`, `.git/HEAD` 읽기, SQLite 트랜잭션, 스냅샷 직렬화, PTY 스폰을 전역 `State.mu` 밖으로 이동. 세션·토픽 기반 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환) 도입, `drainQueue` self-HTTP 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`·`font-src 'self' data:` 적용. 레거시 OpenCode V1 분기 83건+ 및 `1.19.6` 런타임 참조 정리.
+- **M2 프런트엔드 무결성·성능**: SSE `resync(data:null)`·재연결·동적 세션 구독 수정, 정규화 스토어(`sessionsByKey`)·SWR 캐시·`upsertSession` 정규화·`ErrorBoundary`·통합 가상화·`MessageTurn` 블록 단위 스트리밍 분할·Shiki LRU 캐시·`FilesPanel` 분리 가상화(모바일 겹침 제거)·터미널 인식 단축키 적용.
+- **M3 Paseo 디자인 시스템·즉시 세션·모바일 내비**: Deep Obsidian(다크) & Warm Alabaster(라이트) 톤 팔레트, 로컬 번들 폰트(`Pretendard` + `JetBrains Mono`, 외부 CDN 0건), 40px 슬림 헤더, 기본 접힘 우측 드로어, **즉시 프롬프트 초안 세션(`DraftSessionPane`)**, 대시보드 인라인 승인·키보드 트리아지(`Y`/`A`/`N`), Radix `Dialog` 기반 `⌘K` 명령 팔레트(프로젝트·파일·대화 검색), 모바일 390×844 엄지 하단 내비게이션 바(`세션·대화·변경·터미널·요청함`) 및 오프라인 배너 적용.
+- **M4 중앙 타임라인·분할 Diff 리뷰·Git 체크포인트**: 연속 어시스턴트 단계 단일 턴 그룹핑, 인라인 파일 인용(`.ez-file-ref`)·셸 코드 실행 버튼, 입력창 위 **Agent Change Set 바** 및 넓은 **중앙 분할/통합 Diff 리뷰 시트**(Hunk 단위 스테이지/해제/되돌리기, 커밋 메시지 생성, 에이전트 수정 요청), 실제 Git 인덱스를 건드리지 않는 임시 인덱스 기반 **Git 턴 체크포인트**(`GET /api/sessions/{key}/checkpoints`, `POST .../restore`), 서버 퍼지 검색 기반 스마트 `@` 멘션(`@git-diff`, `@terminal`) 구현.
+- **M5 실시간 컴패니언 엔진·FTS5 검색**: `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE 350ms 디바운스), Git 원격(`fetch`/`pull --ff-only`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WS `?after=` 오프셋 재연결·출력 대화 인용·`` Ctrl+` ``), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5(한글 부분일치 폴백 포함) 대화 전문 검색 구현.
+- **M6 검증 기록**:
+  - `go test -race ./...`: 전체 통과 (M1 SSE 브로커·락 안정성, M4 체크포인트·Hunk 스테이징, M5 `fsnotify`·FTS5·Git 스태시 포함).
+  - `cd web && pnpm test && pnpm build`: Vitest **21/21 통과**, `tsc --noEmit` 0오류, 로컬 정적 번들 빌드 완료(외부 CDN 요청 0건).
+  - 격리 Playwright 실모델 E2E QA: OpenCode `2.4.3` + `2.2.5` 양쪽 모두 기본 모델 `pics/PICS LLM`(`demo/demo` 0건) 기동 확인. QA 시점에 `pics-llm.illyilly.win` 업스트림 서버가 일시 점검(`HTTP 503 PICS AI is under maintenance`) 중이어서 실시간 추론·도구 호출 검증은 OpenCode 실시간 모델(`opencode/deepseek-v4.1-flash-free`)로 두 버전 모두 end-to-end 완료. 즉시 초안 세션, 단일 턴 그룹핑, 클릭 가능한 `main.go:1` 인용, Git 체크포인트 기록, `fsnotify` 실시간 Change Set 바 자동 노출, 중앙 분할 Diff 모달 및 Hunk 스테이지, 커밋 메시지 생성, `⌘K` FTS5 대화 검색, 다크/라이트 테마, 영속 멀티 터미널 탭(2개 xterm 유지), 모바일 390×844 하단 바(가로 오버플로 0px) 및 스크린샷 시각 검토 완료.
+  - `./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes" --providers dual-v2` 릴리스 설치·업데이트·롤백 검증 통과 및 `~/.local/share/ez-code-dev` 운영 `v0.6.0` 무중단 롤링 적용·PC/Tailscale/양쪽 Provider 확인.
+
