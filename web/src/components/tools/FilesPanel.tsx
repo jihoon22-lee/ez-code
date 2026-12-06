@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeft,
   ChevronDown,
@@ -54,9 +55,9 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   const [file, setFile] = useState<FileContent | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
 
-  // Editor state
+  // Editor state (dirty tracked without copying full document on every keystroke)
   const [editing, setEditing] = useState(false);
-  const [editedText, setEditedText] = useState("");
+  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Search state
@@ -65,8 +66,21 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   const [matches, setMatches] = useState<SearchMatch[]>([]);
   const [searching, setSearching] = useState(false);
 
+  const treeScrollRef = useRef<HTMLDivElement>(null);
   const cmHostRef = useRef<HTMLDivElement>(null);
-  const cmViewRef = useRef<{ destroy: () => void; dispatch: (spec: unknown) => void; state: { doc: { toString: () => string; line: (n: number) => { from: number } ; lines: number } } } | null>(null);
+  const cmApiRef = useRef<{
+    view: {
+      destroy: () => void;
+      dispatch: (spec: unknown) => void;
+      state: { doc: { toString: () => string; line: (n: number) => { from: number }; lines: number } };
+    };
+    reconfigureEditable: (nextEditable: boolean) => void;
+    reconfigureTheme: (nextLight: boolean) => void;
+  } | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   const loadDir = useCallback(
     async (dirPath: string) => {
@@ -103,7 +117,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
           `/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`,
         );
         setFile(res);
-        setEditedText(res.content ?? "");
+        setDirty(false);
       } catch (err) {
         toast("파일을 열 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
         setFile(null);
@@ -144,25 +158,28 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     return () => window.clearTimeout(timer);
   }, [query, searchMode, workspaceId]);
 
-  // Mount lazy CodeMirror 6 with multi-language & theme synchronization
+  // Mount lazy CodeMirror 6 ONCE per opened file; reconfigure editable & theme via Compartments (zero destructive remounts!)
   useEffect(() => {
     if (!file || file.binary || !cmHostRef.current) return;
     let disposed = false;
     const host = cmHostRef.current;
     host.innerHTML = "";
 
-    const isLight =
-      theme === "light" ||
-      (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+    const resolveLight = (t: string) =>
+      t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
 
     async function mount() {
-      const [{ EditorState }, { EditorView, lineNumbers, highlightActiveLine }, { syntaxHighlighting, defaultHighlightStyle }, { classHighlighter }] =
-        await Promise.all([
-          import("@codemirror/state"),
-          import("@codemirror/view"),
-          import("@codemirror/language"),
-          import("@lezer/highlight"),
-        ]);
+      const [
+        { Compartment, EditorState },
+        { EditorView, lineNumbers, highlightActiveLine },
+        { syntaxHighlighting, defaultHighlightStyle },
+        { classHighlighter },
+      ] = await Promise.all([
+        import("@codemirror/state"),
+        import("@codemirror/view"),
+        import("@codemirror/language"),
+        import("@lezer/highlight"),
+      ]);
 
       if (disposed) return;
 
@@ -201,29 +218,34 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
 
       if (disposed) return;
 
-      const syntaxExt = syntaxHighlighting(isLight ? defaultHighlightStyle : classHighlighter, { fallback: true });
+      const makeThemeExts = (isLight: boolean) => [
+        EditorView.theme(
+          {
+            "&": {
+              height: "100%",
+              fontSize: "12.5px",
+              fontFamily: "var(--font-mono)",
+              backgroundColor: "var(--color-code-bg)",
+              color: "var(--color-text)",
+            },
+            ".cm-gutters": {
+              backgroundColor: "var(--color-panel)",
+              color: "var(--color-faint)",
+              borderRight: "1px solid var(--color-border)",
+            },
+            ".cm-activeLine": {
+              backgroundColor: isLight ? "rgba(44, 91, 208, 0.06)" : "rgba(122, 162, 247, 0.08)",
+            },
+            ".cm-scroller": { overflow: "auto", lineHeight: "1.55" },
+          },
+          { dark: !isLight },
+        ),
+        syntaxHighlighting(isLight ? defaultHighlightStyle : classHighlighter, { fallback: true }),
+      ];
 
-      const editorTheme = EditorView.theme(
-        {
-          "&": {
-            height: "100%",
-            fontSize: "12.5px",
-            fontFamily: "var(--font-mono)",
-            backgroundColor: "var(--color-code-bg)",
-            color: "var(--color-text)",
-          },
-          ".cm-gutters": {
-            backgroundColor: "var(--color-panel)",
-            color: "var(--color-faint)",
-            borderRight: "1px solid var(--color-border)",
-          },
-          ".cm-activeLine": {
-            backgroundColor: isLight ? "rgba(44, 91, 208, 0.06)" : "rgba(122, 162, 247, 0.08)",
-          },
-          ".cm-scroller": { overflow: "auto", lineHeight: "1.55" },
-        },
-        { dark: !isLight },
-      );
+      const editableComp = new Compartment();
+      const themeComp = new Compartment();
+      const initialLight = resolveLight(themeRef.current);
 
       const state = EditorState.create({
         doc: file!.content,
@@ -231,21 +253,34 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
           lineNumbers(),
           highlightActiveLine(),
           EditorView.lineWrapping,
-          editorTheme,
-          syntaxExt as never,
+          themeComp.of(makeThemeExts(initialLight) as never),
           ...(langExt as never[]),
-          EditorState.readOnly.of(!editing),
-          EditorView.editable.of(editing),
+          editableComp.of([EditorState.readOnly.of(!editingRef.current), EditorView.editable.of(editingRef.current)]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {
-              setEditedText(u.state.doc.toString());
+              setDirty(true);
             }
           }),
         ],
       });
 
       const view = new EditorView({ state, parent: host });
-      cmViewRef.current = view as unknown as typeof cmViewRef.current;
+      cmApiRef.current = {
+        view: view as unknown as NonNullable<typeof cmApiRef.current>["view"],
+        reconfigureEditable: (nextEditable: boolean) => {
+          view.dispatch({
+            effects: editableComp.reconfigure([
+              EditorState.readOnly.of(!nextEditable),
+              EditorView.editable.of(nextEditable),
+            ]),
+          });
+        },
+        reconfigureTheme: (nextLight: boolean) => {
+          view.dispatch({
+            effects: themeComp.reconfigure(makeThemeExts(nextLight) as never),
+          });
+        },
+      };
 
       // Scroll and highlight target line when jumping from search!
       if (targetLine && targetLine > 0 && targetLine <= view.state.doc.lines) {
@@ -260,23 +295,46 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     void mount();
     return () => {
       disposed = true;
-      cmViewRef.current?.destroy();
-      cmViewRef.current = null;
+      cmApiRef.current?.view.destroy();
+      cmApiRef.current = null;
     };
-  }, [file, editing, targetLine, theme]);
+  }, [file]);
+
+  // Reconfigure editable mode without recreating CodeMirror!
+  useEffect(() => {
+    cmApiRef.current?.reconfigureEditable(editing);
+  }, [editing]);
+
+  // Reconfigure theme without recreating CodeMirror!
+  useEffect(() => {
+    const isLight =
+      theme === "light" ||
+      (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+    cmApiRef.current?.reconfigureTheme(isLight);
+  }, [theme]);
+
+  // Scroll to target line without recreating CodeMirror!
+  useEffect(() => {
+    const view = cmApiRef.current?.view;
+    if (!view || !targetLine || targetLine <= 0 || targetLine > view.state.doc.lines) return;
+    const lineInfo = view.state.doc.line(targetLine);
+    view.dispatch({ selection: { anchor: lineInfo.from } });
+  }, [targetLine]);
 
   async function saveEditedFile() {
     if (!file || saving) return;
+    const currentText = cmApiRef.current ? cmApiRef.current.view.state.doc.toString() : file.content;
     setSaving(true);
     try {
       const res = await api<{ etag?: string; mtime?: number; size: number }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/file`,
         {
           method: "PUT",
-          body: { path: file.path, content: editedText, etag: file.etag ?? "" },
+          body: { path: file.path, content: currentText, etag: file.etag ?? "" },
         },
       );
-      setFile({ ...file, content: editedText, size: res.size, etag: res.etag, mtime: res.mtime });
+      setFile({ ...file, content: currentText, size: res.size, etag: res.etag, mtime: res.mtime });
+      setDirty(false);
       setEditing(false);
       toast(`${file.path} 저장 완료`, "success");
     } catch (err) {
@@ -286,49 +344,29 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     }
   }
 
-  function renderTree(dirPath: string, depth: number) {
-    const items = entriesByDir[dirPath] ?? [];
-    return items.map((entry) => {
-      const isDir = entry.kind === "directory";
-      const isOpen = Boolean(expanded[entry.path]);
-      const isSelected = selectedPath === entry.path;
-      return (
-        <div key={entry.path}>
-          <button
-            type="button"
-            onClick={() => {
-              if (isDir) {
-                const next = !isOpen;
-                setExpanded((p) => ({ ...p, [entry.path]: next }));
-                if (next && !entriesByDir[entry.path]) void loadDir(entry.path);
-              } else {
-                void openFile(entry.path);
-              }
-            }}
-            style={{ paddingLeft: `${depth * 14 + 8}px` }}
-            className={cn(
-              "w-full flex items-center gap-1.5 pr-2 py-1.5 text-[12px] text-left rounded transition-colors cursor-pointer touch-target",
-              isSelected ? "bg-accent/15 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2",
-            )}
-          >
-            {isDir ? (
-              <>
-                {isOpen ? <ChevronDown size={12} className="text-faint shrink-0" /> : <ChevronRight size={12} className="text-faint shrink-0" />}
-                <Folder size={13} className="text-folder shrink-0" />
-              </>
-            ) : (
-              <>
-                <span className="w-3 shrink-0" />
-                <FileCode2 size={13} className="text-dim shrink-0" />
-              </>
-            )}
-            <span className="truncate font-mono">{entry.name}</span>
-          </button>
-          {isDir && isOpen && renderTree(entry.path, depth + 1)}
-        </div>
-      );
-    });
-  }
+  // Flatten visible directory tree into a single array for @tanstack/react-virtual
+  const flatTree = useMemo(() => {
+    const rows: { entry: TreeEntry; depth: number; isOpen: boolean }[] = [];
+    const walk = (dirPath: string, depth: number) => {
+      const items = entriesByDir[dirPath] ?? [];
+      for (const entry of items) {
+        const isOpen = entry.kind === "directory" && Boolean(expanded[entry.path]);
+        rows.push({ entry, depth, isOpen });
+        if (isOpen) walk(entry.path, depth + 1);
+      }
+    };
+    walk("", 0);
+    return rows;
+  }, [entriesByDir, expanded]);
+
+  const isSearching = Boolean(query.trim());
+  const virtualCount = isSearching ? matches.length : flatTree.length;
+  const listVirtualizer = useVirtualizer({
+    count: virtualCount,
+    getScrollElement: () => treeScrollRef.current,
+    estimateSize: () => (isSearching ? 44 : 29),
+    overscan: 10,
+  });
 
   const showMobileViewer = mobile && Boolean(selectedPath);
 
@@ -377,32 +415,89 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       {/* Body: Desktop split (tree + code), Mobile master-detail */}
       <div className="flex-1 min-h-0 flex flex-col">
         {!showMobileViewer && (
-          <div className={cn("overflow-y-auto p-1.5", selectedPath && !mobile ? "h-[38%] border-b border-border" : "flex-1")}>
-            {query.trim() ? (
+          <div
+            ref={treeScrollRef}
+            className={cn("overflow-y-auto p-1.5", selectedPath && !mobile ? "h-[38%] border-b border-border" : "flex-1")}
+          >
+            {isSearching ? (
               searching ? (
                 <div className="p-3 text-[12px] text-faint">검색 중…</div>
               ) : matches.length === 0 ? (
                 <div className="p-3 text-[12px] text-faint">검색 결과가 없습니다.</div>
               ) : (
-                <div className="space-y-0.5">
-                  {matches.map((m, idx) => (
-                    <button
-                      key={`${m.path}:${m.line ?? idx}`}
-                      type="button"
-                      onClick={() => void openFile(m.path, m.line)}
-                      className="w-full text-left px-2 py-1.5 rounded hover:bg-panel2 cursor-pointer space-y-0.5"
-                    >
-                      <div className="flex items-center gap-1.5 text-[12px] font-mono text-text truncate">
-                        <span className="truncate">{m.path}</span>
-                        {m.line && <span className="text-accent shrink-0">:{m.line}</span>}
+                <div style={{ height: `${listVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+                  {listVirtualizer.getVirtualItems().map((vRow) => {
+                    const m = matches[vRow.index];
+                    return (
+                      <div
+                        key={`${m.path}:${m.line ?? vRow.index}`}
+                        data-index={vRow.index}
+                        ref={listVirtualizer.measureElement}
+                        style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void openFile(m.path, m.line)}
+                          className="w-full text-left px-2 py-1.5 rounded hover:bg-panel2 cursor-pointer space-y-0.5"
+                        >
+                          <div className="flex items-center gap-1.5 text-[12px] font-mono text-text truncate">
+                            <span className="truncate">{m.path}</span>
+                            {m.line && <span className="text-accent shrink-0">:{m.line}</span>}
+                          </div>
+                          {m.text && <div className="text-[11px] font-mono text-dim truncate">{m.text}</div>}
+                        </button>
                       </div>
-                      {m.text && <div className="text-[11px] font-mono text-dim truncate">{m.text}</div>}
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )
             ) : (
-              renderTree("", 0)
+              <div style={{ height: `${listVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+                {listVirtualizer.getVirtualItems().map((vRow) => {
+                  const row = flatTree[vRow.index];
+                  if (!row) return null;
+                  const { entry, depth, isOpen } = row;
+                  const isDir = entry.kind === "directory";
+                  const isSelected = selectedPath === entry.path;
+                  return (
+                    <div
+                      key={entry.path}
+                      style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isDir) {
+                            const next = !isOpen;
+                            setExpanded((p) => ({ ...p, [entry.path]: next }));
+                            if (next && !entriesByDir[entry.path]) void loadDir(entry.path);
+                          } else {
+                            void openFile(entry.path);
+                          }
+                        }}
+                        style={{ paddingLeft: `${depth * 14 + 8}px` }}
+                        className={cn(
+                          "w-full flex items-center gap-1.5 pr-2 py-1.5 text-[12px] text-left rounded transition-colors cursor-pointer touch-target",
+                          isSelected ? "bg-accent/15 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2",
+                        )}
+                      >
+                        {isDir ? (
+                          <>
+                            {isOpen ? <ChevronDown size={12} className="text-faint shrink-0" /> : <ChevronRight size={12} className="text-faint shrink-0" />}
+                            <Folder size={13} className="text-folder shrink-0" />
+                          </>
+                        ) : (
+                          <>
+                            <span className="w-3 shrink-0" />
+                            <FileCode2 size={13} className="text-dim shrink-0" />
+                          </>
+                        )}
+                        <span className="truncate font-mono">{entry.name}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}
@@ -444,11 +539,22 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                 {file && !file.binary && !file.truncated && (
                   editing ? (
                     <>
-                      <Button size="xs" variant="ghost" onClick={() => { setEditing(false); setEditedText(file.content); }}>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditing(false);
+                          setDirty(false);
+                          if (cmApiRef.current && file) {
+                            const curLen = cmApiRef.current.view.state.doc.toString().length;
+                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: file.content } });
+                          }
+                        }}
+                      >
                         취소
                       </Button>
-                      <Button size="xs" variant="primary" disabled={saving} onClick={() => void saveEditedFile()}>
-                        <Save size={12} /> {saving ? "저장…" : "저장"}
+                      <Button size="xs" variant="primary" disabled={saving || !dirty} onClick={() => void saveEditedFile()}>
+                        <Save size={12} /> {saving ? "저장…" : dirty ? "저장*" : "저장"}
                       </Button>
                     </>
                   ) : (

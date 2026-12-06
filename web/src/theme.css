@@ -121,7 +121,7 @@
   --text-xs: 0.78rem;
 }
 
-/* CPU Rendering Saver Mode — disables GPU-heavy blur, animations & transitions */
+/* CPU Rendering Saver Mode — disables GPU-heavy blur, shadows, animations & transitions */
 :root[data-motion="reduced"],
 :root[data-motion="reduced"] *,
 :root[data-motion="reduced"] *::before,
@@ -132,6 +132,7 @@
   scroll-behavior: auto !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

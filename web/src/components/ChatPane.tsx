@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
   ArrowLeft,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type {
+  AttentionItem,
   GeneratedSurfaceEntry,
   LiveToolUpdate,
   Message,
@@ -32,6 +34,9 @@ interface PlanState {
   revision: number;
   items: { text: string; done: boolean }[];
 }
+
+const EMPTY_SURFACES: GeneratedSurfaceEntry[] = [];
+const EMPTY_ATTENTION: AttentionItem[] = [];
 
 export function ChatPane({
   session,
@@ -147,8 +152,31 @@ export function ChatPane({
     }
   }, [running, session.status, fetchMessages, fetchSurfaces]);
 
-  // Subscribe to per-session SSE stream bus (zero app-wide re-renders!)
+  // Subscribe to per-session SSE stream bus (zero app-wide re-renders, 50ms delta batching!)
   useEffect(() => {
+    let pendingText: { id: string; text: string; truncated?: boolean } | null = null;
+    let pendingReason: { id: string; text: string } | null = null;
+    let flushTimer: number | null = null;
+
+    const flushStreams = () => {
+      flushTimer = null;
+      if (pendingText) {
+        const snap = pendingText;
+        pendingText = null;
+        setLiveText(snap);
+      }
+      if (pendingReason) {
+        const snap = pendingReason;
+        pendingReason = null;
+        setLiveReasoning(snap);
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (flushTimer !== null) return;
+      flushTimer = window.setTimeout(flushStreams, 50);
+    };
+
     const unsubSnap = streamBus.onTextSnapshot((ev) => {
       if (ev.key !== session.key) return;
       textBufRef.current.reset({
@@ -158,6 +186,7 @@ export function ChatPane({
         truncated: ev.truncated,
         unverified: ev.unverified,
       });
+      pendingText = null;
       setLiveText({ id: ev.id, text: ev.text ?? "", truncated: ev.truncated });
     });
 
@@ -175,7 +204,8 @@ export function ChatPane({
         return;
       }
       if (res) {
-        setLiveText({ id: res.id, text: res.text, truncated: res.truncated });
+        pendingText = { id: res.id, text: res.text, truncated: res.truncated };
+        scheduleFlush();
       }
     });
 
@@ -188,7 +218,8 @@ export function ChatPane({
         truncated: ev.truncated,
       });
       if (res && res !== "gap") {
-        setLiveReasoning({ id: res.id, text: res.text });
+        pendingReason = { id: res.id, text: res.text };
+        scheduleFlush();
       }
     });
 
@@ -227,6 +258,7 @@ export function ChatPane({
       unsubDetail();
       unsubSurface();
       unsubResync();
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
       if (detailTimer !== null) window.clearTimeout(detailTimer);
     };
   }, [session.key, fetchMessages, fetchSurfaces, fetchPlan]);
@@ -366,6 +398,41 @@ export function ChatPane({
     () => sessionAttention.filter((a) => !a.message || !knownMsgIds.has(a.message)),
     [sessionAttention, knownMsgIds],
   );
+
+  // Pre-index surfaces and attention by message ID so MessageTurn React.memo gets stable references!
+  const surfacesByMsg = useMemo(() => {
+    const map = new Map<string, GeneratedSurfaceEntry[]>();
+    for (const s of surfaces) {
+      if (!s.message) continue;
+      const list = map.get(s.message);
+      if (list) list.push(s);
+      else map.set(s.message, [s]);
+    }
+    return map;
+  }, [surfaces]);
+
+  const attentionByMsg = useMemo(() => {
+    const map = new Map<string, AttentionItem[]>();
+    for (const a of sessionAttention) {
+      if (!a.message) continue;
+      const list = map.get(a.message);
+      if (list) list.push(a);
+      else map.set(a.message, [a]);
+    }
+    return map;
+  }, [sessionAttention]);
+
+  const liveTargetId = liveText?.id || liveReasoning?.id || (Object.keys(liveTools).length > 0 ? "live-streaming" : "");
+  const shouldVirtualize = displayMessages.length > 30;
+  const rowVirtualizer = useVirtualizer({
+    count: shouldVirtualize ? displayMessages.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 140,
+    overscan: 6,
+  });
+  const handleSurfaceUpdated = useCallback(() => {
+    void fetchSurfaces();
+  }, [fetchSurfaces]);
 
   const pendingPlanCount = plan.items.filter((i) => !i.done).length;
 
@@ -543,6 +610,36 @@ export function ChatPane({
                 ))}
               </div>
             </div>
+          ) : shouldVirtualize ? (
+            <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+              {rowVirtualizer.getVirtualItems().map((vRow) => {
+                const msg = displayMessages[vRow.index];
+                return (
+                  <div
+                    key={msg.id}
+                    data-index={vRow.index}
+                    ref={rowVirtualizer.measureElement}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                  >
+                    <MessageTurn
+                      message={msg}
+                      assistantLabel={provider?.name ?? session.provider}
+                      workspaceId={session.workspace}
+                      surfaces={surfacesByMsg.get(msg.id) ?? EMPTY_SURFACES}
+                      attentionItems={attentionByMsg.get(msg.id) ?? EMPTY_ATTENTION}
+                      streaming={running && msg.id === liveTargetId}
+                      onSurfaceUpdated={handleSurfaceUpdated}
+                    />
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             displayMessages.map((msg) => (
               <MessageTurn
@@ -550,9 +647,10 @@ export function ChatPane({
                 message={msg}
                 assistantLabel={provider?.name ?? session.provider}
                 workspaceId={session.workspace}
-                surfaces={surfaces.filter((s) => s.message === msg.id)}
-                attentionItems={sessionAttention.filter((a) => a.message === msg.id)}
-                onSurfaceUpdated={() => void fetchSurfaces()}
+                surfaces={surfacesByMsg.get(msg.id) ?? EMPTY_SURFACES}
+                attentionItems={attentionByMsg.get(msg.id) ?? EMPTY_ATTENTION}
+                streaming={running && msg.id === liveTargetId}
+                onSurfaceUpdated={handleSurfaceUpdated}
               />
             ))
           )}

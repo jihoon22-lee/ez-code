@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Activity,
   Archive,
@@ -62,6 +63,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
 
   const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const treeScrollRef = useRef<HTMLDivElement>(null);
 
   const counts = useMemo(() => {
     let running = 0;
@@ -95,7 +98,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
         if (sidebarFilter === "attention" && (s.attention.permissions + s.attention.questions) === 0) continue;
       }
       if (query) {
-        const proj = projects.find((p) => p.id === s.project);
+        const proj = projectMap.get(s.project);
         const hay = `${s.title} ${proj?.name ?? ""} ${s.model ?? ""} ${s.provider}`.toLowerCase();
         if (!hay.includes(query)) continue;
       }
@@ -104,7 +107,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       map.set(s.project, list);
     }
     return map;
-  }, [sessions, sidebarFilter, query, projects]);
+  }, [sessions, sidebarFilter, query, projectMap]);
 
   const visibleProjects = useMemo(() => {
     if (!query) return sortedProjects;
@@ -113,6 +116,53 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       return (filteredSessionsByProject.get(p.id)?.length ?? 0) > 0;
     });
   }, [sortedProjects, query, filteredSessionsByProject]);
+
+  type SidebarRow =
+    | { kind: "project"; key: string; project: Project; sessions: Session[]; collapsed: boolean }
+    | { kind: "workspace"; key: string; project: Project; workspaceId: string; label: string; directory: string }
+    | { kind: "session"; key: string; session: Session }
+    | { kind: "empty"; key: string };
+
+  const flatRows = useMemo<SidebarRow[]>(() => {
+    const out: SidebarRow[] = [];
+    for (const project of visibleProjects) {
+      const projSessions = filteredSessionsByProject.get(project.id) ?? [];
+      const collapsed = Boolean(collapsedProjects[project.id]);
+      out.push({ kind: "project", key: `p:${project.id}`, project, sessions: projSessions, collapsed });
+      if (collapsed) continue;
+      if (projSessions.length === 0) {
+        out.push({ kind: "empty", key: `e:${project.id}` });
+        continue;
+      }
+      const multiWS = project.workspaces.length > 1;
+      for (const ws of project.workspaces) {
+        if (multiWS) {
+          out.push({
+            kind: "workspace",
+            key: `w:${ws.id}`,
+            project,
+            workspaceId: ws.id,
+            label: workspaceLabel(ws, project.name),
+            directory: ws.directory,
+          });
+        }
+        for (const s of projSessions) {
+          if (s.workspace === ws.id) {
+            out.push({ kind: "session", key: `s:${s.key}`, session: s });
+          }
+        }
+      }
+    }
+    return out;
+  }, [visibleProjects, filteredSessionsByProject, collapsedProjects]);
+
+  const useVirtual = flatRows.length > 40;
+  const sidebarVirtualizer = useVirtualizer({
+    count: useVirtual ? flatRows.length : 0,
+    getScrollElement: () => treeScrollRef.current,
+    estimateSize: (i) => (flatRows[i]?.kind === "session" ? 46 : flatRows[i]?.kind === "project" ? 34 : 26),
+    overscan: 8,
+  });
 
   async function sessionAction(s: Session, action: "fork" | "archive" | "restore") {
     const prov = providerMap.get(s.provider);
@@ -279,11 +329,60 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
         </div>
       </div>
 
-      {/* Multi-Project Tree */}
-      <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-1">
+      {/* Multi-Project Tree (virtualized via @tanstack/react-virtual when >40 rows) */}
+      <div ref={treeScrollRef} className="flex-1 overflow-y-auto px-1.5 py-2 space-y-1">
         {visibleProjects.length === 0 ? (
           <div className="px-3 py-8 text-center text-[12px] text-faint">
             {projects.length === 0 ? "등록된 프로젝트가 없습니다." : "일치하는 항목이 없습니다."}
+          </div>
+        ) : useVirtual ? (
+          <div style={{ height: `${sidebarVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+            {sidebarVirtualizer.getVirtualItems().map((vRow) => {
+              const item = flatRows[vRow.index];
+              if (!item) return null;
+              return (
+                <div
+                  key={item.key}
+                  style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                >
+                  {item.kind === "project" ? (
+                    <ProjectHeaderRow
+                      project={item.project}
+                      sessions={item.sessions}
+                      collapsed={item.collapsed}
+                      onToggleCollapse={() => toggleProjectCollapsed(item.project.id)}
+                      onNewSession={() => openNewSessionModal(item.project.id)}
+                      onProjectSettings={() => setProjectSettingsId(item.project.id)}
+                    />
+                  ) : item.kind === "workspace" ? (
+                    <div
+                      title={item.directory}
+                      className="flex items-center gap-1.5 pl-5 pr-2 py-0.5 text-[11px] font-mono text-faint truncate"
+                    >
+                      <GitBranch size={11} className="shrink-0 text-dim" />
+                      <span className="truncate">{item.label}</span>
+                    </div>
+                  ) : item.kind === "empty" ? (
+                    <div className="pl-5 pr-2 py-1 text-[11.5px] text-faint">세션 없음</div>
+                  ) : (
+                    <div className="pl-3">
+                      <SessionItemRow
+                        s={item.session}
+                        active={focusedKey === item.session.key}
+                        pinned={Boolean(pinnedSessions[item.session.key])}
+                        providerName={providerMap.get(item.session.provider)?.name ?? item.session.provider}
+                        onSelect={() => openSession(item.session.key)}
+                        onPin={() => togglePinSession(item.session.key)}
+                        onRename={() => { setRenameTarget(item.session); setRenameText(item.session.title); }}
+                        onFork={() => void sessionAction(item.session, "fork")}
+                        onArchive={() => void sessionAction(item.session, item.session.archived ? "restore" : "archive")}
+                        onDelete={() => setDeleteTarget(item.session)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         ) : (
           visibleProjects.map((project) => (
@@ -379,6 +478,178 @@ function NavButton({
   );
 }
 
+function ProjectHeaderRow({
+  project,
+  sessions,
+  collapsed,
+  onToggleCollapse,
+  onNewSession,
+  onProjectSettings,
+}: {
+  project: Project;
+  sessions: Session[];
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  onNewSession: () => void;
+  onProjectSettings: () => void;
+}) {
+  const pendingCount = sessions.reduce((acc, s) => acc + s.attention.permissions + s.attention.questions, 0);
+  const runningCount = sessions.filter((s) => isRunningStatus(s.status)).length;
+  return (
+    <div className="group flex items-center gap-1 px-1.5 h-8 rounded-md hover:bg-panel2/70">
+      <button
+        type="button"
+        onClick={onToggleCollapse}
+        aria-expanded={!collapsed}
+        className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
+      >
+        <span className="text-faint shrink-0">
+          {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+        </span>
+        <Folder size={13} className="text-folder shrink-0" />
+        <span className="text-[12.5px] font-semibold text-text truncate">{project.name}</span>
+      </button>
+
+      {collapsed && pendingCount > 0 && (
+        <span
+          title={`응답 대기 ${pendingCount}건`}
+          className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-status-input/20 text-status-input"
+        >
+          {pendingCount}
+        </span>
+      )}
+      {collapsed && runningCount > 0 && (
+        <span className="h-2 w-2 rounded-full bg-status-running shrink-0" title={`실행 중 ${runningCount}건`} />
+      )}
+
+      <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100">
+        <button
+          type="button"
+          onClick={onNewSession}
+          title={`${project.name}에 새 세션`}
+          aria-label={`${project.name} 새 세션`}
+          className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
+        >
+          <Plus size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={onProjectSettings}
+          title={`${project.name} 프로젝트 설정`}
+          aria-label={`${project.name} 설정`}
+          className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
+        >
+          <Settings2 size={12} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SessionItemRow({
+  s,
+  active,
+  pinned,
+  providerName,
+  onSelect,
+  onPin,
+  onRename,
+  onFork,
+  onArchive,
+  onDelete,
+}: {
+  s: Session;
+  active: boolean;
+  pinned: boolean;
+  providerName: string;
+  onSelect: () => void;
+  onPin: () => void;
+  onRename: () => void;
+  onFork: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+}) {
+  const meta = statusMeta(s.status, s.offline);
+  const pending = s.attention.permissions + s.attention.questions;
+  return (
+    <div
+      className={cn(
+        "group/row flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors",
+        active
+          ? "bg-accent/14 text-text border border-accent/35"
+          : "text-dim hover:text-text hover:bg-panel2/80 border border-transparent",
+      )}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex items-start gap-2 flex-1 min-w-0 text-left cursor-pointer"
+      >
+        <span className={cn("h-2 w-2 rounded-full mt-1.5 shrink-0", meta.dotClass)} title={meta.label} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1">
+            {pinned && <Pin size={10} className="text-accent shrink-0" />}
+            <span className={cn("text-[12.5px] truncate", active ? "font-semibold text-text" : "font-medium")}>
+              {s.title || "제목 없는 세션"}
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 text-[10.5px] text-faint mt-0.5 truncate">
+            <span className="font-mono truncate">{providerName}</span>
+            {s.updated > 0 && <span>· {formatRelativeTime(s.updated)}</span>}
+          </span>
+        </span>
+      </button>
+
+      {pending > 0 && (
+        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-status-input/20 text-status-input shrink-0">
+          {pending}
+        </span>
+      )}
+
+      <ActionMenu
+        trigger={
+          <button
+            type="button"
+            aria-label={`${s.title} 메뉴`}
+            className="h-7 w-7 sm:h-6 sm:w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 sm:opacity-0 sm:group-hover/row:opacity-100 focus:opacity-100 cursor-pointer shrink-0"
+          >
+            <MoreHorizontal size={13} />
+          </button>
+        }
+        items={[
+          {
+            label: pinned ? "고정 해제" : "상단 고정",
+            icon: <Pin size={13} />,
+            onSelect: onPin,
+          },
+          {
+            label: "이름 변경",
+            icon: <Pencil size={13} />,
+            onSelect: onRename,
+          },
+          {
+            label: "세션 분기",
+            icon: <GitFork size={13} />,
+            onSelect: onFork,
+          },
+          {
+            label: s.archived ? "보관 해제" : "보관함으로 이동",
+            icon: <Archive size={13} />,
+            onSelect: onArchive,
+          },
+          "separator",
+          {
+            label: "세션 영구 삭제",
+            icon: <Trash2 size={13} />,
+            danger: true,
+            onSelect: onDelete,
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
 function ProjectBranch({
   project,
   sessions,
@@ -412,8 +683,6 @@ function ProjectBranch({
   onArchive: (s: Session) => void;
   onDelete: (s: Session) => void;
 }) {
-  const pendingCount = sessions.reduce((acc, s) => acc + s.attention.permissions + s.attention.questions, 0);
-  const runningCount = sessions.filter((s) => isRunningStatus(s.status)).length;
   const multiWorkspace = project.workspaces.length > 1;
 
   const groupedByWorkspace = useMemo(() => {
@@ -431,53 +700,14 @@ function ProjectBranch({
 
   return (
     <div className="space-y-0.5">
-      <div className="group flex items-center gap-1 px-1.5 h-8 rounded-md hover:bg-panel2/70">
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          aria-expanded={!collapsed}
-          className="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
-        >
-          <span className="text-faint shrink-0">
-            {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-          </span>
-          <Folder size={13} className="text-folder shrink-0" />
-          <span className="text-[12.5px] font-semibold text-text truncate">{project.name}</span>
-        </button>
-
-        {collapsed && pendingCount > 0 && (
-          <span
-            title={`응답 대기 ${pendingCount}건`}
-            className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-status-input/20 text-status-input"
-          >
-            {pendingCount}
-          </span>
-        )}
-        {collapsed && runningCount > 0 && (
-          <span className="h-2 w-2 rounded-full bg-status-running shrink-0" title={`실행 중 ${runningCount}건`} />
-        )}
-
-        <div className="flex items-center gap-0.5 opacity-75 group-hover:opacity-100">
-          <button
-            type="button"
-            onClick={onNewSession}
-            title={`${project.name}에 새 세션`}
-            aria-label={`${project.name} 새 세션`}
-            className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
-          >
-            <Plus size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={onProjectSettings}
-            title={`${project.name} 프로젝트 설정`}
-            aria-label={`${project.name} 설정`}
-            className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer"
-          >
-            <Settings2 size={12} />
-          </button>
-        </div>
-      </div>
+      <ProjectHeaderRow
+        project={project}
+        sessions={sessions}
+        collapsed={collapsed}
+        onToggleCollapse={onToggleCollapse}
+        onNewSession={onNewSession}
+        onProjectSettings={onProjectSettings}
+      />
 
       {!collapsed && (
         <div className="pl-3 space-y-1">
@@ -494,90 +724,21 @@ function ProjectBranch({
                     <span className="truncate">{workspaceLabel(ws, project.name)}</span>
                   </div>
                 )}
-                {wsSessions.map((s) => {
-                  const active = focusedKey === s.key;
-                  const meta = statusMeta(s.status, s.offline);
-                  const prov = providerMap.get(s.provider);
-                  const pending = s.attention.permissions + s.attention.questions;
-                  return (
-                    <div
-                      key={s.key}
-                      className={cn(
-                        "group/row flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors",
-                        active
-                          ? "bg-accent/14 text-text border border-accent/35"
-                          : "text-dim hover:text-text hover:bg-panel2/80 border border-transparent",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectSession(s.key)}
-                        className="flex items-start gap-2 flex-1 min-w-0 text-left cursor-pointer"
-                      >
-                        <span className={cn("h-2 w-2 rounded-full mt-1.5 shrink-0", meta.dotClass)} title={meta.label} />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1">
-                            {pinnedSessions[s.key] && <Pin size={10} className="text-accent shrink-0" />}
-                            <span className={cn("text-[12.5px] truncate", active ? "font-semibold text-text" : "font-medium")}>
-                              {s.title || "제목 없는 세션"}
-                            </span>
-                          </span>
-                          <span className="flex items-center gap-1.5 text-[10.5px] text-faint mt-0.5 truncate">
-                            <span className="font-mono truncate">{prov?.name ?? s.provider}</span>
-                            {s.updated > 0 && <span>· {formatRelativeTime(s.updated)}</span>}
-                          </span>
-                        </span>
-                      </button>
-
-                      {pending > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-status-input/20 text-status-input shrink-0">
-                          {pending}
-                        </span>
-                      )}
-
-                      <ActionMenu
-                        trigger={
-                          <button
-                            type="button"
-                            aria-label={`${s.title} 메뉴`}
-                            className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 opacity-0 group-hover/row:opacity-100 focus:opacity-100 cursor-pointer shrink-0"
-                          >
-                            <MoreHorizontal size={13} />
-                          </button>
-                        }
-                        items={[
-                          {
-                            label: pinnedSessions[s.key] ? "고정 해제" : "상단 고정",
-                            icon: <Pin size={13} />,
-                            onSelect: () => onPin(s.key),
-                          },
-                          {
-                            label: "이름 변경",
-                            icon: <Pencil size={13} />,
-                            onSelect: () => onRename(s),
-                          },
-                          {
-                            label: "세션 분기",
-                            icon: <GitFork size={13} />,
-                            onSelect: () => onFork(s),
-                          },
-                          {
-                            label: s.archived ? "보관 해제" : "보관함으로 이동",
-                            icon: <Archive size={13} />,
-                            onSelect: () => onArchive(s),
-                          },
-                          "separator",
-                          {
-                            label: "세션 영구 삭제",
-                            icon: <Trash2 size={13} />,
-                            danger: true,
-                            onSelect: () => onDelete(s),
-                          },
-                        ]}
-                      />
-                    </div>
-                  );
-                })}
+                {wsSessions.map((s) => (
+                  <SessionItemRow
+                    key={s.key}
+                    s={s}
+                    active={focusedKey === s.key}
+                    pinned={Boolean(pinnedSessions[s.key])}
+                    providerName={providerMap.get(s.provider)?.name ?? s.provider}
+                    onSelect={() => onSelectSession(s.key)}
+                    onPin={() => onPin(s.key)}
+                    onRename={() => onRename(s)}
+                    onFork={() => onFork(s)}
+                    onArchive={() => onArchive(s)}
+                    onDelete={() => onDelete(s)}
+                  />
+                ))}
               </div>
             );
           })}

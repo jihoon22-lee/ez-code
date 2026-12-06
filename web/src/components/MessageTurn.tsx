@@ -12,7 +12,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import { ensureShikiLoaded, renderMarkdownHtml } from "../lib/markdown";
+import { renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry, Message } from "../lib/types";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { toast } from "../store/toast-store";
@@ -24,14 +24,25 @@ const READ_TOOLS = new Set(["read", "grep", "glob", "search", "list", "ls", "fin
 const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "patch", "multiedit"]);
 const SHELL_TOOLS = new Set(["shell", "bash", "exec", "command"]);
 
-const MarkdownBlock = memo(function MarkdownBlock({ text }: { text: string }) {
+const MarkdownBlock = memo(function MarkdownBlock({
+  text,
+  skipHighlight,
+}: {
+  text: string;
+  skipHighlight?: boolean;
+}) {
   const [shikiRev, setShikiRev] = useState(0);
+  const hasCodeFence = text.includes("```");
 
   useEffect(() => {
-    ensureShikiLoaded(() => setShikiRev((r) => r + 1));
-  }, []);
+    if (!hasCodeFence || skipHighlight) return;
+    return subscribeShikiReady(() => setShikiRev((r) => r + 1));
+  }, [hasCodeFence, skipHighlight]);
 
-  const html = useMemo(() => renderMarkdownHtml(text), [text, shikiRev]);
+  const html = useMemo(
+    () => renderMarkdownHtml(text, skipHighlight ? { skipHighlight: true } : undefined),
+    [text, shikiRev, skipHighlight],
+  );
 
   const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -62,6 +73,7 @@ export const MessageTurn = memo(function MessageTurn({
   workspaceId,
   surfaces,
   attentionItems,
+  streaming,
   onSurfaceUpdated,
 }: {
   message: Message;
@@ -69,9 +81,12 @@ export const MessageTurn = memo(function MessageTurn({
   workspaceId: string;
   surfaces: GeneratedSurfaceEntry[];
   attentionItems: AttentionItem[];
+  streaming?: boolean;
   onSurfaceUpdated: () => void;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
+  const reducedMotion = useUI((s) => s.reducedMotion);
+  const skipHighlight = Boolean(streaming && reducedMotion);
   const [copied, setCopied] = useState(false);
 
   function copyMessage() {
@@ -116,7 +131,7 @@ export const MessageTurn = memo(function MessageTurn({
       if (part.kind === "text") {
         const end = Math.min(message.text.length, Math.max(offset, part.end ?? offset));
         if (end > offset) {
-          nodes.push(<MarkdownBlock key={`text:${part.id}`} text={message.text.slice(offset, end)} />);
+          nodes.push(<MarkdownBlock key={`text:${part.id}`} text={message.text.slice(offset, end)} skipHighlight={skipHighlight} />);
         }
         offset = end;
       } else if (part.kind === "reasoning") {
@@ -161,7 +176,7 @@ export const MessageTurn = memo(function MessageTurn({
     }
 
     if (offset < message.text.length) {
-      nodes.push(<MarkdownBlock key="tail-text" text={message.text.slice(offset)} />);
+      nodes.push(<MarkdownBlock key="tail-text" text={message.text.slice(offset)} skipHighlight={skipHighlight} />);
     }
 
     // Any message-level surfaces/attention not tied to a specific tool call
@@ -178,7 +193,7 @@ export const MessageTurn = memo(function MessageTurn({
     }
 
     return nodes;
-  }, [message, workspaceId, surfaces, attentionItems, jumpToFile, onSurfaceUpdated]);
+  }, [message, workspaceId, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight]);
 
   return (
     <article className="group py-3 border-b border-border/50 last:border-b-0">
