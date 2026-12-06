@@ -65,6 +65,7 @@ type State struct {
 	executions      map[string]*sessionExecution
 	dirtyExecutions map[string]bool
 	controls        map[string]*providerControl
+	providerFileMu  sync.Mutex
 	background      sync.WaitGroup
 	cacheDirty      map[string]bool
 	cacheWrite      sync.Mutex
@@ -78,6 +79,7 @@ type State struct {
 	providers       map[string]*Provider
 	health          map[string]Health
 	live            map[string]*textPreview
+	liveReasoning   map[string]*textPreview
 	textParts       map[string]string
 	sessions        map[string]Session
 	revision        uint64
@@ -89,7 +91,7 @@ type State struct {
 }
 
 func newState() *State {
-	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
+	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{})}
 	s.surfaces = newSurfaceBroker(s)
 	s.workflows = newWorkflows(s)
 	s.managedTrees = &worktreeService{state: s}
@@ -134,12 +136,14 @@ func (s *State) emit(key, kind string, data any) {
 		case textDelta:
 			item.Key = key
 			item.ProviderEpoch = entry.ProviderEpoch
-			entry.preview = s.live[key]
-			entry.end = entry.preview.body.Len()
-			entry.truncated, entry.unverified = item.Truncated, item.Unverified
+			if kind == "text-delta" && s.live[key] != nil {
+				entry.preview = s.live[key]
+				entry.end = entry.preview.body.Len()
+				entry.truncated, entry.unverified = item.Truncated, item.Unverified
+			}
 			data = item
 		case obj:
-			if kind == "detail" {
+			if kind == "detail" || kind == "tool-update" {
 				item["key"] = key
 				item["providerEpoch"] = entry.ProviderEpoch
 			}
@@ -167,7 +171,30 @@ func (s *State) providerViews() []obj {
 	result := []obj{}
 	for k, p := range s.providers {
 		choices := p.choices()
-		v := obj{"id": k, "management": p.Management, "protocol": p.Protocol, "modelSpeeds": choices.speeds, "capabilities": p.nativeCapabilities(), "name": p.Name, "version": p.Version, "agents": choices.agents, "variants": choices.variants, "models": choices.models, "health": s.health[k], "pid": p.pid, "epoch": p.epoch}
+		v := obj{
+			"id":                  k,
+			"management":          p.Management,
+			"protocol":            p.Protocol,
+			"executable":          p.Executable,
+			"profile":             p.Profile,
+			"nativeConfig":        p.NativeConfig,
+			"startupPolicy":       p.StartupPolicy,
+			"pluginPolicy":        p.PluginPolicy,
+			"allowEnv":            p.AllowEnv,
+			"inheritPath":         p.InheritPath == nil || *p.InheritPath,
+			"enableProjectConfig": useProjectConfig(p.Config),
+			"defaultModel":        choices.defaultModel,
+			"modelSpeeds":         choices.speeds,
+			"capabilities":        p.nativeCapabilities(),
+			"name":                p.Name,
+			"version":             p.Version,
+			"agents":              choices.agents,
+			"variants":            choices.variants,
+			"models":              choices.models,
+			"health":              s.health[k],
+			"pid":                 p.pid,
+			"epoch":               p.epoch,
+		}
 		v["demoProfile"] = p.NativeConfig == ""
 		if p.Profile != "" {
 			directory := filepath.Join(p.Profile, "config")
@@ -770,6 +797,19 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 			s.textParts[key] = str(part["id"])
 		}
 	}
+	if typ == "session.reasoning.delta" {
+		mid := str(data["assistantMessageID"])
+		if mid == "" {
+			mid = str(data["messageID"])
+		}
+		if mid != "" {
+			s.appendLiveReasoning(key, mid, str(data["delta"]))
+		}
+		return nil
+	}
+	if typ == "session.tool.started" || typ == "session.tool.updated" || typ == "session.tool.completed" || typ == "session.tool.failed" || typ == "session.tool.error" {
+		s.emitToolUpdate(key, typ, data)
+	}
 	if typ == "session.text.delta" || typ == "message.part.delta" {
 		mid := str(data["assistantMessageID"])
 		if !p.v2() {
@@ -803,6 +843,7 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 	}
 	if status == "idle" || status == "succeeded" || status == "interrupted" || status == "failed" {
 		delete(s.live, key)
+		delete(s.liveReasoning, key)
 		delete(s.textParts, key)
 	}
 	if status != "" && status != row.Status {

@@ -153,11 +153,11 @@ func nativeFileReference(directory, path string) (obj, error) {
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 40000 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<10 {
 		return nil, errNativeInput
 	}
-	data, err := io.ReadAll(io.LimitReader(file, 40001))
-	if err != nil || len(data) > 40000 || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
+	data, err := io.ReadAll(io.LimitReader(file, (256<<10)+1))
+	if err != nil || len(data) > 256<<10 || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
 		return nil, errNativeInput
 	}
 	uri := url.URL{Scheme: "file", Path: filepath.Join(directory, path)}

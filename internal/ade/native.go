@@ -30,10 +30,21 @@ import (
 type nativeHTTPError struct {
 	method, path string
 	status       int
+	detail       string
 }
 
 func (e *nativeHTTPError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("%s %s: HTTP %d (%s)", e.method, e.path, e.status, e.detail)
+	}
 	return fmt.Sprintf("%s %s: HTTP %d", e.method, e.path, e.status)
+}
+func nativeErrorDetail(err error) (int, string) {
+	var response *nativeHTTPError
+	if errors.As(err, &response) {
+		return response.status, response.detail
+	}
+	return 0, ""
 }
 func nativeStatus(err error) int {
 	var response *nativeHTTPError
@@ -64,6 +75,8 @@ type Config struct {
 	StartupPolicy                                    string   `json:"startupPolicy,omitempty"`
 	AllowEnv                                         []string `json:"allowEnv,omitempty"`
 	NativeConfig                                     string   `json:"nativeConfig,omitempty"`
+	InheritPath                                      *bool    `json:"inheritPath,omitempty"`
+	EnableProjectConfig                              *bool    `json:"enableProjectConfig,omitempty"`
 }
 type Provider struct {
 	upstream        bool
@@ -80,6 +93,7 @@ type Provider struct {
 	exited                              chan struct{}
 	catalog                             *atomic.Pointer[nativeCatalog]
 	client                              *http.Client
+	logs                                *nativeLogBuffer
 }
 
 func (p *Provider) v2() bool { return p.Protocol == "v2" }
@@ -141,9 +155,9 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		return nil, err
 	}
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		// Native error bodies may include config, prompts or credentials.
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 		r.Body.Close()
-		return nil, &nativeHTTPError{method, endpoint, r.StatusCode}
+		return nil, &nativeHTTPError{method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
 	}
 	return r, nil
 }
@@ -176,21 +190,31 @@ func (p *Provider) configure(base string) obj {
 	}
 }
 func startProvider(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker) (*Provider, error) {
+	return startProviderWithLogs(ctx, c, workspace, base, surfaces, nil)
+}
+func startProviderWithLogs(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
 	if surfaces == nil {
-		return startProviderWithBridge(ctx, c, workspace, base, nil)
+		return startProviderWithBridgeAndLogs(ctx, c, workspace, base, nil, logs)
 	}
-	return startProviderWithBridge(ctx, c, workspace, base, surfaces.startNative)
+	return startProviderWithBridgeAndLogs(ctx, c, workspace, base, surfaces.startNative, logs)
 }
 func startProviderWithBridge(ctx context.Context, c Config, workspace, base string, bridge func(context.Context, *Provider) (string, string, error)) (*Provider, error) {
+	return startProviderWithBridgeAndLogs(ctx, c, workspace, base, bridge, nil)
+}
+func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, base string, bridge func(context.Context, *Provider) (string, string, error), logs *nativeLogBuffer) (*Provider, error) {
+	if logs == nil {
+		logs = newNativeLogBuffer()
+	}
 	p := &Provider{
 		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		logs: logs,
 		client: &http.Client{
 			Transport:     &http.Transport{MaxIdleConnsPerHost: 8},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	if c.Protocol != "v1" && c.Protocol != "v2" {
-		return nil, errors.New("unsupported native protocol")
+	if c.Protocol != "v2" {
+		return nil, errors.New("OpenCode V2 프로토콜만 지원합니다")
 	}
 	allowedEnv, err := externalEnvironment(c)
 	if err != nil {
@@ -266,9 +290,29 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 		return err
 	}
 	cmd.WaitDelay = 3 * time.Second
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "OPENCODE_CONFIG=" + cfgpath, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_SHARE=1", "OPENCODE_DISABLE_FILEWATCHER=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", p.path("OPENCODE_SERVER_PASSWORD=", "OPENCODE_PASSWORD=") + p.password}
+	cmd.Stdout = p.logs
+	cmd.Stderr = p.logs
+	cmd.Env = []string{
+		"PATH=" + buildProviderPATH(c),
+		"LANG=C.UTF-8",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"OPENCODE_CONFIG=" + cfgpath,
+		"OPENCODE_DISABLE_AUTOUPDATE=1",
+		"OPENCODE_DISABLE_SHARE=1",
+		"OPENCODE_DISABLE_FILEWATCHER=1",
+		"OPENCODE_PASSWORD=" + p.password,
+	}
+	if !useProjectConfig(c) {
+		cmd.Env = append(cmd.Env,
+			"OPENCODE_DISABLE_MODELS_FETCH=1",
+			"OPENCODE_DISABLE_PROJECT_CONFIG=1",
+			"OPENCODE_DISABLE_CLAUDE_CODE=1",
+			"OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
+			"OPENCODE_DISABLE_LSP_DOWNLOAD=1",
+		)
+	}
 	cmd.Env = append(cmd.Env, allowedEnv...)
-	if bridge != nil && verified && c.PluginPolicy != "disabled" && (c.Management != "external" || c.PluginPolicy == "managed") {
+	if bridge != nil && c.PluginPolicy != "disabled" {
 		socketPath, secret, err := bridge(ctx, p)
 		if err != nil {
 			return nil, err
@@ -382,6 +426,7 @@ type nativeCatalog struct {
 	speeds         map[string]nativeModelSpeed
 	variants       map[string][]string
 	models, agents []string
+	defaultModel   string
 }
 
 func (p *Provider) choices() nativeCatalog {
@@ -402,6 +447,12 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 		return nil, errors.New("invalid native model catalog")
 	}
 	options := &nativeCatalog{models: p.modelChoices(v), agents: []string{}}
+	options.defaultModel = p.configuredDefaultModel(ctx)
+	if options.defaultModel != "" {
+		options.models = prioritizeModels(options.models, options.defaultModel)
+	} else {
+		options.models = prioritizeModels(options.models, "")
+	}
 	options.variants = map[string][]string{}
 	if p.v2() {
 		for _, raw := range rows(p.unwrap(v)) {
@@ -498,6 +549,63 @@ func (p *Provider) modelChoices(v any) []string {
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
+}
+
+func (p *Provider) configuredDefaultModel(ctx context.Context) string {
+	// 1) Try live OpenCode V2 /api/config
+	if p.v2() {
+		if raw, err := p.call(ctx, "GET", "/api/config", nil); err == nil {
+			cfg := object(p.unwrap(raw))
+			if m := str(cfg["model"]); strings.Contains(m, "/") {
+				return m
+			}
+			if ref := nativeModel(cfg); ref != "" {
+				return ref
+			}
+		}
+	}
+	// 2) Fallback: read configured NativeConfig JSON if available
+	cfgPath := p.NativeConfig
+	if cfgPath != "" && !filepath.IsAbs(cfgPath) && p.Profile != "" {
+		cfgPath = filepath.Join(p.Profile, "config", cfgPath)
+	}
+	if cfgPath != "" {
+		if raw, err := os.ReadFile(cfgPath); err == nil {
+			var cfg map[string]any
+			if json.Unmarshal(raw, &cfg) == nil {
+				if m := str(cfg["model"]); strings.Contains(m, "/") {
+					return m
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// prioritizeModels places the provider's configured default model first,
+// followed by non-bundled custom provider models, then built-in free models.
+func prioritizeModels(models []string, defaultModel string) []string {
+	if len(models) <= 1 {
+		return models
+	}
+	out := slices.Clone(models)
+	rank := func(id string) int {
+		if defaultModel != "" && id == defaultModel {
+			return 0
+		}
+		if strings.HasPrefix(id, "opencode/") && strings.HasSuffix(id, "-free") {
+			return 2
+		}
+		return 1
+	}
+	slices.SortStableFunc(out, func(a, b string) int {
+		ra, rb := rank(a), rank(b)
+		if ra != rb {
+			return ra - rb
+		}
+		return strings.Compare(a, b)
+	})
+	return out
 }
 func nativeModel(m obj) string {
 	ref := object(m["model"])

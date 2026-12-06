@@ -125,7 +125,10 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	db.SetMaxOpenConns(1)
+	if err = configureSQLite(db, 1); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
 	host, err := localHostID()
 	if err != nil {
 		db.Close()

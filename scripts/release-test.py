@@ -348,7 +348,7 @@ def check_single_provider(args):
             assert result.returncode != 0, result.stdout
         assert (ROOT / "release-install.json").is_file()
         assert not (ROOT / "release-daemon.json").exists()
-        command("install", args.baseline, "--providers", "both", fail="different inputs")
+        command("install", args.baseline, "--providers", "dual-v2", fail="different inputs")
         command("install", args.baseline, "--providers", protocol)
         assert not (ROOT / "runtimes" / runtime).is_symlink()
     else:
@@ -427,11 +427,11 @@ def main():
     parser.add_argument("failed", type=Path)
     parser.add_argument("--previous-control", type=Path)
     parser.add_argument("--runtimes", required=True, type=Path)
-    parser.add_argument("--providers", choices=("v1", "v2", "both"), default="both")
+    parser.add_argument("--providers", choices=("v2", "v2-225", "dual-v2"), default="dual-v2")
     args = parser.parse_args()
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1"
     assert not ROOT.exists() or not list(ROOT.iterdir()), "Supply a fresh isolated root"
-    if args.providers != "both":
+    if args.providers != "dual-v2":
         check_single_provider(args)
         return
     baseline, candidate, incompatible, failed = (

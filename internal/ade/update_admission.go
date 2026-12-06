@@ -50,9 +50,9 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 			http.Error(w, "Daemon 업데이트 중입니다.", http.StatusServiceUnavailable)
 			return
 		}
-		// A preview mutates only the in-memory offer set. Keep its fence while
-		// avoiding a durable mark that would disqualify a safe DB rollback.
-		if !volatileWorkflowOffer(next, r) {
+		// Volatile workflow previews and high-frequency terminal I/O do not mutate
+		// SQLite state; keep the admission fence without a per-keystroke DB write.
+		if !volatileWorkflowOffer(next, r) && !volatileTerminalIO(next, r) {
 			if _, err := a.db.ExecContext(r.Context(), `UPDATE release_activity SET watermark=watermark+1 WHERE id=1`); err != nil {
 				http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
 				return
@@ -118,6 +118,20 @@ func volatileWorkflowOffer(next http.Handler, r *http.Request) bool {
 	case "POST /api/workflows/preview", "DELETE /api/workflows/previews/{preview}",
 		"POST /api/workflows/{workflow}/tasks/{task}/return-preview",
 		"POST /api/workflows/{workflow}/proposals/{proposal}/preview":
+		return true
+	}
+	return false
+}
+
+func volatileTerminalIO(next http.Handler, r *http.Request) bool {
+	mux, ok := next.(*http.ServeMux)
+	if !ok {
+		return false
+	}
+	_, pattern := mux.Handler(r)
+	switch pattern {
+	case "POST /api/workspaces/{workspace}/terminals/{id}/input",
+		"POST /api/workspaces/{workspace}/terminals/{id}/resize":
 		return true
 	}
 	return false

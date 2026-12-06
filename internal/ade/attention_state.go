@@ -171,11 +171,6 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 			http.NotFound(w, r)
 			return
 		}
-		p, release := s.admit(w, row.Provider)
-		if p == nil {
-			return
-		}
-		defer release()
 		lock := s.projectLock(row.Project)
 		if lock == nil {
 			http.NotFound(w, r)
@@ -183,6 +178,11 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 		}
 		lock.RLock()
 		defer lock.RUnlock()
+		p, release := s.admit(w, row.Provider)
+		if p == nil {
+			return
+		}
+		defer release()
 
 		s.mu.Lock()
 		ws, registered := s.projects[row.Project].workspace(row.Workspace)

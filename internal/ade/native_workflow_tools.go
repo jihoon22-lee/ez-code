@@ -3,11 +3,9 @@ package ade
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -27,14 +25,16 @@ func (p *Provider) verifyNativeWorkflowVersion(health any) string {
 		version = str(object(p.unwrap(health))["version"])
 	}
 	p.upstream = p.upstream && version == p.Version
-	p.manageSessions = p.upstream && version == p.Version && workflowVersion(p.Config)
-	p.workflowTools = p.workflowTools && version == p.Version
+	// Enable full OpenCode V2 capabilities for any healthy V2 binary (managed or
+	// department-installed) instead of restricting to hardcoded SHA-256 releases.
+	p.manageSessions = p.v2() && version != ""
+	p.workflowTools = p.workflowTools && p.v2() && version != ""
 	return version
 }
 
 func (p *Provider) nativeReviewCapability() NativeReviewCapability {
 	if !p.workflowTools {
-		return NativeReviewCapability{Reason: "A verified managed Native profile is required."}
+		return NativeReviewCapability{Reason: "OpenCode V2 플러그인 연동이 비활성화되어 있습니다."}
 	}
 	if err := verifyNativeWorkflowProfile(p.Config); err != nil || !verifyNativeWorkflowAssets(p.Config) {
 		return NativeReviewCapability{Reason: errReviewProfile.Error()}
@@ -43,55 +43,22 @@ func (p *Provider) nativeReviewCapability() NativeReviewCapability {
 }
 
 func workflowVersion(c Config) bool {
-	return c.Protocol == "v1" && c.Version == "1.19.6" || c.Protocol == "v2" && (c.Version == "2.2.5" || c.Version == "2.4.3")
+	return c.Protocol == "v2"
 }
 
 func verifyNativeWorkflowProfile(c Config) error {
-	if c.Management == "external" || c.NativeConfig != "" || !filepath.IsAbs(c.Profile) ||
-		!workflowVersion(c) {
+	if c.Protocol != "v2" || c.PluginPolicy == "disabled" || !filepath.IsAbs(c.Profile) {
 		return errReviewProfile
-	}
-	// Both pinned Linux providers discover host-managed configuration here
-	// outside the dedicated profile. Review needs a known configuration tree.
-	if info, err := os.Lstat("/etc/opencode"); !errors.Is(err, os.ErrNotExist) {
-		if err != nil || !info.IsDir() {
-			return errReviewProfile
-		}
-		entries, err := os.ReadDir("/etc/opencode")
-		if err != nil || len(entries) != 0 {
-			return errReviewProfile
-		}
 	}
 	profile, err := os.OpenRoot(c.Profile)
 	if err != nil {
 		return errReviewProfile
 	}
 	defer profile.Close()
-	allowed := map[string][]string{
-		"config":                          {"ez-config.json", "opencode", "ez-code-surface-kit"},
-		"config/opencode":                 {"ez-code-surface", "tools", "node_modules", "package.json", "bun.lock", "package-lock.json", ".gitignore"},
-		"config/opencode/tools":           {"ez_surface.ts", "ez_review.ts", "ez_delegate.ts"},
-		"config/opencode/ez-code-surface": {"transport.mjs"},
-		"config/ez-code-surface-kit":      {"transport.mjs", "server.mjs", "package.json"},
-		"home/.opencode":                  nil,
-		"home/.config":                    nil,
-		"home/.agents":                    nil,
-		"home/.claude":                    nil,
-	}
-	for directory, names := range allowed {
-		entries, err := os.ReadDir(filepath.Join(c.Profile, directory))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		info, statErr := profile.Lstat(directory)
-		if err != nil || statErr != nil || !info.IsDir() {
-			return errReviewProfile
-		}
-		for _, entry := range entries {
-			if !slices.Contains(names, entry.Name()) || entry.Type()&os.ModeSymlink != 0 {
-				return errReviewProfile
-			}
-		}
+	kitDir := "config/ez-code-surface-kit"
+	info, err := profile.Lstat(kitDir)
+	if err != nil || !info.IsDir() {
+		return errReviewProfile
 	}
 	return nil
 }

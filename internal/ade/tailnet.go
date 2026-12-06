@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"tailscale.com/client/local"
 	"tailscale.com/net/tsaddr"
@@ -44,16 +46,37 @@ func tailnetListeners(port int) ([]net.Listener, error) {
 	return result, nil
 }
 func peerLogin(client *local.Client) func(context.Context, string) string {
+	type cachedPeer struct {
+		login   string
+		expires time.Time
+	}
+	var mu sync.Mutex
+	cache := map[string]cachedPeer{}
 	return func(ctx context.Context, remote string) string {
 		addr, err := netip.ParseAddrPort(remote)
 		if err != nil || !tsaddr.IsTailscaleIP(addr.Addr().Unmap()) {
 			return ""
 		}
+		ipKey := addr.Addr().Unmap().String()
+		now := time.Now()
+		mu.Lock()
+		if entry, ok := cache[ipKey]; ok && now.Before(entry.expires) {
+			mu.Unlock()
+			return entry.login
+		}
+		mu.Unlock()
 		who, err := client.WhoIs(ctx, remote)
 		if err != nil || who.Node == nil || who.UserProfile == nil || len(who.Node.Tags) > 0 {
 			return ""
 		}
-		return who.UserProfile.LoginName
+		login := who.UserProfile.LoginName
+		mu.Lock()
+		if len(cache) > 256 {
+			clear(cache)
+		}
+		cache[ipKey] = cachedPeer{login: login, expires: now.Add(60 * time.Second)}
+		mu.Unlock()
+		return login
 	}
 }
 func tailnetTLS(client *local.Client, dns string) *tls.Config {
