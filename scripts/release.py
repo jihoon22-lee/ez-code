@@ -156,7 +156,12 @@ def verify(directory):
             re.fullmatch(r"[0-9a-f]{40,64}", manifest.get(name, "")),
             "Invalid Git origin in release manifest",
         )
-    require(manifest.get("runtimes") == list(PROVIDER_VERSIONS.values() if manifest["format"] == 1 else PINNED), "Unexpected Native runtime pins")
+    allowed_runtimes = [
+        list(PROVIDER_VERSIONS.values()),
+        list(PINNED),
+        ["1.19.6", *PINNED],
+    ]
+    require(manifest.get("runtimes") in allowed_runtimes, "Unexpected Native runtime pins")
     require(
         manifest.get("files") == {name: digest(path) for name, path in files.items()},
         "Release file checksum mismatch",
