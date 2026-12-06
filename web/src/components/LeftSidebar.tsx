@@ -117,9 +117,9 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   async function sessionAction(s: Session, action: "fork" | "archive" | "restore") {
     const prov = providerMap.get(s.provider);
     try {
-      const res = await api<{ key?: string }>(`/api/sessions/${encodeURIComponent(s.key)}/${action}`, {
+      const res = await api<{ key?: string }>(`/api/sessions/${encodeURIComponent(s.key)}/manage`, {
         method: "POST",
-        body: { project: s.project, workspace: s.workspace, epoch: prov?.epoch ?? "", generation },
+        body: { project: s.project, workspace: s.workspace, epoch: prov?.epoch ?? "", generation, action },
       });
       if (action === "fork" && res?.key) {
         openSession(res.key);
@@ -140,9 +140,10 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     if (!renameTarget || !renameText.trim()) return;
     const prov = providerMap.get(renameTarget.provider);
     try {
-      await api(`/api/sessions/${encodeURIComponent(renameTarget.key)}`, {
-        method: "PATCH",
+      await api(`/api/sessions/${encodeURIComponent(renameTarget.key)}/manage`, {
+        method: "POST",
         body: {
+          action: "rename",
           title: renameText.trim(),
           project: renameTarget.project,
           workspace: renameTarget.workspace,
@@ -161,14 +162,15 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     if (!deleteTarget) return;
     const prov = providerMap.get(deleteTarget.provider);
     try {
-      await api(`/api/sessions/${encodeURIComponent(deleteTarget.key)}`, {
-        method: "DELETE",
+      await api(`/api/sessions/${encodeURIComponent(deleteTarget.key)}/manage`, {
+        method: "POST",
         body: {
+          action: "delete",
           project: deleteTarget.project,
           workspace: deleteTarget.workspace,
           epoch: prov?.epoch ?? "",
           generation,
-          confirmTitle: deleteTarget.title,
+          title: deleteTarget.title,
         },
       });
       closeTab(deleteTarget.key);
