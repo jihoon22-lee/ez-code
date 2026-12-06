@@ -45,18 +45,17 @@ func TestScopedNativeReviewReadListAndSearch(t *testing.T) {
 	}
 }
 
-func TestNativeWorkflowProfileRejectsAdditionalConfig(t *testing.T) {
+func TestNativeWorkflowProfileSupportsV2CustomConfigAndRespectsDisabledPolicy(t *testing.T) {
 	profile := t.TempDir()
-	config := Config{Protocol: "v1", Version: "1.19.6", Profile: profile}
+	config := Config{Protocol: "v2", Version: "2.4.3", Profile: profile, NativeConfig: "/custom/opencode.json", Management: "external"}
 	env, ready, err := prepareNativeWorkflowTools(config, "/tmp/native-tool-test.sock", strings.Repeat("a", 32))
 	if err != nil || !ready || len(env) != 4 {
-		t.Fatalf("managed profile availability %v %v", ready, err)
+		t.Fatalf("v2 custom profile availability %v %v (env=%d)", ready, err, len(env))
 	}
-	if err := os.Mkdir(filepath.Join(profile, "config/opencode/plugins"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyNativeWorkflowProfile(config); !errors.Is(err, errReviewProfile) {
-		t.Fatalf("unknown plugin dir accepted: %v", err)
+	disabled := config
+	disabled.PluginPolicy = "disabled"
+	if err := verifyNativeWorkflowProfile(disabled); !errors.Is(err, errReviewProfile) {
+		t.Fatalf("disabled plugin policy accepted: %v", err)
 	}
 }
 

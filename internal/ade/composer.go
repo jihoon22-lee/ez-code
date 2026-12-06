@@ -18,21 +18,32 @@ type promptAttachment struct {
 
 func validAttachments(files []promptAttachment) bool {
 	size := 0
-	if len(files) > 4 {
+	if len(files) > 8 {
 		return false
 	}
 	for _, file := range files {
 		if !surfaceLabel(file.Name) || filepath.Base(file.Name) != file.Name {
 			return false
 		}
-		switch file.Mime {
-		case "image/png", "image/jpeg", "image/gif", "image/webp":
-		default:
-			return false
-		}
 		data, e := base64.StdEncoding.Strict().DecodeString(file.Data)
 		size += len(data)
-		if e != nil || size > 1024*1024 || http.DetectContentType(data) != file.Mime {
+		if e != nil || size > 10<<20 {
+			return false
+		}
+		switch file.Mime {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+			if http.DetectContentType(data) != file.Mime {
+				return false
+			}
+		case "application/pdf":
+			if !strings.HasPrefix(http.DetectContentType(data), "application/pdf") {
+				return false
+			}
+		case "text/plain", "text/markdown", "application/json":
+			if strings.IndexByte(string(data), 0) >= 0 {
+				return false
+			}
+		default:
 			return false
 		}
 	}

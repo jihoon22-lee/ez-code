@@ -83,13 +83,14 @@ func TestPausedEventClientRecoversLatestExecutionRevision(t *testing.T) {
 	go func() { s.events(client, httptest.NewRequest("GET", "/api/events", nil).WithContext(ctx)); close(done) }()
 	waitForRefresh(t, client.entered)
 	s.mu.Lock()
-	for range 540 {
+	total := maxReplayEvents + 30
+	for range total {
 		s.emit("", "execution", obj{"session": "p~s"})
 	}
 	s.mu.Unlock()
 	close(client.resume)
 	waitForRefresh(t, done)
-	if client.frames != 2 || !strings.Contains(client.Body.String(), "id: "+s.generation+":540\nevent: snapshot\n") {
+	if client.frames != 2 || !strings.Contains(client.Body.String(), fmt.Sprintf("id: %s:%d\nevent: snapshot\n", s.generation, total)) {
 		t.Fatal("consumer did not recover the latest snapshot")
 	}
 }

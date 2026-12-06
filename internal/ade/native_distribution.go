@@ -158,10 +158,7 @@ func externalEnvironment(c Config) ([]string, error) {
 	if c.PluginPolicy != "" && c.PluginPolicy != "disabled" && c.PluginPolicy != "managed" {
 		return nil, errors.New("unknown provider plugin policy")
 	}
-	if c.Management != "external" && len(c.AllowEnv) > 0 {
-		return nil, errors.New("inherited environment requires an external provider")
-	}
-	if c.Management == "external" && !filepath.IsAbs(c.NativeConfig) {
+	if c.Management == "external" && c.NativeConfig != "" && !filepath.IsAbs(c.NativeConfig) {
 		return nil, errors.New("external Native config requires an absolute path")
 	}
 	var env []string
@@ -185,28 +182,27 @@ func externalEnvironment(c Config) ([]string, error) {
 
 func (p *Provider) nativeCapabilities() obj {
 	jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
-	additional := p.upstream && p.v2() && p.Version == "2.4.3"
 	reasons := map[string]string{}
 	if !p.manageSessions {
-		reasons["manageSessions"] = "A verified distribution and matching server version are required."
+		reasons["manageSessions"] = "OpenCode V2 서버가 준비되면 활성화됩니다."
 	}
 	if !jobs {
-		reasons["jobs"] = "The job list has not been confirmed by this server."
-	}
-	if !additional {
-		for _, feature := range []string{"jobCancellation", "nativeFirstToken", "modelSpeed"} {
-			reasons[feature] = "Requires a verified OpenCode 2.4.3 server."
-		}
-	} else if !jobs {
+		reasons["jobs"] = "이 OpenCode 버전에서는 백그라운드 Job API가 확인되지 않았습니다."
 		reasons["jobCancellation"] = reasons["jobs"]
 	}
 	speeds := p.choices().speeds
 	if len(speeds) == 0 {
-		reasons["modelSpeed"] = "No available model reported speed metadata."
-	} else {
-		delete(reasons, "modelSpeed")
+		reasons["modelSpeed"] = "속도 메타데이터를 보고한 모델이 없습니다."
 	}
-	return obj{"nativeInputs": p.v2() && p.manageSessions, "reasons": reasons, "jobs": jobs, "jobCancellation": additional && jobs, "nativeFirstToken": additional,
-		"modelSpeed": len(speeds) > 0, "manageSessions": p.manageSessions, "scopedReview": p.nativeReviewCapability(),
-		"verifiedDistribution": p.upstream}
+	return obj{
+		"nativeInputs":         p.v2() && p.manageSessions,
+		"reasons":              reasons,
+		"jobs":                 jobs,
+		"jobCancellation":      jobs,
+		"nativeFirstToken":     p.v2() && p.manageSessions,
+		"modelSpeed":           len(speeds) > 0,
+		"manageSessions":       p.manageSessions,
+		"scopedReview":         p.nativeReviewCapability(),
+		"verifiedDistribution": p.upstream,
+	}
 }

@@ -26,7 +26,7 @@ const (
 	surfaceRetained         = 256
 	surfaceMessageLimit     = 4
 	surfaceLifetime         = 30 * 24 * time.Hour
-	surfaceFormLifetime     = 3 * time.Minute
+	surfaceFormLifetime     = 30 * time.Minute
 )
 
 var (
@@ -44,17 +44,18 @@ type surfaceOwner struct {
 }
 
 type generatedSurface struct {
-	Call     string `json:"call,omitempty"`
-	ID       string `json:"id"`
-	Session  string `json:"session"`
-	Message  string `json:"message"`
-	Kind     string `json:"kind"`
-	Title    string `json:"title"`
-	Fallback string `json:"fallback"`
-	State    string `json:"state"`
-	Created  int64  `json:"created"`
-	Version  string `json:"version,omitempty"`
-	Messages []obj  `json:"messages"`
+	Call     string           `json:"call,omitempty"`
+	ID       string           `json:"id"`
+	Session  string           `json:"session"`
+	Message  string           `json:"message"`
+	Kind     string           `json:"kind"`
+	Title    string           `json:"title"`
+	Fallback string           `json:"fallback"`
+	State    string           `json:"state"`
+	Created  int64            `json:"created"`
+	Version  string           `json:"version,omitempty"`
+	Document *surfaceDocument `json:"document,omitempty"`
+	Messages []obj            `json:"messages"`
 }
 
 type pendingSurface struct {
@@ -521,7 +522,9 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 		} else if !doc.valid() {
 			return nil, errSurfaceDocument
 		}
+		docCopy := doc
 		item.Session, item.Kind, item.Title, item.Fallback = owner.Session, doc.Kind, doc.Title, doc.Fallback
+		item.Document = &docCopy
 		item.Messages = generatedSurfaceMessages(item.ID, doc, false)
 		indices[item.ID] = len(surfaces)
 		surfaces = append(surfaces, item)
@@ -540,6 +543,8 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 				continue
 			}
 			item := active.surface
+			docCopy := active.doc
+			item.Document = &docCopy
 			item.Messages = generatedSurfaceMessages(item.ID, active.doc, true)
 			if index, ok := indices[id]; ok {
 				surfaces[index] = item

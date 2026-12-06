@@ -47,7 +47,7 @@ func TestProviderProcessGroupCleanup(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			p, err := startProvider(ctx, Config{ID: "fixture", Protocol: "v1", Executable: launcher, Profile: workspace}, workspace, "http://127.0.0.1", nil)
+			p, err := startProvider(ctx, Config{ID: "fixture", Protocol: "v2", Executable: launcher, Profile: workspace}, workspace, "http://127.0.0.1", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,8 +131,8 @@ func TestProviderProcessFixture(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /global/health", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "{}")
+	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"version":"2.4.3"}}`)
 	})
 	t.Fatal(http.ListenAndServe(net.JoinHostPort("127.0.0.1", args[4]), mux))
 }

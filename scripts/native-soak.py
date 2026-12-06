@@ -29,7 +29,7 @@ import uuid
 
 from provider_registry import selected_versions
 
-VERSIONS = selected_versions("both")
+VERSIONS = selected_versions("dual-v2")
 LONG_TITLES = {"v2-225": "OpenCode 2.2.5 indexed history fixture", "v1": "V1 indexed history fixture", "v2": "V2 indexed history fixture"}
 MARKERS = re.compile(r"FX(\d{6})\|")
 RING_LIMIT = 512
@@ -911,7 +911,7 @@ if __name__ == "__main__":
     parser.add_argument("--sample-ms", type=int, default=3000)
     parser.add_argument("--fd-tolerance", type=int, default=8)
     parser.add_argument("--bounded", action="store_true")
-    parser.add_argument("--providers", choices=("both", "dual-v2"), default="both")
+    parser.add_argument("--providers", choices=("dual-v2", "v2"), default="dual-v2")
     args = parser.parse_args()
     VERSIONS = selected_versions(args.providers)
     args.checkout = args.checkout.resolve()

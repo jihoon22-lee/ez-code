@@ -80,7 +80,7 @@ targets = []
 if args.external:
     targets.append((args.external, args.protocol, args.native_version))
 elif args.providers or original_config is None:
-    targets = [TARGETS[key] for key in PRESETS[args.providers or "both"]]
+    targets = [TARGETS[key] for key in PRESETS[args.providers or "dual-v2"]]
 else:
     # Refresh only recognized managed installations. Preserve operator registrations.
     for ident, protocol, version in TARGETS.values():

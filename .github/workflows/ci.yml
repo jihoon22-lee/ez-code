@@ -92,6 +92,5 @@ jobs:
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
         run: |
           fixtures=$(mktemp -d)
-          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers both
           EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers dual-v2
           ./scripts/release-smoke --runtimes "$fixtures/runtimes"

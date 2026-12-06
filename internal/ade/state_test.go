@@ -42,7 +42,7 @@ func TestNativeEventReplay(t *testing.T) {
 }
 func TestStaleCursorGetsSnapshot(t *testing.T) {
 	s := newState()
-	for i := 0; i < 520; i++ {
+	for i := 0; i < maxReplayEvents+20; i++ {
 		s.emit("", "resync", nil)
 	}
 	r := httptest.NewRequest("GET", "/api/events", nil)

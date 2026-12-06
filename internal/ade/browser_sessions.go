@@ -31,11 +31,17 @@ type browserSession struct {
 // Only token hashes go into the Gateway's private database. The independent
 // daemon can keep working while the Gateway closes every stream of a revoked
 // browser. In-flight API requests share the same revocation signal.
+type cachedBrowserSession struct {
+	id      string
+	expires int64
+}
+
 type browserSessions struct {
-	db   *sql.DB
-	root string
-	mu   sync.Mutex
-	live map[string]map[*http.Request]context.CancelFunc
+	db    *sql.DB
+	root  string
+	mu    sync.Mutex
+	live  map[string]map[*http.Request]context.CancelFunc
+	cache map[string]cachedBrowserSession
 }
 
 func browserDigest(secret string) string {
@@ -56,8 +62,11 @@ func openBrowserSessions(root string) (*browserSessions, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	b := &browserSessions{db: db, root: root, live: make(map[string]map[*http.Request]context.CancelFunc)}
+	if err = configureSQLite(db, 1); err != nil {
+		db.Close()
+		return nil, err
+	}
+	b := &browserSessions{db: db, root: root, live: make(map[string]map[*http.Request]context.CancelFunc), cache: make(map[string]cachedBrowserSession)}
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS browser_sessions(
 		id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
 		created INTEGER NOT NULL, expires INTEGER NOT NULL, legacy INTEGER NOT NULL)`)
@@ -180,18 +189,26 @@ func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (str
 		http.Error(w, "로그인이 필요합니다.", 401)
 		return "", nil, nil, false
 	}
+	digest := browserDigest(cookie.Value)
+	now := time.Now().Unix()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var id string
 	var expires int64
-	err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", browserDigest(cookie.Value), time.Now().Unix()).Scan(&id, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
-		http.Error(w, "로그인이 필요합니다.", 401)
-		return "", nil, nil, false
-	}
-	if err != nil {
-		http.Error(w, "브라우저 권한을 확인할 수 없습니다.", 503)
-		return "", nil, nil, false
+	if cached, ok := b.cache[digest]; ok && cached.expires > now {
+		id, expires = cached.id, cached.expires
+	} else {
+		delete(b.cache, digest)
+		err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", digest, now).Scan(&id, &expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "로그인이 필요합니다.", 401)
+			return "", nil, nil, false
+		}
+		if err != nil {
+			http.Error(w, "브라우저 권한을 확인할 수 없습니다.", 503)
+			return "", nil, nil, false
+		}
+		b.cache[digest] = cachedBrowserSession{id: id, expires: expires}
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), time.Unix(expires, 0))
 	if b.live[id] == nil {
@@ -215,6 +232,11 @@ func (b *browserSessions) revoke(ctx context.Context, id string) error {
 	defer b.mu.Unlock()
 	if _, err := b.db.ExecContext(ctx, "DELETE FROM browser_sessions WHERE id=?", id); err != nil {
 		return err
+	}
+	for digest, cached := range b.cache {
+		if cached.id == id {
+			delete(b.cache, digest)
+		}
 	}
 	for _, cancel := range b.live[id] {
 		cancel()

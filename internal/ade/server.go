@@ -150,6 +150,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		mux.HandleFunc("POST /ipc/test-model/release", func(w http.ResponseWriter, r *http.Request) { barrier.release(); w.WriteHeader(204) })
 	}
 	mux.HandleFunc("POST /api/providers/{id}/{action}", s.providerAction(ctx, demoDir, model))
+	s.providerCRUDRoutes(mux, ctx, demoDir, model)
+	s.contextInspectorRoutes(mux)
 	s.projectRoutes(mux, ctx)
 	s.importRoutes(mux)
 	mux.HandleFunc("POST /api/github/repositories", searchRepositories)
@@ -434,7 +436,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			Attachments                                            []promptAttachment
 			Native                                                 nativePromptOptions
 		}
-		if !inputLimit(w, r, &in, 2<<20) {
+		if !inputLimit(w, r, &in, 16<<20) {
 			return
 		}
 		structured := len(in.Native.References) > 0 || in.Native.Delivery != ""
@@ -442,7 +444,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.Error(w, errNativeInput.Error(), 400)
 			return
 		}
-		if !validAttachments(in.Attachments) || len(in.Text) > 65536 || len(in.Attachments) > 0 && in.RequestID == "" {
+		if !validAttachments(in.Attachments) || len(in.Text) > 256<<10 || len(in.Attachments) > 0 && in.RequestID == "" {
 			http.Error(w, "메시지와 첨부 크기 또는 형식을 확인하세요.", 400)
 			return
 		}
@@ -606,7 +608,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		w.WriteHeader(204)
 	})
-	go s.drainQueue(ctx)
+	s.background.Go(func() { s.drainQueue(ctx) })
 	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
@@ -618,6 +620,18 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 }
 func nativeError(w http.ResponseWriter, err error) {
 	log.Printf("native API: %v", err)
+	status, detail := nativeErrorDetail(err)
+	if detail != "" {
+		code := http.StatusBadGateway
+		switch status {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusPaymentRequired,
+			http.StatusForbidden, http.StatusNotFound, http.StatusConflict,
+			http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			code = status
+		}
+		http.Error(w, "Provider 오류: "+detail, code)
+		return
+	}
 	http.Error(w, "Provider 요청에 실패했습니다.", 502)
 }
 
