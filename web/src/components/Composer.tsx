@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
   ArrowUp,
   Cpu,
   FileText,
@@ -13,7 +14,8 @@ import {
   Zap,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import type { Provider, Session } from "../lib/types";
+import { buildNativePromptBody, buildQueueMutation, parseQueueResponse } from "../lib/contracts";
+import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { useAppStore } from "../store/app-store";
@@ -31,16 +33,10 @@ interface AttachedFile {
 }
 
 interface WorkspaceCatalog {
-  commands: { name: string; description?: string }[];
-  skills: { name: string; description?: string }[];
-  agents: { id: string; name?: string; description?: string }[];
+  commands: { id: string; name: string; description?: string }[];
+  skills: { id: string; name: string; description?: string }[];
+  agents: { id: string; name: string; description?: string }[];
   files: string[];
-}
-
-interface QueueItem {
-  id: string;
-  text: string;
-  created: number;
 }
 
 export function Composer({
@@ -100,29 +96,41 @@ export function Composer({
     if (offline) return;
     let alive = true;
     Promise.all([
+      api<{ agent?: { id: string; name: string }[]; command?: { id: string; name: string }[]; skill?: { id: string; name: string }[] }>(
+        `/api/sessions/${encodeURIComponent(session.key)}/native-choices`,
+      ).catch(() => null),
       api<{ commands?: { name: string; description?: string }[]; skills?: { name: string; description?: string }[]; agents?: { name: string; description?: string }[] }>(
         `/api/sessions/${encodeURIComponent(session.key)}/extensions`,
       ).catch(() => null),
       api<{ entries?: { path: string; kind: string }[] }>(
         `/api/workspaces/${encodeURIComponent(session.workspace)}/files?limit=200`,
       ).catch(() => null),
-    ]).then(([ext, filesRes]) => {
+    ]).then(([nativeChoices, ext, filesRes]) => {
       if (!alive) return;
+      const commands = nativeChoices?.command
+        ? nativeChoices.command.map((c) => ({ id: c.id, name: c.name }))
+        : (ext?.commands ?? []).map((c) => ({ id: c.name, name: c.name, description: c.description }));
+      const skills = nativeChoices?.skill
+        ? nativeChoices.skill.map((s) => ({ id: s.id, name: s.name }))
+        : (ext?.skills ?? []).map((s) => ({ id: s.name, name: s.name, description: s.description }));
+      const agents = nativeChoices?.agent
+        ? nativeChoices.agent.map((a) => ({ id: a.id, name: a.name }))
+        : (ext?.agents ?? []).map((a) => ({ id: a.name, name: a.name, description: a.description }));
       setCatalog({
-        commands: ext?.commands ?? [],
-        skills: ext?.skills ?? [],
-        agents: (ext?.agents ?? []).map((a) => ({ id: a.name, description: a.description })),
+        commands,
+        skills,
+        agents,
         files: (filesRes?.entries ?? []).filter((e) => e.kind === "file").map((e) => e.path),
       });
     });
     return () => { alive = false; };
   }, [session.key, session.workspace, offline]);
 
-  // Fetch queue only when running or after queue mutation (no blind 3s polling!)
+  // Fetch queue on session change / status change / mutation
   const refreshQueue = async () => {
     try {
-      const res = await api<{ items?: QueueItem[] }>(`/api/sessions/${encodeURIComponent(session.key)}/queue`);
-      setQueue(res.items ?? []);
+      const raw = await api<unknown>(`/api/sessions/${encodeURIComponent(session.key)}/queue`);
+      setQueue(parseQueueResponse(raw));
     } catch { /* ignore */ }
   };
 
@@ -135,13 +143,13 @@ export function Composer({
     if (!acQuery) return [];
     const term = acQuery.term.toLowerCase();
     if (acQuery.trigger === "/") {
-      const cmds = catalog.commands.map((c) => ({ kind: "command" as const, value: c.name, desc: c.description || "명령" }));
-      const skills = catalog.skills.map((s) => ({ kind: "skill" as const, value: s.name, desc: s.description || "Skill" }));
-      return [...cmds, ...skills].filter((i) => i.value.toLowerCase().includes(term)).slice(0, 10);
+      const cmds = catalog.commands.map((c) => ({ kind: "command" as const, value: c.id, label: c.name, desc: c.description || "명령" }));
+      const skills = catalog.skills.map((s) => ({ kind: "skill" as const, value: s.id, label: s.name, desc: s.description || "Skill" }));
+      return [...cmds, ...skills].filter((i) => i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term)).slice(0, 10);
     }
-    const agents = catalog.agents.map((a) => ({ kind: "agent" as const, value: a.id, desc: a.description || "에이전트" }));
-    const files = catalog.files.map((f) => ({ kind: "file" as const, value: f, desc: "파일" }));
-    return [...agents, ...files].filter((i) => i.value.toLowerCase().includes(term)).slice(0, 10);
+    const agents = catalog.agents.map((a) => ({ kind: "agent" as const, value: a.id, label: a.name, desc: a.description || "에이전트" }));
+    const files = catalog.files.map((f) => ({ kind: "file" as const, value: f, label: f, desc: "파일" }));
+    return [...agents, ...files].filter((i) => i.value.toLowerCase().includes(term) || i.label.toLowerCase().includes(term)).slice(0, 10);
   }, [acQuery, catalog]);
 
   function updateAutocomplete(value: string, cursor: number) {
@@ -251,14 +259,14 @@ export function Composer({
       if (running && runningSendMode === "queue") {
         await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
           method: "POST",
-          body: {
-            text,
-            requestId: requestId(),
-            project: session.project,
-            workspace: session.workspace,
+          body: buildQueueMutation({
+            id: requestId(),
+            session,
             epoch: provider.epoch,
             generation,
-          },
+            action: "add",
+            text,
+          }),
         });
         clearDraft(session.key);
         setReferences([]);
@@ -267,47 +275,29 @@ export function Composer({
         return;
       }
 
-      // Check slash command (e.g. "/compact ...")
+      // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
+      const refsToSend: { kind: "file" | "agent" | "skill" | "command"; value: string }[] = [...references];
+      let promptText = text;
       if (!running && text.startsWith("/")) {
         const [cmdToken, ...rest] = text.slice(1).split(/\s+/);
-        if (catalog.commands.some((c) => c.name === cmdToken)) {
-          await api(`/api/sessions/${encodeURIComponent(session.key)}/command`, {
-            method: "POST",
-            body: {
-              command: cmdToken,
-              arguments: rest.join(" "),
-              requestId: requestId(),
-              project: session.project,
-              workspace: session.workspace,
-              epoch: provider.epoch,
-              generation,
-            },
-          });
-          clearDraft(session.key);
-          onSent?.();
-          return;
+        const matchedCmd = catalog.commands.find((c) => c.id === cmdToken || c.name === cmdToken);
+        if (matchedCmd) {
+          refsToSend.push({ kind: "command", value: matchedCmd.id });
+          promptText = rest.join(" ").trim() || text;
         }
       }
 
       // Standard prompt or Steer while running
-      const nativeRefs = references.map((r) => ({ kind: r.kind, value: r.value }));
-      const body: Record<string, unknown> = {
-        text,
+      const body = buildNativePromptBody({
+        text: promptText,
         requestId: requestId(),
-        project: session.project,
-        workspace: session.workspace,
+        session,
         epoch: provider.epoch,
         generation,
-      };
-      if (attachments.length > 0) {
-        body.attachments = attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data }));
-      }
-      if (nativeRefs.length > 0 || (running && runningSendMode === "steer")) {
-        body.native = {
-          references: nativeRefs,
-          delivery: running && runningSendMode === "steer" ? "steer" : undefined,
-        };
-      }
+        attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
+        references: refsToSend,
+        delivery: running && runningSendMode === "steer" ? "steer" : undefined,
+      });
       await api(`/api/sessions/${encodeURIComponent(session.key)}/prompt`, { method: "POST", body });
       clearDraft(session.key);
       setAttachments([]);
@@ -320,11 +310,25 @@ export function Composer({
     }
   }
 
-  async function removeQueueItem(id: string) {
+  async function mutateQueueItem(item: QueueItem, action: "remove" | "up" | "down" | "resume") {
+    if (!provider) return;
     try {
-      await api(`/api/sessions/${encodeURIComponent(session.key)}/queue/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
+        method: "POST",
+        body: buildQueueMutation({
+          id: item.id,
+          session,
+          epoch: provider.epoch,
+          generation,
+          action,
+          revision: item.revision,
+        }),
+      });
       await refreshQueue();
-    } catch { /* ignore */ }
+    } catch (err) {
+      toast("대기열 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+      await refreshQueue();
+    }
   }
 
   const variants = session.model && provider?.variants ? provider.variants[session.model] ?? [] : [];
@@ -337,13 +341,33 @@ export function Composer({
           <div className="text-[11px] font-semibold text-dim flex items-center gap-1.5">
             <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length})
           </div>
-          {queue.map((q) => (
-            <div key={q.id} className="flex items-center gap-2 text-[12px] bg-panel2/60 rounded px-2 py-1">
+          {queue.map((q, idx) => (
+            <div key={q.id} className="flex items-center gap-1.5 text-[12px] bg-panel2/60 rounded px-2 py-1">
               <span className="flex-1 truncate text-text">{q.text}</span>
+              {idx > 0 && (
+                <button
+                  type="button"
+                  aria-label="대기열 위로 이동"
+                  onClick={() => void mutateQueueItem(q, "up")}
+                  className="text-faint hover:text-text cursor-pointer"
+                >
+                  <ArrowUp size={12} />
+                </button>
+              )}
+              {idx < queue.length - 1 && (
+                <button
+                  type="button"
+                  aria-label="대기열 아래로 이동"
+                  onClick={() => void mutateQueueItem(q, "down")}
+                  className="text-faint hover:text-text cursor-pointer"
+                >
+                  <ArrowDown size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="대기열 항목 삭제"
-                onClick={() => void removeQueueItem(q.id)}
+                onClick={() => void mutateQueueItem(q, "remove")}
                 className="text-faint hover:text-danger cursor-pointer"
               >
                 <X size={12} />

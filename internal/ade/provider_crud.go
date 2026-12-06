@@ -376,6 +376,18 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		delete(s.controls, id)
 		delete(s.providers, id)
 		delete(s.health, id)
+		delete(s.cacheDirty, id)
+		for key, row := range s.sessions {
+			if row.Provider == id {
+				s.removeSession(key)
+				delete(s.liveReasoning, key)
+			}
+		}
+		for scopeKey := range s.scopeLocks {
+			if strings.HasPrefix(scopeKey, id+"~") {
+				delete(s.scopeLocks, scopeKey)
+			}
+		}
 		s.emit("", "providers", s.providerViews())
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)

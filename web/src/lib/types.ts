@@ -145,6 +145,12 @@ export interface Message {
   parts?: ConversationPart[];
 }
 
+export interface AttentionCondition {
+  key: string;
+  op: "eq" | "neq";
+  value: unknown;
+}
+
 export interface AttentionOption {
   label: string;
   description?: string;
@@ -152,20 +158,28 @@ export interface AttentionOption {
 }
 
 export interface AttentionField {
-  id: string;
-  label: string;
+  key: string;
+  title: string;
   description?: string;
-  type: string;
+  type: "string" | "multiselect" | "boolean" | "number" | "integer" | "external" | string;
   required?: boolean;
+  hidden?: boolean;
   multiple?: boolean;
   custom?: boolean;
+  placeholder?: string;
+  format?: string;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
   options?: AttentionOption[];
   default?: unknown;
-  visibleWhen?: Record<string, unknown>;
+  when?: AttentionCondition[];
 }
 
 export interface AttentionItem {
   id: string;
+  native?: string;
   kind: "permission" | "question" | "form";
   session: string;
   project: string;
@@ -176,14 +190,23 @@ export interface AttentionItem {
   status: string;
   message?: string;
   call?: string;
-  title?: string;
-  description?: string;
-  permission?: string;
-  patterns?: string[];
-  alwaysScope?: string;
-  externalUrl?: string;
-  fields?: AttentionField[];
-  created?: number;
+  title: string;
+  resources: string[];
+  saveResources?: string[];
+  decisions: string[];
+  fields: AttentionField[];
+}
+
+export interface QueueItem {
+  id: string;
+  session: string;
+  project: string;
+  workspace: string;
+  epoch: string;
+  generation: string;
+  text: string;
+  state: string;
+  revision: number;
 }
 
 export interface SurfaceDocument {
@@ -199,20 +222,46 @@ export interface SurfaceDocument {
 }
 
 export interface SurfaceBlock {
-  kind: "text" | "metric" | "checklist" | "chart" | "table" | "reference";
-  title?: string;
+  kind:
+    | "heading"
+    | "text"
+    | "markdown"
+    | "card"
+    | "status"
+    | "metric"
+    | "badge"
+    | "finding"
+    | "tool"
+    | "workflow"
+    | "file"
+    | "diff"
+    | "code"
+    | "progress"
+    | "comparison"
+    | "bar"
+    | "line"
+    | "pie"
+    | "series"
+    | "checklist";
+  label: string;
   text?: string;
-  value?: string;
-  unit?: string;
-  delta?: string;
-  items?: { label: string; done?: boolean; note?: string }[];
-  chartType?: "bar" | "line";
-  labels?: string[];
-  series?: { name: string; values: number[]; unit?: string }[];
-  columns?: string[];
-  rows?: string[][];
   path?: string;
-  diff?: boolean;
+  value?: number;
+  points?: { label: string; value: number }[];
+  items?: { label: string; done: boolean }[];
+  labels?: string[];
+  unit?: string;
+  series?: { label: string; values: number[] }[];
+}
+
+export interface ImportCandidate {
+  native?: string;
+  directory: string;
+  title: string;
+  projectName?: string;
+  updated?: number;
+  available: boolean;
+  registered: boolean;
 }
 
 export interface GeneratedSurfaceEntry {

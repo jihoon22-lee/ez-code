@@ -19,6 +19,16 @@ export interface StreamDeltaPayload {
   unverified?: boolean;
 }
 
+export interface StreamSnapshotPayload {
+  key: string;
+  providerEpoch?: string;
+  id: string;
+  role?: "assistant" | "user" | "event" | "workflow";
+  text: string;
+  truncated?: boolean;
+  unverified?: boolean;
+}
+
 export interface SessionDetailNotice {
   key: string;
   messageID?: string;
@@ -26,24 +36,32 @@ export interface SessionDetailNotice {
 }
 
 type StreamListeners = {
+  textSnapshot: Set<(e: StreamSnapshotPayload) => void>;
   textDelta: Set<(e: StreamDeltaPayload) => void>;
   reasoningDelta: Set<(e: StreamDeltaPayload) => void>;
   toolUpdate: Set<(e: LiveToolUpdate) => void>;
   detail: Set<(e: SessionDetailNotice) => void>;
   surface: Set<(e: { session: string; id: string }) => void>;
   workflow: Set<() => void>;
+  resync: Set<() => void>;
 };
 
 const listeners: StreamListeners = {
+  textSnapshot: new Set(),
   textDelta: new Set(),
   reasoningDelta: new Set(),
   toolUpdate: new Set(),
   detail: new Set(),
   surface: new Set(),
   workflow: new Set(),
+  resync: new Set(),
 };
 
 export const streamBus = {
+  onTextSnapshot(fn: (e: StreamSnapshotPayload) => void) {
+    listeners.textSnapshot.add(fn);
+    return () => { listeners.textSnapshot.delete(fn); };
+  },
   onTextDelta(fn: (e: StreamDeltaPayload) => void) {
     listeners.textDelta.add(fn);
     return () => { listeners.textDelta.delete(fn); };
@@ -67,6 +85,10 @@ export const streamBus = {
   onWorkflow(fn: () => void) {
     listeners.workflow.add(fn);
     return () => { listeners.workflow.delete(fn); };
+  },
+  onResync(fn: () => void) {
+    listeners.resync.add(fn);
+    return () => { listeners.resync.delete(fn); };
   },
 };
 
@@ -172,6 +194,15 @@ export function connectEventStream(sessionKeys: string[]) {
     } catch { /* ignore malformed frame */ }
   });
 
+  es.addEventListener("resync", (ev) => {
+    try {
+      const snap = JSON.parse((ev as MessageEvent).data) as StateSnapshot;
+      useAppStore.getState().applySnapshot(snap);
+      void useAppStore.getState().refreshAttention();
+      for (const fn of listeners.resync) fn();
+    } catch { /* ignore malformed frame */ }
+  });
+
   es.addEventListener("providers", (ev) => {
     try {
       const providers = JSON.parse((ev as MessageEvent).data) as Provider[];
@@ -211,6 +242,15 @@ export function connectEventStream(sessionKeys: string[]) {
 
   es.addEventListener("attention", () => {
     void useAppStore.getState().refreshAttention();
+  });
+
+  es.addEventListener("text", (ev) => {
+    try {
+      const data = JSON.parse((ev as MessageEvent).data) as StreamSnapshotPayload;
+      if (data && data.key && data.id) {
+        for (const fn of listeners.textSnapshot) fn(data);
+      }
+    } catch { /* ignore */ }
   });
 
   es.addEventListener("text-delta", (ev) => {

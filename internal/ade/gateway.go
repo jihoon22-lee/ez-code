@@ -41,8 +41,21 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 		host := r.Host
 		origin := "http://" + host
 		if tailnet {
-			origin = "https://" + net.JoinHostPort(g.cfg.DNS, strconv.Itoa(g.cfg.Public))
-			if origin != "https://"+host || !equal(g.identify(r.Context(), r.RemoteAddr), g.cfg.Owner) {
+			expectedHost := net.JoinHostPort(g.cfg.DNS, strconv.Itoa(g.cfg.Public))
+			if g.cfg.Public == 443 {
+				origin = "https://" + g.cfg.DNS
+				if host != g.cfg.DNS && host != expectedHost {
+					http.Error(w, "접근 권한이 없습니다.", 403)
+					return
+				}
+			} else {
+				origin = "https://" + expectedHost
+				if host != expectedHost {
+					http.Error(w, "접근 권한이 없습니다.", 403)
+					return
+				}
+			}
+			if !equal(g.identify(r.Context(), r.RemoteAddr), g.cfg.Owner) {
 				http.Error(w, "접근 권한이 없습니다.", 403)
 				return
 			}
@@ -76,9 +89,14 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 	})
 }
 func daemonTransport() *http.Transport {
-	return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket())
-	}}
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket())
+		},
+		MaxIdleConns:        128,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     90 * time.Second,
+	}
 }
 
 const ipcVersion = 1
@@ -95,7 +113,7 @@ func ReleaseContract() IPCReleaseContract {
 	return IPCReleaseContract{ipcVersion, slices.Clone(daemonFeatures), slices.Clone(gatewayFeatures)}
 }
 
-var gatewayFeatures = []string{"sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "prompt-receipts", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management"}
+var gatewayFeatures = []string{"sse", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "v040-ide-tools"}
 
 func checkIPC(ctx context.Context, tr *http.Transport) error {
 	client := http.Client{Transport: tr, Timeout: 8 * time.Second}
@@ -143,12 +161,22 @@ func Gateway(ctx context.Context, dist string) error {
 		return err
 	}
 	target, _ := url.Parse("http://daemon")
-	proxy := &httputil.ReverseProxy{Transport: tr, FlushInterval: -1, Rewrite: func(p *httputil.ProxyRequest) {
-		p.SetURL(target)
-		p.Out.Header.Del("Authorization")
-		p.Out.Header.Del("Cookie")
-		p.Out.Header.Del("Tailscale-User-Login")
-	}}
+	proxy := &httputil.ReverseProxy{
+		Transport:     tr,
+		FlushInterval: -1,
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.SetURL(target)
+			p.Out.Header.Del("Authorization")
+			p.Out.Header.Del("Cookie")
+			p.Out.Header.Del("Tailscale-User-Login")
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() != nil {
+				return
+			}
+			http.Error(w, "Daemon에 연결할 수 없습니다. 잠시 후 다시 시도하세요.", http.StatusBadGateway)
+		},
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", proxy)
 	mux.Handle("/", http.FileServer(http.Dir(dist)))
@@ -174,8 +202,8 @@ func Gateway(ctx context.Context, dist string) error {
 	defer browsers.db.Close()
 	ts := new(local.Client)
 	g := gate{cfg: cfg, browsers: browsers, identify: peerLogin(ts)}
-	a := http.Server{Handler: g.handler(mux, false), ReadHeaderTimeout: 5 * time.Second}
-	z := http.Server{Handler: g.handler(mux, true), ReadHeaderTimeout: 5 * time.Second}
+	a := http.Server{Handler: g.handler(mux, false), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
+	z := http.Server{Handler: g.handler(mux, true), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
 	defer a.Close()
 	defer z.Close()
 	fail := make(chan error, 1+len(listeners))

@@ -284,7 +284,7 @@ func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
 }
 
 func queryProviderExtensions(ctx context.Context, p *Provider, directory string) obj {
-	q := "?directory=" + url.QueryEscape(directory)
+	q := "?location%5Bdirectory%5D=" + url.QueryEscape(directory)
 	mcps := []extensionItem{}
 	skills := []extensionItem{}
 	plugins := []extensionItem{}

@@ -345,10 +345,12 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		probe, finish := context.WithTimeout(ctx, 10*time.Second)
 		check := exec.CommandContext(probe, c.Executable, "--version")
 		check.Env = cmd.Env
-		check.Dir = workspace
+		check.Dir = cmdDir
 		raw, err := check.Output()
 		finish()
-		reported := strings.TrimPrefix(strings.TrimSpace(string(raw)), "opencode v")
+		reported := strings.TrimSpace(string(raw))
+		reported = strings.TrimPrefix(reported, "opencode v")
+		reported = strings.TrimPrefix(reported, "v")
 		if err != nil || reported != c.Version {
 			return nil, errors.New("external CLI version differs from registration")
 		}
@@ -535,7 +537,7 @@ func (p *Provider) modelChoices(v any) []string {
 			return
 		}
 		id := provider + "/" + model
-		if p.NativeConfig != "" || id == "demo/demo" {
+		if p.NativeConfig != "" || os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1" || id == "demo/demo" {
 			ids = append(ids, id)
 		}
 	}
