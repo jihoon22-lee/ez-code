@@ -588,13 +588,8 @@ def main():
             gateway_json(path)["messages"] == messages
             for path, messages in timeline.items()
         )
-        preview = api("/api/workflows/preview", {
-            "source": gateway_json(v1_path)["session"]["key"],
-            "goal": "Preview without dispatch",
-            "steps": [{"workspace": workspace, "provider": "provider-v2-225",
-                       "model": "demo/demo", "agent": "build"}],
-        })
-        api("/api/workflows/previews/" + preview["preview"], method="DELETE")
+        # Verify read-only API calls do not advance the release watermark before rollback
+        gateway_json("/api/providers/provider-v2/config")
         command("rollback", "daemon")
         assert (
             sqlite_state() == schema

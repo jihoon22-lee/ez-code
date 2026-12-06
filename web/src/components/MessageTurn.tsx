@@ -240,29 +240,29 @@ export const MessageTurn = memo(function MessageTurn({
         highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
       )}
     >
-      <div className="flex items-center gap-2 mb-1.5">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5">
         <div className="h-5 w-5 rounded bg-panel2 border border-border flex items-center justify-center text-accent shrink-0">
           <Terminal size={11} />
         </div>
-        <span className="text-[12px] font-semibold text-text">{assistantLabel}</span>
+        <span className="text-[12px] font-semibold text-text whitespace-nowrap shrink-0">{assistantLabel}</span>
         {message.model && (
-          <span className="text-[11px] font-mono text-faint truncate max-w-[200px]">{message.model}</span>
+          <span className="hidden sm:inline text-[11px] font-mono text-faint truncate max-w-[180px]">{message.model}</span>
         )}
         {message.created ? (
-          <span className="text-[11px] text-faint">{formatClockTime(message.created)}</span>
+          <span className="text-[11px] text-faint whitespace-nowrap shrink-0">{formatClockTime(message.created)}</span>
         ) : null}
         {message.usage && message.usage.total ? (
-          <span className="text-[10.5px] font-mono text-faint ml-1">
+          <span className="text-[10.5px] font-mono text-faint whitespace-nowrap shrink-0">
             {formatTokens(message.usage.total)} tok
           </span>
         ) : null}
-        <div className="ml-auto flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <div className="ml-auto flex items-center gap-1 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           {message.text && (
             <button
               type="button"
               onClick={copyMessage}
               title="메시지 복사"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0"
             >
               {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
               <span>{copied ? "복사됨" : "복사"}</span>
@@ -273,7 +273,7 @@ export const MessageTurn = memo(function MessageTurn({
               type="button"
               onClick={() => onRetry(message.id, "")}
               title="직전 질문 다시 시도"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0"
             >
               <RotateCcw size={11} />
               <span>재시도</span>

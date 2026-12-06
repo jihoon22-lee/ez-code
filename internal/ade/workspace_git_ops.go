@@ -401,9 +401,22 @@ func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func validGitShortOID(s string) bool {
+	if len(s) < 7 || len(s) > 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *State) gitCommitDiff(w http.ResponseWriter, r *http.Request) {
 	hash := strings.TrimSpace(r.PathValue("hash"))
-	if len(hash) < 7 || len(hash) > 40 || !validGitOID(hash) {
+	if !validGitShortOID(hash) {
 		http.Error(w, "올바른 커밋 해시를 확인하세요.", http.StatusBadRequest)
 		return
 	}
