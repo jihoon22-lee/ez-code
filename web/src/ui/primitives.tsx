@@ -13,12 +13,14 @@ export function Button({
   variant?: ButtonVariant;
   size?: ButtonSize;
 }) {
+  const hasHidden = typeof className === "string" && /\bhidden\b/.test(className);
   return (
     <button
       type={props.type ?? "button"}
       {...props}
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap select-none transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed",
+        !hasHidden && "inline-flex",
+        "items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap select-none transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed",
         size === "xs" && "h-6 px-2 text-[11.5px]",
         size === "sm" && "h-8 px-2.5 text-[12.5px]",
         size === "md" && "h-9 px-3.5 text-[13px]",
@@ -37,12 +39,14 @@ export function IconButton({
   className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
+  const hasHidden = typeof className === "string" && /\bhidden\b/.test(className);
   return (
     <button
       type={props.type ?? "button"}
       {...props}
       className={cn(
-        "inline-flex items-center justify-center rounded-md h-8 w-8 text-dim hover:text-text hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0",
+        !hasHidden && "inline-flex",
+        "items-center justify-center rounded-md h-8 w-8 text-dim hover:text-text hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0",
         active && "bg-panel2 text-text border border-border",
         className,
       )}
@@ -84,7 +88,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border border-border bg-panel2 text-dim leading-none",
+        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border border-border bg-panel2 text-dim leading-none whitespace-nowrap shrink-0",
         className,
       )}
     >

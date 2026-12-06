@@ -1,31 +1,32 @@
 # ez-code
 
-ez-code는 WSL에서 여러 프로젝트와 OpenCode 세션을 함께 사용하는 개발 플랫폼입니다. Daemon이 OpenCode 2.2.5와 2.4.3을 독립 Provider로 동시에 실행하고 각 세션의 이력을 관리합니다. 기존 OpenCode 1.19.6 프로필도 사용할 수 있습니다. 기본 모델 `demo/demo`는 계정이나 API 결제 없이 정해진 한국어 응답을 제공합니다.
+ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.3.0에서 작업하기
+## v0.4.0 주요 변화
 
-- **프로젝트와 세션** · 프로젝트 행의 **+**로 세션을 엽니다. 다른 프로젝트로 이동해도 트리와 실행 상태가 유지됩니다. 헤더의 **ez-code**는 전체 개요를 열고 **요청함**은 모든 프로젝트의 승인·질문을 보여 줍니다. 세션 메뉴에서 고정, 분기, ez-code 보관·복원을 선택할 수 있습니다. Native 세션 삭제는 이름을 입력해 확인합니다.
-- **대화** · 메시지와 도구 실행, 권한 요청, 선택 양식과 위임 결과를 한 타임라인에서 확인합니다. Composer에서 확인된 모델·Agent를 선택하고 세션별 초안을 작성합니다. 지원되는 V2 세션에서 Workspace의 파일, Agent, Skill을 참조하거나 Native Command를 실행할 수 있습니다. 후속 요청은 대기열에 저장해 순서를 바꿀 수 있고, 진행 중인 실행에 지시를 보내려면 Steering을 선택합니다.
-- **개발 도구** · 파일·변경 참조를 누르면 소유 Workspace의 도구 패널이 열립니다. 대화를 보면서 파일, Git Diff, GitHub 이슈·PR, 터미널, 성능 지표를 확인합니다. 전체 텍스트 Diff를 검토한 뒤 스테이징하거나 해제할 수 있습니다. 데스크톱에서는 구분선을 드래그하거나 화살표 키로 패널 너비를 조절합니다. 모바일에서는 패널을 닫아 대화로 돌아갑니다.
-- **다른 Agent와 협업** · 세션의 **협업**에서 변경 리뷰, 이어가기, 같은 질문, 위임, 병렬 분석을 선택합니다. 전달할 내용과 대상 Provider를 확인하고 승인하면 원래 타임라인에 결과가 표시됩니다. 프로젝트 간 전송과 반환은 각각 승인합니다. 고급 워크플로는 **작업 내역**에서 엽니다.
-- **테마와 복원** · **설정 → 화면 테마**에서 시스템 설정, 라이트 또는 다크를 선택합니다. 활성 세션과 탭, 초안, 파일 선택을 복원하고 대기 중인 생성 양식의 입력은 같은 브라우저 탭에서 유지합니다. [검증 기록과 지원 범위](ROADMAP.md)
+- **OpenCode V2 올인 & 다중 바이너리 관리** · 레거시 OpenCode V1(1.19.6) 런타임을 제거하고 V2 전용으로 아키텍처를 단순화했습니다. 웹 UI **설정 → OpenCode Provider 관리**에서 OpenCode V2 바이너리·설정 파일·허용 환경변수를 직접 등록/수정/삭제하고, 실시간 `stdout`/`stderr` 진단 로그를 확인할 수 있습니다. 사용자 개발 `PATH`와 프로젝트 `opencode.json`/MCP를 기본 활성화해 실제 빌드·테스트 도구가 즉시 동작합니다.
+- **3-Pane IDE 콕핏 & 모바일 경험** · 접고 펼 수 있는 좌측 사이드바(프로젝트·Git 브랜치 배지·워크트리·세션 통합 검색/필터), 중앙 세션 탭 및 **2분할 비교 보기**, 우측 컨텍스트 사이드바(**파일 · Git · GitHub · 사용량/부하 · 확장(MCP/Skills/Plugins/Agents) · 터미널**)를 제공합니다. 2분할에서 좌/우 세션을 포커스하면 우측 도구 패널이 해당 프로젝트·워크스페이스로 자동 동기화됩니다. 모바일에서는 `display:none` 없이 슬라이드 오버 드로어와 전체 화면 도구 시트로 전환됩니다.
+- **가벼운 순수 React UI & CPU 절약 모드** · `@a2ui/react`, `@a2ui/web_core`, `zod` 의존성을 완전 제거해 번들 크기를 대폭 줄이고 프로덕션 보안 취약점을 `0`건으로 정리했습니다. GPU가 없는 사내 PC·원격 환경을 위해 **설정 → CPU 절약 모드**(`data-motion="reduced"`)를 제공해 모든 CSS 애니메이션·전환·배경 블러를 즉시 끌 수 있습니다.
+- **대화 & Markdown 품질** · 실시간 Thinking/도구 미리보기 → 완료 시 요약 접힘, 한국어 볼드(`**방법 1 (반복문)**이`) 렌더링 보정, Shiki 이중 테마(Tokyo-Night / GitHub Light) 코드 하이라이팅 + 복사 버튼, GFM 표 스타일, 키보드 탐색 가능한 `@`/`/` 자동완성, 이미지 붙여넣기·드롭(최대 8장 / 10 MiB), 실행 중 대기열(Queue) vs 즉시 지시(Steer) 전환을 지원합니다.
+- **실전 IDE 워크스페이스 도구** ·
+  - **파일**: CodeMirror 6 편집 + `openat2`·ETag 동시성 검사·원자적 `renameat` 파일 저장(`PUT /file`), `rg` → `git grep` → `openat2` 고속 텍스트 검색(`node_modules`/`.git` 제외).
+  - **Git**: 파싱된 Unified Diff, 1클릭 스테이징/해제, 전체 스테이징, 커밋, 로컬 브랜치 전환, 변경 되돌리기, 최근 커밋 이력.
+  - **GitHub**: PR/이슈 목록 + 본문·코멘트·CI 체크 조회 및 1클릭 분석 세션 시작.
+  - **터미널**: `github.com/coder/websocket` 기반 실시간 WebSocket PTY + 사용자 `$SHELL` 실행, 우측 사이드바 ↔ 중앙 하단 도킹 전환.
+  - **협업**: 두 OpenCode V2 바이너리 간 1클릭 **Git 변경 리뷰**, **같은 질문 비교**, **세션 이어가기**, **워크트리 병렬 작업**.
+- **백엔드 안정성 & 성능** · SQLite WAL·`busy_timeout=5000`·`synchronous=NORMAL`, 터미널 고빈도 I/O 워터마크 제외, 브라우저 세션 메모리 캐시, Tailscale WhoIs 60초 TTL 캐시를 적용했습니다. [검증 기록과 지원 범위](ROADMAP.md)
 
-## v0.3.0 설치
+## v0.4.0 설치 및 운영
 
-배포 대상은 x86_64 Linux이며 Ubuntu 26.04 WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 정적 웹 앱이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. OpenCode V1의 플러그인 설치에는 Node.js와 npm도 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
-
-빈 다운로드 폴더에서 다음 명령을 실행하세요. [v0.3.0 릴리스](https://github.com/jihoon22-lee/ez-code/releases/tag/v0.3.0)
+배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
-release_url=https://github.com/jihoon22-lee/ez-code/releases/download/v0.3.0
-archive=ez-code-v0.3.0-linux-amd64.tar.gz
-curl -fLO "$release_url/$archive"
-curl -fLO "$release_url/SHA256SUMS"
-sha256sum -c SHA256SUMS && tar -xzf "$archive"
-cd ez-code-v0.3.0-linux-amd64
+# 릴리스 아카이브 검증 및 압축 해제
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.4.0-linux-amd64.tar.gz
+cd ez-code-v0.4.0-linux-amd64
 ```
 
-**처음 설치할 때**는 빈 인스턴스 경로를 명시합니다. 아래 경로에서는 나중에 `./scripts/dev access tailscale`로 모바일 접속을 추가할 수 있습니다. 공식 OpenCode 런타임은 이 경로 안에 내려받아 릴리스 SHA-256을 검증합니다. 한 버전만 사용하려면 `--providers v1` 또는 `--providers v2`를 선택하세요.
+**처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3) 또는 `v2`(2.4.3 단독) / `external`(사내·커스텀 바이너리 전용) 프리셋을 선택합니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
@@ -35,31 +36,28 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-`status`에 표시된 PC 주소를 열고 마지막 명령이 터미널에 출력한 일회용 코드로 연결합니다. 두 번째 독립 인스턴스에는 다른 빈 경로를 지정할 수 있으며 그 인스턴스는 localhost 전용입니다. 관리 명령은 압축을 푼 디렉터리에서 실행하세요. **이미 운영 중이면** 아래 업데이트 절차를 사용합니다.
-
-### 두 V2 Provider와 외부 바이너리
-
-`--providers dual-v2`는 OpenCode 2.2.5와 2.4.3을 독립 프로필에 준비합니다. `v1`, `v2`, `both`는 각각 기존 1.19.6, 2.4.3, 두 버전 조합을 가리킵니다. 아래 명령은 별도 개발 인스턴스에서 실행합니다.
+**기존 v0.3.0 운영 인스턴스를 v0.4.0으로 업그레이드할 때**는 `projects.sqlite`(등록 프로젝트·워크스페이스·이력)가 그대로 보존됩니다.
 
 ```sh
-export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-v2-lab"
-./scripts/setup-dev-providers.py --providers dual-v2
+./scripts/dev check-idle
+./scripts/dev release stage ./app
+./scripts/dev release activate daemon v0.4.0
+./scripts/dev release activate gateway v0.4.0
+./scripts/dev status
 ```
 
-이미 등록된 2.4.3은 원래 ID와 프로필을 사용합니다. 2.2.5만 추가하려면 `--providers v2-225`를 지정합니다. 동일 ID의 실행 경로나 버전이 다르면 기존 등록을 확인해야 합니다. 새 등록은 Daemon의 다음 기동에 반영됩니다. 가동 중인 인스턴스는 먼저 `./scripts/dev check-idle`로 작업을 확인합니다.
+> 기존 `providers.json`에 남아 있는 레거시 OpenCode V1(`protocol: "v1"`) 항목은 부팅을 중단시키지 않고 안전하게 정지(deprecated) 상태로 표시됩니다.
 
-사내 바이너리만 사용하는 새 인스턴스는 `./scripts/dev release install ./app --providers external`로 빈 레지스트리를 설치할 수 있습니다. 관리 런타임을 오프라인에서 재사용할 때는 `--providers dual-v2 --runtimes /absolute/path/to/runtimes`로 공식 설치 영수증을 함께 제공합니다. 외부 등록의 예는 다음과 같습니다.
+### 다중 OpenCode V2 및 사내 바이너리
+
+웹 UI **설정 → OpenCode Provider 관리 → + Provider 추가** 또는 CLI로 N개의 OpenCode V2 바이너리를 독립 프로필과 함께 등록할 수 있습니다.
 
 ```sh
 ./scripts/setup-dev-providers.py --external team-agent --name "Team Agent" \
-  --executable /opt/team/bin/agent --native-version 2.2.5 --protocol v2 \
-  --config /opt/team/config/agent.json --startup manual --allow-env TEAM_API_KEY
+  --executable /opt/team/bin/opencode --native-version 2.4.3 --protocol v2 \
+  --config /opt/team/config/opencode.json --startup auto --allow-env TEAM_API_KEY
 ./scripts/dev provider start team-agent
 ```
-
-`--external`은 실행 파일의 SHA-256과 버전, loopback `serve --hostname/--port` 옵션을 확인합니다. Daemon이 같은 파일과 서버 버전을 다시 확인하며 사용자 지정 설정은 원래 경로에서 읽습니다. HOME·XDG·SQLite·런타임·임시 경로는 인스턴스의 전용 프로필을 사용합니다. 자식에게 전달할 인증·엔드포인트 환경변수 이름과 필요한 프록시·인증서 변수만 `--allow-env`로 지정합니다. 인증 값은 레지스트리에 저장하지 않습니다.
-
-외부 바이너리의 기본 플러그인 정책은 `disabled`입니다. 공식 해시와 일치하는 외부 런타임에 한해 `--plugins managed`로 전용 프로필의 ez-code Surface 연동을 선택할 수 있습니다. 외부 설정을 사용하는 프로필에서 읽기 전용 리뷰는 비활성입니다. 프로필은 데이터 분리를 제공하며 프로세스는 기존 OS 사용자 권한으로 실행됩니다. 외부 Provider에서 진행 중인 백그라운드 작업을 확인할 수 없으면 쓰기 위임과 Daemon 교체를 보류합니다. Gateway는 독립적으로 재시작할 수 있습니다.
 
 ## 프로젝트와 작업 경로
 

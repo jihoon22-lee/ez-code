@@ -205,6 +205,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	}
 	p, err := startProviderWithLogs(runCtx, cfg, workspace, model, s.surfaces, c.logs)
 	if err != nil {
+		_, _ = c.logs.Write([]byte("[ez-code] provider start error: " + sanitizeSecrets(err.Error()) + "\n"))
 		msg := "OpenCode를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요."
 		if errors.Is(err, os.ErrNotExist) {
 			msg = "실행 파일 또는 프로필 설정 파일을 찾을 수 없습니다."

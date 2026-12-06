@@ -107,7 +107,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   applySnapshot: (snap) =>
     set({
-      generation: snap.generation ?? "",
+      generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? "",
       cloneRoot: snap.cloneRoot ?? "",
       projects: snap.projects ?? [],
       providers: snap.providers ?? [],

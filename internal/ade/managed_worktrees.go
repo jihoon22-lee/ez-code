@@ -95,12 +95,18 @@ func (t *worktreeService) locked(w http.ResponseWriter, r *http.Request) (Projec
 func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RequestID string `json:"requestId"`
+		Branch    string `json:"branch"`
 	}
 	if !input(w, r, &in) {
 		return
 	}
 	if len(in.RequestID) != 32 || !isHex(in.RequestID) {
 		http.Error(w, "요청 ID를 확인하세요.", 400)
+		return
+	}
+	customBranch := strings.TrimSpace(in.Branch)
+	if customBranch != "" && (len(customBranch) > 160 || strings.HasPrefix(customBranch, "-")) {
+		http.Error(w, "올바른 브랜치 이름을 입력하세요.", 400)
 		return
 	}
 	pr, ws, release, ok := t.locked(w, r)
@@ -146,7 +152,15 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "커밋이 있는 로컬 브랜치에서 Worktree를 만드세요.", 409)
 		return
 	}
-	item := managedWorkspace{ID: in.RequestID, Source: ws.ID, Project: pr.ID, Base: base, Branch: strings.TrimSpace(string(branch)), Common: common, Status: "creating", Directory: managedDir(in.RequestID, false)}
+	targetRef := strings.TrimSpace(string(branch))
+	if customBranch != "" {
+		if _, err := managedGit(ctx, ws.Directory, "", 256, "check-ref-format", "--branch", customBranch); err != nil {
+			http.Error(w, "유효하지 않은 Git 브랜치 이름입니다.", 400)
+			return
+		}
+		targetRef = "refs/heads/" + customBranch
+	}
+	item := managedWorkspace{ID: in.RequestID, Source: ws.ID, Project: pr.ID, Base: base, Branch: targetRef, Common: common, Status: "creating", Directory: managedDir(in.RequestID, false)}
 	if err = os.MkdirAll(filepath.Dir(item.Directory), 0700); err != nil {
 		http.Error(w, "관리 디렉터리를 만들 수 없습니다.", 500)
 		return
@@ -159,19 +173,28 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Worktree를 예약하지 못했습니다.", 409)
 		return
 	}
-	t.finishCreate(w, ctx, pr, ws, item)
+	t.finishCreateWithBranch(w, ctx, pr, ws, item, customBranch)
 }
 func isHex(id string) bool {
 	return strings.IndexFunc(id, func(r rune) bool { return !(r >= 'a' && r <= 'f' || r >= '0' && r <= '9') }) < 0
 }
 func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace) {
+	t.finishCreateWithBranch(w, ctx, pr, ws, item, "")
+}
+func (t *worktreeService) finishCreateWithBranch(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace, customBranch string) {
 	if err := checkManagedRepo(ctx, ws.Directory, item.Common); err != nil {
 		http.Error(w, err.Error(), 409)
 		return
 	}
 	if _, err := os.Lstat(item.Directory); errors.Is(err, os.ErrNotExist) {
-		if _, err = managedGit(ctx, ws.Directory, "", 32<<10, "worktree", "add", "--detach", item.Directory, item.Base); err != nil {
-			http.Error(w, "Worktree를 만들지 못했습니다. 같은 요청으로 다시 확인하세요.", 409)
+		var args []string
+		if customBranch != "" {
+			args = []string{"worktree", "add", "-b", customBranch, item.Directory, item.Base}
+		} else {
+			args = []string{"worktree", "add", "--detach", item.Directory, item.Base}
+		}
+		if _, err = managedGit(ctx, ws.Directory, "", 32<<10, args...); err != nil {
+			http.Error(w, "Worktree를 만들지 못했습니다. 브랜치 중복 여부와 상태를 확인하세요.", 409)
 			return
 		}
 	}
