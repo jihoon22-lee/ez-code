@@ -6,6 +6,7 @@ import { useAppStore } from "../store/app-store";
 import { useUI } from "../store/ui-store";
 import { Button } from "../ui/primitives";
 import { ChatPane } from "./ChatPane";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 export function SessionWorkspace() {
   const sessions = useAppStore((s) => s.sessions);
@@ -115,23 +116,31 @@ export function SessionWorkspace() {
         {splitMode && rightSession && rightSession.key !== leftSession.key ? (
           <Group orientation="horizontal" className="h-full">
             <Panel id="session-left" defaultSize="50%" minSize="30%" className="min-w-0 h-full">
-              <ChatPane
-                session={leftSession}
-                focused={focusedPane === "left"}
-                onFocus={() => setFocusedPane("left")}
-              />
+              <ErrorBoundary scope="좌측 세션" compact>
+                <ChatPane
+                  key={leftSession.key}
+                  session={leftSession}
+                  focused={focusedPane === "left"}
+                  onFocus={() => setFocusedPane("left")}
+                />
+              </ErrorBoundary>
             </Panel>
             <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
             <Panel id="session-right" defaultSize="50%" minSize="30%" className="min-w-0 h-full">
-              <ChatPane
-                session={rightSession}
-                focused={focusedPane === "right"}
-                onFocus={() => setFocusedPane("right")}
-              />
+              <ErrorBoundary scope="우측 세션" compact>
+                <ChatPane
+                  key={rightSession.key}
+                  session={rightSession}
+                  focused={focusedPane === "right"}
+                  onFocus={() => setFocusedPane("right")}
+                />
+              </ErrorBoundary>
             </Panel>
           </Group>
         ) : (
-          <ChatPane session={leftSession} focused onFocus={() => setFocusedPane("left")} />
+          <ErrorBoundary scope="세션" compact>
+            <ChatPane key={leftSession.key} session={leftSession} focused onFocus={() => setFocusedPane("left")} />
+          </ErrorBoundary>
         )}
       </div>
     </div>

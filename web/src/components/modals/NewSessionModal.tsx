@@ -36,10 +36,12 @@ export function NewSessionModal() {
     [onlineProviders, providerId],
   );
 
-  // Initialize when modal opens
+  // Initialize ONLY when the modal opens or targetProject changes (never wipe form on background SSE ticks).
   useEffect(() => {
     if (!open) return;
-    const initialProject = projects.find((p) => p.id === targetProject) ?? projects[0];
+    const { projects: curProjects, providers: curProviders } = useAppStore.getState();
+    const curOnline = curProviders.filter((p) => p.lifecycle === "running" && p.health?.api);
+    const initialProject = curProjects.find((p) => p.id === targetProject) ?? curProjects[0];
     if (!initialProject) return;
     setProjectId(initialProject.id);
     setTitle("");
@@ -53,9 +55,9 @@ export function NewSessionModal() {
     setWorkspaceId(ws?.id ?? "");
 
     const defProv =
-      onlineProviders.find((p) => p.id === initialProject.defaultProvider) ??
-      onlineProviders.find((p) => p.id === remembered.id) ??
-      onlineProviders[0];
+      curOnline.find((p) => p.id === initialProject.defaultProvider) ??
+      curOnline.find((p) => p.id === remembered.id) ??
+      curOnline[0];
     if (defProv) {
       setProviderId(defProv.id);
       const preferredModel =
@@ -72,7 +74,7 @@ export function NewSessionModal() {
         "";
       setAgent(preferredAgent);
     }
-  }, [open, targetProject, projects, onlineProviders]);
+  }, [open, targetProject]);
 
   // Sync workspace when project changes
   useEffect(() => {
@@ -98,7 +100,7 @@ export function NewSessionModal() {
     if (!project || !workspaceId || !provider || busy) return;
     setBusy(true);
     try {
-      const res = await api<{ key: string }>("/api/sessions", {
+      const res = await api<import("../../lib/types").Session>("/api/sessions", {
         method: "POST",
         body: {
           project: project.id,
@@ -108,6 +110,17 @@ export function NewSessionModal() {
           agent,
           title: title.trim(),
         },
+      });
+      useAppStore.getState().upsertSession({
+        ...res,
+        project: res.project || project.id,
+        workspace: res.workspace || workspaceId,
+        provider: res.provider || provider.id,
+        model: res.model || model,
+        agent: res.agent || agent,
+        title: res.title || title.trim() || "새 세션",
+        status: res.status || "idle",
+        updated: res.updated || Date.now(),
       });
       try {
         localStorage.setItem(

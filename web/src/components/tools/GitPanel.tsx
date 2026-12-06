@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -52,16 +52,24 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
 
+  const statusAbortRef = useRef<AbortController | null>(null);
+  const diffAbortRef = useRef<AbortController | null>(null);
+
   const loadStatus = useCallback(async () => {
     if (!workspaceId) return;
+    statusAbortRef.current?.abort();
+    const ac = new AbortController();
+    statusAbortRef.current = ac;
     setLoading(true);
     try {
-      const res = await api<GitStatusResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git`);
+      const res = await api<GitStatusResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git`, { signal: ac.signal });
+      if (ac.signal.aborted) return;
       setStatus(res);
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setStatus(null);
     } finally {
-      setLoading(false);
+      if (!ac.signal.aborted) setLoading(false);
     }
   }, [workspaceId]);
 
@@ -69,18 +77,28 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
     setSelected(null);
     setDiff(null);
     void loadStatus();
+    return () => {
+      statusAbortRef.current?.abort();
+      diffAbortRef.current?.abort();
+    };
   }, [workspaceId, loadStatus]);
 
   const openDiff = useCallback(
     async (path: string, staged: boolean) => {
       if (!workspaceId) return;
+      diffAbortRef.current?.abort();
+      const ac = new AbortController();
+      diffAbortRef.current = ac;
       setSelected({ path, staged });
       try {
         const res = await api<GitDiffResponse>(
           `/api/workspaces/${encodeURIComponent(workspaceId)}/diff?path=${encodeURIComponent(path)}&staged=${staged ? "1" : "0"}`,
+          { signal: ac.signal },
         );
+        if (ac.signal.aborted) return;
         setDiff(res);
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setDiff(null);
       }
     },
@@ -90,13 +108,19 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
   const openCommitDiff = useCallback(
     async (hash: string, subject: string) => {
       if (!workspaceId) return;
+      diffAbortRef.current?.abort();
+      const ac = new AbortController();
+      diffAbortRef.current = ac;
       setSelected({ path: `${hash.slice(0, 7)} · ${subject}`, staged: false, commitHash: hash });
       try {
         const res = await api<{ hash: string; diff: string; truncated?: boolean }>(
           `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit/${encodeURIComponent(hash)}`,
+          { signal: ac.signal },
         );
+        if (ac.signal.aborted) return;
         setDiff({ path: res.hash, diff: res.diff, staged: false, truncated: res.truncated });
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         toast("커밋 Diff 조회 실패", "error", err instanceof ApiError ? err.message : undefined);
         setDiff(null);
       }
@@ -193,9 +217,12 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
     }
   }
 
-  // Strip raw git plumbing header lines and compute real old/new file line numbers
-  const parsedLines = parseUnifiedDiff(diff?.diff ?? "");
-  const splitRows = diffStyle === "split" ? buildSplitDiffRows(parsedLines) : [];
+  // Strip raw git plumbing header lines and compute real old/new file line numbers (memoized!)
+  const parsedLines = useMemo(() => parseUnifiedDiff(diff?.diff ?? ""), [diff?.diff]);
+  const splitRows = useMemo(
+    () => (diffStyle === "split" ? buildSplitDiffRows(parsedLines) : []),
+    [diffStyle, parsedLines],
+  );
   const showMobileDiff = mobile && Boolean(selected);
 
   return (

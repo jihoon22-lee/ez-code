@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   FileCode2,
@@ -45,19 +45,28 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     return projects[0];
   }, [projects, focusedSession]);
 
+  // Scope manual worktree overrides per focused session so switching to a session
+  // on a different worktree never gets stuck showing the previous session's worktree.
+  const scopeKey = `${project?.id ?? ""}::${focusedSession?.key ?? ""}`;
+  const [manualOverride, setManualOverride] = useState<Record<string, string>>({});
+
   const workspace = useMemo(() => {
     if (!project) return undefined;
-    // Allow explicit manual worktree selection via workspaceByProject while defaulting to focused session's workspace!
-    const override = workspaceByProject[project.id];
-    if (override) {
-      const matched = project.workspaces.find((w) => w.id === override);
+    const sessionManual = manualOverride[scopeKey];
+    if (sessionManual) {
+      const matched = project.workspaces.find((w) => w.id === sessionManual);
       if (matched) return matched;
     }
     if (focusedSession && focusedSession.project === project.id) {
       return project.workspaces.find((w) => w.id === focusedSession.workspace) ?? project.workspaces[0];
     }
+    const projOverride = workspaceByProject[project.id];
+    if (projOverride) {
+      const matched = project.workspaces.find((w) => w.id === projOverride);
+      if (matched) return matched;
+    }
     return project.workspaces[0];
-  }, [project, focusedSession, workspaceByProject]);
+  }, [project, focusedSession, workspaceByProject, manualOverride, scopeKey]);
 
   const tabs: { id: RightTab; label: string; icon: React.ReactNode }[] = [
     { id: "files", label: "파일", icon: <FileCode2 size={13} /> },
@@ -69,6 +78,10 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   ];
 
   const activeTab: RightTab = tabs.some((t) => t.id === rightTab) ? rightTab : "files";
+  const [visitedTabs, setVisitedTabs] = useState<Record<string, boolean>>(() => ({ [activeTab]: true }));
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev[activeTab] ? prev : { ...prev, [activeTab]: true }));
+  }, [activeTab]);
 
   return (
     <div className={cn("flex flex-col h-full bg-panel min-w-0", !mobile && "border-l border-border")}>
@@ -88,7 +101,10 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
           {project && project.workspaces.length > 1 && workspace && (
             <Select
               value={workspace.id}
-              onChange={(e) => setProjectWorkspace(project.id, e.target.value)}
+              onChange={(e) => {
+                setManualOverride((prev) => ({ ...prev, [scopeKey]: e.target.value }));
+                setProjectWorkspace(project.id, e.target.value);
+              }}
               className="mt-1 h-6.5 w-full text-[11.5px] font-mono"
             >
               {project.workspaces.map((w) => (
@@ -135,28 +151,45 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
         ))}
       </div>
 
-      {/* Active Inspector Panel */}
-      <div className="flex-1 min-h-0">
+      {/* Inspector Panels (keep visited tabs mounted via hidden class so files/diffs/terminals survive tab switches) */}
+      <div className="flex-1 min-h-0 relative">
         {!project || !workspace ? (
           <div className="p-4 text-[12.5px] text-faint">프로젝트를 등록하면 파일·Git·사용량·확장을 탐색할 수 있습니다.</div>
         ) : (
           <Suspense fallback={<div className="p-4 text-[12px] text-faint">도구 불러오는 중…</div>}>
-            {activeTab === "files" ? (
-              <FilesPanel workspaceId={workspace.id} mobile={mobile} />
-            ) : activeTab === "git" ? (
-              <GitPanel workspaceId={workspace.id} mobile={mobile} />
-            ) : activeTab === "github" ? (
-              <GitHubPanel workspaceId={workspace.id} projectId={project.id} mobile={mobile} />
-            ) : activeTab === "usage" ? (
-              <UsageLoadPanel projectId={project.id} />
-            ) : activeTab === "extensions" ? (
-              <ExtensionsPanel
-                sessionKey={focusedSession?.key}
-                workspaceId={workspace.id}
-                providerId={focusedSession?.provider}
-              />
-            ) : (
-              <TerminalPanel workspaceId={workspace.id} />
+            {visitedTabs.files && (
+              <div className={activeTab === "files" ? "h-full" : "hidden"}>
+                <FilesPanel workspaceId={workspace.id} mobile={mobile} />
+              </div>
+            )}
+            {visitedTabs.git && (
+              <div className={activeTab === "git" ? "h-full" : "hidden"}>
+                <GitPanel workspaceId={workspace.id} mobile={mobile} />
+              </div>
+            )}
+            {visitedTabs.github && (
+              <div className={activeTab === "github" ? "h-full" : "hidden"}>
+                <GitHubPanel workspaceId={workspace.id} projectId={project.id} mobile={mobile} />
+              </div>
+            )}
+            {visitedTabs.usage && (
+              <div className={activeTab === "usage" ? "h-full" : "hidden"}>
+                <UsageLoadPanel projectId={project.id} />
+              </div>
+            )}
+            {visitedTabs.extensions && (
+              <div className={activeTab === "extensions" ? "h-full" : "hidden"}>
+                <ExtensionsPanel
+                  sessionKey={focusedSession?.key}
+                  workspaceId={workspace.id}
+                  providerId={focusedSession?.provider}
+                />
+              </div>
+            )}
+            {visitedTabs.terminal && (!terminalDockedBottom || mobile) && (
+              <div className={activeTab === "terminal" ? "h-full" : "hidden"}>
+                <TerminalPanel workspaceId={workspace.id} />
+              </div>
             )}
           </Suspense>
         )}

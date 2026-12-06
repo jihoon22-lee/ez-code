@@ -13,7 +13,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import { renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
+import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry, Message } from "../lib/types";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { toast } from "../store/toast-store";
@@ -25,7 +25,29 @@ const READ_TOOLS = new Set(["read", "grep", "glob", "search", "list", "ls", "fin
 const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "patch", "multiedit"]);
 const SHELL_TOOLS = new Set(["shell", "bash", "exec", "command"]);
 
-const MarkdownBlock = memo(function MarkdownBlock({
+// Split long streaming markdown into stable completed prefix blocks + live tail
+// so completed paragraphs & fenced code blocks don't re-parse on every 50ms delta.
+function splitStreamingMarkdown(source: string): [string, string] {
+  if (source.length < 400) return ["", source];
+  let inFence = false;
+  let lastSafeBreak = -1;
+  const lines = source.split("\n");
+  let offset = 0;
+  for (let i = 0; i < lines.length - 1; i++) {
+    const line = lines[i];
+    if (/^```/.test(line.trimStart())) {
+      inFence = !inFence;
+    }
+    offset += line.length + 1;
+    if (!inFence && line.trim() === "" && i < lines.length - 2) {
+      lastSafeBreak = offset;
+    }
+  }
+  if (lastSafeBreak <= 0) return ["", source];
+  return [source.slice(0, lastSafeBreak), source.slice(lastSafeBreak)];
+}
+
+const MarkdownChunk = memo(function MarkdownChunk({
   text,
   skipHighlight,
 }: {
@@ -33,12 +55,12 @@ const MarkdownBlock = memo(function MarkdownBlock({
   skipHighlight?: boolean;
 }) {
   const [shikiRev, setShikiRev] = useState(0);
-  const hasCodeFence = text.includes("```");
+  const fencedLangs = useMemo(() => (text.includes("```") ? extractFencedLangs(text) : null), [text]);
 
   useEffect(() => {
-    if (!hasCodeFence || skipHighlight) return;
-    return subscribeShikiReady(() => setShikiRev((r) => r + 1));
-  }, [hasCodeFence, skipHighlight]);
+    if (!fencedLangs || fencedLangs.size === 0 || skipHighlight) return;
+    return subscribeShikiReady(() => setShikiRev((r) => r + 1), fencedLangs);
+  }, [fencedLangs, skipHighlight]);
 
   const html = useMemo(
     () => renderMarkdownHtml(text, skipHighlight ? { skipHighlight: true } : undefined),
@@ -65,6 +87,30 @@ const MarkdownBlock = memo(function MarkdownBlock({
       onClick={onClick}
       dangerouslySetInnerHTML={{ __html: html }}
     />
+  );
+});
+
+const MarkdownBlock = memo(function MarkdownBlock({
+  text,
+  skipHighlight,
+  streaming,
+}: {
+  text: string;
+  skipHighlight?: boolean;
+  streaming?: boolean;
+}) {
+  if (!streaming) {
+    return <MarkdownChunk text={text} skipHighlight={skipHighlight} />;
+  }
+  const [prefix, tail] = splitStreamingMarkdown(text);
+  if (!prefix) {
+    return <MarkdownChunk text={tail} skipHighlight={skipHighlight} />;
+  }
+  return (
+    <>
+      <MarkdownChunk text={prefix} skipHighlight={skipHighlight} />
+      {tail ? <MarkdownChunk text={tail} skipHighlight={skipHighlight} /> : null}
+    </>
   );
 });
 
@@ -102,63 +148,10 @@ export const MessageTurn = memo(function MessageTurn({
     }).catch(() => {});
   }
 
-  if (message.role === "user") {
-    return (
-      <div
-        data-message-id={message.id}
-        className={cn(
-          "group flex justify-end py-2 rounded-lg transition-colors",
-          highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
-        )}
-      >
-        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-accent/14 border border-accent/30 px-3.5 py-2.5 text-[13.5px] text-text space-y-1.5">
-          {message.parts && message.parts.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {message.parts.map((p) => (
-                <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
-                  <FileCode2 size={11} className="text-accent" />
-                  {p.name || p.path || p.kind}
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="whitespace-pre-wrap break-words leading-relaxed">{message.text}</div>
-          <div className="flex items-center justify-end gap-2 pt-0.5">
-            {message.text && (
-              <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                <button
-                  type="button"
-                  onClick={copyMessage}
-                  title="메시지 복사"
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
-                >
-                  {copied ? <Check size={11} className="text-success" /> : <Copy size={11} />}
-                  <span>{copied ? "복사됨" : "복사"}</span>
-                </button>
-                {onRetry && (
-                  <button
-                    type="button"
-                    onClick={() => onRetry(message.id, message.text)}
-                    title="다시 보내기 (입력창에 불러오기)"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
-                  >
-                    <RotateCcw size={11} />
-                    <span>다시 시도</span>
-                  </button>
-                )}
-              </div>
-            )}
-            {message.created ? (
-              <span className="text-[10.5px] text-faint">{formatClockTime(message.created)}</span>
-            ) : null}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Group consecutive read/search tools for clean summary-first scanning
+  // Group consecutive read/search tools for clean summary-first scanning.
+  // Called unconditionally before any role early-return (React Rules of Hooks).
   const renderedNodes = useMemo(() => {
+    if (message.role === "user") return [] as React.ReactNode[];
     const parts = message.parts ?? [];
     const nodes: React.ReactNode[] = [];
     let offset = 0;
@@ -168,7 +161,14 @@ export const MessageTurn = memo(function MessageTurn({
       if (part.kind === "text") {
         const end = Math.min(message.text.length, Math.max(offset, part.end ?? offset));
         if (end > offset) {
-          nodes.push(<MarkdownBlock key={`text:${part.id}`} text={message.text.slice(offset, end)} skipHighlight={skipHighlight} />);
+          nodes.push(
+            <MarkdownBlock
+              key={`text:${part.id}`}
+              text={message.text.slice(offset, end)}
+              skipHighlight={skipHighlight}
+              streaming={streaming}
+            />,
+          );
         }
         offset = end;
       } else if (part.kind === "reasoning") {
@@ -213,7 +213,14 @@ export const MessageTurn = memo(function MessageTurn({
     }
 
     if (offset < message.text.length) {
-      nodes.push(<MarkdownBlock key="tail-text" text={message.text.slice(offset)} skipHighlight={skipHighlight} />);
+      nodes.push(
+        <MarkdownBlock
+          key="tail-text"
+          text={message.text.slice(offset)}
+          skipHighlight={skipHighlight}
+          streaming={streaming}
+        />,
+      );
     }
 
     // Any message-level surfaces/attention not tied to a specific tool call
@@ -230,7 +237,62 @@ export const MessageTurn = memo(function MessageTurn({
     }
 
     return nodes;
-  }, [message, workspaceId, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight]);
+  }, [message, workspaceId, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming]);
+
+  if (message.role === "user") {
+    return (
+      <div
+        data-message-id={message.id}
+        className={cn(
+          "group flex justify-end py-2 rounded-lg transition-colors",
+          highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
+        )}
+      >
+        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-accent/14 border border-accent/30 px-3.5 py-2.5 text-[13.5px] text-text space-y-1.5">
+          {message.parts && message.parts.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {message.parts.map((p) => (
+                <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
+                  <FileCode2 size={11} className="text-accent" />
+                  {p.name || p.path || p.kind}
+                </span>
+              ))}
+            </div>
+          )}
+          {message.text && <div className="whitespace-pre-wrap break-words leading-relaxed">{message.text}</div>}
+          <div className="flex items-center justify-end gap-2 pt-0.5">
+            {message.text && (
+              <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  onClick={copyMessage}
+                  title="메시지 복사"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
+                >
+                  {copied ? <Check size={11} className="text-success" /> : <Copy size={11} />}
+                  <span>{copied ? "복사됨" : "복사"}</span>
+                </button>
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={() => onRetry(message.id, message.text)}
+                    title="다시 보내기 (입력창에 불러오기)"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+                  >
+                    <RotateCcw size={11} />
+                    <span>다시 시도</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {message.created ? (
+              <span className="text-[10.5px] text-faint tabular-nums">{formatClockTime(message.created)}</span>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <article
