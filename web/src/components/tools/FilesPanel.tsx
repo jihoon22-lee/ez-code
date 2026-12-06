@@ -220,7 +220,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       const [
         { Compartment, EditorState },
         { EditorView, lineNumbers, highlightActiveLine },
-        { syntaxHighlighting, defaultHighlightStyle },
+        { syntaxHighlighting },
         { classHighlighter },
         langExt,
       ] = await Promise.all([
@@ -255,7 +255,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
           },
           { dark: !isLight },
         ),
-        syntaxHighlighting(isLight ? defaultHighlightStyle : classHighlighter, { fallback: true }),
+        syntaxHighlighting(classHighlighter, { fallback: true }),
       ];
 
       const editableComp = new Compartment();

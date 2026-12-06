@@ -276,7 +276,7 @@ export function ProviderManagerView() {
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">사용 가능 모델</span>
-                    <span className="font-mono text-text">{p.models?.length ?? 0}개 · 에이전트 {p.agents?.length ?? 0}개</span>
+                    <span className="font-mono tabular-nums text-text">{p.models?.length ?? 0}개 · 에이전트 {p.agents?.length ?? 0}개</span>
                   </div>
                   {p.nativeConfig && (
                     <div className="flex items-center justify-between gap-2">

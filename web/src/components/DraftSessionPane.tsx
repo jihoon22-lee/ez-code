@@ -1,0 +1,418 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } from "lucide-react";
+import { api, ApiError } from "../lib/api";
+import type { Session } from "../lib/types";
+import { cn, shortPath, workspaceLabel } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
+import { toast } from "../store/toast-store";
+import { useUI } from "../store/ui-store";
+import { EzMark } from "../ui/brand";
+import { Button } from "../ui/primitives";
+
+const STARTER_PROMPTS = [
+  "이 프로젝트의 핵심 구조와 진입점을 요약해 줘",
+  "최근 Git 변경 사항을 검토하고 잠재적 버그가 있는지 확인해 줘",
+  "테스트를 실행하고 실패하는 항목이 있다면 원인을 분석해 줘",
+  "코드 품질과 성능 측면에서 가장 효과적인 개선점을 제안해 줘",
+];
+
+export function DraftSessionPane() {
+  const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+  const draftProjectId = useUI((s) => s.draftProjectId);
+  const openSession = useUI((s) => s.openSession);
+  const openProviders = useUI((s) => s.openProviders);
+  const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
+
+  const onlineProviders = useMemo(
+    () => providers.filter((p) => p.lifecycle === "running" && p.health?.api),
+    [providers],
+  );
+
+  const [projectId, setProjectId] = useState("");
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [providerId, setProviderId] = useState("");
+  const [model, setModel] = useState("");
+  const [variant, setVariant] = useState("");
+  const [agent, setAgent] = useState("");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const project = useMemo(
+    () => projects.find((p) => p.id === projectId) ?? projects.find((p) => p.id === draftProjectId) ?? projects[0],
+    [projects, projectId, draftProjectId],
+  );
+  const provider = useMemo(
+    () => onlineProviders.find((p) => p.id === providerId) ?? onlineProviders[0],
+    [onlineProviders, providerId],
+  );
+
+  // Initialize defaults when entering draft view or when draftProjectId changes
+  useEffect(() => {
+    const { projects: curProjects, providers: curProviders } = useAppStore.getState();
+    const curOnline = curProviders.filter((p) => p.lifecycle === "running" && p.health?.api);
+    const initialProject = curProjects.find((p) => p.id === draftProjectId) ?? curProjects[0];
+    if (!initialProject) return;
+    setProjectId(initialProject.id);
+
+    let remembered: { id?: string; workspace?: string; model?: string; agent?: string; variant?: string } = {};
+    try {
+      remembered = JSON.parse(localStorage.getItem(`ez.create:${initialProject.id}`) ?? "{}");
+    } catch { /* ignore */ }
+
+    const ws = initialProject.workspaces.find((w) => w.id === remembered.workspace) ?? initialProject.workspaces[0];
+    setWorkspaceId(ws?.id ?? "");
+
+    const defProv =
+      curOnline.find((p) => p.id === initialProject.defaultProvider) ??
+      curOnline.find((p) => p.id === remembered.id) ??
+      curOnline[0];
+    if (defProv) {
+      setProviderId(defProv.id);
+      const preferredModel =
+        (initialProject.defaultModel && defProv.models.includes(initialProject.defaultModel) && initialProject.defaultModel) ||
+        (remembered.model && defProv.models.includes(remembered.model) && remembered.model) ||
+        (defProv.defaultModel && defProv.models.includes(defProv.defaultModel) && defProv.defaultModel) ||
+        defProv.models[0] ||
+        "";
+      setModel(preferredModel);
+      const preferredAgent =
+        (initialProject.defaultAgent && defProv.agents.includes(initialProject.defaultAgent) && initialProject.defaultAgent) ||
+        (remembered.agent && defProv.agents.includes(remembered.agent) && remembered.agent) ||
+        defProv.agents[0] ||
+        "";
+      setAgent(preferredAgent);
+      const modelVariants = defProv.variants?.[preferredModel] ?? [];
+      setVariant(remembered.variant && modelVariants.includes(remembered.variant) ? remembered.variant : "");
+    }
+    textareaRef.current?.focus();
+  }, [draftProjectId]);
+
+  // Keep workspace valid when user switches project
+  useEffect(() => {
+    if (!project) return;
+    if (!project.workspaces.some((w) => w.id === workspaceId)) {
+      setWorkspaceId(project.workspaces[0]?.id ?? "");
+    }
+  }, [project, workspaceId]);
+
+  // Keep model / agent / variant valid when user switches provider or model
+  useEffect(() => {
+    if (!provider) return;
+    let nextModel = model;
+    if (!provider.models.includes(model)) {
+      nextModel =
+        (provider.defaultModel && provider.models.includes(provider.defaultModel)
+          ? provider.defaultModel
+          : provider.models[0]) ?? "";
+      setModel(nextModel);
+    }
+    if (!provider.agents.includes(agent)) {
+      setAgent(provider.agents[0] ?? "");
+    }
+    const variants = provider.variants?.[nextModel] ?? [];
+    if (variant && !variants.includes(variant)) {
+      setVariant("");
+    }
+  }, [provider, model, agent, variant]);
+
+  // Auto-grow textarea height smoothly
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [text]);
+
+  const variants = useMemo(() => provider?.variants?.[model] ?? [], [provider, model]);
+
+  async function launch(initialPrompt?: string) {
+    if (!project || !workspaceId || !provider || busy) return;
+    const promptToSend = (initialPrompt ?? text).trim();
+    setBusy(true);
+    try {
+      const created = await api<Session>("/api/sessions", {
+        method: "POST",
+        body: {
+          project: project.id,
+          workspace: workspaceId,
+          provider: provider.id,
+          model,
+          agent,
+          title: promptToSend ? promptToSend.slice(0, 60) : "",
+        },
+      });
+      useAppStore.getState().upsertSession({
+        ...created,
+        project: created.project || project.id,
+        workspace: created.workspace || workspaceId,
+        provider: created.provider || provider.id,
+        model: created.model || model,
+        agent: created.agent || agent,
+        title: created.title || (promptToSend ? promptToSend.slice(0, 60) : "새 세션"),
+        status: promptToSend ? "running" : created.status || "idle",
+        updated: created.updated || Date.now(),
+      });
+      try {
+        localStorage.setItem(
+          `ez.create:${project.id}`,
+          JSON.stringify({ id: provider.id, workspace: workspaceId, model, agent, variant }),
+        );
+      } catch { /* ignore */ }
+
+      openSession(created.key);
+
+      if (promptToSend) {
+        try {
+          await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
+            method: "POST",
+            body: {
+              prompt: promptToSend,
+              model,
+              agent,
+              variant,
+            },
+          });
+        } catch (err) {
+          toast("프롬프트 전송 실패", "error", err instanceof ApiError ? err.message : undefined);
+        }
+      }
+      setText("");
+    } catch (err) {
+      toast("세션 시작 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (text.trim()) void launch();
+    }
+  }
+
+  if (projects.length === 0) {
+    return (
+      <div className="h-full flex items-center justify-center px-6 py-10">
+        <div className="max-w-md w-full text-center space-y-4">
+          <div className="inline-flex justify-center">
+            <EzMark size={36} />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-[20px] font-semibold tracking-tight text-text">첫 프로젝트를 등록해 보세요</h1>
+            <p className="text-[13px] text-dim leading-relaxed">
+              로컬 폴더나 Git 저장소를 등록하면 바로 프롬프트를 입력해 OpenCode 에이전트 세션을 시작할 수 있습니다.
+            </p>
+          </div>
+          <Button variant="primary" size="md" onClick={() => setAddProjectOpen(true)}>
+            <FolderPlus size={15} /> 프로젝트 등록
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (onlineProviders.length === 0) {
+    return (
+      <div className="h-full flex items-center justify-center px-6 py-10">
+        <div className="max-w-md w-full text-center space-y-4">
+          <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-warning/12 border border-warning/35 text-warning">
+            <Server size={20} />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-[18px] font-semibold text-text">실행 중인 OpenCode Provider가 없습니다</h1>
+            <p className="text-[13px] text-dim leading-relaxed">
+              세션을 시작하려면 먼저 Provider 관리에서 OpenCode를 시작하거나 새로 등록하세요.
+            </p>
+          </div>
+          <Button variant="primary" size="md" onClick={openProviders}>
+            Provider 관리 열기
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full overflow-y-auto flex flex-col items-center justify-center px-4 sm:px-6 py-8">
+      <div className="w-full max-w-[740px] space-y-6">
+        {/* Calm Paseo Welcome Header */}
+        <div className="text-center space-y-2.5">
+          <div className="inline-flex items-center justify-center">
+            <EzMark size={32} />
+          </div>
+          <h1 className="text-[22px] sm:text-[25px] font-semibold tracking-tight text-text">
+            무엇을 함께 작업할까요?
+          </h1>
+          {project && (
+            <p className="text-[12.5px] text-dim flex items-center justify-center gap-1.5">
+              <Folder size={13} className="text-folder shrink-0" />
+              <span className="font-medium text-text">{project.name}</span>
+              <span className="text-faint">·</span>
+              <span className="font-mono text-faint truncate max-w-[340px]" title={project.directory}>
+                {shortPath(project.directory)}
+              </span>
+            </p>
+          )}
+        </div>
+
+        {/* Hero Prompt-First Composer Card */}
+        <div className="rounded-2xl bg-panel border border-border2 shadow-sm focus-within:border-accent/65 transition-colors">
+          <textarea
+            ref={textareaRef}
+            rows={3}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="작업을 지시하세요… (Enter로 즉시 세션 시작, Shift+Enter 줄바꿈)"
+            aria-label="새 세션 첫 프롬프트"
+            disabled={busy}
+            className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14.5px] leading-relaxed text-text placeholder:text-faint outline-none"
+          />
+
+          {/* Compact Inline Configuration Chips + Send */}
+          <div className="flex flex-wrap items-center gap-1.5 px-3 py-2.5 border-t border-border/80">
+            <select
+              aria-label="프로젝트 선택"
+              value={project?.id ?? ""}
+              onChange={(e) => setProjectId(e.target.value)}
+              disabled={busy}
+              className="h-7 max-w-[140px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] font-medium text-text outline-none cursor-pointer"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+
+            {project && project.workspaces.length > 1 && (
+              <label className="inline-flex items-center gap-1 h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] font-mono text-dim">
+                <GitBranch size={11} className="shrink-0" />
+                <select
+                  aria-label="워크트리 선택"
+                  value={workspaceId}
+                  onChange={(e) => setWorkspaceId(e.target.value)}
+                  disabled={busy}
+                  className="bg-transparent text-text outline-none max-w-[120px] cursor-pointer"
+                >
+                  {project.workspaces.map((w) => (
+                    <option key={w.id} value={w.id}>{workspaceLabel(w, project.name)}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {onlineProviders.length > 1 && (
+              <select
+                aria-label="Provider 선택"
+                value={provider?.id ?? ""}
+                onChange={(e) => setProviderId(e.target.value)}
+                disabled={busy}
+                className="h-7 max-w-[145px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] text-dim hover:text-text outline-none cursor-pointer"
+              >
+                {onlineProviders.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            )}
+
+            <select
+              aria-label="모델 선택"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              disabled={busy}
+              className="h-7 max-w-[180px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] font-mono text-text outline-none cursor-pointer"
+            >
+              {(provider?.models ?? []).map((m) => (
+                <option key={m} value={m}>
+                  {m === provider?.defaultModel ? `★ ${m}` : m}
+                </option>
+              ))}
+            </select>
+
+            {variants.length > 0 && (
+              <select
+                aria-label="추론 강도 선택"
+                value={variant}
+                onChange={(e) => setVariant(e.target.value)}
+                disabled={busy}
+                className="h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] text-dim hover:text-text outline-none cursor-pointer"
+              >
+                <option value="">기본 강도</option>
+                {variants.map((v) => (
+                  <option key={v} value={v}>{v}</option>
+                ))}
+              </select>
+            )}
+
+            {provider && provider.agents.length > 0 && (
+              <select
+                aria-label="에이전트 모드 선택"
+                value={agent}
+                onChange={(e) => setAgent(e.target.value)}
+                disabled={busy}
+                className="h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] text-dim hover:text-text outline-none cursor-pointer"
+              >
+                {provider.agents.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            )}
+
+            <div className="ml-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void launch("")}
+                className="text-[11.5px] text-faint hover:text-text px-2 h-7 rounded-md hover:bg-panel2 transition-colors cursor-pointer"
+              >
+                빈 세션 열기
+              </button>
+              <button
+                type="button"
+                disabled={busy || !text.trim()}
+                onClick={() => void launch()}
+                aria-label="세션 시작 및 전송"
+                className={cn(
+                  "h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer",
+                  text.trim() && !busy
+                    ? "bg-accent text-accent-fg hover:bg-accent-hover"
+                    : "bg-panel2 text-faint cursor-not-allowed",
+                )}
+              >
+                {busy ? <Loader2 size={15} className="animate-spin" /> : <ArrowUp size={16} />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Starter Prompts */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-faint px-1">
+            <Sparkles size={12} />
+            <span>빠르게 시작하기</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {STARTER_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setText(prompt);
+                  textareaRef.current?.focus();
+                }}
+                className="text-left px-3 py-2.5 rounded-xl bg-panel/70 border border-border hover:border-border2 hover:bg-panel text-[12.5px] text-dim hover:text-text transition-colors cursor-pointer"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

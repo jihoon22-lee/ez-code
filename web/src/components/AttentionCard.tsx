@@ -45,10 +45,12 @@ function initialValues(fields: AttentionField[] | undefined): Record<string, unk
 export function AttentionCard({
   item,
   inline,
+  hotkeyEnabled,
   onOpenSession,
 }: {
   item: AttentionItem;
   inline?: boolean;
+  hotkeyEnabled?: boolean;
   onOpenSession?: () => void;
 }) {
   const projects = useAppStore((s) => s.projects);
@@ -130,6 +132,37 @@ export function AttentionCard({
   }
 
   const decisions = item.decisions && item.decisions.length > 0 ? item.decisions : ["once", "always", "reject"];
+
+  // Keyboard triage shortcuts (Y = once, A = always, N = reject) for the top active permission card
+  useEffect(() => {
+    if (!hotkeyEnabled || item.kind !== "permission") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "y" && decisions.includes("once")) {
+        e.preventDefault();
+        void submitReply(buildPermissionReply(item, "once") as unknown as Record<string, unknown>);
+      } else if (key === "a" && decisions.includes("always")) {
+        e.preventDefault();
+        void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>);
+      } else if (key === "n" && decisions.includes("reject")) {
+        e.preventDefault();
+        void submitReply(buildPermissionReply(item, "reject") as unknown as Record<string, unknown>);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hotkeyEnabled, item, decisions, busy]);
 
   return (
     <div className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
@@ -298,6 +331,7 @@ export function AttentionCard({
                 onClick={() => void submitReply(buildPermissionReply(item, "once") as unknown as Record<string, unknown>)}
               >
                 <Check size={13} /> 이번만 허용
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] opacity-80">[Y]</kbd>}
               </Button>
             )}
             {decisions.includes("always") && (
@@ -308,6 +342,7 @@ export function AttentionCard({
                 onClick={() => void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>)}
               >
                 항상 허용{item.saveResources && item.saveResources.length > 0 ? ` (${item.saveResources[0]})` : ""}
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[A]</kbd>}
               </Button>
             )}
             {decisions.includes("reject") && (
@@ -318,6 +353,7 @@ export function AttentionCard({
                 onClick={() => void submitReply(buildPermissionReply(item, "reject") as unknown as Record<string, unknown>)}
               >
                 <X size={13} /> 거절
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] opacity-80">[N]</kbd>}
               </Button>
             )}
           </>

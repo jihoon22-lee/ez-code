@@ -25,7 +25,7 @@ import type { Project, Session } from "../lib/types";
 import { cn, formatRelativeTime, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
-import { getFocusedSessionKey, useUI, type SidebarFilter } from "../store/ui-store";
+import { getFocusedSessionKey, useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Modal } from "../ui/dialog";
@@ -54,7 +54,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const setSidebarFilter = useUI((s) => s.setSidebarFilter);
   const toggleProjectCollapsed = useUI((s) => s.toggleProjectCollapsed);
   const togglePinSession = useUI((s) => s.togglePinSession);
-  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
+  const openDraftSession = useUI((s) => s.openDraftSession);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
 
@@ -87,15 +87,15 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
 
   const query = sidebarQuery.trim().toLowerCase();
 
+  const showArchived = sidebarFilter === "archived";
+
   const filteredSessionsByProject = useMemo(() => {
     const map = new Map<string, Session[]>();
     for (const s of sessions) {
-      if (sidebarFilter === "archived") {
+      if (showArchived) {
         if (!s.archived) continue;
       } else {
         if (s.archived) continue;
-        if (sidebarFilter === "running" && !isRunningStatus(s.status)) continue;
-        if (sidebarFilter === "attention" && (s.attention.permissions + s.attention.questions) === 0) continue;
       }
       if (query) {
         const proj = projectMap.get(s.project);
@@ -107,7 +107,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       map.set(s.project, list);
     }
     return map;
-  }, [sessions, sidebarFilter, query, projectMap]);
+  }, [sessions, showArchived, query, projectMap]);
 
   const visibleProjects = useMemo(() => {
     if (!query) return sortedProjects;
@@ -236,17 +236,10 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     }
   }
 
-  const filterPills: { id: SidebarFilter; label: string }[] = [
-    { id: "all", label: "전체" },
-    { id: "running", label: "실행 중" },
-    { id: "attention", label: "응답 필요" },
-    { id: "archived", label: "보관" },
-  ];
-
   return (
     <div className={cn("flex flex-col h-full bg-panel select-none", !mobile && "border-r border-border")}>
       {/* Quick top views */}
-      <nav aria-label="핵심 보기" className="px-2 pt-2.5 pb-2 space-y-0.5 border-b border-border shrink-0">
+      <nav aria-label="핵심 보기" className="px-2 pt-2 pb-2 space-y-0.5 border-b border-border shrink-0">
         <NavButton
           active={mainView === "overview"}
           icon={<LayoutGrid size={14} />}
@@ -278,21 +271,45 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
         />
       </nav>
 
-      {/* Unified Search + Filter Pills */}
+      {/* Compact Project Header + Search + Active/Archived Toggle */}
       <div className="px-2.5 pt-2.5 pb-2 space-y-2 border-b border-border shrink-0">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-1">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-faint">
-            프로젝트 <span className="font-mono text-dim">{projects.length}</span>
+            프로젝트 <span className="font-mono text-dim tabular-nums">{projects.length}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setAddProjectOpen(true)}
-            title="프로젝트 등록"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] text-dim hover:text-text hover:bg-panel2 cursor-pointer"
-          >
-            <FolderPlus size={13} />
-            <span>등록</span>
-          </button>
+          <div className="flex items-center gap-1">
+            <div className="inline-flex rounded-md bg-bg border border-border p-0.5 text-[10.5px]">
+              <button
+                type="button"
+                onClick={() => setSidebarFilter("all")}
+                className={cn(
+                  "px-1.5 py-0.5 rounded-[4px] font-medium cursor-pointer transition-colors",
+                  !showArchived ? "bg-panel2 text-text" : "text-faint hover:text-text",
+                )}
+              >
+                활성
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarFilter("archived")}
+                className={cn(
+                  "px-1.5 py-0.5 rounded-[4px] font-medium cursor-pointer transition-colors",
+                  showArchived ? "bg-panel2 text-text" : "text-faint hover:text-text",
+                )}
+              >
+                보관
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAddProjectOpen(true)}
+              title="프로젝트 등록"
+              aria-label="프로젝트 등록"
+              className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
+            >
+              <FolderPlus size={13} />
+            </button>
+          </div>
         </div>
 
         <div className="relative">
@@ -300,9 +317,9 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           <input
             value={sidebarQuery}
             onChange={(e) => setSidebarQuery(e.target.value)}
-            placeholder="프로젝트·세션 검색"
-            aria-label="프로젝트 및 세션 검색"
-            className="w-full h-7.5 pl-7 pr-6 rounded-md bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+            placeholder="프로젝트·세션 필터"
+            aria-label="프로젝트 및 세션 필터"
+            className="w-full h-7 pl-7 pr-6 rounded-md bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
           />
           {sidebarQuery && (
             <button
@@ -314,24 +331,6 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
               <X size={12} />
             </button>
           )}
-        </div>
-
-        <div className="flex items-center gap-1">
-          {filterPills.map((pill) => (
-            <button
-              key={pill.id}
-              type="button"
-              onClick={() => setSidebarFilter(pill.id)}
-              className={cn(
-                "flex-1 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer",
-                sidebarFilter === pill.id
-                  ? "bg-panel3 text-text border border-border2"
-                  : "text-dim hover:text-text hover:bg-panel2 border border-transparent",
-              )}
-            >
-              {pill.label}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -359,7 +358,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                       sessions={item.sessions}
                       collapsed={item.collapsed}
                       onToggleCollapse={() => toggleProjectCollapsed(item.project.id)}
-                      onNewSession={() => openNewSessionModal(item.project.id)}
+                      onNewSession={() => openDraftSession(item.project.id)}
                       onProjectSettings={() => setProjectSettingsId(item.project.id)}
                     />
                   ) : item.kind === "workspace" ? (
@@ -403,7 +402,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
               pinnedSessions={pinnedSessions}
               providerMap={providerMap}
               onToggleCollapse={() => toggleProjectCollapsed(project.id)}
-              onNewSession={() => openNewSessionModal(project.id)}
+              onNewSession={() => openDraftSession(project.id)}
               onProjectSettings={() => setProjectSettingsId(project.id)}
               onSelectSession={(key) => openSession(key)}
               onPin={(key) => togglePinSession(key)}
@@ -478,7 +477,7 @@ function NavButton({
       <span className={cn("shrink-0", active ? "text-accent" : "text-faint")}>{icon}</span>
       <span className="flex-1 text-left truncate">{label}</span>
       {count !== undefined && count > 0 && (
-        <span className={cn("px-1.5 py-0.5 rounded-full text-[10.5px] font-mono leading-none", countAccent ?? "bg-panel3 text-dim")}>
+        <span className={cn("px-1.5 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums leading-none", countAccent ?? "bg-panel3 text-dim")}>
           {count}
         </span>
       )}
@@ -527,7 +526,7 @@ function ProjectHeaderRow({
         </span>
       )}
       {collapsed && runningCount > 0 && (
-        <span className="h-2 w-2 rounded-full bg-status-running shrink-0" title={`실행 중 ${runningCount}건`} />
+        <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot shrink-0" title={`실행 중 ${runningCount}건`} />
       )}
 
       <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100">
@@ -593,7 +592,14 @@ function SessionItemRow({
         onClick={onSelect}
         className="flex items-start gap-2 flex-1 min-w-0 text-left cursor-pointer"
       >
-        <span className={cn("h-2 w-2 rounded-full mt-1.5 shrink-0", meta.dotClass)} title={meta.label} />
+        <span
+          className={cn(
+            "h-2 w-2 rounded-full mt-1.5 shrink-0",
+            meta.dotClass,
+            isRunningStatus(s.status) && !s.offline && "ez-living-dot",
+          )}
+          title={meta.label}
+        />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1">
             {pinned && <Pin size={10} className="text-accent shrink-0" />}

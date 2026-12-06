@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ArrowRight, Terminal } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { useAppStore } from "../store/app-store";
+import { EzMark } from "../ui/brand";
 import { Button, Input } from "../ui/primitives";
 
 export function PairingGate() {
@@ -33,9 +34,7 @@ export function PairingGate() {
     <div className="min-h-dvh flex items-center justify-center bg-bg p-4">
       <div className="w-full max-w-sm rounded-xl bg-panel border border-border2 shadow-2xl p-6 space-y-5">
         <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-accent text-accent-fg flex items-center justify-center font-mono font-bold">
-            <Terminal size={16} />
-          </div>
+          <EzMark size={30} />
           <div>
             <div className="font-mono font-bold text-[15px] text-text leading-tight">ez-code</div>
             <div className="text-[11.5px] text-dim">다중 프로젝트 AI 코딩 콕핏</div>

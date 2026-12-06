@@ -1,11 +1,15 @@
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import {
+  BarChart3,
   Bell,
   Columns2,
   Cpu,
   FileCode2,
+  Folder,
   FolderPlus,
   GitBranch,
+  GitPullRequest,
   LayoutGrid,
   MessageSquare,
   Moon,
@@ -19,11 +23,20 @@ import {
   Settings,
   Sun,
   Terminal,
-  BarChart3,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../../lib/api";
 import { useAppStore } from "../../store/app-store";
-import { useUI } from "../../store/ui-store";
+import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+
+interface QuickFileHit {
+  path: string;
+}
+
+interface GlobalSearchResp {
+  sessions?: { key: string; title: string; project: string; snippet?: string }[];
+  messages?: { session: string; project: string; title?: string; snippet: string }[];
+}
 
 export function CommandPalette() {
   const open = useUI((s) => s.commandPaletteOpen);
@@ -32,10 +45,11 @@ export function CommandPalette() {
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
 
+  const focusedKey = useUI(getFocusedSessionKey);
   const openOverview = useUI((s) => s.openOverview);
   const openSession = useUI((s) => s.openSession);
+  const openDraftSession = useUI((s) => s.openDraftSession);
   const openProviders = useUI((s) => s.openProviders);
-  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
@@ -44,123 +58,202 @@ export function CommandPalette() {
   const toggleSplitMode = useUI((s) => s.toggleSplitMode);
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const setRightTab = useUI((s) => s.setRightTab);
+  const jumpToFile = useUI((s) => s.jumpToFile);
   const theme = useUI((s) => s.theme);
   const setTheme = useUI((s) => s.setTheme);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const setReducedMotion = useUI((s) => s.setReducedMotion);
 
   const [query, setQuery] = useState("");
+  const [fileHits, setFileHits] = useState<QuickFileHit[]>([]);
+  const [messageHits, setMessageHits] = useState<{ session: string; project: string; title?: string; snippet: string }[]>([]);
+
+  const focusedWorkspaceId = useMemo(() => {
+    const sess = sessions.find((s) => s.key === focusedKey);
+    if (sess) return sess.workspace;
+    return projects[0]?.workspaces[0]?.id ?? "";
+  }, [sessions, focusedKey, projects]);
+
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
+  const activeSessions = useMemo(() => sessions.filter((s) => !s.archived).slice(0, 200), [sessions]);
 
   useEffect(() => {
     if (!open) {
       setQuery("");
+      setFileHits([]);
+      setMessageHits([]);
+    }
+  }, [open]);
+
+  // Debounced server File Quick-Open + Global Conversation Search when typing >= 2 chars
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || q.length < 2) {
+      setFileHits([]);
+      setMessageHits([]);
       return;
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setOpen(false);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (focusedWorkspaceId) {
+        void api<{ matches?: { path: string }[] }>(
+          `/api/workspaces/${encodeURIComponent(focusedWorkspaceId)}/search?mode=name&q=${encodeURIComponent(q)}&limit=12`,
+          { signal: controller.signal },
+        )
+          .then((res) => {
+            if (controller.signal.aborted) return;
+            setFileHits((res.matches ?? []).map((m) => ({ path: m.path })));
+          })
+          .catch(() => { /* ignore aborted or unavailable */ });
       }
+      void api<GlobalSearchResp>(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          setMessageHits((res.messages ?? []).slice(0, 8));
+        })
+        .catch(() => { /* ignore */ });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen]);
-
-  if (!open) return null;
+  }, [open, query, focusedWorkspaceId]);
 
   const run = (fn: () => void) => {
     setOpen(false);
     fn();
   };
 
-  const projectMap = new Map(projects.map((p) => [p.id, p.name]));
-
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="명령 팔레트"
-      className="fixed inset-0 z-50 bg-scrim flex items-start justify-center pt-[12vh] px-3"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
-      }}
-    >
-      <Command
-        label="명령 팔레트"
-        className="w-full max-w-lg rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden text-text"
-      >
-        <div className="flex items-center gap-2 px-3 border-b border-border">
-          <Search size={15} className="text-faint shrink-0" />
-          <Command.Input
-            value={query}
-            onValueChange={setQuery}
-            autoFocus
-            placeholder="세션, 프로젝트, 또는 명령 검색…"
-            className="w-full h-11 bg-transparent text-[13.5px] text-text placeholder:text-faint outline-none"
-          />
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-panel2 border border-border text-dim cursor-pointer"
-          >
-            ESC
-          </button>
-        </div>
+    <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          className="ez-modal-content fixed left-1/2 top-[12vh] z-50 -translate-x-1/2 w-[calc(100vw-24px)] max-w-lg rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden text-text outline-none"
+        >
+          <DialogPrimitive.Title className="sr-only">명령 팔레트</DialogPrimitive.Title>
+          <Command label="명령 팔레트" className="w-full">
+            <div className="flex items-center gap-2 px-3 border-b border-border">
+              <Search size={15} className="text-faint shrink-0" />
+              <Command.Input
+                value={query}
+                onValueChange={setQuery}
+                autoFocus
+                placeholder="세션, 프로젝트, 파일, 대화 내용 또는 명령 검색…"
+                className="w-full h-11 bg-transparent text-[13.5px] text-text placeholder:text-faint outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-panel2 border border-border text-dim cursor-pointer"
+              >
+                ESC
+              </button>
+            </div>
 
-        <Command.List className="max-h-[60dvh] overflow-y-auto p-1.5">
-          <Command.Empty className="py-8 text-center text-[12.5px] text-faint">
-            일치하는 항목이 없습니다.
-          </Command.Empty>
+            <Command.List className="max-h-[60dvh] overflow-y-auto p-1.5">
+              <Command.Empty className="py-8 text-center text-[12.5px] text-faint">
+                일치하는 항목이 없습니다.
+              </Command.Empty>
 
-          <Command.Group heading="빠른 작업" className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint">
-            <CmdItem icon={<Plus size={14} />} label="새 에이전트 세션 시작" onSelect={() => run(() => openNewSessionModal())} />
-            <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
-            <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트 개요" onSelect={() => run(openOverview)} />
-            <CmdItem icon={<Bell size={14} />} label="요청함 열기" onSelect={() => run(() => setAttentionOpen(true))} />
-            <CmdItem icon={<Server size={14} />} label="OpenCode Provider 관리" onSelect={() => run(openProviders)} />
-            <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => setSettingsOpen(true))} />
-          </Command.Group>
+              {fileHits.length > 0 && focusedWorkspaceId && (
+                <Command.Group heading="워크스페이스 파일 열기" className={GROUP_HEADING_CLS}>
+                  {fileHits.map((f) => (
+                    <CmdItem
+                      key={`file:${f.path}`}
+                      icon={<FileCode2 size={14} />}
+                      label={f.path}
+                      meta="파일"
+                      onSelect={() => run(() => jumpToFile(focusedWorkspaceId, f.path))}
+                    />
+                  ))}
+                </Command.Group>
+              )}
 
-          <Command.Group heading="레이아웃 · 도구 · 테마" className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint">
-            <CmdItem icon={<PanelLeft size={14} />} label="좌측 사이드바 접기/펼치기" shortcut="⌘B" onSelect={() => run(toggleLeftSidebar)} />
-            <CmdItem icon={<PanelRight size={14} />} label="우측 도구 사이드바 접기/펼치기" shortcut="⌘J" onSelect={() => run(toggleRightSidebar)} />
-            <CmdItem icon={<Columns2 size={14} />} label="2분할 세션 보기 전환" shortcut="⌘\\" onSelect={() => run(toggleSplitMode)} />
-            <CmdItem icon={<PanelBottom size={14} />} label="터미널 하단 도킹 전환" onSelect={() => run(toggleTerminalDockedBottom)} />
-            <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => setRightTab("files"))} />
-            <CmdItem icon={<GitBranch size={14} />} label="도구: Git 변경 / Diff 열기" onSelect={() => run(() => setRightTab("git"))} />
-            <CmdItem icon={<Terminal size={14} />} label="도구: 터미널 열기" onSelect={() => run(() => setRightTab("terminal"))} />
-            <CmdItem icon={<BarChart3 size={14} />} label="도구: 토큰 사용량 / 부하 열기" onSelect={() => run(() => setRightTab("usage"))} />
-            <CmdItem icon={<Puzzle size={14} />} label="도구: 확장 (MCP · Skill · Plugin) 열기" onSelect={() => run(() => setRightTab("extensions"))} />
-            <CmdItem
-              icon={theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
-              label={theme === "light" ? "다크 테마로 전환" : "라이트 테마로 전환"}
-              onSelect={() => run(() => setTheme(theme === "light" ? "dark" : "light"))}
-            />
-            <CmdItem
-              icon={<Cpu size={14} />}
-              label={reducedMotion ? "CPU 절약 모드 끄기 (애니메이션 켜기)" : "CPU 절약 모드 켜기 (애니메이션·블러 끄기)"}
-              onSelect={() => run(() => setReducedMotion(!reducedMotion))}
-            />
-          </Command.Group>
+              {messageHits.length > 0 && (
+                <Command.Group heading="대화 내용 일치" className={GROUP_HEADING_CLS}>
+                  {messageHits.map((hit, idx) => (
+                    <CmdItem
+                      key={`msg:${hit.session}:${idx}`}
+                      icon={<MessageSquare size={14} />}
+                      label={hit.snippet}
+                      meta={hit.title || projectMap.get(hit.project) || hit.session}
+                      onSelect={() => run(() => openSession(hit.session))}
+                    />
+                  ))}
+                </Command.Group>
+              )}
 
-          {sessions.length > 0 && (
-            <Command.Group heading="세션으로 이동" className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint">
-              {sessions.filter((s) => !s.archived).slice(0, 30).map((s) => (
+              <Command.Group heading="빠른 작업" className={GROUP_HEADING_CLS}>
+                <CmdItem icon={<Plus size={14} />} label="새 에이전트 세션 즉시 시작" onSelect={() => run(() => openDraftSession())} />
+                <CmdItem icon={<FolderPlus size={14} />} label="프로젝트 등록" onSelect={() => run(() => setAddProjectOpen(true))} />
+                <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트 개요" onSelect={() => run(openOverview)} />
+                <CmdItem icon={<Bell size={14} />} label="요청함 열기" onSelect={() => run(() => setAttentionOpen(true))} />
+                <CmdItem icon={<Server size={14} />} label="OpenCode Provider 관리" onSelect={() => run(openProviders)} />
+                <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => setSettingsOpen(true))} />
+              </Command.Group>
+
+              {projects.length > 0 && (
+                <Command.Group heading="프로젝트에서 새 세션" className={GROUP_HEADING_CLS}>
+                  {projects.map((p) => (
+                    <CmdItem
+                      key={`proj:${p.id}`}
+                      icon={<Folder size={14} className="text-folder" />}
+                      label={p.name}
+                      meta={`${p.workspaces.length}개 워크스페이스`}
+                      onSelect={() => run(() => openDraftSession(p.id))}
+                    />
+                  ))}
+                </Command.Group>
+              )}
+
+              <Command.Group heading="레이아웃 · 도구 · 테마" className={GROUP_HEADING_CLS}>
+                <CmdItem icon={<PanelLeft size={14} />} label="좌측 사이드바 접기/펼치기" shortcut="⌘B" onSelect={() => run(toggleLeftSidebar)} />
+                <CmdItem icon={<PanelRight size={14} />} label="우측 도구 드로어 접기/펼치기" shortcut="⌘J" onSelect={() => run(toggleRightSidebar)} />
+                <CmdItem icon={<Columns2 size={14} />} label="2분할 세션 보기 전환" shortcut="⌘\\" onSelect={() => run(toggleSplitMode)} />
+                <CmdItem icon={<PanelBottom size={14} />} label="터미널 하단 도킹 전환" onSelect={() => run(toggleTerminalDockedBottom)} />
+                <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => setRightTab("files"))} />
+                <CmdItem icon={<GitBranch size={14} />} label="도구: Git 변경 / Diff 열기" onSelect={() => run(() => setRightTab("git"))} />
+                <CmdItem icon={<GitPullRequest size={14} />} label="도구: GitHub 이슈 / PR 열기" onSelect={() => run(() => setRightTab("github"))} />
+                <CmdItem icon={<Terminal size={14} />} label="도구: 터미널 열기" onSelect={() => run(() => setRightTab("terminal"))} />
+                <CmdItem icon={<BarChart3 size={14} />} label="도구: 토큰 사용량 / 부하 열기" onSelect={() => run(() => setRightTab("usage"))} />
+                <CmdItem icon={<Puzzle size={14} />} label="도구: 확장 (MCP · Skill · Plugin) 열기" onSelect={() => run(() => setRightTab("extensions"))} />
                 <CmdItem
-                  key={s.key}
-                  icon={<MessageSquare size={14} />}
-                  label={s.title || "제목 없는 세션"}
-                  meta={projectMap.get(s.project)}
-                  onSelect={() => run(() => openSession(s.key))}
+                  icon={theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
+                  label={theme === "light" ? "다크 테마로 전환" : "라이트 테마로 전환"}
+                  onSelect={() => run(() => setTheme(theme === "light" ? "dark" : "light"))}
                 />
-              ))}
-            </Command.Group>
-          )}
-        </Command.List>
-      </Command>
-    </div>
+                <CmdItem
+                  icon={<Cpu size={14} />}
+                  label={reducedMotion ? "CPU 절약 모드 끄기 (애니메이션 켜기)" : "CPU 절약 모드 켜기 (애니메이션·블러 끄기)"}
+                  onSelect={() => run(() => setReducedMotion(!reducedMotion))}
+                />
+              </Command.Group>
+
+              {activeSessions.length > 0 && (
+                <Command.Group heading="세션으로 이동" className={GROUP_HEADING_CLS}>
+                  {activeSessions.map((s) => (
+                    <CmdItem
+                      key={s.key}
+                      icon={<MessageSquare size={14} />}
+                      label={s.title || "제목 없는 세션"}
+                      meta={projectMap.get(s.project)}
+                      onSelect={() => run(() => openSession(s.key))}
+                    />
+                  ))}
+                </Command.Group>
+              )}
+            </Command.List>
+          </Command>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }
+
+const GROUP_HEADING_CLS =
+  "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint";
 
 function CmdItem({
   icon,
