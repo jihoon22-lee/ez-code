@@ -94,6 +94,7 @@ export const streamBus = {
 
 interface AppState {
   authState: "checking" | "unauthenticated" | "authenticated";
+  bootstrapError: string;
   connected: boolean;
   generation: string;
   cloneRoot: string;
@@ -115,6 +116,7 @@ let reconnectTimer: number | null = null;
 
 export const useAppStore = create<AppState>((set, get) => ({
   authState: "checking",
+  bootstrapError: "",
   connected: false,
   generation: "",
   cloneRoot: "",
@@ -150,16 +152,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   bootstrap: async () => {
+    set({ bootstrapError: "" });
     try {
       const snap = await api<StateSnapshot>("/api/state");
       get().applySnapshot(snap);
-      set({ authState: "authenticated" });
+      set({ authState: "authenticated", bootstrapError: "" });
       void get().refreshAttention();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        set({ authState: "unauthenticated", connected: false });
+        set({ authState: "unauthenticated", connected: false, bootstrapError: "" });
       } else {
-        set({ connected: false });
+        set({
+          connected: false,
+          bootstrapError: err instanceof ApiError ? err.message : "서버에 연결할 수 없습니다. Daemon·Gateway 상태를 확인하세요.",
+        });
       }
     }
   },

@@ -9,6 +9,7 @@ import {
   FileCode2,
   FileDiff,
   FileSearch,
+  RotateCcw,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -74,6 +75,8 @@ export const MessageTurn = memo(function MessageTurn({
   surfaces,
   attentionItems,
   streaming,
+  highlighted,
+  onRetry,
   onSurfaceUpdated,
 }: {
   message: Message;
@@ -82,6 +85,8 @@ export const MessageTurn = memo(function MessageTurn({
   surfaces: GeneratedSurfaceEntry[];
   attentionItems: AttentionItem[];
   streaming?: boolean;
+  highlighted?: boolean;
+  onRetry?: (messageId: string, text: string) => void;
   onSurfaceUpdated: () => void;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
@@ -99,7 +104,13 @@ export const MessageTurn = memo(function MessageTurn({
 
   if (message.role === "user") {
     return (
-      <div className="flex justify-end py-2">
+      <div
+        data-message-id={message.id}
+        className={cn(
+          "group flex justify-end py-2 rounded-lg transition-colors",
+          highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
+        )}
+      >
         <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-accent/14 border border-accent/30 px-3.5 py-2.5 text-[13.5px] text-text space-y-1.5">
           {message.parts && message.parts.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -112,9 +123,35 @@ export const MessageTurn = memo(function MessageTurn({
             </div>
           )}
           <div className="whitespace-pre-wrap break-words leading-relaxed">{message.text}</div>
-          {message.created ? (
-            <div className="text-[10.5px] text-faint text-right">{formatClockTime(message.created)}</div>
-          ) : null}
+          <div className="flex items-center justify-end gap-2 pt-0.5">
+            {message.text && (
+              <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  onClick={copyMessage}
+                  title="메시지 복사"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
+                >
+                  {copied ? <Check size={11} className="text-success" /> : <Copy size={11} />}
+                  <span>{copied ? "복사됨" : "복사"}</span>
+                </button>
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={() => onRetry(message.id, message.text)}
+                    title="다시 보내기 (입력창에 불러오기)"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+                  >
+                    <RotateCcw size={11} />
+                    <span>다시 시도</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {message.created ? (
+              <span className="text-[10.5px] text-faint">{formatClockTime(message.created)}</span>
+            ) : null}
+          </div>
         </div>
       </div>
     );
@@ -196,7 +233,13 @@ export const MessageTurn = memo(function MessageTurn({
   }, [message, workspaceId, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight]);
 
   return (
-    <article className="group py-3 border-b border-border/50 last:border-b-0">
+    <article
+      data-message-id={message.id}
+      className={cn(
+        "group py-3 border-b border-border/50 last:border-b-0 rounded-lg transition-colors",
+        highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
+      )}
+    >
       <div className="flex items-center gap-2 mb-1.5">
         <div className="h-5 w-5 rounded bg-panel2 border border-border flex items-center justify-center text-accent shrink-0">
           <Terminal size={11} />
@@ -213,17 +256,30 @@ export const MessageTurn = memo(function MessageTurn({
             {formatTokens(message.usage.total)} tok
           </span>
         ) : null}
-        {message.text && (
-          <button
-            type="button"
-            onClick={copyMessage}
-            title="메시지 복사"
-            className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
-          >
-            {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
-            <span>{copied ? "복사됨" : "복사"}</span>
-          </button>
-        )}
+        <div className="ml-auto flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          {message.text && (
+            <button
+              type="button"
+              onClick={copyMessage}
+              title="메시지 복사"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
+            >
+              {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+              <span>{copied ? "복사됨" : "복사"}</span>
+            </button>
+          )}
+          {onRetry && (
+            <button
+              type="button"
+              onClick={() => onRetry(message.id, "")}
+              title="직전 질문 다시 시도"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+            >
+              <RotateCcw size={11} />
+              <span>재시도</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {message.truncated && (

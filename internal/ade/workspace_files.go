@@ -456,6 +456,9 @@ func (s *State) fileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{workspace}/search", s.workspaceSearch)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/files", s.listWorkspaceFilesFlat)
 	mux.HandleFunc("PUT /api/workspaces/{workspace}/file", s.writeWorkspaceFile)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/file", s.createWorkspaceEntry)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/rename", s.renameWorkspaceEntry)
+	mux.HandleFunc("DELETE /api/workspaces/{workspace}/file", s.deleteWorkspaceEntry)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/tree", func(w http.ResponseWriter, r *http.Request) {
 		path, token, err := workspaceFileQuery(r, true)
 		if err != nil {

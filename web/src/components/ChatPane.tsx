@@ -3,14 +3,19 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
   ArrowLeft,
+  Check,
   CheckSquare,
+  ChevronDown,
   ChevronUp,
   GitCompareArrows,
   MessageSquare,
   PanelRight,
+  Pencil,
   Plus,
+  Search,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type {
@@ -50,6 +55,7 @@ export function ChatPane({
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const attention = useAppStore((s) => s.attention);
+  const generation = useAppStore((s) => s.generation);
 
   const openOverview = useUI((s) => s.openOverview);
   const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
@@ -79,6 +85,16 @@ export function ChatPane({
   const [planOpen, setPlanOpen] = useState(false);
   const [plan, setPlan] = useState<PlanState>({ revision: 0, items: [] });
   const [newPlanText, setNewPlanText] = useState("");
+
+  // Inline title rename state
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(session.title);
+
+  // In-chat search state (Cmd/Ctrl+F)
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchCursor, setSearchCursor] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -434,6 +450,113 @@ export function ChatPane({
     void fetchSurfaces();
   }, [fetchSurfaces]);
 
+  // Inline session rename
+  useEffect(() => {
+    setEditingTitle(false);
+    setTitleDraft(session.title);
+  }, [session.key, session.title]);
+
+  async function saveSessionTitle(e: React.FormEvent) {
+    e.preventDefault();
+    const next = titleDraft.trim();
+    if (!next || next === session.title || !provider) {
+      setEditingTitle(false);
+      return;
+    }
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/manage`, {
+        method: "POST",
+        body: {
+          action: "rename",
+          title: next,
+          project: session.project,
+          workspace: session.workspace,
+          epoch: provider.epoch,
+          generation,
+        },
+      });
+      setEditingTitle(false);
+      toast("세션 이름을 변경했습니다", "success");
+    } catch (err) {
+      toast("이름 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  // In-chat search matches & Cmd/Ctrl+F shortcut
+  const searchMatchIndices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [] as number[];
+    const hits: number[] = [];
+    displayMessages.forEach((m, idx) => {
+      if ((m.text ?? "").toLowerCase().includes(q)) {
+        hits.push(idx);
+      }
+    });
+    return hits;
+  }, [displayMessages, searchQuery]);
+
+  const activeMatchMsgId =
+    searchMatchIndices.length > 0
+      ? displayMessages[searchMatchIndices[searchCursor % searchMatchIndices.length]]?.id ?? ""
+      : "";
+
+  const jumpToSearchMatch = useCallback(
+    (nextCursor: number) => {
+      if (searchMatchIndices.length === 0) return;
+      const wrapped = ((nextCursor % searchMatchIndices.length) + searchMatchIndices.length) % searchMatchIndices.length;
+      setSearchCursor(wrapped);
+      const msgIdx = searchMatchIndices[wrapped];
+      const msg = displayMessages[msgIdx];
+      if (!msg) return;
+      if (shouldVirtualize) {
+        rowVirtualizer.scrollToIndex(msgIdx, { align: "center" });
+      } else {
+        const el = scrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(msg.id)}"]`);
+        el?.scrollIntoView({ block: "center" });
+      }
+    },
+    [searchMatchIndices, displayMessages, shouldVirtualize, rowVirtualizer],
+  );
+
+  useEffect(() => {
+    if (!focused) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+      } else if (e.key === "Escape" && searchOpen) {
+        setSearchOpen(false);
+        setSearchQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focused, searchOpen]);
+
+  // Retry handler: stable callback keyed by messageId so MessageTurn React.memo never breaks!
+  const displayMessagesRef = useRef(displayMessages);
+  displayMessagesRef.current = displayMessages;
+  const handleRetryMessage = useCallback(
+    (msgId: string, directText: string) => {
+      let prompt = directText.trim();
+      if (!prompt) {
+        const list = displayMessagesRef.current;
+        const idx = list.findIndex((m) => m.id === msgId);
+        for (let i = idx - 1; i >= 0; i--) {
+          if (list[i]?.role === "user" && list[i].text.trim()) {
+            prompt = list[i].text.trim();
+            break;
+          }
+        }
+      }
+      if (!prompt) return;
+      useUI.getState().setDraft(session.key, prompt);
+      toast("프롬프트를 입력창에 불러왔습니다", "info");
+    },
+    [session.key],
+  );
+
   const pendingPlanCount = plan.items.filter((i) => !i.done).length;
 
   return (
@@ -460,10 +583,39 @@ export function ChatPane({
           <span className={cn("h-2 w-2 rounded-full shrink-0", meta.dotClass)} title={meta.label} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[13px] font-semibold text-text truncate">{session.title || "제목 없는 세션"}</span>
+              {editingTitle ? (
+                <form onSubmit={saveSessionTitle} className="flex items-center gap-1 min-w-0">
+                  <input
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Escape") setEditingTitle(false); }}
+                    onBlur={() => setEditingTitle(false)}
+                    autoFocus
+                    className="h-6 px-1.5 rounded bg-bg border border-accent text-[12.5px] font-semibold text-text outline-none w-40 sm:w-56"
+                  />
+                  <button
+                    type="submit"
+                    onMouseDown={(e) => e.preventDefault()}
+                    aria-label="제목 저장"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded bg-accent/15 text-accent cursor-pointer"
+                  >
+                    <Check size={12} />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => { setTitleDraft(session.title); setEditingTitle(true); }}
+                  title="클릭하여 세션 이름 편집"
+                  className="group/title inline-flex items-center gap-1 min-w-0 text-left cursor-pointer"
+                >
+                  <span className="text-[13px] font-semibold text-text truncate">{session.title || "제목 없는 세션"}</span>
+                  <Pencil size={11} className="text-faint sm:opacity-0 sm:group-hover/title:opacity-100 shrink-0" />
+                </button>
+              )}
               <Badge className={cn("hidden sm:inline-flex text-[10.5px]", meta.badgeClass)}>{meta.label}</Badge>
             </div>
-            <div className="text-[10.5px] text-faint truncate hidden sm:block">
+            <div className="text-[10px] sm:text-[10.5px] text-faint truncate">
               {project?.name}
               {workspace ? ` · ${workspaceLabel(workspace, project?.name)}` : ""}
               {provider ? ` · ${provider.name}` : ""}
@@ -472,6 +624,22 @@ export function ChatPane({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <Button
+            size="xs"
+            variant={searchOpen ? "secondary" : "ghost"}
+            onClick={() => {
+              setSearchOpen((o) => {
+                const next = !o;
+                if (next) window.setTimeout(() => searchInputRef.current?.focus(), 0);
+                else setSearchQuery("");
+                return next;
+              });
+            }}
+            title="대화 내 검색 (⌘F)"
+            aria-label="대화 내 검색"
+          >
+            <Search size={13} />
+          </Button>
           <Button
             size="xs"
             variant={planOpen ? "secondary" : "ghost"}
@@ -511,6 +679,62 @@ export function ChatPane({
           </Button>
         </div>
       </div>
+
+      {/* In-Chat Search Bar (Cmd/Ctrl+F) */}
+      {searchOpen && (
+        <div className="px-3 py-1.5 bg-panel border-b border-border flex items-center gap-1.5 shrink-0">
+          <Search size={13} className="text-faint shrink-0" />
+          <input
+            ref={searchInputRef}
+            value={searchQuery}
+            onChange={(e) => { setSearchQuery(e.target.value); setSearchCursor(0); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                jumpToSearchMatch(e.shiftKey ? searchCursor - 1 : searchCursor + 1);
+              } else if (e.key === "Escape") {
+                setSearchOpen(false);
+                setSearchQuery("");
+              }
+            }}
+            placeholder="대화 내용 검색…"
+            className="flex-1 h-7 px-2 rounded bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+          />
+          {searchQuery.trim() && (
+            <span className="text-[11px] font-mono text-dim shrink-0">
+              {searchMatchIndices.length === 0
+                ? "0건"
+                : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={searchMatchIndices.length === 0}
+            onClick={() => jumpToSearchMatch(searchCursor - 1)}
+            aria-label="이전 일치 항목"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronUp size={13} />
+          </button>
+          <button
+            type="button"
+            disabled={searchMatchIndices.length === 0}
+            onClick={() => jumpToSearchMatch(searchCursor + 1)}
+            aria-label="다음 일치 항목"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronDown size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSearchOpen(false); setSearchQuery(""); }}
+            aria-label="검색 닫기"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       {/* Collapsible Plan Drawer */}
       {planOpen && (
@@ -634,6 +858,8 @@ export function ChatPane({
                       surfaces={surfacesByMsg.get(msg.id) ?? EMPTY_SURFACES}
                       attentionItems={attentionByMsg.get(msg.id) ?? EMPTY_ATTENTION}
                       streaming={running && msg.id === liveTargetId}
+                      highlighted={Boolean(activeMatchMsgId && msg.id === activeMatchMsgId)}
+                      onRetry={handleRetryMessage}
                       onSurfaceUpdated={handleSurfaceUpdated}
                     />
                   </div>
@@ -650,6 +876,8 @@ export function ChatPane({
                 surfaces={surfacesByMsg.get(msg.id) ?? EMPTY_SURFACES}
                 attentionItems={attentionByMsg.get(msg.id) ?? EMPTY_ATTENTION}
                 streaming={running && msg.id === liveTargetId}
+                highlighted={Boolean(activeMatchMsgId && msg.id === activeMatchMsgId)}
+                onRetry={handleRetryMessage}
                 onSurfaceUpdated={handleSurfaceUpdated}
               />
             ))

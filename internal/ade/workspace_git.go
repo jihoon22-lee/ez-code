@@ -494,6 +494,7 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/commit", s.gitCommit)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/checkout", s.gitCheckout)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/discard", s.gitDiscard)
+	mux.HandleFunc("GET /api/workspaces/{workspace}/git/commit/{hash}", s.gitCommitDiff)
 }
 func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 	_, workspace, release, ok := s.acquireWorkspace(w, r)
