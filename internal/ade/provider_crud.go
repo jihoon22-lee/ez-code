@@ -392,4 +392,5 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
+	s.providerConfigRoutes(mux)
 }

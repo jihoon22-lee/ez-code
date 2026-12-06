@@ -48,6 +48,18 @@ func validWorkspacePath(path string) bool {
 	return true
 }
 
+func validReviewPath(path string) bool {
+	if len(path) > 1024 || !validWorkspacePath(path) {
+		return false
+	}
+	for _, part := range strings.Split(path, "/") {
+		if part == ".git" {
+			return false
+		}
+	}
+	return true
+}
+
 func openWorkspaceRoot(directory string) (*os.File, error) {
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || directory == "/" {
 		return nil, errWorkspacePath

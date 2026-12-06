@@ -60,15 +60,6 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	if s.registry != nil {
-		unlock, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		defer unlock()
-	}
-
 	root, err := openWorkspaceRoot(workspace.Directory)
 	if err != nil {
 		writeWorkspaceFileError(w, err)

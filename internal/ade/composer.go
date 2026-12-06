@@ -79,8 +79,7 @@ func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWrit
 		s.mu.Lock()
 		busy := s.submitting[row.Key] || executing(s.sessions[row.Key].Status)
 		s.mu.Unlock()
-		managed, err := s.workflows.managedChild(r.Context(), row.Key)
-		if err != nil || managed || busy || p.epoch != current.epoch {
+		if busy || p.epoch != current.epoch {
 			http.Error(w, "현재 세션의 실행 설정을 변경할 수 없습니다.", 409)
 			return
 		}
@@ -114,8 +113,7 @@ func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWrit
 			http.Error(w, "Native 세션 소유 범위를 확인할 수 없습니다.", 409)
 			return
 		}
-		_, err = p.call(r.Context(), "POST", "/api/session/"+url.PathEscape(row.Native)+"/"+in.Field, body)
-		if err != nil {
+		if _, err := p.call(r.Context(), "POST", "/api/session/"+url.PathEscape(row.Native)+"/"+in.Field, body); err != nil {
 			nativeError(w, err)
 			return
 		}

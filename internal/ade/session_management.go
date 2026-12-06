@@ -84,25 +84,9 @@ func (s *State) sessionIdleForChange(ctx context.Context, row Session, p *Provid
 	if err := s.registry.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE session=?) OR EXISTS(SELECT 1 FROM prompt_receipts WHERE binding=? AND status='uncertain')", row.Key, bind).Scan(&waiting); err != nil || waiting != 0 {
 		return errors.New("프롬프트 대기열이나 미확인 전송을 먼저 확인하세요.")
 	}
-	workflows, err := s.workflows.list(ctx, true)
-	if err != nil {
-		return err
-	}
-	for _, wf := range workflows {
-		if wf.Record.Source.Session == row.Key || slices.ContainsFunc(wf.Record.Tasks, func(t workflowTask) bool { return t.Session == row.Key }) {
-			return errors.New("이 세션의 협업이 진행 중입니다.")
-		}
-	}
 	if deleting {
 		if slices.ContainsFunc(s.terminals.active(row.Workspace), func(t terminalView) bool { return t.Session == row.Key }) {
 			return errors.New("세션에 연결된 터미널을 먼저 종료하세요.")
-		}
-		if !p.v2() {
-			raw, err := p.call(ctx, "GET", p.sessionPath(row.Native)+"/children", nil)
-			children, ok := raw.([]any)
-			if err != nil || !ok || len(children) != 0 {
-				return errors.New("하위 세션이 있거나 상태를 확인할 수 없어 삭제를 보류했습니다.")
-			}
 		}
 	}
 	return nil

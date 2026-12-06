@@ -64,7 +64,3 @@ async function callNativeBroker(path, unavailable, origin, document, signal) {
 
 export const callSurfaceBroker = (...args) =>
   callNativeBroker("/native/surfaces", "The app could not display the structured response.", ...args);
-export const callReviewBroker = (...args) =>
-  callNativeBroker("/native/review", "Scoped workspace review is unavailable.", ...args);
-export const callDelegationBroker = (...args) =>
-  callNativeBroker("/native/delegate", "The app did not confirm a delegated task.", ...args);

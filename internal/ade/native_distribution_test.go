@@ -32,7 +32,7 @@ func TestExternalPolicyFailsClosed(t *testing.T) {
 		t.Fatal("inherited configuration override")
 	}
 	p := &Provider{Config: c}
-	p.verifyNativeWorkflowVersion(obj{"version": "2.4.3"})
+	p.verifyNativeVersion(obj{"version": "2.4.3"})
 	if !p.manageSessions {
 		t.Fatal("healthy V2 external binary should support session management")
 	}

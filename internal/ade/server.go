@@ -163,14 +163,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.importRoutes(mux)
 	mux.HandleFunc("POST /api/github/repositories", searchRepositories)
 	mux.HandleFunc("DELETE /api/projects/{project}/workspaces/{workspace}", s.unregister)
-	s.dashboardRoutes(mux)
 	s.executionRoutes(mux)
 	s.historyRoutes(mux)
 	mux.HandleFunc("GET /ipc/update/admission", admission.status)
 	mux.HandleFunc("POST /ipc/update/admission", admission.change)
 	s.managedTrees.routes(mux)
-	s.workflows.routes(mux)
-	s.background.Go(func() { s.workflows.run(ctx) })
 	s.surfaces.routes(mux)
 	s.insightRoutes(mux)
 	s.terminalRoutes(mux)
@@ -364,16 +361,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		writeJSON(w, obj{"messages": msgs, "session": row, "revision": rev})
 	})
-	mux.HandleFunc("GET /api/sessions/{key}/surface", func(w http.ResponseWriter, r *http.Request) {
-		row, p := lookup(w, r)
-		if p == nil {
-			return
-		}
-		s.mu.Lock()
-		h := s.health[p.ID]
-		s.mu.Unlock()
-		writeJSON(w, surface(row, !h.API, r.URL.Query().Get("delta") != "1"))
-	})
 	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		id := r.PathValue("id")
@@ -423,26 +410,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		row, p := lookup(w, r)
 		if p == nil {
 			return
-		}
-		if s.registry != nil {
-			s.mu.Lock()
-			ws, ok := s.projects[row.Project].workspace(row.Workspace)
-			s.mu.Unlock()
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			unlock, err := s.workflows.admitWorkspaceWrite(r.Context(), ws)
-			if err != nil {
-				http.Error(w, err.Error(), 409)
-				return
-			}
-			defer unlock()
-			managed, err := s.workflows.managedChild(r.Context(), row.Key)
-			if err != nil || managed {
-				http.Error(w, "워크플로가 관리하는 세션입니다.", 409)
-				return
-			}
 		}
 		var in struct {
 			Text, Epoch, Generation, RequestID, Project, Workspace string
@@ -571,11 +538,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		if current.epoch != p.epoch || current.epoch != owner.Epoch || current.nativeCapabilities()["jobCancellation"] != true {
 			http.Error(w, "Job 취소를 사용할 수 없습니다.", 409)
-			return
-		}
-		managed, err := s.workflows.managedChild(r.Context(), row.Key)
-		if err != nil || managed {
-			http.Error(w, "워크플로에서 관리하는 작업입니다.", 409)
 			return
 		}
 		value, err := p.call(r.Context(), "GET", "/api/experimental/job?sessionID="+url.QueryEscape(row.Native), nil)

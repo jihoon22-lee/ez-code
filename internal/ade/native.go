@@ -331,8 +331,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		if err != nil {
 			return nil, err
 		}
-		env, ready, err := prepareNativeWorkflowTools(c, socketPath, secret)
-		p.workflowTools = ready
+		env, err := prepareNativeSurfaceTool(c, socketPath, secret)
 		if err != nil {
 			return nil, err
 		}
@@ -351,9 +350,15 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		reported := strings.TrimSpace(string(raw))
 		reported = strings.TrimPrefix(reported, "opencode v")
 		reported = strings.TrimPrefix(reported, "v")
-		if err != nil || reported != c.Version {
-			return nil, errors.New("external CLI version differs from registration")
+		if err != nil || reported == "" {
+			return nil, errors.New("external CLI version could not be probed")
 		}
+		if c.Version != "" && compareSemver(reported, c.Version) < 0 {
+			return nil, errors.New("external CLI version is older than registered version")
+		}
+		// Allow forward in-place V2 upgrades (e.g. 2.4.3 -> 2.5.0)
+		c.Version = reported
+		p.Config.Version = reported
 	}
 	if verified || c.Management == "external" {
 		if err := bindNativeProfile(c); err != nil {
@@ -404,11 +409,14 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		var health any
 		if health, err = p.health(probe); err == nil {
 			p.upstream = verified
-			reported := p.verifyNativeWorkflowVersion(health)
-			if c.Management != "" && reported != c.Version {
-				err = errors.New("Native server reported a different version")
+			reported := p.verifyNativeVersion(health)
+			if c.Management != "" && reported != "" && c.Version != "" && compareSemver(reported, c.Version) < 0 {
+				err = errors.New("Native server reported an older version than registered")
 			} else if c.Management == "external" {
 				err = p.verifyExternalAuthentication(probe)
+			}
+			if err == nil && reported != "" {
+				p.Config.Version = reported
 			}
 			if err != nil {
 				_ = cmd.Process.Kill()

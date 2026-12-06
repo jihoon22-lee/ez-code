@@ -21,6 +21,12 @@ const (
 	workspaceSearchMaxFileSz  = 256 << 10
 )
 
+type reviewMatch struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
 func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]reviewMatch, bool, error) {
 	dirs := []string{""}
 	visited := 0
@@ -224,7 +230,7 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 func (s *State) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	mode := r.URL.Query().Get("mode")
-	if q == "" || len(q) > reviewQueryLimit || !utf8.ValidString(q) || strings.IndexFunc(q, unicode.IsControl) >= 0 || mode != "name" && mode != "text" {
+	if q == "" || len(q) > 160 || !utf8.ValidString(q) || strings.IndexFunc(q, unicode.IsControl) >= 0 || mode != "name" && mode != "text" {
 		http.Error(w, "검색어와 검색 범위를 확인하세요.", 400)
 		return
 	}

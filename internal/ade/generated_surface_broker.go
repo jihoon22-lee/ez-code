@@ -108,9 +108,6 @@ func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, s
 	}
 	secret := token()
 	mux := http.NewServeMux()
-	if b.state.workflows != nil {
-		b.registerNativeWorkflowRoutes(mux, p, secret, b.state.workflows.nativeAdmission())
-	}
 	mux.Handle("POST /native/surfaces", b.nativeHandler(p, secret))
 	server := &http.Server{
 		Handler: mux, ConnContext: surfaceConnContext, ReadHeaderTimeout: 3 * time.Second,

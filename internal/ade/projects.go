@@ -122,11 +122,11 @@ func localHostID() (string, error) {
 	return fmt.Sprintf("host-%x", sha256.Sum256(append([]byte("ez-code/local-host/"), data...)))[:29], nil
 }
 func openProjects(root, demo string) (*projectRegistry, []Project, error) {
-	db, err := sql.Open("sqlite3", filepath.Join(root, "projects.sqlite"))
+	db, err := sql.Open("sqlite3", sqliteDSN(filepath.Join(root, "projects.sqlite")))
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = configureSQLite(db, 1); err != nil {
+	if err = configureSQLite(db, 8); err != nil {
 		db.Close()
 		return nil, nil, err
 	}
@@ -204,9 +204,6 @@ func (r *projectRegistry) migrate(demo string) error {
 		return err
 	}
 	if err = initPlanTable(tx); err != nil {
-		return err
-	}
-	if err = initWorkflowTables(tx); err != nil {
 		return err
 	}
 	if err = initManagedWorktrees(tx); err != nil {

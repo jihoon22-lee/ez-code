@@ -22,8 +22,6 @@ OPERATORS = (
     "scripts/profile_refresh.py",
     "scripts/release.py",
     "scripts/setup-dev-providers.py",
-    "scripts/v1-profile/package-lock.json",
-    "scripts/v1-profile/package.json",
 )
 
 
