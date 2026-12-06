@@ -43,7 +43,7 @@ type AttentionReply struct {
 
 func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, error) {
 	location := "?location%5Bdirectory%5D=" + url.QueryEscape(p.workspace)
-	paths := []string{p.path("/permission", "/api/permission/request"+location), p.path("/question", "/api/form"+location)}
+	paths := []string{"/api/permission/request" + location, "/api/form" + location}
 	result := []AttentionRequest{}
 	seen := map[[2]string]bool{}
 	for i, path := range paths {
@@ -57,7 +57,7 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 		}
 		kind := "permission"
 		if i == 1 {
-			kind = p.path("question", "form")
+			kind = "form"
 		}
 		for _, value := range items {
 			data := object(value)
@@ -75,20 +75,15 @@ func (p *Provider) attentionRequests(ctx context.Context) ([]AttentionRequest, e
 				ID: id, Native: sessionID, Kind: kind, Resources: []string{}, Fields: []obj{}, Decisions: []string{},
 				digest: sha256.Sum256(canonical),
 			}
-			anchor := object(data["tool"])
-			callKey := "callID"
-			if p.v2() {
-				anchor = object(data["source"])
-				callKey = "id"
-			}
+			anchor := object(data["source"])
 			if historyMessageID(str(anchor["messageID"])) {
 				request.Message = str(anchor["messageID"])
-				request.Call = str(anchor[callKey])
+				request.Call = str(anchor["id"])
 			}
 			switch kind {
 			case "permission":
 				p.normalizeAttentionPermission(&request, data)
-			case "question", "form":
+			case "form":
 				normalizeAttentionFields(&request, data)
 			}
 			result = append(result, request)
@@ -127,14 +122,14 @@ func attentionResources(value any) ([]string, bool) {
 
 func (p *Provider) normalizeAttentionPermission(request *AttentionRequest, data obj) {
 	request.Title = "권한 요청"
-	title := str(data[p.path("permission", "action")])
-	resources, ok := attentionResources(data[p.path("patterns", "resources")])
+	title := str(data["action"])
+	resources, ok := attentionResources(data["resources"])
 	if title == "" || !attentionText(title) || !ok {
 		return
 	}
 	request.Title, request.Resources = title, resources
 	request.Decisions = []string{"once", "reject"}
-	if saved, ok := attentionResources(data[p.path("always", "save")]); ok && len(saved) != 0 {
+	if saved, ok := attentionResources(data["save"]); ok && len(saved) != 0 {
 		request.SaveResources = saved
 		request.Decisions = []string{"once", "always", "reject"}
 	}
@@ -550,38 +545,9 @@ func (p *Provider) replyAttention(ctx context.Context, request AttentionRequest,
 	var payload obj
 	switch request.Kind {
 	case "permission":
-		if p.v2() {
-			path += "/permission/" + id + "/reply"
-			payload = obj{"decision": reply.Action}
-		} else {
-			path = "/permission/" + id + "/reply"
-			payload = obj{"reply": reply.Action}
-		}
-	case "question":
-		if p.v2() {
-			return errors.New("unsupported native question protocol")
-		}
-		path = "/question/" + id + "/reply"
-		if reply.Action == "reject" {
-			path = "/question/" + id + "/reject"
-			break
-		}
-		answers := make([][]string, 0, len(request.Fields))
-		for _, field := range request.Fields {
-			value := values[str(field["key"])]
-			selection := []string{}
-			if text, ok := value.(string); ok {
-				selection = append(selection, text)
-			} else if items, ok := attentionStrings(value); ok {
-				selection = items
-			}
-			answers = append(answers, selection)
-		}
-		payload = obj{"answers": answers}
+		path += "/permission/" + id + "/reply"
+		payload = obj{"decision": reply.Action}
 	case "form":
-		if !p.v2() {
-			return errors.New("unsupported native form protocol")
-		}
 		path += "/form/" + id
 		if reply.Action == "reject" {
 			method = http.MethodDelete
@@ -607,15 +573,8 @@ func (p *Provider) replyAttention(ctx context.Context, request AttentionRequest,
 		return err
 	}
 	defer response.Body.Close()
-	if p.v2() {
-		if response.StatusCode == http.StatusNoContent {
-			return nil
-		}
-	} else if response.StatusCode == http.StatusOK {
-		var accepted bool
-		if err := json.NewDecoder(io.LimitReader(response.Body, 1024)).Decode(&accepted); err == nil && accepted {
-			return nil
-		}
+	if response.StatusCode == http.StatusNoContent {
+		return nil
 	}
 	return errors.New("native reply acknowledgement missing")
 }

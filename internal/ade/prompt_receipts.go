@@ -78,7 +78,8 @@ func handoffWriteError(err error) error {
 func initPromptReceipts(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_receipts(
 		request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL,
-		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')))`)
+		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')));
+		CREATE INDEX IF NOT EXISTS idx_prompt_receipts_binding_status ON prompt_receipts(binding, status)`)
 	return err
 }
 
@@ -131,7 +132,7 @@ func (rec *promptReceipt) observe(ctx context.Context, db *sql.DB, p *Provider, 
 		if ok && msg.Role == "user" && handoffDigest(msg.Text) == rec.textHash() {
 			return rec.settle(ctx, db, "accepted")
 		}
-	} else if p.v2() && nativeStatus(err) == http.StatusNotFound {
+	} else if nativeStatus(err) == http.StatusNotFound {
 		value, err := p.call(ctx, http.MethodGet, p.sessionPath(session)+"/inbox", nil)
 		if err == nil {
 			for _, item := range rows(p.unwrap(value)) {
@@ -212,7 +213,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		delete(s.submitting, row.Key)
 		s.mu.Unlock()
 		status = "rejected"
-	} else if p.v2() && command == "" && !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
+	} else if command == "" && !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
 		return rec, nil
 	}
 	err = rec.settle(ctx, db, status)

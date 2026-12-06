@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,11 +38,45 @@ type cachedBrowserSession struct {
 }
 
 type browserSessions struct {
-	db    *sql.DB
-	root  string
-	mu    sync.Mutex
-	live  map[string]map[*http.Request]context.CancelFunc
-	cache map[string]cachedBrowserSession
+	db          *sql.DB
+	root        string
+	mu          sync.Mutex
+	live        map[string]map[*http.Request]context.CancelFunc
+	cache       map[string]cachedBrowserSession
+	pairAttempt map[string][]time.Time
+}
+
+func (b *browserSessions) allowPairAttempt(remoteAddr string, now time.Time) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil || host == "" {
+		host = remoteAddr
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pairAttempt == nil {
+		b.pairAttempt = map[string][]time.Time{}
+	}
+	cutoff := now.Add(-time.Minute)
+	prev := b.pairAttempt[host]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= 10 {
+		b.pairAttempt[host] = kept
+		return false
+	}
+	b.pairAttempt[host] = append(kept, now)
+	if len(b.pairAttempt) > 256 {
+		for k, times := range b.pairAttempt {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(b.pairAttempt, k)
+			}
+		}
+	}
+	return true
 }
 
 func browserDigest(secret string) string {
@@ -128,6 +163,10 @@ func browserName(name, ua string) string {
 }
 
 func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
+	if !b.allowPairAttempt(r.RemoteAddr, time.Now()) {
+		http.Error(w, "페어링 시도가 너무 많습니다. 잠시 후 다시 시도하세요.", http.StatusTooManyRequests)
+		return
+	}
 	var in struct{ Code, Name string }
 	if !input(w, r, &in) {
 		return

@@ -84,14 +84,15 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, p := range s.providerList() {
-		if c := s.controls[p.ID]; c != nil {
+		if c := s.control(p.ID); c != nil {
 			if !c.admission.TryRLock() {
 				http.Error(w, p.Name+" 상태 변경 후 다시 시도하세요.", 409)
 				return
 			}
 			defer c.admission.RUnlock()
 			s.mu.Lock()
-			ready := c.lifecycle == "running" && s.providers[p.ID].epoch == p.epoch && s.health[p.ID].API
+			cur := s.providers[p.ID]
+			ready := c.lifecycle == "running" && cur != nil && cur.epoch == p.epoch && s.health[p.ID].API
 			s.mu.Unlock()
 			if !ready {
 				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
@@ -106,7 +107,6 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	var blockers []string
 	for key, row := range s.sessions {
 		if row.Project != id || target != "" && row.Workspace != target {
@@ -121,28 +121,37 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			blockers = append(blockers, fmt.Sprintf("%s (승인 %d, 질문 %d)", row.Title, row.Attention.Permissions, row.Attention.Questions))
 		}
 	}
+	s.mu.Unlock()
 	if len(blockers) > 0 {
 		slices.Sort(blockers)
 		http.Error(w, "작업 종료 또는 응답 후 등록을 해제하세요. "+strings.Join(blockers, ", "), 409)
 		return
 	}
+	// Run SQLite unlink/detach outside State.mu; projectLock(id).Lock() already serializes mutations for this project.
+	var updated Project
 	if target == "" {
 		if err := s.registry.unlink(id, project.Workspaces...); err != nil {
 			http.Error(w, "등록 정보를 저장하지 못했습니다.", 500)
 			return
 		}
-		delete(s.projects, id)
-		delete(s.projectLife, id)
 	} else {
-		updated, err := s.registry.detachWorkspace(id, target)
+		var err error
+		updated, err = s.registry.detachWorkspace(id, target)
 		if err != nil {
 			http.Error(w, "작업 경로를 해제할 수 없습니다.", 409)
 			return
 		}
+	}
+	s.mu.Lock()
+	if target == "" {
+		delete(s.projects, id)
+		delete(s.projectLife, id)
+	} else {
 		s.projects[id] = updated
 	}
 	s.forgetWorkspaceSessions(id, target, workspaces)
 	s.emit("", "projects", s.projectList())
+	s.mu.Unlock()
 	w.WriteHeader(204)
 }
 

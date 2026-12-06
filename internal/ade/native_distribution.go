@@ -141,7 +141,7 @@ func (p *Provider) verifyNativeVersion(health any) string {
 	reported := strings.TrimSpace(str(data["version"]))
 	reported = strings.TrimPrefix(reported, "opencode v")
 	reported = strings.TrimPrefix(reported, "v")
-	if p.v2() && reported != "" {
+	if reported != "" {
 		p.manageSessions = true
 	}
 	return reported
@@ -208,7 +208,7 @@ func bindNativeProfile(c Config) error {
 }
 
 func (p *Provider) verifyExternalAuthentication(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.address+p.path("/session?limit=1", "/api/session?limit=1"), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.address+"/api/session?limit=1", nil)
 	if err != nil {
 		return err
 	}
@@ -279,11 +279,11 @@ func (p *Provider) nativeCapabilities() obj {
 		reasons["modelSpeed"] = "속도 메타데이터를 보고한 모델이 없습니다."
 	}
 	return obj{
-		"nativeInputs":         p.v2() && p.manageSessions,
+		"nativeInputs":         p.manageSessions,
 		"reasons":              reasons,
 		"jobs":                 jobs,
 		"jobCancellation":      jobs,
-		"nativeFirstToken":     p.v2() && p.manageSessions,
+		"nativeFirstToken":     p.manageSessions,
 		"modelSpeed":           len(speeds) > 0,
 		"manageSessions":       p.manageSessions,
 		"verifiedDistribution": p.upstream,

@@ -44,9 +44,31 @@ type gitCommitSummary struct {
 	Date    string `json:"date"`
 }
 
+// workspaceGitBranchCached returns the cached branch without performing blocking
+// filesystem I/O under State.mu. If the cache entry is missing or expired, it returns
+// the last known branch (if any) and refreshes asynchronously in the background.
+func workspaceGitBranchCached(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	now := time.Now()
+	branchCacheMu.RLock()
+	entry, ok := branchCache[dir]
+	branchCacheMu.RUnlock()
+	if ok && now.Before(entry.expires) {
+		return entry.branch
+	}
+	// Schedule an async refresh without blocking the caller (e.g. State.mu).
+	go workspaceGitBranch(dir)
+	if ok {
+		return entry.branch
+	}
+	return ""
+}
+
 // workspaceGitBranch reads the active Git branch (or short detached HEAD)
 // directly from .git/HEAD without spawning a subprocess, cached briefly so
-// State.projectList() never blocks on repeated filesystem reads.
+// repeated lookups stay fast.
 func workspaceGitBranch(dir string) string {
 	if dir == "" {
 		return ""

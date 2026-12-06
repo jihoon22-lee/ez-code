@@ -1,13 +1,10 @@
 package ade
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -205,10 +202,8 @@ func (s *State) notifyQueue() {
 
 // Only an unclaimed row may cause a Native submission. Recovery for a claimed
 // row reads the receipt, including after a daemon restart or a transport error.
+// Runs directly in-process against State methods without daemon self-HTTP dialing.
 func (s *State) drainQueue(ctx context.Context) {
-	transport := daemonTransport()
-	defer transport.CloseIdleConnections()
-	client := http.Client{Transport: transport, Timeout: 30 * time.Second}
 	// Event-driven via s.wakeQueue with a slow 30s safety sweep (no 1s idle DB churn).
 	fallback := time.NewTicker(30 * time.Second)
 	defer fallback.Stop()
@@ -234,72 +229,100 @@ func (s *State) drainQueue(ctx context.Context) {
 		}
 		rows.Close()
 		for _, q := range batch {
-			s.mu.Lock()
-			row, ok := s.sessions[q.Session]
-			p := s.providers[row.Provider]
-			healthy := p != nil && s.health[row.Provider].API && s.health[row.Provider].Stream
-			idle := !executing(row.Status) && !s.submitting[row.Key] && row.Attention.Known && row.Attention.Permissions+row.Attention.Questions == 0
-			s.mu.Unlock()
-			if !ok || !healthy || row.Project != q.Project || row.Workspace != q.Workspace {
-				continue
-			}
-			path := "/api/sessions/" + url.PathEscape(row.Key)
-			if q.State == "waiting" {
-				if !idle || q.Generation != s.generation || q.Epoch != p.epoch {
-					continue
-				}
-				res, e := db.ExecContext(ctx, "UPDATE prompt_queue SET state='sending', revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
-				if e != nil {
-					continue
-				}
-				n, _ := res.RowsAffected()
-				if n != 1 {
-					continue
-				}
-				body, _ := json.Marshal(obj{"text": q.Text, "requestID": q.ID, "project": q.Project, "workspace": q.Workspace, "epoch": q.Epoch, "generation": q.Generation, "queued": true})
-				req, _ := http.NewRequestWithContext(ctx, "POST", "http://daemon"+path+"/prompt", bytes.NewReader(body))
-				resp, e := client.Do(req)
-				if e != nil {
-					continue
-				}
-				resp.Body.Close()
-				if resp.StatusCode == http.StatusConflict {
-					db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
-				} else {
-					// Re-check receipt shortly after dispatch
-					time.AfterFunc(500*time.Millisecond, s.notifyQueue)
-				}
-				continue
-			}
-			if q.State != "sending" && q.State != "checking" {
-				continue
-			}
-			req, _ := http.NewRequestWithContext(ctx, "GET", "http://daemon"+path+"/prompt-receipts/"+q.ID, nil)
-			resp, e := client.Do(req)
-			if e != nil {
-				time.AfterFunc(2*time.Second, s.notifyQueue)
-				continue
-			}
-			var rec promptReceipt
-			if resp.StatusCode == 200 {
-				e = json.NewDecoder(resp.Body).Decode(&rec)
-			}
-			resp.Body.Close()
-			if e != nil || rec.ID != q.ID {
-				time.AfterFunc(2*time.Second, s.notifyQueue)
-				continue
-			}
-			if rec.Status == "accepted" {
-				db.ExecContext(ctx, "DELETE FROM prompt_queue WHERE id=?", q.ID)
-				s.notifyQueue()
-			} else if rec.Status == "uncertain" && q.State == "sending" {
-				db.ExecContext(ctx, "UPDATE prompt_queue SET state='checking',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
-				time.AfterFunc(1*time.Second, s.notifyQueue)
-			} else if rec.Status == "uncertain" {
-				time.AfterFunc(2*time.Second, s.notifyQueue)
-			} else if rec.Status == "rejected" || rec.Status == "unseen" {
-				db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
-			}
+			s.drainQueueItem(ctx, db, q)
 		}
+	}
+}
+
+func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
+	s.mu.Lock()
+	row, ok := s.sessions[q.Session]
+	p := s.providers[row.Provider]
+	project, hasProject := s.projects[row.Project]
+	healthy := p != nil && s.health[row.Provider].API && s.health[row.Provider].Stream
+	idle := !executing(row.Status) && !s.submitting[row.Key] && row.Attention.Known && row.Attention.Permissions+row.Attention.Questions == 0
+	s.mu.Unlock()
+	if !ok || !healthy || !hasProject || row.Project != q.Project || row.Workspace != q.Workspace {
+		return
+	}
+	ws, hasWS := project.workspace(row.Workspace)
+	if !hasWS {
+		return
+	}
+	lock := s.projectLock(row.Project)
+	if lock == nil {
+		return
+	}
+	lock.RLock()
+	defer lock.RUnlock()
+
+	if c := s.control(p.ID); c != nil {
+		if !c.admission.TryRLock() {
+			return
+		}
+		defer c.admission.RUnlock()
+		s.mu.Lock()
+		cur := s.providers[p.ID]
+		ready := c.lifecycle == "running" && cur != nil && cur.epoch == p.epoch
+		s.mu.Unlock()
+		if !ready {
+			return
+		}
+	}
+	scoped := p.inWorkspace(row.Project, ws)
+
+	if q.State == "waiting" {
+		if !idle || q.Generation != s.generation || q.Epoch != p.epoch || !sessionChoicesAvailable(p, row) {
+			return
+		}
+		res, e := db.ExecContext(ctx, "UPDATE prompt_queue SET state='sending', revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
+		if e != nil {
+			return
+		}
+		n, _ := res.RowsAffected()
+		if n != 1 {
+			return
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		_, err := s.submitNativePrompt(callCtx, scoped, row, q.ID, q.Text, nativePromptOptions{})
+		if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) || errors.Is(err, errNativeInput) {
+			_, _ = db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
+		} else {
+			time.AfterFunc(500*time.Millisecond, s.notifyQueue)
+		}
+		return
+	}
+	if q.State != "sending" && q.State != "checking" {
+		return
+	}
+	binding, err := promptBinding(scoped, row.Native)
+	if err != nil {
+		time.AfterFunc(2*time.Second, s.notifyQueue)
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	rec, err := findPromptReceipt(callCtx, db, q.ID, binding)
+	if errors.Is(err, sql.ErrNoRows) {
+		rec = promptReceipt{ID: q.ID, Status: "unseen"}
+		err = nil
+	} else if err == nil {
+		err = rec.observe(callCtx, db, scoped, row.Native)
+	}
+	if err != nil || rec.ID != q.ID {
+		time.AfterFunc(2*time.Second, s.notifyQueue)
+		return
+	}
+	if rec.Status == "accepted" {
+		_, _ = db.ExecContext(ctx, "DELETE FROM prompt_queue WHERE id=?", q.ID)
+		s.notifyQueue()
+	} else if rec.Status == "uncertain" && q.State == "sending" {
+		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='checking',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
+		time.AfterFunc(1*time.Second, s.notifyQueue)
+	} else if rec.Status == "uncertain" {
+		time.AfterFunc(2*time.Second, s.notifyQueue)
+	} else if rec.Status == "rejected" || rec.Status == "unseen" {
+		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
 	}
 }

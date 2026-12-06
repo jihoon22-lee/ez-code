@@ -15,77 +15,10 @@ func (p *Provider) executionHistory(ctx context.Context, session Session) ([]obj
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	if !p.v2() {
-		return p.v1ExecutionHistory(ctx, session.Native)
-	}
 	snapshot, snapshotErr := p.v2ExecutionSnapshot(ctx, session)
 	messages, messageErr := p.v2ExecutionMessages(ctx, session.Native)
 	jobs, jobErr := p.executionJobs(ctx, session.Native)
 	return append(append(snapshot, messages...), jobs...), errors.Join(snapshotErr, messageErr, jobErr)
-}
-
-func (p *Provider) v1ExecutionHistory(ctx context.Context, sessionID string) ([]obj, error) {
-	response, err := p.call(ctx, http.MethodGet, p.sessionPath(sessionID)+"/message?limit=32", nil)
-	if err != nil {
-		return nil, err
-	}
-	items, ok := response.([]any)
-	if !ok {
-		return nil, errors.New("invalid native execution message page")
-	}
-	var history []obj
-	for _, item := range items {
-		message := object(item)
-		info := object(message["info"])
-		messageID := str(info["id"])
-		if info["sessionID"] != sessionID || !nativeID(messageID) {
-			return nil, errors.New("invalid native execution message ownership")
-		}
-		if info["role"] != "assistant" {
-			continue
-		}
-		parts, ok := message["parts"].([]any)
-		if !ok {
-			return nil, errors.New("invalid native execution message parts")
-		}
-		clock := object(info["time"])
-		created, completed := clock["created"], clock["completed"]
-		for _, value := range parts {
-			part := object(value)
-			if part["sessionID"] != sessionID || part["messageID"] != messageID || !nativeID(part["id"]) {
-				return nil, errors.New("invalid native execution part ownership")
-			}
-			observed := created
-			switch str(part["type"]) {
-			case "step-start":
-			case "step-finish":
-				if completed != nil {
-					observed = completed
-				}
-			case "tool":
-				toolTime := object(object(part["state"])["time"])
-				for _, field := range []string{"start", "end"} {
-					if value := toolTime[field]; value != nil {
-						observed = value
-					}
-				}
-			default:
-				continue
-			}
-			history = append(history, obj{
-				"type": "message.part.updated", "source": "rest", "created": observed,
-				"properties": obj{"part": part},
-			})
-		}
-		if completed == nil {
-			completed = created
-		}
-		history = append(history, obj{
-			"type": "message.updated", "source": "rest", "created": completed,
-			"properties": obj{"info": info},
-		})
-	}
-	return history, nil
 }
 
 func (p *Provider) v2ExecutionSnapshot(ctx context.Context, session Session) ([]obj, error) {

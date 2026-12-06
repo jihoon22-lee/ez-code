@@ -1,14 +1,4 @@
 {
-  "1.19.6": {
-    "opencode-linux-x64-baseline.tar.gz": {
-      "archive": "sha256:8443113b3f3dfebf8b0fa91c4377e5519a62b9231732d9344a5df001e4a852b3",
-      "executable": "aab0a58cd7fc5a1f17495b76c08e79989d331653d8b63156aca2f6e9e36d1173"
-    },
-    "opencode-linux-x64.tar.gz": {
-      "archive": "sha256:47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057",
-      "executable": "aab0a58cd7fc5a1f17495b76c08e79989d331653d8b63156aca2f6e9e36d1173"
-    }
-  },
   "2.2.5": {
     "opencode-linux-x64-baseline.tar.gz": {
       "archive": "sha256:09f44302c10fd036912f59c81fd1aef5df45dd06f649197f9dfc9bbe2a79614e",

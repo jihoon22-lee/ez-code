@@ -65,7 +65,7 @@ func (p *Provider) workspaceChoices(ctx context.Context) (workspaceChoices, erro
 
 func (s *State) nativeComposerCatalog(w http.ResponseWriter, r *http.Request) {
 	scope, p, _, _, online := s.historyReady(r.PathValue("key"))
-	if !online || p == nil || !p.v2() || !p.manageSessions {
+	if !online || p == nil || !p.manageSessions {
 		http.Error(w, "Native 입력을 사용할 수 없습니다.", 409)
 		return
 	}
@@ -89,7 +89,7 @@ func (p *Provider) nativeInput(ctx context.Context, opt nativePromptOptions) (ob
 	if opt.Delivery == "" && len(opt.References) == 0 {
 		return body, "", nil
 	}
-	if !p.v2() || !p.manageSessions || len(opt.References) > 8 || (opt.Delivery != "" && opt.Delivery != "steer") {
+	if !p.manageSessions || len(opt.References) > 8 || (opt.Delivery != "" && opt.Delivery != "steer") {
 		return nil, "", errNativeInput
 	}
 	if opt.Delivery != "" {

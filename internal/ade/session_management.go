@@ -176,7 +176,7 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 		case "fork":
 			raw, err := p.call(ctx, "POST", path+"/fork", obj{})
 			if err != nil {
-				if p.v2() && nativeStatus(err) == 400 {
+				if nativeStatus(err) == 400 {
 					http.Error(w, "대화 이력이 있는 세션을 선택하세요.", 400)
 				} else {
 					nativeError(w, err)
