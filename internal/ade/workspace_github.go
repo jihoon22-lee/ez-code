@@ -62,6 +62,9 @@ type githubRecord struct {
 	} `json:"user"`
 	Body        string          `json:"body"`
 	PullRequest json.RawMessage `json:"pull_request"`
+	Head        struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
 }
 
 func (record githubRecord) view(repository, kind string, detail bool) obj {
@@ -178,7 +181,44 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 				http.NotFound(w, r)
 				return
 			}
-			writeJSON(w, obj{"repository": repo, "item": item.view(repo, kind, true)})
+			view := item.view(repo, kind, true)
+			// Best-effort fetch of comments (up to 20)
+			if rawComments, err := viewer.read(ctx, "/repos/"+repo+"/issues/"+strconv.Itoa(in.Number)+"/comments?per_page=20", in.UseGitHubLogin); err == nil {
+				var rows []struct {
+					User struct {
+						Login string `json:"login"`
+					} `json:"user"`
+					Body      string `json:"body"`
+					CreatedAt string `json:"created_at"`
+				}
+				if json.Unmarshal(rawComments, &rows) == nil && len(rows) > 0 {
+					comments := make([]obj, 0, len(rows))
+					for _, c := range rows {
+						comments = append(comments, obj{"author": c.User.Login, "body": c.Body, "createdAt": c.CreatedAt})
+					}
+					view["comments"] = comments
+				}
+			}
+			// Best-effort fetch of PR CI check runs when head SHA is present
+			if kind == "pulls" && validGitOID(item.Head.SHA) {
+				if rawChecks, err := viewer.read(ctx, "/repos/"+repo+"/commits/"+item.Head.SHA+"/check-runs?per_page=20", in.UseGitHubLogin); err == nil {
+					var payload struct {
+						CheckRuns []struct {
+							Name       string `json:"name"`
+							Status     string `json:"status"`
+							Conclusion string `json:"conclusion"`
+						} `json:"check_runs"`
+					}
+					if json.Unmarshal(rawChecks, &payload) == nil && len(payload.CheckRuns) > 0 {
+						checks := make([]obj, 0, len(payload.CheckRuns))
+						for _, ck := range payload.CheckRuns {
+							checks = append(checks, obj{"name": ck.Name, "status": ck.Status, "conclusion": ck.Conclusion})
+						}
+						view["checks"] = checks
+					}
+				}
+			}
+			writeJSON(w, obj{"repository": repo, "item": view})
 			return
 		}
 		var rows []githubRecord

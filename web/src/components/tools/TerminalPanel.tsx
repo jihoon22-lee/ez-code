@@ -19,6 +19,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const theme = useUI((s) => s.theme);
 
   const [terminals, setTerminals] = useState<TerminalRecord[]>([]);
+  const [epoch, setEpoch] = useState("");
   const [activeId, setActiveId] = useState("");
   const [creating, setCreating] = useState(false);
 
@@ -27,10 +28,11 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const loadList = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      const res = await api<{ terminals?: TerminalRecord[] }>(
+      const res = await api<{ epoch?: string; terminals?: TerminalRecord[]; items?: TerminalRecord[] }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`,
       );
-      const list = res.terminals ?? [];
+      if (res.epoch) setEpoch(res.epoch);
+      const list = res.terminals ?? res.items ?? [];
       setTerminals(list);
       setActiveId((prev) => (list.some((t) => t.id === prev) ? prev : list[0]?.id ?? ""));
     } catch {
@@ -62,7 +64,8 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
 
   async function closeTerminal(id: string) {
     try {
-      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}`, {
+      const q = epoch ? `?epoch=${encodeURIComponent(epoch)}` : "";
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}${q}`, {
         method: "DELETE",
       });
       await loadList();
@@ -108,12 +111,13 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       term.open(container);
       fit.fit();
 
+      const epochQuery = epoch ? `?epoch=${encodeURIComponent(epoch)}` : "";
       const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${wsProto}//${window.location.host}/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(activeId)}/ws`;
+      const wsUrl = `${wsProto}//${window.location.host}/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(activeId)}/ws${epochQuery}`;
 
       const fallbackToSSE = () => {
         if (disposed) return;
-        es = new EventSource(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(activeId)}/events`);
+        es = new EventSource(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(activeId)}/events${epochQuery}`);
         es.addEventListener("output", (ev) => {
           try {
             const payload = JSON.parse((ev as MessageEvent).data) as { data?: string };
@@ -161,7 +165,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         for (const b of bytes) bin += String.fromCharCode(b);
         void api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(activeId)}/input`, {
           method: "POST",
-          body: { data: btoa(bin) },
+          body: { epoch, data: btoa(bin) },
         }).catch(() => {});
       };
 
@@ -172,7 +176,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         } else {
           void api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(activeId)}/resize`, {
             method: "POST",
-            body: { cols, rows },
+            body: { epoch, cols, rows },
           }).catch(() => {});
         }
       });
@@ -197,7 +201,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       es?.close();
       cleanupTerm?.();
     };
-  }, [activeId, workspaceId, theme]);
+  }, [activeId, workspaceId, epoch, theme]);
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-term">

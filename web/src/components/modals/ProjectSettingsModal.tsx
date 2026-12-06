@@ -32,9 +32,9 @@ export function ProjectSettingsModal() {
     if (!project) return;
     setName(project.name);
     setFavorite(Boolean(project.favorite));
-    setDefProvider(project.defaults?.provider ?? "");
-    setDefModel(project.defaults?.model ?? "");
-    setDefAgent(project.defaults?.agent ?? "");
+    setDefProvider(project.defaultProvider ?? "");
+    setDefModel(project.defaultModel ?? "");
+    setDefAgent(project.defaultAgent ?? "");
     setNewWorktreeDir("");
   }, [project]);
 
@@ -50,11 +50,9 @@ export function ProjectSettingsModal() {
         body: {
           name: name.trim(),
           favorite,
-          defaults: {
-            provider: defProvider,
-            model: defModel,
-            agent: defAgent,
-          },
+          defaultProvider: defProvider,
+          defaultModel: defModel,
+          defaultAgent: defAgent,
         },
       });
       toast("프로젝트 설정을 저장했습니다", "success");

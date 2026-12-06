@@ -130,8 +130,8 @@ func volatileTerminalIO(next http.Handler, r *http.Request) bool {
 	}
 	_, pattern := mux.Handler(r)
 	switch pattern {
-	case "POST /api/workspaces/{workspace}/terminals/{id}/input",
-		"POST /api/workspaces/{workspace}/terminals/{id}/resize":
+	case "POST /api/workspaces/{workspace}/terminals/{terminal}/input",
+		"POST /api/workspaces/{workspace}/terminals/{terminal}/resize":
 		return true
 	}
 	return false

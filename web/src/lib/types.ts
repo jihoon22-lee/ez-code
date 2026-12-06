@@ -16,9 +16,12 @@ export interface Project {
   id: string;
   name: string;
   directory: string;
+  repository?: string;
   favorite?: boolean;
-  sortOrder?: number;
-  defaults?: ProjectDefaults;
+  order?: number;
+  defaultProvider?: string;
+  defaultModel?: string;
+  defaultAgent?: string;
   workspaces: Workspace[];
 }
 

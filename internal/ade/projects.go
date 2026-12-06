@@ -24,6 +24,7 @@ type Workspace struct {
 	Host            string `json:"host"`
 	ID              string `json:"id"`
 	Directory       string `json:"directory"`
+	Branch          string `json:"branch,omitempty"`
 	PreviousProject string `json:"previousProject,omitempty"`
 }
 type Project struct {
@@ -449,7 +450,17 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 func (s *State) projectList() []Project {
 	result := make([]Project, 0, len(s.projects))
 	for _, p := range s.projects {
-		result = append(result, p)
+		copyProject := p
+		if len(p.Workspaces) > 0 {
+			copyProject.Workspaces = make([]Workspace, len(p.Workspaces))
+			for i, ws := range p.Workspaces {
+				if branch := workspaceGitBranch(ws.Directory); branch != "" {
+					ws.Branch = branch
+				}
+				copyProject.Workspaces[i] = ws
+			}
+		}
+		result = append(result, copyProject)
 	}
 	slices.SortFunc(result, compareProjects)
 	return result

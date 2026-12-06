@@ -77,7 +77,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const sortedProjects = useMemo(() => {
     return [...projects].sort((a, b) => {
       if (Boolean(a.favorite) !== Boolean(b.favorite)) return a.favorite ? -1 : 1;
-      if ((a.sortOrder ?? 0) !== (b.sortOrder ?? 0)) return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      if ((a.order ?? 0) !== (b.order ?? 0)) return (a.order ?? 0) - (b.order ?? 0);
       return a.name.localeCompare(b.name);
     });
   }, [projects]);
