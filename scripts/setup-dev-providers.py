@@ -179,9 +179,10 @@ def v1_refresh_lock():
 
 
 def prepare_v1_dependencies(profile, env):
-    # V1 installs its plugin SDK in the config directory on first use. Resolve it
-    # before serving so cold dependency installation cannot block the event loop.
+    # V1 installs its plugin SDK in the config directory on first use.
     source = Path(__file__).with_name("v1-profile")
+    if not source.exists():
+        return
     target = profile / "config/opencode"
     receipt = profile / "state/ez-code-v1-dependencies"
     if target.resolve() != target or receipt.parent.resolve() != receipt.parent:

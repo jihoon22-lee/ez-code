@@ -1,5 +1,31 @@
 # 로드맵
 
+## v0.5.0 · 안정성·성능·엔터프라이즈 OpenCode V2 확장성 및 실전 IDE 완성
+
+### 구현 및 병합 범위 (M1–M5)
+- **M1 (`v050/m1-p0-contracts`)**:
+  - Go 백엔드 데이터 레이스(`flushProviderCache` 락 스냅샷)·`nil` 포인터 패닉(`persistProvider`, `lookup`, `GET /api/sessions/{key}`)·Provider 삭제 시 캐시/세션/스코프 락 정리, Tailscale 기본 443 포트 Origin 검증, Gateway→Daemon Unix 소켓 커넥션 풀(`MaxIdleConns=128`, `IdleTimeout=120s`, `ErrorHandler`) 및 `gatewayFeatures` 협상을 보강했다.
+  - 프런트엔드와 백엔드 `DisallowUnknownFields()` 엄격 JSON 계약을 100% 정렬했다: 권한 승인/폼 응답(`action`/`answers`), 프롬프트 대기열(`GET` 배열 파싱 및 `POST /queue` `add`/`up`/`down`/`remove`), 슬래시 명령·`@file`/`@agent`/`/skill` 참조(`workspace` 명시 + `/native-choices`), 히스토리 페이지네이션(`?cursor=`), 스트리밍 중간 합류 `event: text` + `resync`, 생성 Surface 양식 제출(`POST /surfaces/{id}/answer` + 전체 `surfaceBlock` 렌더러), 기존 세션 가져오기(`GET/POST /api/import`), Provider 정지/재시작 409 활성 작업 확인 모달, 협업 영수증 전송.
+- **M2 (`v050/m2-backend-clean-scale`)**:
+  - 미사용 레거시 DAG 워크플로·A2UI 개요 및 OpenCode V1 dead code 약 6,000줄(순감소)을 제거해 핫 경로 SQLite 쓰기 락 조회를 없애고 기존 SQLite DB 및 롤링 업그레이드 호환성을 유지했다.
+  - 백엔드 병렬화 및 지연 제거: `workspaceGitBranch` 3초 TTL 캐시(체크아웃 즉시 무효화), `context_inspector`의 `/proc` 읽기를 `State.mu` 밖으로 분리 + `projectUsage` 4-워커 병렬화 + `queryProviderExtensions` 5-엔드포인트 동시 조회 + `runtime/metrics` 기반 STW 없는 힙 측정, SQLite WAL 동시 읽기 풀(`maxOpen=8`, `_txlock=immediate`), 이벤트 기반 `prompt_queue` 워커(`wakeQueue` + 30초 안전 스윕).
+  - 사내 OpenCode V2 확장성: 동일 Provider ID의 V2 전진 인플레이스 업그레이드(`ez-code-native-identity.json` 자동 갱신, 다운그레이드는 차단), 엔터프라이즈 클라우드/프록시/TLS 환경변수 허용 목록(`AWS_*`, `VERTEX_*`, `AZURE_*`, `ANTHROPIC_*`, `OPENAI_*`, `GOOGLE_CLOUD_*`, `SSH_AUTH_SOCK`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` 등), 웹 UI **`opencode.json` JSON 편집기**(`GET/PUT /api/providers/{id}/config`, 원자적 `0600` 저장 + 1클릭 재시작) 및 **MCP 서버 개별 On/Off 토글**(`PATCH /api/providers/{id}/mcp/{name}`) 추가.
+- **M3 (`v050/m3-frontend-perf`)**:
+  - 초기 진입 번들을 `712 kB` → **`68.8 kB` (gzip `20.6 kB`)**로 약 90% 축소하고 Vite 청크 크기 경고를 `0`건으로 없앴다(`manualChunks` + `React.lazy` 라우트/도구 패널/7개 모달 온디맨드 마운트).
+  - Shiki 언어별 단일 문법 온디맨드 로딩, `@tanstack/react-virtual` 가상화(`ChatPane`, `FilesPanel`, `LeftSidebar`), 50ms 스트리밍 배칭 + `MessageTurn` `React.memo` 안정화, `localStorage` 드래프트 300ms 디바운스, CodeMirror `Compartment` 비파괴 재구성 및 xterm 옵션 인플레이스 갱신.
+  - **강화된 CPU 절약 모드(`data-motion="reduced"`)**: 애니메이션·블러·`box-shadow` 제거 + xterm `cursorBlink` 비활성화 + 스트리밍 중 실시간 Shiki 하이라이팅 지연(턴 완료 시 일괄 강조).
+- **M4 (`v050/m4-ide-ux-mobile`)**:
+  - 파일 생성·이름 변경·삭제(`POST/DELETE /file`, `POST /rename`, `openat2` 안전 검증) + `⌘S`/`Ctrl+S` 저장 + 미저장 변경 가드 + 디렉터리 `nextCursor` "더 보기".
+  - Git **2열 Split Diff**(`Unified` ↔ `Split`) + 클릭 가능한 최근 커밋 Diff(`GET /git/commit/{hash}`, 7~40자리 해시 지원) + 우측 사이드바 Worktree 수동 전환.
+  - 대화 내 검색(`⌘F`) + 인라인 세션 제목 편집 + 모든 턴 복사/재시도, 브라우저 `Notification` API(설정 옵트인) + 문서 `<title>` 배지(`(N) ez-code`), `CommandPalette` `Escape`·`role="dialog"`, 초기 네트워크 오류 재시도 및 삭제된 세션 개요 폴백.
+  - 모바일(390px) 터미널 단축키 바(`Esc`, `Tab`, `Ctrl+C`, `Ctrl+D`, 방향키), 모바일 세션 헤더 프로젝트·브랜치·Provider 표기, 터치 가시성 개선.
+- **M5 (`v050/m5-qa-release`)**: 구식 pre-v0.4.0 Playwright 스펙 정리, 격리 실모델(`pics/PICS LLM`) + 듀얼 OpenCode V2(`2.4.3` + `2.2.5`) 데스크톱/모바일 라이브 QA 및 스크린샷 검수, `release-smoke --providers dual-v2` 설치·업그레이드·롤백 통과, `v0.5.0` 운영 배포.
+
+### 실제 OpenCode V2(2.2.5 + 2.4.3) + 실모델(`pics/PICS LLM`) 격리 검증 결과
+- **실모델 검증**: 격리 인스턴스에서 OpenCode `2.4.3`과 `2.2.5` 양쪽에 `pics/PICS LLM`을 연결해 도구 호출(`read README.md`), Shiki 마크다운 하이라이팅, 대화 내 검색(`1/1`), 파일 생성, Git 2열 Split Diff 및 7자리 커밋 해시 Diff, `opencode.json` 편집기, MCP 토글, 라이트 테마 + CPU 절약 모드, 모바일(390×844) 대화·터미널 단축키 바(가로 오버플로 `0px`, 콘솔 400/500 에러 `0`건)를 확인했다.
+- **릴리스 검증**: `make build && make test`(Go `-race` + Vitest) 및 `./scripts/release-smoke --providers dual-v2`(설치·스테이징·활성화·장애 복구·롤백·무손실 DB 유지)를 통과했다.
+- **남은 한계**: 물리 휴대폰 실기기 키보드 및 사내 비공개 클라우드 자격증명(AWS Bedrock/Vertex/Azure) 실연동은 각 환경 자격증명 주입 시 수동 확인 범위로 남는다.
+
 ## v0.4.1 · 운영 환경 가짜 `demo/demo` 완전 제거 및 듀얼 V2 실모델 운영 전환
 
 - **운영 모드 정리**: 일반 운영 기동(`EZ_CODE_TEST_MODEL_CONTROL` 미설정)에서 가짜 `demo/demo` 로컬 HTTP 모델 서버와 기본 `demo` 프로젝트 자동 생성을 완전히 비활성화했다. 테스트/격리 검증에서만 `EZ_CODE_TEST_MODEL_CONTROL=1`로 결정적 모델 fixture를 사용한다.

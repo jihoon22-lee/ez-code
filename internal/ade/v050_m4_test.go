@@ -114,6 +114,14 @@ func TestM4GitCommitDiffRoute(t *testing.T) {
 		t.Fatalf("unexpected commit diff response: %+v", resp)
 	}
 
+	// Abbreviated 7-char commit hash must also succeed
+	shortHash := hash[:7]
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/workspaces/ws-git/git/commit/"+shortHash, nil))
+	if rec.Code != 200 {
+		t.Fatalf("GET git short commit diff (%s): %d %s", shortHash, rec.Code, rec.Body.String())
+	}
+
 	// Invalid hash rejected
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/workspaces/ws-git/git/commit/--exec", nil))

@@ -351,34 +351,34 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
             ) : parsedLines.length === 0 ? (
               <div className="p-4 text-faint">표시할 diff가 없습니다.</div>
             ) : diffStyle === "split" ? (
-              <table className="w-full border-collapse table-fixed">
+              <table className="w-full min-w-[540px] border-collapse">
                 <tbody>
                   {splitRows.map((row, idx) =>
                     row.hunk ? (
                       <tr key={idx} className="bg-accent/10 text-accent">
-                        <td colSpan={4} className="px-2.5 py-0.5 whitespace-pre overflow-x-auto">
+                        <td colSpan={4} className="px-2.5 py-0.5 whitespace-pre">
                           {row.hunk}
                         </td>
                       </tr>
                     ) : (
                       <tr key={idx}>
-                        <td className="w-9 px-1 text-right select-none text-faint border-r border-border/40 bg-panel/40">
+                        <td className="w-9 px-1.5 text-right select-none text-faint border-r border-border/40 bg-panel/40 align-top">
                           {row.left?.line ?? ""}
                         </td>
                         <td
                           className={cn(
-                            "w-[calc(50%-2.25rem)] px-2 whitespace-pre-wrap break-all border-r border-border",
+                            "w-1/2 px-2 whitespace-pre border-r border-border align-top",
                             row.left?.type === "del" && "bg-danger/12 text-danger",
                           )}
                         >
                           {row.left?.text ?? ""}
                         </td>
-                        <td className="w-9 px-1 text-right select-none text-faint border-r border-border/40 bg-panel/40">
+                        <td className="w-9 px-1.5 text-right select-none text-faint border-r border-border/40 bg-panel/40 align-top">
                           {row.right?.line ?? ""}
                         </td>
                         <td
                           className={cn(
-                            "w-[calc(50%-2.25rem)] px-2 whitespace-pre-wrap break-all",
+                            "w-1/2 px-2 whitespace-pre align-top",
                             row.right?.type === "add" && "bg-success/12 text-success",
                           )}
                         >

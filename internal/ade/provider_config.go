@@ -14,14 +14,26 @@ import (
 const maxProviderConfigBytes = 256 << 10
 
 // resolveProviderConfigPath returns the provider-scoped opencode.json file path.
-// It never resolves symlinks outside the configured path and never touches ~/.config/opencode.
+// Relative NativeConfig names (e.g. "opencode.json") resolve inside <profile>/config/
+// matching native.go, and never escape via ".." or symlinks.
 func resolveProviderConfigPath(cfg Config) (string, error) {
 	target := strings.TrimSpace(cfg.NativeConfig)
 	if target == "" {
 		if !filepath.IsAbs(cfg.Profile) {
 			return "", errors.New("Provider 프로필 경로를 확인할 수 없습니다.")
 		}
-		target = filepath.Join(cfg.Profile, "config", "opencode", "opencode.json")
+		target = filepath.Join(cfg.Profile, "config", "opencode.json")
+	} else if !filepath.IsAbs(target) {
+		if !filepath.IsAbs(cfg.Profile) || strings.Contains(target, "..") {
+			return "", errors.New("올바른 설정 파일 경로가 아닙니다.")
+		}
+		baseDir := filepath.Join(cfg.Profile, "config")
+		joined := filepath.Clean(filepath.Join(baseDir, target))
+		rel, err := filepath.Rel(baseDir, joined)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			return "", errors.New("올바른 설정 파일 경로가 아닙니다.")
+		}
+		target = joined
 	}
 	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
 		return "", errors.New("올바른 설정 파일 경로가 아닙니다.")

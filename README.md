@@ -2,28 +2,21 @@
 
 ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.4.0 주요 변화
+## v0.5.0 주요 변화
 
-- **OpenCode V2 올인 & 다중 바이너리 관리** · 레거시 OpenCode V1(1.19.6) 런타임을 제거하고 V2 전용으로 아키텍처를 단순화했습니다. 웹 UI **설정 → OpenCode Provider 관리**에서 OpenCode V2 바이너리·설정 파일·허용 환경변수를 직접 등록/수정/삭제하고, 실시간 `stdout`/`stderr` 진단 로그를 확인할 수 있습니다. 사용자 개발 `PATH`와 프로젝트 `opencode.json`/MCP를 기본 활성화해 실제 빌드·테스트 도구가 즉시 동작합니다.
-- **3-Pane IDE 콕핏 & 모바일 경험** · 접고 펼 수 있는 좌측 사이드바(프로젝트·Git 브랜치 배지·워크트리·세션 통합 검색/필터), 중앙 세션 탭 및 **2분할 비교 보기**, 우측 컨텍스트 사이드바(**파일 · Git · GitHub · 사용량/부하 · 확장(MCP/Skills/Plugins/Agents) · 터미널**)를 제공합니다. 2분할에서 좌/우 세션을 포커스하면 우측 도구 패널이 해당 프로젝트·워크스페이스로 자동 동기화됩니다. 모바일에서는 `display:none` 없이 슬라이드 오버 드로어와 전체 화면 도구 시트로 전환됩니다.
-- **가벼운 순수 React UI & CPU 절약 모드** · `@a2ui/react`, `@a2ui/web_core`, `zod` 의존성을 완전 제거해 번들 크기를 대폭 줄이고 프로덕션 보안 취약점을 `0`건으로 정리했습니다. GPU가 없는 사내 PC·원격 환경을 위해 **설정 → CPU 절약 모드**(`data-motion="reduced"`)를 제공해 모든 CSS 애니메이션·전환·배경 블러를 즉시 끌 수 있습니다.
-- **대화 & Markdown 품질** · 실시간 Thinking/도구 미리보기 → 완료 시 요약 접힘, 한국어 볼드(`**방법 1 (반복문)**이`) 렌더링 보정, Shiki 이중 테마(Tokyo-Night / GitHub Light) 코드 하이라이팅 + 복사 버튼, GFM 표 스타일, 키보드 탐색 가능한 `@`/`/` 자동완성, 이미지 붙여넣기·드롭(최대 8장 / 10 MiB), 실행 중 대기열(Queue) vs 즉시 지시(Steer) 전환을 지원합니다.
-- **실전 IDE 워크스페이스 도구** ·
-  - **파일**: CodeMirror 6 편집 + `openat2`·ETag 동시성 검사·원자적 `renameat` 파일 저장(`PUT /file`), `rg` → `git grep` → `openat2` 고속 텍스트 검색(`node_modules`/`.git` 제외).
-  - **Git**: 파싱된 Unified Diff, 1클릭 스테이징/해제, 전체 스테이징, 커밋, 로컬 브랜치 전환, 변경 되돌리기, 최근 커밋 이력.
-  - **GitHub**: PR/이슈 목록 + 본문·코멘트·CI 체크 조회 및 1클릭 분석 세션 시작.
-  - **터미널**: `github.com/coder/websocket` 기반 실시간 WebSocket PTY + 사용자 `$SHELL` 실행, 우측 사이드바 ↔ 중앙 하단 도킹 전환.
-  - **협업**: 두 OpenCode V2 바이너리 간 1클릭 **Git 변경 리뷰**, **같은 질문 비교**, **세션 이어가기**, **워크트리 병렬 작업**.
-- **백엔드 안정성 & 성능** · SQLite WAL·`busy_timeout=5000`·`synchronous=NORMAL`, 터미널 고빈도 I/O 워터마크 제외, 브라우저 세션 메모리 캐시, Tailscale WhoIs 60초 TTL 캐시를 적용했습니다. [검증 기록과 지원 범위](ROADMAP.md)
+- **안정성 & 엄격 계약 정렬** · Go 백엔드 데이터 레이스·`nil` 패닉·Tailscale 443 포트 Origin을 수정하고, 프런트엔드와 백엔드 `DisallowUnknownFields()` 계약을 100% 맞췄습니다(권한 승인/질문 응답, 프롬프트 대기열 추가/순서변경/삭제, 슬래시 명령·`@file` 참조, 생성 Surface 양식 제출, 기존 세션 가져오기, 409 활성 작업 확인 모달).
+- **엔터프라이즈 OpenCode V2 확장성** · 동일 Provider의 V2 전진 인플레이스 업그레이드, 클라우드·프록시·TLS 환경변수 허용 목록(`AWS_*`, `VERTEX_*`, `AZURE_*`, `ANTHROPIC_*`, `OPENAI_*`, `GOOGLE_CLOUD_*`, `SSH_AUTH_SOCK`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` 등), 웹 UI **`opencode.json` 편집기**(문법 검증·포맷 정리·1클릭 재시작)와 **MCP 서버 개별 On/Off 토글**을 지원합니다.
+- **초경량 번들 & 풀스택 성능** · 진입 JS 번들을 `712 kB` → **`68.8 kB`(gzip `20.6 kB`)**로 축소하고, Shiki 언어별 온디맨드 로딩·`@tanstack/react-virtual` 가상화·50ms 스트리밍 배칭·CodeMirror/xterm 비파괴 재구성·강화된 **CPU 절약 모드**(`box-shadow`/커서 깜빡임/스트리밍 중 하이라이팅 지연)를 적용했습니다. 백엔드는 SQLite WAL 동시 읽기 풀, `runtime/metrics` 무정지 메모리 측정, 이벤트 기반 대기열, 사용량·확장 API 병렬 조회를 제공합니다.
+- **실전 IDE & 모바일 UX 업그레이드** · 파일 생성/이름변경/삭제 + `⌘S` 저장 + 미저장 가드, Git **2열 Split Diff** + 클릭 가능한 커밋 히스토리 Diff + Worktree 전환, 대화 내 `⌘F` 검색 + 인라인 제목 편집 + 복사/재시도, 브라우저 `Notification` 알림 + 탭 타이틀 배지(`(N) ez-code`), 모바일(390px) 터미널 단축키 바(`Esc`, `Tab`, `Ctrl+C`, 방향키)를 추가했습니다. [검증 기록과 지원 범위](ROADMAP.md)
 
-## v0.4.0 설치 및 운영
+## v0.5.0 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 릴리스 아카이브 검증 및 압축 해제
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.4.0-linux-amd64.tar.gz
-cd ez-code-v0.4.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.5.0-linux-amd64.tar.gz
+cd ez-code-v0.5.0-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3) 또는 `v2`(2.4.3 단독) / `external`(사내·커스텀 바이너리 전용) 프리셋을 선택합니다.
@@ -36,13 +29,13 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**기존 v0.3.0 운영 인스턴스를 v0.4.0으로 업그레이드할 때**는 `projects.sqlite`(등록 프로젝트·워크스페이스·이력)가 그대로 보존됩니다.
+**기존 v0.4.x 운영 인스턴스를 v0.5.0으로 업그레이드할 때**는 `projects.sqlite`(등록 프로젝트·워크스페이스·이력)와 Provider 설정이 그대로 보존됩니다.
 
 ```sh
 ./scripts/dev check-idle
 ./scripts/dev release stage ./app
-./scripts/dev release activate daemon v0.4.0
-./scripts/dev release activate gateway v0.4.0
+./scripts/dev release activate daemon v0.5.0
+./scripts/dev release activate gateway v0.5.0
 ./scripts/dev status
 ```
 
