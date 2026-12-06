@@ -151,7 +151,7 @@ class Model(BaseHTTPRequestHandler):
 def configure_model(server):
     path = ROOT / "providers.json"
     providers = json.loads(path.read_text())
-    v2 = next(row for row in providers if row["protocol"] == "v2")
+    v2 = next(row for row in providers if row["version"].startswith("2.4"))
     profile = Path(v2["profile"])
     assert profile.is_relative_to(ROOT)
     config = {
@@ -301,7 +301,7 @@ def check_wal_backup():
 def check_runtime_checksum(artifact):
     with tempfile.TemporaryDirectory(prefix="ez-release-pins-") as directory:
         root = Path(directory)
-        pinned = root / "pins" / "opencode-v1.19.6"
+        pinned = root / "pins" / "opencode-v2.2.5"
         pinned.mkdir(parents=True)
         (pinned / "opencode").write_text("altered executable")
         (pinned / "release.json").write_text(
@@ -468,13 +468,13 @@ def main():
         workspace_path = ROOT / "test-workspaces" / "release"
         project = api("/api/projects/new", {"directory": str(workspace_path)})
         workspace = project["workspaces"][0]["id"]
-        v1_path = new_session("1.", project, "Active V1 Native run")
-        v2_path = new_session("2.", project, "Active V2 Native background job")
+        v1_path = new_session("2.2", project, "Active V2.2 Native run")
+        v2_path = new_session("2.4", project, "Active V2.4 Native background job")
 
         form_project = api(
             "/api/projects/new", {"directory": str(ROOT / "test-workspaces/form")}
         )
-        form_path = new_session("2.", form_project, "Pending release input")
+        form_path = new_session("2.4", form_project, "Pending release input")
         api(form_path + "/prompt", {"text": "release form fixture"})
 
         def pending_form():
@@ -591,7 +591,7 @@ def main():
         preview = api("/api/workflows/preview", {
             "source": gateway_json(v1_path)["session"]["key"],
             "goal": "Preview without dispatch",
-            "steps": [{"workspace": workspace, "provider": "provider-v1",
+            "steps": [{"workspace": workspace, "provider": "provider-v2-225",
                        "model": "demo/demo", "agent": "build"}],
         })
         api("/api/workflows/previews/" + preview["preview"], method="DELETE")
@@ -610,7 +610,7 @@ def main():
         )
 
         command("activate", "daemon", candidate)
-        after = new_session("2.", project, "Keep newer Native session")
+        after = new_session("2.4", project, "Keep newer Native session")
         current = identities()
         command("rollback", "daemon", fail="Newer activity")
         assert identities() == current and gateway_json(after)["messages"] == []
