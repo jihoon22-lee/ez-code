@@ -40,6 +40,8 @@ type gitChange struct {
 type gitStatus struct {
 	Available bool               `json:"available"`
 	Branch    string             `json:"branch,omitempty"`
+	Ahead     int                `json:"ahead,omitempty"`
+	Behind    int                `json:"behind,omitempty"`
 	Branches  []string           `json:"branches,omitempty"`
 	Commits   []gitCommitSummary `json:"commits,omitempty"`
 	Changes   []gitChange        `json:"changes"`
@@ -446,6 +448,7 @@ func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
 	}
 	result.Branches = g.branches(ctx)
 	result.Commits = g.recentCommits(ctx, 12)
+	result.Ahead, result.Behind = g.aheadBehind(ctx)
 	return result, nil
 }
 
@@ -496,6 +499,8 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/commit-message", s.gitCommitMessage)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/checkout", s.gitCheckout)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/git/discard", s.gitDiscard)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/remote", s.gitRemote)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/stash", s.gitStash)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/git/commit/{hash}", s.gitCommitDiff)
 }
 func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {

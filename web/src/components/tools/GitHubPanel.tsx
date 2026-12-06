@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, CheckCircle2, CircleDot, ExternalLink, GitPullRequest, MessageSquarePlus, RefreshCw, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CircleDot, ExternalLink, GitBranch, GitPullRequest, MessageSquarePlus, Plus, RefreshCw, XCircle } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
-import { Badge, Button } from "../../ui/primitives";
+import { Badge, Button, Input } from "../../ui/primitives";
 
 interface GHItem {
   number: number;
@@ -38,6 +38,10 @@ export function GitHubPanel({
   const [detailLoading, setDetailLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [creatingPR, setCreatingPR] = useState(false);
+  const [prTitle, setPrTitle] = useState("");
+  const [prBody, setPrBody] = useState("");
+  const [prBusy, setPrBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!workspaceId) return;
@@ -115,6 +119,42 @@ export function GitHubPanel({
     }
   }
 
+  async function checkoutPR(num: number) {
+    setPrBusy(true);
+    try {
+      const res = await api<{ branch?: string }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/github/pulls/checkout`,
+        { method: "POST", body: { number: num } },
+      );
+      toast(`PR #${num} 체크아웃 완료${res.branch ? ` (${res.branch})` : ""}`, "success");
+    } catch (err) {
+      toast("PR 체크아웃 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setPrBusy(false);
+    }
+  }
+
+  async function submitCreatePR(e: React.FormEvent) {
+    e.preventDefault();
+    if (!prTitle.trim() || prBusy) return;
+    setPrBusy(true);
+    try {
+      const res = await api<{ url?: string }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/github/pulls/create`,
+        { method: "POST", body: { title: prTitle.trim(), body: prBody.trim() } },
+      );
+      toast("PR을 생성했습니다", "success", res.url);
+      setCreatingPR(false);
+      setPrTitle("");
+      setPrBody("");
+      void load();
+    } catch (err) {
+      toast("PR 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setPrBusy(false);
+    }
+  }
+
   const showDetail = Boolean(selected);
 
   return (
@@ -138,10 +178,41 @@ export function GitHubPanel({
                 <CircleDot size={12} /> 이슈
               </button>
             </div>
-            <Button size="xs" variant="ghost" onClick={() => void load()} disabled={loading}>
-              <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-            </Button>
+            <div className="flex items-center gap-1">
+              {kind === "pulls" && (
+                <Button size="xs" variant={creatingPR ? "secondary" : "ghost"} onClick={() => setCreatingPR((v) => !v)}>
+                  <Plus size={12} /> PR 생성
+                </Button>
+              )}
+              <Button size="xs" variant="ghost" onClick={() => void load()} disabled={loading}>
+                <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
+              </Button>
+            </div>
           </div>
+          {creatingPR && kind === "pulls" && (
+            <form onSubmit={submitCreatePR} className="space-y-1.5 pt-1 border-t border-border">
+              <Input
+                value={prTitle}
+                onChange={(e) => setPrTitle(e.target.value)}
+                placeholder="PR 제목 입력…"
+                className="h-7 text-[12px]"
+                autoFocus
+              />
+              <textarea
+                rows={2}
+                value={prBody}
+                onChange={(e) => setPrBody(e.target.value)}
+                placeholder="PR 설명 (선택)…"
+                className="w-full rounded-md bg-bg border border-border px-2 py-1 text-[12px] text-text placeholder:text-faint outline-none focus:border-accent resize-none"
+              />
+              <div className="flex justify-end gap-1">
+                <Button type="button" size="xs" variant="ghost" onClick={() => setCreatingPR(false)}>취소</Button>
+                <Button type="submit" size="xs" variant="primary" disabled={prBusy || !prTitle.trim()}>
+                  {prBusy ? "생성 중…" : "PR 만들기"}
+                </Button>
+              </div>
+            </form>
+          )}
           <label className="flex items-center gap-1.5 text-[11px] text-dim cursor-pointer">
             <input type="checkbox" checked={useLogin} onChange={(e) => setUseLogin(e.target.checked)} className="accent-accent" />
             <span>비공개 저장소 조회 시 호스트 GitHub CLI 로그인 사용</span>
@@ -172,6 +243,11 @@ export function GitHubPanel({
                   >
                     GitHub <ExternalLink size={11} />
                   </a>
+                )}
+                {kind === "pulls" && (
+                  <Button size="xs" variant="secondary" disabled={prBusy} onClick={() => void checkoutPR(selected.number)}>
+                    <GitBranch size={12} /> 체크아웃
+                  </Button>
                 )}
                 <Button size="xs" variant="primary" onClick={() => void startSessionFromItem(selected)}>
                   <MessageSquarePlus size={12} /> 세션 시작

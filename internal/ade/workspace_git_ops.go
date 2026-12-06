@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -660,6 +661,180 @@ func (s *State) gitCommitMessage(w http.ResponseWriter, r *http.Request) {
 		summary += " 업데이트"
 	}
 	writeJSON(w, obj{"message": prefix + ": " + summary})
+}
+
+func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
+	if g.head == "" {
+		return 0, 0
+	}
+	out, err := g.git(ctx, 128, "rev-list", "--left-right", "--count", "HEAD...@{u}")
+	if err != nil {
+		return 0, 0
+	}
+	var ahead, behind int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "%d\t%d", &ahead, &behind); err != nil {
+		_, _ = fmt.Sscanf(strings.TrimSpace(string(out)), "%d %d", &ahead, &behind)
+	}
+	return ahead, behind
+}
+
+// gitRemote runs fetch / pull (--ff-only) / push with host credentials and restricted https/ssh protocols.
+func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	var args []string
+	switch in.Action {
+	case "fetch":
+		args = []string{"fetch", "--prune"}
+	case "pull":
+		args = []string{"pull", "--ff-only"}
+	case "push":
+		args = []string{"push"}
+	default:
+		http.Error(w, "action은 fetch, pull, push 중 하나여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	_, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	env := []string{
+		"PATH=/usr/bin:/bin:/usr/local/bin",
+		"LANG=C", "LC_ALL=C",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_ALLOW_PROTOCOL=https:ssh",
+	}
+	for _, key := range []string{"HOME", "USER", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
+		if v := os.Getenv(key); v != "" {
+			env = append(env, key+"="+v)
+		}
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--no-optional-locks"}, args...)...)
+	cmd.Dir = workspace.Directory
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if len(msg) > 400 {
+			msg = msg[:400] + "…"
+		}
+		if msg == "" {
+			msg = "원격 Git 명령 실행에 실패했습니다."
+		}
+		http.Error(w, msg, http.StatusConflict)
+		return
+	}
+	invalidateBranchCache(workspace.Directory)
+	s.emitWorkspaceChanged(workspace.ID, "files", "git")
+	writeJSON(w, obj{"ok": true, "action": in.Action, "output": strings.TrimSpace(string(out))})
+}
+
+// gitStash manages Git stash entries (list, push, pop, apply, drop).
+func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action  string `json:"action"`
+		Message string `json:"message"`
+		Ref     string `json:"ref"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	validStashRef := func(ref string) bool {
+		if ref == "" {
+			return true
+		}
+		return strings.HasPrefix(ref, "stash@{") && strings.HasSuffix(ref, "}") && len(ref) <= 16
+	}
+	if !validStashRef(in.Ref) {
+		http.Error(w, "올바른 스태시 참조가 아닙니다.", http.StatusBadRequest)
+		return
+	}
+	switch in.Action {
+	case "list":
+		out, err := g.git(ctx, 64<<10, "stash", "list", "--format=%gd%x1f%gs%x1f%ar")
+		if err != nil {
+			writeJSON(w, obj{"items": []obj{}})
+			return
+		}
+		items := []obj{}
+		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+			if line == "" {
+				continue
+			}
+			parts := strings.Split(line, "\x1f")
+			if len(parts) >= 3 {
+				items = append(items, obj{"ref": parts[0], "message": parts[1], "date": parts[2]})
+			}
+		}
+		writeJSON(w, obj{"items": items})
+		return
+	case "push":
+		authorName, authorEmail := gitAuthorIdentity(ctx, workspace.Directory)
+		extraEnv := []string{
+			"GIT_AUTHOR_NAME=" + authorName,
+			"GIT_AUTHOR_EMAIL=" + authorEmail,
+			"GIT_COMMITTER_NAME=" + authorName,
+			"GIT_COMMITTER_EMAIL=" + authorEmail,
+		}
+		args := []string{"stash", "push", "--include-untracked"}
+		if msg := strings.TrimSpace(in.Message); msg != "" {
+			args = append(args, "-m", msg)
+		}
+		if _, err := gitCommand(ctx, workspaceFDPath(root), 32<<10, extraEnv, args...); err != nil {
+			http.Error(w, "스태시 저장에 실패했습니다.", http.StatusConflict)
+			return
+		}
+	case "pop", "apply", "drop":
+		args := []string{"stash", in.Action}
+		if in.Ref != "" {
+			args = append(args, in.Ref)
+		}
+		if _, err := g.git(ctx, 32<<10, args...); err != nil {
+			http.Error(w, "스태시 작업에 실패했습니다. 충돌 여부를 확인하세요.", http.StatusConflict)
+			return
+		}
+	default:
+		http.Error(w, "action은 list, push, pop, apply, drop 중 하나여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	s.emitWorkspaceChanged(workspace.ID, "files", "git")
+	writeJSON(w, obj{"ok": true, "action": in.Action})
 }
 
 func workspaceFDPath(root *os.File) string {

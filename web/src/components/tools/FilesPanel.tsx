@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
+import { streamBus } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -69,8 +70,8 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   const [deleteTarget, setDeleteTarget] = useState<TreeEntry | null>(null);
   const [pendingOpen, setPendingOpen] = useState<{ path: string; line?: number } | null>(null);
 
-  // Editor state (dirty tracked without copying full document on every keystroke)
-  const [editing, setEditing] = useState(false);
+  // Editor state: always editable for non-binary, non-truncated files (Cmd/Ctrl+S saves cleanly)
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -87,14 +88,20 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     view: {
       destroy: () => void;
       dispatch: (spec: unknown) => void;
-      state: { doc: { toString: () => string; line: (n: number) => { from: number }; lines: number } };
+      state: {
+        doc: {
+          toString: () => string;
+          line: (n: number) => { from: number };
+          lineAt: (pos: number) => { number: number };
+          lines: number;
+        };
+        selection: { main: { from: number; to: number } };
+      };
     };
     reconfigureEditable: (nextEditable: boolean) => void;
     reconfigureTheme: (nextLight: boolean) => void;
     scrollToLine: (lineNo: number) => void;
   } | null>(null);
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
   const themeRef = useRef(theme);
   themeRef.current = theme;
 
@@ -124,9 +131,20 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     setExpanded({});
     setSelectedPath("");
     setFile(null);
-    setEditing(false);
+    setRecentFiles([]);
     setDirty(false);
     if (workspaceId) void loadDir("");
+  }, [workspaceId, loadDir]);
+
+  // Real-time fsnotify refresh for workspace file tree
+  useEffect(() => {
+    if (!workspaceId) return;
+    return streamBus.onWorkspaceChanged((ev) => {
+      if (ev.workspace !== workspaceId) return;
+      if (ev.kinds.includes("files")) {
+        void loadDir("");
+      }
+    });
   }, [workspaceId, loadDir]);
 
   const openFile = useCallback(
@@ -138,9 +156,9 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       }
       setSelectedPath(path);
       setTargetLine(line);
-      setEditing(false);
       setDirty(false);
       setLoadingFile(true);
+      setRecentFiles((prev) => [path, ...prev.filter((p) => p !== path)].slice(0, 8));
       try {
         const res = await api<FileContent>(
           `/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`,
@@ -262,6 +280,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       const themeComp = new Compartment();
       const initialLight = resolveLight(themeRef.current);
 
+      const canEdit = !file!.binary && !file!.truncated;
       const state = EditorState.create({
         doc: file!.content,
         extensions: [
@@ -270,7 +289,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
           EditorView.lineWrapping,
           themeComp.of(makeThemeExts(initialLight) as never),
           ...(langExt as never[]),
-          editableComp.of([EditorState.readOnly.of(!editingRef.current), EditorView.editable.of(editingRef.current)]),
+          editableComp.of([EditorState.readOnly.of(!canEdit), EditorView.editable.of(canEdit)]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !suppressDirtyRef.current) {
               setDirty(true);
@@ -319,11 +338,6 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     };
   }, [file]);
 
-  // Reconfigure editable mode without recreating CodeMirror!
-  useEffect(() => {
-    cmApiRef.current?.reconfigureEditable(editing);
-  }, [editing]);
-
   // Reconfigure theme without recreating CodeMirror!
   useEffect(() => {
     const isLight =
@@ -352,7 +366,6 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       );
       setFile({ ...file, content: currentText, size: res.size, etag: res.etag, mtime: res.mtime });
       setDirty(false);
-      setEditing(false);
       toast(`${file.path} 저장 완료`, "success");
     } catch (err) {
       toast("파일 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -363,7 +376,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
 
   // Cmd/Ctrl+S saves active edited file
   useEffect(() => {
-    if (!editing || !file) return;
+    if (!file || file.binary || file.truncated) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -372,7 +385,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editing, file, dirty, saveEditedFile]);
+  }, [file, dirty, saveEditedFile]);
 
   function parentDirOf(p: string): string {
     const idx = p.lastIndexOf("/");
@@ -395,7 +408,6 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       if (parentDirOf(target) !== "") await loadDir("");
       if (createMode === "file") {
         await openFile(target, undefined, true);
-        setEditing(true);
       }
     } catch (err) {
       toast("생성 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -434,7 +446,6 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       if (selectedPath === path) {
         setSelectedPath("");
         setFile(null);
-        setEditing(false);
         setDirty(false);
       }
       await loadDir(parentDirOf(path));
@@ -713,17 +724,44 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                     <ArrowLeft size={13} /> 목록
                   </Button>
                 )}
-                <span className="text-[11.5px] font-mono text-text truncate" title={selectedPath}>
-                  {selectedPath}
-                </span>
+                {recentFiles.length > 1 ? (
+                  <select
+                    aria-label="최근 파일 전환"
+                    value={selectedPath}
+                    onChange={(e) => void openFile(e.target.value)}
+                    className="h-6 max-w-[190px] bg-transparent font-mono text-[11.5px] text-text outline-none cursor-pointer truncate"
+                  >
+                    {recentFiles.map((rp) => (
+                      <option key={rp} value={rp}>{rp}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-[11.5px] font-mono text-text truncate" title={selectedPath}>
+                    {selectedPath}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {focusedKey && (
                   <Button
                     size="xs"
                     variant="ghost"
-                    title="채팅에 파일 참조 삽입"
-                    onClick={() => insertQuote(focusedKey, targetLine ? `@${selectedPath}:L${targetLine} ` : `@${selectedPath} `)}
+                    title="선택한 코드 범위 또는 파일 참조를 채팅에 삽입"
+                    onClick={() => {
+                      const cm = cmApiRef.current;
+                      if (cm) {
+                        const sel = cm.view.state.selection.main;
+                        if (sel.to > sel.from) {
+                          const startLine = cm.view.state.doc.lineAt(sel.from).number;
+                          const endLine = cm.view.state.doc.lineAt(sel.to).number;
+                          const range = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
+                          insertQuote(focusedKey, `@${selectedPath}:${range} `);
+                          toast(`@${selectedPath}:${range} 인용을 삽입했습니다`, "info");
+                          return;
+                        }
+                      }
+                      insertQuote(focusedKey, targetLine ? `@${selectedPath}:L${targetLine} ` : `@${selectedPath} `);
+                    }}
                   >
                     <MessageSquareQuote size={12} />
                   </Button>
@@ -738,37 +776,30 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                 >
                   <Copy size={12} />
                 </Button>
-                {file && !file.binary && !file.truncated && (
-                  editing ? (
-                    <>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditing(false);
-                          setDirty(false);
-                          if (cmApiRef.current && file) {
-                            suppressDirtyRef.current = true;
-                            try {
-                              const curLen = cmApiRef.current.view.state.doc.toString().length;
-                              cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: file.content } });
-                            } finally {
-                              suppressDirtyRef.current = false;
-                            }
+                {file && !file.binary && !file.truncated && dirty && (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setDirty(false);
+                        if (cmApiRef.current && file) {
+                          suppressDirtyRef.current = true;
+                          try {
+                            const curLen = cmApiRef.current.view.state.doc.toString().length;
+                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: file.content } });
+                          } finally {
+                            suppressDirtyRef.current = false;
                           }
-                        }}
-                      >
-                        취소
-                      </Button>
-                      <Button size="xs" variant="primary" disabled={saving || !dirty} onClick={() => void saveEditedFile()}>
-                        <Save size={12} /> {saving ? "저장…" : dirty ? "저장*" : "저장"}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button size="xs" variant="secondary" onClick={() => setEditing(true)}>
-                      편집
+                        }
+                      }}
+                    >
+                      되돌리기
                     </Button>
-                  )
+                    <Button size="xs" variant="primary" disabled={saving} onClick={() => void saveEditedFile()}>
+                      <Save size={12} /> {saving ? "저장…" : "저장*"}
+                    </Button>
+                  </>
                 )}
               </div>
             </div>

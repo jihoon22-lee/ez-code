@@ -89,6 +89,7 @@ export function AppShell() {
   const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
   const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
   const toggleSplitMode = useUI((s) => s.toggleSplitMode);
+  const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const setMobileNavOpen = useUI((s) => s.setMobileNavOpen);
   const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
   const openMobileTool = useUI((s) => s.openMobileTool);
@@ -189,15 +190,20 @@ export function AppShell() {
     connectEventStream(visible);
   }, [authState, mainView, activeSessionLeft, activeSessionRight, splitMode]);
 
-  // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \)
+  // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \, `)
   // Never hijack Ctrl+B (tmux), Ctrl+K, Ctrl+J, Ctrl+\ when typing inside xterm!
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === "`") {
+        e.preventDefault();
+        toggleTerminalDockedBottom();
+        return;
+      }
       const active = document.activeElement as HTMLElement | null;
       const inTerminal = Boolean(active?.closest(".xterm"));
       if (inTerminal && !e.metaKey) return;
-      const key = e.key.toLowerCase();
       if (key === "k") {
         e.preventDefault();
         setCommandPaletteOpen(true);
@@ -214,7 +220,7 @@ export function AppShell() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode]);
+  }, [setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
   // Sync focused workspace for bottom-docked terminal
   const focusedWorkspaceId = useMemo(() => {
