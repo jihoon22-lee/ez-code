@@ -1,0 +1,450 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  Check,
+  GitBranch,
+  GitCommitHorizontal,
+  Minus,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
+import { api, ApiError } from "../../lib/api";
+import { cn } from "../../lib/utils";
+import { toast } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
+import { Badge, Button, Input, Select } from "../../ui/primitives";
+
+interface GitChange {
+  path: string;
+  status: string;
+  staged: boolean;
+}
+
+interface GitStatusResponse {
+  branch?: string;
+  branches?: string[];
+  changes?: GitChange[];
+  staged?: GitChange[];
+  unstaged?: GitChange[];
+  commits?: { hash: string; subject: string; author: string; date: string }[];
+}
+
+interface GitDiffResponse {
+  path: string;
+  diff: string;
+  staged: boolean;
+  truncated?: boolean;
+  binary?: boolean;
+}
+
+export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?: boolean }) {
+  const fileTarget = useUI((s) => s.fileTarget);
+  const clearFileTarget = useUI((s) => s.clearFileTarget);
+
+  const [status, setStatus] = useState<GitStatusResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<{ path: string; staged: boolean } | null>(null);
+  const [diff, setDiff] = useState<GitDiffResponse | null>(null);
+  const [commitMsg, setCommitMsg] = useState("");
+  const [committing, setCommitting] = useState(false);
+  const [discardTarget, setDiscardTarget] = useState<string | null>(null);
+  const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
+
+  const loadStatus = useCallback(async () => {
+    if (!workspaceId) return;
+    setLoading(true);
+    try {
+      const res = await api<GitStatusResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git`);
+      setStatus(res);
+    } catch {
+      setStatus(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    setSelected(null);
+    setDiff(null);
+    void loadStatus();
+  }, [workspaceId, loadStatus]);
+
+  const openDiff = useCallback(
+    async (path: string, staged: boolean) => {
+      if (!workspaceId) return;
+      setSelected({ path, staged });
+      try {
+        const res = await api<GitDiffResponse>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/diff?path=${encodeURIComponent(path)}&staged=${staged ? "1" : "0"}`,
+        );
+        setDiff(res);
+      } catch {
+        setDiff(null);
+      }
+    },
+    [workspaceId],
+  );
+
+  useEffect(() => {
+    if (!fileTarget || !fileTarget.diff || fileTarget.workspaceId !== workspaceId) return;
+    void openDiff(fileTarget.path, false);
+    clearFileTarget();
+  }, [fileTarget, workspaceId, openDiff, clearFileTarget]);
+
+  const stagedList: GitChange[] = status?.staged ?? (status?.changes ?? []).filter((c) => c.staged);
+  const unstagedList: GitChange[] = status?.unstaged ?? (status?.changes ?? []).filter((c) => !c.staged);
+
+  async function toggleStage(path: string, stage: boolean) {
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/diff`, {
+        method: "POST",
+        body: { path, action: stage ? "stage" : "unstage" },
+      });
+      await loadStatus();
+      if (selected?.path === path) {
+        void openDiff(path, stage);
+      }
+    } catch (err) {
+      toast("스테이징 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function stageAll(stage: boolean) {
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/stage-all`, {
+        method: "POST",
+        body: { action: stage ? "stage" : "unstage" },
+      });
+      await loadStatus();
+    } catch (err) {
+      toast("전체 스테이징 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function commit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!commitMsg.trim() || committing) return;
+    setCommitting(true);
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit`, {
+        method: "POST",
+        body: { message: commitMsg.trim() },
+      });
+      setCommitMsg("");
+      setSelected(null);
+      setDiff(null);
+      await loadStatus();
+      toast("커밋을 완료했습니다", "success");
+    } catch (err) {
+      toast("커밋 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setCommitting(false);
+    }
+  }
+
+  async function switchBranch(branch: string) {
+    if (!branch || branch === status?.branch) return;
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/checkout`, {
+        method: "POST",
+        body: { branch },
+      });
+      await loadStatus();
+      toast(`브랜치를 ${branch}(으)로 전환했습니다`, "success");
+    } catch (err) {
+      toast("브랜치 전환 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function confirmDiscard() {
+    if (!discardTarget) return;
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/discard`, {
+        method: "POST",
+        body: { path: discardTarget },
+      });
+      if (selected?.path === discardTarget) {
+        setSelected(null);
+        setDiff(null);
+      }
+      await loadStatus();
+      toast(`${discardTarget} 변경을 되돌렸습니다`, "info");
+    } catch (err) {
+      toast("변경 되돌리기 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  // Strip raw git plumbing header lines and compute real old/new file line numbers
+  const parsedLines = parseUnifiedDiff(diff?.diff ?? "");
+  const showMobileDiff = mobile && Boolean(selected);
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      {/* Branch Bar */}
+      {!showMobileDiff && (
+        <div className="px-2.5 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <GitBranch size={13} className="text-accent shrink-0" />
+            {status?.branches && status.branches.length > 1 ? (
+              <Select
+                value={status.branch ?? ""}
+                onChange={(e) => void switchBranch(e.target.value)}
+                className="h-7 text-[12px] font-mono max-w-[180px]"
+              >
+                {status.branches.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </Select>
+            ) : (
+              <span className="text-[12px] font-mono font-medium text-text truncate">
+                {status?.branch || "Git 저장소 없음"}
+              </span>
+            )}
+          </div>
+          <Button size="xs" variant="ghost" onClick={() => void loadStatus()} disabled={loading}>
+            <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
+          </Button>
+        </div>
+      )}
+
+      {/* Commit Box + Change Lists */}
+      {!showMobileDiff && (
+        <div className={cn("overflow-y-auto p-2.5 space-y-3", selected && !mobile ? "h-[42%] border-b border-border" : "flex-1")}>
+          {stagedList.length > 0 && (
+            <form onSubmit={commit} className="flex gap-1.5">
+              <Input
+                value={commitMsg}
+                onChange={(e) => setCommitMsg(e.target.value)}
+                placeholder="커밋 메시지 입력…"
+                className="h-7.5 text-[12px]"
+              />
+              <Button type="submit" size="xs" variant="primary" disabled={committing || !commitMsg.trim()}>
+                <GitCommitHorizontal size={12} /> 커밋
+              </Button>
+            </form>
+          )}
+
+          {/* Staged */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-faint">
+              <span>스테이징됨 ({stagedList.length})</span>
+              {stagedList.length > 0 && (
+                <button type="button" onClick={() => void stageAll(false)} className="text-dim hover:text-text cursor-pointer">
+                  모두 해제
+                </button>
+              )}
+            </div>
+            {stagedList.map((c) => (
+              <ChangeRow
+                key={`s:${c.path}`}
+                change={c}
+                active={selected?.path === c.path && selected.staged}
+                onSelect={() => void openDiff(c.path, true)}
+                onToggle={() => void toggleStage(c.path, false)}
+              />
+            ))}
+          </div>
+
+          {/* Unstaged */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-faint">
+              <span>변경됨 ({unstagedList.length})</span>
+              {unstagedList.length > 0 && (
+                <button type="button" onClick={() => void stageAll(true)} className="text-accent hover:underline cursor-pointer">
+                  모두 스테이징
+                </button>
+              )}
+            </div>
+            {unstagedList.map((c) => (
+              <ChangeRow
+                key={`u:${c.path}`}
+                change={c}
+                active={selected?.path === c.path && !selected.staged}
+                onSelect={() => void openDiff(c.path, false)}
+                onToggle={() => void toggleStage(c.path, true)}
+                onDiscard={() => setDiscardTarget(c.path)}
+              />
+            ))}
+            {stagedList.length === 0 && unstagedList.length === 0 && (
+              <div className="text-[12px] text-faint py-3 text-center">변경된 파일이 없습니다.</div>
+            )}
+          </div>
+
+          {/* Recent Commits */}
+          {status?.commits && status.commits.length > 0 && (
+            <div className="space-y-1 pt-2 border-t border-border">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-faint">최근 커밋</div>
+              {status.commits.slice(0, 8).map((cm) => (
+                <div key={cm.hash} className="flex items-baseline gap-2 text-[11.5px] py-0.5">
+                  <span className="font-mono text-accent shrink-0">{cm.hash.slice(0, 7)}</span>
+                  <span className="text-text truncate flex-1">{cm.subject}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Clean Diff Viewer */}
+      {selected && (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div className="px-2.5 py-1.5 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {mobile && (
+                <Button size="xs" variant="ghost" onClick={() => setSelected(null)}>
+                  <ArrowLeft size={13} /> 목록
+                </Button>
+              )}
+              <span className="text-[11.5px] font-mono text-text truncate">{selected.path}</span>
+              <Badge className="text-[10px]">{selected.staged ? "스테이징됨" : "작업 트리"}</Badge>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}
+                className="hidden sm:inline-flex px-2 h-6 items-center rounded border border-border bg-panel2 text-[11px] text-dim hover:text-text cursor-pointer"
+              >
+                {diffStyle === "unified" ? "Unified" : "Split"}
+              </button>
+              <Button size="xs" variant="secondary" onClick={() => void toggleStage(selected.path, !selected.staged)}>
+                {selected.staged ? <Minus size={12} /> : <Check size={12} />}
+                {selected.staged ? "해제" : "스테이징"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-code-bg font-mono text-[11.5px] leading-relaxed">
+            {diff?.binary ? (
+              <div className="p-4 text-dim">바이너리 변경 사항</div>
+            ) : parsedLines.length === 0 ? (
+              <div className="p-4 text-faint">표시할 diff가 없습니다.</div>
+            ) : (
+              <table className="w-full border-collapse">
+                <tbody>
+                  {parsedLines.map((row, idx) => (
+                    <tr
+                      key={idx}
+                      className={cn(
+                        row.type === "add" && "bg-success/12",
+                        row.type === "del" && "bg-danger/12",
+                        row.type === "hunk" && "bg-accent/10 text-accent",
+                      )}
+                    >
+                      <td className="w-9 px-1.5 text-right select-none text-faint border-r border-border/50">
+                        {row.oldLine ?? ""}
+                      </td>
+                      <td className="w-9 px-1.5 text-right select-none text-faint border-r border-border/50">
+                        {row.newLine ?? ""}
+                      </td>
+                      <td
+                        className={cn(
+                          "px-2.5 whitespace-pre",
+                          row.type === "add" && "text-success",
+                          row.type === "del" && "text-danger",
+                        )}
+                      >
+                        {row.text}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(discardTarget)}
+        onOpenChange={(o) => { if (!o) setDiscardTarget(null); }}
+        title="변경 사항 되돌리기"
+        description={`"${discardTarget ?? ""}" 파일의 스테이징되지 않은 변경을 모두 되돌립니다. 이 작업은 취소할 수 없습니다.`}
+        confirmLabel="되돌리기"
+        danger
+        onConfirm={confirmDiscard}
+      />
+    </div>
+  );
+}
+
+function ChangeRow({
+  change,
+  active,
+  onSelect,
+  onToggle,
+  onDiscard,
+}: {
+  change: GitChange;
+  active: boolean;
+  onSelect: () => void;
+  onToggle: () => void;
+  onDiscard?: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "group flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] transition-colors",
+        active ? "bg-accent/15 text-text" : "text-dim hover:text-text hover:bg-panel2",
+      )}
+    >
+      <button type="button" onClick={onSelect} className="flex-1 min-w-0 text-left font-mono truncate cursor-pointer">
+        {change.path}
+      </button>
+      <span className="text-[10.5px] font-mono text-faint shrink-0">{change.status}</span>
+      {onDiscard && (
+        <button
+          type="button"
+          onClick={onDiscard}
+          title="변경 되돌리기"
+          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer"
+        >
+          <RotateCcw size={11} />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onToggle}
+        title={change.staged ? "스테이징 해제" : "스테이징"}
+        className="h-6 w-6 inline-flex items-center justify-center rounded text-dim hover:text-accent hover:bg-panel3 cursor-pointer"
+      >
+        {change.staged ? <Minus size={12} /> : <Plus size={12} />}
+      </button>
+    </div>
+  );
+}
+
+function parseUnifiedDiff(raw: string): { type: "hunk" | "add" | "del" | "ctx"; oldLine?: number; newLine?: number; text: string }[] {
+  if (!raw) return [];
+  const out: { type: "hunk" | "add" | "del" | "ctx"; oldLine?: number; newLine?: number; text: string }[] = [];
+  let oldN = 0;
+  let newN = 0;
+  for (const line of raw.split("\n")) {
+    if (
+      line.startsWith("diff --git ") ||
+      line.startsWith("index ") ||
+      line.startsWith("--- ") ||
+      line.startsWith("+++ ") ||
+      line.startsWith("new file mode") ||
+      line.startsWith("deleted file mode")
+    ) {
+      continue;
+    }
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+    if (hunk) {
+      oldN = Number(hunk[1]);
+      newN = Number(hunk[2]);
+      out.push({ type: "hunk", text: line });
+      continue;
+    }
+    if (line.startsWith("+")) {
+      out.push({ type: "add", newLine: newN++, text: line });
+    } else if (line.startsWith("-")) {
+      out.push({ type: "del", oldLine: oldN++, text: line });
+    } else if (oldN > 0 || newN > 0) {
+      out.push({ type: "ctx", oldLine: oldN++, newLine: newN++, text: line });
+    }
+  }
+  return out;
+}

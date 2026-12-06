@@ -1,0 +1,91 @@
+import type { Workspace } from "./types";
+
+export function cn(...classes: (string | false | null | undefined)[]): string {
+  return classes.filter(Boolean).join(" ");
+}
+
+export function basename(dir: string): string {
+  const cleaned = dir.replace(/\/+$/, "");
+  const idx = cleaned.lastIndexOf("/");
+  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned || dir;
+}
+
+export function shortPath(dir: string): string {
+  const cleaned = dir.replace(/\/+$/, "");
+  const parts = cleaned.split("/").filter(Boolean);
+  if (parts.length <= 2) return cleaned;
+  return `…/${parts.slice(-2).join("/")}`;
+}
+
+export function workspaceLabel(ws: Workspace, projectName?: string): string {
+  const base = basename(ws.directory);
+  if (ws.branch && ws.branch !== base) {
+    return `${ws.branch} · ${base}`;
+  }
+  if (projectName && base === projectName && ws.primary) {
+    return ws.branch ? `${ws.branch} (기본)` : `${base} (기본)`;
+  }
+  return base;
+}
+
+export function isRunningStatus(status?: string): boolean {
+  return status === "running" || status === "busy" || status === "retry";
+}
+
+export function statusMeta(status?: string, offline?: boolean): {
+  label: string;
+  dotClass: string;
+  badgeClass: string;
+} {
+  if (offline) {
+    return { label: "오프라인", dotClass: "bg-faint", badgeClass: "text-faint bg-panel2 border-border" };
+  }
+  switch (status) {
+    case "running":
+    case "busy":
+      return { label: "실행 중", dotClass: "bg-status-running", badgeClass: "text-status-running bg-status-running/12 border-status-running/30" };
+    case "retry":
+      return { label: "재시도", dotClass: "bg-warning", badgeClass: "text-warning bg-warning/12 border-warning/30" };
+    case "succeeded":
+      return { label: "완료", dotClass: "bg-success", badgeClass: "text-success bg-success/12 border-success/30" };
+    case "failed":
+    case "error":
+      return { label: "오류", dotClass: "bg-danger", badgeClass: "text-danger bg-danger/12 border-danger/30" };
+    case "interrupted":
+      return { label: "중단됨", dotClass: "bg-warning", badgeClass: "text-warning bg-warning/12 border-warning/30" };
+    default:
+      return { label: "대기", dotClass: "bg-faint/60", badgeClass: "text-dim bg-panel2 border-border" };
+  }
+}
+
+export function formatTokens(n?: number): string {
+  if (!n || n <= 0) return "0";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+export function formatKiB(kib?: number): string {
+  if (!kib || kib <= 0) return "0 MB";
+  if (kib >= 1024 * 1024) return `${(kib / (1024 * 1024)).toFixed(2)} GB`;
+  return `${(kib / 1024).toFixed(1)} MB`;
+}
+
+export function formatRelativeTime(ms?: number): string {
+  if (!ms) return "";
+  const diff = Math.max(0, Date.now() - ms);
+  const sec = Math.floor(diff / 1000);
+  if (sec < 60) return "방금";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}분 전`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}시간 전`;
+  const day = Math.floor(hr / 24);
+  if (day < 7) return `${day}일 전`;
+  return new Date(ms).toLocaleDateString("ko-KR", { month: "short", day: "numeric" });
+}
+
+export function formatClockTime(ms?: number): string {
+  if (!ms) return "";
+  return new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+}

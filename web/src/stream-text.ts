@@ -1,4 +1,4 @@
-import type { Message } from "./state";
+import type { Message } from "./lib/types";
 
 const utf8 = new TextEncoder();
 
@@ -33,7 +33,7 @@ export class StreamText {
       if (update.offset + bytes <= this.bytes) return; // replay of an applied fragment
       return "gap";
     }
-    const message = {
+    const message: Message = {
       id: update.id, role: "assistant", text: this.current!.text + update.delta,
       truncated: update.truncated, unverified: update.unverified,
     };

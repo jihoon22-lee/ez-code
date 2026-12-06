@@ -1,0 +1,50 @@
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { useToasts } from "../store/toast-store";
+import { cn } from "../lib/utils";
+
+export function ToastHost() {
+  const items = useToasts((s) => s.items);
+  const dismiss = useToasts((s) => s.dismiss);
+  if (items.length === 0) return null;
+
+  return (
+    <div
+      aria-live="polite"
+      className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100vw-32px)] pointer-events-none"
+    >
+      {items.map((t) => (
+        <div
+          key={t.id}
+          className={cn(
+            "pointer-events-auto flex items-start gap-2.5 px-3 py-2.5 rounded-lg border shadow-xl text-[12.5px] bg-panel",
+            t.kind === "error" && "border-danger/50 text-danger",
+            t.kind === "success" && "border-success/50 text-success",
+            t.kind === "info" && "border-border2 text-text",
+          )}
+        >
+          <span className="mt-0.5 shrink-0">
+            {t.kind === "error" ? (
+              <AlertCircle size={15} />
+            ) : t.kind === "success" ? (
+              <CheckCircle2 size={15} />
+            ) : (
+              <Info size={15} className="text-accent" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-text">{t.title}</div>
+            {t.detail && <div className="text-[11.5px] text-dim mt-0.5 break-words">{t.detail}</div>}
+          </div>
+          <button
+            type="button"
+            aria-label="알림 닫기"
+            onClick={() => dismiss(t.id)}
+            className="text-dim hover:text-text cursor-pointer p-0.5"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

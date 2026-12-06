@@ -1,0 +1,344 @@
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+
+export type ThemeMode = "system" | "dark" | "light";
+export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
+export type MainView = "overview" | "session" | "providers" | "collection";
+export type CollectionFilter = "running" | "attention" | "pinned";
+export type SidebarFilter = "all" | "running" | "attention" | "archived";
+export type FocusedPane = "left" | "right";
+
+export interface FileFocusTarget {
+  workspaceId: string;
+  path: string;
+  line?: number;
+  diff?: boolean;
+  seq: number;
+}
+
+interface UIState {
+  // Appearance & CPU rendering saver mode
+  theme: ThemeMode;
+  reducedMotion: boolean;
+  setTheme: (theme: ThemeMode) => void;
+  setReducedMotion: (reduced: boolean) => void;
+
+  // 3-pane shell geometry
+  leftSidebarOpen: boolean;
+  rightSidebarOpen: boolean;
+  mobileNavOpen: boolean;
+  mobileToolsOpen: boolean;
+  rightTab: RightTab;
+  terminalDockedBottom: boolean;
+  setLeftSidebarOpen: (open: boolean) => void;
+  toggleLeftSidebar: () => void;
+  setRightSidebarOpen: (open: boolean) => void;
+  toggleRightSidebar: () => void;
+  setMobileNavOpen: (open: boolean) => void;
+  setMobileToolsOpen: (open: boolean) => void;
+  setRightTab: (tab: RightTab) => void;
+  setTerminalDockedBottom: (docked: boolean) => void;
+  toggleTerminalDockedBottom: () => void;
+
+  // Navigation & split-pane sessions
+  mainView: MainView;
+  collection: CollectionFilter;
+  openTabs: string[];
+  splitMode: boolean;
+  focusedPane: FocusedPane;
+  activeSessionLeft: string;
+  activeSessionRight: string;
+  openOverview: () => void;
+  openCollection: (kind: CollectionFilter) => void;
+  openProviders: () => void;
+  openSession: (key: string, pane?: FocusedPane) => void;
+  closeTab: (key: string) => void;
+  setFocusedPane: (pane: FocusedPane) => void;
+  toggleSplitMode: () => void;
+
+  // Sidebar search, filters, pins & collapse
+  sidebarQuery: string;
+  sidebarFilter: SidebarFilter;
+  collapsedProjects: Record<string, boolean>;
+  pinnedSessions: Record<string, boolean>;
+  setSidebarQuery: (q: string) => void;
+  setSidebarFilter: (f: SidebarFilter) => void;
+  toggleProjectCollapsed: (projectId: string) => void;
+  togglePinSession: (key: string) => void;
+
+  // Right sidebar workspace override & file/diff jump
+  workspaceByProject: Record<string, string>;
+  setProjectWorkspace: (projectId: string, workspaceId: string) => void;
+  fileTarget: FileFocusTarget | null;
+  jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
+  clearFileTarget: () => void;
+
+  // Chat quote insertion (e.g. from FilesPanel "@path:L10-L20")
+  pendingQuote: { sessionKey: string; text: string; seq: number } | null;
+  insertQuote: (sessionKey: string, text: string) => void;
+  clearQuote: () => void;
+
+  // Per-session text drafts (in-memory + persisted, bounded LRU)
+  drafts: Record<string, string>;
+  setDraft: (sessionKey: string, text: string) => void;
+  clearDraft: (sessionKey: string) => void;
+
+  // Per-session composer send mode while running ("queue" | "steer")
+  runningSendMode: "queue" | "steer";
+  setRunningSendMode: (mode: "queue" | "steer") => void;
+
+  // Global modals
+  commandPaletteOpen: boolean;
+  settingsOpen: boolean;
+  attentionOpen: boolean;
+  newSessionProjectId: string | null;
+  addProjectOpen: boolean;
+  projectSettingsId: string | null;
+  collaborateSessionKey: string | null;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setAttentionOpen: (open: boolean) => void;
+  openNewSessionModal: (projectId?: string) => void;
+  closeNewSessionModal: () => void;
+  setAddProjectOpen: (open: boolean) => void;
+  setProjectSettingsId: (projectId: string | null) => void;
+  setCollaborateSessionKey: (sessionKey: string | null) => void;
+}
+
+let jumpSeq = 0;
+
+function defaultReducedMotion(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+}
+
+export const useUI = create<UIState>()(
+  persist(
+    (set, get) => ({
+      theme: "system",
+      reducedMotion: defaultReducedMotion(),
+      setTheme: (theme) => set({ theme }),
+      setReducedMotion: (reducedMotion) => set({ reducedMotion }),
+
+      leftSidebarOpen: true,
+      rightSidebarOpen: true,
+      mobileNavOpen: false,
+      mobileToolsOpen: false,
+      rightTab: "files",
+      terminalDockedBottom: false,
+      setLeftSidebarOpen: (leftSidebarOpen) => set({ leftSidebarOpen }),
+      toggleLeftSidebar: () => set((s) => ({ leftSidebarOpen: !s.leftSidebarOpen })),
+      setRightSidebarOpen: (rightSidebarOpen) => set({ rightSidebarOpen }),
+      toggleRightSidebar: () => set((s) => ({ rightSidebarOpen: !s.rightSidebarOpen })),
+      setMobileNavOpen: (mobileNavOpen) => set({ mobileNavOpen }),
+      setMobileToolsOpen: (mobileToolsOpen) => set({ mobileToolsOpen }),
+      setRightTab: (rightTab) => set({ rightTab, rightSidebarOpen: true }),
+      setTerminalDockedBottom: (terminalDockedBottom) => set({ terminalDockedBottom }),
+      toggleTerminalDockedBottom: () =>
+        set((s) => {
+          const next = !s.terminalDockedBottom;
+          return {
+            terminalDockedBottom: next,
+            rightTab: !next ? "terminal" : s.rightTab === "terminal" ? "files" : s.rightTab,
+          };
+        }),
+
+      mainView: "overview",
+      collection: "running",
+      openTabs: [],
+      splitMode: false,
+      focusedPane: "left",
+      activeSessionLeft: "",
+      activeSessionRight: "",
+
+      openOverview: () => set({ mainView: "overview", mobileNavOpen: false }),
+      openCollection: (collection) => set({ mainView: "collection", collection, mobileNavOpen: false }),
+      openProviders: () => set({ mainView: "providers", settingsOpen: false, mobileNavOpen: false }),
+
+      openSession: (key, pane) =>
+        set((s) => {
+          const tabs = s.openTabs.includes(key) ? s.openTabs : [...s.openTabs, key];
+          const targetPane: FocusedPane = pane ?? (s.splitMode ? s.focusedPane : "left");
+          if (targetPane === "right" && s.splitMode) {
+            return {
+              mainView: "session",
+              openTabs: tabs,
+              activeSessionRight: key,
+              focusedPane: "right",
+              mobileNavOpen: false,
+            };
+          }
+          return {
+            mainView: "session",
+            openTabs: tabs,
+            activeSessionLeft: key,
+            focusedPane: "left",
+            mobileNavOpen: false,
+          };
+        }),
+
+      closeTab: (key) =>
+        set((s) => {
+          const openTabs = s.openTabs.filter((t) => t !== key);
+          let activeSessionLeft = s.activeSessionLeft;
+          let activeSessionRight = s.activeSessionRight;
+          if (activeSessionLeft === key) {
+            activeSessionLeft = openTabs.find((t) => t !== activeSessionRight) ?? openTabs[0] ?? "";
+          }
+          if (activeSessionRight === key) {
+            activeSessionRight = openTabs.find((t) => t !== activeSessionLeft) ?? "";
+          }
+          const splitMode = s.splitMode && Boolean(activeSessionLeft && activeSessionRight && activeSessionLeft !== activeSessionRight);
+          const mainView = openTabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
+          return { openTabs, activeSessionLeft, activeSessionRight, splitMode, mainView, focusedPane: splitMode ? s.focusedPane : "left" };
+        }),
+
+      setFocusedPane: (focusedPane) => set({ focusedPane }),
+
+      toggleSplitMode: () =>
+        set((s) => {
+          if (s.splitMode) {
+            const kept = s.focusedPane === "right" && s.activeSessionRight ? s.activeSessionRight : s.activeSessionLeft;
+            return { splitMode: false, activeSessionLeft: kept, focusedPane: "left" };
+          }
+          const second = s.openTabs.find((t) => t !== s.activeSessionLeft) ?? "";
+          return {
+            splitMode: true,
+            activeSessionRight: second || s.activeSessionRight,
+            focusedPane: second ? "right" : "left",
+          };
+        }),
+
+      sidebarQuery: "",
+      sidebarFilter: "all",
+      collapsedProjects: {},
+      pinnedSessions: {},
+      setSidebarQuery: (sidebarQuery) => set({ sidebarQuery }),
+      setSidebarFilter: (sidebarFilter) => set({ sidebarFilter }),
+      toggleProjectCollapsed: (projectId) =>
+        set((s) => ({
+          collapsedProjects: { ...s.collapsedProjects, [projectId]: !s.collapsedProjects[projectId] },
+        })),
+      togglePinSession: (key) =>
+        set((s) => {
+          const next = { ...s.pinnedSessions };
+          if (next[key]) delete next[key];
+          else next[key] = true;
+          return { pinnedSessions: next };
+        }),
+
+      workspaceByProject: {},
+      setProjectWorkspace: (projectId, workspaceId) =>
+        set((s) => ({
+          workspaceByProject: { ...s.workspaceByProject, [projectId]: workspaceId },
+        })),
+
+      fileTarget: null,
+      jumpToFile: (workspaceId, path, opts) =>
+        set({
+          fileTarget: { workspaceId, path, line: opts?.line, diff: opts?.diff, seq: ++jumpSeq },
+          rightTab: opts?.diff ? "git" : "files",
+          rightSidebarOpen: true,
+          mobileToolsOpen: true,
+        }),
+      clearFileTarget: () => set({ fileTarget: null }),
+
+      pendingQuote: null,
+      insertQuote: (sessionKey, text) =>
+        set({ pendingQuote: { sessionKey, text, seq: ++jumpSeq } }),
+      clearQuote: () => set({ pendingQuote: null }),
+
+      drafts: {},
+      setDraft: (sessionKey, text) =>
+        set((s) => {
+          const next = { ...s.drafts };
+          if (!text) {
+            delete next[sessionKey];
+          } else {
+            next[sessionKey] = text;
+            const keys = Object.keys(next);
+            if (keys.length > 40) {
+              delete next[keys[0]];
+            }
+          }
+          return { drafts: next };
+        }),
+      clearDraft: (sessionKey) =>
+        set((s) => {
+          if (!(sessionKey in s.drafts)) return s;
+          const next = { ...s.drafts };
+          delete next[sessionKey];
+          return { drafts: next };
+        }),
+
+      runningSendMode: "queue",
+      setRunningSendMode: (runningSendMode) => set({ runningSendMode }),
+
+      commandPaletteOpen: false,
+      settingsOpen: false,
+      attentionOpen: false,
+      newSessionProjectId: null,
+      addProjectOpen: false,
+      projectSettingsId: null,
+      collaborateSessionKey: null,
+      setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+      setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+      setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
+      openNewSessionModal: (projectId) => set({ newSessionProjectId: projectId ?? "" }),
+      closeNewSessionModal: () => set({ newSessionProjectId: null }),
+      setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
+      setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
+      setCollaborateSessionKey: (collaborateSessionKey) => set({ collaborateSessionKey }),
+    }),
+    {
+      name: "ez-code-ui-v4",
+      partialize: (s) => ({
+        theme: s.theme,
+        reducedMotion: s.reducedMotion,
+        leftSidebarOpen: s.leftSidebarOpen,
+        rightSidebarOpen: s.rightSidebarOpen,
+        rightTab: s.rightTab,
+        terminalDockedBottom: s.terminalDockedBottom,
+        mainView: s.mainView === "session" ? "session" : "overview",
+        openTabs: s.openTabs.slice(-12),
+        splitMode: s.splitMode,
+        focusedPane: s.focusedPane,
+        activeSessionLeft: s.activeSessionLeft,
+        activeSessionRight: s.activeSessionRight,
+        collapsedProjects: s.collapsedProjects,
+        pinnedSessions: s.pinnedSessions,
+        workspaceByProject: s.workspaceByProject,
+        drafts: s.drafts,
+        runningSendMode: s.runningSendMode,
+      }),
+    },
+  ),
+);
+
+export function getFocusedSessionKey(s: Pick<UIState, "mainView" | "splitMode" | "focusedPane" | "activeSessionLeft" | "activeSessionRight">): string {
+  if (s.mainView !== "session") return "";
+  if (s.splitMode && s.focusedPane === "right" && s.activeSessionRight) {
+    return s.activeSessionRight;
+  }
+  return s.activeSessionLeft;
+}
+
+export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolean) {
+  const root = document.documentElement;
+  const resolved =
+    theme === "system"
+      ? window.matchMedia?.("(prefers-color-scheme: light)")?.matches
+        ? "light"
+        : "dark"
+      : theme;
+  root.dataset.theme = resolved;
+  if (reducedMotion) {
+    root.dataset.motion = "reduced";
+  } else {
+    delete root.dataset.motion;
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", resolved === "light" ? "#f5f6fa" : "#090b11");
+  }
+}

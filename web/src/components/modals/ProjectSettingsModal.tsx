@@ -1,0 +1,223 @@
+import { useEffect, useMemo, useState } from "react";
+import { GitBranch, Star, Trash2, Unlink } from "lucide-react";
+import { api, ApiError } from "../../lib/api";
+import { workspaceLabel } from "../../lib/utils";
+import { useAppStore } from "../../store/app-store";
+import { toast } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
+import { Modal } from "../../ui/dialog";
+import { Button, Input, Select } from "../../ui/primitives";
+
+export function ProjectSettingsModal() {
+  const projectId = useUI((s) => s.projectSettingsId);
+  const setProjectId = useUI((s) => s.setProjectSettingsId);
+  const openOverview = useUI((s) => s.openOverview);
+  const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+
+  const project = useMemo(() => projects.find((p) => p.id === projectId), [projects, projectId]);
+  const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running"), [providers]);
+
+  const [name, setName] = useState("");
+  const [favorite, setFavorite] = useState(false);
+  const [defProvider, setDefProvider] = useState("");
+  const [defModel, setDefModel] = useState("");
+  const [defAgent, setDefAgent] = useState("");
+  const [newWorktreeDir, setNewWorktreeDir] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [confirmUnregister, setConfirmUnregister] = useState(false);
+
+  useEffect(() => {
+    if (!project) return;
+    setName(project.name);
+    setFavorite(Boolean(project.favorite));
+    setDefProvider(project.defaults?.provider ?? "");
+    setDefModel(project.defaults?.model ?? "");
+    setDefAgent(project.defaults?.agent ?? "");
+    setNewWorktreeDir("");
+  }, [project]);
+
+  const selectedProv = providers.find((p) => p.id === defProvider);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!project || saving) return;
+    setSaving(true);
+    try {
+      await api(`/api/projects/${encodeURIComponent(project.id)}`, {
+        method: "PATCH",
+        body: {
+          name: name.trim(),
+          favorite,
+          defaults: {
+            provider: defProvider,
+            model: defModel,
+            agent: defAgent,
+          },
+        },
+      });
+      toast("프로젝트 설정을 저장했습니다", "success");
+      setProjectId(null);
+    } catch (err) {
+      toast("저장 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function attachWorktree() {
+    if (!project || !newWorktreeDir.trim()) return;
+    try {
+      await api("/api/projects", { method: "POST", body: { directory: newWorktreeDir.trim() } });
+      setNewWorktreeDir("");
+      toast("워크트리를 연결했습니다", "success");
+    } catch (err) {
+      toast("워크트리 추가 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function detachWorkspace(wsId: string) {
+    if (!project) return;
+    try {
+      await api(`/api/projects/${encodeURIComponent(project.id)}/workspaces/${encodeURIComponent(wsId)}`, {
+        method: "DELETE",
+      });
+      toast("워크트리 연결을 해제했습니다", "info");
+    } catch (err) {
+      toast("연결 해제 차단됨", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function unregisterProject() {
+    if (!project) return;
+    try {
+      await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "DELETE" });
+      toast(`"${project.name}" 등록을 해제했습니다. 로컬 파일과 대화 기록은 보존됩니다.`, "info");
+      setProjectId(null);
+      openOverview();
+    } catch (err) {
+      toast("등록 해제 차단됨", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  return (
+    <>
+      <Modal
+        open={Boolean(project)}
+        onOpenChange={(o) => { if (!o) setProjectId(null); }}
+        title={project ? `${project.name} 프로젝트 설정` : "프로젝트 설정"}
+      >
+        {project && (
+          <div className="space-y-5">
+            <form onSubmit={save} className="space-y-3">
+              <div className="flex items-end gap-2">
+                <div className="flex-1 space-y-1">
+                  <label className="text-[12px] font-medium text-dim">표시 이름</label>
+                  <Input value={name} onChange={(e) => setName(e.target.value)} required />
+                </div>
+                <Button
+                  variant={favorite ? "primary" : "secondary"}
+                  onClick={() => setFavorite((f) => !f)}
+                  title="즐겨찾기"
+                >
+                  <Star size={13} className={favorite ? "fill-current" : ""} /> 즐겨찾기
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[11.5px] font-medium text-dim">기본 Provider</label>
+                  <Select value={defProvider} onChange={(e) => setDefProvider(e.target.value)} className="w-full">
+                    <option value="">지정 안 함</option>
+                    {onlineProviders.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11.5px] font-medium text-dim">기본 모델</label>
+                  <Select value={defModel} onChange={(e) => setDefModel(e.target.value)} className="w-full font-mono">
+                    <option value="">지정 안 함</option>
+                    {(selectedProv?.models ?? []).map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11.5px] font-medium text-dim">기본 모드</label>
+                  <Select value={defAgent} onChange={(e) => setDefAgent(e.target.value)} className="w-full">
+                    <option value="">지정 안 함</option>
+                    {(selectedProv?.agents ?? []).map((a) => (
+                      <option key={a} value={a}>{a}</option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" disabled={saving}>
+                  {saving ? "저장 중…" : "설정 저장"}
+                </Button>
+              </div>
+            </form>
+
+            {/* Worktrees */}
+            <div className="space-y-2 pt-3 border-t border-border">
+              <div className="text-[12px] font-semibold text-dim">연결된 워크트리 / 작업 경로</div>
+              <div className="space-y-1.5">
+                {project.workspaces.map((ws) => (
+                  <div key={ws.id} className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md bg-panel2 border border-border text-[12px]">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-medium text-text">
+                        <GitBranch size={12} className="text-accent shrink-0" />
+                        <span className="truncate">{workspaceLabel(ws, project.name)}</span>
+                      </div>
+                      <div className="text-[11px] font-mono text-faint truncate">{ws.directory}</div>
+                    </div>
+                    {project.workspaces.length > 1 && (
+                      <Button size="xs" variant="ghost" title="경로 연결 해제" onClick={() => void detachWorkspace(ws.id)}>
+                        <Unlink size={12} />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  value={newWorktreeDir}
+                  onChange={(e) => setNewWorktreeDir(e.target.value)}
+                  placeholder="같은 저장소의 Git Worktree 절대 경로 추가"
+                  className="font-mono"
+                />
+                <Button variant="secondary" onClick={() => void attachWorktree()} disabled={!newWorktreeDir.trim()}>
+                  추가
+                </Button>
+              </div>
+            </div>
+
+            {/* Danger Zone */}
+            <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
+              <div className="text-[12px] text-dim">
+                등록을 해제해도 로컬 폴더, Git 저장소, 에이전트 대화 기록은 보존됩니다.
+              </div>
+              <Button variant="danger" size="sm" onClick={() => setConfirmUnregister(true)}>
+                <Trash2 size={13} /> 등록 해제
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmUnregister}
+        onOpenChange={setConfirmUnregister}
+        title="프로젝트 등록 해제"
+        description={`"${project?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다.\n실행 중인 작업이나 응답 대기 요청, 열린 터미널이 있으면 안전하게 차단됩니다.`}
+        confirmLabel="등록 해제"
+        danger
+        onConfirm={unregisterProject}
+      />
+    </>
+  );
+}

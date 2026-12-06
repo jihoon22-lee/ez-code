@@ -1,0 +1,351 @@
+import { useState } from "react";
+import {
+  ArrowLeft,
+  FileTerminal,
+  Play,
+  Plus,
+  RotateCw,
+  Settings,
+  Square,
+  Trash2,
+} from "lucide-react";
+import { api, ApiError } from "../../lib/api";
+import type { Provider } from "../../lib/types";
+import { cn, formatRelativeTime } from "../../lib/utils";
+import { useAppStore } from "../../store/app-store";
+import { toast } from "../../store/toast-store";
+import { useUI } from "../../store/ui-store";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
+import { Modal } from "../../ui/dialog";
+import { Badge, Button, Input, Select, Switch } from "../../ui/primitives";
+
+export function ProviderManagerView() {
+  const providers = useAppStore((s) => s.providers);
+  const openOverview = useUI((s) => s.openOverview);
+
+  const [busyId, setBusyId] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<Provider | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
+  const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
+
+  // Add/Edit form fields
+  const [id, setId] = useState("");
+  const [name, setName] = useState("");
+  const [executable, setExecutable] = useState("");
+  const [nativeConfig, setNativeConfig] = useState("");
+  const [allowEnv, setAllowEnv] = useState("");
+  const [startupPolicy, setStartupPolicy] = useState("auto");
+  const [inheritPath, setInheritPath] = useState(true);
+  const [enableProjectConfig, setEnableProjectConfig] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  function openAdd() {
+    setEditTarget(null);
+    setId("");
+    setName("");
+    setExecutable("");
+    setNativeConfig("");
+    setAllowEnv("");
+    setStartupPolicy("auto");
+    setInheritPath(true);
+    setEnableProjectConfig(true);
+    setFormOpen(true);
+  }
+
+  function openEdit(p: Provider) {
+    setEditTarget(p);
+    setId(p.id);
+    setName(p.name);
+    setExecutable(p.executable ?? "");
+    setNativeConfig(p.nativeConfig ?? "");
+    setAllowEnv((p.allowEnv ?? []).join(", "));
+    setStartupPolicy(p.startupPolicy || "auto");
+    setInheritPath(p.inheritPath ?? true);
+    setEnableProjectConfig(p.enableProjectConfig ?? true);
+    setFormOpen(true);
+  }
+
+  async function lifecycleAction(p: Provider, action: "start" | "restart" | "stop", confirmation?: string) {
+    setBusyId(p.id);
+    try {
+      await api(`/api/providers/${encodeURIComponent(p.id)}/${action}`, {
+        method: "POST",
+        body: { epoch: p.epoch, confirmation: confirmation ?? "" },
+      });
+      toast(`${p.name} ${action === "start" ? "시작" : action === "restart" ? "재시작" : "종료"} 완료`, "success");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.payload && typeof err.payload === "object" && "confirmation" in err.payload) {
+        const token = String((err.payload as { confirmation: string }).confirmation);
+        await lifecycleAction(p, action, token);
+        return;
+      }
+      toast("Provider 제어 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function viewLogs(p: Provider) {
+    try {
+      const res = await api<{ logs: string; error?: string }>(`/api/providers/${encodeURIComponent(p.id)}/logs`);
+      setLogModal({ title: `${p.name} 진단 로그`, logs: res.logs || res.error || "(출력된 로그가 없습니다)" });
+    } catch (err) {
+      toast("로그를 불러올 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function saveProvider(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    const envList = allowEnv
+      .split(/[,\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      if (editTarget) {
+        await api(`/api/providers/${encodeURIComponent(editTarget.id)}`, {
+          method: "PATCH",
+          body: {
+            name: name.trim(),
+            executable: executable.trim(),
+            nativeConfig: nativeConfig.trim(),
+            allowEnv: envList,
+            startupPolicy,
+            inheritPath,
+            enableProjectConfig,
+          },
+        });
+        toast("Provider 설정을 저장했습니다. 재시작하면 적용됩니다.", "success");
+      } else {
+        await api("/api/providers", {
+          method: "POST",
+          body: {
+            id: id.trim(),
+            name: name.trim(),
+            executable: executable.trim(),
+            nativeConfig: nativeConfig.trim(),
+            allowEnv: envList,
+            startupPolicy,
+            inheritPath,
+            enableProjectConfig,
+            startNow: true,
+          },
+        });
+        toast("새 OpenCode V2 Provider를 등록했습니다", "success");
+      }
+      setFormOpen(false);
+    } catch (err) {
+      toast("저장 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    try {
+      await api(`/api/providers/${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE" });
+      toast(`${deleteTarget.name} 등록을 삭제했습니다`, "info");
+    } catch (err) {
+      toast("삭제 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  return (
+    <div className="h-full overflow-y-auto px-5 py-6">
+      <div className="max-w-4xl mx-auto space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Button size="sm" variant="ghost" onClick={openOverview}>
+              <ArrowLeft size={14} /> 돌아가기
+            </Button>
+            <div>
+              <h1 className="text-[20px] font-bold text-text">OpenCode Provider 관리</h1>
+              <p className="text-[12px] text-dim">
+                부서·환경별 OpenCode V2 바이너리와 각자의 <code className="font-mono">opencode.json</code>을 독립적으로 실행합니다.
+              </p>
+            </div>
+          </div>
+          <Button variant="primary" onClick={openAdd}>
+            <Plus size={14} /> Provider 추가
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {providers.map((p) => {
+            const running = p.lifecycle === "running";
+            const busy = busyId === p.id || p.lifecycle === "starting" || p.lifecycle === "restarting" || p.lifecycle === "stopping";
+            const lifecycleBadge =
+              p.lifecycle === "running"
+                ? "text-success bg-success/12 border-success/35"
+                : p.lifecycle === "failed"
+                  ? "text-danger bg-danger/12 border-danger/35"
+                  : p.lifecycle === "starting" || p.lifecycle === "restarting"
+                    ? "text-status-running bg-status-running/12 border-status-running/35"
+                    : "text-dim bg-panel2 border-border";
+
+            return (
+              <div key={p.id} className="rounded-xl bg-panel border border-border p-4 flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-[15px] text-text truncate">{p.name}</span>
+                      <Badge className="font-mono">{p.version}</Badge>
+                    </div>
+                    <div className="text-[11.5px] font-mono text-faint mt-0.5 truncate">{p.id}</div>
+                  </div>
+                  <Badge className={lifecycleBadge}>
+                    {p.lifecycle === "running" ? "실행 중" : p.lifecycle === "failed" ? "오류" : p.lifecycle === "stopped" ? "정지됨" : "전환 중…"}
+                  </Badge>
+                </div>
+
+                <div className="text-[12px] text-dim space-y-1 bg-panel2/50 rounded-lg p-2.5 border border-border">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-faint">기본 모델</span>
+                    <span className="font-mono text-text truncate">{p.defaultModel || p.models?.[0] || "없음"}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-faint">사용 가능 모델</span>
+                    <span className="font-mono text-text">{p.models?.length ?? 0}개 · 에이전트 {p.agents?.length ?? 0}개</span>
+                  </div>
+                  {p.nativeConfig && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-faint">설정 파일</span>
+                      <span className="font-mono text-text truncate max-w-[220px]" title={p.nativeConfig}>{p.nativeConfig}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-faint">연결 상태</span>
+                    <span className="text-text">
+                      API {p.health?.api ? "정상" : "끊김"} · 이벤트 {p.health?.events ? "정상" : "대기"}
+                      {p.lastSeen ? ` · ${formatRelativeTime(p.lastSeen)}` : ""}
+                    </span>
+                  </div>
+                </div>
+
+                {p.error && (
+                  <div className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2 break-words">
+                    {p.error}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {!running ? (
+                    <Button size="xs" variant="primary" disabled={busy || p.protocol === "v1"} onClick={() => void lifecycleAction(p, "start")}>
+                      <Play size={12} /> 시작
+                    </Button>
+                  ) : (
+                    <>
+                      <Button size="xs" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "restart")}>
+                        <RotateCw size={12} /> 재시작
+                      </Button>
+                      <Button size="xs" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "stop")}>
+                        <Square size={11} /> 종료
+                      </Button>
+                    </>
+                  )}
+                  <Button size="xs" variant="ghost" onClick={() => void viewLogs(p)}>
+                    <FileTerminal size={12} /> 로그
+                  </Button>
+                  <Button size="xs" variant="ghost" onClick={() => openEdit(p)}>
+                    <Settings size={12} /> 편집
+                  </Button>
+                  {!running && (
+                    <Button size="xs" variant="ghost" className="ml-auto text-danger hover:text-danger" onClick={() => setDeleteTarget(p)}>
+                      <Trash2 size={12} />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Add / Edit Provider Modal */}
+      <Modal
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        title={editTarget ? `${editTarget.name} 설정 편집` : "OpenCode V2 Provider 추가"}
+        description="부서에서 관리하는 OpenCode V2 실행 파일과 opencode.json 경로를 지정하세요."
+      >
+        <form onSubmit={saveProvider} className="space-y-3">
+          {!editTarget && (
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium text-dim">Provider ID</label>
+              <Input value={id} onChange={(e) => setId(e.target.value)} placeholder="예: team-opencode" required />
+            </div>
+          )}
+          <div className="space-y-1">
+            <label className="text-[12px] font-medium text-dim">표시 이름</label>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="예: OpenCode 2.4.5 (사내)" />
+          </div>
+          <div className="space-y-1">
+            <label className="text-[12px] font-medium text-dim">OpenCode 실행 파일 절대 경로</label>
+            <Input value={executable} onChange={(e) => setExecutable(e.target.value)} placeholder="/usr/local/bin/opencode" className="font-mono" required />
+          </div>
+          <div className="space-y-1">
+            <label className="text-[12px] font-medium text-dim">설정 파일 (opencode.json) 경로 (선택)</label>
+            <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/home/user/.config/opencode/opencode.json" className="font-mono" />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium text-dim">허용 환경변수 (쉼표 구분)</label>
+              <Input value={allowEnv} onChange={(e) => setAllowEnv(e.target.value)} placeholder="HTTPS_PROXY, TEAM_API_KEY" className="font-mono" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[12px] font-medium text-dim">시작 정책</label>
+              <Select value={startupPolicy} onChange={(e) => setStartupPolicy(e.target.value)} className="w-full">
+                <option value="auto">자동 시작</option>
+                <option value="manual">수동 시작</option>
+              </Select>
+            </div>
+          </div>
+          <div className="space-y-2.5 pt-1">
+            <Switch
+              checked={inheritPath}
+              onChange={setInheritPath}
+              label="호스트 개발 도구 PATH 전달"
+              description="에이전트가 go, node, pnpm, python 등 사용자 개발 도구를 실행할 수 있도록 PATH를 전달합니다."
+            />
+            <Switch
+              checked={enableProjectConfig}
+              onChange={setEnableProjectConfig}
+              label="프로젝트 설정 (opencode.json · MCP) 허용"
+              description="각 프로젝트 루트의 opencode.json, MCP 서버, 플러그인 설정을 활성화합니다."
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>취소</Button>
+            <Button type="submit" variant="primary" disabled={saving}>
+              {saving ? "저장 중…" : editTarget ? "저장" : "등록 및 시작"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Diagnostic Logs Modal */}
+      <Modal
+        open={Boolean(logModal)}
+        onOpenChange={(o) => { if (!o) setLogModal(null); }}
+        title={logModal?.title ?? "진단 로그"}
+        className="max-w-2xl"
+      >
+        <pre className="p-3 rounded-lg bg-code-bg border border-border text-[12px] font-mono text-text overflow-x-auto max-h-[60dvh] whitespace-pre-wrap break-all">
+          {logModal?.logs}
+        </pre>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
+        title="Provider 등록 삭제"
+        description={`"${deleteTarget?.name ?? ""}" 등록을 제거합니다. 기존 OpenCode 바이너리와 대화 이력 파일은 삭제되지 않습니다.`}
+        confirmLabel="등록 삭제"
+        danger
+        onConfirm={confirmDelete}
+      />
+    </div>
+  );
+}
