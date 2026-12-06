@@ -1,0 +1,350 @@
+import { useEffect, useMemo } from "react";
+import {
+  Bell,
+  Cpu,
+  Menu,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Search,
+  Settings,
+  Terminal,
+  X,
+} from "lucide-react";
+import { Group, Panel, Separator } from "react-resizable-panels";
+import { cn } from "../lib/utils";
+import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
+import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
+import { Button, IconButton, Kbd } from "../ui/primitives";
+import { ToastHost } from "../ui/toast-host";
+import { DashboardView } from "./DashboardView";
+import { LeftSidebar } from "./LeftSidebar";
+import { PairingGate } from "./PairingGate";
+import { RightSidebar } from "./RightSidebar";
+import { SessionWorkspace } from "./SessionWorkspace";
+import { AddProjectModal } from "./modals/AddProjectModal";
+import { AttentionModal } from "./modals/AttentionModal";
+import { CollaborateModal } from "./modals/CollaborateModal";
+import { CommandPalette } from "./modals/CommandPalette";
+import { NewSessionModal } from "./modals/NewSessionModal";
+import { ProjectSettingsModal } from "./modals/ProjectSettingsModal";
+import { ProviderManagerView } from "./modals/ProviderManagerView";
+import { SettingsModal } from "./modals/SettingsModal";
+import { TerminalPanel } from "./tools/TerminalPanel";
+
+export function AppShell() {
+  const authState = useAppStore((s) => s.authState);
+  const connected = useAppStore((s) => s.connected);
+  const projects = useAppStore((s) => s.projects);
+  const sessions = useAppStore((s) => s.sessions);
+  const attention = useAppStore((s) => s.attention);
+  const bootstrap = useAppStore((s) => s.bootstrap);
+
+  const theme = useUI((s) => s.theme);
+  const reducedMotion = useUI((s) => s.reducedMotion);
+  const mainView = useUI((s) => s.mainView);
+  const leftSidebarOpen = useUI((s) => s.leftSidebarOpen);
+  const rightSidebarOpen = useUI((s) => s.rightSidebarOpen);
+  const mobileNavOpen = useUI((s) => s.mobileNavOpen);
+  const mobileToolsOpen = useUI((s) => s.mobileToolsOpen);
+  const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
+  const activeSessionLeft = useUI((s) => s.activeSessionLeft);
+  const activeSessionRight = useUI((s) => s.activeSessionRight);
+  const splitMode = useUI((s) => s.splitMode);
+  const focusedKey = useUI(getFocusedSessionKey);
+
+  const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
+  const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
+  const toggleSplitMode = useUI((s) => s.toggleSplitMode);
+  const setMobileNavOpen = useUI((s) => s.setMobileNavOpen);
+  const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
+  const openOverview = useUI((s) => s.openOverview);
+  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
+  const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
+  const setSettingsOpen = useUI((s) => s.setSettingsOpen);
+  const setAttentionOpen = useUI((s) => s.setAttentionOpen);
+
+  // Apply theme & CPU saver motion preferences immediately
+  useEffect(() => {
+    applyDocumentPreferences(theme, reducedMotion);
+    if (theme !== "system") return;
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    const listener = () => applyDocumentPreferences("system", reducedMotion);
+    mq?.addEventListener?.("change", listener);
+    return () => mq?.removeEventListener?.("change", listener);
+  }, [theme, reducedMotion]);
+
+  // Initial auth & state bootstrap
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  // Maintain single multiplexed SSE stream scoped to visible session(s)
+  useEffect(() => {
+    if (authState !== "authenticated") {
+      disconnectEventStream();
+      return;
+    }
+    const visible = mainView === "session"
+      ? [activeSessionLeft, ...(splitMode ? [activeSessionRight] : [])].filter(Boolean)
+      : [];
+    connectEventStream(visible);
+  }, [authState, mainView, activeSessionLeft, activeSessionRight, splitMode]);
+
+  // Global keyboard shortcuts (Cmd/Ctrl + K, B, J, \)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+      } else if (key === "b") {
+        e.preventDefault();
+        toggleLeftSidebar();
+      } else if (key === "j") {
+        e.preventDefault();
+        toggleRightSidebar();
+      } else if (key === "\\") {
+        e.preventDefault();
+        toggleSplitMode();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode]);
+
+  // Sync focused workspace for bottom-docked terminal
+  const focusedWorkspaceId = useMemo(() => {
+    const sess = sessions.find((s) => s.key === focusedKey);
+    if (sess) return sess.workspace;
+    return projects[0]?.workspaces[0]?.id ?? "";
+  }, [sessions, focusedKey, projects]);
+
+  if (authState === "checking") {
+    return (
+      <div className="h-dvh flex items-center justify-center bg-bg text-dim text-[13px]">
+        연결 확인 중…
+      </div>
+    );
+  }
+
+  if (authState === "unauthenticated") {
+    return <PairingGate />;
+  }
+
+  const centerContent =
+    mainView === "providers" ? (
+      <ProviderManagerView />
+    ) : mainView === "session" ? (
+      <SessionWorkspace />
+    ) : (
+      <DashboardView />
+    );
+
+  return (
+    <div className="flex flex-col h-dvh w-screen overflow-hidden bg-bg text-text">
+      {/* Compact Top Header (44px) */}
+      <header className="h-11 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {/* Mobile Drawer Trigger */}
+          <IconButton
+            aria-label="세션 목록 열기"
+            className="md:hidden touch-target"
+            onClick={() => setMobileNavOpen(true)}
+          >
+            <Menu size={16} />
+          </IconButton>
+
+          {/* Desktop Left Sidebar Toggle */}
+          <IconButton
+            aria-label="좌측 사이드바 전환"
+            title="좌측 사이드바 (⌘B)"
+            active={leftSidebarOpen}
+            className="hidden md:inline-flex"
+            onClick={toggleLeftSidebar}
+          >
+            <PanelLeft size={15} />
+          </IconButton>
+
+          {/* Brand -> 1-click Home / Overview */}
+          <button
+            type="button"
+            onClick={openOverview}
+            className="inline-flex items-center gap-2 px-1.5 h-8 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
+          >
+            <span className="h-6 w-6 rounded-md bg-accent text-accent-fg flex items-center justify-center font-mono font-bold">
+              <Terminal size={13} />
+            </span>
+            <span className="font-mono font-bold text-[14px] tracking-tight text-text">ez-code</span>
+          </button>
+
+          {/* Daemon connection pill */}
+          <span
+            title={connected ? "Daemon 실시간 연결됨" : "Daemon 재연결 중"}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2 h-6 rounded-full bg-panel2 border border-border text-[11px] text-dim"
+          >
+            <span className={cn("h-1.5 w-1.5 rounded-full", connected ? "bg-success" : "bg-danger")} />
+            <span>{connected ? "연결됨" : "재연결 중"}</span>
+          </span>
+
+          {reducedMotion && (
+            <span
+              title="CPU 절약 모드 활성화됨 (애니메이션·블러 꺼짐)"
+              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[11px] text-accent"
+            >
+              <Cpu size={11} /> CPU 절약
+            </span>
+          )}
+        </div>
+
+        {/* Center Quick Command Palette Trigger */}
+        <button
+          type="button"
+          onClick={() => setCommandPaletteOpen(true)}
+          className="hidden md:flex items-center gap-2 h-7.5 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-[12px] text-faint cursor-pointer transition-colors"
+        >
+          <Search size={13} />
+          <span className="flex-1 text-left truncate">세션·프로젝트·명령 검색…</span>
+          <Kbd>⌘K</Kbd>
+        </button>
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-1 shrink-0">
+          <IconButton
+            aria-label="검색"
+            className="md:hidden touch-target"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <Search size={16} />
+          </IconButton>
+
+          <Button
+            size="xs"
+            variant="primary"
+            className="h-7.5 px-2.5"
+            onClick={() => openNewSessionModal()}
+          >
+            <Plus size={13} />
+            <span className="hidden sm:inline">새 세션</span>
+          </Button>
+
+          <button
+            type="button"
+            onClick={() => setAttentionOpen(true)}
+            aria-label={`요청함 (${attention.length}건)`}
+            className={cn(
+              "inline-flex items-center gap-1.5 h-7.5 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
+              attention.length > 0
+                ? "bg-status-input/18 border-status-input/45 text-status-input"
+                : "bg-transparent border-transparent text-dim hover:text-text hover:bg-panel2",
+            )}
+          >
+            <Bell size={14} />
+            <span className="hidden sm:inline">요청함</span>
+            {attention.length > 0 && <span className="font-mono text-[11px]">{attention.length}</span>}
+          </button>
+
+          <IconButton
+            aria-label="우측 컨텍스트 사이드바 전환"
+            title="우측 사이드바 (⌘J)"
+            active={rightSidebarOpen}
+            className="hidden md:inline-flex"
+            onClick={toggleRightSidebar}
+          >
+            <PanelRight size={15} />
+          </IconButton>
+
+          <IconButton
+            aria-label="설정"
+            title="설정"
+            className="touch-target"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings size={15} />
+          </IconButton>
+        </div>
+      </header>
+
+      {/* Main 3-Pane Resizable Workspace (Desktop) */}
+      <div className="flex-1 min-h-0 hidden md:flex">
+        <Group orientation="horizontal" className="h-full w-full">
+          {leftSidebarOpen && (
+            <>
+              <Panel id="left-sidebar" defaultSize={19} minSize={14} maxSize={32} className="min-w-0 h-full">
+                <LeftSidebar />
+              </Panel>
+              <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
+            </>
+          )}
+
+          {/* Center Pane (+ optional Bottom Docked Terminal) */}
+          <Panel id="center-main" minSize={30} className="min-w-0 h-full">
+            {terminalDockedBottom ? (
+              <Group orientation="vertical" className="h-full">
+                <Panel id="center-top" defaultSize={70} minSize={35} className="min-h-0">
+                  {centerContent}
+                </Panel>
+                <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
+                <Panel id="bottom-terminal" defaultSize={30} minSize={15} className="min-h-0">
+                  <TerminalPanel workspaceId={focusedWorkspaceId} dockedBottom />
+                </Panel>
+              </Group>
+            ) : (
+              centerContent
+            )}
+          </Panel>
+
+          {rightSidebarOpen && (
+            <>
+              <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
+              <Panel id="right-sidebar" defaultSize={28} minSize={20} maxSize={48} className="min-w-0 h-full">
+                <RightSidebar />
+              </Panel>
+            </>
+          )}
+        </Group>
+      </div>
+
+      {/* Mobile Main Area (never hidden with display:none — slide-over drawers overlay cleanly!) */}
+      <div className="flex-1 min-h-0 md:hidden relative">
+        {centerContent}
+      </div>
+
+      {/* Mobile Left Slide-Over Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 md:hidden flex">
+          <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavOpen(false)} />
+          <div className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col">
+            <div className="h-11 px-3 border-b border-border flex items-center justify-between shrink-0">
+              <span className="font-mono font-bold text-[14px] text-text">프로젝트 · 세션</span>
+              <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
+                <X size={16} />
+              </IconButton>
+            </div>
+            <div className="flex-1 min-h-0">
+              <LeftSidebar mobile />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Full-Screen Context Tools Sheet */}
+      {mobileToolsOpen && (
+        <div className="fixed inset-0 z-40 md:hidden bg-panel flex flex-col">
+          <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
+        </div>
+      )}
+
+      {/* Modals & Toasts */}
+      <CommandPalette />
+      <SettingsModal />
+      <AttentionModal />
+      <NewSessionModal />
+      <AddProjectModal />
+      <ProjectSettingsModal />
+      <CollaborateModal />
+      <ToastHost />
+    </div>
+  );
+}

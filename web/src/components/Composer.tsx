@@ -1,0 +1,663 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowUp,
+  Cpu,
+  FileText,
+  Image as ImageIcon,
+  ListPlus,
+  Paperclip,
+  SendHorizontal,
+  Sparkles,
+  Square,
+  X,
+  Zap,
+} from "lucide-react";
+import { api, ApiError } from "../lib/api";
+import type { Provider, Session } from "../lib/types";
+import { cn, isRunningStatus } from "../lib/utils";
+import { newRequestID as requestId } from "../request-id";
+import { useAppStore } from "../store/app-store";
+import { toast } from "../store/toast-store";
+import { useUI } from "../store/ui-store";
+import { ActionMenu } from "../ui/action-menu";
+import { Button } from "../ui/primitives";
+
+interface AttachedFile {
+  id: string;
+  name: string;
+  mime: string;
+  data: string; // base64
+  previewUrl?: string;
+}
+
+interface WorkspaceCatalog {
+  commands: { name: string; description?: string }[];
+  skills: { name: string; description?: string }[];
+  agents: { id: string; name?: string; description?: string }[];
+  files: string[];
+}
+
+interface QueueItem {
+  id: string;
+  text: string;
+  created: number;
+}
+
+export function Composer({
+  session,
+  provider,
+  onSent,
+}: {
+  session: Session;
+  provider?: Provider;
+  onSent?: () => void;
+}) {
+  const generation = useAppStore((s) => s.generation);
+  const draft = useUI((s) => s.drafts[session.key] ?? "");
+  const setDraft = useUI((s) => s.setDraft);
+  const clearDraft = useUI((s) => s.clearDraft);
+  const runningSendMode = useUI((s) => s.runningSendMode);
+  const setRunningSendMode = useUI((s) => s.setRunningSendMode);
+  const pendingQuote = useUI((s) => s.pendingQuote);
+  const clearQuote = useUI((s) => s.clearQuote);
+
+  const [attachments, setAttachments] = useState<AttachedFile[]>([]);
+  const [references, setReferences] = useState<{ kind: "file" | "agent" | "skill"; value: string }[]>([]);
+  const [catalog, setCatalog] = useState<WorkspaceCatalog>({ commands: [], skills: [], agents: [], files: [] });
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  // Floating @ / / autocomplete state with full keyboard nav
+  const [acQuery, setAcQuery] = useState<{ trigger: "@" | "/"; term: string; start: number } | null>(null);
+  const [acIndex, setAcIndex] = useState(0);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const running = isRunningStatus(session.status);
+  const offline = !provider || provider.lifecycle !== "running" || !provider.health?.api;
+
+  // Insert quoted code/file reference from FilesPanel
+  useEffect(() => {
+    if (!pendingQuote || pendingQuote.sessionKey !== session.key) return;
+    const next = draft ? `${draft}\n${pendingQuote.text}` : pendingQuote.text;
+    setDraft(session.key, next);
+    clearQuote();
+    textareaRef.current?.focus();
+  }, [pendingQuote, session.key, draft, setDraft, clearQuote]);
+
+  // Auto-resize textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [draft]);
+
+  // Load workspace catalog once per session/workspace for @ / autocomplete
+  useEffect(() => {
+    if (offline) return;
+    let alive = true;
+    Promise.all([
+      api<{ commands?: { name: string; description?: string }[]; skills?: { name: string; description?: string }[]; agents?: { name: string; description?: string }[] }>(
+        `/api/sessions/${encodeURIComponent(session.key)}/extensions`,
+      ).catch(() => null),
+      api<{ entries?: { path: string; kind: string }[] }>(
+        `/api/workspaces/${encodeURIComponent(session.workspace)}/files?limit=200`,
+      ).catch(() => null),
+    ]).then(([ext, filesRes]) => {
+      if (!alive) return;
+      setCatalog({
+        commands: ext?.commands ?? [],
+        skills: ext?.skills ?? [],
+        agents: (ext?.agents ?? []).map((a) => ({ id: a.name, description: a.description })),
+        files: (filesRes?.entries ?? []).filter((e) => e.kind === "file").map((e) => e.path),
+      });
+    });
+    return () => { alive = false; };
+  }, [session.key, session.workspace, offline]);
+
+  // Fetch queue only when running or after queue mutation (no blind 3s polling!)
+  const refreshQueue = async () => {
+    try {
+      const res = await api<{ items?: QueueItem[] }>(`/api/sessions/${encodeURIComponent(session.key)}/queue`);
+      setQueue(res.items ?? []);
+    } catch { /* ignore */ }
+  };
+
+  useEffect(() => {
+    void refreshQueue();
+  }, [session.key, session.status]);
+
+  // Compute autocomplete suggestions
+  const acItems = useMemo(() => {
+    if (!acQuery) return [];
+    const term = acQuery.term.toLowerCase();
+    if (acQuery.trigger === "/") {
+      const cmds = catalog.commands.map((c) => ({ kind: "command" as const, value: c.name, desc: c.description || "명령" }));
+      const skills = catalog.skills.map((s) => ({ kind: "skill" as const, value: s.name, desc: s.description || "Skill" }));
+      return [...cmds, ...skills].filter((i) => i.value.toLowerCase().includes(term)).slice(0, 10);
+    }
+    const agents = catalog.agents.map((a) => ({ kind: "agent" as const, value: a.id, desc: a.description || "에이전트" }));
+    const files = catalog.files.map((f) => ({ kind: "file" as const, value: f, desc: "파일" }));
+    return [...agents, ...files].filter((i) => i.value.toLowerCase().includes(term)).slice(0, 10);
+  }, [acQuery, catalog]);
+
+  function updateAutocomplete(value: string, cursor: number) {
+    const before = value.slice(0, cursor);
+    const match = before.match(/(?:^|\s)([@/])([^\s]*)$/);
+    if (match) {
+      const trigger = match[1] as "@" | "/";
+      const term = match[2];
+      const start = cursor - term.length - 1;
+      setAcQuery({ trigger, term, start });
+      setAcIndex(0);
+    } else {
+      setAcQuery(null);
+    }
+  }
+
+  function applyAutocomplete(item: (typeof acItems)[number]) {
+    if (!acQuery) return;
+    if (item.kind === "command") {
+      const replaced = `${draft.slice(0, acQuery.start)}/${item.value} ${draft.slice(acQuery.start + acQuery.term.length + 1)}`;
+      setDraft(session.key, replaced);
+    } else {
+      const replaced = `${draft.slice(0, acQuery.start)}${draft.slice(acQuery.start + acQuery.term.length + 1)}`.trimStart();
+      setDraft(session.key, replaced);
+      setReferences((prev) =>
+        prev.some((r) => r.kind === item.kind && r.value === item.value)
+          ? prev
+          : [...prev, { kind: item.kind, value: item.value }],
+      );
+    }
+    setAcQuery(null);
+    textareaRef.current?.focus();
+  }
+
+  async function addFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList);
+    for (const file of files) {
+      if (attachments.length >= 8) {
+        toast("첨부 파일은 최대 8개까지 가능합니다", "error");
+        break;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        toast(`${file.name}: 10MB 이하 파일만 첨부할 수 있습니다`, "error");
+        continue;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("read failed"));
+        reader.readAsDataURL(file);
+      }).catch(() => "");
+      if (!dataUrl) continue;
+      const base64 = dataUrl.split(",")[1] ?? "";
+      const mime = file.type || "text/plain";
+      setAttachments((prev) => [
+        ...prev,
+        {
+          id: requestId(),
+          name: file.name,
+          mime,
+          data: base64,
+          previewUrl: mime.startsWith("image/") ? dataUrl : undefined,
+        },
+      ]);
+    }
+  }
+
+  async function switchOption(field: "model" | "agent", value: string, variant = "") {
+    if (!provider) return;
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/composer`, {
+        method: "PATCH",
+        body: {
+          project: session.project,
+          workspace: session.workspace,
+          epoch: provider.epoch,
+          generation,
+          field,
+          value,
+          variant,
+        },
+      });
+    } catch (err) {
+      toast("설정 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function interrupt() {
+    if (!provider) return;
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/interrupt`, {
+        method: "POST",
+        body: { epoch: provider.epoch, generation },
+      });
+      toast("실행을 중단했습니다", "info");
+    } catch (err) {
+      toast("중단 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function send() {
+    const text = draft.trim();
+    if (!text || submitting || offline || !provider) return;
+    setSubmitting(true);
+    try {
+      // Queue mode while running
+      if (running && runningSendMode === "queue") {
+        await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
+          method: "POST",
+          body: {
+            text,
+            requestId: requestId(),
+            project: session.project,
+            workspace: session.workspace,
+            epoch: provider.epoch,
+            generation,
+          },
+        });
+        clearDraft(session.key);
+        setReferences([]);
+        await refreshQueue();
+        toast("대기열에 추가했습니다", "info");
+        return;
+      }
+
+      // Check slash command (e.g. "/compact ...")
+      if (!running && text.startsWith("/")) {
+        const [cmdToken, ...rest] = text.slice(1).split(/\s+/);
+        if (catalog.commands.some((c) => c.name === cmdToken)) {
+          await api(`/api/sessions/${encodeURIComponent(session.key)}/command`, {
+            method: "POST",
+            body: {
+              command: cmdToken,
+              arguments: rest.join(" "),
+              requestId: requestId(),
+              project: session.project,
+              workspace: session.workspace,
+              epoch: provider.epoch,
+              generation,
+            },
+          });
+          clearDraft(session.key);
+          onSent?.();
+          return;
+        }
+      }
+
+      // Standard prompt or Steer while running
+      const nativeRefs = references.map((r) => ({ kind: r.kind, value: r.value }));
+      const body: Record<string, unknown> = {
+        text,
+        requestId: requestId(),
+        project: session.project,
+        workspace: session.workspace,
+        epoch: provider.epoch,
+        generation,
+      };
+      if (attachments.length > 0) {
+        body.attachments = attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data }));
+      }
+      if (nativeRefs.length > 0 || (running && runningSendMode === "steer")) {
+        body.native = {
+          references: nativeRefs,
+          delivery: running && runningSendMode === "steer" ? "steer" : undefined,
+        };
+      }
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/prompt`, { method: "POST", body });
+      clearDraft(session.key);
+      setAttachments([]);
+      setReferences([]);
+      onSent?.();
+    } catch (err) {
+      toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function removeQueueItem(id: string) {
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/queue/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await refreshQueue();
+    } catch { /* ignore */ }
+  }
+
+  const variants = session.model && provider?.variants ? provider.variants[session.model] ?? [] : [];
+
+  return (
+    <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
+      {/* Queued follow-up messages */}
+      {queue.length > 0 && (
+        <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1">
+          <div className="text-[11px] font-semibold text-dim flex items-center gap-1.5">
+            <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length})
+          </div>
+          {queue.map((q) => (
+            <div key={q.id} className="flex items-center gap-2 text-[12px] bg-panel2/60 rounded px-2 py-1">
+              <span className="flex-1 truncate text-text">{q.text}</span>
+              <button
+                type="button"
+                aria-label="대기열 항목 삭제"
+                onClick={() => void removeQueueItem(q.id)}
+                className="text-faint hover:text-danger cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Composer Box */}
+      <div
+        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          if (e.dataTransfer.files.length > 0) void addFiles(e.dataTransfer.files);
+        }}
+        className={cn(
+          "relative rounded-xl bg-panel border transition-colors",
+          dragging ? "border-accent ring-2 ring-accent/25" : "border-border2 focus-within:border-accent/70",
+        )}
+      >
+        {/* Keyboard-navigable @ / Autocomplete Popover */}
+        {acQuery && acItems.length > 0 && (
+          <div
+            role="listbox"
+            className="absolute left-2 right-2 bottom-full mb-1.5 z-30 rounded-lg bg-panel border border-border2 shadow-2xl p-1 max-h-56 overflow-y-auto"
+          >
+            {acItems.map((item, idx) => (
+              <button
+                key={`${item.kind}:${item.value}`}
+                type="button"
+                role="option"
+                aria-selected={idx === acIndex}
+                onMouseDown={(e) => { e.preventDefault(); applyAutocomplete(item); }}
+                className={cn(
+                  "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-[12px] text-left cursor-pointer",
+                  idx === acIndex ? "bg-accent/18 text-text" : "text-dim hover:bg-panel2",
+                )}
+              >
+                <span className="font-mono text-text truncate">
+                  {item.kind === "command" ? `/${item.value}` : `@${item.value}`}
+                </span>
+                <span className="text-[11px] text-faint truncate max-w-[180px]">{item.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Attachment & Reference Chips */}
+        {(attachments.length > 0 || references.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5">
+            {references.map((r) => (
+              <span
+                key={`${r.kind}:${r.value}`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent/12 border border-accent/30 text-[11.5px] font-mono text-accent"
+              >
+                <span>@{r.value}</span>
+                <button
+                  type="button"
+                  onClick={() => setReferences((p) => p.filter((x) => !(x.kind === r.kind && x.value === r.value)))}
+                  className="hover:text-text cursor-pointer"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            {attachments.map((att) => (
+              <div
+                key={att.id}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-panel2 border border-border text-[11.5px] text-text"
+              >
+                {att.previewUrl ? (
+                  <img src={att.previewUrl} alt={att.name} className="h-6 w-6 rounded object-cover" />
+                ) : (
+                  <FileText size={13} className="text-dim" />
+                )}
+                <span className="max-w-[140px] truncate">{att.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((p) => p.filter((x) => x.id !== att.id))}
+                  className="text-faint hover:text-danger cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Running-State Mode Toggle (Queue vs Steer) */}
+        {running && (
+          <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[11.5px]">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setRunningSendMode("queue")}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer",
+                  runningSendMode === "queue"
+                    ? "bg-accent/15 border-accent/45 text-accent font-medium"
+                    : "bg-panel2 border-border text-dim hover:text-text",
+                )}
+              >
+                <ListPlus size={11} /> 완료 후 대기열 전송
+              </button>
+              <button
+                type="button"
+                onClick={() => setRunningSendMode("steer")}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer",
+                  runningSendMode === "steer"
+                    ? "bg-warning/15 border-warning/45 text-warning font-medium"
+                    : "bg-panel2 border-border text-dim hover:text-text",
+                )}
+              >
+                <Zap size={11} /> 실행 중 즉시 지시
+              </button>
+            </div>
+            <span className="text-faint hidden sm:inline">Enter로 전송</span>
+          </div>
+        )}
+
+        {/* Textarea */}
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          disabled={offline}
+          value={draft}
+          onChange={(e) => {
+            setDraft(session.key, e.target.value);
+            updateAutocomplete(e.target.value, e.target.selectionStart ?? e.target.value.length);
+          }}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.items)
+              .filter((i) => i.kind === "file")
+              .map((i) => i.getAsFile())
+              .filter((f): f is File => Boolean(f));
+            if (files.length > 0) {
+              e.preventDefault();
+              void addFiles(files);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (acQuery && acItems.length > 0) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setAcIndex((i) => (i + 1) % acItems.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setAcIndex((i) => (i - 1 + acItems.length) % acItems.length);
+                return;
+              }
+              if (e.key === "Enter" || e.key === "Tab") {
+                e.preventDefault();
+                applyAutocomplete(acItems[acIndex]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setAcQuery(null);
+                return;
+              }
+            }
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          placeholder={
+            offline
+              ? "Provider가 오프라인입니다. 설정에서 Provider를 시작하세요."
+              : running
+                ? runningSendMode === "steer"
+                  ? "실행 중인 에이전트에 즉시 지시 보내기… (Shift+Enter 줄바꿈)"
+                  : "다음에 이어서 실행할 메시지 입력… (Shift+Enter 줄바꿈)"
+                : "메시지 입력… (@ 파일·에이전트 참조, / 명령, 이미지 붙여넣기)"
+          }
+          className="w-full resize-none bg-transparent px-3.5 pt-2.5 pb-2 text-[13.5px] text-text placeholder:text-faint outline-none leading-relaxed max-h-[220px]"
+        />
+
+        {/* Bottom Toolbar */}
+        <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1 border-t border-border/60">
+          <div className="flex flex-wrap items-center gap-1 min-w-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.txt,.md,.json"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              disabled={offline}
+              onClick={() => fileInputRef.current?.click()}
+              title="이미지·파일 첨부"
+              aria-label="파일 첨부"
+              className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer disabled:opacity-40"
+            >
+              <Paperclip size={14} />
+            </button>
+
+            {/* Inline Model Popover */}
+            {provider && (
+              <ActionMenu
+                align="start"
+                trigger={
+                  <button
+                    type="button"
+                    disabled={running || offline}
+                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[11.5px] font-mono text-text max-w-[200px] truncate cursor-pointer disabled:opacity-50"
+                  >
+                    <Cpu size={12} className="text-accent shrink-0" />
+                    <span className="truncate">{session.model || provider.defaultModel || "모델"}</span>
+                  </button>
+                }
+                items={provider.models.map((m) => ({
+                  label: m === provider.defaultModel ? `★ ${m}` : m,
+                  onSelect: () => void switchOption("model", m),
+                }))}
+              />
+            )}
+
+            {/* Inline Agent Mode Popover */}
+            {provider && provider.agents.length > 0 && (
+              <ActionMenu
+                align="start"
+                trigger={
+                  <button
+                    type="button"
+                    disabled={running || offline}
+                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[11.5px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles size={11} className="text-violet shrink-0" />
+                    <span>{session.agent || provider.agents[0]}</span>
+                  </button>
+                }
+                items={provider.agents.map((a) => ({
+                  label: a,
+                  onSelect: () => void switchOption("agent", a),
+                }))}
+              />
+            )}
+
+            {/* Inline Reasoning Effort Popover */}
+            {variants.length > 0 && session.model && (
+              <ActionMenu
+                align="start"
+                trigger={
+                  <button
+                    type="button"
+                    disabled={running || offline}
+                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[11.5px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
+                  >
+                    <span>추론: {session.variant || "기본"}</span>
+                  </button>
+                }
+                items={[
+                  { label: "기본", onSelect: () => void switchOption("model", session.model!, "") },
+                  ...variants.map((v) => ({
+                    label: v,
+                    onSelect: () => void switchOption("model", session.model!, v),
+                  })),
+                ]}
+              />
+            )}
+
+            {dragging && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-accent">
+                <ImageIcon size={12} /> 여기에 놓아 첨부
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {running && (
+              <Button size="xs" variant="danger" onClick={() => void interrupt()} className="h-7">
+                <Square size={11} className="fill-current" /> 중단
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="primary"
+              disabled={offline || submitting || !draft.trim()}
+              onClick={() => void send()}
+              aria-label="메시지 전송"
+              className="h-7 px-2.5"
+            >
+              {running ? (
+                runningSendMode === "steer" ? (
+                  <>
+                    <SendHorizontal size={12} /> 지시
+                  </>
+                ) : (
+                  <>
+                    <ListPlus size={12} /> 대기
+                  </>
+                )
+              ) : (
+                <ArrowUp size={14} />
+              )}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
