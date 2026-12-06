@@ -113,12 +113,24 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err := initCheckpoints(registry.db); err != nil {
 		return err
 	}
+	searchIdx, err := initMessageSearchIndex(registry.db)
+	if err != nil {
+		return err
+	}
+	s.searchIndex = searchIdx
+	if ww, err := newWorkspaceWatcher(s); err == nil {
+		s.watcher = ww
+		defer ww.close()
+	}
 	admission, err := openReleaseAdmission(registry.db)
 	if err != nil {
 		return err
 	}
 	for _, project := range projects {
 		s.projects[project.ID] = project
+	}
+	if s.watcher != nil {
+		s.watcher.sync(projects)
 	}
 	if err = s.initImports(); err != nil {
 		return err
@@ -363,6 +375,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			if !found {
 				msgs = append(msgs, live)
 			}
+		}
+		if s.searchIndex != nil && len(msgs) > 0 {
+			go s.searchIndex.indexMessages(row.Key, row.Project, row.Title, msgs)
 		}
 		writeJSON(w, obj{"messages": msgs, "session": row, "revision": rev})
 	})

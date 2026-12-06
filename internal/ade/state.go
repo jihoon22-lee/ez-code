@@ -57,6 +57,8 @@ type State struct {
 	managedTrees    *worktreeService
 	surfaces        *surfaceBroker
 	terminals       *terminalRegistry
+	watcher         *workspaceWatcher
+	searchIndex     *messageSearchIndex
 	wakeQueue       chan struct{}
 	imports         importState
 	attentionSecret []byte
@@ -109,6 +111,11 @@ func (s *State) projectLock(id string) *sync.RWMutex {
 	return s.projectLife[id]
 }
 func (s *State) emit(key, kind string, data any) {
+	if kind == "projects" && s.watcher != nil {
+		if list, ok := data.([]Project); ok {
+			go s.watcher.sync(list)
+		}
+	}
 	if s.controls != nil {
 		switch kind {
 		case "session":

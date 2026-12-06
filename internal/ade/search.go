@@ -116,7 +116,21 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 		counts[item.Kind]++
 		selected = append(selected, item)
 	}
-	writeJSON(w, obj{"items": selected, "total": len(items), "revision": revision})
+	var messages []messageSearchHit
+	if s.searchIndex != nil && len([]rune(query)) >= 2 {
+		rawHits := s.searchIndex.search(query, 10)
+		s.mu.Lock()
+		for _, h := range rawHits {
+			if sess, ok := s.sessions[h.Session]; ok && !sess.Archived {
+				if h.Title == "" {
+					h.Title = sess.Title
+				}
+				messages = append(messages, h)
+			}
+		}
+		s.mu.Unlock()
+	}
+	writeJSON(w, obj{"items": selected, "messages": messages, "total": len(items), "revision": revision})
 }
 func searchStatus(status string) string {
 	switch status {

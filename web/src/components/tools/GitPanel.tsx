@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
+  Download,
   GitBranch,
   GitCommitHorizontal,
   Minus,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
+  Upload,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
+import { streamBus } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -24,6 +31,8 @@ interface GitChange {
 
 interface GitStatusResponse {
   branch?: string;
+  ahead?: number;
+  behind?: number;
   branches?: string[];
   changes?: GitChange[];
   staged?: GitChange[];
@@ -49,6 +58,9 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
   const [commitMsg, setCommitMsg] = useState("");
   const [committing, setCommitting] = useState(false);
+  const [remoteBusy, setRemoteBusy] = useState<"" | "fetch" | "pull" | "push">("");
+  const [stashItems, setStashItems] = useState<{ ref: string; message: string; date: string }[]>([]);
+  const [stashOpen, setStashOpen] = useState(false);
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
 
@@ -82,6 +94,71 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
       diffAbortRef.current?.abort();
     };
   }, [workspaceId, loadStatus]);
+
+  // Real-time fsnotify / mutation auto-refresh via SSE workspace-changed
+  useEffect(() => {
+    if (!workspaceId) return;
+    return streamBus.onWorkspaceChanged((ev) => {
+      if (ev.workspace !== workspaceId) return;
+      void loadStatus();
+    });
+  }, [workspaceId, loadStatus]);
+
+  async function runRemote(action: "fetch" | "pull" | "push") {
+    if (!workspaceId || remoteBusy) return;
+    setRemoteBusy(action);
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/remote`, {
+        method: "POST",
+        body: { action },
+      });
+      toast(
+        action === "fetch" ? "원격 정보를 가져왔습니다 (fetch)" : action === "pull" ? "최신 변경을 받았습니다 (pull)" : "원격에 푸시했습니다 (push)",
+        "success",
+      );
+      await loadStatus();
+    } catch (err) {
+      toast(`Git ${action} 실패`, "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setRemoteBusy("");
+    }
+  }
+
+  async function generateCommitMsg() {
+    if (!workspaceId) return;
+    try {
+      const res = await api<{ message?: string }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit-message`,
+        { method: "POST", body: {} },
+      );
+      if (res.message) setCommitMsg(res.message);
+    } catch { /* ignore */ }
+  }
+
+  const loadStash = useCallback(async () => {
+    if (!workspaceId) return;
+    try {
+      const res = await api<{ items?: { ref: string; message: string; date: string }[] }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`,
+        { method: "POST", body: { action: "list" } },
+      );
+      setStashItems(res.items ?? []);
+    } catch { /* ignore */ }
+  }, [workspaceId]);
+
+  async function runStash(action: "push" | "pop" | "drop", ref = "") {
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`, {
+        method: "POST",
+        body: { action, ref },
+      });
+      toast(action === "push" ? "변경 사항을 스태시에 저장했습니다" : action === "pop" ? "스태시를 복원했습니다" : "스태시를 삭제했습니다", "success");
+      await loadStatus();
+      await loadStash();
+    } catch (err) {
+      toast("스태시 작업 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
 
   const openDiff = useCallback(
     async (path: string, staged: boolean) => {
@@ -227,16 +304,16 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      {/* Branch Bar */}
+      {/* Branch + Remote Ops Bar */}
       {!showMobileDiff && (
-        <div className="px-2.5 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+        <div className="px-2.5 py-2 border-b border-border flex items-center justify-between gap-1.5 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <GitBranch size={13} className="text-accent shrink-0" />
             {status?.branches && status.branches.length > 1 ? (
               <Select
                 value={status.branch ?? ""}
                 onChange={(e) => void switchBranch(e.target.value)}
-                className="h-7 text-[12px] font-mono max-w-[180px]"
+                className="h-7 text-[12px] font-mono max-w-[140px]"
               >
                 {status.branches.map((b) => (
                   <option key={b} value={b}>{b}</option>
@@ -247,10 +324,61 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
                 {status?.branch || "Git 저장소 없음"}
               </span>
             )}
+            {(status?.ahead || status?.behind) ? (
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-mono tabular-nums text-dim shrink-0">
+                {status.ahead ? <span className="inline-flex items-center text-success"><ArrowUp size={10} />{status.ahead}</span> : null}
+                {status.behind ? <span className="inline-flex items-center text-warning"><ArrowDown size={10} />{status.behind}</span> : null}
+              </span>
+            ) : null}
           </div>
-          <Button size="xs" variant="ghost" onClick={() => void loadStatus()} disabled={loading}>
-            <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-          </Button>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Button size="xs" variant="ghost" title="Pull (--ff-only)" disabled={remoteBusy !== ""} onClick={() => void runRemote("pull")}>
+              <Download size={12} />
+            </Button>
+            <Button size="xs" variant="ghost" title="Push" disabled={remoteBusy !== ""} onClick={() => void runRemote("push")}>
+              <Upload size={12} />
+            </Button>
+            <Button
+              size="xs"
+              variant={stashOpen ? "secondary" : "ghost"}
+              title="Stash 관리"
+              onClick={() => {
+                const next = !stashOpen;
+                setStashOpen(next);
+                if (next) void loadStash();
+              }}
+            >
+              <Archive size={12} />
+            </Button>
+            <Button size="xs" variant="ghost" title="새로고침" onClick={() => void loadStatus()} disabled={loading}>
+              <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!showMobileDiff && stashOpen && (
+        <div className="px-2.5 py-2 border-b border-border bg-panel2/40 space-y-1.5 shrink-0">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-dim">
+            <span>스태시 ({stashItems.length})</span>
+            <Button size="xs" variant="secondary" disabled={stagedList.length === 0 && unstagedList.length === 0} onClick={() => void runStash("push")}>
+              현재 변경 저장
+            </Button>
+          </div>
+          {stashItems.length === 0 ? (
+            <div className="text-[11px] text-faint">저장된 스태시가 없습니다.</div>
+          ) : (
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {stashItems.map((st) => (
+                <div key={st.ref} className="flex items-center gap-1.5 text-[11px]">
+                  <span className="font-mono text-accent shrink-0">{st.ref}</span>
+                  <span className="truncate flex-1 text-text">{st.message}</span>
+                  <button type="button" onClick={() => void runStash("pop", st.ref)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
+                  <button type="button" onClick={() => void runStash("drop", st.ref)} className="text-faint hover:text-danger cursor-pointer shrink-0">삭제</button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -258,13 +386,16 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
       {!showMobileDiff && (
         <div className={cn("overflow-y-auto p-2.5 space-y-3", selected && !mobile ? "h-[42%] border-b border-border" : "flex-1")}>
           {stagedList.length > 0 && (
-            <form onSubmit={commit} className="flex gap-1.5">
+            <form onSubmit={commit} className="flex gap-1">
               <Input
                 value={commitMsg}
                 onChange={(e) => setCommitMsg(e.target.value)}
                 placeholder="커밋 메시지 입력…"
                 className="h-7.5 text-[12px]"
               />
+              <Button type="button" size="xs" variant="ghost" title="커밋 메시지 자동 생성" onClick={() => void generateCommitMsg()}>
+                <Sparkles size={12} />
+              </Button>
               <Button type="submit" size="xs" variant="primary" disabled={committing || !commitMsg.trim()}>
                 <GitCommitHorizontal size={12} /> 커밋
               </Button>

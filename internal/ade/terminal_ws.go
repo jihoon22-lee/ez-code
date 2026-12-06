@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/coder/websocket"
@@ -37,12 +38,19 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
+	var startAfter uint64
+	if rawAfter := r.URL.Query().Get("after"); rawAfter != "" {
+		if parsed, err := strconv.ParseUint(rawAfter, 10, 64); err == nil {
+			startAfter = parsed
+		}
+	}
+
 	// Writer goroutine: stream replay + live PTY output as binary frames.
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
 		defer cancel()
-		var after uint64
+		after := startAfter
 		ping := time.NewTicker(25 * time.Second)
 		defer ping.Stop()
 
