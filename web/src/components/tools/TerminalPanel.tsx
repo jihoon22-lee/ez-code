@@ -17,6 +17,7 @@ interface TerminalRecord {
 export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: string; dockedBottom?: boolean }) {
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const theme = useUI((s) => s.theme);
+  const reducedMotion = useUI((s) => s.reducedMotion);
 
   const [terminals, setTerminals] = useState<TerminalRecord[]>([]);
   const [epoch, setEpoch] = useState("");
@@ -24,6 +25,9 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const [creating, setCreating] = useState(false);
 
   const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<{ options: { cursorBlink?: boolean; theme?: Record<string, string> } } | null>(null);
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
 
   const loadList = useCallback(async () => {
     if (!workspaceId) return;
@@ -98,7 +102,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         fontFamily: 'var(--font-mono), "JetBrains Mono", ui-monospace, monospace',
         fontSize: 12.5,
         scrollback: 5000,
-        cursorBlink: true,
+        cursorBlink: !reducedMotionRef.current,
         theme: {
           background: "#0b0e14",
           foreground: "#dbe1ec",
@@ -106,6 +110,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
           selectionBackground: "rgba(122,162,247,0.3)",
         },
       });
+      termRef.current = term as unknown as typeof termRef.current;
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(container);
@@ -187,6 +192,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       observer.observe(container);
 
       cleanupTerm = () => {
+        termRef.current = null;
         dataDisp.dispose();
         resizeDisp.dispose();
         term.dispose();
@@ -201,7 +207,20 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       es?.close();
       cleanupTerm?.();
     };
-  }, [activeId, workspaceId, epoch, theme]);
+  }, [activeId, workspaceId, epoch]);
+
+  // Update xterm options in-place without tearing down WebSocket or losing scrollback!
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.cursorBlink = !reducedMotion;
+    term.options.theme = {
+      background: "#0b0e14",
+      foreground: "#dbe1ec",
+      cursor: theme === "light" ? "#2c5bd0" : "#7aa2f7",
+      selectionBackground: theme === "light" ? "rgba(44,91,208,0.32)" : "rgba(122,162,247,0.3)",
+    };
+  }, [theme, reducedMotion]);
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-term">

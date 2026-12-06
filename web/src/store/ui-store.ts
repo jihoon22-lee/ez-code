@@ -107,6 +107,40 @@ interface UIState {
 
 let jumpSeq = 0;
 
+const DRAFTS_STORAGE_KEY = "ez-code-drafts-v1";
+let draftSaveTimer: number | null = null;
+
+function loadStoredDrafts(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed as Record<string, string>;
+    }
+    // Migrate legacy drafts from ez-code-ui-v4 if present
+    const legacy = window.localStorage.getItem("ez-code-ui-v4");
+    if (legacy) {
+      const parsed = JSON.parse(legacy) as { state?: { drafts?: Record<string, string> } };
+      if (parsed?.state?.drafts && typeof parsed.state.drafts === "object") {
+        return parsed.state.drafts;
+      }
+    }
+  } catch { /* ignore storage errors */ }
+  return {};
+}
+
+function scheduleSaveDrafts(drafts: Record<string, string>) {
+  if (typeof window === "undefined") return;
+  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
+  draftSaveTimer = window.setTimeout(() => {
+    draftSaveTimer = null;
+    try {
+      window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+    } catch { /* ignore quota errors */ }
+  }, 300);
+}
+
 function defaultReducedMotion(): boolean {
   if (typeof window === "undefined") return false;
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
@@ -248,7 +282,7 @@ export const useUI = create<UIState>()(
         set({ pendingQuote: { sessionKey, text, seq: ++jumpSeq } }),
       clearQuote: () => set({ pendingQuote: null }),
 
-      drafts: {},
+      drafts: loadStoredDrafts(),
       setDraft: (sessionKey, text) =>
         set((s) => {
           const next = { ...s.drafts };
@@ -261,6 +295,7 @@ export const useUI = create<UIState>()(
               delete next[keys[0]];
             }
           }
+          scheduleSaveDrafts(next);
           return { drafts: next };
         }),
       clearDraft: (sessionKey) =>
@@ -268,6 +303,7 @@ export const useUI = create<UIState>()(
           if (!(sessionKey in s.drafts)) return s;
           const next = { ...s.drafts };
           delete next[sessionKey];
+          scheduleSaveDrafts(next);
           return { drafts: next };
         }),
 
@@ -308,7 +344,6 @@ export const useUI = create<UIState>()(
         collapsedProjects: s.collapsedProjects,
         pinnedSessions: s.pinnedSessions,
         workspaceByProject: s.workspaceByProject,
-        drafts: s.drafts,
         runningSendMode: s.runningSendMode,
       }),
     },

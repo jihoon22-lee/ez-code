@@ -30,6 +30,10 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+interface MarkdownRenderEnv {
+  skipHighlight?: boolean;
+}
+
 function createParser() {
   const md = new MarkdownIt({
     html: false,
@@ -59,11 +63,12 @@ function createParser() {
     return defaultLinkOpen(tokens, idx, options, env, self);
   };
 
-  md.renderer.rules.fence = (tokens, idx) => {
+  md.renderer.rules.fence = (tokens, idx, _options, env) => {
     const token = tokens[idx];
     const lang = (token.info ?? "").trim().split(/\s+/)[0] || "text";
     const code = token.content;
-    const highlighted = highlightCodeSync(code, lang);
+    const renderEnv = env as MarkdownRenderEnv | undefined;
+    const highlighted = renderEnv?.skipHighlight ? null : highlightCodeSync(code, lang);
     const body = highlighted ?? `<pre><code>${escapeHtml(code)}</code></pre>`;
     return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><button type="button" class="ez-code-copy" data-copy-code="1">복사</button></div>${body}</div>`;
   };
@@ -74,10 +79,12 @@ function createParser() {
 type ShikiHighlighter = {
   codeToHtml: (code: string, opts: { lang: string; themes: { dark: string; light: string }; defaultColor: false }) => string;
   getLoadedLanguages: () => string[];
+  loadLanguage: (...langs: unknown[]) => Promise<void>;
 };
 
 let shikiInstance: ShikiHighlighter | null = null;
-let shikiPromise: Promise<void> | null = null;
+let shikiCorePromise: Promise<ShikiHighlighter | null> | null = null;
+const loadingLangs = new Set<string>();
 const shikiListeners = new Set<() => void>();
 
 const LANG_ALIASES: Record<string, string> = {
@@ -94,56 +101,95 @@ const LANG_ALIASES: Record<string, string> = {
   golang: "go",
 };
 
-// Fine-grained lazy Shiki loader: uses JS RegExp engine (no 622KB WASM) and
-// bundles ONLY the core developer languages + 2 themes locally.
-export function ensureShikiLoaded(onReady?: () => void) {
-  if (shikiInstance) return;
-  if (onReady) shikiListeners.add(onReady);
-  if (shikiPromise) return;
-  shikiPromise = Promise.all([
+const LANG_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  typescript: () => import("shiki/langs/typescript.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"),
+  javascript: () => import("shiki/langs/javascript.mjs"),
+  jsx: () => import("shiki/langs/jsx.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
+  python: () => import("shiki/langs/python.mjs"),
+  shellscript: () => import("shiki/langs/shellscript.mjs"),
+  json: () => import("shiki/langs/json.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"),
+  markdown: () => import("shiki/langs/markdown.mjs"),
+  css: () => import("shiki/langs/css.mjs"),
+  html: () => import("shiki/langs/html.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
+  sql: () => import("shiki/langs/sql.mjs"),
+  diff: () => import("shiki/langs/diff.mjs"),
+};
+
+function notifyShikiListeners() {
+  for (const fn of shikiListeners) fn();
+}
+
+export function subscribeShikiReady(fn: () => void): () => void {
+  shikiListeners.add(fn);
+  return () => { shikiListeners.delete(fn); };
+}
+
+function ensureShikiCore(): Promise<ShikiHighlighter | null> {
+  if (shikiInstance) return Promise.resolve(shikiInstance);
+  if (shikiCorePromise) return shikiCorePromise;
+  shikiCorePromise = Promise.all([
     import("shiki/core"),
     import("shiki/engine/javascript"),
     import("shiki/themes/tokyo-night.mjs"),
     import("shiki/themes/github-light.mjs"),
-    import("shiki/langs/typescript.mjs"),
-    import("shiki/langs/tsx.mjs"),
-    import("shiki/langs/javascript.mjs"),
-    import("shiki/langs/jsx.mjs"),
-    import("shiki/langs/go.mjs"),
-    import("shiki/langs/python.mjs"),
-    import("shiki/langs/shellscript.mjs"),
-    import("shiki/langs/json.mjs"),
-    import("shiki/langs/yaml.mjs"),
-    import("shiki/langs/markdown.mjs"),
-    import("shiki/langs/css.mjs"),
-    import("shiki/langs/html.mjs"),
-    import("shiki/langs/rust.mjs"),
-    import("shiki/langs/sql.mjs"),
-    import("shiki/langs/diff.mjs"),
   ])
-    .then(async ([core, engine, darkTheme, lightTheme, ...langs]) => {
+    .then(async ([core, engine, darkTheme, lightTheme]) => {
       const h = await core.createHighlighterCore({
         themes: [darkTheme.default, lightTheme.default],
-        langs: langs.map((m) => m.default),
+        langs: [],
         engine: engine.createJavaScriptRegexEngine(),
       });
       shikiInstance = h as unknown as ShikiHighlighter;
-      for (const fn of shikiListeners) fn();
-      shikiListeners.clear();
+      notifyShikiListeners();
+      return shikiInstance;
     })
     .catch(() => {
-      shikiPromise = null;
+      shikiCorePromise = null;
+      return null;
+    });
+  return shikiCorePromise;
+}
+
+// On-demand single-language loader: only downloads the exact grammar actually used!
+function requestLanguage(lang: string) {
+  const loader = LANG_LOADERS[lang];
+  if (!loader || loadingLangs.has(lang)) return;
+  loadingLangs.add(lang);
+  void Promise.all([ensureShikiCore(), loader()])
+    .then(async ([h, mod]) => {
+      if (!h) return;
+      if (!h.getLoadedLanguages().includes(lang)) {
+        await h.loadLanguage(mod.default);
+      }
+      notifyShikiListeners();
+    })
+    .catch(() => {
+      loadingLangs.delete(lang);
     });
 }
 
+// Kept for backward compatibility; only initializes when explicitly needed.
+export function ensureShikiLoaded(onReady?: () => void) {
+  if (onReady) shikiListeners.add(onReady);
+  void ensureShikiCore();
+}
+
 function highlightCodeSync(code: string, rawLang: string): string | null {
-  if (!shikiInstance) {
-    ensureShikiLoaded();
+  const normalized = LANG_ALIASES[rawLang.toLowerCase()] ?? rawLang.toLowerCase();
+  if (!LANG_LOADERS[normalized]) {
     return null;
   }
-  const normalized = LANG_ALIASES[rawLang.toLowerCase()] ?? rawLang.toLowerCase();
+  if (!shikiInstance) {
+    requestLanguage(normalized);
+    return null;
+  }
   const loaded = shikiInstance.getLoadedLanguages();
   if (!loaded.includes(normalized)) {
+    requestLanguage(normalized);
     return null;
   }
   try {
@@ -159,7 +205,7 @@ function highlightCodeSync(code: string, rawLang: string): string | null {
 
 const parser = createParser();
 
-export function renderMarkdownHtml(source: string): string {
+export function renderMarkdownHtml(source: string, opts?: { skipHighlight?: boolean }): string {
   if (!source) return "";
-  return parser.render(source);
+  return parser.render(source, opts ? { skipHighlight: opts.skipHighlight } : undefined);
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   Bell,
   Cpu,
@@ -20,17 +20,26 @@ import { ToastHost } from "../ui/toast-host";
 import { DashboardView } from "./DashboardView";
 import { LeftSidebar } from "./LeftSidebar";
 import { PairingGate } from "./PairingGate";
-import { RightSidebar } from "./RightSidebar";
-import { SessionWorkspace } from "./SessionWorkspace";
-import { AddProjectModal } from "./modals/AddProjectModal";
-import { AttentionModal } from "./modals/AttentionModal";
-import { CollaborateModal } from "./modals/CollaborateModal";
-import { CommandPalette } from "./modals/CommandPalette";
-import { NewSessionModal } from "./modals/NewSessionModal";
-import { ProjectSettingsModal } from "./modals/ProjectSettingsModal";
-import { ProviderManagerView } from "./modals/ProviderManagerView";
-import { SettingsModal } from "./modals/SettingsModal";
-import { TerminalPanel } from "./tools/TerminalPanel";
+
+const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
+const SessionWorkspace = lazy(() => import("./SessionWorkspace").then((m) => ({ default: m.SessionWorkspace })));
+const ProviderManagerView = lazy(() =>
+  import("./modals/ProviderManagerView").then((m) => ({ default: m.ProviderManagerView })),
+);
+const TerminalPanel = lazy(() => import("./tools/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
+const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) => ({ default: m.AddProjectModal })));
+const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
+const CollaborateModal = lazy(() => import("./modals/CollaborateModal").then((m) => ({ default: m.CollaborateModal })));
+const CommandPalette = lazy(() => import("./modals/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const NewSessionModal = lazy(() => import("./modals/NewSessionModal").then((m) => ({ default: m.NewSessionModal })));
+const ProjectSettingsModal = lazy(() =>
+  import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
+);
+const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+
+function LazyFallback({ label = "불러오는 중…" }: { label?: string }) {
+  return <div className="h-full w-full flex items-center justify-center text-[12px] text-faint">{label}</div>;
+}
 
 function useIsDesktop() {
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -78,6 +87,13 @@ export function AppShell() {
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
+  const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
+  const settingsOpen = useUI((s) => s.settingsOpen);
+  const attentionOpen = useUI((s) => s.attentionOpen);
+  const newSessionProjectId = useUI((s) => s.newSessionProjectId);
+  const addProjectOpen = useUI((s) => s.addProjectOpen);
+  const projectSettingsId = useUI((s) => s.projectSettingsId);
+  const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
 
   // Apply theme & CPU saver motion preferences immediately
   useEffect(() => {
@@ -150,9 +166,13 @@ export function AppShell() {
 
   const centerContent =
     mainView === "providers" ? (
-      <ProviderManagerView />
+      <Suspense fallback={<LazyFallback />}>
+        <ProviderManagerView />
+      </Suspense>
     ) : mainView === "session" ? (
-      <SessionWorkspace />
+      <Suspense fallback={<LazyFallback />}>
+        <SessionWorkspace />
+      </Suspense>
     ) : (
       <DashboardView />
     );
@@ -305,7 +325,9 @@ export function AppShell() {
                   </Panel>
                   <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
                   <Panel id="bottom-terminal" defaultSize="34%" minSize="18%" className="min-h-0">
-                    <TerminalPanel workspaceId={focusedWorkspaceId} dockedBottom />
+                    <Suspense fallback={<LazyFallback label="터미널 불러오는 중…" />}>
+                      <TerminalPanel workspaceId={focusedWorkspaceId} dockedBottom />
+                    </Suspense>
                   </Panel>
                 </Group>
               ) : (
@@ -317,7 +339,9 @@ export function AppShell() {
               <>
                 <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
                 <Panel id="right-sidebar" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
-                  <RightSidebar />
+                  <Suspense fallback={<LazyFallback />}>
+                    <RightSidebar />
+                  </Suspense>
                 </Panel>
               </>
             )}
@@ -351,20 +375,24 @@ export function AppShell() {
           {/* Mobile Full-Screen Context Tools Sheet */}
           {mobileToolsOpen && (
             <div className="fixed inset-0 z-40 bg-panel flex flex-col">
-              <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
+              <Suspense fallback={<LazyFallback />}>
+                <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
+              </Suspense>
             </div>
           )}
         </>
       )}
 
-      {/* Modals & Toasts */}
-      <CommandPalette />
-      <SettingsModal />
-      <AttentionModal />
-      <NewSessionModal />
-      <AddProjectModal />
-      <ProjectSettingsModal />
-      <CollaborateModal />
+      {/* Lazy-loaded Modals (mounted only when open) & Toasts */}
+      <Suspense fallback={null}>
+        {commandPaletteOpen && <CommandPalette />}
+        {settingsOpen && <SettingsModal />}
+        {attentionOpen && <AttentionModal />}
+        {newSessionProjectId !== null && <NewSessionModal />}
+        {addProjectOpen && <AddProjectModal />}
+        {projectSettingsId !== null && <ProjectSettingsModal />}
+        {collaborateSessionKey !== null && <CollaborateModal />}
+      </Suspense>
       <ToastHost />
     </div>
   );

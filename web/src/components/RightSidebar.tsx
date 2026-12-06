@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import {
   BarChart3,
   FileCode2,
@@ -12,12 +12,13 @@ import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { getFocusedSessionKey, useUI, type RightTab } from "../store/ui-store";
 import { Select } from "../ui/primitives";
-import { ExtensionsPanel } from "./tools/ExtensionsPanel";
-import { FilesPanel } from "./tools/FilesPanel";
-import { GitHubPanel } from "./tools/GitHubPanel";
-import { GitPanel } from "./tools/GitPanel";
-import { TerminalPanel } from "./tools/TerminalPanel";
-import { UsageLoadPanel } from "./tools/UsageLoadPanel";
+
+const ExtensionsPanel = lazy(() => import("./tools/ExtensionsPanel").then((m) => ({ default: m.ExtensionsPanel })));
+const FilesPanel = lazy(() => import("./tools/FilesPanel").then((m) => ({ default: m.FilesPanel })));
+const GitHubPanel = lazy(() => import("./tools/GitHubPanel").then((m) => ({ default: m.GitHubPanel })));
+const GitPanel = lazy(() => import("./tools/GitPanel").then((m) => ({ default: m.GitPanel })));
+const TerminalPanel = lazy(() => import("./tools/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
+const UsageLoadPanel = lazy(() => import("./tools/UsageLoadPanel").then((m) => ({ default: m.UsageLoadPanel })));
 
 export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }) {
   const projects = useAppStore((s) => s.projects);
@@ -127,22 +128,26 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
       <div className="flex-1 min-h-0">
         {!project || !workspace ? (
           <div className="p-4 text-[12.5px] text-faint">프로젝트를 등록하면 파일·Git·사용량·확장을 탐색할 수 있습니다.</div>
-        ) : activeTab === "files" ? (
-          <FilesPanel workspaceId={workspace.id} mobile={mobile} />
-        ) : activeTab === "git" ? (
-          <GitPanel workspaceId={workspace.id} mobile={mobile} />
-        ) : activeTab === "github" ? (
-          <GitHubPanel workspaceId={workspace.id} projectId={project.id} mobile={mobile} />
-        ) : activeTab === "usage" ? (
-          <UsageLoadPanel projectId={project.id} />
-        ) : activeTab === "extensions" ? (
-          <ExtensionsPanel
-            sessionKey={focusedSession?.key}
-            workspaceId={workspace.id}
-            providerId={focusedSession?.provider}
-          />
         ) : (
-          <TerminalPanel workspaceId={workspace.id} />
+          <Suspense fallback={<div className="p-4 text-[12px] text-faint">도구 불러오는 중…</div>}>
+            {activeTab === "files" ? (
+              <FilesPanel workspaceId={workspace.id} mobile={mobile} />
+            ) : activeTab === "git" ? (
+              <GitPanel workspaceId={workspace.id} mobile={mobile} />
+            ) : activeTab === "github" ? (
+              <GitHubPanel workspaceId={workspace.id} projectId={project.id} mobile={mobile} />
+            ) : activeTab === "usage" ? (
+              <UsageLoadPanel projectId={project.id} />
+            ) : activeTab === "extensions" ? (
+              <ExtensionsPanel
+                sessionKey={focusedSession?.key}
+                workspaceId={workspace.id}
+                providerId={focusedSession?.provider}
+              />
+            ) : (
+              <TerminalPanel workspaceId={workspace.id} />
+            )}
+          </Suspense>
         )}
       </div>
     </div>
