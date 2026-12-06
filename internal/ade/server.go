@@ -300,7 +300,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.NotFound(w, r)
 			return row, nil
 		}
-		return row, s.providers[row.Provider].inWorkspace(row.Project, ws)
+		prov := s.providers[row.Provider]
+		if prov == nil {
+			http.NotFound(w, r)
+			return row, nil
+		}
+		return row, prov.inWorkspace(row.Project, ws)
 	}
 	s.queueRoutes(mux, lookup)
 	s.composerRoutes(mux, lookup)
@@ -311,7 +316,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			return
 		}
 		s.mu.Lock()
-		current := s.providers[p.ID].epoch == p.epoch
+		cur := s.providers[p.ID]
+		current := cur != nil && cur.epoch == p.epoch
 		online := s.health[p.ID].API
 		s.mu.Unlock()
 		if !current {
@@ -324,7 +330,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		msgs, err := p.messages(r.Context(), row.Native)
 		s.mu.Lock()
-		current = s.providers[p.ID].epoch == p.epoch
+		cur = s.providers[p.ID]
+		current = cur != nil && cur.epoch == p.epoch
 		preview := s.live[row.Key]
 		var live Message
 		if preview != nil {

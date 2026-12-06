@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildFormReply,
+  buildImportApplyBody,
+  buildNativePromptBody,
+  buildPermissionReply,
+  buildQueueMutation,
+  buildSurfaceAnswerBody,
+  parseQueueResponse,
+} from "./contracts";
+
+describe("M1 backend strict JSON contracts (DisallowUnknownFields)", () => {
+  it("builds permission replies using action (never decision)", () => {
+    const body = buildPermissionReply({ epoch: "e1", version: "v1" }, "once");
+    expect(body).toEqual({ epoch: "e1", version: "v1", action: "once" });
+    expect("decision" in body).toBe(false);
+  });
+
+  it("builds form/question replies using action=answer + answers (never values)", () => {
+    const answer = buildFormReply({ epoch: "e1", version: "v2" }, "answer", { q0: "yes" });
+    expect(answer).toEqual({ epoch: "e1", version: "v2", action: "answer", answers: { q0: "yes" } });
+    expect("values" in answer).toBe(false);
+
+    const reject = buildFormReply({ epoch: "e1", version: "v2" }, "reject");
+    expect(reject).toEqual({ epoch: "e1", version: "v2", action: "reject" });
+    expect("answers" in reject).toBe(false);
+  });
+
+  it("builds queue mutations matching prompt_queue.go fields", () => {
+    const add = buildQueueMutation({
+      id: "0123456789abcdef0123456789abcdef",
+      session: { project: "p1", workspace: "w1" },
+      epoch: "e1",
+      generation: "g1",
+      action: "add",
+      text: "next step",
+    });
+    expect(add).toEqual({
+      id: "0123456789abcdef0123456789abcdef",
+      project: "p1",
+      workspace: "w1",
+      epoch: "e1",
+      generation: "g1",
+      action: "add",
+      text: "next step",
+    });
+    expect("requestId" in add).toBe(false);
+
+    const rem = buildQueueMutation({
+      id: "0123456789abcdef0123456789abcdef",
+      session: { project: "p1", workspace: "w1" },
+      epoch: "e1",
+      generation: "g1",
+      action: "remove",
+      revision: 3,
+    });
+    expect(rem).toEqual({
+      id: "0123456789abcdef0123456789abcdef",
+      project: "p1",
+      workspace: "w1",
+      epoch: "e1",
+      generation: "g1",
+      action: "remove",
+      revision: 3,
+    });
+  });
+
+  it("parses raw array queue responses from GET /api/sessions/{key}/queue", () => {
+    const rows = [
+      { id: "a", session: "s", project: "p", workspace: "w", epoch: "e", generation: "g", text: "hi", state: "waiting", revision: 1 },
+    ];
+    expect(parseQueueResponse(rows)).toEqual(rows);
+    expect(parseQueueResponse({ items: rows })).toEqual(rows);
+    expect(parseQueueResponse(null)).toEqual([]);
+  });
+
+  it("attaches workspace to every native reference including slash commands", () => {
+    const body = buildNativePromptBody({
+      text: "run check",
+      requestId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      session: { project: "p1", workspace: "ws-42" },
+      epoch: "e1",
+      generation: "g1",
+      references: [
+        { kind: "file", value: "README.md" },
+        { kind: "command", value: "compact" },
+      ],
+      delivery: "steer",
+    });
+    expect(body.native).toEqual({
+      delivery: "steer",
+      references: [
+        { kind: "file", value: "README.md", workspace: "ws-42" },
+        { kind: "command", value: "compact", workspace: "ws-42" },
+      ],
+    });
+  });
+
+  it("builds surface answer and import apply payloads matching Go structs", () => {
+    expect(buildSurfaceAnswerBody("ver-1", { env: "prod" })).toEqual({
+      action: "submit",
+      version: "ver-1",
+      values: { env: "prod" },
+    });
+    expect(
+      buildImportApplyBody("provider-v2", "ep-1", [
+        { directory: "/tmp/a", native: "ses_1" },
+        { directory: "/tmp/b" },
+      ]),
+    ).toEqual({
+      provider: "provider-v2",
+      epoch: "ep-1",
+      items: [
+        { directory: "/tmp/a", native: "ses_1" },
+        { directory: "/tmp/b" },
+      ],
+    });
+  });
+});

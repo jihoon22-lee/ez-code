@@ -28,6 +28,13 @@ export function ProviderManagerView() {
   const [editTarget, setEditTarget] = useState<Provider | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
   const [logModal, setLogModal] = useState<{ title: string; logs: string } | null>(null);
+  const [impactConfirm, setImpactConfirm] = useState<{
+    provider: Provider;
+    action: "restart" | "stop";
+    token: string;
+    message: string;
+    affected: { project?: string; title?: string; key?: string; reason?: string }[];
+  } | null>(null);
 
   // Add/Edit form fields
   const [id, setId] = useState("");
@@ -76,9 +83,21 @@ export function ProviderManagerView() {
       toast(`${p.name} ${action === "start" ? "시작" : action === "restart" ? "재시작" : "종료"} 완료`, "success");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.payload && typeof err.payload === "object" && "confirmation" in err.payload) {
-        const token = String((err.payload as { confirmation: string }).confirmation);
-        await lifecycleAction(p, action, token);
-        return;
+        const payload = err.payload as {
+          confirmation: string;
+          message?: string;
+          affected?: { project?: string; title?: string; key?: string; reason?: string }[];
+        };
+        if (action !== "start") {
+          setImpactConfirm({
+            provider: p,
+            action,
+            token: String(payload.confirmation),
+            message: payload.message || "영향을 받는 활성 작업이 있습니다. 계속 진행할까요?",
+            affected: payload.affected ?? [],
+          });
+          return;
+        }
       }
       toast("Provider 제어 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
@@ -346,6 +365,44 @@ export function ProviderManagerView() {
         danger
         onConfirm={confirmDelete}
       />
+
+      {/* Active-work 409 Impact Confirmation Modal */}
+      <Modal
+        open={Boolean(impactConfirm)}
+        onOpenChange={(o) => { if (!o) setImpactConfirm(null); }}
+        title={`${impactConfirm?.provider.name ?? ""} ${impactConfirm?.action === "stop" ? "종료" : "재시작"} 확인`}
+        description={impactConfirm?.message}
+      >
+        <div className="space-y-3">
+          {impactConfirm && impactConfirm.affected.length > 0 && (
+            <div className="max-h-48 overflow-y-auto space-y-1.5 rounded-lg border border-warning/35 bg-warning/8 p-2.5">
+              {impactConfirm.affected.map((item, idx) => (
+                <div key={item.key || idx} className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="truncate text-text font-medium">
+                    {item.project ? `${item.project} · ` : ""}{item.title || item.key || "활성 작업"}
+                  </span>
+                  <Badge className="text-[10.5px] text-warning border-warning/35 shrink-0">{item.reason || "진행 중"}</Badge>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => setImpactConfirm(null)}>취소</Button>
+            <Button
+              variant="danger"
+              disabled={busyId !== ""}
+              onClick={() => {
+                if (!impactConfirm) return;
+                const { provider: target, action: act, token } = impactConfirm;
+                setImpactConfirm(null);
+                void lifecycleAction(target, act, token);
+              }}
+            >
+              확인하고 {impactConfirm?.action === "stop" ? "종료" : "재시작"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

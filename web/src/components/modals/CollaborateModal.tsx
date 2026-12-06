@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, GitBranch, GitCompareArrows, MessageSquareShare, SearchCode } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { buildNativePromptBody } from "../../lib/contracts";
 import { cn } from "../../lib/utils";
+import { newRequestID } from "../../request-id";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
@@ -24,6 +26,7 @@ export function CollaborateModal() {
 
   const sessions = useAppStore((s) => s.sessions);
   const providers = useAppStore((s) => s.providers);
+  const generation = useAppStore((s) => s.generation);
 
   const session = useMemo(() => sessions.find((s) => s.key === sessionKey), [sessions, sessionKey]);
   const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running" && p.health?.api), [providers]);
@@ -131,7 +134,13 @@ export function CollaborateModal() {
       if (action === "review" || promptText.trim() || (action === "compare" && Boolean(lastUserMsg))) {
         await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
           method: "POST",
-          body: { text: messageToSend },
+          body: buildNativePromptBody({
+            text: messageToSend,
+            requestId: newRequestID(),
+            session: { project: session.project, workspace: targetWorkspace },
+            epoch: provider.epoch,
+            generation,
+          }),
         });
       } else {
         setDraft(created.key, messageToSend);

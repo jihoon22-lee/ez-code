@@ -149,6 +149,18 @@ export function ChatPane({
 
   // Subscribe to per-session SSE stream bus (zero app-wide re-renders!)
   useEffect(() => {
+    const unsubSnap = streamBus.onTextSnapshot((ev) => {
+      if (ev.key !== session.key) return;
+      textBufRef.current.reset({
+        id: ev.id,
+        role: ev.role ?? "assistant",
+        text: ev.text ?? "",
+        truncated: ev.truncated,
+        unverified: ev.unverified,
+      });
+      setLiveText({ id: ev.id, text: ev.text ?? "", truncated: ev.truncated });
+    });
+
     const unsubText = streamBus.onTextDelta((ev) => {
       if (ev.key !== session.key) return;
       const res = textBufRef.current.append({
@@ -201,12 +213,20 @@ export function ChatPane({
       void fetchPlan();
     });
 
+    const unsubResync = streamBus.onResync(() => {
+      void fetchMessages({ silent: true });
+      void fetchSurfaces();
+      void fetchPlan();
+    });
+
     return () => {
+      unsubSnap();
       unsubText();
       unsubReason();
       unsubTool();
       unsubDetail();
       unsubSurface();
+      unsubResync();
       if (detailTimer !== null) window.clearTimeout(detailTimer);
     };
   }, [session.key, fetchMessages, fetchSurfaces, fetchPlan]);
@@ -233,11 +253,43 @@ export function ChatPane({
       if (idx >= 0) {
         const existing = list[idx];
         const mergedText = liveText && liveText.text.length >= existing.text.length ? liveText.text : existing.text;
+        const baseParts = existing.parts ? [...existing.parts] : [];
+        const mergedParts = [...baseParts];
+        if (liveReasoning) {
+          const rIdx = mergedParts.findIndex((p) => p.kind === "reasoning");
+          const rPart = { id: "live-reason", kind: "reasoning", status: "streaming", detail: liveReasoning.text };
+          if (rIdx >= 0) {
+            if ((liveReasoning.text.length) >= (mergedParts[rIdx].detail?.length ?? 0)) {
+              mergedParts[rIdx] = { ...mergedParts[rIdx], detail: liveReasoning.text };
+            }
+          } else {
+            mergedParts.unshift(rPart);
+          }
+        }
+        for (const t of Object.values(liveTools)) {
+          const tKey = t.call || t.name;
+          const tIdx = mergedParts.findIndex((p) => p.kind === "tool" && (p.call === tKey || (!p.call && p.name === t.name)));
+          const nextTool = {
+            id: `live-tool-${tKey}`,
+            kind: "tool",
+            call: t.call,
+            name: t.name,
+            status: t.status,
+            title: t.summary,
+            output: t.output,
+            error: t.error,
+          };
+          if (tIdx >= 0) {
+            mergedParts[tIdx] = { ...mergedParts[tIdx], ...nextTool };
+          } else {
+            mergedParts.push(nextTool);
+          }
+        }
         list[idx] = {
           ...existing,
           text: mergedText,
           truncated: existing.truncated || liveText?.truncated,
-          parts: existing.parts && existing.parts.length > 0 ? existing.parts : liveParts,
+          parts: mergedParts,
         };
       } else {
         list.push({
@@ -283,7 +335,7 @@ export function ChatPane({
     setLoadingOlder(true);
     try {
       const res = await api<{ messages?: Message[]; next?: string; older?: string }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/messages?timeline=1&before=${encodeURIComponent(olderCursor)}`,
+        `/api/sessions/${encodeURIComponent(session.key)}/messages?timeline=1&cursor=${encodeURIComponent(olderCursor)}`,
       );
       const older = res.messages ?? [];
       setMessages((prev) => {
