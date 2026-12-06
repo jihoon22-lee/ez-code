@@ -3,9 +3,9 @@ import { persist } from "zustand/middleware";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
-export type MainView = "overview" | "session" | "providers" | "collection";
+export type MainView = "overview" | "session" | "draft" | "providers" | "collection";
 export type CollectionFilter = "running" | "attention" | "pinned";
-export type SidebarFilter = "all" | "running" | "attention" | "archived";
+export type SidebarFilter = "all" | "archived";
 export type FocusedPane = "left" | "right";
 
 export interface FileFocusTarget {
@@ -38,6 +38,7 @@ interface UIState {
   toggleRightSidebar: () => void;
   setMobileNavOpen: (open: boolean) => void;
   setMobileToolsOpen: (open: boolean) => void;
+  openMobileTool: (tab: RightTab) => void;
   setRightTab: (tab: RightTab) => void;
   setTerminalDockedBottom: (docked: boolean) => void;
   toggleTerminalDockedBottom: () => void;
@@ -45,6 +46,7 @@ interface UIState {
   // Navigation & split-pane sessions
   mainView: MainView;
   collection: CollectionFilter;
+  draftProjectId: string;
   openTabs: string[];
   splitMode: boolean;
   focusedPane: FocusedPane;
@@ -52,6 +54,7 @@ interface UIState {
   activeSessionRight: string;
   openOverview: () => void;
   openCollection: (kind: CollectionFilter) => void;
+  openDraftSession: (projectId?: string) => void;
   openProviders: () => void;
   openSession: (key: string, pane?: FocusedPane) => void;
   closeTab: (key: string) => void;
@@ -93,6 +96,7 @@ interface UIState {
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
   attentionOpen: boolean;
+  diffReviewOpen: boolean;
   newSessionProjectId: string | null;
   addProjectOpen: boolean;
   projectSettingsId: string | null;
@@ -100,6 +104,7 @@ interface UIState {
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setAttentionOpen: (open: boolean) => void;
+  setDiffReviewOpen: (open: boolean) => void;
   openNewSessionModal: (projectId?: string) => void;
   closeNewSessionModal: () => void;
   setAddProjectOpen: (open: boolean) => void;
@@ -159,7 +164,7 @@ export const useUI = create<UIState>()(
       setDesktopNotifications: (desktopNotifications) => set({ desktopNotifications }),
 
       leftSidebarOpen: true,
-      rightSidebarOpen: true,
+      rightSidebarOpen: false,
       mobileNavOpen: false,
       mobileToolsOpen: false,
       rightTab: "files",
@@ -170,6 +175,7 @@ export const useUI = create<UIState>()(
       toggleRightSidebar: () => set((s) => ({ rightSidebarOpen: !s.rightSidebarOpen })),
       setMobileNavOpen: (mobileNavOpen) => set({ mobileNavOpen }),
       setMobileToolsOpen: (mobileToolsOpen) => set({ mobileToolsOpen }),
+      openMobileTool: (rightTab) => set({ rightTab, mobileToolsOpen: true, mobileNavOpen: false }),
       setRightTab: (rightTab) => set({ rightTab, rightSidebarOpen: true }),
       setTerminalDockedBottom: (terminalDockedBottom) => set({ terminalDockedBottom }),
       toggleTerminalDockedBottom: () =>
@@ -183,15 +189,23 @@ export const useUI = create<UIState>()(
 
       mainView: "overview",
       collection: "running",
+      draftProjectId: "",
       openTabs: [],
       splitMode: false,
       focusedPane: "left",
       activeSessionLeft: "",
       activeSessionRight: "",
 
-      openOverview: () => set({ mainView: "overview", mobileNavOpen: false }),
-      openCollection: (collection) => set({ mainView: "collection", collection, mobileNavOpen: false }),
-      openProviders: () => set({ mainView: "providers", settingsOpen: false, mobileNavOpen: false }),
+      openOverview: () => set({ mainView: "overview", mobileNavOpen: false, mobileToolsOpen: false }),
+      openCollection: (collection) => set({ mainView: "collection", collection, mobileNavOpen: false, mobileToolsOpen: false }),
+      openDraftSession: (projectId) =>
+        set((s) => ({
+          mainView: "draft",
+          draftProjectId: projectId !== undefined ? projectId : s.draftProjectId,
+          mobileNavOpen: false,
+          mobileToolsOpen: false,
+        })),
+      openProviders: () => set({ mainView: "providers", settingsOpen: false, mobileNavOpen: false, mobileToolsOpen: false }),
 
       openSession: (key, pane) =>
         set((s) => {
@@ -319,6 +333,7 @@ export const useUI = create<UIState>()(
       commandPaletteOpen: false,
       settingsOpen: false,
       attentionOpen: false,
+      diffReviewOpen: false,
       newSessionProjectId: null,
       addProjectOpen: false,
       projectSettingsId: null,
@@ -326,6 +341,7 @@ export const useUI = create<UIState>()(
       setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
       setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
+      setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
       openNewSessionModal: (projectId) => set({ newSessionProjectId: projectId ?? "" }),
       closeNewSessionModal: () => set({ newSessionProjectId: null }),
       setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
@@ -381,6 +397,6 @@ export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolea
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", resolved === "light" ? "#f5f6fa" : "#090b11");
+    meta.setAttribute("content", resolved === "light" ? "#f8f7f4" : "#0c0c0e");
   }
 }

@@ -16,6 +16,7 @@ import { cn, formatRelativeTime, isRunningStatus, shortPath, statusMeta, workspa
 import { useAppStore } from "../store/app-store";
 import { useUI } from "../store/ui-store";
 import { Badge, Button, EmptyState } from "../ui/primitives";
+import { AttentionCard } from "./AttentionCard";
 
 export function DashboardView() {
   const projects = useAppStore((s) => s.projects);
@@ -27,11 +28,12 @@ export function DashboardView() {
   const collection = useUI((s) => s.collection);
   const pinnedSessions = useUI((s) => s.pinnedSessions);
   const openSession = useUI((s) => s.openSession);
-  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
+  const openDraftSession = useUI((s) => s.openDraftSession);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
   const openProviders = useUI((s) => s.openProviders);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
+  const attentionOpen = useUI((s) => s.attentionOpen);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
@@ -48,29 +50,57 @@ export function DashboardView() {
   // Collection mode (Running / Attention / Pinned)
   if (mainView === "collection") {
     const title =
-      collection === "running" ? "실행 중인 세션" : collection === "attention" ? "응답이 필요한 세션" : "고정된 세션";
+      collection === "running" ? "실행 중인 세션" : collection === "attention" ? "응답이 필요한 요청" : "고정된 세션";
     const items =
       collection === "running" ? runningSessions : collection === "attention" ? attentionSessions : pinnedList;
+    const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
+
     return (
       <div className="h-full overflow-y-auto px-5 py-6 max-w-4xl mx-auto space-y-5">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h1 className="text-[20px] font-bold text-text">{title}</h1>
-            <p className="text-[12.5px] text-dim mt-0.5">{items.length}개 세션</p>
+            <p className="text-[12.5px] text-dim mt-0.5 tabular-nums">
+              {collection === "attention" ? `${attention.length}건 대기 중` : `${items.length}개 세션`}
+            </p>
           </div>
           {collection === "attention" && attention.length > 0 && (
-            <Button variant="primary" onClick={() => setAttentionOpen(true)}>
-              <Bell size={14} /> 요청함 열기 ({attention.length})
+            <Button variant="secondary" size="sm" onClick={() => setAttentionOpen(true)}>
+              <Bell size={14} /> 요청함 모달 ({attention.length})
             </Button>
           )}
         </div>
-        {items.length === 0 ? (
+        {collection === "attention" ? (
+          attention.length === 0 ? (
+            <EmptyState
+              icon={<Bell size={18} />}
+              title="응답이 필요한 요청이 없습니다"
+              description="에이전트가 권한 승인이나 질문을 보내면 여기에서 바로 승인·거절할 수 있습니다."
+              action={
+                <Button variant="primary" onClick={() => openDraftSession()}>
+                  <Plus size={14} /> 새 세션 시작
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-3">
+              {attention.map((item) => (
+                <AttentionCard
+                  key={`${item.session}:${item.kind}:${item.id}`}
+                  item={item}
+                  hotkeyEnabled={!attentionOpen && item.kind === "permission" && item.id === firstPermissionId}
+                  onOpenSession={() => openSession(item.session)}
+                />
+              ))}
+            </div>
+          )
+        ) : items.length === 0 ? (
           <EmptyState
-            icon={collection === "running" ? <Activity size={18} /> : collection === "attention" ? <Bell size={18} /> : <Pin size={18} />}
+            icon={collection === "running" ? <Activity size={18} /> : <Pin size={18} />}
             title={`${title}이 없습니다`}
             description="새 세션을 시작하거나 사이드바에서 프로젝트를 탐색해 보세요."
             action={
-              <Button variant="primary" onClick={() => openNewSessionModal()}>
+              <Button variant="primary" onClick={() => openDraftSession()}>
                 <Plus size={14} /> 새 세션 시작
               </Button>
             }
@@ -99,7 +129,7 @@ export function DashboardView() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-[22px] font-bold text-text tracking-tight">전체 프로젝트</h1>
-            <div className="flex flex-wrap items-center gap-2 mt-1 text-[12px] text-dim">
+            <div className="flex flex-wrap items-center gap-2 mt-1 text-[12px] text-dim tabular-nums">
               <span>프로젝트 {projects.length}</span>
               <span>·</span>
               <span>세션 {activeSessions.length}</span>
@@ -118,7 +148,7 @@ export function DashboardView() {
             <Button variant="secondary" onClick={() => setAddProjectOpen(true)}>
               <FolderPlus size={14} /> 프로젝트 등록
             </Button>
-            <Button variant="primary" onClick={() => openNewSessionModal()} disabled={projects.length === 0 || onlineProviders.length === 0}>
+            <Button variant="primary" onClick={() => openDraftSession()} disabled={projects.length === 0 || onlineProviders.length === 0}>
               <MessageSquarePlus size={14} /> 새 세션
             </Button>
           </div>
@@ -137,27 +167,34 @@ export function DashboardView() {
           </div>
         )}
 
-        {/* Priority Section: Needs Attention */}
-        {attentionSessions.length > 0 && (
+        {/* Priority Section: Needs Attention (Inline Actionable Cards!) */}
+        {attention.length > 0 && (
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-input flex items-center gap-1.5">
+              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-input flex items-center gap-1.5 tabular-nums">
                 <Bell size={13} /> 응답 필요 ({attention.length})
               </h2>
               <Button size="xs" variant="ghost" onClick={() => setAttentionOpen(true)}>
                 요청함 모두 보기
               </Button>
             </div>
-            <div className="space-y-1.5">
-              {attentionSessions.map((s) => (
-                <SessionRowCard
-                  key={s.key}
-                  session={s}
-                  projectName={projectMap.get(s.project)?.name ?? s.project}
-                  providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                  onOpen={() => openSession(s.key)}
+            <div className="space-y-2">
+              {attention.slice(0, 3).map((item) => (
+                <AttentionCard
+                  key={`${item.session}:${item.kind}:${item.id}`}
+                  item={item}
+                  onOpenSession={() => openSession(item.session)}
                 />
               ))}
+              {attention.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setAttentionOpen(true)}
+                  className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
+                >
+                  + {attention.length - 3}건 더 보기
+                </button>
+              )}
             </div>
           </section>
         )}
@@ -232,7 +269,7 @@ export function DashboardView() {
                         <Button
                           size="xs"
                           variant="secondary"
-                          onClick={() => openNewSessionModal(p.id)}
+                          onClick={() => openDraftSession(p.id)}
                           disabled={onlineProviders.length === 0}
                         >
                           <Plus size={12} /> 세션
@@ -263,7 +300,7 @@ export function DashboardView() {
                           오류 {pErrors}
                         </Badge>
                       )}
-                      <span className="ml-auto text-[11px] text-faint">
+                      <span className="ml-auto text-[11px] text-faint tabular-nums">
                         세션 {pSessions.length}{lastUpdated ? ` · ${formatRelativeTime(lastUpdated)}` : ""}
                       </span>
                     </div>
@@ -274,34 +311,36 @@ export function DashboardView() {
           )}
         </section>
 
-        {/* Recent Sessions */}
-        <section className="space-y-2.5">
-          <h2 className="text-[12px] font-semibold uppercase tracking-wider text-faint">최근 세션</h2>
-          {activeSessions.length === 0 ? (
-            <EmptyState
-              icon={<MessageSquarePlus size={18} />}
-              title="첫 세션을 시작해 보세요"
-              description="OpenCode 에이전트를 선택해 코드 분석, 수정, 리뷰를 바로 시작할 수 있습니다."
-              action={
-                <Button variant="primary" onClick={() => openNewSessionModal()} disabled={projects.length === 0 || onlineProviders.length === 0}>
-                  <Plus size={14} /> 새 세션 만들기
-                </Button>
-              }
-            />
-          ) : (
-            <div className="space-y-1.5">
-              {activeSessions.slice(0, 10).map((s) => (
-                <SessionRowCard
-                  key={s.key}
-                  session={s}
-                  projectName={projectMap.get(s.project)?.name ?? s.project}
-                  providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                  onOpen={() => openSession(s.key)}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+        {/* Recent Sessions (hidden when 0 projects to avoid double EmptyState stack) */}
+        {projects.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="text-[12px] font-semibold uppercase tracking-wider text-faint">최근 세션</h2>
+            {activeSessions.length === 0 ? (
+              <EmptyState
+                icon={<MessageSquarePlus size={18} />}
+                title="첫 세션을 시작해 보세요"
+                description="프롬프트를 바로 입력해 코드 분석, 수정, 리뷰 세션을 즉시 시작할 수 있습니다."
+                action={
+                  <Button variant="primary" onClick={() => openDraftSession()} disabled={onlineProviders.length === 0}>
+                    <Plus size={14} /> 새 세션 시작
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="space-y-1.5">
+                {activeSessions.slice(0, 10).map((s) => (
+                  <SessionRowCard
+                    key={s.key}
+                    session={s}
+                    projectName={projectMap.get(s.project)?.name ?? s.project}
+                    providerName={providerMap.get(s.provider)?.name ?? s.provider}
+                    onOpen={() => openSession(s.key)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );
@@ -327,7 +366,13 @@ function SessionRowCard({
       onClick={onOpen}
       className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-panel border border-border hover:border-border2 hover:bg-panel2/60 transition-colors text-left cursor-pointer"
     >
-      <span className={cn("h-2.5 w-2.5 rounded-full shrink-0", meta.dotClass)} />
+      <span
+        className={cn(
+          "h-2 w-2 rounded-full shrink-0",
+          meta.dotClass,
+          isRunningStatus(session.status) && !session.offline && "ez-living-dot",
+        )}
+      />
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium text-text truncate">{session.title || "제목 없는 세션"}</div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-faint mt-0.5">

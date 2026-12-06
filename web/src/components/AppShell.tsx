@@ -2,22 +2,28 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Cpu,
+  FolderKanban,
+  GitCompareArrows,
   Menu,
+  MessageSquare,
   PanelLeft,
   PanelRight,
   Plus,
   Search,
   Settings,
   Terminal,
+  WifiOff,
   X,
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
+import { EzMark } from "../ui/brand";
 import { Button, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
 import { DashboardView } from "./DashboardView";
+import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
 import { PairingGate } from "./PairingGate";
 
@@ -73,6 +79,7 @@ export function AppShell() {
   const rightSidebarOpen = useUI((s) => s.rightSidebarOpen);
   const mobileNavOpen = useUI((s) => s.mobileNavOpen);
   const mobileToolsOpen = useUI((s) => s.mobileToolsOpen);
+  const rightTab = useUI((s) => s.rightTab);
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
   const activeSessionLeft = useUI((s) => s.activeSessionLeft);
   const activeSessionRight = useUI((s) => s.activeSessionRight);
@@ -84,8 +91,10 @@ export function AppShell() {
   const toggleSplitMode = useUI((s) => s.toggleSplitMode);
   const setMobileNavOpen = useUI((s) => s.setMobileNavOpen);
   const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
+  const openMobileTool = useUI((s) => s.openMobileTool);
   const openOverview = useUI((s) => s.openOverview);
-  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
+  const openDraftSession = useUI((s) => s.openDraftSession);
+  const openSession = useUI((s) => s.openSession);
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
@@ -214,6 +223,15 @@ export function AppShell() {
     return projects[0]?.workspaces[0]?.id ?? "";
   }, [sessions, focusedKey, projects]);
 
+  // Preserve mobile RightSidebar state once opened instead of unmounting terminals/files on close
+  const [mobileToolsVisited, setMobileToolsVisited] = useState(false);
+  useEffect(() => {
+    if (mobileToolsOpen) setMobileToolsVisited(true);
+  }, [mobileToolsOpen]);
+
+  const showRightSidebarAvailable = mainView !== "providers" && projects.length > 0;
+  const showDesktopRightSidebar = rightSidebarOpen && showRightSidebarAvailable;
+
   if (authState === "checking") {
     return (
       <div className="h-dvh flex flex-col items-center justify-center gap-3 bg-bg text-dim text-[13px] px-4 text-center">
@@ -240,6 +258,8 @@ export function AppShell() {
       <Suspense fallback={<LazyFallback />}>
         <ProviderManagerView />
       </Suspense>
+    ) : mainView === "draft" ? (
+      <DraftSessionPane />
     ) : mainView === "session" ? (
       <Suspense fallback={<LazyFallback />}>
         <SessionWorkspace />
@@ -250,8 +270,8 @@ export function AppShell() {
 
   return (
     <div className="flex flex-col h-dvh w-screen overflow-hidden bg-bg text-text">
-      {/* Compact Top Header (44px) */}
-      <header className="h-11 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
+      {/* Slim Paseo Top Header (40px) */}
+      <header className="h-10 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {!isDesktop ? (
             <IconButton
@@ -276,21 +296,24 @@ export function AppShell() {
           <button
             type="button"
             onClick={openOverview}
-            className="inline-flex items-center gap-2 px-1.5 h-8 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 px-1.5 h-7.5 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
-            <span className="h-6 w-6 rounded-md bg-accent text-accent-fg flex items-center justify-center font-mono font-bold">
-              <Terminal size={13} />
-            </span>
-            <span className="font-mono font-bold text-[14px] tracking-tight text-text">ez-code</span>
+            <EzMark size={20} />
+            <span className="font-mono font-bold text-[13.5px] tracking-tight text-text">ez-code</span>
           </button>
 
-          {/* Daemon connection pill */}
+          {/* Subtle Daemon live indicator dot */}
           <span
             title={connected ? "Daemon 실시간 연결됨" : "Daemon 재연결 중"}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2 h-6 rounded-full bg-panel2 border border-border text-[11px] text-dim"
+            className="inline-flex items-center gap-1.5 px-1.5 h-6 rounded-full text-[11px] text-faint"
           >
-            <span className={cn("h-1.5 w-1.5 rounded-full", connected ? "bg-success" : "bg-danger")} />
-            <span>{connected ? "연결됨" : "재연결 중"}</span>
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                connected ? "bg-success" : "bg-danger ez-living-dot",
+              )}
+            />
+            <span className="hidden sm:inline">{connected ? "연결됨" : "재연결 중"}</span>
           </span>
 
           {reducedMotion && (
@@ -307,10 +330,10 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex items-center gap-2 h-7.5 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-[12px] text-faint cursor-pointer transition-colors"
+          className="hidden md:flex items-center gap-2 h-7 w-64 lg:w-80 px-2.5 rounded-md bg-bg border border-border hover:border-border2 text-[12px] text-faint cursor-pointer transition-colors"
         >
-          <Search size={13} />
-          <span className="flex-1 text-left truncate">세션·프로젝트·명령 검색…</span>
+          <Search size={12} />
+          <span className="flex-1 text-left truncate">세션·프로젝트·파일·명령 검색…</span>
           <Kbd>⌘K</Kbd>
         </button>
 
@@ -322,15 +345,15 @@ export function AppShell() {
               className="touch-target"
               onClick={() => setCommandPaletteOpen(true)}
             >
-              <Search size={16} />
+              <Search size={15} />
             </IconButton>
           )}
 
           <Button
             size="xs"
             variant="primary"
-            className="h-7.5 px-2.5"
-            onClick={() => openNewSessionModal()}
+            className="h-7 px-2.5"
+            onClick={() => openDraftSession()}
           >
             <Plus size={13} />
             <span className="hidden sm:inline">새 세션</span>
@@ -341,7 +364,7 @@ export function AppShell() {
             onClick={() => setAttentionOpen(true)}
             aria-label={`요청함 (${attention.length}건)`}
             className={cn(
-              "inline-flex items-center gap-1.5 h-7.5 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
+              "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
               attention.length > 0
                 ? "bg-status-input/18 border-status-input/45 text-status-input"
                 : "bg-transparent border-transparent text-dim hover:text-text hover:bg-panel2",
@@ -349,13 +372,13 @@ export function AppShell() {
           >
             <Bell size={14} />
             <span className="hidden sm:inline">요청함</span>
-            {attention.length > 0 && <span className="font-mono text-[11px]">{attention.length}</span>}
+            {attention.length > 0 && <span className="font-mono text-[11px] tabular-nums">{attention.length}</span>}
           </button>
 
-          {isDesktop && (
+          {isDesktop && showRightSidebarAvailable && (
             <IconButton
               aria-label="우측 컨텍스트 사이드바 전환"
-              title="우측 사이드바 (⌘J)"
+              title="우측 도구 드로어 (⌘J)"
               active={rightSidebarOpen}
               onClick={toggleRightSidebar}
             >
@@ -373,6 +396,17 @@ export function AppShell() {
           </IconButton>
         </div>
       </header>
+
+      {/* Mobile & Desktop Offline / Reconnecting Banner */}
+      {!connected && (
+        <div
+          role="status"
+          className="px-3 py-1.5 bg-danger/12 border-b border-danger/30 text-[12px] text-danger flex items-center justify-center gap-2 shrink-0"
+        >
+          <WifiOff size={13} className="shrink-0" />
+          <span>Daemon 연결이 끊겨 재연결을 시도하고 있습니다…</span>
+        </div>
+      )}
 
       {/* Main Workspace: mount EITHER Desktop 3-Pane OR Mobile layout (never duplicate!) */}
       {isDesktop ? (
@@ -406,7 +440,7 @@ export function AppShell() {
               )}
             </Panel>
 
-            {rightSidebarOpen && (
+            {showDesktopRightSidebar && (
               <>
                 <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
                 <Panel id="right-sidebar" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
@@ -425,13 +459,68 @@ export function AppShell() {
             {centerContent}
           </div>
 
+          {/* Mobile Thumb-Friendly Bottom Navigation Bar */}
+          <nav
+            aria-label="모바일 하단 탐색"
+            className="h-13 px-1 border-t border-border bg-panel flex items-center justify-around shrink-0 pb-[env(safe-area-inset-bottom)]"
+          >
+            <MobileNavTab
+              icon={<FolderKanban size={18} />}
+              label="세션"
+              active={mobileNavOpen || (!mobileToolsOpen && (mainView === "overview" || mainView === "collection"))}
+              onClick={() => {
+                setMobileToolsOpen(false);
+                setMobileNavOpen(true);
+              }}
+            />
+            <MobileNavTab
+              icon={<MessageSquare size={18} />}
+              label="대화"
+              active={!mobileNavOpen && !mobileToolsOpen && (mainView === "session" || mainView === "draft")}
+              onClick={() => {
+                setMobileNavOpen(false);
+                setMobileToolsOpen(false);
+                if (activeSessionLeft) {
+                  openSession(activeSessionLeft);
+                } else {
+                  openDraftSession();
+                }
+              }}
+            />
+            <MobileNavTab
+              icon={<GitCompareArrows size={18} />}
+              label="변경"
+              active={mobileToolsOpen && rightTab === "git"}
+              disabled={projects.length === 0}
+              onClick={() => openMobileTool("git")}
+            />
+            <MobileNavTab
+              icon={<Terminal size={18} />}
+              label="터미널"
+              active={mobileToolsOpen && rightTab === "terminal"}
+              disabled={projects.length === 0}
+              onClick={() => openMobileTool("terminal")}
+            />
+            <MobileNavTab
+              icon={<Bell size={18} />}
+              label="요청함"
+              badge={attention.length}
+              active={attentionOpen}
+              onClick={() => {
+                setMobileNavOpen(false);
+                setMobileToolsOpen(false);
+                setAttentionOpen(true);
+              }}
+            />
+          </nav>
+
           {/* Mobile Left Slide-Over Drawer */}
           {mobileNavOpen && (
             <div className="fixed inset-0 z-40 flex">
               <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavOpen(false)} />
               <div className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col">
-                <div className="h-11 px-3 border-b border-border flex items-center justify-between shrink-0">
-                  <span className="font-mono font-bold text-[14px] text-text">프로젝트 · 세션</span>
+                <div className="h-10 px-3 border-b border-border flex items-center justify-between shrink-0">
+                  <span className="font-mono font-bold text-[13.5px] text-text">프로젝트 · 세션</span>
                   <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
                     <X size={16} />
                   </IconButton>
@@ -443,9 +532,9 @@ export function AppShell() {
             </div>
           )}
 
-          {/* Mobile Full-Screen Context Tools Sheet */}
-          {mobileToolsOpen && (
-            <div className="fixed inset-0 z-40 bg-panel flex flex-col">
+          {/* Mobile Full-Screen Context Tools Sheet (kept mounted via CSS hidden once visited so scroll/terminal state persists!) */}
+          {mobileToolsVisited && (
+            <div className={cn("fixed inset-0 z-40 bg-panel flex flex-col", !mobileToolsOpen && "hidden")}>
               <Suspense fallback={<LazyFallback />}>
                 <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
               </Suspense>
@@ -466,5 +555,43 @@ export function AppShell() {
       </Suspense>
       <ToastHost />
     </div>
+  );
+}
+
+function MobileNavTab({
+  icon,
+  label,
+  active,
+  badge,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active?: boolean;
+  badge?: number;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "relative flex flex-col items-center justify-center gap-0.5 flex-1 h-11 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
+        active ? "text-accent" : "text-dim hover:text-text",
+      )}
+    >
+      <span className="relative">
+        {icon}
+        {badge !== undefined && badge > 0 && (
+          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-[10px] font-mono tabular-nums font-bold inline-flex items-center justify-center">
+            {badge}
+          </span>
+        )}
+      </span>
+      <span className="text-[10.5px] font-medium leading-none">{label}</span>
+    </button>
   );
 }

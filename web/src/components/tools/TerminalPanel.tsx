@@ -95,21 +95,42 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       const [{ Terminal }, { FitAddon }] = await Promise.all([
         import("@xterm/xterm"),
         import("@xterm/addon-fit"),
+        import("@xterm/xterm/css/xterm.css"),
       ]);
-      await import("@xterm/xterm/css/xterm.css");
       if (disposed) return;
 
+      const resolveLight = (t: string) =>
+        t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+      const isLight = resolveLight(theme);
+      const makeXtermTheme = (light: boolean) =>
+        light
+          ? {
+              background: "#f7f8fa",
+              foreground: "#1b2130",
+              cursor: "#2c5be0",
+              selectionBackground: "rgba(44,91,224,0.2)",
+              black: "#1b2130",
+              red: "#c42b47",
+              green: "#1d7a42",
+              yellow: "#996100",
+              blue: "#2c5be0",
+              magenta: "#6e42c1",
+              cyan: "#0b7285",
+              white: "#646e82",
+            }
+          : {
+              background: "#0c0e14",
+              foreground: "#e2e7f0",
+              cursor: "#6c8eef",
+              selectionBackground: "rgba(108,142,239,0.28)",
+            };
+
       const term = new Terminal({
-        fontFamily: 'var(--font-mono), "JetBrains Mono", ui-monospace, monospace',
+        fontFamily: 'var(--font-mono), "JetBrains Mono Variable", ui-monospace, monospace',
         fontSize: 12.5,
         scrollback: 5000,
         cursorBlink: !reducedMotionRef.current,
-        theme: {
-          background: "#0b0e14",
-          foreground: "#dbe1ec",
-          cursor: "#7aa2f7",
-          selectionBackground: "rgba(122,162,247,0.3)",
-        },
+        theme: makeXtermTheme(isLight),
       });
       termRef.current = term as unknown as typeof termRef.current;
       const fit = new FitAddon();
@@ -216,13 +237,31 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
+    const isLight =
+      theme === "light" ||
+      (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
     term.options.cursorBlink = !reducedMotion;
-    term.options.theme = {
-      background: "#0b0e14",
-      foreground: "#dbe1ec",
-      cursor: theme === "light" ? "#2c5bd0" : "#7aa2f7",
-      selectionBackground: theme === "light" ? "rgba(44,91,208,0.32)" : "rgba(122,162,247,0.3)",
-    };
+    term.options.theme = isLight
+      ? {
+          background: "#f7f8fa",
+          foreground: "#1b2130",
+          cursor: "#2c5be0",
+          selectionBackground: "rgba(44,91,224,0.2)",
+          black: "#1b2130",
+          red: "#c42b47",
+          green: "#1d7a42",
+          yellow: "#996100",
+          blue: "#2c5be0",
+          magenta: "#6e42c1",
+          cyan: "#0b7285",
+          white: "#646e82",
+        }
+      : {
+          background: "#0c0e14",
+          foreground: "#e2e7f0",
+          cursor: "#6c8eef",
+          selectionBackground: "rgba(108,142,239,0.28)",
+        };
   }, [theme, reducedMotion]);
 
   return (
