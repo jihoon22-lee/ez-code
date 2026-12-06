@@ -119,6 +119,7 @@ export interface ConversationPart {
   error?: string;
   diff?: string;
   durationMs?: number;
+  start?: number;
   end?: number;
 }
 

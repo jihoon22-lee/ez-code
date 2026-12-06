@@ -83,6 +83,11 @@ interface UIState {
   insertQuote: (sessionKey: string, text: string) => void;
   clearQuote: () => void;
 
+  // Run shell snippet from Markdown code block directly in workspace terminal
+  pendingTerminalCommand: { workspaceId: string; command: string; seq: number } | null;
+  runInTerminal: (workspaceId: string, command: string) => void;
+  clearTerminalCommand: () => void;
+
   // Per-session text drafts (in-memory + persisted, bounded LRU)
   drafts: Record<string, string>;
   setDraft: (sessionKey: string, text: string) => void;
@@ -301,6 +306,16 @@ export const useUI = create<UIState>()(
       insertQuote: (sessionKey, text) =>
         set({ pendingQuote: { sessionKey, text, seq: ++jumpSeq } }),
       clearQuote: () => set({ pendingQuote: null }),
+
+      pendingTerminalCommand: null,
+      runInTerminal: (workspaceId, command) =>
+        set((s) => ({
+          pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq },
+          rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
+          rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
+          mobileToolsOpen: true,
+        })),
+      clearTerminalCommand: () => set({ pendingTerminalCommand: null }),
 
       drafts: loadStoredDrafts(),
       setDraft: (sessionKey, text) =>

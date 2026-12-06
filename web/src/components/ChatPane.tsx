@@ -7,6 +7,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  FileDiff,
   GitCompareArrows,
   MessageSquare,
   PanelRight,
@@ -18,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
 import type {
   AttentionItem,
   GeneratedSurfaceEntry,
@@ -35,14 +37,32 @@ import {
 } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { Composer } from "./Composer";
+import { DiffReviewModal } from "./DiffReviewModal";
 import { MessageTurn } from "./MessageTurn";
 
 interface PlanState {
   revision: number;
   items: { text: string; done: boolean }[];
+}
+
+interface SessionCheckpoint {
+  id: string;
+  messageId: string;
+  label: string;
+  treeOid: string;
+  created: number;
+}
+
+interface GitSummary {
+  available: boolean;
+  branch?: string;
+  staged: number;
+  unstaged: number;
+  total: number;
 }
 
 const EMPTY_SURFACES: GeneratedSurfaceEntry[] = [];
@@ -91,6 +111,10 @@ export function ChatPane({
   const [planOpen, setPlanOpen] = useState(false);
   const [plan, setPlan] = useState<PlanState>(() => cachedInit?.plan ?? { revision: 0, items: [] });
   const [newPlanText, setNewPlanText] = useState("");
+  const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
+  const [restoreTarget, setRestoreTarget] = useState<{ id: string; label: string } | null>(null);
+  const [gitSummary, setGitSummary] = useState<GitSummary>({ available: false, staged: 0, unstaged: 0, total: 0 });
+  const [diffReviewOpen, setDiffReviewOpen] = useState(false);
 
   // Inline title rename state
   const [editingTitle, setEditingTitle] = useState(false);
@@ -174,6 +198,36 @@ export function ChatPane({
     } catch { /* ignore */ }
   }, [session.key]);
 
+  const fetchCheckpoints = useCallback(async () => {
+    try {
+      const res = await api<{ checkpoints?: SessionCheckpoint[] }>(
+        `/api/sessions/${encodeURIComponent(session.key)}/checkpoints`,
+      );
+      setCheckpoints(res.checkpoints ?? []);
+    } catch { /* ignore */ }
+  }, [session.key]);
+
+  const fetchGitSummary = useCallback(async () => {
+    if (!session.workspace) return;
+    try {
+      const res = await api<{
+        available: boolean;
+        branch?: string;
+        staged?: unknown[];
+        unstaged?: unknown[];
+      }>(`/api/workspaces/${encodeURIComponent(session.workspace)}/git`);
+      const staged = res.staged?.length ?? 0;
+      const unstaged = res.unstaged?.length ?? 0;
+      setGitSummary({
+        available: Boolean(res.available),
+        branch: res.branch,
+        staged,
+        unstaged,
+        total: staged + unstaged,
+      });
+    } catch { /* ignore */ }
+  }, [session.workspace]);
+
   useEffect(() => {
     textBufRef.current = new StreamText();
     reasoningBufRef.current = new StreamText();
@@ -185,10 +239,12 @@ export function ChatPane({
     void fetchMessages({ silent: Boolean(cached) });
     void fetchSurfaces();
     void fetchPlan();
+    void fetchCheckpoints();
+    void fetchGitSummary();
     return () => {
       fetchAbortRef.current?.abort();
     };
-  }, [session.key, fetchMessages, fetchSurfaces, fetchPlan]);
+  }, [session.key, fetchMessages, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
 
   // Clear live buffers and refresh canonical messages ONLY when transitioning running -> idle
   // (eliminates duplicate initial fetches on idle session mount).
@@ -203,8 +259,10 @@ export function ChatPane({
       setLiveTools({});
       void fetchMessages({ silent: true });
       void fetchSurfaces();
+      void fetchCheckpoints();
+      void fetchGitSummary();
     }
-  }, [running, fetchMessages, fetchSurfaces]);
+  }, [running, fetchMessages, fetchSurfaces, fetchCheckpoints, fetchGitSummary]);
 
   // Subscribe to per-session SSE stream bus (zero app-wide re-renders, 50ms delta batching!)
   useEffect(() => {
@@ -302,6 +360,13 @@ export function ChatPane({
       void fetchMessages({ silent: true });
       void fetchSurfaces();
       void fetchPlan();
+      void fetchCheckpoints();
+      void fetchGitSummary();
+    });
+
+    const unsubWsChanged = streamBus.onWorkspaceChanged((ev) => {
+      if (ev.workspace !== session.workspace) return;
+      void fetchGitSummary();
     });
 
     return () => {
@@ -312,10 +377,11 @@ export function ChatPane({
       unsubDetail();
       unsubSurface();
       unsubResync();
+      unsubWsChanged();
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       if (detailTimer !== null) window.clearTimeout(detailTimer);
     };
-  }, [session.key, fetchMessages, fetchSurfaces, fetchPlan]);
+  }, [session.key, session.workspace, fetchMessages, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
 
   const liveToolMessageId = useMemo(() => {
     for (const t of Object.values(liveTools)) {
@@ -524,17 +590,60 @@ export function ChatPane({
     return map;
   }, [sessionAttention]);
 
+  const groupedTurns = useMemo<GroupedTurn[]>(() => groupMessagesIntoTurns(displayMessages), [displayMessages]);
+
+  // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
+  const checkpointByUserTurn = useMemo(() => {
+    const map = new Map<string, string>();
+    if (checkpoints.length === 0) return map;
+    const used = new Set<string>();
+    const userTurns = groupedTurns.filter((t): t is Extract<GroupedTurn, { kind: "user" }> => t.kind === "user");
+    for (let i = userTurns.length - 1; i >= 0; i--) {
+      const ut = userTurns[i];
+      const msgText = ut.message.text.trim();
+      const match = checkpoints.find((cp) => {
+        if (used.has(cp.id)) return false;
+        if (cp.messageId && cp.messageId === ut.message.id) return true;
+        if (cp.label && msgText && msgText.startsWith(cp.label.replace(/…$/, ""))) return true;
+        return false;
+      });
+      if (match) {
+        used.add(match.id);
+        map.set(ut.id, match.id);
+      }
+    }
+    return map;
+  }, [groupedTurns, checkpoints]);
+
   const liveTargetId = liveText?.id || liveReasoning?.id || liveToolMessageId || (Object.keys(liveTools).length > 0 ? "live-streaming" : "");
-  // Unified virtualizer across all message counts (no >30 remount cliff).
+  // Unified virtualizer across all grouped turns (no >30 remount cliff).
   const rowVirtualizer = useVirtualizer({
-    count: displayMessages.length,
+    count: groupedTurns.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 140,
+    estimateSize: () => 150,
     overscan: 8,
   });
   const handleSurfaceUpdated = useCallback(() => {
     void fetchSurfaces();
   }, [fetchSurfaces]);
+
+  const handleRequestRestore = useCallback((checkpointId: string, label: string) => {
+    setRestoreTarget({ id: checkpointId, label });
+  }, []);
+
+  async function confirmRestoreCheckpoint() {
+    if (!restoreTarget) return;
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/checkpoints/${encodeURIComponent(restoreTarget.id)}/restore`, {
+        method: "POST",
+        body: {},
+      });
+      toast("체크포인트 시점으로 워크스페이스를 복원했습니다", "success");
+      void fetchGitSummary();
+    } catch (err) {
+      toast("체크포인트 복원 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
 
   // Inline session rename
   useEffect(() => {
@@ -573,17 +682,18 @@ export function ChatPane({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [] as number[];
     const hits: number[] = [];
-    displayMessages.forEach((m, idx) => {
-      if ((m.text ?? "").toLowerCase().includes(q)) {
+    groupedTurns.forEach((turn, idx) => {
+      const text = turn.kind === "user" ? turn.message.text : turn.text;
+      if ((text ?? "").toLowerCase().includes(q)) {
         hits.push(idx);
       }
     });
     return hits;
-  }, [displayMessages, searchQuery]);
+  }, [groupedTurns, searchQuery]);
 
-  const activeMatchMsgId =
+  const activeMatchTurnId =
     searchMatchIndices.length > 0
-      ? displayMessages[searchMatchIndices[searchCursor % searchMatchIndices.length]]?.id ?? ""
+      ? groupedTurns[searchMatchIndices[searchCursor % searchMatchIndices.length]]?.id ?? ""
       : "";
 
   const jumpToSearchMatch = useCallback(
@@ -591,12 +701,11 @@ export function ChatPane({
       if (searchMatchIndices.length === 0) return;
       const wrapped = ((nextCursor % searchMatchIndices.length) + searchMatchIndices.length) % searchMatchIndices.length;
       setSearchCursor(wrapped);
-      const msgIdx = searchMatchIndices[wrapped];
-      const msg = displayMessages[msgIdx];
-      if (!msg) return;
-      rowVirtualizer.scrollToIndex(msgIdx, { align: "center" });
+      const turnIdx = searchMatchIndices[wrapped];
+      if (!groupedTurns[turnIdx]) return;
+      rowVirtualizer.scrollToIndex(turnIdx, { align: "center" });
     },
-    [searchMatchIndices, displayMessages, rowVirtualizer],
+    [searchMatchIndices, groupedTurns, rowVirtualizer],
   );
 
   useEffect(() => {
@@ -663,7 +772,14 @@ export function ChatPane({
           >
             <ArrowLeft size={15} />
           </button>
-          <span className={cn("h-2 w-2 rounded-full shrink-0", meta.dotClass)} title={meta.label} />
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full shrink-0",
+              meta.dotClass,
+              running && !session.offline && "ez-living-dot",
+            )}
+            title={meta.label}
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               {editingTitle ? (
@@ -924,11 +1040,23 @@ export function ChatPane({
           ) : (
             <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
               {rowVirtualizer.getVirtualItems().map((vRow) => {
-                const msg = displayMessages[vRow.index];
-                if (!msg) return null;
+                const turn = groupedTurns[vRow.index];
+                if (!turn) return null;
+                const turnSurfaces =
+                  turn.kind === "assistant"
+                    ? turn.messageIds.flatMap((id) => surfacesByMsg.get(id) ?? EMPTY_SURFACES)
+                    : EMPTY_SURFACES;
+                const turnAttention =
+                  turn.kind === "assistant"
+                    ? turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION)
+                    : EMPTY_ATTENTION;
+                const isTurnStreaming =
+                  running &&
+                  turn.kind === "assistant" &&
+                  Boolean(liveTargetId && turn.messageIds.includes(liveTargetId));
                 return (
                   <div
-                    key={msg.id}
+                    key={turn.id}
                     data-index={vRow.index}
                     ref={rowVirtualizer.measureElement}
                     style={{
@@ -940,14 +1068,17 @@ export function ChatPane({
                     }}
                   >
                     <MessageTurn
-                      message={msg}
+                      turn={turn}
                       assistantLabel={provider?.name ?? session.provider}
                       workspaceId={session.workspace}
-                      surfaces={surfacesByMsg.get(msg.id) ?? EMPTY_SURFACES}
-                      attentionItems={attentionByMsg.get(msg.id) ?? EMPTY_ATTENTION}
-                      streaming={running && msg.id === liveTargetId}
-                      highlighted={Boolean(activeMatchMsgId && msg.id === activeMatchMsgId)}
+                      workspaceDir={workspace?.directory}
+                      surfaces={turnSurfaces.length > 0 ? turnSurfaces : EMPTY_SURFACES}
+                      attentionItems={turnAttention.length > 0 ? turnAttention : EMPTY_ATTENTION}
+                      streaming={isTurnStreaming}
+                      highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
+                      checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id) : undefined}
                       onRetry={handleRetryMessage}
+                      onRestoreCheckpoint={running ? undefined : handleRequestRestore}
                       onSurfaceUpdated={handleSurfaceUpdated}
                     />
                   </div>
@@ -968,7 +1099,7 @@ export function ChatPane({
           {/* Running progress indicator */}
           {running && !liveText && (
             <div className="flex items-center gap-2 py-3 pl-7 text-[12px] text-status-running">
-              <span className="h-2 w-2 rounded-full bg-status-running animate-pulse" />
+              <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot" />
               <span>에이전트가 작업하고 있습니다…</span>
             </div>
           )}
@@ -987,10 +1118,62 @@ export function ChatPane({
         </button>
       )}
 
+      {/* Agent Change Set Bar (1-click Center Diff Review Overlay!) */}
+      {gitSummary.available && gitSummary.total > 0 && (
+        <div className="max-w-3xl w-full mx-auto px-3 pt-1">
+          <button
+            type="button"
+            onClick={() => setDiffReviewOpen(true)}
+            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-panel border border-border hover:border-accent/55 text-[12px] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <FileDiff size={13} className="text-accent shrink-0" />
+              <span className="font-medium text-text tabular-nums">{gitSummary.total}개 파일 변경됨</span>
+              {gitSummary.staged > 0 && (
+                <span className="text-[11px] text-success font-mono tabular-nums">스테이지 {gitSummary.staged}</span>
+              )}
+              {gitSummary.branch && (
+                <span className="hidden sm:inline text-[11px] font-mono text-faint truncate">· {gitSummary.branch}</span>
+              )}
+            </span>
+            <span className="text-[11.5px] font-medium text-accent shrink-0">Diff 리뷰 →</span>
+          </button>
+        </div>
+      )}
+
       {/* Composer */}
       <div className="max-w-3xl w-full mx-auto">
-        <Composer session={session} provider={provider} onSent={() => { stickToBottomRef.current = true; }} />
+        <Composer
+          session={session}
+          provider={provider}
+          onSent={() => {
+            stickToBottomRef.current = true;
+            window.setTimeout(() => void fetchCheckpoints(), 400);
+          }}
+        />
       </div>
+
+      {/* Wide Center Diff Review Modal */}
+      {diffReviewOpen && (
+        <DiffReviewModal
+          open={diffReviewOpen}
+          onOpenChange={setDiffReviewOpen}
+          workspaceId={session.workspace}
+          sessionKey={session.key}
+          onChanged={() => void fetchGitSummary()}
+        />
+      )}
+
+      {/* Git-Safe Turn Checkpoint Restore Confirm */}
+      <ConfirmDialog
+        open={Boolean(restoreTarget)}
+        onOpenChange={(o) => { if (!o) setRestoreTarget(null); }}
+        title="이 턴 이전 상태로 워크스페이스 복원"
+        description={`"${restoreTarget?.label || "선택한 턴"}" 직전에 저장된 파일 상태로 작업 디렉터리를 되돌립니다. 현재 커밋되지 않은 변경과 이후 생성된 파일이 해당 시점으로 복원됩니다.`}
+        confirmLabel="이 시점으로 복원"
+        danger
+        onConfirm={confirmRestoreCheckpoint}
+      />
     </div>
   );
 }

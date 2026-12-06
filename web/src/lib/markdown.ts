@@ -39,6 +39,8 @@ interface MarkdownRenderEnv {
   skipHighlight?: boolean;
 }
 
+const FILE_REF_RE = /^([a-zA-Z0-9_.\-/@]+?\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|kt|c|cc|cpp|h|hpp|css|scss|html|json|yaml|yml|toml|md|sql|sh|bash|zsh|svelte|vue|rb|php|swift|xml))(?::(\d+)(?:-\d+)?)?$/;
+
 function createParser() {
   const md = new MarkdownIt({
     html: false,
@@ -66,6 +68,22 @@ function createParser() {
     tokens[idx].attrSet("target", "_blank");
     tokens[idx].attrSet("rel", "noopener noreferrer");
     return defaultLinkOpen(tokens, idx, options, env, self);
+  };
+
+  md.renderer.rules.code_inline = (tokens, idx) => {
+    const content = tokens[idx].content;
+    const trimmed = content.trim();
+    const m = FILE_REF_RE.exec(trimmed);
+    if (m && !trimmed.startsWith("http") && !trimmed.includes("..")) {
+      const path = m[1];
+      const line = m[2] ?? "";
+      // Require either a path separator or explicit :line so bare words like "foo.json" still work nicely when cited
+      if (path.includes("/") || line !== "") {
+        const lineAttr = line ? ` data-file-line="${escapeHtml(line)}"` : "";
+        return `<button type="button" class="ez-file-ref" data-file-path="${escapeHtml(path)}"${lineAttr} title="클릭하여 파일 열기">${escapeHtml(trimmed)}</button>`;
+      }
+    }
+    return `<code>${escapeHtml(content)}</code>`;
   };
 
   md.renderer.rules.fence = (tokens, idx, _options, env) => {
