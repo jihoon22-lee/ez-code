@@ -90,7 +90,7 @@ export function DraftSessionPane() {
       setVariant(remembered.variant && modelVariants.includes(remembered.variant) ? remembered.variant : "");
     }
     textareaRef.current?.focus();
-  }, [draftProjectId]);
+  }, [draftProjectId, projects.length, onlineProviders.length]);
 
   // Keep workspace valid when user switches project
   useEffect(() => {
@@ -157,6 +157,7 @@ export function DraftSessionPane() {
         title: created.title || (promptToSend ? promptToSend.slice(0, 60) : "새 세션"),
         status: promptToSend ? "running" : created.status || "idle",
         updated: created.updated || Date.now(),
+        attention: created.attention ?? { known: true, permissions: 0, questions: 0 },
       };
       useAppStore.getState().upsertSession(sessionObj);
       try {

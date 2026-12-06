@@ -141,9 +141,17 @@ export const streamBus = {
   },
 };
 
+function normalizeSession(row: Session, prev?: Session): Session {
+  return {
+    ...prev,
+    ...row,
+    attention: row.attention ?? prev?.attention ?? { known: true, permissions: 0, questions: 0 },
+  };
+}
+
 function indexSessions(sessions: Session[]): Record<string, Session> {
   const byKey: Record<string, Session> = {};
-  for (const s of sessions) byKey[s.key] = s;
+  for (const s of sessions) byKey[s.key] = normalizeSession(s);
   return byKey;
 }
 
@@ -200,7 +208,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   applySnapshot: (snap) => {
     if (!snap || typeof snap !== "object") return;
-    const sessions = Array.isArray(snap.sessions) ? snap.sessions : get().sessions;
+    const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
     set({
       generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
       projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
@@ -211,9 +219,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  upsertSession: (row) =>
+  upsertSession: (rawRow) =>
     set((s) => {
-      const prev = s.sessionsByKey[row.key];
+      const prev = s.sessionsByKey[rawRow.key];
+      const row = normalizeSession(rawRow, prev);
       const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
       const idx = s.sessions.findIndex((x) => x.key === row.key);
       if (idx >= 0) {

@@ -80,4 +80,22 @@ describe("app-store v0.6.0 M2 hardening", () => {
     const langs = extractFencedLangs("```ts\nconst x = 1\n```\n```sh\nls -la\n```\n```unknownlang\nfoo\n```");
     expect(Array.from(langs).sort()).toEqual(["shellscript", "typescript"]);
   });
+
+  it("upsertSession normalizes missing attention from minimal POST /api/sessions payloads", () => {
+    useAppStore.getState().upsertSession({
+      key: "pv~minimal",
+      project: "p1",
+      workspace: "ws1",
+      provider: "pv",
+      native: "minimal",
+      title: "Minimal",
+      status: "idle",
+      updated: 300,
+    } as never);
+    expect(useAppStore.getState().sessionsByKey["pv~minimal"]?.attention).toEqual({
+      known: true,
+      permissions: 0,
+      questions: 0,
+    });
+  });
 });

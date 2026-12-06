@@ -61,6 +61,7 @@ export function DiffReviewModal({
   const [status, setStatus] = useState<GitStatusResp | null>(null);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<{ path: string; staged: boolean } | null>(null);
+  const [diffRev, setDiffRev] = useState(0);
   const [diffResp, setDiffResp] = useState<GitDiffResp | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [viewMode, setViewMode] = useState<"split" | "unified">("split");
@@ -117,7 +118,7 @@ export function DiffReviewModal({
   useEffect(() => {
     if (!open) return;
     void loadDiff(selected);
-  }, [open, selected, loadDiff]);
+  }, [open, selected, diffRev, loadDiff]);
 
   useEffect(() => {
     if (!open) return;
@@ -171,7 +172,7 @@ export function DiffReviewModal({
         body: { action, patch: hunk.patch },
       });
       await loadStatus();
-      await loadDiff(selected);
+      setDiffRev((r) => r + 1);
       onChanged?.();
       toast(
         action === "stage" ? "Hunk를 스테이징했습니다" : action === "unstage" ? "Hunk 스테이징을 해제했습니다" : "Hunk 변경을 되돌렸습니다",
