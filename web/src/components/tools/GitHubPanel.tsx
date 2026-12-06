@@ -35,6 +35,7 @@ export function GitHubPanel({
   const [useLogin, setUseLogin] = useState(false);
   const [items, setItems] = useState<GHItem[]>([]);
   const [selected, setSelected] = useState<GHItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -60,6 +61,22 @@ export function GitHubPanel({
     setSelected(null);
     void load();
   }, [load]);
+
+  async function openDetail(item: GHItem) {
+    setSelected(item);
+    setDetailLoading(true);
+    try {
+      const res = await api<{ item?: GHItem }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/github/${kind}`,
+        { method: "POST", body: { useGitHubLogin: useLogin, number: item.number } },
+      );
+      if (res.item) setSelected(res.item);
+    } catch {
+      // Keep summary view if detail fetch fails
+    } finally {
+      setDetailLoading(false);
+    }
+  }
 
   async function startSessionFromItem(item: GHItem) {
     const prov = providers.find((p) => p.lifecycle === "running" && p.health?.api);
@@ -174,7 +191,7 @@ export function GitHubPanel({
             )}
 
             <div className="rounded-lg bg-panel2/50 border border-border p-3 text-[12.5px] text-text whitespace-pre-wrap leading-relaxed">
-              {selected.body || "(본문 없음)"}
+              {detailLoading && !selected.body ? "본문과 코멘트를 불러오는 중…" : selected.body || "(본문 없음)"}
             </div>
 
             {selected.comments && selected.comments.length > 0 && (
@@ -198,7 +215,7 @@ export function GitHubPanel({
               <button
                 key={item.number}
                 type="button"
-                onClick={() => setSelected(item)}
+                onClick={() => void openDetail(item)}
                 className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-panel2 border border-transparent hover:border-border transition-colors cursor-pointer space-y-0.5"
               >
                 <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-text">

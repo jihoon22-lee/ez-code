@@ -38,16 +38,21 @@ type gitChange struct {
 }
 
 type gitStatus struct {
-	Available bool        `json:"available"`
-	Branch    string      `json:"branch,omitempty"`
-	Changes   []gitChange `json:"changes"`
-	Truncated bool        `json:"truncated,omitempty"`
+	Available bool               `json:"available"`
+	Branch    string             `json:"branch,omitempty"`
+	Branches  []string           `json:"branches,omitempty"`
+	Commits   []gitCommitSummary `json:"commits,omitempty"`
+	Changes   []gitChange        `json:"changes"`
+	Staged    []gitFlatChange    `json:"staged"`
+	Unstaged  []gitFlatChange    `json:"unstaged"`
+	Truncated bool               `json:"truncated,omitempty"`
 }
 
 type gitDiff struct {
 	Reviewed  string `json:"reviewed,omitempty"`
 	Path      string `json:"path"`
 	Side      string `json:"side"`
+	Staged    bool   `json:"staged"`
 	Diff      string `json:"diff"`
 	Binary    bool   `json:"binary,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
@@ -357,7 +362,7 @@ func (g gitWorkspace) fileChange(path string, entry gitEntry, fileMode bool, bud
 }
 
 func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
-	result := gitStatus{Available: true, Changes: []gitChange{}}
+	result := gitStatus{Available: true, Changes: []gitChange{}, Staged: []gitFlatChange{}, Unstaged: []gitFlatChange{}}
 	out, err := g.git(ctx, 4096, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err == nil {
 		result.Branch = strings.TrimSuffix(string(out), "\n")
@@ -431,6 +436,16 @@ func (g gitWorkspace) status(ctx context.Context) (gitStatus, error) {
 		result.Changes = result.Changes[:gitChangeLimit]
 		result.Truncated = true
 	}
+	for _, change := range result.Changes {
+		if change.Staged != "" {
+			result.Staged = append(result.Staged, gitFlatChange{Path: change.Path, Status: change.Staged, Staged: true})
+		}
+		if change.Unstaged != "" {
+			result.Unstaged = append(result.Unstaged, gitFlatChange{Path: change.Path, Status: change.Unstaged, Staged: false})
+		}
+	}
+	result.Branches = g.branches(ctx)
+	result.Commits = g.recentCommits(ctx, 12)
 	return result, nil
 }
 
@@ -463,7 +478,7 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 			return
 		}
 		if !available {
-			writeJSON(w, gitStatus{Changes: []gitChange{}})
+			writeJSON(w, gitStatus{Changes: []gitChange{}, Staged: []gitFlatChange{}, Unstaged: []gitFlatChange{}})
 			return
 		}
 		status, err := g.status(ctx)
@@ -475,6 +490,10 @@ func (s *State) gitRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /api/workspaces/{workspace}/diff", s.workspaceDiff)
 	mux.HandleFunc("POST /api/workspaces/{workspace}/diff", s.workspaceDiff)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/stage-all", s.gitStageAll)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/commit", s.gitCommit)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/checkout", s.gitCheckout)
+	mux.HandleFunc("POST /api/workspaces/{workspace}/git/discard", s.gitDiscard)
 }
 func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 	_, workspace, release, ok := s.acquireWorkspace(w, r)
@@ -483,15 +502,66 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	path, side := r.URL.Query().Get("path"), r.URL.Query().Get("side")
-	if !validGitPath(path) || side != "staged" && side != "unstaged" {
-		http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
-		return
+	if side == "" {
+		switch r.URL.Query().Get("staged") {
+		case "1", "true":
+			side = "staged"
+		case "0", "false":
+			side = "unstaged"
+		}
 	}
 	var approved struct {
 		Reviewed string `json:"reviewed"`
+		Path     string `json:"path"`
+		Action   string `json:"action"`
 	}
 	if r.Method == http.MethodPost {
 		if !input(w, r, &approved) {
+			return
+		}
+		if path == "" && approved.Path != "" {
+			path = approved.Path
+		}
+		if approved.Action == "stage" || approved.Action == "unstage" {
+			if !validGitPath(path) {
+				http.Error(w, "변경 경로를 확인하세요.", http.StatusBadRequest)
+				return
+			}
+			if s.registry != nil {
+				releaseWrite, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
+				if err != nil {
+					http.Error(w, err.Error(), 409)
+					return
+				}
+				defer releaseWrite()
+			}
+			root, err := openWorkspaceRoot(workspace.Directory)
+			if err != nil {
+				gitUnavailable(w, err)
+				return
+			}
+			defer root.Close()
+			ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+			defer cancel()
+			g, available, err := discoverGit(ctx, root)
+			if err != nil || !available {
+				gitUnavailable(w, err)
+				return
+			}
+			if approved.Action == "stage" {
+				err = g.stagePath(ctx, path)
+			} else {
+				err = g.unstagePath(ctx, path)
+			}
+			if err != nil {
+				http.Error(w, "스테이징을 변경하지 못했습니다.", http.StatusConflict)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if !validGitPath(path) || side != "staged" && side != "unstaged" {
+			http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
 			return
 		}
 		if len(approved.Reviewed) != 64 {
@@ -504,6 +574,9 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer releaseWrite()
+	} else if !validGitPath(path) || side != "staged" && side != "unstaged" {
+		http.Error(w, "변경 경로와 종류를 확인하세요.", http.StatusBadRequest)
+		return
 	}
 	root, err := openWorkspaceRoot(workspace.Directory)
 	if err != nil {
@@ -527,6 +600,7 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 		gitDiffError(w, err)
 		return
 	}
+	diff.Staged = side == "staged"
 	diff.Reviewed = g.reviewToken(workspace.ID, diff)
 	if r.Method == http.MethodPost {
 		if err := g.applyReviewed(ctx, workspace.ID, diff, approved.Reviewed); err != nil {

@@ -53,20 +53,20 @@ export function NewSessionModal() {
     setWorkspaceId(ws?.id ?? "");
 
     const defProv =
-      onlineProviders.find((p) => p.id === initialProject.defaults?.provider) ??
+      onlineProviders.find((p) => p.id === initialProject.defaultProvider) ??
       onlineProviders.find((p) => p.id === remembered.id) ??
       onlineProviders[0];
     if (defProv) {
       setProviderId(defProv.id);
       const preferredModel =
-        (initialProject.defaults?.model && defProv.models.includes(initialProject.defaults.model) && initialProject.defaults.model) ||
+        (initialProject.defaultModel && defProv.models.includes(initialProject.defaultModel) && initialProject.defaultModel) ||
         (remembered.model && defProv.models.includes(remembered.model) && remembered.model) ||
         (defProv.defaultModel && defProv.models.includes(defProv.defaultModel) && defProv.defaultModel) ||
         defProv.models[0] ||
         "";
       setModel(preferredModel);
       const preferredAgent =
-        (initialProject.defaults?.agent && defProv.agents.includes(initialProject.defaults.agent) && initialProject.defaults.agent) ||
+        (initialProject.defaultAgent && defProv.agents.includes(initialProject.defaultAgent) && initialProject.defaultAgent) ||
         (remembered.agent && defProv.agents.includes(remembered.agent) && remembered.agent) ||
         defProv.agents[0] ||
         "";

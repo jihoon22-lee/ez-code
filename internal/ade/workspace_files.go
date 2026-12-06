@@ -178,6 +178,9 @@ type workspaceFilePreview struct {
 	Kind      string  `json:"kind"`
 	Size      int64   `json:"size"`
 	Text      *string `json:"text,omitempty"`
+	Content   *string `json:"content,omitempty"`
+	Binary    bool    `json:"binary,omitempty"`
+	ETag      string  `json:"etag,omitempty"`
 	Truncated bool    `json:"truncated,omitempty"`
 }
 
@@ -195,8 +198,10 @@ func workspaceFile(root *os.File, path string) (workspaceFilePreview, error) {
 		return r == 0x7f || r < 0x20 && r != '\t' && r != '\n' && r != '\r' && r != '\f'
 	}) >= 0 {
 		result.Kind = "binary"
+		result.Binary = true
 		return result, nil
 	}
+	etag := fileContentETag(data)
 	if len(data) > workspaceTextPreview {
 		size := workspaceTextPreview
 		for !utf8.RuneStart(data[size]) {
@@ -206,7 +211,10 @@ func workspaceFile(root *os.File, path string) (workspaceFilePreview, error) {
 		result.Truncated = true
 	}
 	text := string(data)
-	result.Kind, result.Text = "text", &text
+	result.Kind, result.Text, result.Content = "text", &text, &text
+	if !result.Truncated {
+		result.ETag = etag
+	}
 	return result, nil
 }
 
@@ -434,6 +442,8 @@ func writeWorkspaceFileError(w http.ResponseWriter, err error) {
 
 func (s *State) fileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{workspace}/search", s.workspaceSearch)
+	mux.HandleFunc("GET /api/workspaces/{workspace}/files", s.listWorkspaceFilesFlat)
+	mux.HandleFunc("PUT /api/workspaces/{workspace}/file", s.writeWorkspaceFile)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/tree", func(w http.ResponseWriter, r *http.Request) {
 		path, token, err := workspaceFileQuery(r, true)
 		if err != nil {

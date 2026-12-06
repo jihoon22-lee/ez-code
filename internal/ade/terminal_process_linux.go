@@ -229,16 +229,53 @@ func (p *workspacePTY) Wait() (int, error) {
 	return p.exit, p.waitErr
 }
 
+func validUserShell(path string) bool {
+	if path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	return info.Mode()&0o111 != 0
+}
+
+func resolveTerminalShell() (string, []string) {
+	if os.Getenv("EZ_TERMINAL_CLEAN_SHELL") != "1" {
+		if userShell := os.Getenv("SHELL"); validUserShell(userShell) {
+			return userShell, []string{"-i"}
+		}
+	}
+	return "/bin/bash", []string{"--noprofile", "--norc", "-i"}
+}
+
 func terminalProcessEnv() []string {
-	env := []string{"TERM=xterm-256color", "SHELL=/bin/bash", "HISTFILE=/dev/null"}
-	for _, key := range []string{"HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_PAPER", "LC_NAME", "LC_ADDRESS", "LC_TELEPHONE", "LC_MEASUREMENT", "LC_IDENTIFICATION"} {
+	userShell := os.Getenv("SHELL")
+	hasUserShell := os.Getenv("EZ_TERMINAL_CLEAN_SHELL") != "1" && validUserShell(userShell)
+	env := []string{"TERM=xterm-256color", "COLORTERM=truecolor"}
+	if hasUserShell {
+		env = append(env, "SHELL="+userShell)
+	} else {
+		env = append(env, "HISTFILE=/dev/null")
+	}
+	for _, key := range []string{
+		"HOME", "USER", "LOGNAME",
+		"LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_PAPER", "LC_NAME", "LC_ADDRESS", "LC_TELEPHONE", "LC_MEASUREMENT", "LC_IDENTIFICATION",
+		"GOPATH", "GOBIN", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "PYENV_ROOT", "VOLTA_HOME", "PNPM_HOME",
+		"EZ_TERMINAL_CLEAN_SHELL",
+	} {
 		if value := os.Getenv(key); value != "" {
 			env = append(env, key+"="+value)
-		} else if key == "PATH" {
-			env = append(env, "PATH=/usr/bin:/bin")
 		} else if key == "LANG" {
 			env = append(env, "LANG=C.UTF-8")
 		}
+	}
+	if hasUserShell {
+		env = append(env, "PATH="+buildProviderPATH(Config{}))
+	} else if p := os.Getenv("PATH"); p != "" {
+		env = append(env, "PATH="+p)
+	} else {
+		env = append(env, "PATH=/usr/bin:/bin")
 	}
 	return env
 }
@@ -274,7 +311,8 @@ func RunTerminalHelper() int {
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer signal.Stop(shutdown)
-	shell := exec.Command("/bin/bash", "--noprofile", "--norc", "-i")
+	shellBin, shellArgs := resolveTerminalShell()
+	shell := exec.Command(shellBin, shellArgs...)
 	shell.Env = terminalProcessEnv()
 	shell.Dir = "/proc/self/fd/" + strconv.Itoa(terminalWorkspaceFD)
 	shell.Stdin, shell.Stdout, shell.Stderr = slave, slave, slave
