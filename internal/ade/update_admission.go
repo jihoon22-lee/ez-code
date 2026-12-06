@@ -1,19 +1,24 @@
 package ade
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const releaseHoldEnv = "EZ_CODE_RELEASE_HOLD"
 
 type releaseAdmission struct {
-	gate   sync.RWMutex
-	holder string
-	db     *sql.DB
+	gate      sync.RWMutex
+	holder    string
+	db        *sql.DB
+	watermark atomic.Int64
+	flushMu   sync.Mutex
+	persisted int64
 }
 
 func openReleaseAdmission(db *sql.DB) (*releaseAdmission, error) {
@@ -22,11 +27,35 @@ func openReleaseAdmission(db *sql.DB) (*releaseAdmission, error) {
 	if err != nil {
 		return nil, err
 	}
+	var current int64
+	if err = db.QueryRow(`SELECT watermark FROM release_activity WHERE id=1`).Scan(&current); err != nil {
+		return nil, err
+	}
 	holder := os.Getenv(releaseHoldEnv)
 	if holder != "" && !validReleaseToken(holder) {
 		return nil, os.ErrInvalid
 	}
-	return &releaseAdmission{db: db, holder: holder}, nil
+	a := &releaseAdmission{db: db, holder: holder, persisted: current}
+	a.watermark.Store(current)
+	return a, nil
+}
+
+// flushWatermark coalesces concurrent watermark increments into a single SQLite write
+// while preserving crash-durability before any handler mutates state.
+func (a *releaseAdmission) flushWatermark(ctx context.Context) error {
+	target := a.watermark.Load()
+	a.flushMu.Lock()
+	defer a.flushMu.Unlock()
+	if target <= a.persisted {
+		return nil
+	}
+	// Re-read the latest counter so any increments that arrived while waiting for flushMu coalesce.
+	latest := a.watermark.Load()
+	if _, err := a.db.ExecContext(ctx, `UPDATE release_activity SET watermark=? WHERE id=1 AND watermark<?`, latest, latest); err != nil {
+		return err
+	}
+	a.persisted = latest
+	return nil
 }
 
 func validReleaseToken(token string) bool {
@@ -53,7 +82,8 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 		// Volatile workflow previews and high-frequency terminal I/O do not mutate
 		// SQLite state; keep the admission fence without a per-keystroke DB write.
 		if !volatileTerminalIO(next, r) {
-			if _, err := a.db.ExecContext(r.Context(), `UPDATE release_activity SET watermark=watermark+1 WHERE id=1`); err != nil {
+			a.watermark.Add(1)
+			if err := a.flushWatermark(r.Context()); err != nil {
 				http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
 				return
 			}
@@ -64,6 +94,10 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 func (a *releaseAdmission) status(w http.ResponseWriter, r *http.Request) {
 	a.gate.RLock()
 	defer a.gate.RUnlock()
+	if err := a.flushWatermark(r.Context()); err != nil {
+		http.Error(w, "Daemon 업데이트 상태를 확인할 수 없습니다.", http.StatusServiceUnavailable)
+		return
+	}
 	var watermark int64
 	if err := a.db.QueryRowContext(r.Context(), `SELECT watermark FROM release_activity WHERE id=1`).Scan(&watermark); err != nil {
 		http.Error(w, "Daemon 업데이트 상태를 확인할 수 없습니다.", http.StatusServiceUnavailable)
@@ -116,7 +150,8 @@ func volatileTerminalIO(next http.Handler, r *http.Request) bool {
 	_, pattern := mux.Handler(r)
 	switch pattern {
 	case "POST /api/workspaces/{workspace}/terminals/{terminal}/input",
-		"POST /api/workspaces/{workspace}/terminals/{terminal}/resize":
+		"POST /api/workspaces/{workspace}/terminals/{terminal}/resize",
+		"PUT /api/events/subscription":
 		return true
 	}
 	return false

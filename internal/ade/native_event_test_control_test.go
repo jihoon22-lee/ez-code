@@ -18,7 +18,7 @@ func TestNativeEventControlCancelsOnlyCurrentEventRequest(t *testing.T) {
 	newMonitor := func(id string) (*Provider, <-chan struct{}) {
 		ended := make(chan struct{})
 		native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet || r.URL.Path != "/global/event" {
+			if r.Method != http.MethodGet || r.URL.Path != "/api/event" {
 				t.Errorf("unexpected Native request %s %s", r.Method, r.URL.Path)
 				http.NotFound(w, r)
 				return
@@ -30,7 +30,7 @@ func TestNativeEventControlCancelsOnlyCurrentEventRequest(t *testing.T) {
 			close(ended)
 		}))
 		t.Cleanup(native.Close)
-		p := &Provider{Config: Config{ID: id, Protocol: "v1"}, address: native.URL, epoch: id + "-epoch", client: native.Client(), exited: make(chan struct{})}
+		p := &Provider{Config: Config{ID: id, Protocol: "v2"}, address: native.URL, epoch: id + "-epoch", client: native.Client(), exited: make(chan struct{})}
 		s.mu.Lock()
 		s.providers[id] = p
 		s.mu.Unlock()

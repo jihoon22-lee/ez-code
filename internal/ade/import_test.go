@@ -1,15 +1,9 @@
 package ade
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -45,56 +39,6 @@ func TestImportCursorBindsProviderQueryAndEpoch(t *testing.T) {
 	}
 	if _, ok := s.imports.readCursor("A"+ciphertext[2:], want); ok {
 		t.Error("cursor accepts tampering")
-	}
-}
-
-func TestV1NativeImportIncludesTiedCursorBoundary(t *testing.T) {
-	var requests int
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if r.URL.Path != "/experimental/session" || r.URL.Query().Get("search") != "fixture" {
-			t.Errorf("unexpected Native request %s", r.URL)
-		}
-		var page []obj
-		switch requests {
-		case 1:
-			w.Header().Set("x-next-cursor", "1000")
-			for i := 0; i <= 49; i++ {
-				clock := 1050 - i
-				if i >= 48 {
-					clock = 1000
-				}
-				page = append(page, obj{"id": fmt.Sprintf("ses-%d", i), "directory": "/preview", "time": obj{"updated": clock},
-					"title": "fixture", "share": obj{"url": "private-value"}})
-			}
-		case 2:
-			query := r.URL.Query()
-			if query.Get("start") != "1000" || query.Get("cursor") != "1001" {
-				t.Errorf("tie filter = %s", query.Encode())
-			}
-			for i := 48; i <= 51; i++ {
-				page = append(page, obj{"id": fmt.Sprintf("ses-%d", i), "directory": "/preview", "time": obj{"updated": 1000}})
-			}
-		}
-		if err := json.NewEncoder(w).Encode(page); err != nil {
-			t.Error(err)
-		}
-	}))
-	defer fake.Close()
-
-	p := &Provider{Config: Config{Protocol: "v1"}, address: fake.URL, client: fake.Client()}
-	candidates, next, err := p.importPage(context.Background(), "fixture", "")
-	if err != nil || len(candidates) != 52 || next != "1000" {
-		t.Fatalf("got %d candidates next=%s err=%v", len(candidates), next, err)
-	}
-	for i, candidate := range candidates {
-		if candidate.Native != "ses-"+strconv.Itoa(i) || candidate.Directory != "/preview" {
-			t.Errorf("unexpected row %+v at %d", candidate, i)
-		}
-	}
-	rendered, _ := json.Marshal(candidates)
-	if strings.Contains(string(rendered), "private-value") {
-		t.Fatal("native sharing metadata leaked")
 	}
 }
 

@@ -2,9 +2,7 @@ package ade
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -58,29 +56,19 @@ func (p *Provider) importPage(ctx context.Context, search, cursor string) ([]imp
 	if cursor != "" {
 		query.Set("cursor", cursor)
 	}
-	var native []any
-	var next string
-	if p.v2() {
-		value, err := p.call(ctx, "GET", "/api/session?"+query.Encode(), nil)
-		if err != nil {
-			return nil, "", err
-		}
-		page, ok := object(value)["data"].([]any)
-		meta := object(object(value)["cursor"])
-		nativeCursor, hasNext := meta["next"]
-		if !ok || !hasNext {
-			return nil, "", errors.New("invalid native import session page")
-		}
-		native, next = page, str(nativeCursor)
-		if nativeCursor != nil && next == "" {
-			return nil, "", errors.New("invalid native import session cursor")
-		}
-	} else {
-		var err error
-		native, next, err = p.v1ImportPage(ctx, query)
-		if err != nil {
-			return nil, "", err
-		}
+	value, err := p.call(ctx, "GET", "/api/session?"+query.Encode(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	page, ok := object(value)["data"].([]any)
+	meta := object(object(value)["cursor"])
+	nativeCursor, hasNext := meta["next"]
+	if !ok || !hasNext {
+		return nil, "", errors.New("invalid native import session page")
+	}
+	native, next := page, str(nativeCursor)
+	if nativeCursor != nil && next == "" {
+		return nil, "", errors.New("invalid native import session cursor")
 	}
 	if next != "" && next == cursor {
 		return nil, "", errors.New("repeated native import session cursor")
@@ -104,46 +92,8 @@ func (p *Provider) importPage(ctx context.Context, search, cursor string) ([]imp
 	return result, next, nil
 }
 
-// The V1 cursor only carries time.updated. Expand the boundary millisecond so
-// sessions tied at the cutoff are included before following that cursor.
-func (p *Provider) v1ImportPage(ctx context.Context, query url.Values) ([]any, string, error) {
-	page, next, err := p.v1ImportList(ctx, query)
-	if err != nil || next == "" {
-		return page, next, err
-	}
-	stamp, err := strconv.ParseInt(next, 10, 53)
-	if err != nil || stamp <= 0 {
-		return nil, "", errors.New("invalid native import session cursor")
-	}
-	query.Set("start", next)
-	query.Set("cursor", strconv.FormatInt(stamp+1, 10))
-	query.Set("limit", "512")
-	tied, overflow, err := p.v1ImportList(ctx, query)
-	if err != nil {
-		return nil, "", err
-	}
-	if overflow != "" {
-		return nil, "", errors.New("native import session cursor tie exceeds page limit")
-	}
-	return append(page, tied...), next, nil
-}
-
-func (p *Provider) v1ImportList(ctx context.Context, query url.Values) ([]any, string, error) {
-	response, err := p.request(ctx, "GET", "/experimental/session?"+query.Encode(), nil)
-	if err != nil {
-		return nil, "", err
-	}
-	defer response.Body.Close()
-	var page []any
-	err = json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&page)
-	if err != nil || page == nil {
-		return nil, "", errors.New("invalid native import session page")
-	}
-	return page, response.Header.Get("x-next-cursor"), nil
-}
-
 func (p *Provider) importProjects(ctx context.Context) ([]importCandidate, error) {
-	value, err := p.call(ctx, "GET", p.path("/project", "/api/project"), nil)
+	value, err := p.call(ctx, "GET", "/api/project", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +105,7 @@ func (p *Provider) importProjects(ctx context.Context) ([]importCandidate, error
 	seen := map[string]bool{}
 	for _, value := range projects {
 		row := object(value)
-		root := str(row[p.path("worktree", "canonical")])
+		root := str(row["canonical"])
 		dirs := append([]any{root}, rows(row["sandboxes"])...)
 		for _, raw := range dirs {
 			dir := str(raw)

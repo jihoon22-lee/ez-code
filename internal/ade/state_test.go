@@ -12,7 +12,7 @@ import (
 )
 
 func TestNativeEventReplay(t *testing.T) {
-	for _, version := range []string{"v1", "v2"} {
+	for _, version := range []string{"v2"} {
 		t.Run(version, func(t *testing.T) {
 			p := &Provider{Config: Config{ID: "demo", Protocol: version}}
 			b, err := os.ReadFile("testdata/events-" + version + ".json")

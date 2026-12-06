@@ -182,7 +182,7 @@ func waitSurface(t *testing.T, ready func() bool) {
 }
 
 func TestGeneratedSurfaceFormExactWaiterAndRestarts(t *testing.T) {
-	for _, protocol := range []string{"v1", "v2"} {
+	for _, protocol := range []string{"v2"} {
 		t.Run(protocol, func(t *testing.T) {
 			f := createSurfaceFixture(t, protocol)
 			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -351,7 +351,7 @@ func TestGeneratedSurfaceNativePeerSchemaAndReports(t *testing.T) {
 }
 
 func TestGeneratedSurfaceNativeCancellationRetiresForm(t *testing.T) {
-	f := createSurfaceFixture(t, "v1")
+	f := createSurfaceFixture(t, "v2")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan surfaceHTTPResult, 1)
 	go func() { done <- f.native(ctx, surfaceJSON(surfaceFormRequest("cancelled")), f.secret) }()

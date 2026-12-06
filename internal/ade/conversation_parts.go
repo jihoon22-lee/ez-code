@@ -119,17 +119,11 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 	if !timeline {
 		return message, ok
 	}
-	info, parts := object(item["info"]), rows(item["parts"])
-	if p.v2() {
-		info, parts = item, rows(item["content"])
-	}
+	info, parts := item, rows(item["content"])
 	if n, ok := object(info["time"])["created"].(float64); ok {
 		message.Created = int64(n)
 	}
 	if !ok {
-		if !p.v2() {
-			return historyMessage{}, false
-		}
 		kind := str(item["type"])
 		switch kind {
 		// Suppress internal idle outcome rows from rendering as phantom chat bubbles;
@@ -195,10 +189,8 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 	message.Usage = extractMessageUsage(info)
 
 	end, budget := 0, 524288
-	if p.v2() {
-		for _, r := range str(item["text"]) {
-			end += utf16.RuneLen(r)
-		}
+	for _, r := range str(item["text"]) {
+		end += utf16.RuneLen(r)
 	}
 	if end > 0 {
 		message.Parts = append(message.Parts, conversationPart{ID: "body", Kind: "text", End: end})
@@ -224,8 +216,8 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 			}
 			next.Detail = text
 		case "tool":
-			next.Call = str(part[p.path("callID", "id")])
-			next.Name = clippedText(str(part[p.path("tool", "name")]), 240)
+			next.Call = str(part["id"])
+			next.Name = clippedText(str(part["name"]), 240)
 			state := object(part["state"])
 			next.Status = str(state["status"])
 			next.Title = clippedText(str(state["title"]), 240)

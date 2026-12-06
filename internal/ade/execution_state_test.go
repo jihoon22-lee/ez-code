@@ -17,29 +17,42 @@ import (
 // A repeatable REST read must never roll the visible tool back to running.
 func TestExecutionRecoveryPreservesConcurrentNativeObservation(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
+	var enteredOnce atomic.Bool
+	wsDir := t.TempDir()
 	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(entered)
-		select {
-		case <-release:
-		case <-r.Context().Done():
-			return
+		switch r.URL.Path {
+		case "/api/session/ses_a":
+			writeJSON(w, obj{"data": obj{"id": "ses_a", "location": obj{"directory": wsDir}, "time": obj{"busy": 10}, "outcome": ""}})
+		case "/api/session/ses_a/message":
+			if enteredOnce.CompareAndSwap(false, true) {
+				close(entered)
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			writeJSON(w, obj{"data": []obj{{"id": "msg_a", "type": "assistant", "time": obj{"created": 10}, "content": []obj{{"type": "tool", "id": "call_a", "name": "read", "state": obj{"status": "running"}, "time": obj{"created": 10, "ran": 11}}}}}})
+		case "/api/experimental/job":
+			writeJSON(w, obj{"data": []obj{}})
+		default:
+			http.NotFound(w, r)
 		}
-		writeJSON(w, []obj{{"info": obj{"role": "assistant", "sessionID": "ses_a", "id": "msg_a", "time": obj{"created": 10}}, "parts": []obj{{"type": "tool", "id": "prt_a", "messageID": "msg_a", "sessionID": "ses_a", "tool": "read", "callID": "call_a", "state": obj{"status": "running", "time": obj{"start": 10}}}}}})
 	}))
 	defer native.Close()
 	s := newState()
-	ws := Workspace{ID: "ws", Directory: t.TempDir()}
+	ws := Workspace{ID: "ws", Directory: wsDir}
 	project := Project{ID: "demo", Workspaces: []Workspace{ws}}
 	s.projects[project.ID] = project
-	p := &Provider{Config: Config{ID: "p", Protocol: "v1"}, client: native.Client(), address: native.URL, epoch: "a", jobSupport: new(atomic.Int32)}
+	p := &Provider{Config: Config{ID: "p", Protocol: "v2"}, client: native.Client(), address: native.URL, epoch: "a", jobSupport: new(atomic.Int32)}
 	s.providers[p.ID] = p
-	row := Session{Key: "p~ses_a", Project: "demo", Workspace: "ws", Native: "ses_a", Provider: "p", Status: "busy"}
+	row := Session{Key: "p~ses_a", Project: "demo", Workspace: "ws", Native: "ses_a", Provider: "p", Status: "running"}
 	s.sessions[row.Key] = row
 	s.executionFor(row.Key)
 	done := make(chan struct{})
 	go func() { s.recoverExecution(t.Context(), p, row.Key); close(done) }()
 	waitForRefresh(t, entered)
-	s.nativeEvent(t.Context(), p, obj{"type": "message.part.updated", "properties": obj{"sessionID": "ses_a", "part": obj{"type": "tool", "id": "prt_a", "sessionID": "ses_a", "messageID": "msg_a", "callID": "call_a", "tool": "read", "state": obj{"status": "error", "time": obj{"start": 10, "end": 20}}}}})
+	s.nativeEvent(t.Context(), p, obj{"type": "session.tool.failed", "id": "evt_fail", "created": float64(20), "durable": obj{"seq": float64(5)}, "data": obj{"sessionID": "ses_a", "assistantMessageID": "msg_a", "id": "call_a", "name": "read"}})
 	close(release)
 	waitForRefresh(t, done)
 	record := s.executions[row.Key]
@@ -99,15 +112,12 @@ func TestProviderReconnectRecoversMissedToolOutcome(t *testing.T) {
 	s := newState()
 	ws := Workspace{ID: "ws", Directory: t.TempDir()}
 	s.projects["prj"] = Project{ID: "prj", Workspaces: []Workspace{ws}}
-	p := &Provider{Config: Config{ID: "p", Protocol: "v1"}, epoch: "one", jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1)}
+	p := &Provider{Config: Config{ID: "p", Protocol: "v2"}, epoch: "one", jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1)}
 	s.providers[p.ID] = p
-	info := obj{"id": "ses_a", "title": "run", "directory": ws.Directory}
-	s.save(p.inWorkspace("prj", ws), info, "busy", nil)
+	info := obj{"id": "ses_a", "title": "run", "location": obj{"directory": ws.Directory}, "time": obj{"busy": 10}}
+	s.save(p.inWorkspace("prj", ws), info, "running", nil)
 	var connections atomic.Int32
 	gap := make(chan struct{})
-	part := func(status string) obj {
-		return obj{"sessionID": "ses_a", "messageID": "msg_a", "type": "tool", "tool": "read", "id": "prt_a", "state": obj{"status": status, "time": obj{"start": 10, "end": 20}}}
-	}
 	mux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
 			t.Errorf("unexpected resubmission %s", r.Method)
@@ -115,9 +125,9 @@ func TestProviderReconnectRecoversMissedToolOutcome(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case "/global/event":
+		case "/api/event":
 			n := connections.Add(1)
-			event := obj{"directory": ws.Directory, "payload": obj{"type": "message.part.updated", "id": "evt_original", "properties": obj{"part": part("running")}}}
+			event := obj{"type": "session.tool.called", "id": "evt_original", "created": float64(15), "location": obj{"directory": ws.Directory}, "durable": obj{"seq": float64(2)}, "data": obj{"sessionID": "ses_a", "assistantMessageID": "msg_a", "id": "call_a", "name": "read"}}
 			data, _ := json.Marshal(event)
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprintf(w, "data: %s\n\n", data)
@@ -130,20 +140,22 @@ func TestProviderReconnectRecoversMissedToolOutcome(t *testing.T) {
 				return
 			}
 			<-r.Context().Done()
-		case "/session":
-			writeJSON(w, []obj{info})
-		case "/session/status":
-			writeJSON(w, obj{"ses_a": obj{"type": "busy"}})
-		case "/permission", "/question":
-			writeJSON(w, []obj{})
-		case "/session/ses_a/message":
+		case "/api/session":
+			writeJSON(w, obj{"data": []obj{info}})
+		case "/api/session/ses_a":
+			writeJSON(w, obj{"data": info})
+		case "/api/session/active":
+			writeJSON(w, obj{"data": obj{"ses_a": obj{"type": "running"}}})
+		case "/api/permission/request", "/api/form", "/api/experimental/job":
+			writeJSON(w, obj{"data": []obj{}})
+		case "/api/session/ses_a/message":
 			state := "running"
 			if connections.Load() > 1 {
 				state = "error"
 			}
-			writeJSON(w, []obj{{"info": obj{"id": "msg_a", "sessionID": "ses_a", "role": "assistant", "time": obj{"created": 10}}, "parts": []obj{part(state)}}})
-		case "/global/health":
-			writeJSON(w, obj{})
+			writeJSON(w, obj{"data": []obj{{"id": "msg_a", "type": "assistant", "time": obj{"created": 10}, "content": []obj{{"type": "tool", "id": "call_a", "name": "read", "state": obj{"status": state}, "time": obj{"created": 10, "ran": 15, "completed": 20}}}}}})
+		case "/api/info":
+			writeJSON(w, obj{"data": obj{"version": "2.4.3"}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -165,7 +177,7 @@ func TestProviderReconnectRecoversMissedToolOutcome(t *testing.T) {
 					matches = append(matches, item)
 				}
 			}
-			wake := s.wake
+			wake := s.broker.nextSignal()
 			s.mu.Unlock()
 			if len(matches) == 1 && matches[0].Status == status {
 				return

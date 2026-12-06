@@ -37,7 +37,7 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 		host := r.Host
 		origin := "http://" + host
 		if tailnet {
@@ -102,8 +102,8 @@ func daemonTransport() *http.Transport {
 const ipcVersion = 1
 
 // Keep legacy compatibility capability tokens in daemonFeatures so rolling upgrades
-// from v0.4.x gateways succeed before gateway v0.5.0 activates.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise"}
+// from v0.4.x / v0.5.x gateways succeed before gateway v0.6.0 activates.
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -115,7 +115,7 @@ func ReleaseContract() IPCReleaseContract {
 	return IPCReleaseContract{ipcVersion, slices.Clone(daemonFeatures), slices.Clone(gatewayFeatures)}
 }
 
-var gatewayFeatures = []string{"sse", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "v040-ide-tools", "v050-enterprise"}
+var gatewayFeatures = []string{"sse", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "v040-ide-tools", "v050-enterprise", "v060-paseo"}
 
 func checkIPC(ctx context.Context, tr *http.Transport) error {
 	client := http.Client{Transport: tr, Timeout: 8 * time.Second}

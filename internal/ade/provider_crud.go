@@ -60,7 +60,14 @@ func ensureProfileDirs(profile string) error {
 func detectOpenCodeVersion(ctx context.Context, executable string) string {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, executable, "--version").Output()
+	cmd := exec.CommandContext(probeCtx, executable, "--version")
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + os.TempDir(),
+		"TMPDIR=" + os.TempDir(),
+		"LANG=C.UTF-8",
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -77,10 +84,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.NotFound(w, r)
 			return
 		}
+		s.mu.Lock()
+		problem := c.problem
+		cfgID := c.config.ID
+		s.mu.Unlock()
 		writeJSON(w, obj{
-			"id":    c.config.ID,
+			"id":    cfgID,
 			"logs":  c.logs.Text(),
-			"error": c.problem,
+			"error": problem,
 		})
 	})
 
@@ -315,14 +326,10 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 
 		s.mu.Lock()
 		ctrl.config = next
-		if p := s.providers[id]; p != nil {
-			p.Name = next.Name
-			p.NativeConfig = next.NativeConfig
-			p.StartupPolicy = next.StartupPolicy
-			p.PluginPolicy = next.PluginPolicy
-			p.AllowEnv = next.AllowEnv
-			p.InheritPath = next.InheritPath
-			p.EnableProjectConfig = next.EnableProjectConfig
+		// Never mutate an active running *Provider struct in-place (monitor/refresh read it lock-free).
+		// When stopped/failed, swap in a fresh inactiveProvider; when running, providerViews() reads ctrl.config metadata.
+		if ctrl.lifecycle != "running" && ctrl.lifecycle != "starting" && ctrl.lifecycle != "restarting" {
+			s.providers[id] = inactiveProvider(next)
 		}
 		s.emit("", "providers", s.providerViews())
 		s.mu.Unlock()

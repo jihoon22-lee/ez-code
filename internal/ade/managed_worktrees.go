@@ -440,21 +440,21 @@ func (t *worktreeService) finishReclaim(ctx context.Context, item *managedWorksp
 	s := t.state
 	s.mu.Lock()
 	project, ok := s.projects[item.Project]
+	s.mu.Unlock()
 	if !ok {
-		s.mu.Unlock()
 		return errManagedConflict
 	}
 	if ws, found := project.workspace(item.Workspace); found {
 		updated, err := s.registry.detachWorkspace(item.Project, ws.ID)
 		if err != nil {
-			s.mu.Unlock()
 			return err
 		}
+		s.mu.Lock()
 		s.projects[item.Project] = updated
 		s.forgetWorkspaceSessions(item.Project, ws.ID, []Workspace{ws})
 		s.emit("", "projects", s.projectList())
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 	item.Status = "archived"
 	item.Directory = dest
 	return t.saveStatus(ctx, *item)

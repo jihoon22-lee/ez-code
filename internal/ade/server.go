@@ -199,6 +199,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		writeJSON(w, snapshot)
 	})
 	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("PUT /api/events/subscription", s.updateEventSubscription)
 	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Provider, Title, Agent, Model, Project, Workspace string }
 		if !input(w, r, &in) {
@@ -442,7 +443,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.Error(w, "전송 ID를 확인하세요.", 400)
 			return
 		}
-		if strings.TrimSpace(in.Text) == "" {
+		if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
 			http.Error(w, "메시지를 입력하세요.", 400)
 			return
 		}
@@ -577,7 +578,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
 			return
 		}
-		_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+p.path("/abort", "/interrupt"), obj{})
+		_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+"/interrupt", obj{})
 		if err != nil {
 			nativeError(w, err)
 			return

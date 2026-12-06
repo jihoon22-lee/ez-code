@@ -144,10 +144,20 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
+	// Ensure performance indexes exist without bumping PRAGMA user_version (keeps rollback compatibility).
+	_, _ = db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_workspaces_project ON workspaces(project);
+		CREATE INDEX IF NOT EXISTS idx_managed_worktrees_child ON managed_worktrees(child);
+	`)
 	items, err := listProjects(db, "")
 	if err != nil {
 		db.Close()
 		return nil, nil, err
+	}
+	for i := range items {
+		for j := range items[i].Workspaces {
+			_ = workspaceGitBranch(items[i].Workspaces[j].Directory)
+		}
 	}
 	return r, items, nil
 }
@@ -306,7 +316,13 @@ func (r *projectRegistry) register(id, path, repo string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	return commitProject(tx, owner)
+	p, err := commitProject(tx, owner)
+	if err == nil {
+		for i := range p.Workspaces {
+			_ = workspaceGitBranch(p.Workspaces[i].Directory)
+		}
+	}
+	return p, err
 }
 
 func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, common string) (workspaceID, ownerProjectID string, created bool, err error) {
@@ -351,6 +367,9 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 			if err = unlinkImportWorkspace(tx, workspace.ID); err != nil {
 				return err
 			}
+			_, _ = tx.Exec("DELETE FROM generated_surfaces WHERE project=? AND workspace=?", id, workspace.ID)
+			_, _ = tx.Exec("DELETE FROM session_plans WHERE project=? AND workspace=?", id, workspace.ID)
+			_, _ = tx.Exec("DELETE FROM managed_worktrees WHERE project=? AND (source=? OR child=?)", id, workspace.ID, workspace.ID)
 		}
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {
@@ -455,7 +474,7 @@ func (s *State) projectList() []Project {
 		if len(p.Workspaces) > 0 {
 			copyProject.Workspaces = make([]Workspace, len(p.Workspaces))
 			for i, ws := range p.Workspaces {
-				if branch := workspaceGitBranch(ws.Directory); branch != "" {
+				if branch := workspaceGitBranchCached(ws.Directory); branch != "" {
 					ws.Branch = branch
 				}
 				copyProject.Workspaces[i] = ws

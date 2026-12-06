@@ -17,14 +17,15 @@ func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, p := range s.providerList() {
-		control := s.controls[p.ID]
+		control := s.control(p.ID)
 		if control == nil || !control.admission.TryRLock() {
 			blockers = append(blockers, p.Name+" 상태 변경 중")
 			continue
 		}
 		s.mu.Lock()
 		lifecycle := control.lifecycle
-		running := lifecycle == "running" && s.providers[p.ID].epoch == p.epoch && s.health[p.ID].API && s.health[p.ID].Stream
+		cur := s.providers[p.ID]
+		running := lifecycle == "running" && cur != nil && cur.epoch == p.epoch && s.health[p.ID].API && s.health[p.ID].Stream
 		s.mu.Unlock()
 		if running {
 			impacts := s.impact(r.Context(), p)

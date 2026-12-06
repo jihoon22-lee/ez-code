@@ -86,12 +86,12 @@ type State struct {
 	history         []Event
 	replayBytes     int
 	replayFloor     uint64
-	wake            chan struct{}
+	broker          *sseBroker
 	requests        atomic.Uint64
 }
 
 func newState() *State {
-	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, wake: make(chan struct{}), wakeQueue: make(chan struct{}, 1)}
+	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
@@ -150,8 +150,17 @@ func (s *State) emit(key, kind string, data any) {
 	}
 	entry.Data, _ = json.Marshal(data)
 	s.retainEvent(entry)
-	close(s.wake)
-	s.wake = make(chan struct{})
+	if s.broker != nil {
+		currentEpoch := ""
+		if key != "" {
+			if row, ok := s.sessions[key]; ok {
+				if p := s.providers[row.Provider]; p != nil {
+					currentEpoch = p.epoch
+				}
+			}
+		}
+		s.broker.publish(entry, currentEpoch)
+	}
 }
 func (s *State) summaries() []Session {
 	all := make([]Session, 0, len(s.sessions))
@@ -170,22 +179,46 @@ func (s *State) providerViews() []obj {
 	result := []obj{}
 	for k, p := range s.providers {
 		choices := p.choices()
+		cfg := p.Config
+		if c := s.controls[k]; c != nil {
+			if c.config.Name != "" {
+				cfg.Name = c.config.Name
+			}
+			if c.config.NativeConfig != "" {
+				cfg.NativeConfig = c.config.NativeConfig
+			}
+			if c.config.StartupPolicy != "" {
+				cfg.StartupPolicy = c.config.StartupPolicy
+			}
+			if c.config.PluginPolicy != "" {
+				cfg.PluginPolicy = c.config.PluginPolicy
+			}
+			if c.config.AllowEnv != nil {
+				cfg.AllowEnv = c.config.AllowEnv
+			}
+			if c.config.InheritPath != nil {
+				cfg.InheritPath = c.config.InheritPath
+			}
+			if c.config.EnableProjectConfig != nil {
+				cfg.EnableProjectConfig = c.config.EnableProjectConfig
+			}
+		}
 		v := obj{
 			"id":                  k,
-			"management":          p.Management,
-			"protocol":            p.Protocol,
-			"executable":          p.Executable,
-			"profile":             p.Profile,
-			"nativeConfig":        p.NativeConfig,
-			"startupPolicy":       p.StartupPolicy,
-			"pluginPolicy":        p.PluginPolicy,
-			"allowEnv":            p.AllowEnv,
-			"inheritPath":         p.InheritPath == nil || *p.InheritPath,
-			"enableProjectConfig": useProjectConfig(p.Config),
+			"management":          cfg.Management,
+			"protocol":            cfg.Protocol,
+			"executable":          cfg.Executable,
+			"profile":             cfg.Profile,
+			"nativeConfig":        cfg.NativeConfig,
+			"startupPolicy":       cfg.StartupPolicy,
+			"pluginPolicy":        cfg.PluginPolicy,
+			"allowEnv":            cfg.AllowEnv,
+			"inheritPath":         cfg.InheritPath == nil || *cfg.InheritPath,
+			"enableProjectConfig": useProjectConfig(cfg),
 			"defaultModel":        choices.defaultModel,
 			"modelSpeeds":         choices.speeds,
 			"capabilities":        p.nativeCapabilities(),
-			"name":                p.Name,
+			"name":                cfg.Name,
 			"version":             p.Version,
 			"agents":              choices.agents,
 			"variants":            choices.variants,
@@ -194,12 +227,12 @@ func (s *State) providerViews() []obj {
 			"pid":                 p.pid,
 			"epoch":               p.epoch,
 		}
-		v["demoProfile"] = p.NativeConfig == ""
-		if p.Profile != "" {
-			directory := filepath.Join(p.Profile, "config")
+		v["demoProfile"] = cfg.NativeConfig == ""
+		if cfg.Profile != "" {
+			directory := filepath.Join(cfg.Profile, "config")
 			v["configDirectory"] = directory
 			v["configRegistry"] = filepath.Join(Root(), "providers.json")
-			name := p.NativeConfig
+			name := cfg.NativeConfig
 			if filepath.IsAbs(name) {
 				name, _ = filepath.Rel(directory, name)
 			}
@@ -443,17 +476,19 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.scopeLocks[scope] != lock {
+		s.mu.Unlock()
 		return nil
 	}
 	if c := s.controls[p.ID]; c != nil {
-		if current := s.providers[p.ID]; current.epoch != p.epoch {
+		if current := s.providers[p.ID]; current == nil || current.epoch != p.epoch {
+			s.mu.Unlock()
 			return errors.New("Provider 실행 세대가 변경되었습니다.")
 		}
 		c.lastSeen = time.Now().UnixMilli()
 	}
 	if strict && len(lock.changed) != 0 {
+		s.mu.Unlock()
 		return fmt.Errorf("작업 상태가 변경되어 다시 확인해야 합니다")
 	}
 	seen := map[string]bool{}
@@ -466,6 +501,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		key := p.ID + "~" + id
 		if !s.importAllows(p.workspaceID, p.ID, id) {
 			if strict && (executing(active[id]) || pending[id].Permissions+pending[id].Questions > 0) {
+				s.mu.Unlock()
 				return errors.New("연결하지 않은 Native 세션의 작업이 진행 중입니다.")
 			}
 			continue
@@ -490,7 +526,12 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 			s.removeSession(key)
 		}
 	}
-	s.syncAttention(p, requests, known, lock.changed)
+	staleReceipts := s.syncAttentionLocked(p, requests, known, lock.changed)
+	s.mu.Unlock()
+	// Clear settled attention receipts in SQLite synchronously outside State.mu.
+	for _, key := range staleReceipts {
+		_ = s.clearReceipt(p, key)
+	}
 	return nil
 }
 func (s *State) removeSession(key string) {
@@ -499,6 +540,7 @@ func (s *State) removeSession(key string) {
 	s.dirtyExecutions[key] = true
 	delete(s.sessions, key)
 	delete(s.live, key)
+	delete(s.liveReasoning, key)
 	delete(s.textParts, key)
 	delete(s.submitting, key)
 	s.emit("", "remove", key)
@@ -712,7 +754,7 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 }
 func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 	typ := str(e["type"])
-	data := object(e[p.path("properties", "data")])
+	data := object(e["data"])
 	id := str(data["sessionID"])
 	for _, field := range []string{"info", "part", "session", "form", "request"} {
 		if id == "" {
@@ -811,14 +853,8 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 	if typ == "session.tool.started" || typ == "session.tool.updated" || typ == "session.tool.completed" || typ == "session.tool.failed" || typ == "session.tool.error" {
 		s.emitToolUpdate(key, typ, data)
 	}
-	if typ == "session.text.delta" || typ == "message.part.delta" {
+	if typ == "session.text.delta" {
 		mid := str(data["assistantMessageID"])
-		if !p.v2() {
-			if data["field"] != "text" || str(data["partID"]) != s.textParts[key] {
-				return nil
-			}
-			mid = str(data["messageID"])
-		}
 		if mid == "" {
 			return nil
 		}
@@ -879,10 +915,7 @@ func eventMessageID(typ string, data obj) string {
 	return ""
 }
 func (s *State) eventScope(p *Provider, event, data obj, row Session) *Provider {
-	directory := str(event["directory"])
-	if p.v2() {
-		directory = str(object(event["location"])["directory"])
-	}
+	directory := str(object(event["location"])["directory"])
 	if directory == "" {
 		directory = p.sessionDirectory(object(data["info"]))
 	}
@@ -924,7 +957,6 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	first := true
 	detailEpoch := ""
 	if detailOnly {
 		s.mu.Lock()
@@ -952,6 +984,10 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 		epoch = cursor[:cut]
 		fmt.Sscan(cursor[cut+1:], &seq)
 	}
+	clientID := query.Get("clientId")
+	if len(clientID) > 128 {
+		clientID = ""
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	writer := http.NewResponseController(w)
@@ -959,91 +995,169 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 		_, err := fmt.Fprintf(w, "id: %s:%d\nevent: %s\ndata: %s\n\n", s.generation, n, kind, b)
 		return err
 	}
-	heartbeat := time.NewTicker(12 * time.Second)
-	defer heartbeat.Stop()
-	for {
+
+	client := newSSEClient(clientID, detailOnly, key, detailEpoch, multi, deltas, selected)
+	if s.broker != nil {
+		s.broker.subscribe(client)
+		defer s.broker.unsubscribe(client)
+	}
+
+	// Capture initial snapshot or replay window under s.mu, then marshal OUTSIDE s.mu.
+	captureState := func(wantSeq uint64, wantEpoch string, isFirst bool) (rev uint64, reset bool, resetKind string, snapObj any, pending []wireEvent, liveMsgs []scopedText, closed bool) {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		if detailOnly {
 			row, ok := s.sessions[key]
 			p := s.providers[row.Provider]
 			if !ok || p == nil || p.epoch != detailEpoch {
-				s.mu.Unlock()
-				return
+				return 0, false, "", nil, nil, nil, true
 			}
 		}
-		wake := s.wake
-		rev := s.revision
-		reset := epoch != s.generation || seq > rev || seq < s.replayFloor
-		var snapshot []byte
-		var pending []wireEvent
-		resetEvent := "snapshot"
+		rev = s.revision
+		reset = wantEpoch != s.generation || wantSeq > rev || wantSeq < s.replayFloor
+		resetKind = "snapshot"
 		if reset {
 			if detailOnly {
-				resetEvent = "resync"
-				snapshot, _ = json.Marshal(obj{"key": key, "revision": rev})
+				resetKind = "resync"
+				snapObj = obj{"key": key, "revision": rev}
 			} else {
-				snapshot, _ = json.Marshal(s.snapshot())
+				snapObj = s.snapshot()
 			}
-			epoch = s.generation
 		} else {
 			for _, event := range s.history {
-				if event.Seq <= seq {
+				if event.Seq <= wantSeq {
 					continue
 				}
-				if event.Key == "" {
-					if !detailOnly || event.Kind == "resync" {
-						pending = append(pending, event.forClient(deltas))
+				currentEpoch := ""
+				if event.Key != "" {
+					if row, ok := s.sessions[event.Key]; ok {
+						if provider := s.providers[row.Provider]; provider != nil {
+							currentEpoch = provider.epoch
+						}
 					}
-				} else if multi {
-					row, ok := s.sessions[event.Key]
-					if provider := s.providers[row.Provider]; selected[event.Key] && ok && provider != nil && provider.epoch == event.ProviderEpoch {
-						pending = append(pending, event.forClient(deltas))
-					}
-				} else if event.Key == key && (!detailOnly || event.ProviderEpoch == detailEpoch) {
+				}
+				if client.accepts(event, currentEpoch) {
 					pending = append(pending, event.forClient(deltas))
 				}
 			}
 		}
-		var live []json.RawMessage
-		if multi && (first || reset) {
-			for id := range selected {
+		if multi && (isFirst || reset) {
+			client.mu.RLock()
+			for id := range client.selected {
 				msg, ok := s.live[id]
 				row, exists := s.sessions[id]
 				provider := s.providers[row.Provider]
 				if ok && exists && provider != nil && s.health[row.Provider].API {
-					raw, _ := json.Marshal(scopedText{msg.message(), id, provider.epoch})
-					live = append(live, raw)
+					liveMsgs = append(liveMsgs, scopedText{msg.message(), id, provider.epoch})
 				}
 			}
+			client.mu.RUnlock()
 		}
-		s.mu.Unlock()
+		return rev, reset, resetKind, snapObj, pending, liveMsgs, false
+	}
+
+	sendCaptured := func(isFirst bool) bool {
+		rev, reset, resetKind, snapObj, pending, liveMsgs, closed := captureState(seq, epoch, isFirst)
+		if closed {
+			return false
+		}
 		_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
 		if reset {
-			if send(rev, resetEvent, snapshot) != nil {
-				return
+			raw, _ := json.Marshal(snapObj)
+			if send(rev, resetKind, raw) != nil {
+				return false
 			}
+			epoch = s.generation
 		} else {
 			for _, e := range pending {
 				if send(e.seq, e.kind, e.payload()) != nil {
-					return
+					return false
 				}
 			}
 		}
-		for _, msg := range live {
-			if send(rev, "text", msg) != nil {
-				return
+		for _, msg := range liveMsgs {
+			raw, _ := json.Marshal(msg)
+			if send(rev, "text", raw) != nil {
+				return false
 			}
 		}
-		first = false
 		seq = rev
-		if writer.Flush() != nil {
-			return
+		return writer.Flush() == nil
+	}
+
+	if !sendCaptured(true) {
+		return
+	}
+	heartbeat := time.NewTicker(12 * time.Second)
+	defer heartbeat.Stop()
+
+	for {
+		if client.overflow.Swap(false) {
+			// Drain queued events and resync cleanly from snapshot.
+			for len(client.ch) > 0 {
+				<-client.ch
+			}
+			epoch = ""
+			if !sendCaptured(false) {
+				return
+			}
+			continue
 		}
 		select {
 		case <-r.Context().Done():
 			return
-		case <-wake:
+		case <-client.wake:
+			continue
+		case ev := <-client.ch:
+			if detailOnly {
+				s.mu.Lock()
+				row, ok := s.sessions[key]
+				p := s.providers[row.Provider]
+				valid := ok && p != nil && p.epoch == detailEpoch
+				s.mu.Unlock()
+				if !valid {
+					return
+				}
+			}
+			_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if ev.seq > seq || ev.kind == "text" {
+				if send(ev.seq, ev.kind, ev.payload()) != nil {
+					return
+				}
+				if ev.seq > seq {
+					seq = ev.seq
+				}
+			}
+			// Batch-drain any immediately ready events before flushing once.
+			for drained := 0; drained < 64; drained++ {
+				select {
+				case next := <-client.ch:
+					if next.seq > seq || next.kind == "text" {
+						if send(next.seq, next.kind, next.payload()) != nil {
+							return
+						}
+						if next.seq > seq {
+							seq = next.seq
+						}
+					}
+				default:
+					drained = 64
+				}
+			}
+			if writer.Flush() != nil {
+				return
+			}
 		case <-heartbeat.C:
+			if detailOnly {
+				s.mu.Lock()
+				row, ok := s.sessions[key]
+				p := s.providers[row.Provider]
+				valid := ok && p != nil && p.epoch == detailEpoch
+				s.mu.Unlock()
+				if !valid {
+					return
+				}
+			}
 			_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
 			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 				return

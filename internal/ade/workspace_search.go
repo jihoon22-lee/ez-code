@@ -87,15 +87,17 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 	searchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
-	// 1. Try ripgrep if present
+	// 1. Try ripgrep if present (isolated env, --no-config --no-follow, streamed stdout)
 	if rgPath, err := exec.LookPath("rg"); err == nil {
-		cmd := exec.CommandContext(searchCtx, rgPath, "--json", "--fixed-strings", "--ignore-case", "--max-count", "5", "--", query, ".")
+		rgCtx, rgCancel := context.WithCancel(searchCtx)
+		cmd := exec.CommandContext(rgCtx, rgPath, "--no-config", "--no-follow", "--json", "--fixed-strings", "--ignore-case", "--max-count", "5", "--", query, ".")
 		cmd.Dir = dir
-		out, runErr := cmd.Output()
-		if runErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+		stdout, pipeErr := cmd.StdoutPipe()
+		if pipeErr == nil && cmd.Start() == nil {
 			matches := []reviewMatch{}
 			partial := false
-			scanner := bufio.NewScanner(bytes.NewReader(out))
+			scanner := bufio.NewScanner(stdout)
 			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
 			for scanner.Scan() {
 				var row struct {
@@ -115,6 +117,7 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 				}
 				if len(matches) >= workspaceSearchMaxMatches {
 					partial = true
+					rgCancel()
 					break
 				}
 				matches = append(matches, reviewMatch{
@@ -123,20 +126,27 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 					Text: clippedText(strings.TrimSpace(row.Data.Lines.Text), 240),
 				})
 			}
-			return matches, partial, nil
+			waitErr := cmd.Wait()
+			rgCancel()
+			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
+				return matches, partial, nil
+			}
+		} else {
+			rgCancel()
 		}
 	}
 
-	// 2. Try `git grep` inside Git repositories
+	// 2. Try `git grep` inside Git repositories (streamed stdout with bounded match cap)
 	if _, statErr := os.Stat(dir + "/.git"); statErr == nil {
-		cmd := exec.CommandContext(searchCtx, "git", "grep", "-n", "-I", "--no-color", "-F", "-i", "--", query)
+		ggCtx, ggCancel := context.WithCancel(searchCtx)
+		cmd := exec.CommandContext(ggCtx, "git", "grep", "-n", "-I", "--no-color", "-F", "-i", "--", query)
 		cmd.Dir = dir
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
-		out, runErr := cmd.Output()
-		if runErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LANG=C.UTF-8"}
+		stdout, pipeErr := cmd.StdoutPipe()
+		if pipeErr == nil && cmd.Start() == nil {
 			matches := []reviewMatch{}
 			partial := false
-			scanner := bufio.NewScanner(bytes.NewReader(out))
+			scanner := bufio.NewScanner(stdout)
 			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
 			for scanner.Scan() {
 				line := scanner.Text()
@@ -151,6 +161,7 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 				ln, _ := strconv.Atoi(lnStr)
 				if len(matches) >= workspaceSearchMaxMatches {
 					partial = true
+					ggCancel()
 					break
 				}
 				matches = append(matches, reviewMatch{
@@ -159,7 +170,13 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 					Text: clippedText(strings.TrimSpace(snippet), 240),
 				})
 			}
-			return matches, partial, nil
+			waitErr := cmd.Wait()
+			ggCancel()
+			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
+				return matches, partial, nil
+			}
+		} else {
+			ggCancel()
 		}
 	}
 

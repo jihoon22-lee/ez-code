@@ -241,8 +241,7 @@ func (t *executionTracker) reconcile(p *Provider, session Session) bool {
 		if session.Status == "retry" {
 			status = "retry"
 		}
-		source := p.path("rest.session.status.v1", "rest.session.status")
-		return t.activeRun(status, source, observed) || changed
+		return t.activeRun(status, "rest.session.status", observed) || changed
 	case "idle":
 		if run := t.row(t.current); run != nil && executionActive(run.Status) {
 			return t.finishRun(run.ID, "unknown", "rest.session.status", observed) || changed
@@ -267,25 +266,17 @@ func (t *executionTracker) child(id, parent, title, status, source string, obser
 }
 
 func (t *executionTracker) reconcileJob(p *Provider, info obj) bool {
-	if !p.v2() {
-		return false
-	}
 	return t.apply(p, Session{}, "experimental.job.updated", obj{"info": info}, obj{"source": "rest"})
 }
 
-func trackExecutionEvent(typ string, data obj) bool {
+func trackExecutionEvent(typ string, _ obj) bool {
 	switch typ {
-	case "session.status", "session.error", "message.updated", "session.execution.started", "session.execution.succeeded",
+	case "session.execution.started", "session.execution.succeeded",
 		"session.execution.failed", "session.execution.interrupted", "session.execution.snapshot",
 		"session.step.started", "session.step.first-token", "session.step.streamed", "session.step.ended", "session.step.failed",
 		"session.tool.input.started", "session.tool.called", "session.tool.success", "session.tool.failed",
 		"session.reasoning.started", "session.text.started", "experimental.job.updated", "experimental.job.snapshot":
 		return true
-	case "message.part.updated":
-		switch str(object(data["part"])["type"]) {
-		case "step-start", "step-finish", "text", "reasoning", "tool":
-			return true
-		}
 	}
 	return false
 }
@@ -293,7 +284,7 @@ func trackExecutionEvent(typ string, data obj) bool {
 func (t *executionTracker) apply(p *Provider, session Session, typ string, data obj, event obj) bool {
 	changed := t.advance(p.epoch)
 	// Deltas are ephemeral. Record only the first actual nonempty output per step.
-	if p.v2() && (typ == "session.text.delta" || typ == "session.reasoning.delta") {
+	if typ == "session.text.delta" || typ == "session.reasoning.delta" {
 		mid := str(data["assistantMessageID"])
 		if mid != "" && str(data["delta"]) != "" && event["source"] != "rest" {
 			row := t.row("step:" + mid)
@@ -316,120 +307,14 @@ func (t *executionTracker) apply(p *Provider, session Session, typ string, data 
 		origin = "rest"
 	}
 	source := origin + "." + typ
-	if duplicate := t.duplicate(str(event["id"])); duplicate && (!p.v2() || origin != "rest") {
+	if duplicate := t.duplicate(str(event["id"])); duplicate && origin != "rest" {
 		return changed
-	}
-	if !p.v2() {
-		return t.applyV1(typ, data, source, executionTimestamp(event["created"]), origin == "rest") || changed
 	}
 	sequence := int64(0)
 	if seq, ok := object(event["durable"])["seq"].(float64); ok && seq >= 0 {
 		sequence = int64(seq) + 1
 	}
 	return t.applyV2(typ, data, source, event, sequence) || changed
-}
-
-func (t *executionTracker) applyV1(typ string, data obj, source string, observed int64, rest bool) bool {
-	switch typ {
-	case "session.status":
-		switch str(object(data["status"])["type"]) {
-		case "busy":
-			return t.activeRun("running", source, observed)
-		case "retry":
-			return t.activeRun("retry", source, observed)
-		case "idle":
-			if current := t.row(t.current); current != nil && executionActive(current.Status) {
-				return t.finishRun(current.ID, "unknown", source, observed)
-			}
-		}
-	case "session.error":
-		if status := v1ExecutionError(object(data["error"])); status != "" {
-			return t.finishRun(t.current, status, source, observed)
-		}
-	case "message.updated":
-		info := object(data["info"])
-		if info["role"] != "assistant" {
-			return false
-		}
-		status := v1ExecutionError(object(info["error"]))
-		if status == "" && info["finish"] == "error" && object(info["error"]) != nil {
-			status = "failed"
-		}
-		if status == "" {
-			return false
-		}
-		if step := t.row("step:" + str(info["id"])); step != nil {
-			next := step.ExecutionItem
-			next.Status, next.Source, next.Observed = status, source, observed
-			changed := t.put(next)
-			if step.Parent != "" {
-				return t.finishRun(step.Parent, status, source, observed) || changed
-			}
-			return changed
-		}
-		if rest {
-			if run := t.runAtTime(observed); run != nil {
-				return t.finishRun(run.ID, status, source, observed)
-			}
-		} else {
-			return t.finishRun(t.current, status, source, observed)
-		}
-	case "message.part.updated":
-		part := object(data["part"])
-		changed := t.v1Part(part, source, observed, rest)
-		if !rest {
-			switch str(part["type"]) {
-			case "text", "reasoning", "tool":
-				changed = t.observePhase("step:"+str(part["messageID"]), t.current, str(part["type"]), source, observed) || changed
-			case "step-start":
-				changed = t.observePhase("step:"+str(part["messageID"]), t.current, "step", source, observed) || changed
-			}
-		}
-		return changed
-	}
-	return false
-}
-
-func v1ExecutionError(err obj) string {
-	switch str(err["name"]) {
-	case "":
-		return ""
-	case "MessageAbortedError", "AbortError":
-		return "interrupted"
-	case "ContextOverflowError":
-		// V1 can recover from context overflow by compacting and retrying.
-		return ""
-	default:
-		return "failed"
-	}
-}
-
-func (t *executionTracker) v1Part(part obj, source string, observed int64, rest bool) bool {
-	message := str(part["messageID"])
-	partID := str(part["id"])
-	if message == "" || partID == "" {
-		return false
-	}
-	parent := ""
-	if !rest {
-		parent = t.current
-	} else if run := t.runAtTime(observed); run != nil {
-		parent = run.ID
-	}
-	switch str(part["type"]) {
-	case "step-start":
-		return t.put(ExecutionItem{ID: "step:" + message, Parent: parent, Kind: "step", Status: "running",
-			Source: source, Observed: observed})
-	case "step-finish":
-		status := stepOutcome(str(part["reason"]))
-		return t.put(ExecutionItem{ID: "step:" + message, Parent: parent, Kind: "step", Status: status,
-			Source: source, Observed: observed})
-	case "tool":
-		state := object(part["state"])
-		return t.put(ExecutionItem{ID: "tool:" + partID, Message: message, Part: partID, Parent: "step:" + message, Kind: "tool",
-			Status: toolOutcome(str(state["status"])), Title: str(part["tool"]), Source: source, Observed: observed})
-	}
-	return false
 }
 
 func stepOutcome(finish string) string {

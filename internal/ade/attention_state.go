@@ -27,6 +27,13 @@ type inboxEntry struct {
 // Each list is authoritative only for sessions verified in its workspace.
 // A Native event arriving during the list read schedules another reconciliation.
 func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) {
+	stale := s.syncAttentionLocked(p, requests, known, changed)
+	for _, key := range stale {
+		_ = s.clearReceipt(p, key)
+	}
+}
+
+func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) []attentionKey {
 	seen := map[attentionKey]bool{}
 	notify := map[string]bool{}
 	if known {
@@ -73,6 +80,7 @@ func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bo
 	}
 	// Known, confirmed absence closes local delivery tombstones. An in-flight
 	// reply can disappear from the list before its HTTP response reaches us.
+	var stale []attentionKey
 	if known {
 		for key, status := range s.deliveries {
 			row, ok := s.sessions[key.Session]
@@ -80,14 +88,14 @@ func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bo
 				changed[row.Native] || seen[key] || status == "sending" {
 				continue
 			}
-			if s.clearReceipt(p, key) == nil {
-				delete(s.deliveries, key)
-			}
+			delete(s.deliveries, key)
+			stale = append(stale, key)
 		}
 	}
 	for session := range notify {
 		s.emit("", "attention", obj{"session": session})
 	}
+	return stale
 }
 
 func (s *State) removeAttention(session string) {

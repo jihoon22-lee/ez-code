@@ -151,7 +151,7 @@ func (s *State) recoverExecution(ctx context.Context, p *Provider, key string) {
 	row = s.sessions[key]
 	for _, event := range events {
 		typ := str(event["type"])
-		data := object(event[p.path("properties", "data")])
+		data := object(event["data"])
 		if record.tracker.apply(p, row, typ, data, event) {
 			changed = true
 		}
