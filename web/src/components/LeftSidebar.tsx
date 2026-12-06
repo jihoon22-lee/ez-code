@@ -167,11 +167,17 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   async function sessionAction(s: Session, action: "fork" | "archive" | "restore") {
     const prov = providerMap.get(s.provider);
     try {
-      const res = await api<{ key?: string }>(`/api/sessions/${encodeURIComponent(s.key)}/manage`, {
+      const res = await api<Session & { key?: string }>(`/api/sessions/${encodeURIComponent(s.key)}/manage`, {
         method: "POST",
         body: { project: s.project, workspace: s.workspace, epoch: prov?.epoch ?? "", generation, action },
       });
       if (action === "fork" && res?.key) {
+        useAppStore.getState().upsertSession({
+          ...s,
+          ...res,
+          key: res.key,
+          updated: Date.now(),
+        });
         openSession(res.key);
         toast("세션을 분기했습니다", "success");
       } else if (action === "archive") {
@@ -343,6 +349,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
               return (
                 <div
                   key={item.key}
+                  data-index={vRow.index}
+                  ref={sidebarVirtualizer.measureElement}
                   style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                 >
                   {item.kind === "project" ? (

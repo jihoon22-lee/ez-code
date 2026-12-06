@@ -28,15 +28,18 @@ export function ProjectSettingsModal() {
   const [saving, setSaving] = useState(false);
   const [confirmUnregister, setConfirmUnregister] = useState(false);
 
+  // Initialize ONLY when projectId changes (never reset user edits on background SSE project refreshes).
   useEffect(() => {
-    if (!project) return;
-    setName(project.name);
-    setFavorite(Boolean(project.favorite));
-    setDefProvider(project.defaultProvider ?? "");
-    setDefModel(project.defaultModel ?? "");
-    setDefAgent(project.defaultAgent ?? "");
+    if (!projectId) return;
+    const cur = useAppStore.getState().projects.find((p) => p.id === projectId);
+    if (!cur) return;
+    setName(cur.name);
+    setFavorite(Boolean(cur.favorite));
+    setDefProvider(cur.defaultProvider ?? "");
+    setDefModel(cur.defaultModel ?? "");
+    setDefAgent(cur.defaultAgent ?? "");
     setNewWorktreeDir("");
-  }, [project]);
+  }, [projectId]);
 
   const selectedProv = providers.find((p) => p.id === defProvider);
 

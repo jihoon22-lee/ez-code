@@ -82,6 +82,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
 
   const treeScrollRef = useRef<HTMLDivElement>(null);
   const cmHostRef = useRef<HTMLDivElement>(null);
+  const suppressDirtyRef = useRef(false);
   const cmApiRef = useRef<{
     view: {
       destroy: () => void;
@@ -90,6 +91,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     };
     reconfigureEditable: (nextEditable: boolean) => void;
     reconfigureTheme: (nextLight: boolean) => void;
+    scrollToLine: (lineNo: number) => void;
   } | null>(null);
   const editingRef = useRef(editing);
   editingRef.current = editing;
@@ -196,52 +198,38 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
 
     async function mount() {
+      const ext = file!.path.split(".").pop()?.toLowerCase() ?? "";
+      const loadLang = async (): Promise<unknown[]> => {
+        try {
+          if (["ts", "tsx", "js", "jsx", "mjs", "cjs"].includes(ext)) {
+            const { javascript } = await import("@codemirror/lang-javascript");
+            return [javascript({ typescript: ext.startsWith("ts"), jsx: ext.endsWith("x") })];
+          }
+          if (ext === "json") return [(await import("@codemirror/lang-json")).json()];
+          if (ext === "go") return [(await import("@codemirror/lang-go")).go()];
+          if (ext === "py") return [(await import("@codemirror/lang-python")).python()];
+          if (ext === "rs") return [(await import("@codemirror/lang-rust")).rust()];
+          if (ext === "css") return [(await import("@codemirror/lang-css")).css()];
+          if (ext === "html" || ext === "htm" || ext === "xml") return [(await import("@codemirror/lang-html")).html()];
+          if (ext === "md" || ext === "markdown") return [(await import("@codemirror/lang-markdown")).markdown()];
+          if (ext === "yml" || ext === "yaml") return [(await import("@codemirror/lang-yaml")).yaml()];
+        } catch { /* fallback to plain text */ }
+        return [];
+      };
+
       const [
         { Compartment, EditorState },
         { EditorView, lineNumbers, highlightActiveLine },
         { syntaxHighlighting, defaultHighlightStyle },
         { classHighlighter },
+        langExt,
       ] = await Promise.all([
         import("@codemirror/state"),
         import("@codemirror/view"),
         import("@codemirror/language"),
         import("@lezer/highlight"),
+        loadLang(),
       ]);
-
-      if (disposed) return;
-
-      const ext = file!.path.split(".").pop()?.toLowerCase() ?? "";
-      let langExt: unknown[] = [];
-      try {
-        if (["ts", "tsx", "js", "jsx", "mjs", "cjs"].includes(ext)) {
-          const { javascript } = await import("@codemirror/lang-javascript");
-          langExt = [javascript({ typescript: ext.startsWith("ts"), jsx: ext.endsWith("x") })];
-        } else if (ext === "json") {
-          const { json } = await import("@codemirror/lang-json");
-          langExt = [json()];
-        } else if (ext === "go") {
-          const { go } = await import("@codemirror/lang-go");
-          langExt = [go()];
-        } else if (ext === "py") {
-          const { python } = await import("@codemirror/lang-python");
-          langExt = [python()];
-        } else if (ext === "rs") {
-          const { rust } = await import("@codemirror/lang-rust");
-          langExt = [rust()];
-        } else if (ext === "css") {
-          const { css } = await import("@codemirror/lang-css");
-          langExt = [css()];
-        } else if (ext === "html" || ext === "htm" || ext === "xml") {
-          const { html } = await import("@codemirror/lang-html");
-          langExt = [html()];
-        } else if (ext === "md" || ext === "markdown") {
-          const { markdown } = await import("@codemirror/lang-markdown");
-          langExt = [markdown()];
-        } else if (ext === "yml" || ext === "yaml") {
-          const { yaml } = await import("@codemirror/lang-yaml");
-          langExt = [yaml()];
-        }
-      } catch { /* fallback to plain text */ }
 
       if (disposed) return;
 
@@ -284,7 +272,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
           ...(langExt as never[]),
           editableComp.of([EditorState.readOnly.of(!editingRef.current), EditorView.editable.of(editingRef.current)]),
           EditorView.updateListener.of((u) => {
-            if (u.docChanged) {
+            if (u.docChanged && !suppressDirtyRef.current) {
               setDirty(true);
             }
           }),
@@ -307,15 +295,19 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
             effects: themeComp.reconfigure(makeThemeExts(nextLight) as never),
           });
         },
+        scrollToLine: (lineNo: number) => {
+          if (lineNo <= 0 || lineNo > view.state.doc.lines) return;
+          const lineInfo = view.state.doc.line(lineNo);
+          view.dispatch({
+            selection: { anchor: lineInfo.from },
+            effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+          });
+        },
       };
 
       // Scroll and highlight target line when jumping from search!
       if (targetLine && targetLine > 0 && targetLine <= view.state.doc.lines) {
-        const lineInfo = view.state.doc.line(targetLine);
-        view.dispatch({
-          selection: { anchor: lineInfo.from },
-          effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
-        });
+        cmApiRef.current.scrollToLine(targetLine);
       }
     }
 
@@ -342,10 +334,8 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
 
   // Scroll to target line without recreating CodeMirror!
   useEffect(() => {
-    const view = cmApiRef.current?.view;
-    if (!view || !targetLine || targetLine <= 0 || targetLine > view.state.doc.lines) return;
-    const lineInfo = view.state.doc.line(targetLine);
-    view.dispatch({ selection: { anchor: lineInfo.from } });
+    if (!targetLine || targetLine <= 0) return;
+    cmApiRef.current?.scrollToLine?.(targetLine);
   }, [targetLine]);
 
   const saveEditedFile = useCallback(async () => {
@@ -476,11 +466,16 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   }, [entriesByDir, expanded, cursorByDir]);
 
   const isSearching = Boolean(query.trim());
-  const virtualCount = isSearching ? matches.length : flatTree.length;
-  const listVirtualizer = useVirtualizer({
-    count: virtualCount,
+  const searchVirtualizer = useVirtualizer({
+    count: isSearching ? matches.length : 0,
     getScrollElement: () => treeScrollRef.current,
-    estimateSize: () => (isSearching ? 44 : 29),
+    estimateSize: () => 44,
+    overscan: 10,
+  });
+  const treeVirtualizer = useVirtualizer({
+    count: isSearching ? 0 : flatTree.length,
+    getScrollElement: () => treeScrollRef.current,
+    estimateSize: () => 32,
     overscan: 10,
   });
 
@@ -589,14 +584,15 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
               ) : matches.length === 0 ? (
                 <div className="p-3 text-[12px] text-faint">검색 결과가 없습니다.</div>
               ) : (
-                <div style={{ height: `${listVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
-                  {listVirtualizer.getVirtualItems().map((vRow) => {
+                <div style={{ height: `${searchVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+                  {searchVirtualizer.getVirtualItems().map((vRow) => {
                     const m = matches[vRow.index];
+                    if (!m) return null;
                     return (
                       <div
                         key={`${m.path}:${m.line ?? vRow.index}`}
                         data-index={vRow.index}
-                        ref={listVirtualizer.measureElement}
+                        ref={searchVirtualizer.measureElement}
                         style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                       >
                         <button
@@ -616,14 +612,16 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                 </div>
               )
             ) : (
-              <div style={{ height: `${listVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
-                {listVirtualizer.getVirtualItems().map((vRow) => {
+              <div style={{ height: `${treeVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+                {treeVirtualizer.getVirtualItems().map((vRow) => {
                   const row = flatTree[vRow.index];
                   if (!row) return null;
                   if (row.kind === "more") {
                     return (
                       <div
                         key={`more:${row.dirPath}`}
+                        data-index={vRow.index}
+                        ref={treeVirtualizer.measureElement}
                         style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                       >
                         <button
@@ -643,6 +641,8 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                   return (
                     <div
                       key={entry.path}
+                      data-index={vRow.index}
+                      ref={treeVirtualizer.measureElement}
                       style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                       className={cn(
                         "group/item flex items-center rounded transition-colors",
@@ -748,8 +748,13 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                           setEditing(false);
                           setDirty(false);
                           if (cmApiRef.current && file) {
-                            const curLen = cmApiRef.current.view.state.doc.toString().length;
-                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: file.content } });
+                            suppressDirtyRef.current = true;
+                            try {
+                              const curLen = cmApiRef.current.view.state.doc.toString().length;
+                              cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: file.content } });
+                            } finally {
+                              suppressDirtyRef.current = false;
+                            }
                           }
                         }}
                       >

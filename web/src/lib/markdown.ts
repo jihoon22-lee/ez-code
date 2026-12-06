@@ -6,6 +6,11 @@ const KOREAN_BOLD_INLINE_RE = /^\*\*([^*\n]+?[)\]}'"”’`%])\*\*(?=[가-힣])/
 
 function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
   md.inline.ruler.before("emphasis", "korean_bold", (state, silent) => {
+    // Fast-path guard: skip immediately unless current char is '*' (0x2A),
+    // preventing O(N^2) substring allocations on every character.
+    if (state.src.charCodeAt(state.pos) !== 0x2a || state.src.charCodeAt(state.pos + 1) !== 0x2a) {
+      return false;
+    }
     const src = state.src.slice(state.pos);
     const match = KOREAN_BOLD_INLINE_RE.exec(src);
     if (!match) return false;
@@ -70,7 +75,11 @@ function createParser() {
     const renderEnv = env as MarkdownRenderEnv | undefined;
     const highlighted = renderEnv?.skipHighlight ? null : highlightCodeSync(code, lang);
     const body = highlighted ?? `<pre><code>${escapeHtml(code)}</code></pre>`;
-    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><button type="button" class="ez-code-copy" data-copy-code="1">복사</button></div>${body}</div>`;
+    const isShell = ["sh", "bash", "shell", "zsh", "shellscript", "console"].includes(lang.toLowerCase());
+    const runBtn = isShell
+      ? `<button type="button" class="ez-code-run" data-run-code="1" title="터미널에서 실행">실행</button>`
+      : "";
+    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><span class="ez-code-actions">${runBtn}<button type="button" class="ez-code-copy" data-copy-code="1">복사</button></span></div>${body}</div>`;
   };
 
   return md;
@@ -85,7 +94,12 @@ type ShikiHighlighter = {
 let shikiInstance: ShikiHighlighter | null = null;
 let shikiCorePromise: Promise<ShikiHighlighter | null> | null = null;
 const loadingLangs = new Set<string>();
-const shikiListeners = new Set<() => void>();
+const shikiListeners = new Map<(lang: string) => void, Set<string> | null>();
+
+// Bounded LRU cache for highlighted code blocks so streaming and re-renders
+// never re-run Shiki over unchanged fenced blocks.
+const HIGHLIGHT_CACHE_LIMIT = 256;
+const highlightCache = new Map<string, string>();
 
 const LANG_ALIASES: Record<string, string> = {
   ts: "typescript",
@@ -119,12 +133,32 @@ const LANG_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
   diff: () => import("shiki/langs/diff.mjs"),
 };
 
-function notifyShikiListeners() {
-  for (const fn of shikiListeners) fn();
+export function normalizeCodeLang(rawLang: string): string {
+  const lower = rawLang.trim().toLowerCase();
+  return LANG_ALIASES[lower] ?? lower;
 }
 
-export function subscribeShikiReady(fn: () => void): () => void {
-  shikiListeners.add(fn);
+export function extractFencedLangs(source: string): Set<string> {
+  const langs = new Set<string>();
+  const re = /^```([a-zA-Z0-9_+-]+)/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) !== null) {
+    const norm = normalizeCodeLang(m[1]);
+    if (LANG_LOADERS[norm]) langs.add(norm);
+  }
+  return langs;
+}
+
+function notifyShikiListeners(loadedLang: string) {
+  for (const [fn, wanted] of shikiListeners.entries()) {
+    if (!wanted || wanted.has(loadedLang)) {
+      fn(loadedLang);
+    }
+  }
+}
+
+export function subscribeShikiReady(fn: (lang: string) => void, wantedLangs?: Set<string> | null): () => void {
+  shikiListeners.set(fn, wantedLangs ?? null);
   return () => { shikiListeners.delete(fn); };
 }
 
@@ -144,7 +178,6 @@ function ensureShikiCore(): Promise<ShikiHighlighter | null> {
         engine: engine.createJavaScriptRegexEngine(),
       });
       shikiInstance = h as unknown as ShikiHighlighter;
-      notifyShikiListeners();
       return shikiInstance;
     })
     .catch(() => {
@@ -154,34 +187,40 @@ function ensureShikiCore(): Promise<ShikiHighlighter | null> {
   return shikiCorePromise;
 }
 
-// On-demand single-language loader: only downloads the exact grammar actually used!
+// On-demand single-language loader: only downloads the exact grammar actually used.
 function requestLanguage(lang: string) {
   const loader = LANG_LOADERS[lang];
   if (!loader || loadingLangs.has(lang)) return;
   loadingLangs.add(lang);
   void Promise.all([ensureShikiCore(), loader()])
     .then(async ([h, mod]) => {
-      if (!h) return;
+      if (!h) {
+        loadingLangs.delete(lang);
+        return;
+      }
       if (!h.getLoadedLanguages().includes(lang)) {
         await h.loadLanguage(mod.default);
       }
-      notifyShikiListeners();
+      loadingLangs.delete(lang);
+      notifyShikiListeners(lang);
     })
     .catch(() => {
       loadingLangs.delete(lang);
     });
 }
 
-// Kept for backward compatibility; only initializes when explicitly needed.
-export function ensureShikiLoaded(onReady?: () => void) {
-  if (onReady) shikiListeners.add(onReady);
-  void ensureShikiCore();
-}
-
-function highlightCodeSync(code: string, rawLang: string): string | null {
-  const normalized = LANG_ALIASES[rawLang.toLowerCase()] ?? rawLang.toLowerCase();
+export function highlightCodeSync(code: string, rawLang: string): string | null {
+  const normalized = normalizeCodeLang(rawLang);
   if (!LANG_LOADERS[normalized]) {
     return null;
+  }
+  const cacheKey = `${normalized}\u0000${code}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) {
+    // Refresh LRU position
+    highlightCache.delete(cacheKey);
+    highlightCache.set(cacheKey, cached);
+    return cached;
   }
   if (!shikiInstance) {
     requestLanguage(normalized);
@@ -193,11 +232,17 @@ function highlightCodeSync(code: string, rawLang: string): string | null {
     return null;
   }
   try {
-    return shikiInstance.codeToHtml(code, {
+    const html = shikiInstance.codeToHtml(code, {
       lang: normalized,
       themes: { dark: "tokyo-night", light: "github-light" },
       defaultColor: false,
     });
+    highlightCache.set(cacheKey, html);
+    if (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
+      const oldest = highlightCache.keys().next().value;
+      if (oldest !== undefined) highlightCache.delete(oldest);
+    }
+    return html;
   } catch {
     return null;
   }

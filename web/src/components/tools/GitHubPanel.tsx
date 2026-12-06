@@ -85,7 +85,7 @@ export function GitHubPanel({
       return;
     }
     try {
-      const res = await api<{ key: string }>("/api/sessions", {
+      const res = await api<import("../../lib/types").Session>("/api/sessions", {
         method: "POST",
         body: {
           project: projectId,
@@ -95,6 +95,14 @@ export function GitHubPanel({
           agent: prov.agents[0] || "build",
           title: `${kind === "pulls" ? "PR" : "Issue"} #${item.number}: ${item.title.slice(0, 40)}`,
         },
+      });
+      useAppStore.getState().upsertSession({
+        ...res,
+        project: res.project || projectId,
+        workspace: res.workspace || workspaceId,
+        provider: res.provider || prov.id,
+        status: res.status || "idle",
+        updated: res.updated || Date.now(),
       });
       setDraft(
         res.key,

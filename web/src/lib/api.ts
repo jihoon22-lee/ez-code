@@ -24,7 +24,15 @@ export async function api<T = unknown>(
     headers: options?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   };
-  const res = await fetch(url, init);
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    throw new ApiError(0, "서버와 연결할 수 없습니다. 네트워크 또는 Daemon 상태를 확인하세요.");
+  }
   if (res.status === 204) {
     return undefined as T;
   }

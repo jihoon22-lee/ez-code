@@ -2,9 +2,12 @@ import "./theme.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "./components/AppShell";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <AppShell />
+    <ErrorBoundary scope="ez-code">
+      <AppShell />
+    </ErrorBoundary>
   </StrictMode>,
 );

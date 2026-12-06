@@ -134,7 +134,7 @@ export interface MessageUsage {
 
 export interface Message {
   id: string;
-  role: "user" | "assistant" | "event" | "workflow";
+  role: "user" | "assistant" | "event";
   text: string;
   created?: number;
   model?: string;
@@ -232,7 +232,6 @@ export interface SurfaceBlock {
     | "badge"
     | "finding"
     | "tool"
-    | "workflow"
     | "file"
     | "diff"
     | "code"

@@ -12,12 +12,6 @@ import { Button, Input, Select } from "../../ui/primitives";
 
 type CollabAction = "review" | "compare" | "handoff" | "worktree";
 
-function randomHex32(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 export function CollaborateModal() {
   const sessionKey = useUI((s) => s.collaborateSessionKey);
   const setSessionKey = useUI((s) => s.setCollaborateSessionKey);
@@ -44,15 +38,20 @@ export function CollaborateModal() {
     return others.length > 0 ? others : onlineProviders;
   }, [onlineProviders, session]);
 
+  // Initialize ONLY when collaborate modal opens for a session (never wipe user input on background SSE ticks).
   useEffect(() => {
-    if (!session) return;
-    const def = otherProviders[0] ?? onlineProviders[0];
+    if (!sessionKey) return;
+    const { sessions: curSessions, providers: curProviders } = useAppStore.getState();
+    const curSession = curSessions.find((s) => s.key === sessionKey);
+    const curOnline = curProviders.filter((p) => p.lifecycle === "running" && p.health?.api);
+    const curOthers = curSession ? curOnline.filter((p) => p.id !== curSession.provider) : curOnline;
+    const def = (curOthers.length > 0 ? curOthers[0] : curOnline[0]) ?? curOnline[0];
     setTargetProvider(def?.id ?? "");
     setTargetModel(def?.defaultModel || def?.models[0] || "");
     setBranchName(`feat/parallel-${Math.random().toString(36).slice(2, 6)}`);
     setPromptText("");
     setAction("review");
-  }, [session, otherProviders, onlineProviders]);
+  }, [sessionKey]);
 
   const provider = onlineProviders.find((p) => p.id === targetProvider) ?? onlineProviders[0];
 
@@ -77,7 +76,7 @@ export function CollaborateModal() {
           {
             method: "POST",
             body: {
-              requestId: randomHex32(),
+              requestId: newRequestID(),
               branch: branchName.trim() || undefined,
             },
           },
@@ -92,7 +91,7 @@ export function CollaborateModal() {
         worktree: `[워크트리 ${branchName.trim() || "병렬"}] ${session.title}`,
       };
 
-      const created = await api<{ key: string }>("/api/sessions", {
+      const created = await api<import("../../lib/types").Session>("/api/sessions", {
         method: "POST",
         body: {
           project: session.project,
@@ -102,6 +101,16 @@ export function CollaborateModal() {
           agent: action === "review" && provider.agents.includes("plan") ? "plan" : provider.agents[0] || "build",
           title: titles[action],
         },
+      });
+      useAppStore.getState().upsertSession({
+        ...created,
+        project: created.project || session.project,
+        workspace: created.workspace || targetWorkspace,
+        provider: created.provider || provider.id,
+        model: created.model || targetModel,
+        title: created.title || titles[action],
+        status: created.status || "idle",
+        updated: created.updated || Date.now(),
       });
 
       let lastUserMsg = "";
@@ -147,7 +156,12 @@ export function CollaborateModal() {
       }
 
       setSessionKey(null);
-      openSession(created.key);
+      // Auto-open side-by-side split view for Compare & Git Review on desktop!
+      if ((action === "compare" || action === "review") && window.innerWidth >= 768) {
+        openSession(created.key, "right");
+      } else {
+        openSession(created.key);
+      }
       toast(`${provider.name}에서 협업 세션을 열었습니다`, "success");
     } catch (err) {
       toast("협업 세션 실행 실패", "error", err instanceof ApiError ? err.message : undefined);

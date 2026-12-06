@@ -27,7 +27,12 @@ import type {
 } from "../lib/types";
 import { cn, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
 import { StreamText } from "../stream-text";
-import { streamBus, useAppStore } from "../store/app-store";
+import {
+  getCachedSessionDetail,
+  setCachedSessionDetail,
+  streamBus,
+  useAppStore,
+} from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { Badge, Button, Input } from "../ui/primitives";
@@ -69,9 +74,10 @@ export function ChatPane({
   );
   const provider = useMemo(() => providers.find((p) => p.id === session.provider), [providers, session.provider]);
 
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [olderCursor, setOlderCursor] = useState<string>("");
-  const [loading, setLoading] = useState(true);
+  const cachedInit = useMemo(() => getCachedSessionDetail(session.key), [session.key]);
+  const [messages, setMessages] = useState<Message[]>(() => cachedInit?.messages ?? []);
+  const [olderCursor, setOlderCursor] = useState<string>(() => cachedInit?.olderCursor ?? "");
+  const [loading, setLoading] = useState(() => !cachedInit);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   // Live streaming overlays (never mutate canonical messages directly)
@@ -81,9 +87,9 @@ export function ChatPane({
   const textBufRef = useRef(new StreamText());
   const reasoningBufRef = useRef(new StreamText());
 
-  const [surfaces, setSurfaces] = useState<GeneratedSurfaceEntry[]>([]);
+  const [surfaces, setSurfaces] = useState<GeneratedSurfaceEntry[]>(() => cachedInit?.surfaces ?? []);
   const [planOpen, setPlanOpen] = useState(false);
-  const [plan, setPlan] = useState<PlanState>({ revision: 0, items: [] });
+  const [plan, setPlan] = useState<PlanState>(() => cachedInit?.plan ?? { revision: 0, items: [] });
   const [newPlanText, setNewPlanText] = useState("");
 
   // Inline title rename state
@@ -107,39 +113,64 @@ export function ChatPane({
     [attention, session.key],
   );
 
+  const msgSeqRef = useRef(0);
+  const surfSeqRef = useRef(0);
+  const planSeqRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const wasRunningRef = useRef(running);
+
   const fetchMessages = useCallback(
     async (opts?: { silent?: boolean }) => {
+      const seq = ++msgSeqRef.current;
+      const ac = new AbortController();
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = ac;
       if (!opts?.silent) setLoading(true);
       try {
         const res = await api<{ messages?: Message[]; next?: string; older?: string }>(
           `/api/sessions/${encodeURIComponent(session.key)}/messages?timeline=1`,
+          { signal: ac.signal },
         );
-        setMessages(res.messages ?? []);
-        setOlderCursor(res.older ?? res.next ?? "");
-      } catch {
-        // Provider might be offline; keep existing list
+        if (seq !== msgSeqRef.current) return;
+        const nextMsgs = res.messages ?? [];
+        const nextOlder = res.older ?? res.next ?? "";
+        setMessages(nextMsgs);
+        setOlderCursor(nextOlder);
+        setCachedSessionDetail(session.key, { messages: nextMsgs, olderCursor: nextOlder });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        // Provider might be offline; keep existing cached list
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (seq === msgSeqRef.current && !opts?.silent) setLoading(false);
       }
     },
     [session.key],
   );
 
   const fetchSurfaces = useCallback(async () => {
+    const seq = ++surfSeqRef.current;
     try {
       const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
         `/api/sessions/${encodeURIComponent(session.key)}/surfaces`,
       );
-      setSurfaces(res.surfaces ?? []);
+      if (seq !== surfSeqRef.current) return;
+      const next = res.surfaces ?? [];
+      setSurfaces(next);
+      setCachedSessionDetail(session.key, { surfaces: next });
     } catch { /* ignore */ }
   }, [session.key]);
 
   const fetchPlan = useCallback(async () => {
+    const seq = ++planSeqRef.current;
     try {
       const res = await api<{ plan?: PlanState }>(
         `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`,
       );
-      if (res.plan) setPlan(res.plan);
+      if (seq !== planSeqRef.current) return;
+      if (res.plan) {
+        setPlan(res.plan);
+        setCachedSessionDetail(session.key, { plan: res.plan });
+      }
     } catch { /* ignore */ }
   }, [session.key]);
 
@@ -150,14 +181,21 @@ export function ChatPane({
     setLiveReasoning(null);
     setLiveTools({});
     stickToBottomRef.current = true;
-    void fetchMessages();
+    const cached = getCachedSessionDetail(session.key);
+    void fetchMessages({ silent: Boolean(cached) });
     void fetchSurfaces();
     void fetchPlan();
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
   }, [session.key, fetchMessages, fetchSurfaces, fetchPlan]);
 
-  // Clear live buffers when run completes and refresh canonical messages
+  // Clear live buffers and refresh canonical messages ONLY when transitioning running -> idle
+  // (eliminates duplicate initial fetches on idle session mount).
   useEffect(() => {
-    if (!running) {
+    const prev = wasRunningRef.current;
+    wasRunningRef.current = running;
+    if (prev && !running) {
       textBufRef.current = new StreamText();
       reasoningBufRef.current = new StreamText();
       setLiveText(null);
@@ -166,7 +204,7 @@ export function ChatPane({
       void fetchMessages({ silent: true });
       void fetchSurfaces();
     }
-  }, [running, session.status, fetchMessages, fetchSurfaces]);
+  }, [running, fetchMessages, fetchSurfaces]);
 
   // Subscribe to per-session SSE stream bus (zero app-wide re-renders, 50ms delta batching!)
   useEffect(() => {
@@ -279,11 +317,18 @@ export function ChatPane({
     };
   }, [session.key, fetchMessages, fetchSurfaces, fetchPlan]);
 
+  const liveToolMessageId = useMemo(() => {
+    for (const t of Object.values(liveTools)) {
+      if (t.messageID) return t.messageID;
+    }
+    return "";
+  }, [liveTools]);
+
   // Merge live streaming deltas cleanly into display list
   const displayMessages = useMemo(() => {
     const list = [...messages];
     if (liveText || liveReasoning || Object.keys(liveTools).length > 0) {
-      const targetId = liveText?.id || liveReasoning?.id || "live-streaming";
+      const targetId = liveText?.id || liveReasoning?.id || liveToolMessageId || "live-streaming";
       const idx = list.findIndex((m) => m.id === targetId);
       const liveParts = [
         ...(liveReasoning ? [{ id: "live-reason", kind: "reasoning", status: "streaming", detail: liveReasoning.text }] : []),
@@ -352,45 +397,86 @@ export function ChatPane({
     return list;
   }, [messages, liveText, liveReasoning, liveTools]);
 
+  const lastScrollTopRef = useRef(0);
+  const autoScrollingRef = useRef(false);
+
   // Auto-follow bottom during streaming when user hasn't scrolled up
   useEffect(() => {
     if (!stickToBottomRef.current) return;
     const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [displayMessages.length, liveText?.text, liveReasoning?.text]);
+    if (!el) return;
+    autoScrollingRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    const raf = window.requestAnimationFrame(() => {
+      if (stickToBottomRef.current && scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        lastScrollTopRef.current = scrollRef.current.scrollTop;
+      }
+      autoScrollingRef.current = false;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [displayMessages.length, liveText?.text, liveReasoning?.text, liveTools, sessionAttention.length]);
 
   function onScroll() {
     const el = scrollRef.current;
     if (!el) return;
-    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const prevTop = lastScrollTopRef.current;
+    const curTop = el.scrollTop;
+    lastScrollTopRef.current = curTop;
+    if (autoScrollingRef.current) return;
+    const dist = el.scrollHeight - curTop - el.clientHeight;
     const nearBottom = dist < 100;
-    stickToBottomRef.current = nearBottom;
-    setShowScrollBtn(!nearBottom);
+    // Only disengage stickToBottom if the user actually scrolled UP (not when content grew downward!)
+    if (nearBottom) {
+      stickToBottomRef.current = true;
+      setShowScrollBtn(false);
+    } else if (curTop < prevTop - 4) {
+      stickToBottomRef.current = false;
+      setShowScrollBtn(true);
+    }
   }
 
   function scrollToBottom() {
     const el = scrollRef.current;
     if (!el) return;
     stickToBottomRef.current = true;
+    autoScrollingRef.current = true;
     el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
     setShowScrollBtn(false);
+    window.requestAnimationFrame(() => { autoScrollingRef.current = false; });
   }
 
   async function loadOlder() {
     if (!olderCursor || loadingOlder) return;
     setLoadingOlder(true);
+    const el = scrollRef.current;
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    const reqKey = session.key;
     try {
       const res = await api<{ messages?: Message[]; next?: string; older?: string }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/messages?timeline=1&cursor=${encodeURIComponent(olderCursor)}`,
+        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(olderCursor)}`,
       );
+      if (reqKey !== session.key) return;
       const older = res.messages ?? [];
       setMessages((prev) => {
         const seen = new Set(prev.map((m) => m.id));
-        return [...older.filter((m) => !seen.has(m.id)), ...prev];
+        const merged = [...older.filter((m) => !seen.has(m.id)), ...prev];
+        setCachedSessionDetail(reqKey, { messages: merged, olderCursor: res.older ?? res.next ?? "" });
+        return merged;
       });
       setOlderCursor(res.older ?? res.next ?? "");
+      if (el) {
+        window.requestAnimationFrame(() => {
+          const delta = el.scrollHeight - prevHeight;
+          if (delta > 0) {
+            el.scrollTop = prevTop + delta;
+            lastScrollTopRef.current = el.scrollTop;
+          }
+        });
+      }
     } finally {
       setLoadingOlder(false);
     }
@@ -438,13 +524,13 @@ export function ChatPane({
     return map;
   }, [sessionAttention]);
 
-  const liveTargetId = liveText?.id || liveReasoning?.id || (Object.keys(liveTools).length > 0 ? "live-streaming" : "");
-  const shouldVirtualize = displayMessages.length > 30;
+  const liveTargetId = liveText?.id || liveReasoning?.id || liveToolMessageId || (Object.keys(liveTools).length > 0 ? "live-streaming" : "");
+  // Unified virtualizer across all message counts (no >30 remount cliff).
   const rowVirtualizer = useVirtualizer({
-    count: shouldVirtualize ? displayMessages.length : 0,
+    count: displayMessages.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 140,
-    overscan: 6,
+    overscan: 8,
   });
   const handleSurfaceUpdated = useCallback(() => {
     void fetchSurfaces();
@@ -508,20 +594,17 @@ export function ChatPane({
       const msgIdx = searchMatchIndices[wrapped];
       const msg = displayMessages[msgIdx];
       if (!msg) return;
-      if (shouldVirtualize) {
-        rowVirtualizer.scrollToIndex(msgIdx, { align: "center" });
-      } else {
-        const el = scrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(msg.id)}"]`);
-        el?.scrollIntoView({ block: "center" });
-      }
+      rowVirtualizer.scrollToIndex(msgIdx, { align: "center" });
     },
-    [searchMatchIndices, displayMessages, shouldVirtualize, rowVirtualizer],
+    [searchMatchIndices, displayMessages, rowVirtualizer],
   );
 
   useEffect(() => {
     if (!focused) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        const active = document.activeElement as HTMLElement | null;
+        if (active?.closest(".cm-editor, .xterm, [role='dialog']")) return;
         e.preventDefault();
         setSearchOpen(true);
         window.setTimeout(() => searchInputRef.current?.focus(), 0);
@@ -589,7 +672,11 @@ export function ChatPane({
                     value={titleDraft}
                     onChange={(e) => setTitleDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Escape") setEditingTitle(false); }}
-                    onBlur={() => setEditingTitle(false)}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) {
+                        setEditingTitle(false);
+                      }
+                    }}
                     autoFocus
                     className="h-6 px-1.5 rounded bg-bg border border-accent text-[12.5px] font-semibold text-text outline-none w-40 sm:w-56"
                   />
@@ -834,10 +921,11 @@ export function ChatPane({
                 ))}
               </div>
             </div>
-          ) : shouldVirtualize ? (
+          ) : (
             <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
               {rowVirtualizer.getVirtualItems().map((vRow) => {
                 const msg = displayMessages[vRow.index];
+                if (!msg) return null;
                 return (
                   <div
                     key={msg.id}
@@ -866,21 +954,6 @@ export function ChatPane({
                 );
               })}
             </div>
-          ) : (
-            displayMessages.map((msg) => (
-              <MessageTurn
-                key={msg.id}
-                message={msg}
-                assistantLabel={provider?.name ?? session.provider}
-                workspaceId={session.workspace}
-                surfaces={surfacesByMsg.get(msg.id) ?? EMPTY_SURFACES}
-                attentionItems={attentionByMsg.get(msg.id) ?? EMPTY_ATTENTION}
-                streaming={running && msg.id === liveTargetId}
-                highlighted={Boolean(activeMatchMsgId && msg.id === activeMatchMsgId)}
-                onRetry={handleRetryMessage}
-                onSurfaceUpdated={handleSurfaceUpdated}
-              />
-            ))
           )}
 
           {/* Unattached session-level attention requests */}

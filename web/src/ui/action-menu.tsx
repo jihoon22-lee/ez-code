@@ -8,7 +8,6 @@ export interface MenuEntry {
   danger?: boolean;
   disabled?: boolean;
   shortcut?: string;
-  separator?: boolean;
   onSelect: () => void;
 }
 
@@ -28,7 +27,7 @@ export function ActionMenu({
         <DropdownMenu.Content
           align={align}
           sideOffset={4}
-          className="z-50 min-w-[176px] rounded-lg bg-panel border border-border2 shadow-xl p-1 text-[12.5px] text-text outline-none"
+          className="z-50 min-w-[176px] max-h-[min(60vh,360px)] overflow-y-auto rounded-lg bg-panel border border-border2 shadow-xl p-1 text-[12.5px] text-text outline-none"
         >
           {items.map((item, idx) =>
             item === "separator" ? (

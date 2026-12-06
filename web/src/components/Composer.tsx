@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -91,22 +91,37 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
 
+  // Reset per-session attachments & references when switching sessions
+  useEffect(() => {
+    setAttachments([]);
+    setReferences([]);
+    setAcQuery(null);
+  }, [session.key]);
+
   // Load workspace catalog once per session/workspace for @ / autocomplete
   useEffect(() => {
     if (offline) return;
-    let alive = true;
+    const ac = new AbortController();
     Promise.all([
       api<{ agent?: { id: string; name: string }[]; command?: { id: string; name: string }[]; skill?: { id: string; name: string }[] }>(
         `/api/sessions/${encodeURIComponent(session.key)}/native-choices`,
-      ).catch(() => null),
-      api<{ commands?: { name: string; description?: string }[]; skills?: { name: string; description?: string }[]; agents?: { name: string; description?: string }[] }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/extensions`,
+        { signal: ac.signal },
       ).catch(() => null),
       api<{ entries?: { path: string; kind: string }[] }>(
         `/api/workspaces/${encodeURIComponent(session.workspace)}/files?limit=200`,
+        { signal: ac.signal },
       ).catch(() => null),
-    ]).then(([nativeChoices, ext, filesRes]) => {
-      if (!alive) return;
+    ]).then(async ([nativeChoices, filesRes]) => {
+      if (ac.signal.aborted) return;
+      type ExtResp = { commands?: { name: string; description?: string }[]; skills?: { name: string; description?: string }[]; agents?: { name: string; description?: string }[] };
+      let ext: ExtResp | null = null;
+      if (!nativeChoices) {
+        ext = await api<ExtResp>(
+          `/api/sessions/${encodeURIComponent(session.key)}/extensions`,
+          { signal: ac.signal },
+        ).catch(() => null);
+        if (ac.signal.aborted) return;
+      }
       const commands = nativeChoices?.command
         ? nativeChoices.command.map((c) => ({ id: c.id, name: c.name }))
         : (ext?.commands ?? []).map((c) => ({ id: c.name, name: c.name, description: c.description }));
@@ -123,20 +138,23 @@ export function Composer({
         files: (filesRes?.entries ?? []).filter((e) => e.kind === "file").map((e) => e.path),
       });
     });
-    return () => { alive = false; };
+    return () => { ac.abort(); };
   }, [session.key, session.workspace, offline]);
 
   // Fetch queue on session change / status change / mutation
-  const refreshQueue = async () => {
+  const queueSeqRef = useRef(0);
+  const refreshQueue = useCallback(async () => {
+    const seq = ++queueSeqRef.current;
     try {
       const raw = await api<unknown>(`/api/sessions/${encodeURIComponent(session.key)}/queue`);
+      if (seq !== queueSeqRef.current) return;
       setQueue(parseQueueResponse(raw));
     } catch { /* ignore */ }
-  };
+  }, [session.key]);
 
   useEffect(() => {
     void refreshQueue();
-  }, [session.key, session.status]);
+  }, [refreshQueue, session.status]);
 
   // Compute autocomplete suggestions
   const acItems = useMemo(() => {
@@ -186,8 +204,9 @@ export function Composer({
 
   async function addFiles(fileList: FileList | File[]) {
     const files = Array.from(fileList);
+    let currentCount = attachments.length;
     for (const file of files) {
-      if (attachments.length >= 8) {
+      if (currentCount >= 8) {
         toast("첨부 파일은 최대 8개까지 가능합니다", "error");
         break;
       }
@@ -202,18 +221,23 @@ export function Composer({
         reader.readAsDataURL(file);
       }).catch(() => "");
       if (!dataUrl) continue;
+      currentCount++;
       const base64 = dataUrl.split(",")[1] ?? "";
       const mime = file.type || "text/plain";
-      setAttachments((prev) => [
-        ...prev,
-        {
-          id: requestId(),
-          name: file.name,
-          mime,
-          data: base64,
-          previewUrl: mime.startsWith("image/") ? dataUrl : undefined,
-        },
-      ]);
+      setAttachments((prev) =>
+        prev.length >= 8
+          ? prev
+          : [
+              ...prev,
+              {
+                id: requestId(),
+                name: file.name,
+                mime,
+                data: base64,
+                previewUrl: mime.startsWith("image/") ? dataUrl : undefined,
+              },
+            ],
+      );
     }
   }
 
@@ -252,31 +276,47 @@ export function Composer({
 
   async function send() {
     const text = draft.trim();
-    if (!text || submitting || offline || !provider) return;
+    const pendingAttachments = attachments;
+    const pendingRefs = references;
+    if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
     setSubmitting(true);
     try {
       // Queue mode while running
       if (running && runningSendMode === "queue") {
-        await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
-          method: "POST",
-          body: buildQueueMutation({
-            id: requestId(),
-            session,
-            epoch: provider.epoch,
-            generation,
-            action: "add",
-            text,
-          }),
-        });
+        if (pendingAttachments.length > 0) {
+          toast("실행 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
+          return;
+        }
+        const refPrefix = pendingRefs.length > 0 ? pendingRefs.map((r) => `@${r.value}`).join(" ") + " " : "";
+        const queuedText = `${refPrefix}${text}`.trim();
+        if (!queuedText) return;
+        const sentDraft = draft;
         clearDraft(session.key);
         setReferences([]);
+        try {
+          await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
+            method: "POST",
+            body: buildQueueMutation({
+              id: requestId(),
+              session,
+              epoch: provider.epoch,
+              generation,
+              action: "add",
+              text: queuedText,
+            }),
+          });
+        } catch (err) {
+          if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+          setReferences(pendingRefs);
+          throw err;
+        }
         await refreshQueue();
         toast("대기열에 추가했습니다", "info");
         return;
       }
 
       // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
-      const refsToSend: { kind: "file" | "agent" | "skill" | "command"; value: string }[] = [...references];
+      const refsToSend: { kind: "file" | "agent" | "skill" | "command"; value: string }[] = [...pendingRefs];
       let promptText = text;
       if (!running && text.startsWith("/")) {
         const [cmdToken, ...rest] = text.slice(1).split(/\s+/);
@@ -287,6 +327,11 @@ export function Composer({
         }
       }
 
+      const sentDraft = draft;
+      clearDraft(session.key);
+      setAttachments([]);
+      setReferences([]);
+
       // Standard prompt or Steer while running
       const body = buildNativePromptBody({
         text: promptText,
@@ -294,14 +339,19 @@ export function Composer({
         session,
         epoch: provider.epoch,
         generation,
-        attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
+        attachments: pendingAttachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
         references: refsToSend,
         delivery: running && runningSendMode === "steer" ? "steer" : undefined,
       });
-      await api(`/api/sessions/${encodeURIComponent(session.key)}/prompt`, { method: "POST", body });
-      clearDraft(session.key);
-      setAttachments([]);
-      setReferences([]);
+      try {
+        await api(`/api/sessions/${encodeURIComponent(session.key)}/prompt`, { method: "POST", body });
+      } catch (err) {
+        // Restore draft/attachments only if the user hasn't started typing a new message
+        if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+        setAttachments((prev) => (prev.length === 0 ? pendingAttachments : prev));
+        setReferences((prev) => (prev.length === 0 ? pendingRefs : prev));
+        throw err;
+      }
       onSent?.();
     } catch (err) {
       toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -380,7 +430,11 @@ export function Composer({
       {/* Composer Box */}
       <div
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setDragging(false);
+          }
+        }}
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);

@@ -12,7 +12,7 @@ export default defineConfig({
           if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/scheduler/") || id.includes("/zustand/")) {
             return "react-vendor";
           }
-          if (id.includes("/@radix-ui/") || id.includes("/cmdk/")) {
+          if (id.includes("/@radix-ui/")) {
             return "radix-ui";
           }
           if (id.includes("/markdown-it/") || id.includes("/linkify-it/") || id.includes("/mdurl/") || id.includes("/uc.micro/")) {

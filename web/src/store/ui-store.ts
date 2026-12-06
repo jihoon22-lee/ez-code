@@ -196,11 +196,13 @@ export const useUI = create<UIState>()(
       openSession: (key, pane) =>
         set((s) => {
           const tabs = s.openTabs.includes(key) ? s.openTabs : [...s.openTabs, key];
+          const wantsRightSplit = pane === "right" && Boolean(s.activeSessionLeft) && s.activeSessionLeft !== key;
           const targetPane: FocusedPane = pane ?? (s.splitMode ? s.focusedPane : "left");
-          if (targetPane === "right" && s.splitMode) {
+          if (targetPane === "right" && (s.splitMode || wantsRightSplit)) {
             return {
               mainView: "session",
               openTabs: tabs,
+              splitMode: true,
               activeSessionRight: key,
               focusedPane: "right",
               mobileNavOpen: false,
@@ -290,9 +292,9 @@ export const useUI = create<UIState>()(
       setDraft: (sessionKey, text) =>
         set((s) => {
           const next = { ...s.drafts };
-          if (!text) {
-            delete next[sessionKey];
-          } else {
+          // Always delete first so re-inserting refreshes MRU order (true LRU eviction).
+          delete next[sessionKey];
+          if (text) {
             next[sessionKey] = text;
             const keys = Object.keys(next);
             if (keys.length > 40) {

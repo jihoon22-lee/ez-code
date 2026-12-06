@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
 import type {
   AttentionItem,
+  GeneratedSurfaceEntry,
   LiveToolUpdate,
+  Message,
   Project,
   Provider,
   Session,
@@ -23,7 +25,7 @@ export interface StreamSnapshotPayload {
   key: string;
   providerEpoch?: string;
   id: string;
-  role?: "assistant" | "user" | "event" | "workflow";
+  role?: "assistant" | "user" | "event";
   text: string;
   truncated?: boolean;
   unverified?: boolean;
@@ -35,6 +37,53 @@ export interface SessionDetailNotice {
   providerEpoch?: string;
 }
 
+export interface WorkspaceChangedEvent {
+  workspace: string;
+  kinds: string[];
+  branch?: string;
+}
+
+export interface CachedSessionDetail {
+  messages: Message[];
+  olderCursor: string;
+  surfaces: GeneratedSurfaceEntry[];
+  plan: { revision: number; items: { text: string; done: boolean }[] } | null;
+  updatedAt: number;
+}
+
+const SESSION_CACHE_LIMIT = 32;
+const sessionDetailCache = new Map<string, CachedSessionDetail>();
+
+export function getCachedSessionDetail(key: string): CachedSessionDetail | undefined {
+  const hit = sessionDetailCache.get(key);
+  if (!hit) return undefined;
+  // Refresh LRU order
+  sessionDetailCache.delete(key);
+  sessionDetailCache.set(key, hit);
+  return hit;
+}
+
+export function setCachedSessionDetail(key: string, patch: Partial<CachedSessionDetail>) {
+  const prev = sessionDetailCache.get(key) ?? {
+    messages: [],
+    olderCursor: "",
+    surfaces: [],
+    plan: null,
+    updatedAt: 0,
+  };
+  const next: CachedSessionDetail = { ...prev, ...patch, updatedAt: Date.now() };
+  sessionDetailCache.delete(key);
+  sessionDetailCache.set(key, next);
+  if (sessionDetailCache.size > SESSION_CACHE_LIMIT) {
+    const oldest = sessionDetailCache.keys().next().value;
+    if (oldest) sessionDetailCache.delete(oldest);
+  }
+}
+
+export function deleteCachedSessionDetail(key: string) {
+  sessionDetailCache.delete(key);
+}
+
 type StreamListeners = {
   textSnapshot: Set<(e: StreamSnapshotPayload) => void>;
   textDelta: Set<(e: StreamDeltaPayload) => void>;
@@ -42,7 +91,7 @@ type StreamListeners = {
   toolUpdate: Set<(e: LiveToolUpdate) => void>;
   detail: Set<(e: SessionDetailNotice) => void>;
   surface: Set<(e: { session: string; id: string }) => void>;
-  workflow: Set<() => void>;
+  workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   resync: Set<() => void>;
 };
 
@@ -53,7 +102,7 @@ const listeners: StreamListeners = {
   toolUpdate: new Set(),
   detail: new Set(),
   surface: new Set(),
-  workflow: new Set(),
+  workspaceChanged: new Set(),
   resync: new Set(),
 };
 
@@ -82,9 +131,9 @@ export const streamBus = {
     listeners.surface.add(fn);
     return () => { listeners.surface.delete(fn); };
   },
-  onWorkflow(fn: () => void) {
-    listeners.workflow.add(fn);
-    return () => { listeners.workflow.delete(fn); };
+  onWorkspaceChanged(fn: (e: WorkspaceChangedEvent) => void) {
+    listeners.workspaceChanged.add(fn);
+    return () => { listeners.workspaceChanged.delete(fn); };
   },
   onResync(fn: () => void) {
     listeners.resync.add(fn);
@@ -92,60 +141,127 @@ export const streamBus = {
   },
 };
 
+function indexSessions(sessions: Session[]): Record<string, Session> {
+  const byKey: Record<string, Session> = {};
+  for (const s of sessions) byKey[s.key] = s;
+  return byKey;
+}
+
+function compareSessions(a: Session, b: Session): number {
+  return (b.updated ?? 0) - (a.updated ?? 0) || a.key.localeCompare(b.key);
+}
+
 interface AppState {
   authState: "checking" | "unauthenticated" | "authenticated";
   bootstrapError: string;
   connected: boolean;
   generation: string;
-  cloneRoot: string;
   projects: Project[];
   providers: Provider[];
   sessions: Session[];
+  sessionsByKey: Record<string, Session>;
   attention: AttentionItem[];
-  attentionRevision: number;
   bootstrap: () => Promise<void>;
+  refreshState: () => Promise<void>;
   refreshAttention: () => Promise<void>;
   applySnapshot: (snap: StateSnapshot) => void;
+  upsertSession: (row: Session) => void;
+  removeSessionLocal: (key: string) => void;
   setConnected: (connected: boolean) => void;
   setAuthState: (authState: AppState["authState"]) => void;
 }
 
 let activeES: EventSource | null = null;
+let activeClientId = "";
 let subscribedKeysSig = "";
 let reconnectTimer: number | null = null;
+let hasReceivedSnapshot = false;
+
+function generateStreamClientId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sse-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   authState: "checking",
   bootstrapError: "",
   connected: false,
   generation: "",
-  cloneRoot: "",
   projects: [],
   providers: [],
   sessions: [],
+  sessionsByKey: {},
   attention: [],
-  attentionRevision: 0,
 
   setConnected: (connected) => set({ connected }),
   setAuthState: (authState) => set({ authState }),
 
-  applySnapshot: (snap) =>
+  applySnapshot: (snap) => {
+    if (!snap || typeof snap !== "object") return;
+    const sessions = Array.isArray(snap.sessions) ? snap.sessions : get().sessions;
     set({
-      generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? "",
-      cloneRoot: snap.cloneRoot ?? "",
-      projects: snap.projects ?? [],
-      providers: snap.providers ?? [],
-      sessions: snap.sessions ?? [],
+      generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
+      projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
+      providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
+      sessions,
+      sessionsByKey: indexSessions(sessions),
       connected: true,
+    });
+  },
+
+  upsertSession: (row) =>
+    set((s) => {
+      const prev = s.sessionsByKey[row.key];
+      const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
+      const idx = s.sessions.findIndex((x) => x.key === row.key);
+      if (idx >= 0) {
+        const orderUnchanged =
+          prev &&
+          (prev.updated ?? 0) === (row.updated ?? 0) &&
+          (idx === 0 || compareSessions(s.sessions[idx - 1], row) <= 0) &&
+          (idx === s.sessions.length - 1 || compareSessions(row, s.sessions[idx + 1]) <= 0);
+        const next = s.sessions.slice();
+        next[idx] = row;
+        if (!orderUnchanged) {
+          next.sort(compareSessions);
+        }
+        return { sessions: next, sessionsByKey };
+      }
+      const next = [row, ...s.sessions];
+      next.sort(compareSessions);
+      return { sessions: next, sessionsByKey };
     }),
+
+  removeSessionLocal: (key) =>
+    set((s) => {
+      deleteCachedSessionDetail(key);
+      if (!(key in s.sessionsByKey)) return s;
+      const sessionsByKey = { ...s.sessionsByKey };
+      delete sessionsByKey[key];
+      return {
+        sessions: s.sessions.filter((x) => x.key !== key),
+        sessionsByKey,
+      };
+    }),
+
+  refreshState: async () => {
+    try {
+      const snap = await api<StateSnapshot>("/api/state");
+      get().applySnapshot(snap);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        disconnectEventStream();
+        set({ authState: "unauthenticated", connected: false });
+      }
+    }
+  },
 
   refreshAttention: async () => {
     try {
-      const res = await api<{ items?: AttentionItem[]; revision?: number }>("/api/attention");
-      set({
-        attention: res.items ?? [],
-        attentionRevision: res.revision ?? get().attentionRevision + 1,
-      });
+      const res = await api<{ items?: AttentionItem[] }>("/api/attention");
+      set({ attention: res.items ?? [] });
     } catch {
       // Ignore transient refresh failures; SSE will retry
     }
@@ -171,16 +287,46 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
+function notifyResyncListeners() {
+  for (const fn of listeners.resync) fn();
+}
+
 export function connectEventStream(sessionKeys: string[]) {
   const unique = Array.from(new Set(sessionKeys.filter(Boolean))).slice(0, 2);
   const sig = unique.join("|");
   if (activeES && sig === subscribedKeysSig) {
     return;
   }
+
+  // Keep the existing EventSource alive and update watched session keys dynamically
+  // via PUT /api/events/subscription (zero teardown, zero redundant snapshot storm).
+  if (activeES && activeES.readyState === EventSource.OPEN && activeClientId) {
+    const prevSig = subscribedKeysSig;
+    subscribedKeysSig = sig;
+    void api("/api/events/subscription", {
+      method: "PUT",
+      body: { clientId: activeClientId, sessions: unique },
+    }).catch(() => {
+      // Fallback to clean reconnect if daemon restarted or stream wasn't registered.
+      if (subscribedKeysSig === sig) {
+        subscribedKeysSig = prevSig;
+        disconnectEventStream();
+        connectEventStream(unique);
+      }
+    });
+    return;
+  }
+
   disconnectEventStream();
   subscribedKeysSig = sig;
+  activeClientId = generateStreamClientId();
+  hasReceivedSnapshot = false;
 
-  const params = new URLSearchParams({ multiplex: "1", textDelta: "1" });
+  const params = new URLSearchParams({
+    multiplex: "1",
+    textDelta: "1",
+    clientId: activeClientId,
+  });
   for (const key of unique) {
     params.append("session", key);
   }
@@ -194,55 +340,70 @@ export function connectEventStream(sessionKeys: string[]) {
 
   es.addEventListener("snapshot", (ev) => {
     try {
-      const snap = JSON.parse((ev as MessageEvent).data) as StateSnapshot;
-      useAppStore.getState().applySnapshot(snap);
-      void useAppStore.getState().refreshAttention();
+      const snap = JSON.parse((ev as MessageEvent).data) as StateSnapshot | null;
+      if (snap && typeof snap === "object" && Array.isArray(snap.projects)) {
+        useAppStore.getState().applySnapshot(snap);
+        void useAppStore.getState().refreshAttention();
+      }
+      // On reconnects (after initial snapshot), notify open ChatPanes to reconcile canonical history.
+      if (hasReceivedSnapshot) {
+        notifyResyncListeners();
+      }
+      hasReceivedSnapshot = true;
     } catch { /* ignore malformed frame */ }
   });
 
   es.addEventListener("resync", (ev) => {
     try {
-      const snap = JSON.parse((ev as MessageEvent).data) as StateSnapshot;
-      useAppStore.getState().applySnapshot(snap);
+      const payload = JSON.parse((ev as MessageEvent).data) as StateSnapshot | { key?: string; revision?: number } | null;
+      // Backend emits `resync` with `data: null` (global resync) or `{ key, revision }`.
+      if (payload && typeof payload === "object" && Array.isArray((payload as StateSnapshot).projects)) {
+        useAppStore.getState().applySnapshot(payload as StateSnapshot);
+      } else {
+        void useAppStore.getState().refreshState();
+      }
       void useAppStore.getState().refreshAttention();
-      for (const fn of listeners.resync) fn();
-    } catch { /* ignore malformed frame */ }
+      notifyResyncListeners();
+    } catch {
+      void useAppStore.getState().refreshState();
+      void useAppStore.getState().refreshAttention();
+      notifyResyncListeners();
+    }
   });
 
   es.addEventListener("providers", (ev) => {
     try {
       const providers = JSON.parse((ev as MessageEvent).data) as Provider[];
-      useAppStore.setState({ providers });
+      if (Array.isArray(providers)) {
+        useAppStore.setState({ providers });
+      }
     } catch { /* ignore */ }
   });
 
   es.addEventListener("projects", (ev) => {
     try {
       const projects = JSON.parse((ev as MessageEvent).data) as Project[];
-      useAppStore.setState({ projects });
+      if (Array.isArray(projects)) {
+        useAppStore.setState({ projects });
+      }
     } catch { /* ignore */ }
   });
 
   es.addEventListener("session", (ev) => {
     try {
       const row = JSON.parse((ev as MessageEvent).data) as Session;
-      useAppStore.setState((s) => {
-        const idx = s.sessions.findIndex((x) => x.key === row.key);
-        const next = idx >= 0
-          ? s.sessions.map((x, i) => (i === idx ? row : x))
-          : [row, ...s.sessions];
-        next.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0) || a.key.localeCompare(b.key));
-        return { sessions: next };
-      });
+      if (row && row.key) {
+        useAppStore.getState().upsertSession(row);
+      }
     } catch { /* ignore */ }
   });
 
   es.addEventListener("remove", (ev) => {
     try {
       const key = JSON.parse((ev as MessageEvent).data) as string;
-      useAppStore.setState((s) => ({
-        sessions: s.sessions.filter((x) => x.key !== key),
-      }));
+      if (typeof key === "string") {
+        useAppStore.getState().removeSessionLocal(key);
+      }
     } catch { /* ignore */ }
   });
 
@@ -294,8 +455,13 @@ export function connectEventStream(sessionKeys: string[]) {
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("workflow", () => {
-    for (const fn of listeners.workflow) fn();
+  es.addEventListener("workspace-changed", (ev) => {
+    try {
+      const data = JSON.parse((ev as MessageEvent).data) as WorkspaceChangedEvent;
+      if (data && data.workspace) {
+        for (const fn of listeners.workspaceChanged) fn(data);
+      }
+    } catch { /* ignore */ }
   });
 
   es.onerror = () => {
@@ -304,7 +470,8 @@ export function connectEventStream(sessionKeys: string[]) {
     reconnectTimer = window.setTimeout(async () => {
       reconnectTimer = null;
       try {
-        await api("/api/state");
+        const snap = await api<StateSnapshot>("/api/state");
+        useAppStore.getState().applySnapshot(snap);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           disconnectEventStream();
@@ -324,5 +491,7 @@ export function disconnectEventStream() {
     activeES.close();
     activeES = null;
   }
+  activeClientId = "";
   subscribedKeysSig = "";
+  hasReceivedSnapshot = false;
 }

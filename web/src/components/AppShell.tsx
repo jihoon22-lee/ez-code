@@ -180,10 +180,14 @@ export function AppShell() {
     connectEventStream(visible);
   }, [authState, mainView, activeSessionLeft, activeSessionRight, splitMode]);
 
-  // Global keyboard shortcuts (Cmd/Ctrl + K, B, J, \)
+  // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \)
+  // Never hijack Ctrl+B (tmux), Ctrl+K, Ctrl+J, Ctrl+\ when typing inside xterm!
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
+      const active = document.activeElement as HTMLElement | null;
+      const inTerminal = Boolean(active?.closest(".xterm"));
+      if (inTerminal && !e.metaKey) return;
       const key = e.key.toLowerCase();
       if (key === "k") {
         e.preventDefault();

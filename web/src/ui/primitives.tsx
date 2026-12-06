@@ -13,7 +13,7 @@ export function Button({
   variant?: ButtonVariant;
   size?: ButtonSize;
 }) {
-  const hasHidden = typeof className === "string" && /\bhidden\b/.test(className);
+  const hasHidden = typeof className === "string" && /(?:^|\s)hidden(?:\s|$)/.test(className);
   return (
     <button
       type={props.type ?? "button"}
@@ -39,7 +39,7 @@ export function IconButton({
   className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
-  const hasHidden = typeof className === "string" && /\bhidden\b/.test(className);
+  const hasHidden = typeof className === "string" && /(?:^|\s)hidden(?:\s|$)/.test(className);
   return (
     <button
       type={props.type ?? "button"}
