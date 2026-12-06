@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Cpu, Keyboard, Laptop, LogOut, Monitor, Moon, Server, Sun, Trash2 } from "lucide-react";
+import { Bell, ChevronRight, Cpu, Keyboard, Laptop, LogOut, Monitor, Moon, Server, Sun, Trash2 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -23,7 +23,37 @@ export function SettingsModal() {
   const setTheme = useUI((s) => s.setTheme);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const setReducedMotion = useUI((s) => s.setReducedMotion);
+  const desktopNotifications = useUI((s) => s.desktopNotifications);
+  const setDesktopNotifications = useUI((s) => s.setDesktopNotifications);
   const openProviders = useUI((s) => s.openProviders);
+
+  async function toggleNotifications(next: boolean) {
+    if (!next) {
+      setDesktopNotifications(false);
+      return;
+    }
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      toast("이 브라우저는 데스크톱 알림을 지원하지 않습니다", "error");
+      return;
+    }
+    if (Notification.permission === "granted") {
+      setDesktopNotifications(true);
+      toast("브라우저 알림을 켰습니다", "success");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      toast("브라우저에서 알림 권한이 차단되어 있습니다", "error");
+      return;
+    }
+    const perm = await Notification.requestPermission().catch(() => "denied");
+    if (perm === "granted") {
+      setDesktopNotifications(true);
+      toast("브라우저 알림을 켰습니다", "success");
+    } else {
+      setDesktopNotifications(false);
+      toast("알림 권한이 허용되지 않았습니다", "info");
+    }
+  }
   const setAuthState = useAppStore((s) => s.setAuthState);
 
   const [browsers, setBrowsers] = useState<BrowserEntry[]>([]);
@@ -116,16 +146,27 @@ export function SettingsModal() {
         </div>
 
         {/* CPU Rendering Saver Mode */}
-        <div className="p-3 rounded-lg bg-panel2/70 border border-border">
-          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-accent mb-2">
+        <div className="p-3 rounded-lg bg-panel2/70 border border-border space-y-3">
+          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-accent">
             <Cpu size={13} /> 성능 · 저사양 / CPU 렌더링
           </div>
           <Switch
             checked={reducedMotion}
             onChange={setReducedMotion}
-            label="CPU 절약 모드 (애니메이션·블러 끄기)"
-            description="GPU가 없는 사내 PC나 원격 환경에서 모든 CSS 애니메이션, 전환 효과, 배경 블러를 꺼서 CPU 부하를 줄입니다."
+            label="CPU 절약 모드 (애니메이션·블러·그림자 끄기)"
+            description="GPU가 없는 사내 PC나 원격 환경에서 CSS 애니메이션, 전환 효과, 블러, 그림자, 터미널 커서 깜빡임과 스트리밍 중 실시간 문법 강조를 꺼서 CPU 부하를 줄입니다."
           />
+          <div className="pt-2 border-t border-border/70">
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-dim mb-2">
+              <Bell size={13} /> 데스크톱 알림
+            </div>
+            <Switch
+              checked={desktopNotifications}
+              onChange={(v) => void toggleNotifications(v)}
+              label="작업 완료 및 승인 요청 브라우저 알림"
+              description="다른 탭을 보고 있을 때 에이전트 실행 완료 또는 승인·질문 요청이 도착하면 알림을 표시합니다."
+            />
+          </div>
         </div>
 
         {/* Shortcuts */}
@@ -139,6 +180,8 @@ export function SettingsModal() {
               ["좌측 사이드바 접기/펼치기", "Ctrl / ⌘ + B"],
               ["우측 도구 패널 접기/펼치기", "Ctrl / ⌘ + J"],
               ["2분할 보기 전환", "Ctrl / ⌘ + \\"],
+              ["대화 내 검색", "Ctrl / ⌘ + F"],
+              ["편집 중인 파일 저장", "Ctrl / ⌘ + S"],
             ].map(([label, keys]) => (
               <div key={label} className="flex items-center justify-between px-3 py-1.5">
                 <span className="text-dim">{label}</span>

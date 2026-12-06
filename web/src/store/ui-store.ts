@@ -17,11 +17,13 @@ export interface FileFocusTarget {
 }
 
 interface UIState {
-  // Appearance & CPU rendering saver mode
+  // Appearance, CPU rendering saver mode & browser notifications
   theme: ThemeMode;
   reducedMotion: boolean;
+  desktopNotifications: boolean;
   setTheme: (theme: ThemeMode) => void;
   setReducedMotion: (reduced: boolean) => void;
+  setDesktopNotifications: (enabled: boolean) => void;
 
   // 3-pane shell geometry
   leftSidebarOpen: boolean;
@@ -151,8 +153,10 @@ export const useUI = create<UIState>()(
     (set, get) => ({
       theme: "system",
       reducedMotion: defaultReducedMotion(),
+      desktopNotifications: false,
       setTheme: (theme) => set({ theme }),
       setReducedMotion: (reducedMotion) => set({ reducedMotion }),
+      setDesktopNotifications: (desktopNotifications) => set({ desktopNotifications }),
 
       leftSidebarOpen: true,
       rightSidebarOpen: true,
@@ -331,6 +335,7 @@ export const useUI = create<UIState>()(
       partialize: (s) => ({
         theme: s.theme,
         reducedMotion: s.reducedMotion,
+        desktopNotifications: s.desktopNotifications,
         leftSidebarOpen: s.leftSidebarOpen,
         rightSidebarOpen: s.rightSidebarOpen,
         rightTab: s.rightTab,

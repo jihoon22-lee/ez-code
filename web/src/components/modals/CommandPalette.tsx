@@ -52,8 +52,19 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    if (!open) setQuery("");
-  }, [open]);
+    if (!open) {
+      setQuery("");
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, setOpen]);
 
   if (!open) return null;
 
@@ -66,6 +77,9 @@ export function CommandPalette() {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="명령 팔레트"
       className="fixed inset-0 z-50 bg-scrim flex items-start justify-center pt-[12vh] px-3"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setOpen(false);

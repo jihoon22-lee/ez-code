@@ -45,7 +45,7 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
 
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState<{ path: string; staged: boolean } | null>(null);
+  const [selected, setSelected] = useState<{ path: string; staged: boolean; commitHash?: string } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
   const [commitMsg, setCommitMsg] = useState("");
   const [committing, setCommitting] = useState(false);
@@ -81,6 +81,23 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
         );
         setDiff(res);
       } catch {
+        setDiff(null);
+      }
+    },
+    [workspaceId],
+  );
+
+  const openCommitDiff = useCallback(
+    async (hash: string, subject: string) => {
+      if (!workspaceId) return;
+      setSelected({ path: `${hash.slice(0, 7)} · ${subject}`, staged: false, commitHash: hash });
+      try {
+        const res = await api<{ hash: string; diff: string; truncated?: boolean }>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit/${encodeURIComponent(hash)}`,
+        );
+        setDiff({ path: res.hash, diff: res.diff, staged: false, truncated: res.truncated });
+      } catch (err) {
+        toast("커밋 Diff 조회 실패", "error", err instanceof ApiError ? err.message : undefined);
         setDiff(null);
       }
     },
@@ -178,6 +195,7 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
 
   // Strip raw git plumbing header lines and compute real old/new file line numbers
   const parsedLines = parseUnifiedDiff(diff?.diff ?? "");
+  const splitRows = diffStyle === "split" ? buildSplitDiffRows(parsedLines) : [];
   const showMobileDiff = mobile && Boolean(selected);
 
   return (
@@ -272,15 +290,23 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
             )}
           </div>
 
-          {/* Recent Commits */}
+          {/* Recent Commits (clickable to view commit diff!) */}
           {status?.commits && status.commits.length > 0 && (
             <div className="space-y-1 pt-2 border-t border-border">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-faint">최근 커밋</div>
-              {status.commits.slice(0, 8).map((cm) => (
-                <div key={cm.hash} className="flex items-baseline gap-2 text-[11.5px] py-0.5">
+              {status.commits.slice(0, 10).map((cm) => (
+                <button
+                  key={cm.hash}
+                  type="button"
+                  onClick={() => void openCommitDiff(cm.hash, cm.subject)}
+                  className={cn(
+                    "w-full flex items-baseline gap-2 text-[11.5px] px-1.5 py-1 rounded text-left cursor-pointer transition-colors",
+                    selected?.commitHash === cm.hash ? "bg-accent/15 text-text" : "hover:bg-panel2",
+                  )}
+                >
                   <span className="font-mono text-accent shrink-0">{cm.hash.slice(0, 7)}</span>
                   <span className="text-text truncate flex-1">{cm.subject}</span>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -298,7 +324,9 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
                 </Button>
               )}
               <span className="text-[11.5px] font-mono text-text truncate">{selected.path}</span>
-              <Badge className="text-[10px]">{selected.staged ? "스테이징됨" : "작업 트리"}</Badge>
+              <Badge className="text-[10px]">
+                {selected.commitHash ? "커밋" : selected.staged ? "스테이징됨" : "작업 트리"}
+              </Badge>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
@@ -308,10 +336,12 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
               >
                 {diffStyle === "unified" ? "Unified" : "Split"}
               </button>
-              <Button size="xs" variant="secondary" onClick={() => void toggleStage(selected.path, !selected.staged)}>
-                {selected.staged ? <Minus size={12} /> : <Check size={12} />}
-                {selected.staged ? "해제" : "스테이징"}
-              </Button>
+              {!selected.commitHash && (
+                <Button size="xs" variant="secondary" onClick={() => void toggleStage(selected.path, !selected.staged)}>
+                  {selected.staged ? <Minus size={12} /> : <Check size={12} />}
+                  {selected.staged ? "해제" : "스테이징"}
+                </Button>
+              )}
             </div>
           </div>
 
@@ -320,6 +350,45 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
               <div className="p-4 text-dim">바이너리 변경 사항</div>
             ) : parsedLines.length === 0 ? (
               <div className="p-4 text-faint">표시할 diff가 없습니다.</div>
+            ) : diffStyle === "split" ? (
+              <table className="w-full border-collapse table-fixed">
+                <tbody>
+                  {splitRows.map((row, idx) =>
+                    row.hunk ? (
+                      <tr key={idx} className="bg-accent/10 text-accent">
+                        <td colSpan={4} className="px-2.5 py-0.5 whitespace-pre overflow-x-auto">
+                          {row.hunk}
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={idx}>
+                        <td className="w-9 px-1 text-right select-none text-faint border-r border-border/40 bg-panel/40">
+                          {row.left?.line ?? ""}
+                        </td>
+                        <td
+                          className={cn(
+                            "w-[calc(50%-2.25rem)] px-2 whitespace-pre-wrap break-all border-r border-border",
+                            row.left?.type === "del" && "bg-danger/12 text-danger",
+                          )}
+                        >
+                          {row.left?.text ?? ""}
+                        </td>
+                        <td className="w-9 px-1 text-right select-none text-faint border-r border-border/40 bg-panel/40">
+                          {row.right?.line ?? ""}
+                        </td>
+                        <td
+                          className={cn(
+                            "w-[calc(50%-2.25rem)] px-2 whitespace-pre-wrap break-all",
+                            row.right?.type === "add" && "bg-success/12 text-success",
+                          )}
+                        >
+                          {row.right?.text ?? ""}
+                        </td>
+                      </tr>
+                    ),
+                  )}
+                </tbody>
+              </table>
             ) : (
               <table className="w-full border-collapse">
                 <tbody>
@@ -447,4 +516,45 @@ function parseUnifiedDiff(raw: string): { type: "hunk" | "add" | "del" | "ctx"; 
     }
   }
   return out;
+}
+
+type DiffLine = ReturnType<typeof parseUnifiedDiff>[number];
+interface SplitDiffRow {
+  hunk?: string;
+  left?: { line?: number; text: string; type: "del" | "ctx" };
+  right?: { line?: number; text: string; type: "add" | "ctx" };
+}
+
+function buildSplitDiffRows(lines: DiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.type === "hunk") {
+      rows.push({ hunk: line.text });
+      i++;
+      continue;
+    }
+    if (line.type === "ctx") {
+      rows.push({
+        left: { line: line.oldLine, text: line.text.slice(1), type: "ctx" },
+        right: { line: line.newLine, text: line.text.slice(1), type: "ctx" },
+      });
+      i++;
+      continue;
+    }
+    // Pair consecutive deletions and additions side by side
+    const dels: DiffLine[] = [];
+    const adds: DiffLine[] = [];
+    while (i < lines.length && lines[i].type === "del") dels.push(lines[i++]);
+    while (i < lines.length && lines[i].type === "add") adds.push(lines[i++]);
+    const count = Math.max(dels.length, adds.length);
+    for (let k = 0; k < count; k++) {
+      rows.push({
+        left: dels[k] ? { line: dels[k].oldLine, text: dels[k].text.slice(1), type: "del" } : undefined,
+        right: adds[k] ? { line: adds[k].newLine, text: adds[k].text.slice(1), type: "add" } : undefined,
+      });
+    }
+  }
+  return rows;
 }

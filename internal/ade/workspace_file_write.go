@@ -202,3 +202,254 @@ func (s *State) listWorkspaceFilesFlat(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, obj{"entries": entries})
 }
+
+func isGitMetadataPath(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".git" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Path    string `json:"path"`
+		Kind    string `json:"kind"` // "file" or "directory"
+		Content string `json:"content"`
+	}
+	if !inputLimit(w, r, &in, maxWorkspaceWriteBytes+4096) {
+		return
+	}
+	if in.Kind == "" {
+		in.Kind = "file"
+	}
+	if (in.Kind != "file" && in.Kind != "directory") || !validWorkspacePath(in.Path) || isGitMetadataPath(in.Path) {
+		http.Error(w, "올바른 경로와 항목 유형(file/directory)을 입력하세요.", http.StatusBadRequest)
+		return
+	}
+	if in.Kind == "file" && (!utf8.ValidString(in.Content) || len(in.Content) > maxWorkspaceWriteBytes) {
+		http.Error(w, "파일 크기(최대 1 MiB UTF-8)를 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	defer root.Close()
+
+	dirPart := filepath.Dir(in.Path)
+	basePart := filepath.Base(in.Path)
+	if dirPart == "" {
+		dirPart = "."
+	}
+	// Ensure intermediate directories exist safely inside workspace root
+	if dirPart != "." {
+		cur := ""
+		for _, seg := range strings.Split(dirPart, "/") {
+			parentFD, openErr := workspaceOpenAt(root, func() string {
+				if cur == "" {
+					return "."
+				}
+				return cur
+			}(), unix.O_RDONLY|unix.O_DIRECTORY)
+			if openErr != nil {
+				writeWorkspaceFileError(w, openErr)
+				return
+			}
+			errMk := unix.Mkdirat(parentFD, seg, 0o755)
+			_ = unix.Close(parentFD)
+			if errMk != nil && !errors.Is(errMk, unix.EEXIST) {
+				writeWorkspaceFileError(w, errMk)
+				return
+			}
+			if cur == "" {
+				cur = seg
+			} else {
+				cur = cur + "/" + seg
+			}
+		}
+	}
+
+	parentFD, err := workspaceOpenAt(root, dirPart, unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	parentFile := os.NewFile(uintptr(parentFD), "workspace parent")
+	defer parentFile.Close()
+
+	if in.Kind == "directory" {
+		if err := unix.Mkdirat(parentFD, basePart, 0o755); err != nil {
+			if errors.Is(err, unix.EEXIST) {
+				http.Error(w, "같은 이름의 폴더 또는 파일이 이미 존재합니다.", http.StatusConflict)
+				return
+			}
+			writeWorkspaceFileError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, obj{"path": in.Path, "kind": "directory"})
+		return
+	}
+
+	fd, err := unix.Openat(parentFD, basePart, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o644)
+	if err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			http.Error(w, "같은 이름의 파일이 이미 존재합니다.", http.StatusConflict)
+			return
+		}
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	f := os.NewFile(uintptr(fd), basePart)
+	data := []byte(in.Content)
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = unix.Unlinkat(parentFD, basePart, 0)
+		http.Error(w, "파일을 생성하지 못했습니다.", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, obj{"path": in.Path, "kind": "file", "size": len(data), "etag": fileContentETag(data)})
+}
+
+func (s *State) renameWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if !validWorkspacePath(in.From) || !validWorkspacePath(in.To) || isGitMetadataPath(in.From) || isGitMetadataPath(in.To) {
+		http.Error(w, "올바른 원본 및 대상 경로를 입력하세요.", http.StatusBadRequest)
+		return
+	}
+	if in.From == in.To {
+		writeJSON(w, obj{"from": in.From, "to": in.To})
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	defer root.Close()
+
+	// Refuse renaming symlinks
+	info, err := workspaceLstat(root, in.From)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	if info.Mode&unix.S_IFMT == unix.S_IFLNK {
+		http.Error(w, "심볼릭 링크는 이름을 변경할 수 없습니다.", http.StatusBadRequest)
+		return
+	}
+	if _, err := workspaceLstat(root, in.To); err == nil {
+		http.Error(w, "대상 경로에 파일 또는 폴더가 이미 존재합니다.", http.StatusConflict)
+		return
+	}
+
+	fromDir := filepath.Dir(in.From)
+	if fromDir == "" {
+		fromDir = "."
+	}
+	toDir := filepath.Dir(in.To)
+	if toDir == "" {
+		toDir = "."
+	}
+	fromParentFD, err := workspaceOpenAt(root, fromDir, unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	defer unix.Close(fromParentFD)
+
+	toParentFD, err := workspaceOpenAt(root, toDir, unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	defer unix.Close(toParentFD)
+
+	if err := unix.Renameat2(fromParentFD, filepath.Base(in.From), toParentFD, filepath.Base(in.To), unix.RENAME_NOREPLACE); err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			http.Error(w, "대상 경로에 파일 또는 폴더가 이미 존재합니다.", http.StatusConflict)
+			return
+		}
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	writeJSON(w, obj{"from": in.From, "to": in.To})
+}
+
+func (s *State) deleteWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if !validWorkspacePath(path) || isGitMetadataPath(path) {
+		http.Error(w, "올바른 삭제 경로를 입력하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	defer root.Close()
+
+	info, err := workspaceLstat(root, path)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	if info.Mode&unix.S_IFMT == unix.S_IFLNK {
+		http.Error(w, "심볼릭 링크는 삭제할 수 없습니다.", http.StatusBadRequest)
+		return
+	}
+
+	dirPart := filepath.Dir(path)
+	if dirPart == "" {
+		dirPart = "."
+	}
+	parentFD, err := workspaceOpenAt(root, dirPart, unix.O_RDONLY|unix.O_DIRECTORY)
+	if err != nil {
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	defer unix.Close(parentFD)
+
+	flags := 0
+	if info.Mode&unix.S_IFMT == unix.S_IFDIR {
+		flags = unix.AT_REMOVEDIR
+	}
+	if err := unix.Unlinkat(parentFD, filepath.Base(path), flags); err != nil {
+		if errors.Is(err, unix.ENOTEMPTY) {
+			http.Error(w, "비어 있지 않은 폴더는 삭제할 수 없습니다. 내부 파일을 먼저 삭제하세요.", http.StatusConflict)
+			return
+		}
+		writeWorkspaceFileError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

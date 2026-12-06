@@ -6,17 +6,22 @@ import {
   ChevronRight,
   Copy,
   FileCode2,
+  FilePlus2,
   Folder,
+  FolderPlus,
   MessageSquareQuote,
+  Pencil,
   Save,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
-import { Button } from "../../ui/primitives";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
+import { Button, Input } from "../../ui/primitives";
 
 interface TreeEntry {
   name: string;
@@ -49,11 +54,20 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   const theme = useUI((s) => s.theme);
 
   const [entriesByDir, setEntriesByDir] = useState<Record<string, TreeEntry[]>>({});
+  const [cursorByDir, setCursorByDir] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selectedPath, setSelectedPath] = useState("");
   const [targetLine, setTargetLine] = useState<number | undefined>();
   const [file, setFile] = useState<FileContent | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
+
+  // Create / Rename / Delete state
+  const [createMode, setCreateMode] = useState<"file" | "directory" | null>(null);
+  const [createPath, setCreatePath] = useState("");
+  const [renameTarget, setRenameTarget] = useState<TreeEntry | null>(null);
+  const [renameTo, setRenameTo] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<TreeEntry | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<{ path: string; line?: number } | null>(null);
 
   // Editor state (dirty tracked without copying full document on every keystroke)
   const [editing, setEditing] = useState(false);
@@ -83,14 +97,20 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   themeRef.current = theme;
 
   const loadDir = useCallback(
-    async (dirPath: string) => {
+    async (dirPath: string, cursor = "") => {
       if (!workspaceId) return;
       try {
-        const res = await api<{ entries?: TreeEntry[] }>(
-          `/api/workspaces/${encodeURIComponent(workspaceId)}/tree?path=${encodeURIComponent(dirPath)}`,
+        const params = new URLSearchParams({ path: dirPath });
+        if (cursor) params.set("cursor", cursor);
+        const res = await api<{ entries?: TreeEntry[]; nextCursor?: string }>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/tree?${params.toString()}`,
         );
         const filtered = (res.entries ?? []).filter((e) => e.name !== ".git");
-        setEntriesByDir((prev) => ({ ...prev, [dirPath]: filtered }));
+        setEntriesByDir((prev) => ({
+          ...prev,
+          [dirPath]: cursor ? [...(prev[dirPath] ?? []), ...filtered] : filtered,
+        }));
+        setCursorByDir((prev) => ({ ...prev, [dirPath]: res.nextCursor ?? "" }));
       } catch { /* ignore */ }
     },
     [workspaceId],
@@ -98,19 +118,26 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
 
   useEffect(() => {
     setEntriesByDir({});
+    setCursorByDir({});
     setExpanded({});
     setSelectedPath("");
     setFile(null);
     setEditing(false);
+    setDirty(false);
     if (workspaceId) void loadDir("");
   }, [workspaceId, loadDir]);
 
   const openFile = useCallback(
-    async (path: string, line?: number) => {
+    async (path: string, line?: number, force = false) => {
       if (!workspaceId || !path) return;
+      if (!force && dirty && path !== selectedPath) {
+        setPendingOpen({ path, line });
+        return;
+      }
       setSelectedPath(path);
       setTargetLine(line);
       setEditing(false);
+      setDirty(false);
       setLoadingFile(true);
       try {
         const res = await api<FileContent>(
@@ -125,7 +152,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
         setLoadingFile(false);
       }
     },
-    [workspaceId],
+    [workspaceId, dirty, selectedPath],
   );
 
   // Handle jump-to-file requests from chat/cards
@@ -321,7 +348,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     view.dispatch({ selection: { anchor: lineInfo.from } });
   }, [targetLine]);
 
-  async function saveEditedFile() {
+  const saveEditedFile = useCallback(async () => {
     if (!file || saving) return;
     const currentText = cmApiRef.current ? cmApiRef.current.view.state.doc.toString() : file.content;
     setSaving(true);
@@ -342,22 +369,111 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     } finally {
       setSaving(false);
     }
+  }, [file, saving, workspaceId]);
+
+  // Cmd/Ctrl+S saves active edited file
+  useEffect(() => {
+    if (!editing || !file) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (dirty) void saveEditedFile();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, file, dirty, saveEditedFile]);
+
+  function parentDirOf(p: string): string {
+    const idx = p.lastIndexOf("/");
+    return idx >= 0 ? p.slice(0, idx) : "";
   }
 
-  // Flatten visible directory tree into a single array for @tanstack/react-virtual
+  async function submitCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!createMode || !createPath.trim()) return;
+    const target = createPath.trim().replace(/^\/+/, "");
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/file`, {
+        method: "POST",
+        body: { path: target, kind: createMode, content: "" },
+      });
+      toast(`${createMode === "directory" ? "폴더" : "파일"} 생성: ${target}`, "success");
+      setCreateMode(null);
+      setCreatePath("");
+      await loadDir(parentDirOf(target));
+      if (parentDirOf(target) !== "") await loadDir("");
+      if (createMode === "file") {
+        await openFile(target, undefined, true);
+        setEditing(true);
+      }
+    } catch (err) {
+      toast("생성 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function submitRename(e: React.FormEvent) {
+    e.preventDefault();
+    if (!renameTarget || !renameTo.trim()) return;
+    const to = renameTo.trim().replace(/^\/+/, "");
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/rename`, {
+        method: "POST",
+        body: { from: renameTarget.path, to },
+      });
+      toast(`이름 변경: ${to}`, "success");
+      const oldPath = renameTarget.path;
+      setRenameTarget(null);
+      setRenameTo("");
+      await loadDir(parentDirOf(oldPath));
+      if (parentDirOf(to) !== parentDirOf(oldPath)) await loadDir(parentDirOf(to));
+      if (selectedPath === oldPath) void openFile(to, undefined, true);
+    } catch (err) {
+      toast("이름 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    const path = deleteTarget.path;
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`, {
+        method: "DELETE",
+      });
+      toast(`삭제 완료: ${path}`, "info");
+      if (selectedPath === path) {
+        setSelectedPath("");
+        setFile(null);
+        setEditing(false);
+        setDirty(false);
+      }
+      await loadDir(parentDirOf(path));
+    } catch (err) {
+      toast("삭제 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  // Flatten visible directory tree into a single array for @tanstack/react-virtual (with Load More pagination rows!)
   const flatTree = useMemo(() => {
-    const rows: { entry: TreeEntry; depth: number; isOpen: boolean }[] = [];
+    type FlatRow =
+      | { kind: "entry"; entry: TreeEntry; depth: number; isOpen: boolean }
+      | { kind: "more"; dirPath: string; cursor: string; depth: number };
+    const rows: FlatRow[] = [];
     const walk = (dirPath: string, depth: number) => {
       const items = entriesByDir[dirPath] ?? [];
       for (const entry of items) {
         const isOpen = entry.kind === "directory" && Boolean(expanded[entry.path]);
-        rows.push({ entry, depth, isOpen });
+        rows.push({ kind: "entry", entry, depth, isOpen });
         if (isOpen) walk(entry.path, depth + 1);
+      }
+      const nextCursor = cursorByDir[dirPath];
+      if (nextCursor) {
+        rows.push({ kind: "more", dirPath, cursor: nextCursor, depth });
       }
     };
     walk("", 0);
     return rows;
-  }, [entriesByDir, expanded]);
+  }, [entriesByDir, expanded, cursorByDir]);
 
   const isSearching = Boolean(query.trim());
   const virtualCount = isSearching ? matches.length : flatTree.length;
@@ -372,43 +488,91 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      {/* Search Bar */}
+      {/* Search Bar + Create Actions */}
       {!showMobileViewer && (
-        <div className="p-2 border-b border-border flex items-center gap-1.5 shrink-0">
-          <div className="relative flex-1">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={searchMode === "name" ? "파일명 검색…" : "파일 내용 검색…"}
-              className="w-full h-7.5 pl-7 pr-6 rounded-md bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
-            />
-            {query && (
+        <div className="p-2 border-b border-border space-y-1.5 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={searchMode === "name" ? "파일명 검색…" : "파일 내용 검색…"}
+                className="w-full h-7.5 pl-7 pr-6 rounded-md bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-faint hover:text-text cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-[11px] shrink-0">
               <button
                 type="button"
-                onClick={() => setQuery("")}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-faint hover:text-text cursor-pointer"
+                onClick={() => setSearchMode("name")}
+                className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "name" ? "bg-panel2 text-text font-medium" : "text-dim")}
               >
-                <X size={12} />
+                파일
               </button>
-            )}
-          </div>
-          <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-[11px] shrink-0">
+              <button
+                type="button"
+                onClick={() => setSearchMode("text")}
+                className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "text" ? "bg-panel2 text-text font-medium" : "text-dim")}
+              >
+                내용
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setSearchMode("name")}
-              className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "name" ? "bg-panel2 text-text font-medium" : "text-dim")}
+              title="새 파일 만들기"
+              aria-label="새 파일"
+              onClick={() => { setCreateMode("file"); setCreatePath(""); }}
+              className="h-7.5 w-7.5 inline-flex items-center justify-center rounded-md border border-border bg-bg text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
             >
-              파일
+              <FilePlus2 size={13} />
             </button>
             <button
               type="button"
-              onClick={() => setSearchMode("text")}
-              className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "text" ? "bg-panel2 text-text font-medium" : "text-dim")}
+              title="새 폴더 만들기"
+              aria-label="새 폴더"
+              onClick={() => { setCreateMode("directory"); setCreatePath(""); }}
+              className="h-7.5 w-7.5 inline-flex items-center justify-center rounded-md border border-border bg-bg text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
             >
-              내용
+              <FolderPlus size={13} />
             </button>
           </div>
+
+          {createMode && (
+            <form onSubmit={submitCreate} className="flex items-center gap-1.5">
+              <Input
+                value={createPath}
+                onChange={(e) => setCreatePath(e.target.value)}
+                placeholder={createMode === "directory" ? "새 폴더 경로 (예: src/utils)" : "새 파일 경로 (예: src/new.ts)"}
+                className="h-7 text-[11.5px] font-mono flex-1"
+                autoFocus
+              />
+              <Button type="submit" size="xs" variant="primary" disabled={!createPath.trim()}>생성</Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setCreateMode(null)}>취소</Button>
+            </form>
+          )}
+
+          {renameTarget && (
+            <form onSubmit={submitRename} className="flex items-center gap-1.5">
+              <Input
+                value={renameTo}
+                onChange={(e) => setRenameTo(e.target.value)}
+                placeholder="새 경로 입력…"
+                className="h-7 text-[11.5px] font-mono flex-1"
+                autoFocus
+              />
+              <Button type="submit" size="xs" variant="primary" disabled={!renameTo.trim()}>변경</Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setRenameTarget(null)}>취소</Button>
+            </form>
+          )}
         </div>
       )}
 
@@ -456,6 +620,23 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                 {listVirtualizer.getVirtualItems().map((vRow) => {
                   const row = flatTree[vRow.index];
                   if (!row) return null;
+                  if (row.kind === "more") {
+                    return (
+                      <div
+                        key={`more:${row.dirPath}`}
+                        style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void loadDir(row.dirPath, row.cursor)}
+                          style={{ paddingLeft: `${row.depth * 14 + 22}px` }}
+                          className="w-full py-1 text-left text-[11.5px] text-accent hover:underline cursor-pointer"
+                        >
+                          더 보기…
+                        </button>
+                      </div>
+                    );
+                  }
                   const { entry, depth, isOpen } = row;
                   const isDir = entry.kind === "directory";
                   const isSelected = selectedPath === entry.path;
@@ -463,6 +644,10 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                     <div
                       key={entry.path}
                       style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                      className={cn(
+                        "group/item flex items-center rounded transition-colors",
+                        isSelected ? "bg-accent/15 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2",
+                      )}
                     >
                       <button
                         type="button"
@@ -476,10 +661,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                           }
                         }}
                         style={{ paddingLeft: `${depth * 14 + 8}px` }}
-                        className={cn(
-                          "w-full flex items-center gap-1.5 pr-2 py-1.5 text-[12px] text-left rounded transition-colors cursor-pointer touch-target",
-                          isSelected ? "bg-accent/15 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2",
-                        )}
+                        className="flex-1 min-w-0 flex items-center gap-1.5 pr-1 py-1.5 text-[12px] text-left cursor-pointer touch-target"
                       >
                         {isDir ? (
                           <>
@@ -494,6 +676,26 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                         )}
                         <span className="truncate font-mono">{entry.name}</span>
                       </button>
+                      <div className="flex items-center gap-0.5 pr-1 sm:opacity-0 sm:group-hover/item:opacity-100 focus-within:opacity-100 shrink-0">
+                        <button
+                          type="button"
+                          title="이름 변경"
+                          aria-label={`${entry.name} 이름 변경`}
+                          onClick={() => { setRenameTarget(entry); setRenameTo(entry.path); }}
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer"
+                        >
+                          <Pencil size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          title="삭제"
+                          aria-label={`${entry.name} 삭제`}
+                          onClick={() => setDeleteTarget(entry)}
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -577,6 +779,31 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
+        title="파일 / 폴더 삭제"
+        description={`"${deleteTarget?.path ?? ""}" 항목을 워크스페이스에서 영구 삭제합니다.`}
+        confirmLabel="삭제"
+        danger
+        onConfirm={confirmDelete}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingOpen)}
+        onOpenChange={(o) => { if (!o) setPendingOpen(null); }}
+        title="저장하지 않은 변경 사항"
+        description="편집 중인 변경 내용을 저장하지 않고 다른 파일을 열까요?"
+        confirmLabel="저장 안 하고 이동"
+        danger
+        onConfirm={() => {
+          if (!pendingOpen) return;
+          const next = pendingOpen;
+          setPendingOpen(null);
+          void openFile(next.path, next.line, true);
+        }}
+      />
     </div>
   );
 }

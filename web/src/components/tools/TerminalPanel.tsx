@@ -25,7 +25,8 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const [creating, setCreating] = useState(false);
 
   const hostRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<{ options: { cursorBlink?: boolean; theme?: Record<string, string> } } | null>(null);
+  const termRef = useRef<{ options: { cursorBlink?: boolean; theme?: Record<string, string> }; focus?: () => void } | null>(null);
+  const sendInputRef = useRef<((data: string) => void) | null>(null);
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
 
@@ -174,6 +175,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         }).catch(() => {});
       };
 
+      sendInputRef.current = sendInput;
       const dataDisp = term.onData(sendInput);
       const resizeDisp = term.onResize(({ cols, rows }) => {
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -192,6 +194,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       observer.observe(container);
 
       cleanupTerm = () => {
+        sendInputRef.current = null;
         termRef.current = null;
         dataDisp.dispose();
         resizeDisp.dispose();
@@ -276,7 +279,34 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
           </Button>
         </div>
       ) : (
-        <div ref={hostRef} className="flex-1 min-h-0 p-1.5 overflow-hidden" />
+        <>
+          <div ref={hostRef} className="flex-1 min-h-0 p-1.5 overflow-hidden" />
+          {/* Mobile Terminal Shortcut Key Bar (Esc, Tab, Ctrl+C, Arrows) */}
+          <div className="md:hidden px-2 py-1.5 bg-panel border-t border-border flex items-center gap-1.5 overflow-x-auto shrink-0">
+            {[
+              { label: "Esc", seq: "\x1b" },
+              { label: "Tab", seq: "\t" },
+              { label: "Ctrl+C", seq: "\x03" },
+              { label: "Ctrl+D", seq: "\x04" },
+              { label: "↑", seq: "\x1b[A" },
+              { label: "↓", seq: "\x1b[B" },
+              { label: "←", seq: "\x1b[D" },
+              { label: "→", seq: "\x1b[C" },
+            ].map((k) => (
+              <button
+                key={k.label}
+                type="button"
+                onClick={() => {
+                  sendInputRef.current?.(k.seq);
+                  termRef.current?.focus?.();
+                }}
+                className="px-2.5 h-8 rounded bg-panel2 border border-border text-[11.5px] font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );

@@ -401,6 +401,47 @@ func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *State) gitCommitDiff(w http.ResponseWriter, r *http.Request) {
+	hash := strings.TrimSpace(r.PathValue("hash"))
+	if len(hash) < 7 || len(hash) > 40 || !validGitOID(hash) {
+		http.Error(w, "올바른 커밋 해시를 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	const maxCommitDiff = 256 << 10
+	out, err := g.git(ctx, maxCommitDiff+1, "show", "--stat", "--patch", "--no-color", "--no-ext-diff", hash)
+	if err != nil {
+		http.Error(w, "커밋 정보를 조회할 수 없습니다.", http.StatusNotFound)
+		return
+	}
+	truncated := len(out) > maxCommitDiff
+	if truncated {
+		out = out[:maxCommitDiff]
+	}
+	writeJSON(w, obj{
+		"hash":      hash,
+		"diff":      string(out),
+		"truncated": truncated,
+	})
+}
+
 func workspaceFDPath(root *os.File) string {
 	return "/proc/self/fd/" + itoa(int(root.Fd()))
 }

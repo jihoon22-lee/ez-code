@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Cpu,
@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { cn } from "../lib/utils";
+import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { Button, IconButton, Kbd } from "../ui/primitives";
@@ -58,6 +58,7 @@ function useIsDesktop() {
 export function AppShell() {
   const isDesktop = useIsDesktop();
   const authState = useAppStore((s) => s.authState);
+  const bootstrapError = useAppStore((s) => s.bootstrapError);
   const connected = useAppStore((s) => s.connected);
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
@@ -66,6 +67,7 @@ export function AppShell() {
 
   const theme = useUI((s) => s.theme);
   const reducedMotion = useUI((s) => s.reducedMotion);
+  const desktopNotifications = useUI((s) => s.desktopNotifications);
   const mainView = useUI((s) => s.mainView);
   const leftSidebarOpen = useUI((s) => s.leftSidebarOpen);
   const rightSidebarOpen = useUI((s) => s.rightSidebarOpen);
@@ -109,6 +111,62 @@ export function AppShell() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Document <title> badge for pending attention items
+  useEffect(() => {
+    document.title = attention.length > 0 ? `(${attention.length}) ez-code` : "ez-code";
+  }, [attention.length]);
+
+  // Desktop Notification API for completed runs & incoming attention when tab is hidden
+  const prevAttentionIdsRef = useRef<Set<string> | null>(null);
+  const prevRunningKeysRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    const nextIds = new Set(attention.map((a) => a.id));
+    if (prevAttentionIdsRef.current && desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      for (const item of attention) {
+        if (!prevAttentionIdsRef.current.has(item.id)) {
+          new Notification("ez-code 응답 필요", {
+            body: item.title || (item.kind === "permission" ? "권한 승인 요청이 도착했습니다." : "에이전트 질문이 도착했습니다."),
+            tag: `ez-att-${item.id}`,
+          });
+        }
+      }
+    }
+    prevAttentionIdsRef.current = nextIds;
+  }, [attention, desktopNotifications]);
+
+  useEffect(() => {
+    const runningNow = new Set(sessions.filter((s) => isRunningStatus(s.status)).map((s) => s.key));
+    if (prevRunningKeysRef.current && desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      for (const key of prevRunningKeysRef.current) {
+        if (!runningNow.has(key)) {
+          const done = sessions.find((s) => s.key === key);
+          if (done) {
+            new Notification("ez-code 작업 완료", {
+              body: `"${done.title || done.key}" 세션의 실행이 완료되었습니다.`,
+              tag: `ez-done-${key}`,
+            });
+          }
+        }
+      }
+    }
+    prevRunningKeysRef.current = runningNow;
+  }, [sessions, desktopNotifications]);
+
+  // Fallback to Overview if persisted session no longer exists after auth/snapshot loads
+  useEffect(() => {
+    if (authState !== "authenticated" || mainView !== "session") return;
+    if (sessions.length === 0) {
+      openOverview();
+      return;
+    }
+    const leftExists = sessions.some((s) => s.key === activeSessionLeft);
+    const rightExists = splitMode && sessions.some((s) => s.key === activeSessionRight);
+    if (!leftExists && !rightExists) {
+      openOverview();
+    }
+  }, [authState, mainView, sessions, activeSessionLeft, activeSessionRight, splitMode, openOverview]);
 
   // Maintain single multiplexed SSE stream scoped to visible session(s)
   useEffect(() => {
@@ -154,8 +212,17 @@ export function AppShell() {
 
   if (authState === "checking") {
     return (
-      <div className="h-dvh flex items-center justify-center bg-bg text-dim text-[13px]">
-        연결 확인 중…
+      <div className="h-dvh flex flex-col items-center justify-center gap-3 bg-bg text-dim text-[13px] px-4 text-center">
+        {bootstrapError ? (
+          <>
+            <p className="text-danger">{bootstrapError}</p>
+            <Button size="sm" variant="primary" onClick={() => void bootstrap()}>
+              다시 연결
+            </Button>
+          </>
+        ) : (
+          <span>연결 확인 중…</span>
+        )}
       </div>
     );
   }

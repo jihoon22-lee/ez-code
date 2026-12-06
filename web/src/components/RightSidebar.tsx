@@ -47,11 +47,16 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
 
   const workspace = useMemo(() => {
     if (!project) return undefined;
+    // Allow explicit manual worktree selection via workspaceByProject while defaulting to focused session's workspace!
+    const override = workspaceByProject[project.id];
+    if (override) {
+      const matched = project.workspaces.find((w) => w.id === override);
+      if (matched) return matched;
+    }
     if (focusedSession && focusedSession.project === project.id) {
       return project.workspaces.find((w) => w.id === focusedSession.workspace) ?? project.workspaces[0];
     }
-    const override = workspaceByProject[project.id];
-    return project.workspaces.find((w) => w.id === override) ?? project.workspaces[0];
+    return project.workspaces[0];
   }, [project, focusedSession, workspaceByProject]);
 
   const tabs: { id: RightTab; label: string; icon: React.ReactNode }[] = [
@@ -105,14 +110,20 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
       </div>
 
       {/* Compact 6-Tab Strip (fits cleanly without clipping!) */}
-      <div className="px-1.5 py-1 border-b border-border bg-panel2/40 grid grid-cols-3 sm:flex sm:items-center gap-0.5 shrink-0">
+      <div
+        role="tablist"
+        aria-label="워크스페이스 도구"
+        className="px-1.5 py-1 border-b border-border bg-panel2/40 grid grid-cols-3 sm:flex sm:items-center gap-0.5 shrink-0"
+      >
         {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
             onClick={() => setRightTab(tab.id)}
             className={cn(
-              "inline-flex items-center justify-center gap-1 px-2 h-7.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap flex-1",
+              "inline-flex items-center justify-center gap-1 px-2 h-8 sm:h-7.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap flex-1",
               activeTab === tab.id
                 ? "bg-panel text-text border border-border2 shadow-xs"
                 : "text-dim hover:text-text hover:bg-panel2 border border-transparent",
