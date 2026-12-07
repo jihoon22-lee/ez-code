@@ -44,13 +44,13 @@ func (idx *messageSearchIndex) savePage(ctx context.Context, row Session, p inde
 	}
 	defer tx.Rollback()
 	if reset {
-		if _, err = tx.Exec("DELETE FROM session_messages_index WHERE session=?", row.Key); err != nil {
-			return err
-		}
 		if idx.useFTS {
-			if _, err = tx.Exec("DELETE FROM session_messages_fts WHERE session=?", row.Key); err != nil {
+			if _, err = tx.Exec("DELETE FROM message_search_terms WHERE rowid IN (SELECT rowid FROM session_messages_index WHERE session=?)", row.Key); err != nil {
 				return err
 			}
+		}
+		if _, err = tx.Exec("DELETE FROM session_messages_index WHERE session=?", row.Key); err != nil {
+			return err
 		}
 	}
 	if err = idx.writeMessages(tx, row, msgs); err != nil {

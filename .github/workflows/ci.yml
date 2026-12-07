@@ -23,6 +23,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./... && go test -race ./...
+      - name: Exercise release SQLite full-text search
+        run: go test -tags sqlite_fts5 -run '^TestSearch' ./internal/ade
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'

@@ -68,3 +68,52 @@ func TestSearchResumesUnreadHistoryAcrossRestart(t *testing.T) {
 		t.Fatal("unregistered workspace re-read")
 	}
 }
+
+func TestSearchRebuildsTermsFromAnUntaggedDatabase(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "registry.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	idx, err := initMessageSearchIndex(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := Session{Key: "session-a", Project: "project-a"}
+	ctx := context.Background()
+	progress := indexProgress{Owner: "owned", Complete: true}
+	msg := historyMessage{ID: "one", Role: "user", Text: "cold archive"}
+	idx.useFTS = false
+	if err = idx.savePage(ctx, row, progress, true, []historyMessage{msg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE message_search_backend SET terms_current=0"); err != nil {
+		t.Fatal(err)
+	}
+	idx, err = initMessageSearchIndex(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !idx.useFTS {
+		return
+	}
+	check := func(terms string, want int) {
+		t.Helper()
+		var count int
+		err := db.QueryRow("SELECT count(*) FROM message_search_terms WHERE message_search_terms MATCH ?", terms).Scan(&count)
+		if err != nil || count != want {
+			t.Fatalf("%s: %d, %v", terms, count, err)
+		}
+	}
+	check("archive", 1)
+	msg.Text = "replacement"
+	if err = idx.savePage(ctx, row, progress, false, []historyMessage{msg}); err != nil {
+		t.Fatal(err)
+	}
+	check("archive", 0)
+	check("replacement", 1)
+	if err = idx.savePage(ctx, row, progress, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("replacement", 0)
+}

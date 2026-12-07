@@ -3,7 +3,7 @@ setup:
 	./scripts/setup-dev-providers.py $(if $(PROVIDERS),--providers "$(PROVIDERS)")
 	pnpm -C web install --frozen-lockfile
 build:
-	go build -o bin/ez-code ./cmd/ez-code
+	go build -tags sqlite_fts5 -o bin/ez-code ./cmd/ez-code
 	pnpm -C web build
 test:
 	go test -race ./...
