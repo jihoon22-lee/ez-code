@@ -81,9 +81,12 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await page.getByText("세션 라우트 검토").first().click();
   await expect(page.locator(`[data-session-key="${s1.key}"]`)).toBeVisible();
 
-  // Open Git diff in Right Sidebar
+  // Open Git diff in Right Sidebar (v0.6.0 starts collapsed on desktop until toggled)
   const rightPane = page.locator('[id="right-sidebar"]');
-  await rightPane.getByRole("button", { name: "Git", exact: true }).click();
+  if (!(await rightPane.isVisible())) {
+    await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+  }
+  await rightPane.getByRole("tab", { name: "Git", exact: true }).click();
   await expect(rightPane.getByText("routes.ts")).toBeVisible();
 
   if (screenshots) {

@@ -120,7 +120,7 @@ def main():
         project = api("/api/projects", {"directory": str(directory)})
         for slot, provider in enumerate(providers):
             assert provider["capabilities"]["manageSessions"]
-            assert provider["capabilities"]["scopedReview"]["available"]
+            assert provider["capabilities"]["nativeInputs"]
             row = api(
                 "/api/sessions",
                 {

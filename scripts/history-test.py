@@ -204,8 +204,9 @@ def v1_history(provider, config):
     return first["older"], {"key": session, "earliest": refreshed["message"]["text"]}
 
 
-def v2_history(provider, config, foreign_cursor):
-    workspace, project = registered_workspace("v2")
+def v2_history(provider, config, foreign_cursor=None, label=None):
+    tag = label or config["id"]
+    workspace, project = registered_workspace(tag)
     native = Native(provider, config, workspace)
     template = create(provider, project).split("~", 1)[1]
     info = native.request("GET", native.prefix + "/" + template)
@@ -221,7 +222,7 @@ def v2_history(provider, config, foreign_cursor):
             "outcome": "succeeded",
         }
         if index % 3 == 0:
-            row.update({"type": "user", "text": f"V2 fixture {index:03d}"})
+            row.update({"type": "user", "text": f"V2 {tag} fixture {index:03d}"})
             del row["outcome"]
         elif index % 3 == 1:
             row.update(
@@ -231,7 +232,7 @@ def v2_history(provider, config, foreign_cursor):
                     "agent": "build",
                     "model": {"id": "demo", "providerID": "demo"},
                     "finish": "stop",
-                    "content": [{"type": "text", "text": f"V2 fixture {index:03d}"}],
+                    "content": [{"type": "text", "text": f"V2 {tag} fixture {index:03d}"}],
                 }
             )
             del row["outcome"]
@@ -254,7 +255,8 @@ def v2_history(provider, config, foreign_cursor):
         ),
         message="Native imported history did not appear in the registered workspace",
     )
-    gateway(message_route(session) + "?" + urlencode({"cursor": foreign_cursor}), 409)
+    if foreign_cursor:
+        gateway(message_route(session) + "?" + urlencode({"cursor": foreign_cursor}), 409)
     hidden_head = gateway(message_route(session) + "?limit=1")
     assert hidden_head["messages"] == [] and hidden_head["older"]
     after_hidden = gateway(
@@ -314,31 +316,32 @@ def v2_history(provider, config, foreign_cursor):
     ) == 120
     assert len(pages) == 5 and not pages[-1].get("older")
     print(
-        "V2 history: 180 native rows / 120 visible IDs in order, cursor stable across a new streamed turn, same message ID updated",
+        f"V2 history ({tag}): 180 native rows / 120 visible IDs in order, cursor stable across a new streamed turn, same message ID updated",
         flush=True,
     )
-    return {"key": session, "earliest": chronological[0]["text"]}
+    return first["older"], {"key": session, "earliest": chronological[0]["text"]}
 
 
 def main():
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1", (
         "Run an isolated test-stack history mode"
     )
-    configs = {
-        config["protocol"]: config
-        for config in json.loads((ROOT / "providers.json").read_text())
-    }
-    assert configs["v1"]["version"] == "1.19.6" and configs["v2"]["version"] == "2.4.3"
+    raw_configs = json.loads((ROOT / "providers.json").read_text())
+    assert len(raw_configs) == 2, raw_configs
+    raw_configs.sort(key=lambda c: tuple(int(p) for p in c["version"].split(".")))
     providers = {p["id"]: p for p in daemon_json("/api/state")["providers"]}
-    values = [providers[configs[protocol]["id"]] for protocol in ("v1", "v2")]
+    values = [providers[c["id"]] for c in raw_configs]
     assert all(p["health"]["api"] and p["health"]["stream"] for p in values)
-    foreign, v1_fixture = v1_history(values[0], configs["v1"])
-    v2_fixture = v2_history(values[1], configs["v2"], foreign)
+    if raw_configs[0]["protocol"] == "v1":
+        foreign, first_fixture = v1_history(values[0], raw_configs[0])
+    else:
+        foreign, first_fixture = v2_history(values[0], raw_configs[0])
+    _, second_fixture = v2_history(values[1], raw_configs[1], foreign)
     fd = os.open(
         ROOT / "history-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
     )
     with os.fdopen(fd, "w") as output:
-        json.dump([v1_fixture, v2_fixture], output)
+        json.dump([first_fixture, second_fixture], output)
 
 
 if __name__ == "__main__":

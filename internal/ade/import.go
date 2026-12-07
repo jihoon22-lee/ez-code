@@ -124,7 +124,7 @@ type importCursor struct {
 	Native   string
 }
 
-func (i importState) sealCursor(cursor importCursor) string {
+func (i *importState) sealCursor(cursor importCursor) string {
 	secret, _ := json.Marshal(cursor)
 	nonce := make([]byte, i.cursor.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
@@ -133,7 +133,7 @@ func (i importState) sealCursor(cursor importCursor) string {
 	return base64.RawURLEncoding.EncodeToString(i.cursor.Seal(nonce, nonce, secret, nil))
 }
 
-func (i importState) readCursor(value string, want importCursor) (string, bool) {
+func (i *importState) readCursor(value string, want importCursor) (string, bool) {
 	if value == "" {
 		return "", true
 	}

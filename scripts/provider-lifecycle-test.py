@@ -32,7 +32,8 @@ def wait_for_provider(ident, lifecycle):
 
 def wait_for_session(url, *statuses):
     wait_until(
-        lambda: api(url + "/surface")[-1]["updateDataModel"]["value"] in statuses
+        lambda: api(url)["session"]["status"] in statuses,
+        message=f"{url} did not reach any of {statuses}",
     )
 
 
@@ -60,7 +61,7 @@ def session_run(provider):
             None,
         )
     )
-    wait_for_session(url, "대기", "완료")
+    wait_for_session(url, "idle", "succeeded")
     assert api("/ipc")["modelRequests"] == count + 1
     return key, finished["id"]
 
@@ -101,7 +102,7 @@ def check_single(protocol):
     count = api("/ipc")["modelRequests"]
     try:
         hold_prompt(key, previous)
-        wait_for_session(url, "실행 중")
+        wait_for_session(url, "running", "busy")
         unconfirmed = subprocess.run(
             [control, "provider", "stop", ident],
             stdin=subprocess.DEVNULL,
@@ -116,7 +117,7 @@ def check_single(protocol):
         )
         assert providers()[ident]["epoch"] == running["epoch"]
         api(url + "/interrupt", {})
-        wait_for_session(url, "대기", "중단")
+        wait_for_session(url, "idle", "interrupted")
     finally:
         api("/ipc/test-model/release", method="POST")
     assert api("/ipc")["modelRequests"] == count + 1
@@ -130,10 +131,19 @@ def recovery_executable():
     return root / "repair/native-opencode"
 
 
+def recovery_pair():
+    configs = json.loads((root / "providers.json").read_text())
+    ids = [p["id"] for p in configs]
+    other = "provider-v2" if "provider-v2" in ids else ids[-1]
+    ident = next(pid for pid in ids if pid != other)
+    return ident, other
+
+
 def prepare_failure():
     path = root / "providers.json"
     configs = json.loads(path.read_text())
-    failed = next(p for p in configs if p["id"] == "provider-v1")
+    ident, _ = recovery_pair()
+    failed = next(p for p in configs if p["id"] == ident)
     executable = recovery_executable()
     executable.parent.mkdir()
     (executable.parent / "original-path").write_text(failed["executable"])
@@ -142,7 +152,7 @@ def prepare_failure():
 
 
 def check_recovery():
-    ident, other = "provider-v1", "provider-v2"
+    ident, other = recovery_pair()
     failed = wait_for_provider(ident, "failed")
     assert failed["error"] and not failed.get("pid")
     healthy = wait_for_provider(other, "running")

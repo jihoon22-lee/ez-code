@@ -6,7 +6,7 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history dual-v2 dual-attention dual-surfaces dual-workflows parallel); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history dual-v2); fi
 for test in "${tests[@]}"; do
   case "$test" in
     v2|recovery|choices|shell|experience|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;

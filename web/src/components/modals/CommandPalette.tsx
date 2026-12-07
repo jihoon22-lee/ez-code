@@ -239,6 +239,7 @@ export function CommandPalette() {
                       icon={<MessageSquare size={14} />}
                       label={s.title || "제목 없는 세션"}
                       meta={projectMap.get(s.project)}
+                      searchValue={s.key}
                       onSelect={() => run(() => openSession(s.key))}
                     />
                   ))}
@@ -260,17 +261,19 @@ function CmdItem({
   label,
   meta,
   shortcut,
+  searchValue,
   onSelect,
 }: {
   icon: React.ReactNode;
   label: string;
   meta?: string;
   shortcut?: string;
+  searchValue?: string;
   onSelect: () => void;
 }) {
   return (
     <Command.Item
-      value={`${label} ${meta ?? ""}`}
+      value={`${label} ${meta ?? ""} ${searchValue ?? ""}`}
       onSelect={onSelect}
       className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[12.5px] text-text cursor-pointer select-none data-[selected=true]:bg-panel2"
     >
