@@ -1,0 +1,70 @@
+package ade
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"testing"
+)
+
+func TestSearchResumesUnreadHistoryAcrossRestart(t *testing.T) {
+	var requested []string
+	s, _ := historyTestState(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+		cursor := r.URL.Query().Get("cursor")
+		requested = append(requested, cursor)
+		page := []obj{{"id": "msg_old", "type": "user", "text": "earliest marker"}}
+		next := obj{}
+		if cursor == "" {
+			page = nil
+			for i := range maxHistoryLimit {
+				page = append(page, obj{"id": fmt.Sprintf("msg_%d", i), "type": "user", "text": "common marker"})
+			}
+			next["next"] = "old-page"
+		}
+		json.NewEncoder(w).Encode(obj{"data": page, "cursor": next})
+	})
+	dbPath := filepath.Join(t.TempDir(), "registry.db")
+	open := func() *sql.DB {
+		db, err := sql.Open("sqlite3", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx, err := initMessageSearchIndex(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.searchIndex = idx
+		return db
+	}
+	ctx := context.Background()
+	key := "provider~ses_one"
+	db := open()
+	if !s.indexSessionPage(ctx, key, indexProgress{}, map[string]string{}) {
+		t.Fatal("first page not indexed")
+	}
+	db.Close()
+	db = open()
+	defer db.Close()
+	progress, err := s.searchIndex.loadProgress(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := progress[key]
+	if prev.Cursor.Native != "old-page" || prev.Complete {
+		t.Fatal(prev)
+	}
+	if !s.indexSessionPage(ctx, key, prev, map[string]string{}) {
+		t.Fatal("restarted worker made no progress")
+	}
+	hits, err := s.searchIndex.search(ctx, "earliest", 10, map[string]string{key: prev.Owner})
+	if err != nil || len(hits) != 1 || len(requested) != 2 || requested[1] != "old-page" {
+		t.Fatal(hits, requested, err)
+	}
+	delete(s.projects, "one")
+	if s.indexSessionPage(ctx, key, prev, map[string]string{}) || len(requested) != 2 {
+		t.Fatal("unregistered workspace re-read")
+	}
+}

@@ -29,6 +29,7 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 	}
 	words := strings.Fields(query)
 	items := []searchResult{}
+	owners := map[string]string{}
 	match := func(item searchResult, metadata ...string) {
 		title := strings.ToLower(item.Title)
 		text := strings.ToLower(strings.Join(append(metadata, item.Title, item.ID, item.Project, item.Provider, item.Status), " "))
@@ -66,6 +67,9 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 		provider := s.providers[session.Provider]
 		if provider == nil {
 			continue
+		}
+		if !session.Archived && s.importAllows(ws.ID, provider.ID, session.Native) {
+			owners[key] = searchOwner(session, ws.Directory, provider.Profile)
 		}
 		status := session.Status
 		if !s.health[session.Provider].API {
@@ -117,20 +121,32 @@ func (s *State) search(w http.ResponseWriter, r *http.Request) {
 		selected = append(selected, item)
 	}
 	var messages []messageSearchHit
+	var coverage any
 	if s.searchIndex != nil && len([]rune(query)) >= 2 {
-		rawHits := s.searchIndex.search(query, 10)
+		done, err := s.searchIndex.coverage(r.Context(), owners)
+		if err != nil {
+			http.Error(w, "대화 색인을 읽을 수 없습니다.", 500)
+			return
+		}
+		coverage = obj{"complete": done, "sessions": len(owners), "characters": searchMessageLimit}
+		rawHits, err := s.searchIndex.search(r.Context(), query, 10, owners)
+		if err != nil {
+			http.Error(w, "대화 색인을 읽을 수 없습니다.", 500)
+			return
+		}
 		s.mu.Lock()
 		for _, h := range rawHits {
-			if sess, ok := s.sessions[h.Session]; ok && !sess.Archived {
-				if h.Title == "" {
-					h.Title = sess.Title
-				}
+			sess, ok := s.sessions[h.Session]
+			ws, registered := s.projects[sess.Project].workspace(sess.Workspace)
+			p := s.providers[sess.Provider]
+			if ok && !sess.Archived && registered && p != nil && s.importAllows(ws.ID, p.ID, sess.Native) && searchOwner(sess, ws.Directory, p.Profile) == owners[h.Session] {
+				h.Title = sess.Title
 				messages = append(messages, h)
 			}
 		}
 		s.mu.Unlock()
 	}
-	writeJSON(w, obj{"items": selected, "messages": messages, "total": len(items), "revision": revision})
+	writeJSON(w, obj{"items": selected, "messages": messages, "messageCoverage": coverage, "total": len(items), "revision": revision})
 }
 func searchStatus(status string) string {
 	switch status {

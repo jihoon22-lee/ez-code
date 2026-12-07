@@ -264,16 +264,6 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			}
 			return
 		}
-		if s.searchIndex != nil && len(messages) > 0 {
-			s.mu.Lock()
-			sessTitle := s.sessions[scope.Key].Title
-			s.mu.Unlock()
-			plain := make([]Message, len(messages))
-			for i, hm := range messages {
-				plain[i] = hm.Message
-			}
-			go s.searchIndex.indexMessages(scope.Key, scope.Project, sessTitle, plain)
-		}
 		result := obj{"messages": messages, "revision": revision, "epoch": scope.Epoch}
 		if older.Native != "" {
 			sealed, err := scope.sealCursor(aead, older)

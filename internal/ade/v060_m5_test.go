@@ -2,8 +2,10 @@ package ade
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,28 +63,34 @@ func TestV060M5MessageSearchIndexAndGlobalSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initMessageSearchIndex failed: %v", err)
 	}
-	idx.indexMessages("prov~sess-1", "proj-1", "결제 모듈 리팩터링", []Message{
-		{ID: "m1", Role: "user", Text: "Stripe webhook retry 정책을 지수 백오프로 바꿔줘"},
-		{ID: "m2", Role: "assistant", Text: "지수 백오프(exponential backoff)와 멱등키 검증을 적용했습니다."},
-	})
-
-	// English search
-	hitsEn := idx.search("exponential", 5)
-	if len(hitsEn) != 1 || hitsEn[0].Session != "prov~sess-1" {
-		t.Fatalf("expected 1 English hit, got %+v", hitsEn)
-	}
-	// Korean search
-	hitsKo := idx.search("지수 백오프", 5)
-	if len(hitsKo) != 1 || !strings.Contains(hitsKo[0].Snippet, "지수 백오프") {
-		t.Fatalf("expected 1 Korean hit, got %+v", hitsKo)
-	}
-
-	// Verify GET /api/search returns messages array
 	s := newState()
 	s.searchIndex = idx
-	s.projects["proj-1"] = Project{ID: "proj-1", Name: "billing", Workspaces: []Workspace{{ID: "ws-1", Directory: t.TempDir()}}}
-	s.sessions["prov~sess-1"] = Session{Key: "prov~sess-1", Project: "proj-1", Workspace: "ws-1", Provider: "prov", Title: "결제 모듈 리팩터링"}
-
+	dir := t.TempDir()
+	s.projects["proj-1"] = Project{ID: "proj-1", Name: "billing", Workspaces: []Workspace{{ID: "ws-1", Directory: dir}}}
+	s.providers["prov"] = &Provider{Config: Config{ID: "prov"}}
+	owners := map[string]string{}
+	for i := range 2 {
+		key := fmt.Sprintf("prov~sess-%d", i+1)
+		row := Session{Key: key, Native: fmt.Sprintf("sess-%d", i+1), Project: "proj-1", Workspace: "ws-1", Provider: "prov", Title: "결제 모듈 리팩터링"}
+		s.sessions[key] = row
+		owners[key] = searchOwner(row, dir, "")
+		var msgs []historyMessage
+		for j := 0; j <= i*30; j++ {
+			msgs = append(msgs, historyMessage{Message: Message{ID: fmt.Sprintf("msg_%03d", j), Role: "user", Text: "지수 백오프 exponential backoff"}})
+		}
+		if err = idx.savePage(context.Background(), row, indexProgress{Owner: owners[key], Complete: true}, true, msgs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{"exponential", "지수 백오프"} {
+		hits, err := idx.search(context.Background(), q, 5, owners)
+		if err != nil || len(hits) != 2 {
+			t.Fatalf("distinct sessions: %v %v", hits, err)
+		}
+	}
+	row := s.sessions["prov~sess-2"]
+	row.Archived = true
+	s.sessions[row.Key] = row
 	req := httptest.NewRequest("GET", "/api/search?q=exponential", nil)
 	rec := httptest.NewRecorder()
 	s.search(rec, req)

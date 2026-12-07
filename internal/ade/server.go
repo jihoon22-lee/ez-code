@@ -379,9 +379,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				msgs = append(msgs, live)
 			}
 		}
-		if s.searchIndex != nil && len(msgs) > 0 {
-			go s.searchIndex.indexMessages(row.Key, row.Project, row.Title, msgs)
-		}
 		writeJSON(w, obj{"messages": msgs, "session": row, "revision": rev})
 	})
 	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -608,6 +605,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		w.WriteHeader(204)
 	})
 	s.background.Go(func() { s.drainQueue(ctx) })
+	s.background.Go(func() { s.backfillMessages(ctx) })
 	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")

@@ -33,7 +33,10 @@ interface QuickFileHit {
   path: string;
 }
 
+type MessageCoverage = { complete: number; sessions: number; characters: number };
+
 interface GlobalSearchResp {
+  messageCoverage?: MessageCoverage;
   sessions?: { key: string; title: string; project: string; snippet?: string }[];
   messages?: { session: string; project: string; title?: string; snippet: string }[];
 }
@@ -64,6 +67,7 @@ export function CommandPalette() {
   const reducedMotion = useUI((s) => s.reducedMotion);
   const setReducedMotion = useUI((s) => s.setReducedMotion);
 
+  const [coverage, setCoverage] = useState<MessageCoverage>();
   const [query, setQuery] = useState("");
   const [fileHits, setFileHits] = useState<QuickFileHit[]>([]);
   const [messageHits, setMessageHits] = useState<{ session: string; project: string; title?: string; snippet: string }[]>([]);
@@ -82,6 +86,7 @@ export function CommandPalette() {
       setQuery("");
       setFileHits([]);
       setMessageHits([]);
+      setCoverage(undefined);
     }
   }, [open]);
 
@@ -91,6 +96,7 @@ export function CommandPalette() {
     if (!open || q.length < 2) {
       setFileHits([]);
       setMessageHits([]);
+      setCoverage(undefined);
       return;
     }
     const controller = new AbortController();
@@ -109,6 +115,7 @@ export function CommandPalette() {
       void api<GlobalSearchResp>(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
         .then((res) => {
           if (controller.signal.aborted) return;
+          setCoverage(res.messageCoverage);
           setMessageHits((res.messages ?? []).slice(0, 8));
         })
         .catch(() => { /* ignore */ });
@@ -152,6 +159,11 @@ export function CommandPalette() {
               </button>
             </div>
 
+            {coverage && (
+              <p className="px-3 pt-2 text-[11px] text-dim">
+                대화 색인 {coverage.complete}/{coverage.sessions}세션 · 메시지당 처음 {coverage.characters.toLocaleString()}자
+              </p>
+            )}
             <Command.List className="max-h-[60dvh] overflow-y-auto p-1.5">
               <Command.Empty className="py-8 text-center text-[12.5px] text-faint">
                 일치하는 항목이 없습니다.
