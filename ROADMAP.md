@@ -417,3 +417,15 @@ RC2의 다중 프로젝트·단독 및 복수 Provider·작업 복구 기능을 
   - 격리 Playwright 실모델 E2E QA: OpenCode `2.4.3` + `2.2.5` 양쪽 모두 기본 모델 `pics/PICS LLM`(`demo/demo` 0건) 기동 확인. QA 시점에 `pics-llm.illyilly.win` 업스트림 서버가 일시 점검(`HTTP 503 PICS AI is under maintenance`) 중이어서 실시간 추론·도구 호출 검증은 OpenCode 실시간 모델(`opencode/deepseek-v4.1-flash-free`)로 두 버전 모두 end-to-end 완료. 즉시 초안 세션, 단일 턴 그룹핑, 클릭 가능한 `main.go:1` 인용, Git 체크포인트 기록, `fsnotify` 실시간 Change Set 바 자동 노출, 중앙 분할 Diff 모달 및 Hunk 스테이지, 커밋 메시지 생성, `⌘K` FTS5 대화 검색, 다크/라이트 테마, 영속 멀티 터미널 탭(2개 xterm 유지), 모바일 390×844 하단 바(가로 오버플로 0px) 및 스크린샷 시각 검토 완료.
   - `./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes" --providers dual-v2` 릴리스 설치·업데이트·롤백 검증 통과 및 `~/.local/share/ez-code-dev` 운영 `v0.6.0` 무중단 롤링 적용·PC/Tailscale/양쪽 Provider 확인.
 
+## v0.6.1 · 안정화 · CI/보안 패치
+
+- **백엔드·UI·테스트 정비**:
+  - `internal/ade/import.go`: `importState.sealCursor` / `readCursor`를 포인터 리시버로 변경해 `sync.Mutex` 값 복사(`go vet`) 제거.
+  - `web/src/components/modals/CommandPalette.tsx`: `⌘K` 명령 팔레트 세션 항목 검색 값에 `session.key` 포함.
+  - `scripts/test-stack` 및 Dual-V2 스모크 스크립트(`provider-lifecycle-test.py`, `provider-choices-test.py`, `history-test.py`, `dual-v2-test.py`, `external-provider-test.py`, `web/tests/shell-review.pw.ts`)를 OpenCode `2.2.5` + `2.4.3` 구성과 v0.6 UI에 맞춰 정렬.
+- **보안 및 검증 기록**:
+  - GitHub Dependabot 알림(npm·Go): 열려 있는 취약점 **0건** 확인(레거시 `zod` 관련 알림 `#9`, `#15`는 `main` 병합으로 `fixed` 전환), `pnpm -C web audit` 취약점 **0건**.
+  - `go vet ./...`, `go test -race ./...`, `pnpm -C web build && pnpm -C web test` 및 GitHub Actions 필수 CI 3종(`Go and native providers`, `Web build and tests`, `Local release install, update and rollback`) 통과.
+  - `~/.local/share/ez-code-dev` 운영 인스턴스 `v0.6.0` → `v0.6.1` 롤링 업데이트(`rollbackAvailable: true`, `previous: v0.6.0`) 및 PC/Tailscale/양쪽 Provider(`2.4.3`, `2.2.5`) 정상 기동 검증.
+
+

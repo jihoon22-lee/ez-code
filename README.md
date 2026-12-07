@@ -2,21 +2,22 @@
 
 ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.6.0 주요 변화
+## v0.6.1 주요 변화
 
+- **안정성·검색·보안 패치 (v0.6.1)** · `importState` 커서 처리(`sealCursor`/`readCursor`)의 `sync.Mutex` 값 복사 제거(`go vet` 통과), `⌘K` 명령 팔레트에서 세션 키 직접 검색 지원, Dual-V2(2.2.5 + 2.4.3) 전체 CI 스모크 스위트 정렬, Dependabot 보안 알림 및 `pnpm audit` 취약점 0건 확인을 완료했습니다.
 - **Paseo 스타일 에이전트-퍼스트 콕핏 & 디자인 시스템** · Deep Obsidian(다크)과 Warm Alabaster(라이트) 톤 팔레트, 로컬 번들 폰트(`Pretendard` + `JetBrains Mono`, CDN 0), `40px` 슬림 헤더, 기본 접힘 우측 보조 드로어, **즉시 프롬프트 초안 세션**(`+ 새 세션` 클릭 즉시 입력), 대시보드 인라인 승인·키보드 트리아지(`Y`/`A`/`N`), 모바일 엄지 하단 내비게이션 바(`세션·대화·변경·터미널·요청함`)와 오프라인 재연결 배너를 적용했습니다.
 - **중앙 타임라인 · 분할 Diff 리뷰 · Git 턴 체크포인트** · 연속된 에이전트 단계를 단일 턴으로 통합(접이식 작업 과정 요약, 합산 토큰, 실시간 경과 타이머, 인라인 파일 경로 링크·셸 코드 실행 버튼)하고, 입력창 위 **Agent Change Set 바**에서 넓은 **중앙 분할/통합 Diff 리뷰 시트**(Hunk 단위 스테이지·해제·되돌리기, AI 커밋 메시지 생성, 에이전트 수정 요청)를 제공합니다. 각 사용자 턴 직전 워크스페이스 상태를 실제 Git 인덱스를 건드리지 않고 스냅샷해 **이 턴 이전으로 복원**을 지원합니다.
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
 - **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](ROADMAP.md)
 
-## v0.6.0 설치 및 운영
+## v0.6.1 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 릴리스 아카이브 검증 및 압축 해제
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.6.0-linux-amd64.tar.gz
-cd ez-code-v0.6.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.6.1-linux-amd64.tar.gz
+cd ez-code-v0.6.1-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3) 또는 `v2`(2.4.3 단독) / `external`(사내·커스텀 바이너리 전용) 프리셋을 선택합니다.
@@ -29,13 +30,13 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**기존 v0.5.0 운영 인스턴스를 v0.6.0으로 업그레이드할 때**는 `projects.sqlite`(등록 프로젝트·워크스페이스·이력)와 Provider 설정이 그대로 보존됩니다.
+**기존 v0.6.0/v0.5.0 운영 인스턴스를 v0.6.1로 업그레이드할 때**는 `projects.sqlite`(등록 프로젝트·워크스페이스·이력)와 Provider 설정이 그대로 보존됩니다.
 
 ```sh
 ./scripts/dev check-idle
 ./scripts/dev release stage ./app
-./scripts/dev release activate daemon v0.6.0
-./scripts/dev release activate gateway v0.6.0
+./scripts/dev release activate daemon v0.6.1
+./scripts/dev release activate gateway v0.6.1
 ./scripts/dev status
 ```
 
