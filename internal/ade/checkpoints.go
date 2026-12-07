@@ -56,33 +56,42 @@ func newCheckpointID() string {
 	return "cp_" + hex.EncodeToString(b[:])
 }
 
-// checkpointIndex starts from Git's real index so tracked files remain tracked
-// even when an ignore rule matches them. Git writes only to the private copy.
-func checkpointIndex(ctx context.Context, dir string) (string, error) {
-	path, err := readGit(ctx, dir, 8192, "rev-parse", "--path-format=absolute", "--git-path", "index")
+// checkpointIndex makes a private directory for Git's temporary index and lock.
+func checkpointIndex(ctx context.Context, dir string, includeTracked bool) (string, error) {
+	var source *os.File
+	if includeTracked {
+		path, err := readGit(ctx, dir, 8192, "rev-parse", "--path-format=absolute", "--git-path", "index")
+		if err != nil {
+			return "", err
+		}
+		source, err = os.Open(strings.TrimSuffix(string(path), "\n"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if source != nil {
+			defer source.Close()
+		}
+	}
+
+	scratch, err := os.MkdirTemp("", "ez-checkpoint-*")
 	if err != nil {
 		return "", err
 	}
-	tmp, err := os.CreateTemp("", "ez-cp-idx-*")
-	if err != nil {
-		return "", err
+	index := filepath.Join(scratch, "index")
+	if source == nil {
+		// Legacy snapshots and new repositories start with an absent index.
+		return index, nil
 	}
-	source, err := os.Open(strings.TrimSuffix(string(path), "\n"))
-	if errors.Is(err, os.ErrNotExist) {
-		// New repository without a first commit or index.
-		tmp.Close()
-		return tmp.Name(), os.Remove(tmp.Name())
-	}
+	f, err := os.OpenFile(index, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err == nil {
-		_, err = io.Copy(tmp, source)
-		source.Close()
+		_, err = io.Copy(f, source)
+		err = errors.Join(err, f.Close())
 	}
-	closeErr := tmp.Close()
-	if err = errors.Join(err, closeErr); err != nil {
-		os.Remove(tmp.Name())
+	if err != nil {
+		os.RemoveAll(scratch)
 		return "", err
 	}
-	return tmp.Name(), nil
+	return index, nil
 }
 
 func checkpointRoot(ctx context.Context, dir string) bool {
@@ -97,11 +106,11 @@ func captureWorkspaceTree(ctx context.Context, dir string) (string, error) {
 	if dir == "" || !checkpointRoot(ctx, dir) {
 		return "", nil
 	}
-	tmpPath, err := checkpointIndex(ctx, dir)
+	tmpPath, err := checkpointIndex(ctx, dir, true)
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmpPath)
+	defer os.RemoveAll(filepath.Dir(tmpPath))
 
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
 	if _, err := gitCommand(ctx, dir, 64<<10, extraEnv, "add", "-A"); err != nil {
@@ -122,7 +131,7 @@ func captureWorkspaceTree(ctx context.Context, dir string) (string, error) {
 // tree object using a temporary index file. Newly created files after the
 // checkpoint are removed and modified/deleted files are restored, while the
 // user's real .git/index remains untouched.
-func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string) error {
+func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string, includeTracked bool) error {
 	if !validGitOID(treeOID) {
 		return errors.New("invalid tree oid")
 	}
@@ -133,11 +142,11 @@ func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string) error
 	if !checkpointRoot(ctx, dir) {
 		return errors.New("checkpoint requires a registered Git worktree root")
 	}
-	tmpPath, err := checkpointIndex(ctx, dir)
+	tmpPath, err := checkpointIndex(ctx, dir, includeTracked)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmpPath)
+	defer os.RemoveAll(filepath.Dir(tmpPath))
 
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
 	// Populate temporary index with the current working tree (including untracked files)
@@ -314,7 +323,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		if err := restoreWorkspaceTree(ctx, dir, cp.TreeOID); err != nil {
+		if err := restoreWorkspaceTree(ctx, dir, cp.TreeOID, strings.HasPrefix(cp.MessageID, "msg_")); err != nil {
 			http.Error(w, "체크포인트로 복원하지 못했습니다: "+err.Error(), http.StatusConflict)
 			return
 		}

@@ -93,7 +93,7 @@ func TestV060M4CheckpointCaptureAndRestorePreservesRealIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Restore checkpoint
-	if err := restoreWorkspaceTree(ctx, dir, oid); err != nil {
+	if err := restoreWorkspaceTree(ctx, dir, oid, true); err != nil {
 		t.Fatalf("restoreWorkspaceTree failed: %v", err)
 	}
 
@@ -121,6 +121,32 @@ func TestV060M4CheckpointCaptureAndRestorePreservesRealIndex(t *testing.T) {
 	}
 }
 
+func TestLegacyCheckpointLeavesOmittedTrackedIgnoredFileIntact(t *testing.T) {
+	dir := initTestGitRepo(t)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("keep.txt\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the tree format written by v0.6.1 using its empty index.
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(t.TempDir(), "index")}
+	if _, err := gitCommand(ctx, dir, 1024, env, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := gitCommand(ctx, dir, 128, env, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("outside old snapshot"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreWorkspaceTree(ctx, dir, strings.TrimSpace(string(tree)), false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "keep.txt")); err != nil || string(got) != "outside old snapshot" {
+		t.Fatalf("old checkpoint changed omitted file: %q, %v", got, err)
+	}
+}
+
 func TestCheckpointLeavesParentRepositoryOutsideWorkspaceAlone(t *testing.T) {
 	dir := initTestGitRepo(t)
 	sub := filepath.Join(dir, "registered")
@@ -135,7 +161,7 @@ func TestCheckpointLeavesParentRepositoryOutsideWorkspaceAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := restoreWorkspaceTree(ctx, sub, strings.TrimSpace(string(tree))); err == nil {
+	if err := restoreWorkspaceTree(ctx, sub, strings.TrimSpace(string(tree)), true); err == nil {
 		t.Fatal("accepted a repository-wide restore from a registered subdirectory")
 	}
 }
