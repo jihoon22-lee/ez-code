@@ -3,9 +3,11 @@ package ade
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -20,14 +22,15 @@ const (
 )
 
 type SessionCheckpoint struct {
-	ID        string `json:"id"`
-	Session   string `json:"session"`
-	Project   string `json:"project"`
-	Workspace string `json:"workspace"`
-	MessageID string `json:"messageId"`
-	Label     string `json:"label"`
-	TreeOID   string `json:"treeOid"`
-	Created   int64  `json:"created"`
+	ID          string `json:"id"`
+	Session     string `json:"session"`
+	Project     string `json:"project"`
+	Workspace   string `json:"workspace"`
+	MessageID   string `json:"messageId"`
+	Label       string `json:"label"`
+	Unavailable string `json:"unavailable,omitempty"`
+	TreeOID     string `json:"treeOid"`
+	Created     int64  `json:"created"`
 }
 
 func initCheckpoints(db *sql.DB) error {
@@ -180,7 +183,14 @@ func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID
 	}
 	now := time.Now().UnixMilli()
 	id := newCheckpointID()
-	_, err = s.registry.db.Exec(
+	s.checkpointMu.Lock()
+	defer s.checkpointMu.Unlock()
+	tx, err := s.registry.db.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(
 		`INSERT INTO session_checkpoints(id, session, project, workspace, message_id, label, tree_oid, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, row.Key, row.Project, row.Workspace, messageID, label, oid, now,
 	)
@@ -188,12 +198,17 @@ func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID
 		return
 	}
 	// Prune older checkpoints beyond retention cap per session.
-	_, _ = s.registry.db.Exec(`
+	_, err = tx.Exec(`
 		DELETE FROM session_checkpoints
 		WHERE session = ? AND id NOT IN (
-			SELECT id FROM session_checkpoints WHERE session = ? ORDER BY created DESC LIMIT ?
+			SELECT id FROM session_checkpoints WHERE session = ? ORDER BY created DESC, rowid DESC LIMIT ?
 		)
 	`, row.Key, row.Key, maxCheckpointsPerSession)
+	if err != nil || tx.Commit() != nil {
+		return
+	}
+	// SQLite is the desired set. Reconciliation can retry a failed ref update.
+	_, _ = s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.Key, dir)
 }
 
 func (s *State) workspaceDir(projectID, workspaceID string) string {
@@ -215,7 +230,7 @@ func (s *State) listCheckpoints(sessionKey string) ([]SessionCheckpoint, error) 
 	}
 	rows, err := s.registry.db.Query(
 		`SELECT id, session, project, workspace, message_id, label, tree_oid, created
-		 FROM session_checkpoints WHERE session = ? ORDER BY created DESC LIMIT ?`,
+		 FROM session_checkpoints WHERE session = ? ORDER BY created DESC, rowid DESC LIMIT ?`,
 		sessionKey, maxCheckpointsPerSession,
 	)
 	if err != nil {
@@ -231,6 +246,101 @@ func (s *State) listCheckpoints(sessionKey string) ([]SessionCheckpoint, error) 
 		out = append(out, cp)
 	}
 	return out, rows.Err()
+}
+
+// syncCheckpointRefs operates only in this instance's namespace and registered
+// checkout. All callers serialize the DB snapshot and Git update with checkpointMu.
+func (s *State) syncCheckpointRefs(ctx context.Context, project, workspace, key, dir string) ([]SessionCheckpoint, error) {
+	list, err := s.listCheckpoints(key)
+	if err != nil || len(list) == 0 {
+		return list, err
+	}
+	prefix := fmt.Sprintf("refs/worktree/ez-code/checkpoints/%x/", sha256.Sum256([]byte(Root()+"\x00"+project+"\x00"+workspace+"\x00"+key)))
+	if !checkpointRoot(ctx, dir) {
+		return list, errors.New("등록된 Git 작업 경로를 확인할 수 없습니다")
+	}
+	var objects strings.Builder
+	for _, cp := range list {
+		if cp.Workspace != workspace || cp.Project != project || !validGitOID(cp.TreeOID) || len(cp.ID) != 27 || !strings.HasPrefix(cp.ID, "cp_") || !isHex(cp.ID[3:]) {
+			return nil, errors.New("체크포인트 소유 범위 또는 ID가 올바르지 않습니다")
+		}
+		fmt.Fprintln(&objects, cp.TreeOID)
+	}
+	raw, err := gitCommandInput(ctx, dir, 8192, nil, strings.NewReader(objects.String()), "cat-file", "--batch-check=%(objecttype)")
+	if err != nil {
+		return list, err
+	}
+	// A missing object is reported as "<oid> missing"; split by lines.
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != len(list) {
+		return list, errors.New("체크포인트 Git 응답을 확인할 수 없습니다")
+	}
+	raw, err = readGit(ctx, dir, 32<<10, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
+	if err != nil {
+		return list, err
+	}
+	existing := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if ref, oid, ok := strings.Cut(line, " "); ok {
+			existing[ref] = oid
+		}
+	}
+	var edits strings.Builder
+	for i, cp := range list {
+		ref := prefix + cp.ID
+		old := existing[ref]
+		delete(existing, ref)
+		if lines[i] != "tree" {
+			list[i].Unavailable = "Git 객체가 없어 복원할 수 없습니다"
+			continue
+		}
+		if old == "" {
+			fmt.Fprintf(&edits, "create %s %s\n", ref, cp.TreeOID)
+		} else if old != cp.TreeOID {
+			return list, errors.New("체크포인트 Git 참조가 변경되었습니다")
+		}
+	}
+	for ref, oid := range existing {
+		fmt.Fprintf(&edits, "delete %s %s\n", ref, oid)
+	}
+	if edits.Len() > 0 {
+		_, err = gitCommandInput(ctx, dir, 1024, nil, strings.NewReader(edits.String()), "update-ref", "--stdin")
+	}
+	return list, err
+}
+
+func (s *State) recoverCheckpointRefs(ctx context.Context) error {
+	rows, err := s.registry.db.QueryContext(ctx, "SELECT DISTINCT project,workspace,session FROM session_checkpoints")
+	if err != nil {
+		return err
+	}
+	var owners [][3]string
+	for rows.Next() {
+		var owner [3]string
+		if err = rows.Scan(&owner[0], &owner[1], &owner[2]); err != nil {
+			rows.Close()
+			return err
+		}
+		owners = append(owners, owner)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, owner := range owners {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if dir := s.workspaceDir(owner[0], owner[1]); dir != "" {
+			op, cancel := context.WithTimeout(ctx, checkpointGitTimeout)
+			s.checkpointMu.Lock()
+			_, _ = s.syncCheckpointRefs(op, owner[0], owner[1], owner[2], dir)
+			s.checkpointMu.Unlock()
+			cancel()
+		}
+	}
+	return nil
 }
 
 func (s *State) findCheckpoint(sessionKey, id string) (SessionCheckpoint, error) {
@@ -250,13 +360,23 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sessions/{key}/checkpoints", func(w http.ResponseWriter, r *http.Request) {
 		key := r.PathValue("key")
 		s.mu.Lock()
-		_, exists := s.sessions[key]
+		row, exists := s.sessions[key]
 		s.mu.Unlock()
 		if !exists {
 			http.NotFound(w, r)
 			return
 		}
-		list, err := s.listCheckpoints(key)
+		lock := s.projectLock(row.Project)
+		if lock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		lock.RLock()
+		defer lock.RUnlock()
+		dir := s.workspaceDir(row.Project, row.Workspace)
+		s.checkpointMu.Lock()
+		list, err := s.syncCheckpointRefs(r.Context(), row.Project, row.Workspace, key, dir)
+		s.checkpointMu.Unlock()
 		if err != nil {
 			http.Error(w, "체크포인트 목록을 읽을 수 없습니다.", http.StatusInternalServerError)
 			return

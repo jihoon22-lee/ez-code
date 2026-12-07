@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -90,6 +91,9 @@ func readGit(ctx context.Context, dir string, limit int, args ...string) ([]byte
 	return gitCommand(ctx, dir, limit, nil, args...)
 }
 func gitCommand(ctx context.Context, dir string, limit int, extraEnv []string, args ...string) ([]byte, error) {
+	return gitCommandInput(ctx, dir, limit, extraEnv, nil, args...)
+}
+func gitCommandInput(ctx context.Context, dir string, limit int, extraEnv []string, input io.Reader, args ...string) ([]byte, error) {
 	options := []string{
 		"--no-optional-locks", "--literal-pathspecs",
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
@@ -98,6 +102,7 @@ func gitCommand(ctx context.Context, dir string, limit int, extraEnv []string, a
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(options, args...)...)
 	cmd.Dir = dir
+	cmd.Stdin = input
 	cmd.Env = []string{
 		"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C",
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",

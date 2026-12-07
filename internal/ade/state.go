@@ -52,6 +52,7 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	checkpointMu    sync.Mutex
 	archives        map[archiveKey]bool
 	nativeEventTest *nativeEventTestControl
 	managedTrees    *worktreeService
@@ -940,6 +941,7 @@ func (s *State) eventScope(p *Provider, event, data obj, row Session) *Provider 
 	}
 	return nil
 }
+
 type scopedText struct {
 	Message
 	Key           string `json:"key"`

@@ -50,6 +50,7 @@ interface PlanState {
 }
 
 interface SessionCheckpoint {
+  unavailable?: string;
   id: string;
   messageId: string;
   label: string;
@@ -594,7 +595,7 @@ export function ChatPane({
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
   const checkpointByUserTurn = useMemo(() => {
-    const map = new Map<string, string>();
+    const map = new Map<string, SessionCheckpoint>();
     if (checkpoints.length === 0) return map;
     const used = new Set<string>();
     const userTurns = groupedTurns.filter((t): t is Extract<GroupedTurn, { kind: "user" }> => t.kind === "user");
@@ -610,7 +611,7 @@ export function ChatPane({
       });
       if (match) {
         used.add(match.id);
-        map.set(ut.id, match.id);
+        map.set(ut.id, match);
       }
     }
     return map;
@@ -1077,7 +1078,8 @@ export function ChatPane({
                       attentionItems={turnAttention.length > 0 ? turnAttention : EMPTY_ATTENTION}
                       streaming={isTurnStreaming}
                       highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
-                      checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id) : undefined}
+                      checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
+                      checkpointUnavailable={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.unavailable : undefined}
                       onRetry={handleRetryMessage}
                       onRestoreCheckpoint={running ? undefined : handleRequestRestore}
                       onSurfaceUpdated={handleSurfaceUpdated}

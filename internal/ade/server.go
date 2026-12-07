@@ -129,6 +129,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
+	if err := s.recoverCheckpointRefs(ctx); err != nil {
+		return err
+	}
 	if s.watcher != nil {
 		s.watcher.sync(projects)
 	}

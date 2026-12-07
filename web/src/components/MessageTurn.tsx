@@ -189,6 +189,7 @@ export const MessageTurn = memo(function MessageTurn({
   streaming,
   highlighted,
   checkpointId,
+  checkpointUnavailable,
   onRetry,
   onRestoreCheckpoint,
   onSurfaceUpdated,
@@ -202,6 +203,7 @@ export const MessageTurn = memo(function MessageTurn({
   streaming?: boolean;
   highlighted?: boolean;
   checkpointId?: string;
+  checkpointUnavailable?: string;
   onRetry?: (messageId: string, text: string) => void;
   onRestoreCheckpoint?: (checkpointId: string, label: string) => void;
   onSurfaceUpdated: () => void;
@@ -466,11 +468,12 @@ export const MessageTurn = memo(function MessageTurn({
                 <button
                   type="button"
                   onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
-                  title="이 턴 이전 워크스페이스 상태로 복원"
+                  disabled={Boolean(checkpointUnavailable)}
+                  title={checkpointUnavailable || "이 턴 이전 워크스페이스 상태로 복원"}
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
                 >
                   <History size={11} />
-                  <span>이전으로 복원</span>
+                  <span>{checkpointUnavailable || "이전으로 복원"}</span>
                 </button>
               )}
             </div>
