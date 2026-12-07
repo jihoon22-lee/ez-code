@@ -295,6 +295,7 @@ def build(repo, args):
                 [
                     "go",
                     "build",
+                    "-tags", "sqlite_fts5",
                     "-trimpath",
                     "-buildvcs=true",
                     "-o",

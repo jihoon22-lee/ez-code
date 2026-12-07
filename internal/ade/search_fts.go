@@ -37,6 +37,10 @@ func initMessageSearchIndex(db *sql.DB) (*messageSearchIndex, error) {
 			PRIMARY KEY (session, message_id)
 		);
 		CREATE INDEX IF NOT EXISTS idx_session_messages_updated ON session_messages_index(updated DESC);
+		CREATE TABLE IF NOT EXISTS message_search_backend(
+			id INTEGER PRIMARY KEY CHECK(id=1), terms_current INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT OR IGNORE INTO message_search_backend(id) VALUES(1);
 		CREATE TABLE IF NOT EXISTS message_index_progress(
 			session TEXT PRIMARY KEY, owner TEXT NOT NULL, updated INTEGER NOT NULL,
 			cursor TEXT NOT NULL, anchor TEXT NOT NULL, newest TEXT NOT NULL,
@@ -47,20 +51,35 @@ func initMessageSearchIndex(db *sql.DB) (*messageSearchIndex, error) {
 		return nil, err
 	}
 	idx := &messageSearchIndex{db: db}
-	// Probe FTS5 support; activate FTS5 virtual table if compiled into SQLite.
-	if _, ftsErr := db.Exec(`
-		CREATE VIRTUAL TABLE IF NOT EXISTS session_messages_fts USING fts5(
-			session UNINDEXED,
-			message_id UNINDEXED,
-			project UNINDEXED,
-			title,
-			body,
-			tokenize='unicode61'
-		);
-	`); ftsErr == nil {
-		idx.useFTS = true
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&idx.useFTS); err != nil {
+		return nil, err
 	}
-	return idx, nil
+	if !idx.useFTS {
+		_, err := db.Exec("UPDATE message_search_backend SET terms_current=0 WHERE id=1 AND terms_current<>0")
+		return idx, err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("CREATE VIRTUAL TABLE IF NOT EXISTS message_search_terms USING fts5(title,body,tokenize='unicode61')"); err != nil {
+		return nil, err
+	}
+	var current bool
+	if err = tx.QueryRow("SELECT terms_current FROM message_search_backend WHERE id=1").Scan(&current); err != nil {
+		return nil, err
+	}
+	if !current {
+		// Rebuild once when moving from an untagged or previous release.
+		// Both tables use the same rowid for indexed lookups and replacements.
+		if _, err = tx.Exec(`DELETE FROM message_search_terms;
+			INSERT INTO message_search_terms(rowid,title,body) SELECT rowid,title,body FROM session_messages_index;
+			UPDATE message_search_backend SET terms_current=1 WHERE id=1`); err != nil {
+			return nil, err
+		}
+	}
+	return idx, tx.Commit()
 }
 
 const searchMessageLimit = 4000
@@ -88,10 +107,8 @@ func (idx *messageSearchIndex) writeMessages(tx *sql.Tx, row Session, msgs []his
 			return err
 		}
 		if idx.useFTS && changed != 0 {
-			if _, err = tx.Exec("DELETE FROM session_messages_fts WHERE session=? AND message_id=?", row.Key, m.ID); err != nil {
-				return err
-			}
-			if _, err = tx.Exec("INSERT INTO session_messages_fts(session,message_id,project,title,body) VALUES(?,?,?,?,?)", row.Key, m.ID, row.Project, row.Title, text); err != nil {
+			if _, err = tx.Exec(`INSERT OR REPLACE INTO message_search_terms(rowid,title,body)
+				SELECT rowid,title,body FROM session_messages_index WHERE session=? AND message_id=?`, row.Key, m.ID); err != nil {
 				return err
 			}
 		}
@@ -175,7 +192,7 @@ func (idx *messageSearchIndex) search(ctx context.Context, query string, limit i
 		for _, w := range strings.Fields(query) {
 			terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"*`)
 		}
-		if err := collect("session_messages_index m JOIN session_messages_fts f ON f.session=m.session AND f.message_id=m.message_id", "session_messages_fts MATCH ?", strings.Join(terms, " AND ")); err != nil {
+		if err := collect("session_messages_index m JOIN message_search_terms ON message_search_terms.rowid=m.rowid", "message_search_terms MATCH ?", strings.Join(terms, " AND ")); err != nil {
 			return nil, err
 		}
 	}

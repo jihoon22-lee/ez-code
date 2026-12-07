@@ -191,7 +191,7 @@ def prepare_root(args):
     if args.binary:
         (builds / "ez-code").symlink_to(args.binary.resolve())
     else:
-        subprocess.run(["go", "build", "-o", builds / "ez-code", "./cmd/ez-code"], cwd=args.checkout, check=True)
+        subprocess.run(["go", "build", "-tags", "sqlite_fts5", "-o", builds / "ez-code", "./cmd/ez-code"], cwd=args.checkout, check=True)
     runtimes = root / "runtimes"
     runtimes.mkdir()
     for version in VERSIONS.values():
@@ -764,6 +764,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
     summary = {
         "native_versions": VERSIONS,
         "schema": 1, "fixture": {"sessions": args.sessions, "messages_per_long_session": args.messages, "root_files": args.files},
+        "cold_search_after_seed_seconds": args.cold_search,
         "stream_duration_seconds": {p: round(data.model[p]["complete"] - data.model[p]["first_output"], 3) for p in VERSIONS},
         "simultaneous_stream_duration_seconds": round(overlap, 3),
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(row["sent"][0] for row in data.model.values()) / 1000)),
@@ -875,6 +876,14 @@ def main(args):
         providers = {configs[p["id"]]: p for p in instance.daemon_json("/api/state")["providers"]}
         assert {p: item["version"] for p, item in providers.items()} == VERSIONS
         seeded = seed_native(root, instance, history, providers, args)
+        search_start = time.monotonic()
+        expected = {item["key"] for item in seeded.values()}
+        def cold_matches():
+            found = instance.daemon_json("/api/search?q=000000")
+            return expected == {hit["session"] for hit in (found.get("messages") or [])}
+        instance.wait_until(cold_matches, timeout=180, message="Unread oldest messages not searchable in both sessions")
+        args.cold_search = round(time.monotonic()-search_start, 2)
+        print(f"Oldest marker searchable on both Native histories after {args.cold_search}s (no browser history reads)", flush=True)
         run_measurement(root, instance, seeded, measure, model, args, control)
     finally:
         measure.cancel.set()

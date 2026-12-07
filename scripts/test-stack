@@ -25,7 +25,7 @@ clean_suite() {
 }
 trap clean_suite EXIT
 mkdir "$suite/build" "$suite/runtimes"
-go build -o "$suite/build/ez-code" ./cmd/ez-code
+go build -tags sqlite_fts5 -o "$suite/build/ez-code" ./cmd/ez-code
 pnpm -C web exec tsc --noEmit
 pnpm -C web exec vite build --outDir "$suite/build/web"
 
