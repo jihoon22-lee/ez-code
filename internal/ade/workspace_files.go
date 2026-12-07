@@ -487,6 +487,7 @@ func (s *State) fileRoutes(mux *http.ServeMux) {
 			writeWorkspaceFileError(w, err)
 			return
 		}
+		s.watcher.observe(workspace, path)
 		result := obj{"entries": entries}
 		if next != nil {
 			value, err := sealWorkspaceCursor(s.imports.cursor, scope, next)
@@ -520,6 +521,7 @@ func (s *State) fileRoutes(mux *http.ServeMux) {
 			writeWorkspaceFileError(w, err)
 			return
 		}
+		s.watcher.observe(workspace, filepath.Dir(path))
 		writeJSON(w, preview)
 	})
 }

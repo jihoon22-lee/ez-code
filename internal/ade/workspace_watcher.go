@@ -3,12 +3,15 @@ package ade
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 )
+
+const workspaceViewedDirs = 96
 
 const workspaceWatchDebounce = 350 * time.Millisecond
 
@@ -35,16 +38,19 @@ type workspaceWatcher struct {
 	watcher *fsnotify.Watcher
 	done    chan struct{}
 
-	mu      sync.Mutex
-	byPath  map[string]watchedWorkspace // watched dir -> workspace metadata
-	wsDirs  map[string][]string         // workspaceID -> watched dirs
-	pending map[string]*pendingWatchEmit
-	closed  bool
+	mu         sync.Mutex
+	byPath     map[string]map[string]watchedWorkspace // A nested registration can share an inotify watch.
+	registered map[string]watchedWorkspace
+	recent     map[string][]string
+	updates    chan struct{}
+	pending    map[string]*pendingWatchEmit
+	closed     bool
 }
 
 type pendingWatchEmit struct {
 	ws    watchedWorkspace
 	files bool
+	paths map[string]bool
 	git   bool
 	timer *time.Timer
 }
@@ -55,12 +61,14 @@ func newWorkspaceWatcher(s *State) (*workspaceWatcher, error) {
 		return nil, err
 	}
 	ww := &workspaceWatcher{
-		state:   s,
-		watcher: w,
-		done:    make(chan struct{}),
-		byPath:  map[string]watchedWorkspace{},
-		wsDirs:  map[string][]string{},
-		pending: map[string]*pendingWatchEmit{},
+		state:      s,
+		watcher:    w,
+		done:       make(chan struct{}),
+		byPath:     map[string]map[string]watchedWorkspace{},
+		registered: map[string]watchedWorkspace{},
+		recent:     map[string][]string{},
+		updates:    make(chan struct{}, 1),
+		pending:    map[string]*pendingWatchEmit{},
 	}
 	go ww.loop()
 	return ww, nil
@@ -109,88 +117,142 @@ func resolveGitMetadataDir(dir string) string {
 	return filepath.Clean(target)
 }
 
-// sync updates watched directories to match currently registered workspaces.
+func (ww *workspaceWatcher) add(meta watchedWorkspace, dir string) bool {
+	owners := ww.byPath[dir]
+	if len(owners) == 0 {
+		if err := ww.watcher.Add(dir); err != nil {
+			return false
+		}
+		owners = map[string]watchedWorkspace{}
+		ww.byPath[dir] = owners
+	}
+	owners[meta.id] = meta
+	return true
+}
+
+func (ww *workspaceWatcher) remove(id, dir string) {
+	owners := ww.byPath[dir]
+	delete(owners, id)
+	if len(owners) == 0 {
+		_ = ww.watcher.Remove(dir)
+		delete(ww.byPath, dir)
+	}
+}
+
+func (ww *workspaceWatcher) register(ws Workspace) watchedWorkspace {
+	meta := watchedWorkspace{id: ws.ID, dir: ws.Directory, gitDir: resolveGitMetadataDir(ws.Directory)}
+	ww.registered[ws.ID] = meta
+	ww.add(meta, meta.dir)
+	if meta.gitDir != "" {
+		ww.add(meta, meta.gitDir)
+		ww.add(meta, filepath.Join(meta.gitDir, "refs", "heads"))
+	}
+	entries, _ := os.ReadDir(meta.dir)
+	for _, entry := range entries {
+		if len(ww.recent[ws.ID]) >= 48 {
+			break
+		}
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && !watchSkipDirs[entry.Name()] {
+			ww.touch(meta, filepath.Join(meta.dir, entry.Name()))
+		}
+	}
+	return meta
+}
+
 func (ww *workspaceWatcher) sync(projects []Project) {
-	if ww == nil {
+	ww.mu.Lock()
+	defer ww.mu.Unlock()
+	if ww.closed {
 		return
 	}
-	desired := map[string]watchedWorkspace{}
+	desired := map[string]Workspace{}
 	for _, p := range projects {
 		for _, ws := range p.Workspaces {
-			if ws.ID == "" || ws.Directory == "" {
-				continue
-			}
-			clean := filepath.Clean(ws.Directory)
-			desired[ws.ID] = watchedWorkspace{
-				id:     ws.ID,
-				dir:    clean,
-				gitDir: resolveGitMetadataDir(clean),
+			if ws.ID != "" && ws.Directory != "" {
+				desired[ws.ID] = ws
 			}
 		}
 	}
-
-	ww.mu.Lock()
-	if ww.closed {
-		ww.mu.Unlock()
-		return
-	}
-	// Remove unwatched workspaces
-	for wsID, dirs := range ww.wsDirs {
-		if _, ok := desired[wsID]; !ok {
-			for _, d := range dirs {
-				_ = ww.watcher.Remove(d)
-				delete(ww.byPath, d)
-			}
-			delete(ww.wsDirs, wsID)
-		}
-	}
-	// Add new workspaces (root + .git + .git/refs/heads + shallow top-level source dirs)
-	for wsID, meta := range desired {
-		if _, exists := ww.wsDirs[wsID]; exists {
+	for id, meta := range ww.registered {
+		if desired[id].Directory == meta.dir {
 			continue
 		}
-		var added []string
-		addDir := func(d string) {
-			if d == "" {
-				return
-			}
-			if _, already := ww.byPath[d]; already {
-				return
-			}
-			if err := ww.watcher.Add(d); err == nil {
-				ww.byPath[d] = meta
-				added = append(added, d)
+		for dir, owners := range ww.byPath {
+			if _, ok := owners[id]; ok {
+				ww.remove(id, dir)
 			}
 		}
-		addDir(meta.dir)
-		if meta.gitDir != "" {
-			addDir(meta.gitDir)
-			addDir(filepath.Join(meta.gitDir, "refs", "heads"))
+		if pending := ww.pending[id]; pending != nil {
+			pending.timer.Stop()
+			delete(ww.pending, id)
 		}
-		// Watch immediate non-skipped subdirectories (capped at 48 to stay well under inotify limits)
-		if entries, err := os.ReadDir(meta.dir); err == nil {
-			count := 0
-			for _, e := range entries {
-				if count >= 48 || !e.IsDir() {
-					continue
-				}
-				name := e.Name()
-				if strings.HasPrefix(name, ".") || watchSkipDirs[name] {
-					continue
-				}
-				addDir(filepath.Join(meta.dir, name))
-				count++
-			}
-		}
-		ww.wsDirs[wsID] = added
+		delete(ww.recent, id)
+		delete(ww.registered, id)
 	}
-	ww.mu.Unlock()
+	for id, ws := range desired {
+		if _, ok := ww.registered[id]; !ok {
+			ww.register(ws)
+		}
+	}
+}
+
+func (ww *workspaceWatcher) touch(meta watchedWorkspace, dir string) {
+	if !ww.add(meta, dir) {
+		return
+	}
+	dirs := ww.recent[meta.id]
+	if i := slices.Index(dirs, dir); i >= 0 {
+		dirs = slices.Delete(dirs, i, i+1)
+	}
+	dirs = append(dirs, dir)
+	if len(dirs) > workspaceViewedDirs {
+		ww.remove(meta.id, dirs[0])
+		dirs = slices.Delete(dirs, 0, 1)
+	}
+	ww.recent[meta.id] = dirs
+}
+
+// Called after a scoped tree/file read. Watch its ancestors too so a
+// directory removed and recreated while open generates a fresh tree read.
+func (ww *workspaceWatcher) observe(ws Workspace, path string) {
+	if ww == nil || path == "." || path == "" || !validWorkspacePath(path) {
+		return
+	}
+	ww.mu.Lock()
+	defer ww.mu.Unlock()
+	if ww.closed {
+		return
+	}
+	meta, ok := ww.registered[ws.ID]
+	if !ok {
+		meta = ww.register(ws)
+	}
+	if meta.dir != ws.Directory {
+		return
+	}
+	dir := meta.dir
+	for _, part := range strings.Split(path, "/") {
+		if watchSkipDirs[part] || part == ".git" {
+			return
+		}
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return
+		}
+		ww.touch(meta, dir)
+	}
 }
 
 func (ww *workspaceWatcher) loop() {
 	defer close(ww.done)
 	for {
 		select {
+		case <-ww.updates:
+			ww.state.mu.Lock()
+			projects := ww.state.projectList()
+			ww.state.mu.Unlock()
+			ww.sync(projects)
 		case ev, ok := <-ww.watcher.Events:
 			if !ok {
 				return
@@ -221,21 +283,31 @@ func (ww *workspaceWatcher) handleEvent(ev fsnotify.Event) {
 		ww.mu.Unlock()
 		return
 	}
-	meta, ok := ww.byPath[parent]
-	if !ok {
-		meta, ok = ww.byPath[name]
+	owners := map[string]watchedWorkspace{}
+	for id, meta := range ww.byPath[parent] {
+		owners[id] = meta
 	}
-	if !ok {
-		ww.mu.Unlock()
-		return
+	for id, meta := range ww.byPath[name] {
+		owners[id] = meta
 	}
+	if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
+		for id := range ww.byPath[name] {
+			ww.recent[id] = slices.DeleteFunc(ww.recent[id], func(dir string) bool { return dir == name })
+		}
+		delete(ww.byPath, name)
+	}
+	for _, meta := range owners {
+		ww.schedule(meta, name)
+	}
+	ww.mu.Unlock()
+}
 
+func (ww *workspaceWatcher) schedule(meta watchedWorkspace, name string) {
 	isGit := meta.gitDir != "" && (name == meta.gitDir || strings.HasPrefix(name, meta.gitDir+string(os.PathSeparator)))
 	// Ignore noisy git object/log writes; react to HEAD, index, refs, and working tree edits
 	if isGit {
 		rel, _ := filepath.Rel(meta.gitDir, name)
 		if rel != "HEAD" && rel != "index" && !strings.HasPrefix(rel, "refs"+string(os.PathSeparator)) {
-			ww.mu.Unlock()
 			return
 		}
 	}
@@ -243,7 +315,7 @@ func (ww *workspaceWatcher) handleEvent(ev fsnotify.Event) {
 	p, exists := ww.pending[meta.id]
 	if !exists {
 		wsCopy := meta
-		p = &pendingWatchEmit{ws: wsCopy}
+		p = &pendingWatchEmit{ws: wsCopy, paths: map[string]bool{}}
 		p.timer = time.AfterFunc(workspaceWatchDebounce, func() {
 			ww.flush(wsCopy.id)
 		})
@@ -254,10 +326,17 @@ func (ww *workspaceWatcher) handleEvent(ev fsnotify.Event) {
 	if isGit {
 		p.git = true
 	} else {
+		if p.paths != nil {
+			rel, err := filepath.Rel(meta.dir, name)
+			if err != nil || len(p.paths) >= 64 {
+				p.paths = nil
+			} else {
+				p.paths[rel] = true
+			}
+		}
 		p.files = true
 		p.git = true
 	}
-	ww.mu.Unlock()
 }
 
 func (ww *workspaceWatcher) flush(wsID string) {
@@ -283,6 +362,14 @@ func (ww *workspaceWatcher) flush(wsID string) {
 		kinds = append(kinds, "git")
 	}
 	payload := obj{"workspace": wsID, "kinds": kinds}
+	if len(p.paths) > 0 {
+		paths := make([]string, 0, len(p.paths))
+		for path := range p.paths {
+			paths = append(paths, path)
+		}
+		slices.Sort(paths)
+		payload["paths"] = paths
+	}
 	if branch != "" {
 		payload["branch"] = branch
 	}

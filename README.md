@@ -86,6 +86,8 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 
 Git 변경 리뷰를 새로 시작하면 Daemon이 선택한 Workspace의 Git diff를 전달하고, Native 세션에서 모든 도구 실행을 차단합니다. 각 요청은 최대 32개 경로와 약 96 KiB를 포함하며 생략한 부분을 표시합니다. 리뷰 세션은 **읽기 전용 리뷰**로 표시됩니다. 이전 버전에서 만든 일반 세션의 권한은 기존 설정을 따릅니다. 같은 질문 비교는 마지막 사용자 질문을 사용하고, 세션 이어가기는 최근 대화 일부를 새 세션의 입력 초안으로 준비합니다. 직접 지시를 입력하면 그 지시가 전달됩니다. 데스크톱에서는 리뷰와 비교 결과를 원래 대화 옆에서 볼 수 있습니다.
 
+v0.6.1에서 이름을 지정해 만든 Worktree의 원본 브랜치가 잘못 기록된 경우, `./scripts/dev worktree-repair <원본 Workspace ID> <Worktree ID>`로 후보를 확인합니다. 생성 당시 원본 브랜치가 맞으면 같은 명령에 `--confirm-ref refs/heads/main`처럼 전체 ref를 지정합니다. 등록 정보를 고친 뒤 변경 미리보기를 다시 열어 적용합니다.
+
 ## 소스에서 빌드해 실행
 
 검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. 빌드에는 Python 3.12 이상, C 컴파일러, curl, make가 필요합니다. 휴대폰 접속을 추가할 때는 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한이 필요합니다.

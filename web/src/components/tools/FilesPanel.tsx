@@ -106,15 +106,19 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   const themeRef = useRef(theme);
   themeRef.current = theme;
 
+  const dirRequests = useRef(new Map<string, number>());
   const loadDir = useCallback(
     async (dirPath: string, cursor = "") => {
       if (!workspaceId) return;
+      const request = (dirRequests.current.get(dirPath) ?? 0) + 1;
+      dirRequests.current.set(dirPath, request);
       try {
         const params = new URLSearchParams({ path: dirPath });
         if (cursor) params.set("cursor", cursor);
         const res = await api<{ entries?: TreeEntry[]; nextCursor?: string }>(
           `/api/workspaces/${encodeURIComponent(workspaceId)}/tree?${params.toString()}`,
         );
+        if (dirRequests.current.get(dirPath) !== request) return;
         const filtered = (res.entries ?? []).filter((e) => e.name !== ".git");
         setEntriesByDir((prev) => ({
           ...prev,
@@ -134,13 +138,40 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   // Real-time fsnotify refresh for workspace file tree
   useEffect(() => {
     if (!workspaceId) return;
-    return streamBus.onWorkspaceChanged((ev) => {
-      if (ev.workspace !== workspaceId) return;
-      if (ev.kinds.includes("files")) {
-        void loadDir("");
+    let active = true;
+    let serial = 0;
+    const refresh = (paths?: string[]) => {
+      const touches = (path: string) => !paths || paths.some((item) => item === "." || path === item || path.startsWith(item + "/"));
+      for (const dir of ["", ...Object.keys(expanded).filter((key) => expanded[key])]) {
+        if (touches(dir) || paths?.some((item) => parentDirOf(item) === dir)) void loadDir(dir);
       }
+      const base = savedFile.current;
+      if (!base || dirty || saving || !touches(base.path)) return;
+      const seq = ++serial;
+      const stillClean = () => {
+        const doc = cmApiRef.current?.view.state.doc;
+        return active && seq === serial && savedFile.current === base && (!doc || doc.toString() === base.content);
+      };
+      void api<FileContent>(`/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(base.path)}`)
+        .then((next) => {
+          if (!stillClean() || next.path !== base.path) return;
+          if (next.etag === base.etag && next.size === base.size && next.content === base.content && next.binary === base.binary) return;
+          savedFile.current = next;
+          setFile(next);
+        }).catch((err) => {
+          if (!stillClean() || !(err instanceof ApiError) || err.status !== 404) return;
+          savedFile.current = null;
+          setFile(null);
+          setSelectedPath("");
+          toast(`${base.path} 파일이 삭제되었습니다`, "info");
+        });
+    };
+    const offChange = streamBus.onWorkspaceChanged((ev) => {
+      if (ev.workspace === workspaceId && ev.kinds.includes("files")) refresh(ev.paths);
     });
-  }, [workspaceId, loadDir]);
+    const offResync = streamBus.onResync(() => refresh());
+    return () => { active = false; offChange(); offResync(); };
+  }, [workspaceId, loadDir, expanded, dirty, saving]);
 
   const openFile = useCallback(
     async (path: string, line?: number, force = false) => {

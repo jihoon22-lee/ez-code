@@ -24,6 +24,18 @@ func initManagedWorktrees(tx *sql.Tx) error {
     ); CREATE INDEX IF NOT EXISTS managed_source ON managed_worktrees(source)`)
 	return err
 }
+
+// A v0.6.1 named worktree may store its child branch in ref. Existing
+// databases and rows created by an older daemon retain the default zero.
+func ensureWorktreeSourceFlag(db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('managed_worktrees') WHERE name='verified_source')").Scan(&exists); err != nil || exists {
+		return err
+	}
+	_, err := db.Exec("ALTER TABLE managed_worktrees ADD COLUMN verified_source INTEGER NOT NULL DEFAULT 0")
+	return err
+}
+
 func managedDir(id string, archived bool) string {
 	sub := "managed-worktrees"
 	if archived {
@@ -39,7 +51,7 @@ func (t *worktreeService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+path+"/{id}/{action}", t.change)
 }
 func (t *worktreeService) records(ctx context.Context, source string) ([]managedWorkspace, error) {
-	rows, err := t.state.registry.db.QueryContext(ctx, `SELECT id,project,source,child,base,ref,common,status,commit_oid FROM managed_worktrees WHERE source=? ORDER BY rowid DESC`, source)
+	rows, err := t.state.registry.db.QueryContext(ctx, `SELECT id,project,source,child,base,ref,common,status,commit_oid,verified_source FROM managed_worktrees WHERE source=? ORDER BY rowid DESC`, source)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +59,7 @@ func (t *worktreeService) records(ctx context.Context, source string) ([]managed
 	items := []managedWorkspace{}
 	for rows.Next() {
 		var w managedWorkspace
-		if err := rows.Scan(&w.ID, &w.Project, &w.Source, &w.Workspace, &w.Base, &w.Branch, &w.Common, &w.Status, &w.Commit); err != nil {
+		if err := rows.Scan(&w.ID, &w.Project, &w.Source, &w.Workspace, &w.Base, &w.Branch, &w.Common, &w.Status, &w.Commit, &w.VerifiedSource); err != nil {
 			return nil, err
 		}
 		w.Directory = managedDir(w.ID, w.Status == "archived")
@@ -135,7 +147,7 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	item := managedWorkspace{ID: in.RequestID, Source: ws.ID, Project: pr.ID, Base: base, Branch: targetRef, Common: common, Status: "creating", Directory: managedDir(in.RequestID, false)}
+	item := managedWorkspace{ID: in.RequestID, Source: ws.ID, Project: pr.ID, Base: base, Branch: targetRef, VerifiedSource: true, Common: common, Status: "creating", Directory: managedDir(in.RequestID, false)}
 	if err = os.MkdirAll(filepath.Dir(item.Directory), 0700); err != nil {
 		http.Error(w, "관리 디렉터리를 만들 수 없습니다.", 500)
 		return
@@ -144,7 +156,7 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "지정한 Worktree 경로를 사용할 수 없습니다.", 409)
 		return
 	}
-	if _, err = t.state.registry.db.ExecContext(ctx, "INSERT INTO managed_worktrees(id,project,source,base,ref,common,status) VALUES(?,?,?,?,?,?,?)", item.ID, pr.ID, ws.ID, base, item.Branch, common, item.Status); err != nil {
+	if _, err = t.state.registry.db.ExecContext(ctx, "INSERT INTO managed_worktrees(id,project,source,base,ref,common,status,verified_source) VALUES(?,?,?,?,?,?,?,1)", item.ID, pr.ID, ws.ID, base, item.Branch, common, item.Status); err != nil {
 		http.Error(w, "Worktree를 예약하지 못했습니다.", 409)
 		return
 	}
@@ -247,11 +259,11 @@ func (t *worktreeService) review(w http.ResponseWriter, r *http.Request) {
 }
 func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	if action != "apply" && action != "reclaim" {
+	if action != "apply" && action != "reclaim" && action != "repair-source" {
 		http.NotFound(w, r)
 		return
 	}
-	var in struct{ Revision string }
+	var in struct{ Revision, SourceRef string }
 	if !input(w, r, &in) {
 		return
 	}
@@ -268,6 +280,10 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	defer t.mu.Unlock()
 	item, ok := t.find(w, r, source.ID)
 	if !ok {
+		return
+	}
+	if action == "repair-source" && (item.Status != "ready" || item.VerifiedSource) {
+		http.Error(w, errManagedConflict.Error(), http.StatusConflict)
 		return
 	}
 	if item.Status == "removed" || item.Status == "archived" || action == "apply" && item.Status == "applied" {
@@ -328,6 +344,26 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	info, err := reviewManaged(ctx, source.Directory, item)
 	if err != nil || info.Revision != in.Revision {
 		http.Error(w, errManagedConflict.Error(), 409)
+		return
+	}
+	if action == "repair-source" {
+		if info.SourceCandidate == "" || in.SourceRef != info.SourceCandidate {
+			http.Error(w, errManagedConflict.Error(), http.StatusConflict)
+			return
+		}
+		result, err := t.state.registry.db.ExecContext(ctx, `UPDATE managed_worktrees SET ref=?, verified_source=1
+			WHERE id=? AND project=? AND source=? AND child=? AND ref=? AND verified_source=0 AND status='ready'`,
+			in.SourceRef, item.ID, pr.ID, source.ID, child.ID, item.Branch)
+		if err != nil {
+			http.Error(w, "원본 브랜치를 기록할 수 없습니다.", 500)
+			return
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			http.Error(w, errManagedConflict.Error(), http.StatusConflict)
+			return
+		}
+		item.Branch = in.SourceRef
+		writeJSON(w, item)
 		return
 	}
 	if action == "apply" {

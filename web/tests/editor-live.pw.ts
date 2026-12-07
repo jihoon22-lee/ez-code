@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { openPrivateBrowser } from "./private-browser";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰지 않는다", async ({ page }) => {
@@ -9,6 +9,9 @@ test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰
   const dir = mkdtempSync(join(root, "test-workspaces/editor-"));
   writeFileSync(join(dir, "a.txt"), "original A");
   writeFileSync(join(dir, "b.txt"), "original B");
+  const deep = join(dir, "src", "deep");
+  mkdirSync(deep, { recursive: true });
+  writeFileSync(join(deep, "watched.txt"), "initial deep file");
   await page.setViewportSize({ width: 1440, height: 900 });
   const project = await post("/api/projects", { directory: dir });
   const title = "편집기 검토 " + project.id;
@@ -60,4 +63,17 @@ test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰
   await expect(editor).toHaveText("typed while saving");
   await panel.getByRole("button", { name: "저장*" }).click();
   await expect.poll(() => readFileSync(join(dir, "b.txt"), "utf8")).toBe("typed while saving");
+
+  for (const name of ["src", "deep", "watched.txt"]) await panel.getByRole("button", { name, exact: true }).click();
+  await expect(editor).toHaveText("initial deep file");
+  writeFileSync(join(deep, "watched.txt"), "external update");
+  await expect(editor).toHaveText("external update");
+  await editor.fill("unsaved local edit");
+  writeFileSync(join(deep, "watched.txt"), "external conflict");
+  writeFileSync(join(deep, "new.txt"), "new");
+  await expect(panel.getByRole("button", { name: "new.txt", exact: true })).toBeVisible();
+  await expect(editor).toHaveText("unsaved local edit");
+  await panel.getByRole("button", { name: "저장*" }).click();
+  await expect(page.getByText("파일 저장 실패", { exact: true })).toBeVisible();
+  expect(readFileSync(join(deep, "watched.txt"), "utf8")).toBe("external conflict");
 });
