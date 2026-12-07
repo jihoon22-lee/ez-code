@@ -21,23 +21,25 @@ const managedSnapshotPaths = 1024
 var errManagedConflict = errors.New("원본 또는 Worktree 상태가 변경되었습니다. 변경 사항을 다시 검토하세요.")
 
 type managedWorkspace struct {
-	ID        string `json:"id"`
-	Project   string `json:"project"`
-	Source    string `json:"source"`
-	Workspace string `json:"workspace,omitempty"`
-	Base      string `json:"base"`
-	Branch    string `json:"branch"`
-	Status    string `json:"status"`
-	Directory string `json:"directory"`
-	Commit    string `json:"commit,omitempty"`
-	Common    string `json:"-"`
+	VerifiedSource bool   `json:"-"`
+	ID             string `json:"id"`
+	Project        string `json:"project"`
+	Source         string `json:"source"`
+	Workspace      string `json:"workspace,omitempty"`
+	Base           string `json:"base"`
+	Branch         string `json:"branch"`
+	Status         string `json:"status"`
+	Directory      string `json:"directory"`
+	Commit         string `json:"commit,omitempty"`
+	Common         string `json:"-"`
 }
 type managedReview struct {
-	Revision   string `json:"revision"`
-	Patch      string `json:"patch"`
-	Applicable bool   `json:"applicable"`
-	Reason     string `json:"reason,omitempty"`
-	Tree       string `json:"-"`
+	SourceCandidate string `json:"sourceCandidate,omitempty"`
+	Revision        string `json:"revision"`
+	Patch           string `json:"patch"`
+	Applicable      bool   `json:"applicable"`
+	Reason          string `json:"reason,omitempty"`
+	Tree            string `json:"-"`
 }
 
 func managedGit(ctx context.Context, dir, index string, limit int, args ...string) ([]byte, error) {
@@ -264,7 +266,15 @@ func reviewManaged(ctx context.Context, parent string, work managedWorkspace) (m
 	if err != nil {
 		return review, err
 	}
-	review.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{work.ID, work.Base, review.Tree, head, string(branch), string(status)}, "\x00"))))
+	sourceRef := strings.TrimSpace(string(branch))
+	if !work.VerifiedSource && work.Status == "ready" && head == work.Base && branchErr == nil &&
+		strings.HasPrefix(sourceRef, "refs/heads/") && work.Branch != sourceRef && work.Directory != parent {
+		childRef, err := managedGitAt(ctx, child, "", 1024, "symbolic-ref", "--quiet", "HEAD")
+		if err == nil && strings.TrimSpace(string(childRef)) == work.Branch {
+			review.SourceCandidate = sourceRef
+		}
+	}
+	review.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{work.ID, work.Base, work.Branch, review.SourceCandidate, review.Tree, head, string(branch), string(status)}, "\x00"))))
 	switch {
 	case work.Status == "applied":
 		review.Reason = "이미 원본에 반영했습니다."

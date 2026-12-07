@@ -296,11 +296,30 @@ def main():
             operation.add_argument(
                 "--confirm", metavar="TOKEN", help="accept the listed interruptions"
             )
+    repair = commands.add_parser("worktree-repair", help="verify a legacy worktree source branch")
+    repair.add_argument("workspace", help="registered source workspace ID")
+    repair.add_argument("worktree", help="managed worktree ID")
+    repair.add_argument("--confirm-ref", help="explicit original full branch ref")
     release.add_commands(commands)
     args = parser.parse_args()
     command = args.command
     if command == "release" and args.action == "build":
         release.build(repo, args)
+        return
+    if command == "worktree-repair":
+        path = "/api/workspaces/" + quote(args.workspace, safe="") + "/managed-worktrees/" + quote(args.worktree, safe="")
+        info = daemon_json(path + "/review")
+        branch = info.get("sourceCandidate")
+        if not branch:
+            parser.exit(1, "확인할 수 있는 구버전 원본 브랜치 후보가 없습니다.\n")
+        if args.confirm_ref is None:
+            print("원본 작업 경로의 현재 브랜치:", branch)
+            print("Worktree 생성 때 사용한 원본 브랜치와 일치하면 --confirm-ref 로 지정하세요.")
+            return
+        if branch != args.confirm_ref:
+            parser.exit(1, "지정한 원본 브랜치와 현재 검토 후보가 다릅니다.\n")
+        item = daemon_json(path + "/repair-source", {"revision": info["revision"], "sourceRef": branch})
+        print("등록된 원본 브랜치:", item["branch"])
         return
     if command == "provider":
         try:

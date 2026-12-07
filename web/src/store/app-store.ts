@@ -38,6 +38,7 @@ export interface SessionDetailNotice {
 }
 
 export interface WorkspaceChangedEvent {
+  paths?: string[];
   workspace: string;
   kinds: string[];
   branch?: string;

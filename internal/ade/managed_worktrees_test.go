@@ -113,6 +113,25 @@ func TestManagedWorktreeAppliesReviewedCommitAndPreservesUntrackedOnReclaim(t *t
 	if !review.Applicable || !strings.Contains(review.Patch, "+approved change") {
 		t.Fatal(review)
 	}
+	// Only an unverified legacy row can be rebound. Multiple branches at
+	// the same base must never be selected without the operator's input.
+	lifecycleGit(t, "-C", repo, "branch", "alternate", item.Base)
+	call("POST", scoped+"/repair-source", obj{"revision": review.Revision, "sourceRef": "refs/heads/main"}, 409, nil)
+	if _, err := reg.db.Exec("UPDATE managed_worktrees SET ref=?, verified_source=0 WHERE id=?", "refs/heads/feature/review", item.ID); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", scoped+"/review", nil, 200, &review)
+	if review.Applicable || review.SourceCandidate != "refs/heads/main" {
+		t.Fatal(review)
+	}
+	call("POST", scoped+"/repair-source", obj{"revision": review.Revision, "sourceRef": "refs/heads/alternate"}, 409, nil)
+	call("POST", scoped+"/repair-source", obj{"revision": review.Revision, "sourceRef": review.SourceCandidate}, 200, &same)
+	call("POST", scoped+"/apply", obj{"revision": review.Revision}, 409, nil)
+	review = managedReview{}
+	call("GET", scoped+"/review", nil, 200, &review)
+	if !review.Applicable || review.SourceCandidate != "" {
+		t.Fatal(review)
+	}
 	if err = os.WriteFile(filepath.Join(repo, "unrelated"), []byte("preserve"), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -140,6 +140,10 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
+	if err = ensureWorktreeSourceFlag(db); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
 	if err = initQueue(db); err != nil {
 		db.Close()
 		return nil, nil, err

@@ -115,8 +115,9 @@ func (s *State) projectLock(id string) *sync.RWMutex {
 }
 func (s *State) emit(key, kind string, data any) {
 	if kind == "projects" && s.watcher != nil {
-		if list, ok := data.([]Project); ok {
-			go s.watcher.sync(list)
+		select {
+		case s.watcher.updates <- struct{}{}:
+		default:
 		}
 	}
 	if s.controls != nil {
