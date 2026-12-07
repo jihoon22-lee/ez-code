@@ -51,11 +51,19 @@ func TestV060M4CheckpointCaptureAndRestorePreservesRealIndex(t *testing.T) {
 	if _, err := readGit(ctx, dir, 16<<10, "add", "staged.txt"); err != nil {
 		t.Fatal(err)
 	}
+	// Ignore an already tracked file. It still belongs in the checkpoint.
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("keep.txt\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	// Modify keep.txt (unstaged) before checkpoint
 	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("keep-before-turn\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
+	notes := filepath.Join(dir, "untracked-notes.txt")
+	if err := os.WriteFile(notes, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	oid, err := captureWorkspaceTree(ctx, dir)
 	if err != nil || !validGitOID(oid) {
 		t.Fatalf("captureWorkspaceTree failed: oid=%q err=%v", oid, err)
@@ -81,11 +89,17 @@ func TestV060M4CheckpointCaptureAndRestorePreservesRealIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := os.WriteFile(notes, []byte("after"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	// Restore checkpoint
 	if err := restoreWorkspaceTree(ctx, dir, oid); err != nil {
 		t.Fatalf("restoreWorkspaceTree failed: %v", err)
 	}
 
+	if b, err := os.ReadFile(notes); err != nil || string(b) != "before" {
+		t.Fatalf("pre-existing untracked notes lost: %q, %v", b, err)
+	}
 	gotKeep, err := os.ReadFile(filepath.Join(dir, "keep.txt"))
 	if err != nil || string(gotKeep) != "keep-before-turn\n" {
 		t.Fatalf("keep.txt not restored: content=%q err=%v", string(gotKeep), err)
@@ -104,6 +118,25 @@ func TestV060M4CheckpointCaptureAndRestorePreservesRealIndex(t *testing.T) {
 	}
 	if strings.TrimSpace(string(cachedAfter)) != "staged.txt" {
 		t.Fatalf("real index mutated by restoreWorkspaceTree: got %q", string(cachedAfter))
+	}
+}
+
+func TestCheckpointLeavesParentRepositoryOutsideWorkspaceAlone(t *testing.T) {
+	dir := initTestGitRepo(t)
+	sub := filepath.Join(dir, "registered")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if oid, err := captureWorkspaceTree(ctx, sub); err != nil || oid != "" {
+		t.Fatalf("unexpected subdirectory checkpoint %q, %v", oid, err)
+	}
+	tree, err := readGit(ctx, dir, 128, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreWorkspaceTree(ctx, sub, strings.TrimSpace(string(tree))); err == nil {
+		t.Fatal("accepted a repository-wide restore from a registered subdirectory")
 	}
 }
 

@@ -135,7 +135,7 @@ def assert_visibility(visible, invisible):
 
 def main():
     if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
-        raise SystemExit("Run with ./scripts/test-stack both in a private instance")
+        raise SystemExit("Run with ./scripts/test-stack workspace in a private instance")
     providers = wait_until(providers_ready, timeout=75)
     workspaces = ROOT / "test-workspaces/import"
     workspaces.mkdir()

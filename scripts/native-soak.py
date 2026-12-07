@@ -32,7 +32,6 @@ from provider_registry import selected_versions
 VERSIONS = selected_versions("dual-v2")
 LONG_TITLES = {"v2-225": "OpenCode 2.2.5 indexed history fixture", "v1": "V1 indexed history fixture", "v2": "V2 indexed history fixture"}
 MARKERS = re.compile(r"FX(\d{6})\|")
-RING_LIMIT = 512
 
 
 def load_script(path, name):
@@ -474,10 +473,6 @@ class ConnectionFactory:
             conn.close()
 
 
-def revision(instance):
-    return instance.daemon_json("/api/state")["revision"]
-
-
 def proc_sample(pid):
     proc = Path("/proc") / str(pid)
     stat = proc.joinpath("stat").read_text().rsplit(")", 1)[1].split()
@@ -636,8 +631,20 @@ def run_measurement(root, instance, seeded, data, model, args, control):
             assert observer.ready.wait(16), f"{observer.name} first SSE connection unavailable"
         instance.wait_until(lambda: observers["gateway"].cursor, timeout=10, message="No initial Gateway cursor")
         old_cursor = observers["gateway"].cursor
-        old_revision = observers["gateway"].revision
         with factory.stalled() as slow_reader:
+            # Native batches model deltas. Fill the replay window before measuring
+            # the model so eviction does not depend on token or scheduler timing.
+            project = next(row for row in instance.daemon_json("/api/state")["projects"]
+                           if any(ws["id"] == seeded[next(iter(VERSIONS))]["workspace"] for ws in row["workspaces"]))
+            for _ in range(32):
+                for i in range(128):
+                    instance.daemon_json("/api/projects/" + project["id"], {"favorite": bool(i % 2)}, method="PATCH")
+                if gateway_overflow(factory, old_cursor):
+                    overload_observed = True
+                    break
+            assert overload_observed, "Old Gateway cursor never returned a reset snapshot"
+            stalled_bytes = struct.unpack("I", fcntl.ioctl(slow_reader, termios.FIONREAD, struct.pack("I", 0)))[0]
+            assert stalled_bytes >= 1024, "Slow subscriber has no unread backlog"
             requests = {}
             def submit(protocol):
                 start = wall_ms()
@@ -650,7 +657,7 @@ def run_measurement(root, instance, seeded, data, model, args, control):
             for observer in (observers["daemon"], observers["gateway"]):
                 instance.wait_until(lambda o=observer: all(o.markers[p] for p in VERSIONS), timeout=30, message=f"Both streams missing on {observer.name}")
             if args.browser_checkout and not args.browser_soak_only:
-                command = ["pnpm", "-C", str(args.browser_checkout / "web"), "exec", "playwright", "test", "performance.pw.ts"]
+                command = ["pnpm", "-C", str(args.browser_checkout / "web"), "exec", "playwright", "test", "performance.pw.ts", "--output", str(root / "playwright")]
                 env = dict(os.environ, EZ_CODE_PERF="1", EZ_CODE_PERF_TRACE="1", TMPDIR=os.fspath(root / "browser-tmp"))
                 if args.bounded:
                     env["EZ_CODE_PERF_EXPECT_BOUNDED"] = "1"
@@ -674,12 +681,6 @@ def run_measurement(root, instance, seeded, data, model, args, control):
                 if elapsed - last_stats >= args.telemetry_interval:
                     samples.append(sample_processes(instance))
                     last_stats = elapsed
-                if not overload_observed and revision(instance) - old_revision >= RING_LIMIT + 24:
-                    stalled_bytes = struct.unpack("I", fcntl.ioctl(slow_reader, termios.FIONREAD, struct.pack("I", 0)))[0]
-                    assert stalled_bytes >= 1024, "The slow Gateway subscriber has no sustained unread backlog"
-                    overload_observed = gateway_overflow(factory, old_cursor)
-                    assert overload_observed, "Evicted Gateway cursor did not return a reset snapshot"
-                    print(f"Gateway replay overflow safely reset at {elapsed:.1f}s", flush=True)
                 if not direct_restart and elapsed >= args.duration * .38:
                     opens = observers["daemon"].opens
                     observers["daemon"].disconnect.set()
@@ -789,6 +790,8 @@ def run_measurement(root, instance, seeded, data, model, args, control):
             "daemon_to_gateway": observer_difference(observers["daemon"], observers["gateway"], p),
         } for p in VERSIONS
     }
+    if args.browser_checkout and not args.browser_soak_only:
+        summary["browser_performance"] = json.loads((root / "browser-performance.json").read_text())
     browser = root / "browser-soak.json"
     if args.browser_soak:
         captured = json.loads(browser.read_text())

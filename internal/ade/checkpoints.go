@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -55,24 +56,51 @@ func newCheckpointID() string {
 	return "cp_" + hex.EncodeToString(b[:])
 }
 
-// captureWorkspaceTree snapshots the entire working tree (tracked + untracked,
-// respecting .gitignore) into a Git tree object using a temporary index file so
-// the user's real .git/index staging area is never modified.
-func captureWorkspaceTree(ctx context.Context, dir string) (string, error) {
-	if dir == "" {
-		return "", nil
-	}
-	out, err := readGit(ctx, dir, 32, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(string(out)) != "true" {
-		return "", nil
+// checkpointIndex starts from Git's real index so tracked files remain tracked
+// even when an ignore rule matches them. Git writes only to the private copy.
+func checkpointIndex(ctx context.Context, dir string) (string, error) {
+	path, err := readGit(ctx, dir, 8192, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return "", err
 	}
 	tmp, err := os.CreateTemp("", "ez-cp-idx-*")
 	if err != nil {
 		return "", err
 	}
-	tmpPath := tmp.Name()
-	_ = tmp.Close()
-	_ = os.Remove(tmpPath)
+	source, err := os.Open(strings.TrimSuffix(string(path), "\n"))
+	if errors.Is(err, os.ErrNotExist) {
+		// New repository without a first commit or index.
+		tmp.Close()
+		return tmp.Name(), os.Remove(tmp.Name())
+	}
+	if err == nil {
+		_, err = io.Copy(tmp, source)
+		source.Close()
+	}
+	closeErr := tmp.Close()
+	if err = errors.Join(err, closeErr); err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
+}
+
+func checkpointRoot(ctx context.Context, dir string) bool {
+	top, err := readGit(ctx, dir, 8192, "rev-parse", "--show-toplevel")
+	return err == nil && strings.TrimSuffix(string(top), "\n") == dir
+}
+
+// captureWorkspaceTree snapshots the entire working tree (tracked + untracked,
+// respecting .gitignore) into a Git tree object using a temporary index file so
+// the user's real .git/index staging area is never modified.
+func captureWorkspaceTree(ctx context.Context, dir string) (string, error) {
+	if dir == "" || !checkpointRoot(ctx, dir) {
+		return "", nil
+	}
+	tmpPath, err := checkpointIndex(ctx, dir)
+	if err != nil {
+		return "", err
+	}
 	defer os.Remove(tmpPath)
 
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
@@ -102,13 +130,13 @@ func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string) error
 	if err != nil || strings.TrimSpace(string(kind)) != "tree" {
 		return errors.New("checkpoint tree object not found")
 	}
-	tmp, err := os.CreateTemp("", "ez-cp-restore-*")
+	if !checkpointRoot(ctx, dir) {
+		return errors.New("checkpoint requires a registered Git worktree root")
+	}
+	tmpPath, err := checkpointIndex(ctx, dir)
 	if err != nil {
 		return err
 	}
-	tmpPath := tmp.Name()
-	_ = tmp.Close()
-	_ = os.Remove(tmpPath)
 	defer os.Remove(tmpPath)
 
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
@@ -120,8 +148,6 @@ func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string) error
 	if _, err := gitCommand(ctx, dir, 64<<10, extraEnv, "read-tree", "-u", "--reset", treeOID); err != nil {
 		return err
 	}
-	// Clean up any empty directories left behind by removed files (best-effort).
-	_, _ = gitCommand(ctx, dir, 16<<10, nil, "clean", "-fd", "--exclude=.git")
 	return nil
 }
 
@@ -239,17 +265,31 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		if executing(row.Status) {
-			http.Error(w, "에이전트가 실행 중일 때는 체크포인트로 복원할 수 없습니다. 먼저 실행을 중단하세요.", http.StatusConflict)
-			return
-		}
 		lock := s.projectLock(row.Project)
 		if lock == nil {
 			http.NotFound(w, r)
 			return
 		}
-		lock.RLock()
-		defer lock.RUnlock()
+		lock.Lock()
+		defer lock.Unlock()
+		s.mu.Lock()
+		current, exists := s.sessions[key]
+		busy := false
+		for k, peer := range s.sessions {
+			if peer.Workspace == row.Workspace && (executing(peer.Status) || s.submitting[k]) {
+				busy = true
+				break
+			}
+		}
+		s.mu.Unlock()
+		if !exists || current.Workspace != row.Workspace || current.Project != row.Project {
+			http.NotFound(w, r)
+			return
+		}
+		if busy {
+			http.Error(w, "이 작업 경로에서 실행 중인 작업을 중단한 뒤 복원하세요.", http.StatusConflict)
+			return
+		}
 
 		cp, err := s.findCheckpoint(key, cpID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -258,6 +298,10 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		}
 		if err != nil {
 			http.Error(w, "체크포인트 정보를 읽을 수 없습니다.", http.StatusInternalServerError)
+			return
+		}
+		if cp.Project != row.Project || cp.Workspace != row.Workspace {
+			http.Error(w, "체크포인트의 작업 경로가 다릅니다.", http.StatusConflict)
 			return
 		}
 		dir := s.workspaceDir(cp.Project, cp.Workspace)

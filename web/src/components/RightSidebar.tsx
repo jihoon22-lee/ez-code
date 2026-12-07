@@ -40,7 +40,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   // Sync project & workspace automatically with whichever session pane is focused!
   const project = useMemo(() => {
     if (focusedSession) {
-      return projects.find((p) => p.id === focusedSession.project) ?? projects[0];
+      return projects.find((p) => p.id === focusedSession.project);
     }
     return projects[0];
   }, [projects, focusedSession]);
@@ -159,7 +159,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
           <Suspense fallback={<div className="p-4 text-[12px] text-faint">도구 불러오는 중…</div>}>
             {visitedTabs.files && (
               <div className={activeTab === "files" ? "h-full" : "hidden"}>
-                <FilesPanel workspaceId={workspace.id} mobile={mobile} />
+                <FilesPanel key={workspace.id} workspaceId={workspace.id} mobile={mobile}
+                  quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
               </div>
             )}
             {visitedTabs.git && (

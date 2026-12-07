@@ -29,7 +29,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   for (const name of names) {
     const directory = join(dir, name);
     mkdirSync(directory);
-    if (!projects.length) {
+    if (projects.length < 2) {
       const git = (...args: string[]) =>
         execFileSync(
           "git",
@@ -93,10 +93,39 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
     await page.screenshot({ path: join(screenshots, "desktop-session-git.png") });
   }
 
+  await rightPane.getByTitle("스테이징", { exact: true }).click();
+  await expect(rightPane.getByText("스테이징됨 (1)")).toBeVisible();
+  await rightPane.getByRole("tab", { name: "GitHub", exact: true }).click();
+  await expect(rightPane.getByText(/GitHub origin이 설정되어 있지 않습니다/)).toBeVisible();
+
+  const source = page.locator(`[data-session-key="${s1.key}"]`);
+  await source.getByRole("button", { name: "협업" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /워크트리 병렬 작업/ }).click();
+  await dialog.getByPlaceholder("feat/my-experiment").fill("feat/review-scope");
+  const childResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "협업 시작" }).click();
+  const created = await (await childResponse).json();
+  const { session: child } = await (await page.request.get(base + "/api/sessions/" + created.key)).json();
+  expect(child.project).toBe(projects[0].id);
+  expect(child.workspace).not.toBe(projects[0].workspaces[0].id);
+  await expect(page.locator(`[data-session-key="${child.key}"]`)).toBeVisible();
+  await rightPane.getByRole("tab", { name: "파일", exact: true }).click();
+  await rightPane.getByRole("button", { name: "routes.ts", exact: true }).click();
+  await expect(rightPane.locator(".cm-content")).not.toContainText("/sessions");
+  const quote = rightPane.getByTitle("선택한 코드 범위 또는 파일 참조를 채팅에 삽입");
+  await expect(quote).toBeVisible();
+  await rightPane.getByRole("combobox").first().selectOption(projects[0].workspaces[0].id);
+  await rightPane.getByRole("button", { name: "routes.ts", exact: true }).click();
+  await expect(rightPane.locator(".cm-content")).toContainText("/sessions");
+  await expect(quote).toBeHidden();
+
   // Open second session and verify tab bar appears
   await page.getByText("모바일 탐색 개선").first().click();
   await expect(page.locator(`[data-session-key="${s2.key}"]`)).toBeVisible();
 
+  await page.reload();
+  await expect(page.locator(`[data-session-key="${s2.key}"]`)).toBeVisible();
   // Verify mobile viewport slide-over drawer and tools sheet
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "세션 목록 열기" }).click();
@@ -105,4 +134,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
     await page.screenshot({ path: join(screenshots, "mobile-drawer.png") });
   }
   await page.getByRole("button", { name: "사이드바 닫기" }).click();
+  await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
+  await page.getByRole("button", { name: "우측 도구 닫기" }).click();
+  await expect(page.locator(`[data-session-key="${s2.key}"] textarea`)).toBeVisible();
 });

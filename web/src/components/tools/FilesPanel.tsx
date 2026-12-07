@@ -20,7 +20,7 @@ import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { streamBus } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
-import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, Input } from "../../ui/primitives";
 
@@ -47,10 +47,9 @@ interface FileContent {
   mtime?: number;
 }
 
-export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobile?: boolean }) {
+export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId: string; mobile?: boolean; quoteSessionKey?: string }) {
   const fileTarget = useUI((s) => s.fileTarget);
   const clearFileTarget = useUI((s) => s.clearFileTarget);
-  const focusedKey = useUI(getFocusedSessionKey);
   const insertQuote = useUI((s) => s.insertQuote);
   const theme = useUI((s) => s.theme);
 
@@ -59,6 +58,8 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selectedPath, setSelectedPath] = useState("");
   const [targetLine, setTargetLine] = useState<number | undefined>();
+  const fileRequest = useRef(0);
+  const savedFile = useRef<FileContent | null>(null);
   const [file, setFile] = useState<FileContent | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
 
@@ -126,14 +127,8 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   );
 
   useEffect(() => {
-    setEntriesByDir({});
-    setCursorByDir({});
-    setExpanded({});
-    setSelectedPath("");
-    setFile(null);
-    setRecentFiles([]);
-    setDirty(false);
     if (workspaceId) void loadDir("");
+    return () => { fileRequest.current++; };
   }, [workspaceId, loadDir]);
 
   // Real-time fsnotify refresh for workspace file tree
@@ -149,30 +144,43 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
 
   const openFile = useCallback(
     async (path: string, line?: number, force = false) => {
-      if (!workspaceId || !path) return;
+      if (!workspaceId) return;
+      if (!force && path === selectedPath && file && (dirty || saving || line !== undefined)) {
+        setTargetLine(line);
+        if (line) cmApiRef.current?.scrollToLine(line);
+        return;
+      }
       if (!force && dirty && path !== selectedPath) {
         setPendingOpen({ path, line });
         return;
       }
+      const request = ++fileRequest.current;
+      savedFile.current = null;
+      setFile(null);
+      setSaving(false);
       setSelectedPath(path);
       setTargetLine(line);
       setDirty(false);
-      setLoadingFile(true);
+      setLoadingFile(Boolean(path));
+      if (!path) return;
       setRecentFiles((prev) => [path, ...prev.filter((p) => p !== path)].slice(0, 8));
       try {
         const res = await api<FileContent>(
           `/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`,
         );
+        if (fileRequest.current !== request) return;
+        savedFile.current = res;
         setFile(res);
         setDirty(false);
       } catch (err) {
+        if (fileRequest.current !== request) return;
         toast("파일을 열 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
         setFile(null);
       } finally {
-        setLoadingFile(false);
+        if (fileRequest.current === request) setLoadingFile(false);
       }
     },
-    [workspaceId, dirty, selectedPath],
+    [workspaceId, dirty, saving, selectedPath, file],
   );
 
   // Handle jump-to-file requests from chat/cards
@@ -187,22 +195,28 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
     const q = query.trim();
     if (!q || !workspaceId) {
       setMatches([]);
+      setSearching(false);
       return;
     }
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setSearching(true);
       try {
         const res = await api<{ matches?: SearchMatch[]; entries?: SearchMatch[] }>(
           `/api/workspaces/${encodeURIComponent(workspaceId)}/search?mode=${searchMode}&q=${encodeURIComponent(q)}`,
+          { signal: controller.signal },
         );
         setMatches(res.matches ?? res.entries ?? []);
       } catch {
-        setMatches([]);
+        if (!controller.signal.aborted) setMatches([]);
       } finally {
-        setSearching(false);
+        if (!controller.signal.aborted) setSearching(false);
       }
     }, 200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [query, searchMode, workspaceId]);
 
   // Mount lazy CodeMirror 6 ONCE per opened file; reconfigure editable & theme via Compartments (zero destructive remounts!)
@@ -353,26 +367,30 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
   }, [targetLine]);
 
   const saveEditedFile = useCallback(async () => {
-    if (!file || saving) return;
-    const currentText = cmApiRef.current ? cmApiRef.current.view.state.doc.toString() : file.content;
+    const editor = cmApiRef.current;
+    const baseline = savedFile.current;
+    if (!editor || !baseline || saving) return;
+    const request = fileRequest.current;
+    const currentText = editor.view.state.doc.toString();
     setSaving(true);
     try {
       const res = await api<{ etag?: string; mtime?: number; size: number }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/file`,
         {
           method: "PUT",
-          body: { path: file.path, content: currentText, etag: file.etag ?? "" },
+          body: { path: baseline.path, content: currentText, etag: baseline.etag ?? "" },
         },
       );
-      setFile({ ...file, content: currentText, size: res.size, etag: res.etag, mtime: res.mtime });
-      setDirty(false);
-      toast(`${file.path} 저장 완료`, "success");
+      if (request !== fileRequest.current) return;
+      savedFile.current = { ...baseline, ...res, content: currentText };
+      setDirty(editor.view.state.doc.toString() !== currentText);
+      toast(`${baseline.path} 저장 완료`, "success");
     } catch (err) {
       toast("파일 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
-      setSaving(false);
+      if (request === fileRequest.current) setSaving(false);
     }
-  }, [file, saving, workspaceId]);
+  }, [saving, workspaceId]);
 
   // Cmd/Ctrl+S saves active edited file
   useEffect(() => {
@@ -444,9 +462,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
       });
       toast(`삭제 완료: ${path}`, "info");
       if (selectedPath === path) {
-        setSelectedPath("");
-        setFile(null);
-        setDirty(false);
+        void openFile("", undefined, true);
       }
       await loadDir(parentDirOf(path));
     } catch (err) {
@@ -720,7 +736,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
             <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-panel border-b border-border shrink-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 {mobile && (
-                  <Button size="xs" variant="ghost" onClick={() => setSelectedPath("")}>
+                  <Button size="xs" variant="ghost" onClick={() => void openFile("")}>
                     <ArrowLeft size={13} /> 목록
                   </Button>
                 )}
@@ -742,7 +758,7 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                {focusedKey && (
+                {quoteSessionKey && (
                   <Button
                     size="xs"
                     variant="ghost"
@@ -755,12 +771,12 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                           const startLine = cm.view.state.doc.lineAt(sel.from).number;
                           const endLine = cm.view.state.doc.lineAt(sel.to).number;
                           const range = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
-                          insertQuote(focusedKey, `@${selectedPath}:${range} `);
+                          insertQuote(quoteSessionKey, `@${selectedPath}:${range} `);
                           toast(`@${selectedPath}:${range} 인용을 삽입했습니다`, "info");
                           return;
                         }
                       }
-                      insertQuote(focusedKey, targetLine ? `@${selectedPath}:L${targetLine} ` : `@${selectedPath} `);
+                      insertQuote(quoteSessionKey, targetLine ? `@${selectedPath}:L${targetLine} ` : `@${selectedPath} `);
                     }}
                   >
                     <MessageSquareQuote size={12} />
@@ -783,11 +799,11 @@ export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobil
                       variant="ghost"
                       onClick={() => {
                         setDirty(false);
-                        if (cmApiRef.current && file) {
+                        if (cmApiRef.current && savedFile.current) {
                           suppressDirtyRef.current = true;
                           try {
                             const curLen = cmApiRef.current.view.state.doc.toString().length;
-                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: file.content } });
+                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: savedFile.current.content } });
                           } finally {
                             suppressDirtyRef.current = false;
                           }

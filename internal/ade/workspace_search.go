@@ -81,7 +81,7 @@ func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]r
 
 // workspaceTextSearch searches real repositories rapidly:
 // 1. ripgrep (`rg --json`) if installed on the host
-// 2. `git grep` inside Git repositories (respects .gitignore cleanly)
+// 2. git grep across tracked and nonignored untracked files
 // 3. Safe openat2 Go scanner skipping node_modules/.git/dist/vendor
 func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query string) ([]reviewMatch, bool, error) {
 	searchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -90,8 +90,13 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 	// 1. Try ripgrep if present (isolated env, --no-config --no-follow, streamed stdout)
 	if rgPath, err := exec.LookPath("rg"); err == nil {
 		rgCtx, rgCancel := context.WithCancel(searchCtx)
-		cmd := exec.CommandContext(rgCtx, rgPath, "--no-config", "--no-follow", "--json", "--fixed-strings", "--ignore-case", "--max-count", "5", "--", query, ".")
-		cmd.Dir = dir
+		args := []string{"--no-config", "--no-follow", "--json", "--fixed-strings", "--ignore-case", "--max-count", "5", "--max-filesize", "256K"}
+		for name := range skipSearchDirs {
+			args = append(args, "--glob", "!**/"+name+"/**")
+		}
+		args = append(args, "--", query, ".")
+		cmd := exec.CommandContext(rgCtx, rgPath, args...)
+		cmd.Dir = workspaceFDPath(root)
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 		stdout, pipeErr := cmd.StdoutPipe()
 		if pipeErr == nil && cmd.Start() == nil {
@@ -126,6 +131,9 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 					Text: clippedText(strings.TrimSpace(row.Data.Lines.Text), 240),
 				})
 			}
+			if scanner.Err() != nil {
+				rgCancel()
+			}
 			waitErr := cmd.Wait()
 			rgCancel()
 			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
@@ -139,8 +147,12 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 	// 2. Try `git grep` inside Git repositories (streamed stdout with bounded match cap)
 	if _, statErr := os.Stat(dir + "/.git"); statErr == nil {
 		ggCtx, ggCancel := context.WithCancel(searchCtx)
-		cmd := exec.CommandContext(ggCtx, "git", "grep", "-n", "-I", "--no-color", "-F", "-i", "--", query)
-		cmd.Dir = dir
+		args := []string{"grep", "--untracked", "--exclude-standard", "-z", "-n", "-I", "--no-color", "-F", "-i", "-e", query, "--", "."}
+		for name := range skipSearchDirs {
+			args = append(args, ":(exclude,glob)**/"+name+"/**")
+		}
+		cmd := exec.CommandContext(ggCtx, "git", args...)
+		cmd.Dir = workspaceFDPath(root)
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LANG=C.UTF-8"}
 		stdout, pipeErr := cmd.StdoutPipe()
 		if pipeErr == nil && cmd.Start() == nil {
@@ -150,11 +162,11 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
 			for scanner.Scan() {
 				line := scanner.Text()
-				p, rest, ok := strings.Cut(line, ":")
+				p, rest, ok := strings.Cut(line, "\x00")
 				if !ok || !validWorkspacePath(p) {
 					continue
 				}
-				lnStr, snippet, ok := strings.Cut(rest, ":")
+				lnStr, snippet, ok := strings.Cut(rest, "\x00")
 				if !ok {
 					continue
 				}
@@ -170,6 +182,9 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 					Text: clippedText(strings.TrimSpace(snippet), 240),
 				})
 			}
+			if scanner.Err() != nil {
+				ggCancel()
+			}
 			waitErr := cmd.Wait()
 			ggCancel()
 			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
@@ -180,7 +195,7 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 		}
 	}
 
-	// 3. Fallback: safe openat2 Go walk skipping node_modules/.git/dist/etc.
+	// Use the bounded Go walker when external search tools are unavailable.
 	needle := strings.ToLower(query)
 	dirs := []string{""}
 	matches := []reviewMatch{}

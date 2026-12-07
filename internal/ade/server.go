@@ -493,9 +493,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
 				return
 			}
-			if !in.Queued && in.Native.Delivery != "steer" {
-				s.recordTurnCheckpoint(ctx, row, in.RequestID, in.Text)
-			}
 			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
 			if errors.Is(err, errNativeInput) {
 				http.Error(w, err.Error(), 400)

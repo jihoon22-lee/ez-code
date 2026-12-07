@@ -71,7 +71,7 @@ export async function installPerformanceProbe(page: Page, synthetic: boolean) {
       const owners = new Set<string>();
       for (const entry of entries) {
         const element = entry.target instanceof Element ? entry.target : entry.target.parentElement;
-        if (!element?.closest(".history")) continue;
+        if (!element?.closest("[data-conversation-history]")) continue;
         const pane = element.closest("[data-session-key]") as HTMLElement | null;
         if (pane?.dataset.sessionKey) owners.add(pane.dataset.sessionKey);
       }
@@ -143,7 +143,7 @@ export async function installPerformanceProbe(page: Page, synthetic: boolean) {
           const declared = [...streams.values()];
           const panes = [...document.querySelectorAll<HTMLElement>("[data-session-key]")];
           const histories = owners.map((key) => panes.find((pane) => pane.dataset.sessionKey === key)
-            ?.querySelector<HTMLElement>(".history"));
+            ?.querySelector<HTMLElement>("[data-conversation-history]"));
           return {
             wallMs: performance.now() - phaseStart, typingMs: [...samples], frameIntervalsMs: [...frameDeltas],
             maxDOMElements: maxDOMNodes, mutationRecords: mutations, mutationBatches, longTasks, longTaskMs,
@@ -153,7 +153,7 @@ export async function installPerformanceProbe(page: Page, synthetic: boolean) {
             textEvents: owners.map((key) => textEvents.get(key) ?? 0),
             historyMutationBatches: owners.map((key) => mutationsByPane.get(key) ?? 0),
             historyDOMElements: histories.map((history) => history?.querySelectorAll("*").length ?? 0),
-            historyArticles: histories.map((history) => history?.querySelectorAll("article").length ?? 0),
+            historyArticles: histories.map((history) => history?.querySelectorAll("[data-message-id]").length ?? 0),
             historyGeometry: histories.map((history) => history ? {
               clientHeight: history.clientHeight, scrollHeight: history.scrollHeight, scrollTop: Math.round(history.scrollTop),
             } : null),

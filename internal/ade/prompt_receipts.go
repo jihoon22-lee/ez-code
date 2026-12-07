@@ -203,6 +203,9 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	s.mu.Lock()
 	s.submitting[row.Key] = true
 	s.mu.Unlock()
+	if opt.Delivery != "steer" {
+		s.recordTurnCheckpoint(ctx, row, rec.Message, text)
+	}
 	value, err := p.dispatchNativeInput(ctx, row.Native, text, row.Agent, row.Model, row.Variant, rec.Message, body, command, files...)
 	status := "accepted"
 	if err != nil {

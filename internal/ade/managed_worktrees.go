@@ -68,30 +68,6 @@ func (t *worktreeService) list(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, obj{"items": items})
 }
-func (t *worktreeService) locked(w http.ResponseWriter, r *http.Request) (Project, Workspace, func(), bool) {
-	s := t.state
-	pr, ws, release, ok := s.acquireWorkspace(w, r)
-	if !ok {
-		return Project{}, Workspace{}, nil, false
-	}
-	release()
-	lock := s.projectLock(pr.ID)
-	if lock == nil {
-		http.NotFound(w, r)
-		return Project{}, Workspace{}, nil, false
-	}
-	lock.Lock()
-	s.mu.Lock()
-	current := s.projects[pr.ID]
-	scope, found := current.workspace(ws.ID)
-	s.mu.Unlock()
-	if !found || scope != ws {
-		lock.Unlock()
-		http.NotFound(w, r)
-		return Project{}, Workspace{}, nil, false
-	}
-	return current, ws, lock.Unlock, true
-}
 func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RequestID string `json:"requestId"`
@@ -109,7 +85,7 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "올바른 브랜치 이름을 입력하세요.", 400)
 		return
 	}
-	pr, ws, release, ok := t.locked(w, r)
+	pr, ws, release, ok := t.state.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -127,7 +103,7 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 	for _, item := range items {
 		if item.ID == in.RequestID {
 			if item.Status == "creating" {
-				t.finishCreate(w, ctx, pr, ws, item)
+				t.finishCreate(w, ctx, pr, ws, item, customBranch)
 				return
 			}
 			writeJSON(w, item)
@@ -158,7 +134,6 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "유효하지 않은 Git 브랜치 이름입니다.", 400)
 			return
 		}
-		targetRef = "refs/heads/" + customBranch
 	}
 	item := managedWorkspace{ID: in.RequestID, Source: ws.ID, Project: pr.ID, Base: base, Branch: targetRef, Common: common, Status: "creating", Directory: managedDir(in.RequestID, false)}
 	if err = os.MkdirAll(filepath.Dir(item.Directory), 0700); err != nil {
@@ -173,15 +148,12 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Worktree를 예약하지 못했습니다.", 409)
 		return
 	}
-	t.finishCreateWithBranch(w, ctx, pr, ws, item, customBranch)
+	t.finishCreate(w, ctx, pr, ws, item, customBranch)
 }
 func isHex(id string) bool {
 	return strings.IndexFunc(id, func(r rune) bool { return !(r >= 'a' && r <= 'f' || r >= '0' && r <= '9') }) < 0
 }
-func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace) {
-	t.finishCreateWithBranch(w, ctx, pr, ws, item, "")
-}
-func (t *worktreeService) finishCreateWithBranch(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace, customBranch string) {
+func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace, customBranch string) {
 	if err := checkManagedRepo(ctx, ws.Directory, item.Common); err != nil {
 		http.Error(w, err.Error(), 409)
 		return
@@ -287,7 +259,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "검토한 변경 버전이 필요합니다.", 400)
 		return
 	}
-	pr, source, release, ok := t.locked(w, r)
+	pr, source, release, ok := t.state.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
