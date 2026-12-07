@@ -255,6 +255,11 @@ def v2_history(provider, config, foreign_cursor=None, label=None):
         ),
         message="Native imported history did not appear in the registered workspace",
     )
+    wait_until(
+        lambda: any(hit["session"] == session for hit in
+                    (gateway("/api/search?" + urlencode({"q": f"V2 {tag} fixture 000"})).get("messages") or [])),
+        timeout=40, message="Unread Native history did not reach the background search index",
+    )
     if foreign_cursor:
         gateway(message_route(session) + "?" + urlencode({"cursor": foreign_cursor}), 409)
     hidden_head = gateway(message_route(session) + "?limit=1")
