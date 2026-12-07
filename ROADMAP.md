@@ -1,5 +1,50 @@
 # 로드맵
 
+## v0.5.0 · 안정성·성능·엔터프라이즈 OpenCode V2 확장성 및 실전 IDE 완성
+
+### 구현 및 병합 범위 (M1–M5)
+- **M1 (`v050/m1-p0-contracts`)**:
+  - Go 백엔드 데이터 레이스(`flushProviderCache` 락 스냅샷)·`nil` 포인터 패닉(`persistProvider`, `lookup`, `GET /api/sessions/{key}`)·Provider 삭제 시 캐시/세션/스코프 락 정리, Tailscale 기본 443 포트 Origin 검증, Gateway→Daemon Unix 소켓 커넥션 풀(`MaxIdleConns=128`, `IdleTimeout=120s`, `ErrorHandler`) 및 `gatewayFeatures` 협상을 보강했다.
+  - 프런트엔드와 백엔드 `DisallowUnknownFields()` 엄격 JSON 계약을 100% 정렬했다: 권한 승인/폼 응답(`action`/`answers`), 프롬프트 대기열(`GET` 배열 파싱 및 `POST /queue` `add`/`up`/`down`/`remove`), 슬래시 명령·`@file`/`@agent`/`/skill` 참조(`workspace` 명시 + `/native-choices`), 히스토리 페이지네이션(`?cursor=`), 스트리밍 중간 합류 `event: text` + `resync`, 생성 Surface 양식 제출(`POST /surfaces/{id}/answer` + 전체 `surfaceBlock` 렌더러), 기존 세션 가져오기(`GET/POST /api/import`), Provider 정지/재시작 409 활성 작업 확인 모달, 협업 영수증 전송.
+- **M2 (`v050/m2-backend-clean-scale`)**:
+  - 미사용 레거시 DAG 워크플로·A2UI 개요 및 OpenCode V1 dead code 약 6,000줄(순감소)을 제거해 핫 경로 SQLite 쓰기 락 조회를 없애고 기존 SQLite DB 및 롤링 업그레이드 호환성을 유지했다.
+  - 백엔드 병렬화 및 지연 제거: `workspaceGitBranch` 3초 TTL 캐시(체크아웃 즉시 무효화), `context_inspector`의 `/proc` 읽기를 `State.mu` 밖으로 분리 + `projectUsage` 4-워커 병렬화 + `queryProviderExtensions` 5-엔드포인트 동시 조회 + `runtime/metrics` 기반 STW 없는 힙 측정, SQLite WAL 동시 읽기 풀(`maxOpen=8`, `_txlock=immediate`), 이벤트 기반 `prompt_queue` 워커(`wakeQueue` + 30초 안전 스윕).
+  - 사내 OpenCode V2 확장성: 동일 Provider ID의 V2 전진 인플레이스 업그레이드(`ez-code-native-identity.json` 자동 갱신, 다운그레이드는 차단), 엔터프라이즈 클라우드/프록시/TLS 환경변수 허용 목록(`AWS_*`, `VERTEX_*`, `AZURE_*`, `ANTHROPIC_*`, `OPENAI_*`, `GOOGLE_CLOUD_*`, `SSH_AUTH_SOCK`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` 등), 웹 UI **`opencode.json` JSON 편집기**(`GET/PUT /api/providers/{id}/config`, 원자적 `0600` 저장 + 1클릭 재시작) 및 **MCP 서버 개별 On/Off 토글**(`PATCH /api/providers/{id}/mcp/{name}`) 추가.
+- **M3 (`v050/m3-frontend-perf`)**:
+  - 초기 진입 번들을 `712 kB` → **`68.8 kB` (gzip `20.6 kB`)**로 약 90% 축소하고 Vite 청크 크기 경고를 `0`건으로 없앴다(`manualChunks` + `React.lazy` 라우트/도구 패널/7개 모달 온디맨드 마운트).
+  - Shiki 언어별 단일 문법 온디맨드 로딩, `@tanstack/react-virtual` 가상화(`ChatPane`, `FilesPanel`, `LeftSidebar`), 50ms 스트리밍 배칭 + `MessageTurn` `React.memo` 안정화, `localStorage` 드래프트 300ms 디바운스, CodeMirror `Compartment` 비파괴 재구성 및 xterm 옵션 인플레이스 갱신.
+  - **강화된 CPU 절약 모드(`data-motion="reduced"`)**: 애니메이션·블러·`box-shadow` 제거 + xterm `cursorBlink` 비활성화 + 스트리밍 중 실시간 Shiki 하이라이팅 지연(턴 완료 시 일괄 강조).
+- **M4 (`v050/m4-ide-ux-mobile`)**:
+  - 파일 생성·이름 변경·삭제(`POST/DELETE /file`, `POST /rename`, `openat2` 안전 검증) + `⌘S`/`Ctrl+S` 저장 + 미저장 변경 가드 + 디렉터리 `nextCursor` "더 보기".
+  - Git **2열 Split Diff**(`Unified` ↔ `Split`) + 클릭 가능한 최근 커밋 Diff(`GET /git/commit/{hash}`, 7~40자리 해시 지원) + 우측 사이드바 Worktree 수동 전환.
+  - 대화 내 검색(`⌘F`) + 인라인 세션 제목 편집 + 모든 턴 복사/재시도, 브라우저 `Notification` API(설정 옵트인) + 문서 `<title>` 배지(`(N) ez-code`), `CommandPalette` `Escape`·`role="dialog"`, 초기 네트워크 오류 재시도 및 삭제된 세션 개요 폴백.
+  - 모바일(390px) 터미널 단축키 바(`Esc`, `Tab`, `Ctrl+C`, `Ctrl+D`, 방향키), 모바일 세션 헤더 프로젝트·브랜치·Provider 표기, 터치 가시성 개선.
+- **M5 (`v050/m5-qa-release`)**: 구식 pre-v0.4.0 Playwright 스펙 정리, 격리 실모델(`pics/PICS LLM`) + 듀얼 OpenCode V2(`2.4.3` + `2.2.5`) 데스크톱/모바일 라이브 QA 및 스크린샷 검수, `release-smoke --providers dual-v2` 설치·업그레이드·롤백 통과, `v0.5.0` 운영 배포.
+
+### 실제 OpenCode V2(2.2.5 + 2.4.3) + 실모델(`pics/PICS LLM`) 격리 검증 결과
+- **실모델 검증**: 격리 인스턴스에서 OpenCode `2.4.3`과 `2.2.5` 양쪽에 `pics/PICS LLM`을 연결해 도구 호출(`read README.md`), Shiki 마크다운 하이라이팅, 대화 내 검색(`1/1`), 파일 생성, Git 2열 Split Diff 및 7자리 커밋 해시 Diff, `opencode.json` 편집기, MCP 토글, 라이트 테마 + CPU 절약 모드, 모바일(390×844) 대화·터미널 단축키 바(가로 오버플로 `0px`, 콘솔 400/500 에러 `0`건)를 확인했다.
+- **릴리스 검증**: `make build && make test`(Go `-race` + Vitest) 및 `./scripts/release-smoke --providers dual-v2`(설치·스테이징·활성화·장애 복구·롤백·무손실 DB 유지)를 통과했다.
+- **남은 한계**: 물리 휴대폰 실기기 키보드 및 사내 비공개 클라우드 자격증명(AWS Bedrock/Vertex/Azure) 실연동은 각 환경 자격증명 주입 시 수동 확인 범위로 남는다.
+
+## v0.4.1 · 운영 환경 가짜 `demo/demo` 완전 제거 및 듀얼 V2 실모델 운영 전환
+
+- **운영 모드 정리**: 일반 운영 기동(`EZ_CODE_TEST_MODEL_CONTROL` 미설정)에서 가짜 `demo/demo` 로컬 HTTP 모델 서버와 기본 `demo` 프로젝트 자동 생성을 완전히 비활성화했다. 테스트/격리 검증에서만 `EZ_CODE_TEST_MODEL_CONTROL=1`로 결정적 모델 fixture를 사용한다.
+- **운영 인스턴스 전환**: 레거시 OpenCode `1.19.6`(`provider-v1`) 및 기존 `demo`/`demo-client`/`demo-notes` 테스트 프로젝트·`demo/demo` 세션 10건을 정리하고, `provider-v2`(OpenCode `2.4.3`)와 `provider-v2-225`(OpenCode `2.2.5`) 양쪽에 `pics/PICS LLM`을 연결해 운영 환경에서 직접 실제 모델 응답·도구 호출을 검증했다.
+
+## v0.4.0 · OpenCode V2 다중 프로젝트 코딩 콕핏 전면 개편
+
+### 구현 및 병합 범위 (M1–M5)
+- **M1 (`v040/m1-v2-core`)**: OpenCode V1(1.19.6) 런타임 제거(기존 `providers.json`의 V1 항목은 안전하게 정지 처리), SQLite WAL·`busy_timeout=5000`·`synchronous=NORMAL`, 터미널 고빈도 I/O 워터마크 제외, 브라우저 세션 메모리 캐시, Tailscale WhoIs 60초 TTL 캐시, 64 KiB `stdout`/`stderr` 로그 버퍼 + 비밀 마스킹 + 라이브 Provider CRUD(`POST/PATCH/DELETE /api/providers`, `GET /api/providers/{id}/logs`), 사용자 개발 `PATH`·프로젝트 `opencode.json` 기본 전달, 실시간 `reasoning-delta`/`tool-update` SSE, 유령 `실행 기록` 버블 제거, `GET /api/projects/{project}/usage` 및 `GET /api/sessions/{key}/extensions` 추가.
+- **M2+M3 (`v040/m2-cockpit-shell`)**: `@a2ui/react`, `@a2ui/web_core`, `zod` 완전 제거(`pnpm -C web audit --prod` 취약점 0건), Tailwind v4 런타임 CSS 변수 기반 다크(Tokyo-Night) + 라이트(WCAG AA) 디자인 시스템 및 **CPU 절약 모드(`data-motion="reduced"`)** 구축, 3-Pane 리사이즈 콕핏(좌측 프로젝트·브랜치·세션 트리, 중앙 탭/2분할 비교, 우측 6탭 컨텍스트 도구), 모바일 슬라이드 오버 드로어·전체 화면 도구 시트, Shiki 지연 하이라이팅(`shiki/core` JS 엔진, WASM/CDN 0), 한국어 볼드(`**...**이`) `markdown-it` 규칙, 키보드 `@`/`/` 자동완성 및 이미지 붙여넣기·드롭 Composer 구현.
+- **M4 (`v040/m4-ide-tools`)**: `PUT /api/workspaces/{workspace}/file`(`openat2` + SHA-256 ETag 낙관적 동시성 + 원자적 `renameat`), `GET /files` 평면 목록, `rg` → `git grep` → `openat2` 텍스트 검색, Workspace Git 브랜치 실시간 표기, `GET /git` 브랜치·커밋·스테이징 목록, 1클릭 스테이징/해제·전체 스테이징·커밋·브랜치 전환·되돌리기, `github.com/coder/websocket` 기반 WebSocket PTY(`/terminals/{terminal}/ws`) + 사용자 `$SHELL` 실행 + Gateway CSP/Origin 검증, GitHub PR/이슈 코멘트·CI 체크 조회 추가.
+- **M5 (`v040/m5-collab-qa`)**: 관리 Worktree 사용자 지정 브랜치 생성 지원, 두 OpenCode V2 바이너리 간 1클릭 협업(Git 변경 리뷰·같은 질문 비교·세션 이어가기·워크트리 병렬 작업), 데스크톱·모바일 10종 실화면 Playwright 시각 검수 및 문서·릴리스 검증.
+
+### 실제 OpenCode V2(2.2.5 + 2.4.3) + 실모델(`pics/PICS LLM`) 격리 검증 결과
+- **격리 실행 검증**: 임시 인스턴스에서 OpenCode `2.2.5`와 `2.4.3` 두 바이너리를 동시에 띄워 `pics/PICS LLM`으로 실제 도구 호출(`read`), 스트리밍, 한국어 볼드(`**방법 1 (반복문)**이`), GFM 표, Shiki Go 코드 하이라이팅, 유령 `실행 기록` 0건, 실시간 토큰/캐시/RSS(`Usage/Load`), `Extensions`(Skills/Agents/Commands) 조회를 확인했다.
+- **IDE 도구 검증**: CodeMirror 6 파일 편집 후 디스크 저장·ETag 충돌(409)·`.git`/심볼릭 링크 차단, Git Diff·1클릭 스테이징·커밋·브랜치 전환·되돌리기, 실제 PTY WebSocket 입출력(`echo "EZ_WS_TERMINAL_OK"`)과 하단 도킹 전환을 확인했다.
+- **다중 OpenCode 협업 & 시각 검수**: OpenCode `2.4.3` ↔ `2.2.5` 1클릭 Git 변경 리뷰 및 2분할 비교, 라이트 테마 + CPU 절약 모드(`data-theme="light"`, `data-motion="reduced"`), Provider 진단 로그 모달, 모바일(390×844) 대화·슬라이드 오버 드로어·전체 화면 도구 시트를 10장 스크린샷으로 검수하고 `pageerror` 0건을 확인했다.
+- **남은 한계**: 물리 휴대폰 실기기 키보드 및 비공개 GitHub 저장소 실계정 조회는 별도 수동 확인 범위로 남는다.
+
 ## v0.2.0 · Milestone 1 사용자 검토
 
 - v0.1.0 기준선 `502e3b6`을 별도 빌드했다. 실제 V1·V2 프로필을 연결한 5개 프로젝트에서 프로젝트 선택 직후 사이드바가 5개에서 1개로 줄었고, 파일 도구를 열면 대화가 모달 뒤로 가려졌다.
@@ -358,3 +403,17 @@ RC2의 다중 프로젝트·단독 및 복수 Provider·작업 복구 기능을 
 - M4 제품 빌드의 두 공개 V2에서 180.25초간 동시 응답, 모델 요청 각 1회, 세션별 메시지 5,002개 복원을 확인했다. 양쪽 Native SSE 재연결, Gateway 강제 종료·복귀, 재생 버퍼 초과 시 스냅샷, Chromium 분할 화면의 최종 메시지를 검증했다. 기존 v0.2.0의 장시간 기준은 1.19.6·2.4.3 조합이다.
 - 격리된 실 브라우저 Firefox 140.7.0 ESR, Firefox 161.0.1, Chrome 158.0.8127.107의 GPU 및 소프트웨어 렌더링에서 한글 입력, 분할, A2UI, 파일·Diff, 터미널, Gateway 재접속을 확인했다. 두 화면 크기와 두 테마에서 파일 검색·인계·컨텍스트를 포함한 28개 화면의 axe 검사 결과는 위반 0건이었다. 실물 휴대폰 기종 검증은 남는다.
 - 공개 v0.2.0 배포본으로 만든 세션 이력 및 등록 소유권의 업데이트·롤백과 두 V2 신규 설치, 외부 바이너리의 오프라인 등록·수동 시작·설정 보존을 격리 환경에서 검증했다. 유료 모델 및 사내 커스텀 바이너리는 별도 검증 대상이다. 공식 A2UI 0.17.0과 호환되는 Zod 3에는 고위험 공지 1건이 남아 입력 크기·깊이·컬렉션 수 제한과 엄격한 스키마 검사를 유지한다. [보안 공지](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+
+## v0.6.0 · Paseo 에이전트-퍼스트 콕핏 · 실시간 컴패니언 엔진 · 아키텍처 강화
+
+- **M1 백엔드 안정성·SSE 브로커·V1 정리**: 락 없는 Go 데이터 레이스 3건(`s.controls`, `c.problem`, `PATCH /api/providers/{id}`)과 `s.liveReasoning` 누수 수정. `git rev-parse`, `.git/HEAD` 읽기, SQLite 트랜잭션, 스냅샷 직렬화, PTY 스폰을 전역 `State.mu` 밖으로 이동. 세션·토픽 기반 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환) 도입, `drainQueue` self-HTTP 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`·`font-src 'self' data:` 적용. 레거시 OpenCode V1 분기 83건+ 및 `1.19.6` 런타임 참조 정리.
+- **M2 프런트엔드 무결성·성능**: SSE `resync(data:null)`·재연결·동적 세션 구독 수정, 정규화 스토어(`sessionsByKey`)·SWR 캐시·`upsertSession` 정규화·`ErrorBoundary`·통합 가상화·`MessageTurn` 블록 단위 스트리밍 분할·Shiki LRU 캐시·`FilesPanel` 분리 가상화(모바일 겹침 제거)·터미널 인식 단축키 적용.
+- **M3 Paseo 디자인 시스템·즉시 세션·모바일 내비**: Deep Obsidian(다크) & Warm Alabaster(라이트) 톤 팔레트, 로컬 번들 폰트(`Pretendard` + `JetBrains Mono`, 외부 CDN 0건), 40px 슬림 헤더, 기본 접힘 우측 드로어, **즉시 프롬프트 초안 세션(`DraftSessionPane`)**, 대시보드 인라인 승인·키보드 트리아지(`Y`/`A`/`N`), Radix `Dialog` 기반 `⌘K` 명령 팔레트(프로젝트·파일·대화 검색), 모바일 390×844 엄지 하단 내비게이션 바(`세션·대화·변경·터미널·요청함`) 및 오프라인 배너 적용.
+- **M4 중앙 타임라인·분할 Diff 리뷰·Git 체크포인트**: 연속 어시스턴트 단계 단일 턴 그룹핑, 인라인 파일 인용(`.ez-file-ref`)·셸 코드 실행 버튼, 입력창 위 **Agent Change Set 바** 및 넓은 **중앙 분할/통합 Diff 리뷰 시트**(Hunk 단위 스테이지/해제/되돌리기, 커밋 메시지 생성, 에이전트 수정 요청), 실제 Git 인덱스를 건드리지 않는 임시 인덱스 기반 **Git 턴 체크포인트**(`GET /api/sessions/{key}/checkpoints`, `POST .../restore`), 서버 퍼지 검색 기반 스마트 `@` 멘션(`@git-diff`, `@terminal`) 구현.
+- **M5 실시간 컴패니언 엔진·FTS5 검색**: `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE 350ms 디바운스), Git 원격(`fetch`/`pull --ff-only`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WS `?after=` 오프셋 재연결·출력 대화 인용·`` Ctrl+` ``), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5(한글 부분일치 폴백 포함) 대화 전문 검색 구현.
+- **M6 검증 기록**:
+  - `go test -race ./...`: 전체 통과 (M1 SSE 브로커·락 안정성, M4 체크포인트·Hunk 스테이징, M5 `fsnotify`·FTS5·Git 스태시 포함).
+  - `cd web && pnpm test && pnpm build`: Vitest **21/21 통과**, `tsc --noEmit` 0오류, 로컬 정적 번들 빌드 완료(외부 CDN 요청 0건).
+  - 격리 Playwright 실모델 E2E QA: OpenCode `2.4.3` + `2.2.5` 양쪽 모두 기본 모델 `pics/PICS LLM`(`demo/demo` 0건) 기동 확인. QA 시점에 `pics-llm.illyilly.win` 업스트림 서버가 일시 점검(`HTTP 503 PICS AI is under maintenance`) 중이어서 실시간 추론·도구 호출 검증은 OpenCode 실시간 모델(`opencode/deepseek-v4.1-flash-free`)로 두 버전 모두 end-to-end 완료. 즉시 초안 세션, 단일 턴 그룹핑, 클릭 가능한 `main.go:1` 인용, Git 체크포인트 기록, `fsnotify` 실시간 Change Set 바 자동 노출, 중앙 분할 Diff 모달 및 Hunk 스테이지, 커밋 메시지 생성, `⌘K` FTS5 대화 검색, 다크/라이트 테마, 영속 멀티 터미널 탭(2개 xterm 유지), 모바일 390×844 하단 바(가로 오버플로 0px) 및 스크린샷 시각 검토 완료.
+  - `./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes" --providers dual-v2` 릴리스 설치·업데이트·롤백 검증 통과 및 `~/.local/share/ez-code-dev` 운영 `v0.6.0` 무중단 롤링 적용·PC/Tailscale/양쪽 Provider 확인.
+

@@ -16,8 +16,8 @@ func (s *State) checkNative(ctx context.Context) error {
 	defer cancel()
 	var list []*Provider
 	for _, p := range s.providerList() {
-		c := s.controls[p.ID]
-		if !c.admission.TryRLock() {
+		c := s.control(p.ID)
+		if c == nil || !c.admission.TryRLock() {
 			continue
 		}
 		s.mu.Lock()
@@ -45,7 +45,7 @@ func (s *State) checkNative(ctx context.Context) error {
 			if p == other {
 				continue
 			}
-			req, _ := http.NewRequestWithContext(ctx, "GET", p.address+p.path("/session", "/api/session"), nil)
+			req, _ := http.NewRequestWithContext(ctx, "GET", p.address+"/api/session", nil)
 			req.SetBasicAuth("opencode", other.password)
 			res, err := p.client.Do(req)
 			if err != nil {

@@ -25,6 +25,7 @@ func (s *State) terminalRoutes(mux *http.ServeMux) {
 	const scope = "/api/workspaces/{workspace}/terminals"
 	mux.HandleFunc("GET "+scope, s.listTerminals)
 	mux.HandleFunc("POST "+scope, s.startTerminal)
+	mux.HandleFunc("GET "+scope+"/{terminal}/ws", s.wsTerminal)
 	mux.HandleFunc("GET "+scope+"/{terminal}/events", s.streamTerminal)
 	mux.HandleFunc("POST "+scope+"/{terminal}/input", s.inputTerminal)
 	mux.HandleFunc("POST "+scope+"/{terminal}/resize", s.resizeTerminal)
@@ -37,7 +38,8 @@ func (s *State) listTerminals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	writeJSON(w, obj{"epoch": s.terminals.epoch, "items": s.terminals.list(workspace.ID)})
+	items := s.terminals.list(workspace.ID)
+	writeJSON(w, obj{"epoch": s.terminals.epoch, "items": items, "terminals": items})
 }
 
 func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
@@ -60,14 +62,6 @@ func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if s.registry != nil {
-		unlock, err := s.workflows.admitWorkspaceWrite(r.Context(), workspace)
-		if err != nil {
-			http.Error(w, err.Error(), 409)
-			return
-		}
-		defer unlock()
-	}
 	if in.Session != "" {
 		s.mu.Lock()
 		session, exists := s.sessions[in.Session]
@@ -168,7 +162,7 @@ func (s *State) resizeTerminal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *State) closeTerminal(w http.ResponseWriter, r *http.Request) {
-	terminal, release := s.terminalTarget(w, r, r.URL.Query().Get("epoch"))
+	terminal, release := s.terminalTargetOptionalEpoch(w, r, r.URL.Query().Get("epoch"))
 	if terminal == nil {
 		return
 	}

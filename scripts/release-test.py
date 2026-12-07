@@ -151,7 +151,7 @@ class Model(BaseHTTPRequestHandler):
 def configure_model(server):
     path = ROOT / "providers.json"
     providers = json.loads(path.read_text())
-    v2 = next(row for row in providers if row["protocol"] == "v2")
+    v2 = next(row for row in providers if row["version"].startswith("2.4"))
     profile = Path(v2["profile"])
     assert profile.is_relative_to(ROOT)
     config = {
@@ -301,7 +301,7 @@ def check_wal_backup():
 def check_runtime_checksum(artifact):
     with tempfile.TemporaryDirectory(prefix="ez-release-pins-") as directory:
         root = Path(directory)
-        pinned = root / "pins" / "opencode-v1.19.6"
+        pinned = root / "pins" / "opencode-v2.2.5"
         pinned.mkdir(parents=True)
         (pinned / "opencode").write_text("altered executable")
         (pinned / "release.json").write_text(
@@ -348,7 +348,7 @@ def check_single_provider(args):
             assert result.returncode != 0, result.stdout
         assert (ROOT / "release-install.json").is_file()
         assert not (ROOT / "release-daemon.json").exists()
-        command("install", args.baseline, "--providers", "both", fail="different inputs")
+        command("install", args.baseline, "--providers", "dual-v2", fail="different inputs")
         command("install", args.baseline, "--providers", protocol)
         assert not (ROOT / "runtimes" / runtime).is_symlink()
     else:
@@ -427,11 +427,11 @@ def main():
     parser.add_argument("failed", type=Path)
     parser.add_argument("--previous-control", type=Path)
     parser.add_argument("--runtimes", required=True, type=Path)
-    parser.add_argument("--providers", choices=("v1", "v2", "both"), default="both")
+    parser.add_argument("--providers", choices=("v2", "v2-225", "dual-v2"), default="dual-v2")
     args = parser.parse_args()
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1"
     assert not ROOT.exists() or not list(ROOT.iterdir()), "Supply a fresh isolated root"
-    if args.providers != "both":
+    if args.providers != "dual-v2":
         check_single_provider(args)
         return
     baseline, candidate, incompatible, failed = (
@@ -468,13 +468,13 @@ def main():
         workspace_path = ROOT / "test-workspaces" / "release"
         project = api("/api/projects/new", {"directory": str(workspace_path)})
         workspace = project["workspaces"][0]["id"]
-        v1_path = new_session("1.", project, "Active V1 Native run")
-        v2_path = new_session("2.", project, "Active V2 Native background job")
+        v1_path = new_session("2.2", project, "Active V2.2 Native run")
+        v2_path = new_session("2.4", project, "Active V2.4 Native background job")
 
         form_project = api(
             "/api/projects/new", {"directory": str(ROOT / "test-workspaces/form")}
         )
-        form_path = new_session("2.", form_project, "Pending release input")
+        form_path = new_session("2.4", form_project, "Pending release input")
         api(form_path + "/prompt", {"text": "release form fixture"})
 
         def pending_form():
@@ -588,13 +588,8 @@ def main():
             gateway_json(path)["messages"] == messages
             for path, messages in timeline.items()
         )
-        preview = api("/api/workflows/preview", {
-            "source": gateway_json(v1_path)["session"]["key"],
-            "goal": "Preview without dispatch",
-            "steps": [{"workspace": workspace, "provider": "provider-v1",
-                       "model": "demo/demo", "agent": "build"}],
-        })
-        api("/api/workflows/previews/" + preview["preview"], method="DELETE")
+        # Verify read-only API calls do not advance the release watermark before rollback
+        gateway_json("/api/providers/provider-v2/config")
         command("rollback", "daemon")
         assert (
             sqlite_state() == schema
@@ -610,7 +605,7 @@ def main():
         )
 
         command("activate", "daemon", candidate)
-        after = new_session("2.", project, "Keep newer Native session")
+        after = new_session("2.4", project, "Keep newer Native session")
         current = identities()
         command("rollback", "daemon", fail="Newer activity")
         assert identities() == current and gateway_json(after)["messages"] == []

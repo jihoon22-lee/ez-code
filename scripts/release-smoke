@@ -110,7 +110,7 @@ def main():
     parser.add_argument("--commit", default="HEAD")
     parser.add_argument("--runtimes", type=Path, required=True)
     parser.add_argument(
-        "--providers", choices=("v1", "v2", "both", "all"), default="all"
+        "--providers", choices=("v2", "v2-225", "dual-v2", "all"), default="all"
     )
     args = parser.parse_args()
     revision = git(
@@ -134,7 +134,7 @@ def main():
         subprocess.run([bundle / "scripts/dev", "--help"], cwd=public, check=True, stdout=subprocess.DEVNULL)
         outputs[0] = bundle / "app"
         selections = (
-            ("both", "v1", "v2") if args.providers == "all" else (args.providers,)
+            ("dual-v2", "v2") if args.providers == "all" else (args.providers,)
         )
         for preset in ("dual-v2", "external") if args.providers == "all" else ():
             instance = root / ("install-" + preset)
@@ -156,39 +156,12 @@ def main():
             assert sorted(row["version"] for row in rows) == (
                 ["2.2.5", "2.4.3"] if preset == "dual-v2" else []
             )
-        previous = root / "v020-source"
-        if "both" in selections:
-            old_commit = git(REPO, "rev-parse", "v0.2.0^{commit}")
-            checkout_commit(REPO, old_commit, previous)
-            subprocess.run(
-                [
-                    previous / "scripts/dev",
-                    "release",
-                    "build",
-                    "v0.2.0",
-                    "--commit",
-                    old_commit,
-                    "--output",
-                    root / "v020",
-                ],
-                cwd=previous,
-                check=True,
-            )
         for selection in selections:
             subprocess.run(
                 [
                     "python3",
                     REPO / "scripts/release-test.py",
-                    *(
-                        outputs
-                        if selection != "both"
-                        else [root / "v020", *outputs[1:]]
-                    ),
-                    *(
-                        ["--previous-control", previous / "scripts/dev"]
-                        if selection == "both"
-                        else []
-                    ),
+                    *outputs,
                     "--runtimes",
                     args.runtimes.resolve(),
                     "--providers",

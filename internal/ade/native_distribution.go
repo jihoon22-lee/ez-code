@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -87,21 +88,108 @@ func validateNativeDirectories(c Config) error {
 	return nil
 }
 
-// Bind a version before Native opens its database. Legacy profiles acquire this
-// marker on their first verified launch under the existing registration.
+func parseSemver(v string) ([3]int, bool) {
+	v = strings.TrimSpace(v)
+	v = strings.TrimPrefix(v, "opencode v")
+	v = strings.TrimPrefix(v, "v")
+	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
+		v = v[:idx]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return [3]int{}, false
+	}
+	var out [3]int
+	for i := 0; i < 3 && i < len(parts); i++ {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil || n < 0 {
+			return [3]int{}, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+func compareSemver(a, b string) int {
+	pa, okA := parseSemver(a)
+	pb, okB := parseSemver(b)
+	if !okA || !okB {
+		if a == b {
+			return 0
+		}
+		if a > b {
+			return 1
+		}
+		return -1
+	}
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] > pb[i] {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
+func (p *Provider) verifyNativeVersion(health any) string {
+	data := object(p.unwrap(health))
+	if len(data) == 0 {
+		data = object(health)
+	}
+	reported := strings.TrimSpace(str(data["version"]))
+	reported = strings.TrimPrefix(reported, "opencode v")
+	reported = strings.TrimPrefix(reported, "v")
+	if reported != "" {
+		p.manageSessions = true
+	}
+	return reported
+}
+
+// Bind a version before Native opens its database. Allows forward in-place V2
+// binary upgrades for the same provider ID while refusing cross-provider reuse
+// or downgrades onto a newer database.
 func bindNativeProfile(c Config) error {
-	identity := struct{ ID, Protocol, Version string }{c.ID, c.Protocol, c.Version}
+	type profileIdentity struct {
+		ID       string
+		Protocol string
+		Version  string
+	}
+	identity := profileIdentity{c.ID, c.Protocol, c.Version}
 	data, _ := json.Marshal(identity)
 	name := filepath.Join(c.Profile, "state", "ez-code-native-identity.json")
+	writeAtomic := func(replace bool) error {
+		temp, err := os.CreateTemp(filepath.Dir(name), ".native-identity-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(temp.Name())
+		_, err = temp.Write(data)
+		err = errors.Join(err, temp.Sync(), temp.Close())
+		if err != nil {
+			return err
+		}
+		if replace {
+			return os.Rename(temp.Name(), name)
+		}
+		return os.Link(temp.Name(), name)
+	}
 	match := func() error {
 		current, err := os.ReadFile(name)
 		if err != nil {
 			return err
 		}
-		if string(current) != string(data) {
-			return errors.New("Native profile is registered to a different provider or version")
+		if string(current) == string(data) {
+			return nil
 		}
-		return nil
+		var prev profileIdentity
+		if json.Unmarshal(current, &prev) == nil &&
+			prev.ID == c.ID && prev.Protocol == "v2" && c.Protocol == "v2" &&
+			compareSemver(c.Version, prev.Version) > 0 {
+			return writeAtomic(true)
+		}
+		return errors.New("Native profile is registered to a different provider or newer version")
 	}
 	if err := match(); !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -112,24 +200,15 @@ func bindNativeProfile(c Config) error {
 			return errors.New("existing Native database has no verified version binding")
 		}
 	}
-	temp, err := os.CreateTemp(filepath.Dir(name), ".native-identity-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	_, err = temp.Write(data)
-	err = errors.Join(err, temp.Sync(), temp.Close())
-	if err != nil {
-		return err
-	}
-	if err = os.Link(temp.Name(), name); errors.Is(err, os.ErrExist) {
+	if err := writeAtomic(false); errors.Is(err, os.ErrExist) {
 		return match()
+	} else {
+		return err
 	}
-	return err
 }
 
 func (p *Provider) verifyExternalAuthentication(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.address+p.path("/session?limit=1", "/api/session?limit=1"), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.address+"/api/session?limit=1", nil)
 	if err != nil {
 		return err
 	}
@@ -145,6 +224,7 @@ func (p *Provider) verifyExternalAuthentication(ctx context.Context) error {
 }
 
 var credentialEnv = regexp.MustCompile("^[A-Z][A-Z0-9_]*_(API_KEY|TOKEN|BASE_URL|API_URL|ENDPOINT)$")
+var enterpriseCloudEnv = regexp.MustCompile("^(AWS|VERTEX|AZURE|ANTHROPIC|OPENAI|BEDROCK|GCP)_[A-Z0-9_]+$")
 
 func externalEnvironment(c Config) ([]string, error) {
 	switch c.Management {
@@ -158,10 +238,7 @@ func externalEnvironment(c Config) ([]string, error) {
 	if c.PluginPolicy != "" && c.PluginPolicy != "disabled" && c.PluginPolicy != "managed" {
 		return nil, errors.New("unknown provider plugin policy")
 	}
-	if c.Management != "external" && len(c.AllowEnv) > 0 {
-		return nil, errors.New("inherited environment requires an external provider")
-	}
-	if c.Management == "external" && !filepath.IsAbs(c.NativeConfig) {
+	if c.Management == "external" && c.NativeConfig != "" && !filepath.IsAbs(c.NativeConfig) {
 		return nil, errors.New("external Native config requires an absolute path")
 	}
 	var env []string
@@ -170,9 +247,13 @@ func externalEnvironment(c Config) ([]string, error) {
 			return nil, errors.New("reserved Native environment")
 		}
 		switch key {
-		case "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS":
+		case "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY",
+			"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+			"SSH_AUTH_SOCK",
+			"GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
+			"OPENAI_ORG_ID", "OPENAI_PROJECT_ID":
 		default:
-			if !credentialEnv.MatchString(key) {
+			if !credentialEnv.MatchString(key) && !enterpriseCloudEnv.MatchString(key) {
 				return nil, fmt.Errorf("unsupported external environment name %q", key)
 			}
 		}
@@ -185,28 +266,26 @@ func externalEnvironment(c Config) ([]string, error) {
 
 func (p *Provider) nativeCapabilities() obj {
 	jobs := p.jobSupport != nil && p.jobSupport.Load() == 1
-	additional := p.upstream && p.v2() && p.Version == "2.4.3"
 	reasons := map[string]string{}
 	if !p.manageSessions {
-		reasons["manageSessions"] = "A verified distribution and matching server version are required."
+		reasons["manageSessions"] = "OpenCode V2 서버가 준비되면 활성화됩니다."
 	}
 	if !jobs {
-		reasons["jobs"] = "The job list has not been confirmed by this server."
-	}
-	if !additional {
-		for _, feature := range []string{"jobCancellation", "nativeFirstToken", "modelSpeed"} {
-			reasons[feature] = "Requires a verified OpenCode 2.4.3 server."
-		}
-	} else if !jobs {
+		reasons["jobs"] = "이 OpenCode 버전에서는 백그라운드 Job API가 확인되지 않았습니다."
 		reasons["jobCancellation"] = reasons["jobs"]
 	}
 	speeds := p.choices().speeds
 	if len(speeds) == 0 {
-		reasons["modelSpeed"] = "No available model reported speed metadata."
-	} else {
-		delete(reasons, "modelSpeed")
+		reasons["modelSpeed"] = "속도 메타데이터를 보고한 모델이 없습니다."
 	}
-	return obj{"nativeInputs": p.v2() && p.manageSessions, "reasons": reasons, "jobs": jobs, "jobCancellation": additional && jobs, "nativeFirstToken": additional,
-		"modelSpeed": len(speeds) > 0, "manageSessions": p.manageSessions, "scopedReview": p.nativeReviewCapability(),
-		"verifiedDistribution": p.upstream}
+	return obj{
+		"nativeInputs":         p.manageSessions,
+		"reasons":              reasons,
+		"jobs":                 jobs,
+		"jobCancellation":      jobs,
+		"nativeFirstToken":     p.manageSessions,
+		"modelSpeed":           len(speeds) > 0,
+		"manageSessions":       p.manageSessions,
+		"verifiedDistribution": p.upstream,
+	}
 }

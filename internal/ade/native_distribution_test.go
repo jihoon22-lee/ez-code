@@ -32,9 +32,12 @@ func TestExternalPolicyFailsClosed(t *testing.T) {
 		t.Fatal("inherited configuration override")
 	}
 	p := &Provider{Config: c}
-	p.verifyNativeWorkflowVersion(obj{"version": "2.4.3"})
-	if p.manageSessions || p.nativeReviewCapability().Available || p.nativeCapabilities()["jobCancellation"] != false {
-		t.Fatal("custom build inherited upstream capabilities")
+	p.verifyNativeVersion(obj{"version": "2.4.3"})
+	if !p.manageSessions {
+		t.Fatal("healthy V2 external binary should support session management")
+	}
+	if p.nativeCapabilities()["jobCancellation"] != false {
+		t.Fatal("job cancellation should stay disabled until job API is probed")
 	}
 }
 

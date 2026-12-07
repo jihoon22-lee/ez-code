@@ -157,29 +157,8 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case "collaboration":
 		table = insightTable{title: "세션 협업", columns: []string{"목표", "Provider", "작업 상태"}, empty: "이 세션에 연결된 협업 작업이 없습니다."}
-		workflows, err := s.workflows.list(r.Context(), false)
-		if err != nil {
-			http.Error(w, "협업 내역을 조회할 수 없습니다.", 503)
-			return
-		}
-		for _, wf := range workflows {
-			source := wf.Record.Source
-			owner := source.Session == scope.Key && source.Project == scope.Project && source.Workspace == scope.Workspace
-			for _, task := range wf.Record.Tasks {
-				d := task.Destination
-				if owner || (task.Session == scope.Key && d.Project == scope.Project && d.Workspace == scope.Workspace) {
-					table.rows = append(table.rows, []string{boundedInsight(wf.Record.Goal), d.Provider, task.Status})
-					if len(table.rows) >= 48 {
-						break
-					}
-				}
-			}
-			if len(table.rows) >= 48 {
-				break
-			}
-		}
 	case "usage":
-		if !p.v2() || !online || !p.manageSessions {
+		if !online || !p.manageSessions {
 			http.Error(w, "Native 사용량을 조회할 수 없습니다.", 409)
 			return
 		}
@@ -255,29 +234,7 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 			table.rows = append(table.rows, []string{item.Text, status})
 		}
 	case "todo":
-		table = insightTable{title: "Native 할 일", columns: []string{"할 일", "상태", "우선순위"}, empty: "Native에 등록된 할 일이 없습니다."}
-		switch {
-		case p.v2():
-			table.empty = "이 Provider 버전에는 Native 할 일 조회 API가 없습니다."
-		case !online:
-			table.empty = "Provider가 오프라인입니다."
-		default:
-			scoped := p.inWorkspace(scope.Project, Workspace{ID: scope.Workspace, Directory: scope.Directory})
-			res, err := scoped.call(r.Context(), "GET", scoped.sessionPath(scope.Session)+"/todo", nil)
-			if err != nil {
-				nativeError(w, err)
-				return
-			}
-			rows, ok := res.([]any)
-			if !ok {
-				http.Error(w, "Native 할 일 형식을 확인할 수 없습니다.", 502)
-				return
-			}
-			for _, v := range rows[:min(len(rows), 48)] {
-				item := object(v)
-				table.rows = append(table.rows, []string{boundedInsight(str(item["content"])), str(item["status"]), str(item["priority"])})
-			}
-		}
+		table = insightTable{title: "Native 할 일", columns: []string{"할 일", "상태", "우선순위"}, empty: "이 Provider 버전에는 Native 할 일 조회 API가 없습니다."}
 	default:
 		http.NotFound(w, r)
 		return
@@ -311,12 +268,11 @@ func (s *State) workspaceInsight(w http.ResponseWriter, r *http.Request) {
 	switch kind {
 	case "performance":
 		table = insightTable{title: "Daemon 성능", columns: []string{"측정 항목", "값"}}
-		var mem runtime.MemStats
-		runtime.ReadMemStats(&mem)
+		heapKiB := readHeapAllocKiB()
 		s.mu.Lock()
 		sessions, events := len(s.sessions), len(s.history)
 		s.mu.Unlock()
-		table.rows = [][]string{{"사용 중인 Go 힙", fmt.Sprintf("%.1f MiB", float64(mem.HeapAlloc)/(1<<20))}, {"Goroutine", strconv.Itoa(runtime.NumGoroutine())}, {"전체 세션", strconv.Itoa(sessions)}, {"재생 버퍼 이벤트", strconv.Itoa(events)}}
+		table.rows = [][]string{{"사용 중인 Go 힙", fmt.Sprintf("%.1f MiB", float64(heapKiB)/1024)}, {"Goroutine", strconv.Itoa(runtime.NumGoroutine())}, {"전체 세션", strconv.Itoa(sessions)}, {"재생 버퍼 이벤트", strconv.Itoa(events)}}
 	case "git":
 		table = insightTable{title: "Git 변경 요약", columns: []string{"변경 위치", "변경 종류", "파일 수"}, empty: "관측된 Git 변경이 없습니다."}
 		root, err := openWorkspaceRoot(work.Directory)

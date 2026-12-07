@@ -104,7 +104,12 @@ func (s *State) persistProvider(id string, force bool) error {
 	}
 	delete(s.cacheDirty, id)
 	p := s.providers[id]
-	seen := s.controls[id].lastSeen
+	ctrl := s.controls[id]
+	if p == nil || ctrl == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	seen := ctrl.lastSeen
 	rows := []Session{}
 	for _, row := range s.sessions {
 		if row.Provider == id {
@@ -166,7 +171,13 @@ func (s *State) writeProviderCache(id, profile string, seen int64, rows []Sessio
 	return tx.Commit()
 }
 func (s *State) flushProviderCache(force bool) {
+	s.mu.Lock()
+	ids := make([]string, 0, len(s.controls))
 	for id := range s.controls {
+		ids = append(ids, id)
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
 		if err := s.persistProvider(id, force); err != nil {
 			log.Printf("could not save provider session summaries: %v", err)
 		}

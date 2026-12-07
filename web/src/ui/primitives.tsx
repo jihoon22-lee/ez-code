@@ -1,0 +1,167 @@
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import { cn } from "../lib/utils";
+
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type ButtonSize = "xs" | "sm" | "md";
+
+export function Button({
+  variant = "secondary",
+  size = "sm",
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+}) {
+  const hasHidden = typeof className === "string" && /(?:^|\s)hidden(?:\s|$)/.test(className);
+  return (
+    <button
+      type={props.type ?? "button"}
+      {...props}
+      className={cn(
+        !hasHidden && "inline-flex",
+        "items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap select-none transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed",
+        size === "xs" && "h-6 px-2 text-[11.5px]",
+        size === "sm" && "h-8 px-2.5 text-[12.5px]",
+        size === "md" && "h-9 px-3.5 text-[13px]",
+        variant === "primary" && "bg-accent text-accent-fg hover:opacity-90 border border-transparent",
+        variant === "secondary" && "bg-panel2 text-text hover:bg-panel3 border border-border",
+        variant === "ghost" && "bg-transparent text-dim hover:text-text hover:bg-panel2 border border-transparent",
+        variant === "danger" && "bg-danger/15 text-danger hover:bg-danger/25 border border-danger/35",
+        className,
+      )}
+    />
+  );
+}
+
+export function IconButton({
+  active,
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
+  const hasHidden = typeof className === "string" && /(?:^|\s)hidden(?:\s|$)/.test(className);
+  return (
+    <button
+      type={props.type ?? "button"}
+      {...props}
+      className={cn(
+        !hasHidden && "inline-flex",
+        "items-center justify-center rounded-md h-8 w-8 text-dim hover:text-text hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0",
+        active && "bg-panel2 text-text border border-border",
+        className,
+      )}
+    />
+  );
+}
+
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      {...props}
+      className={cn(
+        "w-full h-8 px-2.5 rounded-md bg-bg border border-border text-text placeholder:text-faint text-[13px] focus:border-accent outline-none transition-colors",
+        className,
+      )}
+    />
+  );
+}
+
+export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select
+      {...props}
+      className={cn(
+        "h-8 px-2 rounded-md bg-bg border border-border text-text text-[12.5px] focus:border-accent outline-none cursor-pointer",
+        className,
+      )}
+    />
+  );
+}
+
+export function Badge({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border border-border bg-panel2 text-dim leading-none whitespace-nowrap shrink-0",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  description?: string;
+}) {
+  return (
+    <label className="flex items-start justify-between gap-3 cursor-pointer select-none">
+      <span className="flex flex-col">
+        <span className="text-[13px] font-medium text-text">{label}</span>
+        {description && <span className="text-[11.5px] text-dim mt-0.5">{description}</span>}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={cn(
+          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer mt-0.5",
+          checked ? "bg-accent border-accent" : "bg-panel3 border-border2",
+        )}
+      >
+        <span
+          className={cn(
+            "inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform",
+            checked ? "translate-x-4" : "translate-x-0.5",
+          )}
+        />
+      </button>
+    </label>
+  );
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return (
+    <kbd className="inline-flex items-center px-1.5 py-0.5 rounded border border-border bg-panel2 text-[10.5px] font-mono text-dim">
+      {children}
+    </kbd>
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center text-center px-6 py-12 gap-2.5 text-dim">
+      <div className="w-10 h-10 rounded-lg bg-panel2 border border-border flex items-center justify-center text-faint">
+        {icon}
+      </div>
+      <div className="text-[14px] font-semibold text-text">{title}</div>
+      {description && <p className="text-[12.5px] text-dim max-w-sm">{description}</p>}
+      {action && <div className="mt-2">{action}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,539 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MessageSquareQuote, PanelBottom, PanelRight, Plus, Trash2 } from "lucide-react";
+import { api, ApiError } from "../../lib/api";
+import { cn } from "../../lib/utils";
+import { toast } from "../../store/toast-store";
+import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { Button } from "../../ui/primitives";
+
+interface TerminalRecord {
+  id: string;
+  workspace: string;
+  status: string;
+  exitCode?: number;
+  created?: number;
+}
+
+interface TerminalHandle {
+  sendInput: (data: string) => void;
+  focus: () => void;
+  fit: () => void;
+  readRecentOutput: (maxLines?: number) => string;
+}
+
+function makeXtermTheme(light: boolean): Record<string, string> {
+  return light
+    ? {
+        background: "#f8f7f4",
+        foreground: "#16161a",
+        cursor: "#4338ca",
+        selectionBackground: "rgba(67,56,202,0.18)",
+        black: "#16161a",
+        red: "#c81e3a",
+        green: "#16794b",
+        yellow: "#a15c00",
+        blue: "#4338ca",
+        magenta: "#6d28d9",
+        cyan: "#0e7490",
+        white: "#646472",
+      }
+    : {
+        background: "#0c0c0e",
+        foreground: "#ececef",
+        cursor: "#818cf8",
+        selectionBackground: "rgba(129,140,248,0.28)",
+      };
+}
+
+function TerminalInstance({
+  workspaceId,
+  terminalId,
+  epoch,
+  active,
+  theme,
+  reducedMotion,
+  onRegister,
+  onExited,
+}: {
+  workspaceId: string;
+  terminalId: string;
+  epoch: string;
+  active: boolean;
+  theme: string;
+  reducedMotion: boolean;
+  onRegister: (id: string, handle: TerminalHandle | null) => void;
+  onExited: (id: string) => void;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<{
+    options: { cursorBlink?: boolean; theme?: Record<string, string> };
+    focus?: () => void;
+    buffer?: { active: { length: number; getLine: (i: number) => { translateToString: (trim?: boolean) => string } | undefined } };
+  } | null>(null);
+  const fitRef = useRef<(() => void) | null>(null);
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+
+  useEffect(() => {
+    if (!terminalId || !workspaceId || !hostRef.current) return;
+    let disposed = false;
+    const container = hostRef.current;
+    container.innerHTML = "";
+
+    let ws: WebSocket | null = null;
+    let es: EventSource | null = null;
+    let observer: ResizeObserver | null = null;
+    let cleanupTerm: (() => void) | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
+    let byteOffset = 0;
+
+    async function mount() {
+      const [{ Terminal }, { FitAddon }] = await Promise.all([
+        import("@xterm/xterm"),
+        import("@xterm/addon-fit"),
+        import("@xterm/xterm/css/xterm.css"),
+      ]);
+      if (disposed) return;
+
+      const resolveLight = (t: string) =>
+        t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+
+      const term = new Terminal({
+        fontFamily: 'var(--font-mono), "JetBrains Mono Variable", ui-monospace, monospace',
+        fontSize: 12.5,
+        scrollback: 5000,
+        cursorBlink: !reducedMotionRef.current,
+        theme: makeXtermTheme(resolveLight(themeRef.current)),
+      });
+      termRef.current = term as unknown as typeof termRef.current;
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(container);
+      try { fit.fit(); } catch { /* hidden initially */ }
+      fitRef.current = () => {
+        try { fit.fit(); } catch { /* ignore */ }
+      };
+
+      const buildQuery = (after?: number) => {
+        const params = new URLSearchParams();
+        if (epoch) params.set("epoch", epoch);
+        if (after && after > 0) params.set("after", String(after));
+        const str = params.toString();
+        return str ? `?${str}` : "";
+      };
+
+      const fallbackToSSE = () => {
+        if (disposed || es) return;
+        es = new EventSource(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/events${buildQuery()}`,
+        );
+        es.addEventListener("output", (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as { data?: string };
+            if (payload.data) {
+              const bytes = Uint8Array.from(atob(payload.data), (c) => c.charCodeAt(0));
+              byteOffset += bytes.byteLength;
+              term.write(bytes);
+            }
+          } catch { /* ignore */ }
+        });
+      };
+
+      const connectWS = () => {
+        if (disposed) return;
+        const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const wsUrl = `${wsProto}//${window.location.host}/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/ws${buildQuery(byteOffset)}`;
+        let opened = false;
+        try {
+          ws = new WebSocket(wsUrl);
+          ws.binaryType = "arraybuffer";
+          ws.onopen = () => {
+            opened = true;
+            reconnectAttempt = 0;
+            ws?.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+          };
+          ws.onmessage = (ev) => {
+            if (ev.data instanceof ArrayBuffer) {
+              const u8 = new Uint8Array(ev.data);
+              byteOffset += u8.byteLength;
+              term.write(u8);
+            } else if (typeof ev.data === "string") {
+              byteOffset += new TextEncoder().encode(ev.data).byteLength;
+              term.write(ev.data);
+            }
+          };
+          ws.onerror = () => {
+            if (!opened && reconnectAttempt === 0) {
+              ws?.close();
+              ws = null;
+              fallbackToSSE();
+            }
+          };
+          ws.onclose = (ev) => {
+            if (disposed) return;
+            if (ev.code === 1000 && ev.reason === "terminal exited") {
+              onExited(terminalId);
+              return;
+            }
+            if (!opened) return;
+            if (reconnectAttempt < 5) {
+              const delay = Math.min(4000, 1000 * Math.pow(2, reconnectAttempt++));
+              reconnectTimer = window.setTimeout(connectWS, delay);
+            }
+          };
+        } catch {
+          fallbackToSSE();
+        }
+      };
+
+      connectWS();
+
+      const sendInput = (data: string) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(new TextEncoder().encode(data));
+          return;
+        }
+        const bytes = new TextEncoder().encode(data);
+        let bin = "";
+        for (const b of bytes) bin += String.fromCharCode(b);
+        void api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/input`, {
+          method: "POST",
+          body: { epoch, data: btoa(bin) },
+        }).catch(() => {});
+      };
+
+      const readRecentOutput = (maxLines = 30) => {
+        const buf = term.buffer?.active;
+        if (!buf) return "";
+        const lines: string[] = [];
+        for (let i = buf.length - 1; i >= 0 && lines.length < maxLines; i--) {
+          const line = buf.getLine(i)?.translateToString(true) ?? "";
+          if (line.trim() || lines.length > 0) {
+            lines.push(line);
+          }
+        }
+        return lines.reverse().join("\n").trim();
+      };
+
+      onRegister(terminalId, {
+        sendInput,
+        focus: () => term.focus(),
+        fit: () => { try { fit.fit(); } catch { /* ignore */ } },
+        readRecentOutput,
+      });
+
+      const dataDisp = term.onData(sendInput);
+      const resizeDisp = term.onResize(({ cols, rows }) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "resize", cols, rows }));
+        } else {
+          void api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/resize`, {
+            method: "POST",
+            body: { epoch, cols, rows },
+          }).catch(() => {});
+        }
+      });
+
+      observer = new ResizeObserver(() => {
+        if (container.offsetWidth > 0 && container.offsetHeight > 0) {
+          try { fit.fit(); } catch { /* ignore */ }
+        }
+      });
+      observer.observe(container);
+
+      cleanupTerm = () => {
+        onRegister(terminalId, null);
+        termRef.current = null;
+        fitRef.current = null;
+        dataDisp.dispose();
+        resizeDisp.dispose();
+        term.dispose();
+      };
+    }
+
+    void mount();
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      observer?.disconnect();
+      ws?.close();
+      es?.close();
+      cleanupTerm?.();
+    };
+  }, [terminalId, workspaceId, epoch, onRegister, onExited]);
+
+  // Refit & focus when switching back to this persistent tab
+  useEffect(() => {
+    if (!active) return;
+    const raf = window.requestAnimationFrame(() => {
+      fitRef.current?.();
+      termRef.current?.focus?.();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [active]);
+
+  // Update xterm options in-place without tearing down WebSocket or losing scrollback!
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const isLight =
+      theme === "light" ||
+      (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+    term.options.cursorBlink = !reducedMotion;
+    term.options.theme = makeXtermTheme(isLight);
+  }, [theme, reducedMotion]);
+
+  return (
+    <div
+      ref={hostRef}
+      className={cn("h-full w-full p-1.5 overflow-hidden", !active && "hidden")}
+    />
+  );
+}
+
+export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: string; dockedBottom?: boolean }) {
+  const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
+  const theme = useUI((s) => s.theme);
+  const reducedMotion = useUI((s) => s.reducedMotion);
+  const focusedKey = useUI(getFocusedSessionKey);
+  const insertQuote = useUI((s) => s.insertQuote);
+  const pendingTerminalCommand = useUI((s) => s.pendingTerminalCommand);
+  const clearTerminalCommand = useUI((s) => s.clearTerminalCommand);
+
+  const [terminals, setTerminals] = useState<TerminalRecord[]>([]);
+  const [epoch, setEpoch] = useState("");
+  const [activeId, setActiveId] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  const handlesRef = useRef(new Map<string, TerminalHandle>());
+  const pendingRunQueueRef = useRef<string | null>(null);
+
+  const registerHandle = useCallback((id: string, handle: TerminalHandle | null) => {
+    if (handle) {
+      handlesRef.current.set(id, handle);
+      if (pendingRunQueueRef.current) {
+        const cmd = pendingRunQueueRef.current;
+        pendingRunQueueRef.current = null;
+        window.setTimeout(() => {
+          handle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
+          handle.focus();
+        }, 120);
+      }
+    } else {
+      handlesRef.current.delete(id);
+    }
+  }, []);
+
+  const loadList = useCallback(async () => {
+    if (!workspaceId) return;
+    try {
+      const res = await api<{ epoch?: string; terminals?: TerminalRecord[]; items?: TerminalRecord[] }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`,
+      );
+      if (res.epoch) setEpoch(res.epoch);
+      const list = res.terminals ?? res.items ?? [];
+      setTerminals(list);
+      setActiveId((prev) => (list.some((t) => t.id === prev) ? prev : list[0]?.id ?? ""));
+    } catch {
+      setTerminals([]);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    setActiveId("");
+    void loadList();
+  }, [loadList]);
+
+  const handleExited = useCallback(() => {
+    void loadList();
+  }, [loadList]);
+
+  const createTerminal = useCallback(async () => {
+    if (!workspaceId || creating) return;
+    setCreating(true);
+    try {
+      const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
+        method: "POST",
+        body: { cols: 100, rows: 28 },
+      });
+      await loadList();
+      if (res?.id) setActiveId(res.id);
+    } catch (err) {
+      toast("터미널 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setCreating(false);
+    }
+  }, [workspaceId, creating, loadList]);
+
+  // Execute shell snippet sent from Markdown code fence ("실행" button)
+  useEffect(() => {
+    if (!pendingTerminalCommand || pendingTerminalCommand.workspaceId !== workspaceId) return;
+    const cmd = pendingTerminalCommand.command;
+    clearTerminalCommand();
+    const activeHandle = activeId ? handlesRef.current.get(activeId) : undefined;
+    if (activeHandle) {
+      activeHandle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
+      activeHandle.focus();
+    } else {
+      pendingRunQueueRef.current = cmd;
+      if (terminals.length === 0) {
+        void createTerminal();
+      }
+    }
+  }, [pendingTerminalCommand, workspaceId, activeId, terminals.length, clearTerminalCommand, createTerminal]);
+
+  async function closeTerminal(id: string) {
+    try {
+      const q = epoch ? `?epoch=${encodeURIComponent(epoch)}` : "";
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}${q}`, {
+        method: "DELETE",
+      });
+      await loadList();
+    } catch (err) {
+      toast("터미널 종료 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  function quoteOutputToChat() {
+    if (!focusedKey || !activeId) return;
+    const handle = handlesRef.current.get(activeId);
+    const recent = handle?.readRecentOutput(35) ?? "";
+    if (!recent) {
+      toast("인용할 터미널 출력이 없습니다", "info");
+      return;
+    }
+    insertQuote(focusedKey, `\`\`\`text\n${recent}\n\`\`\`\n`);
+    toast("최근 터미널 출력을 대화 입력창에 인용했습니다", "success");
+  }
+
+  return (
+    <div className="flex flex-col h-full min-h-0 bg-term">
+      {/* Persistent Terminal Tab Strip */}
+      <div className="h-9 px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+          {terminals.map((t, idx) => {
+            const exited = t.status === "exited" || t.status === "closed";
+            return (
+              <div
+                key={t.id}
+                className={cn(
+                  "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-[11.5px] shrink-0",
+                  activeId === t.id
+                    ? "bg-panel2 border-accent/45 text-text font-medium"
+                    : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
+                )}
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full shrink-0",
+                    exited
+                      ? t.exitCode && t.exitCode !== 0
+                        ? "bg-danger"
+                        : "bg-faint"
+                      : "bg-success",
+                  )}
+                  title={exited ? `종료됨 (${t.exitCode ?? 0})` : "실행 중"}
+                />
+                <button type="button" onClick={() => setActiveId(t.id)} className="cursor-pointer tabular-nums">
+                  터미널 {idx + 1}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`터미널 ${idx + 1} 종료`}
+                  onClick={() => void closeTerminal(t.id)}
+                  className="text-faint hover:text-danger cursor-pointer p-0.5"
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            );
+          })}
+          <Button size="xs" variant="ghost" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
+            <Plus size={12} /> 새 터미널
+          </Button>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {focusedKey && activeId && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={quoteOutputToChat}
+              title="최근 터미널 출력을 대화 입력창에 인용"
+            >
+              <MessageSquareQuote size={12} />
+              <span className="hidden sm:inline">출력 인용</span>
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="hidden md:inline-flex shrink-0"
+            onClick={toggleTerminalDockedBottom}
+            title={dockedBottom ? "우측 사이드바로 이동 (Ctrl+`)" : "하단 패널로 도킹 (Ctrl+`)"}
+          >
+            {dockedBottom ? <PanelRight size={13} /> : <PanelBottom size={13} />}
+            <span>{dockedBottom ? "우측으로" : "하단 도킹"}</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Persistent Terminal Viewports (all tabs stay mounted via CSS hidden so scrollback & WS survive tab switches!) */}
+      {terminals.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-2.5 text-dim bg-bg p-4">
+          <p className="text-[12.5px]">열려 있는 터미널이 없습니다.</p>
+          <Button variant="primary" size="sm" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
+            <Plus size={13} /> 새 터미널 열기
+          </Button>
+        </div>
+      ) : (
+        <>
+          <div className="flex-1 min-h-0 relative overflow-hidden">
+            {terminals.map((t) => (
+              <TerminalInstance
+                key={t.id}
+                workspaceId={workspaceId}
+                terminalId={t.id}
+                epoch={epoch}
+                active={activeId === t.id}
+                theme={theme}
+                reducedMotion={reducedMotion}
+                onRegister={registerHandle}
+                onExited={handleExited}
+              />
+            ))}
+          </div>
+          {/* Mobile Terminal Shortcut Key Bar (Esc, Tab, Ctrl+C, Arrows) */}
+          <div className="md:hidden px-2 py-1.5 bg-panel border-t border-border flex items-center gap-1.5 overflow-x-auto shrink-0">
+            {[
+              { label: "Esc", seq: "\x1b" },
+              { label: "Tab", seq: "\t" },
+              { label: "Ctrl+C", seq: "\x03" },
+              { label: "Ctrl+D", seq: "\x04" },
+              { label: "↑", seq: "\x1b[A" },
+              { label: "↓", seq: "\x1b[B" },
+              { label: "←", seq: "\x1b[D" },
+              { label: "→", seq: "\x1b[C" },
+            ].map((k) => (
+              <button
+                key={k.label}
+                type="button"
+                onClick={() => {
+                  const h = activeId ? handlesRef.current.get(activeId) : undefined;
+                  h?.sendInput(k.seq);
+                  h?.focus();
+                }}
+                className="px-2.5 h-8 rounded bg-panel2 border border-border text-[11.5px] font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

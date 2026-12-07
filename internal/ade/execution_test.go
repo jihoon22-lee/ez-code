@@ -2,39 +2,6 @@ package ade
 
 import "testing"
 
-func TestExecutionV1IdleAndErrors(t *testing.T) {
-	p := &Provider{Config: Config{Protocol: "v1"}, epoch: "one"}
-	var tracker executionTracker
-	apply := func(id, typ string, data obj, stamp float64) bool {
-		return tracker.apply(p, Session{}, typ, data, obj{"id": id, "created": stamp})
-	}
-	status := func(id, state string, stamp float64) bool {
-		return apply(id, "session.status", obj{"status": obj{"type": state}}, stamp)
-	}
-	if status("idle0", "idle", 1) || len(tracker.items()) != 0 {
-		t.Fatal("initial idle created an execution")
-	}
-	status("busy1", "busy", 2)
-	run := tracker.current
-	if status("busy2", "busy", 3) || tracker.current != run {
-		t.Fatal("duplicate busy changed the active run")
-	}
-	status("idle1", "idle", 4)
-	if tracker.row(run).Status != "unknown" || status("busy1", "busy", 5) {
-		t.Fatal("idle represented a terminal outcome, or a replay reopened the run")
-	}
-	for i, tc := range []struct{ name, status string }{{"APIError", "failed"}, {"MessageAbortedError", "interrupted"}} {
-		now := float64(10 + i*10)
-		status("", "busy", now)
-		run := tracker.current
-		apply("", "session.error", obj{"error": obj{"name": tc.name}}, now+1)
-		status("", "idle", now+2)
-		if tracker.row(run).Status != tc.status {
-			t.Fatalf("error %s produced %+v", tc.name, tracker.row(run))
-		}
-	}
-}
-
 func TestExecutionV2ProjectedRecovery(t *testing.T) {
 	p := &Provider{Config: Config{Protocol: "v2"}, epoch: "one"}
 	var tracker executionTracker
@@ -89,7 +56,7 @@ func TestExecutionV2JobsAndEpoch(t *testing.T) {
 }
 
 func TestExecutionHistoryIsBounded(t *testing.T) {
-	p := &Provider{Config: Config{Protocol: "v1"}, epoch: "bounded"}
+	p := &Provider{Config: Config{Protocol: "v2"}, epoch: "bounded"}
 	var tracker executionTracker
 	for i := 0; i < executionHistoryLimit+10; i++ {
 		tracker.reconcile(p, Session{Status: "busy"})
@@ -127,30 +94,6 @@ func TestExecutionV2PhaseEvidence(t *testing.T) {
 	if run.Status != "interrupted" || run.Phase != "text" || run.PhaseSource != "sse.session.text.started" ||
 		run.PhaseObserved != 1300 || run.Observed != 1500 {
 		t.Fatalf("phase and outcome provenance should survive independently: %+v", run)
-	}
-}
-
-func TestExecutionV1RecoverFailedToolAndInterruptedRun(t *testing.T) {
-	p := &Provider{Config: Config{Protocol: "v1"}, epoch: "one"}
-	var tracker executionTracker
-	apply := func(eventType string, stamp int, data obj, rest bool) {
-		event := obj{"created": float64(stamp)}
-		if rest {
-			event["source"] = "rest"
-		}
-		tracker.apply(p, Session{}, eventType, data, event)
-	}
-	apply("session.status", 1000, obj{"status": obj{"type": "busy"}}, false)
-	apply("session.status", 1050, obj{"status": obj{"type": "idle"}}, false)
-	apply("message.part.updated", 1010, obj{"part": obj{"id": "s", "messageID": "m", "type": "step-start"}}, true)
-	apply("message.part.updated", 1020, obj{"part": obj{"id": "t", "messageID": "m", "type": "tool",
-		"tool": "read", "state": obj{"status": "error"}}}, true)
-	apply("message.updated", 1040, obj{"info": obj{"id": "m", "role": "assistant",
-		"error": obj{"name": "MessageAbortedError"}}}, true)
-	run := tracker.row(tracker.current)
-	if run.Status != "interrupted" || tracker.row("step:m").Parent != run.ID || tracker.row("step:m").Status != "interrupted" ||
-		tracker.row("tool:t").Status != "failed" {
-		t.Fatalf("unexpected recovered V1 execution: %+v", tracker.items())
 	}
 }
 

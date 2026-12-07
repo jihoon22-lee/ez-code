@@ -1,0 +1,274 @@
+import MarkdownIt from "markdown-it";
+
+// Fix CommonMark right-flanking emphasis failure when Korean Hangul immediately
+// follows closing punctuation inside **...**, e.g. "**방법 3 (반복문)**이 가장..."
+const KOREAN_BOLD_INLINE_RE = /^\*\*([^*\n]+?[)\]}'"”’`%])\*\*(?=[가-힣])/;
+
+function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
+  md.inline.ruler.before("emphasis", "korean_bold", (state, silent) => {
+    // Fast-path guard: skip immediately unless current char is '*' (0x2A),
+    // preventing O(N^2) substring allocations on every character.
+    if (state.src.charCodeAt(state.pos) !== 0x2a || state.src.charCodeAt(state.pos + 1) !== 0x2a) {
+      return false;
+    }
+    const src = state.src.slice(state.pos);
+    const match = KOREAN_BOLD_INLINE_RE.exec(src);
+    if (!match) return false;
+    if (!silent) {
+      const open = state.push("strong_open", "strong", 1);
+      open.markup = "**";
+      const inner = state.push("text", "", 0);
+      inner.content = match[1];
+      const close = state.push("strong_close", "strong", -1);
+      close.markup = "**";
+    }
+    state.pos += match[0].length;
+    return true;
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+interface MarkdownRenderEnv {
+  skipHighlight?: boolean;
+}
+
+const FILE_REF_RE = /^([a-zA-Z0-9_.\-/@]+?\.(?:ts|tsx|js|jsx|mjs|cjs|go|py|rs|java|kt|c|cc|cpp|h|hpp|css|scss|html|json|yaml|yml|toml|md|sql|sh|bash|zsh|svelte|vue|rb|php|swift|xml))(?::(\d+)(?:-\d+)?)?$/;
+
+function createParser() {
+  const md = new MarkdownIt({
+    html: false,
+    linkify: true,
+    breaks: true,
+    typographer: false,
+  })
+    .disable(["image"])
+    .use(koreanBoldPlugin);
+
+  const defaultValidate = md.validateLink;
+  md.validateLink = (url: string) => {
+    const trimmed = url.trim().toLowerCase();
+    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://") && !trimmed.startsWith("mailto:")) {
+      return false;
+    }
+    return defaultValidate(url);
+  };
+
+  const defaultLinkOpen =
+    md.renderer.rules.link_open ??
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    tokens[idx].attrSet("target", "_blank");
+    tokens[idx].attrSet("rel", "noopener noreferrer");
+    return defaultLinkOpen(tokens, idx, options, env, self);
+  };
+
+  md.renderer.rules.code_inline = (tokens, idx) => {
+    const content = tokens[idx].content;
+    const trimmed = content.trim();
+    const m = FILE_REF_RE.exec(trimmed);
+    if (m && !trimmed.startsWith("http") && !trimmed.includes("..")) {
+      const path = m[1];
+      const line = m[2] ?? "";
+      // Require either a path separator or explicit :line so bare words like "foo.json" still work nicely when cited
+      if (path.includes("/") || line !== "") {
+        const lineAttr = line ? ` data-file-line="${escapeHtml(line)}"` : "";
+        return `<button type="button" class="ez-file-ref" data-file-path="${escapeHtml(path)}"${lineAttr} title="클릭하여 파일 열기">${escapeHtml(trimmed)}</button>`;
+      }
+    }
+    return `<code>${escapeHtml(content)}</code>`;
+  };
+
+  md.renderer.rules.fence = (tokens, idx, _options, env) => {
+    const token = tokens[idx];
+    const lang = (token.info ?? "").trim().split(/\s+/)[0] || "text";
+    const code = token.content;
+    const renderEnv = env as MarkdownRenderEnv | undefined;
+    const highlighted = renderEnv?.skipHighlight ? null : highlightCodeSync(code, lang);
+    const body = highlighted ?? `<pre><code>${escapeHtml(code)}</code></pre>`;
+    const isShell = ["sh", "bash", "shell", "zsh", "shellscript", "console"].includes(lang.toLowerCase());
+    const runBtn = isShell
+      ? `<button type="button" class="ez-code-run" data-run-code="1" title="터미널에서 실행">실행</button>`
+      : "";
+    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><span class="ez-code-actions">${runBtn}<button type="button" class="ez-code-copy" data-copy-code="1">복사</button></span></div>${body}</div>`;
+  };
+
+  return md;
+}
+
+type ShikiHighlighter = {
+  codeToHtml: (code: string, opts: { lang: string; themes: { dark: string; light: string }; defaultColor: false }) => string;
+  getLoadedLanguages: () => string[];
+  loadLanguage: (...langs: unknown[]) => Promise<void>;
+};
+
+let shikiInstance: ShikiHighlighter | null = null;
+let shikiCorePromise: Promise<ShikiHighlighter | null> | null = null;
+const loadingLangs = new Set<string>();
+const shikiListeners = new Map<(lang: string) => void, Set<string> | null>();
+
+// Bounded LRU cache for highlighted code blocks so streaming and re-renders
+// never re-run Shiki over unchanged fenced blocks.
+const HIGHLIGHT_CACHE_LIMIT = 256;
+const highlightCache = new Map<string, string>();
+
+const LANG_ALIASES: Record<string, string> = {
+  ts: "typescript",
+  js: "javascript",
+  py: "python",
+  sh: "shellscript",
+  bash: "shellscript",
+  shell: "shellscript",
+  zsh: "shellscript",
+  yml: "yaml",
+  md: "markdown",
+  rs: "rust",
+  golang: "go",
+};
+
+const LANG_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  typescript: () => import("shiki/langs/typescript.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"),
+  javascript: () => import("shiki/langs/javascript.mjs"),
+  jsx: () => import("shiki/langs/jsx.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
+  python: () => import("shiki/langs/python.mjs"),
+  shellscript: () => import("shiki/langs/shellscript.mjs"),
+  json: () => import("shiki/langs/json.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"),
+  markdown: () => import("shiki/langs/markdown.mjs"),
+  css: () => import("shiki/langs/css.mjs"),
+  html: () => import("shiki/langs/html.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
+  sql: () => import("shiki/langs/sql.mjs"),
+  diff: () => import("shiki/langs/diff.mjs"),
+};
+
+export function normalizeCodeLang(rawLang: string): string {
+  const lower = rawLang.trim().toLowerCase();
+  return LANG_ALIASES[lower] ?? lower;
+}
+
+export function extractFencedLangs(source: string): Set<string> {
+  const langs = new Set<string>();
+  const re = /^```([a-zA-Z0-9_+-]+)/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) !== null) {
+    const norm = normalizeCodeLang(m[1]);
+    if (LANG_LOADERS[norm]) langs.add(norm);
+  }
+  return langs;
+}
+
+function notifyShikiListeners(loadedLang: string) {
+  for (const [fn, wanted] of shikiListeners.entries()) {
+    if (!wanted || wanted.has(loadedLang)) {
+      fn(loadedLang);
+    }
+  }
+}
+
+export function subscribeShikiReady(fn: (lang: string) => void, wantedLangs?: Set<string> | null): () => void {
+  shikiListeners.set(fn, wantedLangs ?? null);
+  return () => { shikiListeners.delete(fn); };
+}
+
+function ensureShikiCore(): Promise<ShikiHighlighter | null> {
+  if (shikiInstance) return Promise.resolve(shikiInstance);
+  if (shikiCorePromise) return shikiCorePromise;
+  shikiCorePromise = Promise.all([
+    import("shiki/core"),
+    import("shiki/engine/javascript"),
+    import("shiki/themes/tokyo-night.mjs"),
+    import("shiki/themes/github-light.mjs"),
+  ])
+    .then(async ([core, engine, darkTheme, lightTheme]) => {
+      const h = await core.createHighlighterCore({
+        themes: [darkTheme.default, lightTheme.default],
+        langs: [],
+        engine: engine.createJavaScriptRegexEngine(),
+      });
+      shikiInstance = h as unknown as ShikiHighlighter;
+      return shikiInstance;
+    })
+    .catch(() => {
+      shikiCorePromise = null;
+      return null;
+    });
+  return shikiCorePromise;
+}
+
+// On-demand single-language loader: only downloads the exact grammar actually used.
+function requestLanguage(lang: string) {
+  const loader = LANG_LOADERS[lang];
+  if (!loader || loadingLangs.has(lang)) return;
+  loadingLangs.add(lang);
+  void Promise.all([ensureShikiCore(), loader()])
+    .then(async ([h, mod]) => {
+      if (!h) {
+        loadingLangs.delete(lang);
+        return;
+      }
+      if (!h.getLoadedLanguages().includes(lang)) {
+        await h.loadLanguage(mod.default);
+      }
+      loadingLangs.delete(lang);
+      notifyShikiListeners(lang);
+    })
+    .catch(() => {
+      loadingLangs.delete(lang);
+    });
+}
+
+export function highlightCodeSync(code: string, rawLang: string): string | null {
+  const normalized = normalizeCodeLang(rawLang);
+  if (!LANG_LOADERS[normalized]) {
+    return null;
+  }
+  const cacheKey = `${normalized}\u0000${code}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) {
+    // Refresh LRU position
+    highlightCache.delete(cacheKey);
+    highlightCache.set(cacheKey, cached);
+    return cached;
+  }
+  if (!shikiInstance) {
+    requestLanguage(normalized);
+    return null;
+  }
+  const loaded = shikiInstance.getLoadedLanguages();
+  if (!loaded.includes(normalized)) {
+    requestLanguage(normalized);
+    return null;
+  }
+  try {
+    const html = shikiInstance.codeToHtml(code, {
+      lang: normalized,
+      themes: { dark: "tokyo-night", light: "github-light" },
+      defaultColor: false,
+    });
+    highlightCache.set(cacheKey, html);
+    if (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
+      const oldest = highlightCache.keys().next().value;
+      if (oldest !== undefined) highlightCache.delete(oldest);
+    }
+    return html;
+  } catch {
+    return null;
+  }
+}
+
+const parser = createParser();
+
+export function renderMarkdownHtml(source: string, opts?: { skipHighlight?: boolean }): string {
+  if (!source) return "";
+  return parser.render(source, opts ? { skipHighlight: opts.skipHighlight } : undefined);
+}

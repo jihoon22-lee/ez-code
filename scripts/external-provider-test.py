@@ -84,7 +84,8 @@ try:
             None,
         )
     )
-    assert not provider["capabilities"]["scopedReview"]["available"]
+    assert provider["capabilities"]["manageSessions"]
+    assert provider["pluginPolicy"] == "disabled"
     env = Path(f"/proc/{provider['pid']}/environ").read_bytes().split(b"\0")
     assert b"FIXTURE_API_KEY=approved-local-value" in env
     assert not any(

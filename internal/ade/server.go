@@ -93,7 +93,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s := newState()
 	defer s.terminals.closeAll()
-	demoDir := filepath.Join(Root(), "test-workspaces/demo")
+	testDemoMode := os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" || os.Getenv("EZ_CODE_DEMO_MODE") == "1"
+	demoDir := ""
+	if testDemoMode {
+		demoDir = filepath.Join(Root(), "test-workspaces/demo")
+	}
 	registry, projects, err := openProjects(Root(), demoDir)
 	if err != nil {
 		return err
@@ -106,12 +110,27 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err := initPromptReceipts(registry.db); err != nil {
 		return err
 	}
+	if err := initCheckpoints(registry.db); err != nil {
+		return err
+	}
+	searchIdx, err := initMessageSearchIndex(registry.db)
+	if err != nil {
+		return err
+	}
+	s.searchIndex = searchIdx
+	if ww, err := newWorkspaceWatcher(s); err == nil {
+		s.watcher = ww
+		defer ww.close()
+	}
 	admission, err := openReleaseAdmission(registry.db)
 	if err != nil {
 		return err
 	}
 	for _, project := range projects {
 		s.projects[project.ID] = project
+	}
+	if s.watcher != nil {
+		s.watcher.sync(projects)
 	}
 	if err = s.initImports(); err != nil {
 		return err
@@ -124,9 +143,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		defer barrier.release()
 	}
-	model, err := startModel(ctx, &s.requests, barrier)
-	if err != nil {
-		return err
+	var model string
+	if testDemoMode {
+		model, err = startModel(ctx, &s.requests, barrier)
+		if err != nil {
+			return err
+		}
 	}
 	b, err := os.ReadFile(filepath.Join(Root(), "providers.json"))
 	if err != nil {
@@ -150,24 +172,24 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		mux.HandleFunc("POST /ipc/test-model/release", func(w http.ResponseWriter, r *http.Request) { barrier.release(); w.WriteHeader(204) })
 	}
 	mux.HandleFunc("POST /api/providers/{id}/{action}", s.providerAction(ctx, demoDir, model))
+	s.providerCRUDRoutes(mux, ctx, demoDir, model)
+	s.contextInspectorRoutes(mux)
 	s.projectRoutes(mux, ctx)
 	s.importRoutes(mux)
 	mux.HandleFunc("POST /api/github/repositories", searchRepositories)
 	mux.HandleFunc("DELETE /api/projects/{project}/workspaces/{workspace}", s.unregister)
-	s.dashboardRoutes(mux)
 	s.executionRoutes(mux)
 	s.historyRoutes(mux)
 	mux.HandleFunc("GET /ipc/update/admission", admission.status)
 	mux.HandleFunc("POST /ipc/update/admission", admission.change)
 	s.managedTrees.routes(mux)
-	s.workflows.routes(mux)
-	s.background.Go(func() { s.workflows.run(ctx) })
 	s.surfaces.routes(mux)
 	s.insightRoutes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
 	s.fileRoutes(mux)
 	s.gitRoutes(mux)
+	s.checkpointRoutes(mux)
 	s.githubRoutes(mux, publicGitHub())
 	mux.HandleFunc("GET /api/search", s.search)
 	s.attentionRoutes(mux, ctx)
@@ -193,6 +215,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		writeJSON(w, snapshot)
 	})
 	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("PUT /api/events/subscription", s.updateEventSubscription)
 	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Provider, Title, Agent, Model, Project, Workspace string }
 		if !input(w, r, &in) {
@@ -291,7 +314,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.NotFound(w, r)
 			return row, nil
 		}
-		return row, s.providers[row.Provider].inWorkspace(row.Project, ws)
+		prov := s.providers[row.Provider]
+		if prov == nil {
+			http.NotFound(w, r)
+			return row, nil
+		}
+		return row, prov.inWorkspace(row.Project, ws)
 	}
 	s.queueRoutes(mux, lookup)
 	s.composerRoutes(mux, lookup)
@@ -302,7 +330,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			return
 		}
 		s.mu.Lock()
-		current := s.providers[p.ID].epoch == p.epoch
+		cur := s.providers[p.ID]
+		current := cur != nil && cur.epoch == p.epoch
 		online := s.health[p.ID].API
 		s.mu.Unlock()
 		if !current {
@@ -315,7 +344,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		msgs, err := p.messages(r.Context(), row.Native)
 		s.mu.Lock()
-		current = s.providers[p.ID].epoch == p.epoch
+		cur = s.providers[p.ID]
+		current = cur != nil && cur.epoch == p.epoch
 		preview := s.live[row.Key]
 		var live Message
 		if preview != nil {
@@ -346,17 +376,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				msgs = append(msgs, live)
 			}
 		}
-		writeJSON(w, obj{"messages": msgs, "session": row, "revision": rev})
-	})
-	mux.HandleFunc("GET /api/sessions/{key}/surface", func(w http.ResponseWriter, r *http.Request) {
-		row, p := lookup(w, r)
-		if p == nil {
-			return
+		if s.searchIndex != nil && len(msgs) > 0 {
+			go s.searchIndex.indexMessages(row.Key, row.Project, row.Title, msgs)
 		}
-		s.mu.Lock()
-		h := s.health[p.ID]
-		s.mu.Unlock()
-		writeJSON(w, surface(row, !h.API, r.URL.Query().Get("delta") != "1"))
+		writeJSON(w, obj{"messages": msgs, "session": row, "revision": rev})
 	})
 	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -408,33 +431,13 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		if p == nil {
 			return
 		}
-		if s.registry != nil {
-			s.mu.Lock()
-			ws, ok := s.projects[row.Project].workspace(row.Workspace)
-			s.mu.Unlock()
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			unlock, err := s.workflows.admitWorkspaceWrite(r.Context(), ws)
-			if err != nil {
-				http.Error(w, err.Error(), 409)
-				return
-			}
-			defer unlock()
-			managed, err := s.workflows.managedChild(r.Context(), row.Key)
-			if err != nil || managed {
-				http.Error(w, "워크플로가 관리하는 세션입니다.", 409)
-				return
-			}
-		}
 		var in struct {
 			Text, Epoch, Generation, RequestID, Project, Workspace string
 			Queued                                                 bool
 			Attachments                                            []promptAttachment
 			Native                                                 nativePromptOptions
 		}
-		if !inputLimit(w, r, &in, 2<<20) {
+		if !inputLimit(w, r, &in, 16<<20) {
 			return
 		}
 		structured := len(in.Native.References) > 0 || in.Native.Delivery != ""
@@ -442,7 +445,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.Error(w, errNativeInput.Error(), 400)
 			return
 		}
-		if !validAttachments(in.Attachments) || len(in.Text) > 65536 || len(in.Attachments) > 0 && in.RequestID == "" {
+		if !validAttachments(in.Attachments) || len(in.Text) > 256<<10 || len(in.Attachments) > 0 && in.RequestID == "" {
 			http.Error(w, "메시지와 첨부 크기 또는 형식을 확인하세요.", 400)
 			return
 		}
@@ -459,7 +462,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.Error(w, "전송 ID를 확인하세요.", 400)
 			return
 		}
-		if strings.TrimSpace(in.Text) == "" {
+		if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
 			http.Error(w, "메시지를 입력하세요.", 400)
 			return
 		}
@@ -489,6 +492,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				p.projectID != row.Project || p.workspaceID != row.Workspace {
 				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
 				return
+			}
+			if !in.Queued && in.Native.Delivery != "steer" {
+				s.recordTurnCheckpoint(ctx, row, in.RequestID, in.Text)
 			}
 			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
 			if errors.Is(err, errNativeInput) {
@@ -557,11 +563,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.Error(w, "Job 취소를 사용할 수 없습니다.", 409)
 			return
 		}
-		managed, err := s.workflows.managedChild(r.Context(), row.Key)
-		if err != nil || managed {
-			http.Error(w, "워크플로에서 관리하는 작업입니다.", 409)
-			return
-		}
 		value, err := p.call(r.Context(), "GET", "/api/experimental/job?sessionID="+url.QueryEscape(row.Native), nil)
 		if err != nil {
 			nativeError(w, err)
@@ -599,14 +600,14 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
 			return
 		}
-		_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+p.path("/abort", "/interrupt"), obj{})
+		_, err := p.call(ctx, "POST", p.sessionPath(row.Native)+"/interrupt", obj{})
 		if err != nil {
 			nativeError(w, err)
 			return
 		}
 		w.WriteHeader(204)
 	})
-	go s.drainQueue(ctx)
+	s.background.Go(func() { s.drainQueue(ctx) })
 	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
@@ -618,6 +619,18 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 }
 func nativeError(w http.ResponseWriter, err error) {
 	log.Printf("native API: %v", err)
+	status, detail := nativeErrorDetail(err)
+	if detail != "" {
+		code := http.StatusBadGateway
+		switch status {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusPaymentRequired,
+			http.StatusForbidden, http.StatusNotFound, http.StatusConflict,
+			http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			code = status
+		}
+		http.Error(w, "Provider 오류: "+detail, code)
+		return
+	}
 	http.Error(w, "Provider 요청에 실패했습니다.", 502)
 }
 

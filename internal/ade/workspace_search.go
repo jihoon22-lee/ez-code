@@ -1,16 +1,32 @@
 package ade
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Page the registered workspace through the same directory handles used by the
-// explorer. Bound both enumeration and the response on large network mounts.
+const (
+	workspaceSearchMaxMatches = 150
+	workspaceSearchMaxFiles   = 2000
+	workspaceSearchMaxFileSz  = 256 << 10
+)
+
+type reviewMatch struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
 func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]reviewMatch, bool, error) {
 	dirs := []string{""}
 	visited := 0
@@ -35,18 +51,20 @@ func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]r
 			}
 			for _, e := range entries {
 				visited++
-				if visited > 8192 {
+				if visited > 16384 {
 					return matches, true, nil
 				}
 				if !validReviewPath(e.Path) {
 					continue
 				}
 				if e.Kind == "directory" {
-					dirs = append(dirs, e.Path)
+					if !skipSearchDirs[e.Name] {
+						dirs = append(dirs, e.Path)
+					}
 					continue
 				}
 				if e.Kind == "file" && strings.Contains(strings.ToLower(e.Path), needle) {
-					if len(matches) == reviewMatches {
+					if len(matches) >= workspaceSearchMaxMatches {
 						return matches, true, nil
 					}
 					matches = append(matches, reviewMatch{Path: e.Path})
@@ -60,10 +78,176 @@ func workspaceNameMatches(ctx context.Context, root *os.File, query string) ([]r
 	}
 	return matches, partial, nil
 }
+
+// workspaceTextSearch searches real repositories rapidly:
+// 1. ripgrep (`rg --json`) if installed on the host
+// 2. `git grep` inside Git repositories (respects .gitignore cleanly)
+// 3. Safe openat2 Go scanner skipping node_modules/.git/dist/vendor
+func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query string) ([]reviewMatch, bool, error) {
+	searchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	// 1. Try ripgrep if present (isolated env, --no-config --no-follow, streamed stdout)
+	if rgPath, err := exec.LookPath("rg"); err == nil {
+		rgCtx, rgCancel := context.WithCancel(searchCtx)
+		cmd := exec.CommandContext(rgCtx, rgPath, "--no-config", "--no-follow", "--json", "--fixed-strings", "--ignore-case", "--max-count", "5", "--", query, ".")
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+		stdout, pipeErr := cmd.StdoutPipe()
+		if pipeErr == nil && cmd.Start() == nil {
+			matches := []reviewMatch{}
+			partial := false
+			scanner := bufio.NewScanner(stdout)
+			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+			for scanner.Scan() {
+				var row struct {
+					Type string `json:"type"`
+					Data struct {
+						Path       struct{ Text string } `json:"path"`
+						LineNumber int                   `json:"line_number"`
+						Lines      struct{ Text string } `json:"lines"`
+					} `json:"data"`
+				}
+				if json.Unmarshal(scanner.Bytes(), &row) != nil || row.Type != "match" {
+					continue
+				}
+				p := strings.TrimPrefix(row.Data.Path.Text, "./")
+				if !validWorkspacePath(p) {
+					continue
+				}
+				if len(matches) >= workspaceSearchMaxMatches {
+					partial = true
+					rgCancel()
+					break
+				}
+				matches = append(matches, reviewMatch{
+					Path: p,
+					Line: row.Data.LineNumber,
+					Text: clippedText(strings.TrimSpace(row.Data.Lines.Text), 240),
+				})
+			}
+			waitErr := cmd.Wait()
+			rgCancel()
+			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
+				return matches, partial, nil
+			}
+		} else {
+			rgCancel()
+		}
+	}
+
+	// 2. Try `git grep` inside Git repositories (streamed stdout with bounded match cap)
+	if _, statErr := os.Stat(dir + "/.git"); statErr == nil {
+		ggCtx, ggCancel := context.WithCancel(searchCtx)
+		cmd := exec.CommandContext(ggCtx, "git", "grep", "-n", "-I", "--no-color", "-F", "-i", "--", query)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LANG=C.UTF-8"}
+		stdout, pipeErr := cmd.StdoutPipe()
+		if pipeErr == nil && cmd.Start() == nil {
+			matches := []reviewMatch{}
+			partial := false
+			scanner := bufio.NewScanner(stdout)
+			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+			for scanner.Scan() {
+				line := scanner.Text()
+				p, rest, ok := strings.Cut(line, ":")
+				if !ok || !validWorkspacePath(p) {
+					continue
+				}
+				lnStr, snippet, ok := strings.Cut(rest, ":")
+				if !ok {
+					continue
+				}
+				ln, _ := strconv.Atoi(lnStr)
+				if len(matches) >= workspaceSearchMaxMatches {
+					partial = true
+					ggCancel()
+					break
+				}
+				matches = append(matches, reviewMatch{
+					Path: p,
+					Line: ln,
+					Text: clippedText(strings.TrimSpace(snippet), 240),
+				})
+			}
+			waitErr := cmd.Wait()
+			ggCancel()
+			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
+				return matches, partial, nil
+			}
+		} else {
+			ggCancel()
+		}
+	}
+
+	// 3. Fallback: safe openat2 Go walk skipping node_modules/.git/dist/etc.
+	needle := strings.ToLower(query)
+	dirs := []string{""}
+	matches := []reviewMatch{}
+	scannedFiles := 0
+	partial := false
+	for len(dirs) > 0 {
+		curDir := dirs[0]
+		dirs = dirs[1:]
+		var cursor *workspaceTreeCursor
+		for {
+			if err := searchCtx.Err(); err != nil {
+				return matches, true, nil
+			}
+			entries, next, err := workspaceTree(root, curDir, cursor)
+			if err != nil {
+				break
+			}
+			for _, e := range entries {
+				if !validReviewPath(e.Path) {
+					continue
+				}
+				if e.Kind == "directory" {
+					if !skipSearchDirs[e.Name] {
+						dirs = append(dirs, e.Path)
+					}
+					continue
+				}
+				if e.Kind != "file" {
+					continue
+				}
+				if scannedFiles >= workspaceSearchMaxFiles {
+					return matches, true, nil
+				}
+				scannedFiles++
+				if e.Size != nil && *e.Size > workspaceSearchMaxFileSz {
+					continue
+				}
+				data, _, err := readWorkspaceBytes(root, e.Path, workspaceSearchMaxFileSz)
+				if err != nil || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+					continue
+				}
+				for idx, line := range strings.Split(string(data), "\n") {
+					if strings.Contains(strings.ToLower(line), needle) {
+						if len(matches) >= workspaceSearchMaxMatches {
+							return matches, true, nil
+						}
+						matches = append(matches, reviewMatch{
+							Path: e.Path,
+							Line: idx + 1,
+							Text: clippedText(strings.TrimSpace(line), 240),
+						})
+					}
+				}
+			}
+			if next == nil {
+				break
+			}
+			cursor = next
+		}
+	}
+	return matches, partial, nil
+}
+
 func (s *State) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	mode := r.URL.Query().Get("mode")
-	if q == "" || len(q) > reviewQueryLimit || !utf8.ValidString(q) || strings.IndexFunc(q, unicode.IsControl) >= 0 || mode != "name" && mode != "text" {
+	if q == "" || len(q) > 160 || !utf8.ValidString(q) || strings.IndexFunc(q, unicode.IsControl) >= 0 || mode != "name" && mode != "text" {
 		http.Error(w, "검색어와 검색 범위를 확인하세요.", 400)
 		return
 	}
@@ -83,7 +267,7 @@ func (s *State) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 	if mode == "name" {
 		matches, partial, err = workspaceNameMatches(r.Context(), root, q)
 	} else {
-		matches, partial, err = reviewWorkspaceSearch(r.Context(), root, "", q)
+		matches, partial, err = workspaceTextSearch(r.Context(), ws.Directory, root, q)
 	}
 	if err != nil {
 		writeWorkspaceFileError(w, err)

@@ -53,12 +53,15 @@ def main():
     )
     project = api("/api/projects", {"directory": str(source)})
     ws = project["workspaces"][0]["id"]
+    provider_ids = [p["id"] for p in api("/api/state")["providers"]]
+    primary = "provider-v2" if "provider-v2" in provider_ids else provider_ids[-1]
+    secondary = next(pid for pid in provider_ids if pid != primary)
     key = api(
         "/api/sessions",
         {
             "project": project["id"],
             "workspace": ws,
-            "provider": "provider-v1",
+            "provider": secondary,
             "title": "Worktree coordination",
             "agent": "build",
             "model": "demo/demo",
@@ -78,9 +81,9 @@ def main():
         }
 
     nodes = [
-        step("first", children[0], "provider-v1"),
-        step("other", children[1], "provider-v2"),
-        step("same-path", children[0], "provider-v2"),
+        step("first", children[0], secondary),
+        step("other", children[1], primary),
+        step("same-path", children[0], primary),
     ]
     prompt = {
         "source": key,

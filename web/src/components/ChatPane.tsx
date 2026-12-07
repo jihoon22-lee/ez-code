@@ -1,0 +1,1179 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  ArrowDown,
+  ArrowLeft,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronUp,
+  FileDiff,
+  GitCompareArrows,
+  MessageSquare,
+  PanelRight,
+  Pencil,
+  Plus,
+  Search,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import { api, ApiError } from "../lib/api";
+import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
+import type {
+  AttentionItem,
+  GeneratedSurfaceEntry,
+  LiveToolUpdate,
+  Message,
+  Session,
+} from "../lib/types";
+import { cn, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
+import { StreamText } from "../stream-text";
+import {
+  getCachedSessionDetail,
+  setCachedSessionDetail,
+  streamBus,
+  useAppStore,
+} from "../store/app-store";
+import { toast } from "../store/toast-store";
+import { useUI } from "../store/ui-store";
+import { ConfirmDialog } from "../ui/confirm-dialog";
+import { Badge, Button, Input } from "../ui/primitives";
+import { AttentionCard } from "./AttentionCard";
+import { Composer } from "./Composer";
+import { DiffReviewModal } from "./DiffReviewModal";
+import { MessageTurn } from "./MessageTurn";
+
+interface PlanState {
+  revision: number;
+  items: { text: string; done: boolean }[];
+}
+
+interface SessionCheckpoint {
+  id: string;
+  messageId: string;
+  label: string;
+  treeOid: string;
+  created: number;
+}
+
+interface GitSummary {
+  available: boolean;
+  branch?: string;
+  staged: number;
+  unstaged: number;
+  total: number;
+}
+
+const EMPTY_SURFACES: GeneratedSurfaceEntry[] = [];
+const EMPTY_ATTENTION: AttentionItem[] = [];
+
+export function ChatPane({
+  session,
+  focused,
+  onFocus,
+}: {
+  session: Session;
+  focused: boolean;
+  onFocus: () => void;
+}) {
+  const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+  const attention = useAppStore((s) => s.attention);
+  const generation = useAppStore((s) => s.generation);
+
+  const openOverview = useUI((s) => s.openOverview);
+  const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
+  const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
+  const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
+
+  const project = useMemo(() => projects.find((p) => p.id === session.project), [projects, session.project]);
+  const workspace = useMemo(
+    () => project?.workspaces.find((w) => w.id === session.workspace),
+    [project, session.workspace],
+  );
+  const provider = useMemo(() => providers.find((p) => p.id === session.provider), [providers, session.provider]);
+
+  const cachedInit = useMemo(() => getCachedSessionDetail(session.key), [session.key]);
+  const [messages, setMessages] = useState<Message[]>(() => cachedInit?.messages ?? []);
+  const [olderCursor, setOlderCursor] = useState<string>(() => cachedInit?.olderCursor ?? "");
+  const [loading, setLoading] = useState(() => !cachedInit);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  // Live streaming overlays (never mutate canonical messages directly)
+  const [liveText, setLiveText] = useState<{ id: string; text: string; truncated?: boolean } | null>(null);
+  const [liveReasoning, setLiveReasoning] = useState<{ id: string; text: string } | null>(null);
+  const [liveTools, setLiveTools] = useState<Record<string, LiveToolUpdate>>({});
+  const textBufRef = useRef(new StreamText());
+  const reasoningBufRef = useRef(new StreamText());
+
+  const [surfaces, setSurfaces] = useState<GeneratedSurfaceEntry[]>(() => cachedInit?.surfaces ?? []);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [plan, setPlan] = useState<PlanState>(() => cachedInit?.plan ?? { revision: 0, items: [] });
+  const [newPlanText, setNewPlanText] = useState("");
+  const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
+  const [restoreTarget, setRestoreTarget] = useState<{ id: string; label: string } | null>(null);
+  const [gitSummary, setGitSummary] = useState<GitSummary>({ available: false, staged: 0, unstaged: 0, total: 0 });
+  const [diffReviewOpen, setDiffReviewOpen] = useState(false);
+
+  // Inline title rename state
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(session.title);
+
+  // In-chat search state (Cmd/Ctrl+F)
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchCursor, setSearchCursor] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const [showScrollBtn, setShowScrollBtn] = useState(false);
+
+  const running = isRunningStatus(session.status);
+  const meta = statusMeta(session.status, session.offline);
+  const sessionAttention = useMemo(
+    () => attention.filter((a) => a.session === session.key),
+    [attention, session.key],
+  );
+
+  const msgSeqRef = useRef(0);
+  const surfSeqRef = useRef(0);
+  const planSeqRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const wasRunningRef = useRef(running);
+
+  const fetchMessages = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const seq = ++msgSeqRef.current;
+      const ac = new AbortController();
+      fetchAbortRef.current?.abort();
+      fetchAbortRef.current = ac;
+      if (!opts?.silent) setLoading(true);
+      try {
+        const res = await api<{ messages?: Message[]; next?: string; older?: string }>(
+          `/api/sessions/${encodeURIComponent(session.key)}/messages?timeline=1`,
+          { signal: ac.signal },
+        );
+        if (seq !== msgSeqRef.current) return;
+        const nextMsgs = res.messages ?? [];
+        const nextOlder = res.older ?? res.next ?? "";
+        setMessages(nextMsgs);
+        setOlderCursor(nextOlder);
+        setCachedSessionDetail(session.key, { messages: nextMsgs, olderCursor: nextOlder });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        // Provider might be offline; keep existing cached list
+      } finally {
+        if (seq === msgSeqRef.current && !opts?.silent) setLoading(false);
+      }
+    },
+    [session.key],
+  );
+
+  const fetchSurfaces = useCallback(async () => {
+    const seq = ++surfSeqRef.current;
+    try {
+      const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
+        `/api/sessions/${encodeURIComponent(session.key)}/surfaces`,
+      );
+      if (seq !== surfSeqRef.current) return;
+      const next = res.surfaces ?? [];
+      setSurfaces(next);
+      setCachedSessionDetail(session.key, { surfaces: next });
+    } catch { /* ignore */ }
+  }, [session.key]);
+
+  const fetchPlan = useCallback(async () => {
+    const seq = ++planSeqRef.current;
+    try {
+      const res = await api<{ plan?: PlanState }>(
+        `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`,
+      );
+      if (seq !== planSeqRef.current) return;
+      if (res.plan) {
+        setPlan(res.plan);
+        setCachedSessionDetail(session.key, { plan: res.plan });
+      }
+    } catch { /* ignore */ }
+  }, [session.key]);
+
+  const fetchCheckpoints = useCallback(async () => {
+    try {
+      const res = await api<{ checkpoints?: SessionCheckpoint[] }>(
+        `/api/sessions/${encodeURIComponent(session.key)}/checkpoints`,
+      );
+      setCheckpoints(res.checkpoints ?? []);
+    } catch { /* ignore */ }
+  }, [session.key]);
+
+  const fetchGitSummary = useCallback(async () => {
+    if (!session.workspace) return;
+    try {
+      const res = await api<{
+        available: boolean;
+        branch?: string;
+        staged?: unknown[];
+        unstaged?: unknown[];
+      }>(`/api/workspaces/${encodeURIComponent(session.workspace)}/git`);
+      const staged = res.staged?.length ?? 0;
+      const unstaged = res.unstaged?.length ?? 0;
+      setGitSummary({
+        available: Boolean(res.available),
+        branch: res.branch,
+        staged,
+        unstaged,
+        total: staged + unstaged,
+      });
+    } catch { /* ignore */ }
+  }, [session.workspace]);
+
+  useEffect(() => {
+    textBufRef.current = new StreamText();
+    reasoningBufRef.current = new StreamText();
+    setLiveText(null);
+    setLiveReasoning(null);
+    setLiveTools({});
+    stickToBottomRef.current = true;
+    const cached = getCachedSessionDetail(session.key);
+    void fetchMessages({ silent: Boolean(cached) });
+    void fetchSurfaces();
+    void fetchPlan();
+    void fetchCheckpoints();
+    void fetchGitSummary();
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
+  }, [session.key, fetchMessages, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
+
+  // Clear live buffers and refresh canonical messages ONLY when transitioning running -> idle
+  // (eliminates duplicate initial fetches on idle session mount).
+  useEffect(() => {
+    const prev = wasRunningRef.current;
+    wasRunningRef.current = running;
+    if (prev && !running) {
+      textBufRef.current = new StreamText();
+      reasoningBufRef.current = new StreamText();
+      setLiveText(null);
+      setLiveReasoning(null);
+      setLiveTools({});
+      void fetchMessages({ silent: true });
+      void fetchSurfaces();
+      void fetchCheckpoints();
+      void fetchGitSummary();
+    }
+  }, [running, fetchMessages, fetchSurfaces, fetchCheckpoints, fetchGitSummary]);
+
+  // Subscribe to per-session SSE stream bus (zero app-wide re-renders, 50ms delta batching!)
+  useEffect(() => {
+    let pendingText: { id: string; text: string; truncated?: boolean } | null = null;
+    let pendingReason: { id: string; text: string } | null = null;
+    let flushTimer: number | null = null;
+
+    const flushStreams = () => {
+      flushTimer = null;
+      if (pendingText) {
+        const snap = pendingText;
+        pendingText = null;
+        setLiveText(snap);
+      }
+      if (pendingReason) {
+        const snap = pendingReason;
+        pendingReason = null;
+        setLiveReasoning(snap);
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (flushTimer !== null) return;
+      flushTimer = window.setTimeout(flushStreams, 50);
+    };
+
+    const unsubSnap = streamBus.onTextSnapshot((ev) => {
+      if (ev.key !== session.key) return;
+      textBufRef.current.reset({
+        id: ev.id,
+        role: ev.role ?? "assistant",
+        text: ev.text ?? "",
+        truncated: ev.truncated,
+        unverified: ev.unverified,
+      });
+      pendingText = null;
+      setLiveText({ id: ev.id, text: ev.text ?? "", truncated: ev.truncated });
+    });
+
+    const unsubText = streamBus.onTextDelta((ev) => {
+      if (ev.key !== session.key) return;
+      const res = textBufRef.current.append({
+        id: ev.id,
+        offset: ev.offset,
+        delta: ev.delta,
+        truncated: ev.truncated,
+        unverified: ev.unverified,
+      });
+      if (res === "gap") {
+        void fetchMessages({ silent: true });
+        return;
+      }
+      if (res) {
+        pendingText = { id: res.id, text: res.text, truncated: res.truncated };
+        scheduleFlush();
+      }
+    });
+
+    const unsubReason = streamBus.onReasoningDelta((ev) => {
+      if (ev.key !== session.key) return;
+      const res = reasoningBufRef.current.append({
+        id: ev.id,
+        offset: ev.offset,
+        delta: ev.delta,
+        truncated: ev.truncated,
+      });
+      if (res && res !== "gap") {
+        pendingReason = { id: res.id, text: res.text };
+        scheduleFlush();
+      }
+    });
+
+    const unsubTool = streamBus.onToolUpdate((ev) => {
+      if (ev.key !== session.key) return;
+      setLiveTools((prev) => ({ ...prev, [ev.call || ev.name]: ev }));
+    });
+
+    let detailTimer: number | null = null;
+    const unsubDetail = streamBus.onDetail((ev) => {
+      if (ev.key !== session.key) return;
+      if (detailTimer !== null) return;
+      detailTimer = window.setTimeout(() => {
+        detailTimer = null;
+        void fetchMessages({ silent: true });
+      }, 350);
+    });
+
+    const unsubSurface = streamBus.onSurface((ev) => {
+      if (ev.session !== session.key) return;
+      void fetchSurfaces();
+      void fetchPlan();
+    });
+
+    const unsubResync = streamBus.onResync(() => {
+      void fetchMessages({ silent: true });
+      void fetchSurfaces();
+      void fetchPlan();
+      void fetchCheckpoints();
+      void fetchGitSummary();
+    });
+
+    const unsubWsChanged = streamBus.onWorkspaceChanged((ev) => {
+      if (ev.workspace !== session.workspace) return;
+      void fetchGitSummary();
+    });
+
+    return () => {
+      unsubSnap();
+      unsubText();
+      unsubReason();
+      unsubTool();
+      unsubDetail();
+      unsubSurface();
+      unsubResync();
+      unsubWsChanged();
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      if (detailTimer !== null) window.clearTimeout(detailTimer);
+    };
+  }, [session.key, session.workspace, fetchMessages, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
+
+  const liveToolMessageId = useMemo(() => {
+    for (const t of Object.values(liveTools)) {
+      if (t.messageID) return t.messageID;
+    }
+    return "";
+  }, [liveTools]);
+
+  // Merge live streaming deltas cleanly into display list
+  const displayMessages = useMemo(() => {
+    const list = [...messages];
+    if (liveText || liveReasoning || Object.keys(liveTools).length > 0) {
+      const targetId = liveText?.id || liveReasoning?.id || liveToolMessageId || "live-streaming";
+      const idx = list.findIndex((m) => m.id === targetId);
+      const liveParts = [
+        ...(liveReasoning ? [{ id: "live-reason", kind: "reasoning", status: "streaming", detail: liveReasoning.text }] : []),
+        ...Object.values(liveTools).map((t) => ({
+          id: `live-tool-${t.call || t.name}`,
+          kind: "tool",
+          call: t.call,
+          name: t.name,
+          status: t.status,
+          title: t.summary,
+          output: t.output,
+          error: t.error,
+        })),
+      ];
+      if (idx >= 0) {
+        const existing = list[idx];
+        const mergedText = liveText && liveText.text.length >= existing.text.length ? liveText.text : existing.text;
+        const baseParts = existing.parts ? [...existing.parts] : [];
+        const mergedParts = [...baseParts];
+        if (liveReasoning) {
+          const rIdx = mergedParts.findIndex((p) => p.kind === "reasoning");
+          const rPart = { id: "live-reason", kind: "reasoning", status: "streaming", detail: liveReasoning.text };
+          if (rIdx >= 0) {
+            if ((liveReasoning.text.length) >= (mergedParts[rIdx].detail?.length ?? 0)) {
+              mergedParts[rIdx] = { ...mergedParts[rIdx], detail: liveReasoning.text };
+            }
+          } else {
+            mergedParts.unshift(rPart);
+          }
+        }
+        for (const t of Object.values(liveTools)) {
+          const tKey = t.call || t.name;
+          const tIdx = mergedParts.findIndex((p) => p.kind === "tool" && (p.call === tKey || (!p.call && p.name === t.name)));
+          const nextTool = {
+            id: `live-tool-${tKey}`,
+            kind: "tool",
+            call: t.call,
+            name: t.name,
+            status: t.status,
+            title: t.summary,
+            output: t.output,
+            error: t.error,
+          };
+          if (tIdx >= 0) {
+            mergedParts[tIdx] = { ...mergedParts[tIdx], ...nextTool };
+          } else {
+            mergedParts.push(nextTool);
+          }
+        }
+        list[idx] = {
+          ...existing,
+          text: mergedText,
+          truncated: existing.truncated || liveText?.truncated,
+          parts: mergedParts,
+        };
+      } else {
+        list.push({
+          id: targetId,
+          role: "assistant",
+          text: liveText?.text ?? "",
+          truncated: liveText?.truncated,
+          parts: liveParts,
+        });
+      }
+    }
+    return list;
+  }, [messages, liveText, liveReasoning, liveTools]);
+
+  const lastScrollTopRef = useRef(0);
+  const autoScrollingRef = useRef(false);
+
+  // Auto-follow bottom during streaming when user hasn't scrolled up
+  useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    autoScrollingRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    const raf = window.requestAnimationFrame(() => {
+      if (stickToBottomRef.current && scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        lastScrollTopRef.current = scrollRef.current.scrollTop;
+      }
+      autoScrollingRef.current = false;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [displayMessages.length, liveText?.text, liveReasoning?.text, liveTools, sessionAttention.length]);
+
+  function onScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const prevTop = lastScrollTopRef.current;
+    const curTop = el.scrollTop;
+    lastScrollTopRef.current = curTop;
+    if (autoScrollingRef.current) return;
+    const dist = el.scrollHeight - curTop - el.clientHeight;
+    const nearBottom = dist < 100;
+    // Only disengage stickToBottom if the user actually scrolled UP (not when content grew downward!)
+    if (nearBottom) {
+      stickToBottomRef.current = true;
+      setShowScrollBtn(false);
+    } else if (curTop < prevTop - 4) {
+      stickToBottomRef.current = false;
+      setShowScrollBtn(true);
+    }
+  }
+
+  function scrollToBottom() {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    autoScrollingRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    setShowScrollBtn(false);
+    window.requestAnimationFrame(() => { autoScrollingRef.current = false; });
+  }
+
+  async function loadOlder() {
+    if (!olderCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    const el = scrollRef.current;
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    const reqKey = session.key;
+    try {
+      const res = await api<{ messages?: Message[]; next?: string; older?: string }>(
+        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(olderCursor)}`,
+      );
+      if (reqKey !== session.key) return;
+      const older = res.messages ?? [];
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const merged = [...older.filter((m) => !seen.has(m.id)), ...prev];
+        setCachedSessionDetail(reqKey, { messages: merged, olderCursor: res.older ?? res.next ?? "" });
+        return merged;
+      });
+      setOlderCursor(res.older ?? res.next ?? "");
+      if (el) {
+        window.requestAnimationFrame(() => {
+          const delta = el.scrollHeight - prevHeight;
+          if (delta > 0) {
+            el.scrollTop = prevTop + delta;
+            lastScrollTopRef.current = el.scrollTop;
+          }
+        });
+      }
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  async function savePlan(nextItems: { text: string; done: boolean }[]) {
+    try {
+      const res = await api<PlanState>(`/api/sessions/${encodeURIComponent(session.key)}/plan`, {
+        method: "PUT",
+        body: { revision: plan.revision, items: nextItems },
+      });
+      setPlan(res);
+    } catch (err) {
+      toast("계획 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
+      void fetchPlan();
+    }
+  }
+
+  const knownMsgIds = useMemo(() => new Set(displayMessages.map((m) => m.id)), [displayMessages]);
+  const unattachedAttention = useMemo(
+    () => sessionAttention.filter((a) => !a.message || !knownMsgIds.has(a.message)),
+    [sessionAttention, knownMsgIds],
+  );
+
+  // Pre-index surfaces and attention by message ID so MessageTurn React.memo gets stable references!
+  const surfacesByMsg = useMemo(() => {
+    const map = new Map<string, GeneratedSurfaceEntry[]>();
+    for (const s of surfaces) {
+      if (!s.message) continue;
+      const list = map.get(s.message);
+      if (list) list.push(s);
+      else map.set(s.message, [s]);
+    }
+    return map;
+  }, [surfaces]);
+
+  const attentionByMsg = useMemo(() => {
+    const map = new Map<string, AttentionItem[]>();
+    for (const a of sessionAttention) {
+      if (!a.message) continue;
+      const list = map.get(a.message);
+      if (list) list.push(a);
+      else map.set(a.message, [a]);
+    }
+    return map;
+  }, [sessionAttention]);
+
+  const groupedTurns = useMemo<GroupedTurn[]>(() => groupMessagesIntoTurns(displayMessages), [displayMessages]);
+
+  // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
+  const checkpointByUserTurn = useMemo(() => {
+    const map = new Map<string, string>();
+    if (checkpoints.length === 0) return map;
+    const used = new Set<string>();
+    const userTurns = groupedTurns.filter((t): t is Extract<GroupedTurn, { kind: "user" }> => t.kind === "user");
+    for (let i = userTurns.length - 1; i >= 0; i--) {
+      const ut = userTurns[i];
+      const msgText = ut.message.text.trim();
+      const match = checkpoints.find((cp) => {
+        if (used.has(cp.id)) return false;
+        if (cp.messageId && cp.messageId === ut.message.id) return true;
+        if (cp.label && msgText && msgText.startsWith(cp.label.replace(/…$/, ""))) return true;
+        return false;
+      });
+      if (match) {
+        used.add(match.id);
+        map.set(ut.id, match.id);
+      }
+    }
+    return map;
+  }, [groupedTurns, checkpoints]);
+
+  const liveTargetId = liveText?.id || liveReasoning?.id || liveToolMessageId || (Object.keys(liveTools).length > 0 ? "live-streaming" : "");
+  // Unified virtualizer across all grouped turns (no >30 remount cliff).
+  const rowVirtualizer = useVirtualizer({
+    count: groupedTurns.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 150,
+    overscan: 8,
+  });
+  const handleSurfaceUpdated = useCallback(() => {
+    void fetchSurfaces();
+  }, [fetchSurfaces]);
+
+  const handleRequestRestore = useCallback((checkpointId: string, label: string) => {
+    setRestoreTarget({ id: checkpointId, label });
+  }, []);
+
+  async function confirmRestoreCheckpoint() {
+    if (!restoreTarget) return;
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/checkpoints/${encodeURIComponent(restoreTarget.id)}/restore`, {
+        method: "POST",
+        body: {},
+      });
+      toast("체크포인트 시점으로 워크스페이스를 복원했습니다", "success");
+      void fetchGitSummary();
+    } catch (err) {
+      toast("체크포인트 복원 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  // Inline session rename
+  useEffect(() => {
+    setEditingTitle(false);
+    setTitleDraft(session.title);
+  }, [session.key, session.title]);
+
+  async function saveSessionTitle(e: React.FormEvent) {
+    e.preventDefault();
+    const next = titleDraft.trim();
+    if (!next || next === session.title || !provider) {
+      setEditingTitle(false);
+      return;
+    }
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.key)}/manage`, {
+        method: "POST",
+        body: {
+          action: "rename",
+          title: next,
+          project: session.project,
+          workspace: session.workspace,
+          epoch: provider.epoch,
+          generation,
+        },
+      });
+      setEditingTitle(false);
+      toast("세션 이름을 변경했습니다", "success");
+    } catch (err) {
+      toast("이름 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  // In-chat search matches & Cmd/Ctrl+F shortcut
+  const searchMatchIndices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [] as number[];
+    const hits: number[] = [];
+    groupedTurns.forEach((turn, idx) => {
+      const text = turn.kind === "user" ? turn.message.text : turn.text;
+      if ((text ?? "").toLowerCase().includes(q)) {
+        hits.push(idx);
+      }
+    });
+    return hits;
+  }, [groupedTurns, searchQuery]);
+
+  const activeMatchTurnId =
+    searchMatchIndices.length > 0
+      ? groupedTurns[searchMatchIndices[searchCursor % searchMatchIndices.length]]?.id ?? ""
+      : "";
+
+  const jumpToSearchMatch = useCallback(
+    (nextCursor: number) => {
+      if (searchMatchIndices.length === 0) return;
+      const wrapped = ((nextCursor % searchMatchIndices.length) + searchMatchIndices.length) % searchMatchIndices.length;
+      setSearchCursor(wrapped);
+      const turnIdx = searchMatchIndices[wrapped];
+      if (!groupedTurns[turnIdx]) return;
+      rowVirtualizer.scrollToIndex(turnIdx, { align: "center" });
+    },
+    [searchMatchIndices, groupedTurns, rowVirtualizer],
+  );
+
+  useEffect(() => {
+    if (!focused) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        const active = document.activeElement as HTMLElement | null;
+        if (active?.closest(".cm-editor, .xterm, [role='dialog']")) return;
+        e.preventDefault();
+        setSearchOpen(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+      } else if (e.key === "Escape" && searchOpen) {
+        setSearchOpen(false);
+        setSearchQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focused, searchOpen]);
+
+  // Retry handler: stable callback keyed by messageId so MessageTurn React.memo never breaks!
+  const displayMessagesRef = useRef(displayMessages);
+  displayMessagesRef.current = displayMessages;
+  const handleRetryMessage = useCallback(
+    (msgId: string, directText: string) => {
+      let prompt = directText.trim();
+      if (!prompt) {
+        const list = displayMessagesRef.current;
+        const idx = list.findIndex((m) => m.id === msgId);
+        for (let i = idx - 1; i >= 0; i--) {
+          if (list[i]?.role === "user" && list[i].text.trim()) {
+            prompt = list[i].text.trim();
+            break;
+          }
+        }
+      }
+      if (!prompt) return;
+      useUI.getState().setDraft(session.key, prompt);
+      toast("프롬프트를 입력창에 불러왔습니다", "info");
+    },
+    [session.key],
+  );
+
+  const pendingPlanCount = plan.items.filter((i) => !i.done).length;
+
+  return (
+    <div
+      data-session-key={session.key}
+      onMouseDown={onFocus}
+      className={cn(
+        "flex flex-col h-full min-w-0 bg-bg relative",
+        focused && "ring-1 ring-inset ring-accent/25",
+      )}
+    >
+      {/* Compact Single-Row Session Header (44px) */}
+      <div className="h-11 px-3 border-b border-border bg-panel/70 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={openOverview}
+            title="전체 개요로"
+            aria-label="전체 개요"
+            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0 md:hidden"
+          >
+            <ArrowLeft size={15} />
+          </button>
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full shrink-0",
+              meta.dotClass,
+              running && !session.offline && "ez-living-dot",
+            )}
+            title={meta.label}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {editingTitle ? (
+                <form onSubmit={saveSessionTitle} className="flex items-center gap-1 min-w-0">
+                  <input
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Escape") setEditingTitle(false); }}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) {
+                        setEditingTitle(false);
+                      }
+                    }}
+                    autoFocus
+                    className="h-6 px-1.5 rounded bg-bg border border-accent text-[12.5px] font-semibold text-text outline-none w-40 sm:w-56"
+                  />
+                  <button
+                    type="submit"
+                    onMouseDown={(e) => e.preventDefault()}
+                    aria-label="제목 저장"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded bg-accent/15 text-accent cursor-pointer"
+                  >
+                    <Check size={12} />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => { setTitleDraft(session.title); setEditingTitle(true); }}
+                  title="클릭하여 세션 이름 편집"
+                  className="group/title inline-flex items-center gap-1 min-w-0 text-left cursor-pointer"
+                >
+                  <span className="text-[13px] font-semibold text-text truncate">{session.title || "제목 없는 세션"}</span>
+                  <Pencil size={11} className="text-faint sm:opacity-0 sm:group-hover/title:opacity-100 shrink-0" />
+                </button>
+              )}
+              <Badge className={cn("hidden sm:inline-flex text-[10.5px]", meta.badgeClass)}>{meta.label}</Badge>
+            </div>
+            <div className="text-[10px] sm:text-[10.5px] text-faint truncate">
+              {project?.name}
+              {workspace ? ` · ${workspaceLabel(workspace, project?.name)}` : ""}
+              {provider ? ` · ${provider.name}` : ""}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <Button
+            size="xs"
+            variant={searchOpen ? "secondary" : "ghost"}
+            onClick={() => {
+              setSearchOpen((o) => {
+                const next = !o;
+                if (next) window.setTimeout(() => searchInputRef.current?.focus(), 0);
+                else setSearchQuery("");
+                return next;
+              });
+            }}
+            title="대화 내 검색 (⌘F)"
+            aria-label="대화 내 검색"
+          >
+            <Search size={13} />
+          </Button>
+          <Button
+            size="xs"
+            variant={planOpen ? "secondary" : "ghost"}
+            onClick={() => setPlanOpen((o) => !o)}
+            title="작업 계획"
+          >
+            <CheckSquare size={13} />
+            <span className="hidden sm:inline">계획</span>
+            {pendingPlanCount > 0 && <span className="font-mono text-accent">{pendingPlanCount}</span>}
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => setCollaborateSessionKey(session.key)}
+            title="다른 OpenCode와 협업 (리뷰·비교·이어가기)"
+          >
+            <GitCompareArrows size={13} />
+            <span className="hidden sm:inline">협업</span>
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="md:hidden"
+            onClick={() => setMobileToolsOpen(true)}
+            title="도구 열기"
+          >
+            <PanelRight size={14} /> 도구
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="hidden md:inline-flex"
+            onClick={toggleRightSidebar}
+            title="우측 컨텍스트 사이드바 (⌘J)"
+          >
+            <PanelRight size={14} />
+          </Button>
+        </div>
+      </div>
+
+      {/* In-Chat Search Bar (Cmd/Ctrl+F) */}
+      {searchOpen && (
+        <div className="px-3 py-1.5 bg-panel border-b border-border flex items-center gap-1.5 shrink-0">
+          <Search size={13} className="text-faint shrink-0" />
+          <input
+            ref={searchInputRef}
+            value={searchQuery}
+            onChange={(e) => { setSearchQuery(e.target.value); setSearchCursor(0); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                jumpToSearchMatch(e.shiftKey ? searchCursor - 1 : searchCursor + 1);
+              } else if (e.key === "Escape") {
+                setSearchOpen(false);
+                setSearchQuery("");
+              }
+            }}
+            placeholder="대화 내용 검색…"
+            className="flex-1 h-7 px-2 rounded bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+          />
+          {searchQuery.trim() && (
+            <span className="text-[11px] font-mono text-dim shrink-0">
+              {searchMatchIndices.length === 0
+                ? "0건"
+                : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={searchMatchIndices.length === 0}
+            onClick={() => jumpToSearchMatch(searchCursor - 1)}
+            aria-label="이전 일치 항목"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronUp size={13} />
+          </button>
+          <button
+            type="button"
+            disabled={searchMatchIndices.length === 0}
+            onClick={() => jumpToSearchMatch(searchCursor + 1)}
+            aria-label="다음 일치 항목"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronDown size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSearchOpen(false); setSearchQuery(""); }}
+            aria-label="검색 닫기"
+            className="h-7 w-7 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel2 cursor-pointer"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {/* Collapsible Plan Drawer */}
+      {planOpen && (
+        <div className="px-4 py-2.5 bg-panel border-b border-border space-y-2 shrink-0">
+          <div className="flex items-center justify-between text-[12px] font-semibold text-text">
+            <span>세션 작업 계획 ({plan.items.filter((i) => i.done).length}/{plan.items.length})</span>
+            <button type="button" onClick={() => setPlanOpen(false)} className="text-faint hover:text-text cursor-pointer">
+              <ChevronUp size={14} />
+            </button>
+          </div>
+          {plan.items.length > 0 && (
+            <div className="space-y-1 max-h-36 overflow-y-auto">
+              {plan.items.map((item, idx) => (
+                <div key={idx} className="flex items-center gap-2 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = plan.items.map((it, i) => (i === idx ? { ...it, done: !it.done } : it));
+                      void savePlan(next);
+                    }}
+                    className="text-dim hover:text-accent cursor-pointer shrink-0"
+                  >
+                    {item.done ? <CheckSquare size={14} className="text-success" /> : <Square size={14} />}
+                  </button>
+                  <span className={cn("flex-1", item.done ? "line-through text-faint" : "text-text")}>{item.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => void savePlan(plan.items.filter((_, i) => i !== idx))}
+                    className="text-faint hover:text-danger cursor-pointer"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!newPlanText.trim()) return;
+              void savePlan([...plan.items, { text: newPlanText.trim(), done: false }]);
+              setNewPlanText("");
+            }}
+            className="flex gap-1.5"
+          >
+            <Input
+              value={newPlanText}
+              onChange={(e) => setNewPlanText(e.target.value)}
+              placeholder="할 일 항목 추가…"
+              className="h-7 text-[12px]"
+            />
+            <Button type="submit" size="xs" variant="secondary" disabled={!newPlanText.trim()}>
+              <Plus size={12} /> 추가
+            </Button>
+          </form>
+        </div>
+      )}
+
+      {/* Transcript Scroll Region */}
+      <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-4 py-3">
+        <div className="max-w-3xl mx-auto">
+          {olderCursor && (
+            <div className="flex justify-center pb-3">
+              <Button size="xs" variant="secondary" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                {loadingOlder ? "불러오는 중…" : "이전 메시지 불러오기"}
+              </Button>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="py-12 text-center text-[12.5px] text-faint">대화를 불러오는 중…</div>
+          ) : displayMessages.length === 0 ? (
+            <div className="py-16 flex flex-col items-center text-center gap-3 text-dim">
+              <div className="h-11 w-11 rounded-xl bg-panel border border-border flex items-center justify-center text-accent">
+                <MessageSquare size={20} />
+              </div>
+              <div className="space-y-1">
+                <div className="text-[15px] font-semibold text-text">대화를 시작하세요</div>
+                <p className="text-[12.5px] text-dim max-w-sm">
+                  {provider?.name ?? session.provider} · <span className="font-mono">{session.model || provider?.defaultModel}</span>
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-1.5 mt-2">
+                {[
+                  "이 프로젝트 구조를 요약해줘",
+                  "최근 Git 변경 사항을 리뷰해줘",
+                  "테스트를 실행하고 실패 원인을 분석해줘",
+                ].map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => useUI.getState().setDraft(session.key, prompt)}
+                    className="px-2.5 py-1.5 rounded-lg bg-panel border border-border hover:border-border2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+              {rowVirtualizer.getVirtualItems().map((vRow) => {
+                const turn = groupedTurns[vRow.index];
+                if (!turn) return null;
+                const turnSurfaces =
+                  turn.kind === "assistant"
+                    ? turn.messageIds.flatMap((id) => surfacesByMsg.get(id) ?? EMPTY_SURFACES)
+                    : EMPTY_SURFACES;
+                const turnAttention =
+                  turn.kind === "assistant"
+                    ? turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION)
+                    : EMPTY_ATTENTION;
+                const isTurnStreaming =
+                  running &&
+                  turn.kind === "assistant" &&
+                  Boolean(liveTargetId && turn.messageIds.includes(liveTargetId));
+                return (
+                  <div
+                    key={turn.id}
+                    data-index={vRow.index}
+                    ref={rowVirtualizer.measureElement}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                  >
+                    <MessageTurn
+                      turn={turn}
+                      assistantLabel={provider?.name ?? session.provider}
+                      workspaceId={session.workspace}
+                      workspaceDir={workspace?.directory}
+                      surfaces={turnSurfaces.length > 0 ? turnSurfaces : EMPTY_SURFACES}
+                      attentionItems={turnAttention.length > 0 ? turnAttention : EMPTY_ATTENTION}
+                      streaming={isTurnStreaming}
+                      highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
+                      checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id) : undefined}
+                      onRetry={handleRetryMessage}
+                      onRestoreCheckpoint={running ? undefined : handleRequestRestore}
+                      onSurfaceUpdated={handleSurfaceUpdated}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Unattached session-level attention requests */}
+          {unattachedAttention.length > 0 && (
+            <div className="my-3 space-y-2">
+              {unattachedAttention.map((item) => (
+                <AttentionCard key={item.id} item={item} inline />
+              ))}
+            </div>
+          )}
+
+          {/* Running progress indicator */}
+          {running && !liveText && (
+            <div className="flex items-center gap-2 py-3 pl-7 text-[12px] text-status-running">
+              <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot" />
+              <span>에이전트가 작업하고 있습니다…</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Floating Scroll-to-Bottom Button */}
+      {showScrollBtn && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          aria-label="맨 아래로 이동"
+          className="absolute right-5 bottom-28 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-panel border border-border2 shadow-lg text-[11.5px] text-text hover:border-accent cursor-pointer"
+        >
+          <ArrowDown size={13} /> 맨 아래로
+        </button>
+      )}
+
+      {/* Agent Change Set Bar (1-click Center Diff Review Overlay!) */}
+      {gitSummary.available && gitSummary.total > 0 && (
+        <div className="max-w-3xl w-full mx-auto px-3 pt-1">
+          <button
+            type="button"
+            onClick={() => setDiffReviewOpen(true)}
+            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-panel border border-border hover:border-accent/55 text-[12px] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <FileDiff size={13} className="text-accent shrink-0" />
+              <span className="font-medium text-text tabular-nums">{gitSummary.total}개 파일 변경됨</span>
+              {gitSummary.staged > 0 && (
+                <span className="text-[11px] text-success font-mono tabular-nums">스테이지 {gitSummary.staged}</span>
+              )}
+              {gitSummary.branch && (
+                <span className="hidden sm:inline text-[11px] font-mono text-faint truncate">· {gitSummary.branch}</span>
+              )}
+            </span>
+            <span className="text-[11.5px] font-medium text-accent shrink-0">Diff 리뷰 →</span>
+          </button>
+        </div>
+      )}
+
+      {/* Composer */}
+      <div className="max-w-3xl w-full mx-auto">
+        <Composer
+          session={session}
+          provider={provider}
+          onSent={() => {
+            stickToBottomRef.current = true;
+            window.setTimeout(() => void fetchCheckpoints(), 400);
+          }}
+        />
+      </div>
+
+      {/* Wide Center Diff Review Modal */}
+      {diffReviewOpen && (
+        <DiffReviewModal
+          open={diffReviewOpen}
+          onOpenChange={setDiffReviewOpen}
+          workspaceId={session.workspace}
+          sessionKey={session.key}
+          onChanged={() => void fetchGitSummary()}
+        />
+      )}
+
+      {/* Git-Safe Turn Checkpoint Restore Confirm */}
+      <ConfirmDialog
+        open={Boolean(restoreTarget)}
+        onOpenChange={(o) => { if (!o) setRestoreTarget(null); }}
+        title="이 턴 이전 상태로 워크스페이스 복원"
+        description={`"${restoreTarget?.label || "선택한 턴"}" 직전에 저장된 파일 상태로 작업 디렉터리를 되돌립니다. 현재 커밋되지 않은 변경과 이후 생성된 파일이 해당 시점으로 복원됩니다.`}
+        confirmLabel="이 시점으로 복원"
+        danger
+        onConfirm={confirmRestoreCheckpoint}
+      />
+    </div>
+  );
+}

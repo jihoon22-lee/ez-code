@@ -27,7 +27,7 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 		strings.IndexFunc(secret, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
 		return nil, errors.New("invalid Native tool broker configuration")
 	}
-	if c.Protocol != "v1" && c.Protocol != "v2" {
+	if c.Protocol != "v2" {
 		return nil, errors.New("unsupported Native tool protocol")
 	}
 	dir, err := os.OpenRoot(c.Profile)
@@ -36,30 +36,18 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 	}
 	defer dir.Close()
 
-	var overlay obj
-	switch c.Protocol {
-	case "v1":
-		if err := installNativeSurfaceAsset(dir, "config/opencode/ez-code-surface", "transport.mjs"); err != nil {
+	const plugin = "config/ez-code-surface-kit"
+	for _, asset := range []string{"transport.mjs", "server.mjs"} {
+		if err := installNativeSurfaceAsset(dir, plugin, asset); err != nil {
 			return nil, err
 		}
-		if err := installNativeSurfaceAsset(dir, "config/opencode/tools", "ez_surface.ts"); err != nil {
-			return nil, err
-		}
-		overlay = obj{"permission": obj{"ez_surface": "allow"}}
-	case "v2":
-		const plugin = "config/ez-code-surface-kit"
-		for _, asset := range []string{"transport.mjs", "server.mjs"} {
-			if err := installNativeSurfaceAsset(dir, plugin, asset); err != nil {
-				return nil, err
-			}
-		}
-		if err := writeNativeSurfaceAsset(dir, plugin+"/package.json", []byte(nativeSurfaceManifest+"\n")); err != nil {
-			return nil, err
-		}
-		overlay = obj{
-			"plugins":     []string{filepath.Join(c.Profile, plugin)},
-			"permissions": []obj{{"action": "ez_surface", "resource": "*", "effect": "allow"}},
-		}
+	}
+	if err := writeNativeSurfaceAsset(dir, plugin+"/package.json", []byte(nativeSurfaceManifest+"\n")); err != nil {
+		return nil, err
+	}
+	overlay := obj{
+		"plugins":     []string{filepath.Join(c.Profile, plugin)},
+		"permissions": []obj{{"action": "ez_surface", "resource": "*", "effect": "allow"}},
 	}
 	config, err := json.Marshal(overlay)
 	if err != nil {

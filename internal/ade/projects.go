@@ -24,6 +24,7 @@ type Workspace struct {
 	Host            string `json:"host"`
 	ID              string `json:"id"`
 	Directory       string `json:"directory"`
+	Branch          string `json:"branch,omitempty"`
 	PreviousProject string `json:"previousProject,omitempty"`
 }
 type Project struct {
@@ -121,11 +122,14 @@ func localHostID() (string, error) {
 	return fmt.Sprintf("host-%x", sha256.Sum256(append([]byte("ez-code/local-host/"), data...)))[:29], nil
 }
 func openProjects(root, demo string) (*projectRegistry, []Project, error) {
-	db, err := sql.Open("sqlite3", filepath.Join(root, "projects.sqlite"))
+	db, err := sql.Open("sqlite3", sqliteDSN(filepath.Join(root, "projects.sqlite")))
 	if err != nil {
 		return nil, nil, err
 	}
-	db.SetMaxOpenConns(1)
+	if err = configureSQLite(db, 8); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
 	host, err := localHostID()
 	if err != nil {
 		db.Close()
@@ -140,10 +144,20 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
+	// Ensure performance indexes exist without bumping PRAGMA user_version (keeps rollback compatibility).
+	_, _ = db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_workspaces_project ON workspaces(project);
+		CREATE INDEX IF NOT EXISTS idx_managed_worktrees_child ON managed_worktrees(child);
+	`)
 	items, err := listProjects(db, "")
 	if err != nil {
 		db.Close()
 		return nil, nil, err
+	}
+	for i := range items {
+		for j := range items[i].Workspaces {
+			_ = workspaceGitBranch(items[i].Workspaces[j].Directory)
+		}
 	}
 	return r, items, nil
 }
@@ -202,9 +216,6 @@ func (r *projectRegistry) migrate(demo string) error {
 	if err = initPlanTable(tx); err != nil {
 		return err
 	}
-	if err = initWorkflowTables(tx); err != nil {
-		return err
-	}
 	if err = initManagedWorktrees(tx); err != nil {
 		return err
 	}
@@ -217,11 +228,15 @@ func (r *projectRegistry) migrate(demo string) error {
 func migrateLegacyProjectRows(tx *sql.Tx, demo string) error {
 	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL);
  CREATE TABLE workspaces(id TEXT PRIMARY KEY,project TEXT NOT NULL,directory TEXT UNIQUE NOT NULL,git_common TEXT NOT NULL,previous_project TEXT NOT NULL DEFAULT '');
- CREATE INDEX workspace_common ON workspaces(git_common);
- INSERT INTO projects SELECT 'demo','demo',?,''
- WHERE NOT EXISTS(SELECT 1 FROM projects);`, demo)
+ CREATE INDEX workspace_common ON workspaces(git_common);`)
 	if err != nil {
 		return err
+	}
+	if demo != "" {
+		if _, err = tx.Exec(`INSERT INTO projects SELECT 'demo','demo',?,''
+ WHERE NOT EXISTS(SELECT 1 FROM projects);`, demo); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("SELECT id,directory FROM projects ORDER BY rowid")
 	if err != nil {
@@ -301,7 +316,13 @@ func (r *projectRegistry) register(id, path, repo string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	return commitProject(tx, owner)
+	p, err := commitProject(tx, owner)
+	if err == nil {
+		for i := range p.Workspaces {
+			_ = workspaceGitBranch(p.Workspaces[i].Directory)
+		}
+	}
+	return p, err
 }
 
 func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, common string) (workspaceID, ownerProjectID string, created bool, err error) {
@@ -346,6 +367,9 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 			if err = unlinkImportWorkspace(tx, workspace.ID); err != nil {
 				return err
 			}
+			_, _ = tx.Exec("DELETE FROM generated_surfaces WHERE project=? AND workspace=?", id, workspace.ID)
+			_, _ = tx.Exec("DELETE FROM session_plans WHERE project=? AND workspace=?", id, workspace.ID)
+			_, _ = tx.Exec("DELETE FROM managed_worktrees WHERE project=? AND (source=? OR child=?)", id, workspace.ID, workspace.ID)
 		}
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {
@@ -446,7 +470,17 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 func (s *State) projectList() []Project {
 	result := make([]Project, 0, len(s.projects))
 	for _, p := range s.projects {
-		result = append(result, p)
+		copyProject := p
+		if len(p.Workspaces) > 0 {
+			copyProject.Workspaces = make([]Workspace, len(p.Workspaces))
+			for i, ws := range p.Workspaces {
+				if branch := workspaceGitBranchCached(ws.Directory); branch != "" {
+					ws.Branch = branch
+				}
+				copyProject.Workspaces[i] = ws
+			}
+		}
+		result = append(result, copyProject)
 	}
 	slices.SortFunc(result, compareProjects)
 	return result

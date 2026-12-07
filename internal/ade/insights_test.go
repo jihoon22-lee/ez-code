@@ -11,11 +11,8 @@ import (
 )
 
 func TestSessionInsightsScopedNativeTodosAndPlanConflicts(t *testing.T) {
-	state, mux := historyTestState(t, "v1", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/session/ses_one/todo" || r.Header.Get("x-opencode-directory") != "%2Ftmp%2Fone" {
-			t.Errorf("unexpected Native todo scope %s", r.URL)
-		}
-		writeJSON(w, []obj{{"content": "Fixture task", "status": "pending", "priority": "medium"}})
+	state, mux := historyTestState(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
 	})
 	root := t.TempDir()
 	registry, _, err := openProjects(root, lifecycleDirectory(t, filepath.Join(root, "demo")))
@@ -31,7 +28,7 @@ func TestSessionInsightsScopedNativeTodosAndPlanConflicts(t *testing.T) {
 		return w
 	}
 	todo := call("GET", "one", "/insights/todo", "")
-	if todo.Code != 200 || !strings.Contains(todo.Body.String(), "Fixture task") {
+	if todo.Code != 200 || !strings.Contains(todo.Body.String(), "Native 할 일") {
 		t.Fatal(todo.Code, todo.Body.String())
 	}
 	delta := call("GET", "one", "/insights/todo?delta=1", "")

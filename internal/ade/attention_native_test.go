@@ -12,82 +12,6 @@ import (
 	"testing"
 )
 
-func TestAttentionNativeV1(t *testing.T) {
-	ctx := context.Background()
-	var replies []obj
-	p := attentionNativeTestProvider(t, "v1", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-opencode-directory") != "%2Ftmp%2Fdemo" {
-			t.Errorf("request lost workspace %s", r.URL)
-		}
-		if r.Method == "POST" {
-			payload := obj{}
-			if r.URL.Path != "/question/que_test/reject" {
-				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-					t.Error(err)
-				}
-			}
-			replies = append(replies, obj{"path": r.URL.Path, "payload": payload})
-			fmt.Fprint(w, "true")
-			return
-		}
-		switch r.URL.Path {
-		case "/permission":
-			fmt.Fprint(w, `[
-			  {"id":"per_test","sessionID":"ses_test","permission":"read","patterns":["hello.txt"],"always":["*.txt"],"metadata":{"token":"private"}},
-			  {"id":"per_old","sessionID":"ses_test"}
-			]`)
-		case "/question":
-			fmt.Fprint(w, `[{"id":"que_test","sessionID":"ses_test","questions":[
-			  {"header":"Color","question":"Pick a color","options":[{"label":"Blue","description":"blue choice"}],"custom":false},
-			  {"header":"Shape","question":"Pick some shapes","multiple":true,"options":[{"label":"Circle","description":"circle choice"}]}
-			]}]`)
-		default:
-			t.Errorf("unexpected request %s", r.URL)
-			http.NotFound(w, r)
-		}
-	})
-	items, err := p.attentionRequests(ctx)
-	if err != nil || len(items) != 3 {
-		t.Fatalf("attention list = %+v, %v", items, err)
-	}
-	permission, old, question := items[0], items[1], items[2]
-	if permission.Native != "ses_test" || permission.Title != "read" || !slices.Contains(permission.Decisions, "always") ||
-		!slices.Equal(permission.SaveResources, []string{"*.txt"}) || len(old.Decisions) != 0 || len(question.Fields) != 2 {
-		t.Fatalf("incorrect normalized items %+v", items)
-	}
-	serialized, _ := json.Marshal(items)
-	if strings.Contains(string(serialized), "private") {
-		t.Fatalf("arbitrary permission metadata escaped: %s", serialized)
-	}
-	if err := validateAttentionReply(question, AttentionReply{Action: "answer", Answers: obj{"q0": "Red"}}); err == nil {
-		t.Fatal("undeclared closed choice accepted")
-	}
-	if err := validateAttentionReply(question, AttentionReply{Action: "answer", Answers: obj{"q0": []string{"Blue", "Red"}}}); err == nil {
-		t.Fatal("multiple selections on single choice accepted")
-	}
-	attempts := []struct {
-		request AttentionRequest
-		reply   AttentionReply
-	}{
-		{permission, AttentionReply{Action: "always"}},
-		{question, AttentionReply{Action: "answer", Answers: obj{"q0": "Blue", "q1": []string{"Square"}}}},
-		{question, AttentionReply{Action: "reject"}},
-	}
-	for _, attempt := range attempts {
-		if err := p.replyAttention(ctx, attempt.request, attempt.reply); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := []obj{
-		{"path": "/permission/per_test/reply", "payload": obj{"reply": "always"}},
-		{"path": "/question/que_test/reply", "payload": obj{"answers": []any{[]any{"Blue"}, []any{"Square"}}}},
-		{"path": "/question/que_test/reject", "payload": obj{}},
-	}
-	if !reflect.DeepEqual(replies, want) {
-		t.Fatalf("native replies = %#v, want %#v", replies, want)
-	}
-}
-
 func TestAttentionNativeV2(t *testing.T) {
 	ctx := context.Background()
 	var replies []obj
@@ -176,8 +100,8 @@ func TestAttentionNativeV2(t *testing.T) {
 }
 
 func TestAttentionNativeUnsafeIdentity(t *testing.T) {
-	p := attentionNativeTestProvider(t, "v1", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `[{"id":"..","sessionID":"ses_test"}]`)
+	p := attentionNativeTestProvider(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"..","sessionID":"ses_test"}]}`)
 	})
 	if _, err := p.attentionRequests(context.Background()); err == nil {
 		t.Fatal("invalid native ownership reported as known")
@@ -233,15 +157,11 @@ func TestAttentionNativeHiddenConditions(t *testing.T) {
 }
 
 func TestAttentionNativeUnexpectedAcknowledgement(t *testing.T) {
-	for _, protocol := range []string{"v1", "v2"} {
-		t.Run(protocol, func(t *testing.T) {
-			p := attentionNativeTestProvider(t, protocol, func(w http.ResponseWriter, _ *http.Request) {
-				fmt.Fprint(w, "false")
-			})
-			request := AttentionRequest{ID: "per_test", Native: "ses_test", Kind: "permission", Decisions: []string{"once"}}
-			if err := p.replyAttention(context.Background(), request, AttentionReply{Action: "once"}); err == nil {
-				t.Fatal("unexpected native response was accepted")
-			}
-		})
+	p := attentionNativeTestProvider(t, "v2", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "false")
+	})
+	request := AttentionRequest{ID: "per_test", Native: "ses_test", Kind: "permission", Decisions: []string{"once"}}
+	if err := p.replyAttention(context.Background(), request, AttentionReply{Action: "once"}); err == nil {
+		t.Fatal("unexpected native response was accepted")
 	}
 }

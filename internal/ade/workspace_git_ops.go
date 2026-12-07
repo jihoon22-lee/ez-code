@@ -1,0 +1,864 @@
+package ade
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type branchCacheEntry struct {
+	branch  string
+	expires time.Time
+}
+
+var (
+	branchCacheMu sync.RWMutex
+	branchCache   = map[string]branchCacheEntry{}
+)
+
+func invalidateBranchCache(dir string) {
+	if dir == "" {
+		return
+	}
+	branchCacheMu.Lock()
+	delete(branchCache, dir)
+	branchCacheMu.Unlock()
+}
+
+type gitFlatChange struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Staged bool   `json:"staged"`
+}
+
+type gitCommitSummary struct {
+	Hash    string `json:"hash"`
+	Subject string `json:"subject"`
+	Author  string `json:"author"`
+	Date    string `json:"date"`
+}
+
+// workspaceGitBranchCached returns the cached branch without performing blocking
+// filesystem I/O under State.mu. If the cache entry is missing or expired, it returns
+// the last known branch (if any) and refreshes asynchronously in the background.
+func workspaceGitBranchCached(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	now := time.Now()
+	branchCacheMu.RLock()
+	entry, ok := branchCache[dir]
+	branchCacheMu.RUnlock()
+	if ok && now.Before(entry.expires) {
+		return entry.branch
+	}
+	// Schedule an async refresh without blocking the caller (e.g. State.mu).
+	go workspaceGitBranch(dir)
+	if ok {
+		return entry.branch
+	}
+	return ""
+}
+
+// workspaceGitBranch reads the active Git branch (or short detached HEAD)
+// directly from .git/HEAD without spawning a subprocess, cached briefly so
+// repeated lookups stay fast.
+func workspaceGitBranch(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	now := time.Now()
+	branchCacheMu.RLock()
+	if entry, ok := branchCache[dir]; ok && now.Before(entry.expires) {
+		branchCacheMu.RUnlock()
+		return entry.branch
+	}
+	branchCacheMu.RUnlock()
+
+	branch := readWorkspaceGitBranchUncached(dir)
+	branchCacheMu.Lock()
+	if len(branchCache) > 256 {
+		clear(branchCache)
+	}
+	branchCache[dir] = branchCacheEntry{branch: branch, expires: now.Add(3 * time.Second)}
+	branchCacheMu.Unlock()
+	return branch
+}
+
+func readWorkspaceGitBranchUncached(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	dotGit := filepath.Join(dir, ".git")
+	info, err := os.Lstat(dotGit)
+	if err != nil {
+		return ""
+	}
+	gitDir := dotGit
+	if !info.IsDir() {
+		raw, err := os.ReadFile(dotGit)
+		if err != nil {
+			return ""
+		}
+		line := strings.TrimSpace(string(raw))
+		target, ok := strings.CutPrefix(line, "gitdir:")
+		if !ok {
+			return ""
+		}
+		target = strings.TrimSpace(target)
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		gitDir = filepath.Clean(target)
+	}
+	headBytes, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return ""
+	}
+	head := strings.TrimSpace(string(headBytes))
+	if ref, ok := strings.CutPrefix(head, "ref: refs/heads/"); ok {
+		return strings.TrimSpace(ref)
+	}
+	if ref, ok := strings.CutPrefix(head, "ref: "); ok {
+		return strings.TrimPrefix(strings.TrimSpace(ref), "refs/")
+	}
+	if len(head) >= 7 && validGitOID(head) {
+		return head[:7]
+	}
+	return ""
+}
+
+func (g gitWorkspace) branches(ctx context.Context) []string {
+	out, err := g.git(ctx, 64<<10, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+	if err != nil {
+		return nil
+	}
+	var list []string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			list = append(list, line)
+		}
+	}
+	return list
+}
+
+func (g gitWorkspace) recentCommits(ctx context.Context, limit int) []gitCommitSummary {
+	if g.head == "" || limit <= 0 {
+		return nil
+	}
+	out, err := g.git(ctx, 64<<10, "log", "-n", "12", "--format=%h%x1f%s%x1f%an%x1f%ar")
+	if err != nil {
+		return nil
+	}
+	var commits []gitCommitSummary
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\x1f")
+		if len(parts) < 4 {
+			continue
+		}
+		commits = append(commits, gitCommitSummary{
+			Hash:    parts[0],
+			Subject: parts[1],
+			Author:  parts[2],
+			Date:    parts[3],
+		})
+	}
+	return commits
+}
+
+func (g gitWorkspace) stagePath(ctx context.Context, path string) error {
+	_, err := g.git(ctx, 16<<10, "add", "--", path)
+	return err
+}
+
+func (g gitWorkspace) unstagePath(ctx context.Context, path string) error {
+	if g.head == "" {
+		_, err := g.git(ctx, 16<<10, "rm", "--cached", "-q", "--", path)
+		return err
+	}
+	_, err := g.git(ctx, 16<<10, "reset", "-q", "HEAD", "--", path)
+	return err
+}
+
+func gitAuthorIdentity(ctx context.Context, dir string) (string, string) {
+	readCfg := func(global bool, key string) string {
+		args := []string{"config"}
+		if global {
+			args = append(args, "--global")
+		} else {
+			args = append(args, "--local")
+		}
+		args = append(args, "--get", key)
+		cmd := exec.CommandContext(ctx, "/usr/bin/git", args...)
+		cmd.Dir = dir
+		env := []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
+		if home := os.Getenv("HOME"); home != "" {
+			env = append(env, "HOME="+home)
+		}
+		cmd.Env = env
+		out, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	name := readCfg(false, "user.name")
+	if name == "" {
+		name = readCfg(true, "user.name")
+	}
+	if name == "" {
+		name = "ez-code"
+	}
+	email := readCfg(false, "user.email")
+	if email == "" {
+		email = readCfg(true, "user.email")
+	}
+	if email == "" {
+		email = "ez-code@local"
+	}
+	return name, email
+}
+
+func (s *State) gitStageAll(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if in.Action != "stage" && in.Action != "unstage" {
+		http.Error(w, "action은 stage 또는 unstage여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	if in.Action == "stage" {
+		_, err = g.git(ctx, 16<<10, "add", "-A")
+	} else if g.head == "" {
+		_, err = g.git(ctx, 16<<10, "rm", "-r", "--cached", "-q", ".")
+	} else {
+		_, err = g.git(ctx, 16<<10, "reset", "-q", "HEAD")
+	}
+	if err != nil {
+		http.Error(w, "스테이징을 변경하지 못했습니다.", http.StatusBadGateway)
+		return
+	}
+	s.emitWorkspaceChanged(workspace.ID, "git")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *State) gitCommit(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Message string `json:"message"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	msg := strings.TrimSpace(in.Message)
+	if msg == "" || len(msg) > 8192 {
+		http.Error(w, "커밋 메시지를 입력하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	authorName, authorEmail := gitAuthorIdentity(ctx, workspace.Directory)
+	dir := "/proc/self/fd/" + strings.TrimSpace(strings.TrimPrefix(root.Name(), "/"))
+	_ = dir
+	extraEnv := []string{
+		"GIT_AUTHOR_NAME=" + authorName,
+		"GIT_AUTHOR_EMAIL=" + authorEmail,
+		"GIT_COMMITTER_NAME=" + authorName,
+		"GIT_COMMITTER_EMAIL=" + authorEmail,
+	}
+	fdDir := workspaceFDPath(root)
+	if _, err = gitCommand(ctx, fdDir, 16<<10, extraEnv, "commit", "-m", msg); err != nil {
+		http.Error(w, "커밋을 완료하지 못했습니다. 스테이징된 변경이 있는지 확인하세요.", http.StatusConflict)
+		return
+	}
+	hash, _ := g.git(ctx, 128, "rev-parse", "--short", "HEAD")
+	s.emitWorkspaceChanged(workspace.ID, "git")
+	writeJSON(w, obj{"ok": true, "commit": strings.TrimSpace(string(hash))})
+}
+
+func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Branch string `json:"branch"`
+		Create bool   `json:"create"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	branch := strings.TrimSpace(in.Branch)
+	if branch == "" || len(branch) > 200 || strings.HasPrefix(branch, "-") {
+		http.Error(w, "올바른 브랜치 이름을 입력하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	if _, err := g.git(ctx, 256, "check-ref-format", "--branch", branch); err != nil {
+		http.Error(w, "유효하지 않은 Git 브랜치 이름입니다.", http.StatusBadRequest)
+		return
+	}
+	args := []string{"checkout"}
+	if in.Create {
+		args = append(args, "-b")
+	}
+	args = append(args, branch)
+	if _, err := g.git(ctx, 16<<10, args...); err != nil {
+		http.Error(w, "브랜치를 전환하지 못했습니다. 커밋되지 않은 변경을 확인하세요.", http.StatusConflict)
+		return
+	}
+	invalidateBranchCache(workspace.Directory)
+	// Broadcast updated project workspace branch names
+	s.mu.Lock()
+	s.emit("", "projects", s.projectList())
+	s.emit("", "workspace-changed", obj{"workspace": workspace.ID, "kinds": []string{"files", "git"}, "branch": branch})
+	s.mu.Unlock()
+	writeJSON(w, obj{"ok": true, "branch": branch})
+}
+
+func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Path string `json:"path"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if !validGitPath(in.Path) {
+		http.Error(w, "올바른 파일 경로를 입력하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	// Check whether the file is tracked in the index
+	tracked, _, err := g.index(ctx, in.Path)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	if _, ok := tracked[in.Path]; ok {
+		if _, err := g.git(ctx, 16<<10, "checkout", "--", in.Path); err != nil {
+			http.Error(w, "변경 사항을 되돌리지 못했습니다.", http.StatusConflict)
+			return
+		}
+	} else {
+		// Untracked file: remove cleanly inside workspace root
+		if _, err := g.git(ctx, 16<<10, "clean", "-f", "--", in.Path); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				http.Error(w, "추적되지 않은 파일을 제거하지 못했습니다.", http.StatusConflict)
+				return
+			}
+		}
+	}
+	s.emitWorkspaceChanged(workspace.ID, "files", "git")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func validGitShortOID(s string) bool {
+	if len(s) < 7 || len(s) > 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *State) gitCommitDiff(w http.ResponseWriter, r *http.Request) {
+	hash := strings.TrimSpace(r.PathValue("hash"))
+	if !validGitShortOID(hash) {
+		http.Error(w, "올바른 커밋 해시를 확인하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	const maxCommitDiff = 256 << 10
+	out, err := g.git(ctx, maxCommitDiff+1, "show", "--stat", "--patch", "--no-color", "--no-ext-diff", hash)
+	if err != nil {
+		http.Error(w, "커밋 정보를 조회할 수 없습니다.", http.StatusNotFound)
+		return
+	}
+	truncated := len(out) > maxCommitDiff
+	if truncated {
+		out = out[:maxCommitDiff]
+	}
+	writeJSON(w, obj{
+		"hash":      hash,
+		"diff":      string(out),
+		"truncated": truncated,
+	})
+}
+
+func (s *State) emitWorkspaceChanged(workspaceID string, kinds ...string) {
+	if workspaceID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.emit("", "workspace-changed", obj{"workspace": workspaceID, "kinds": kinds})
+	s.mu.Unlock()
+}
+
+// gitHunk applies a single unified-diff hunk patch for stage / unstage / discard.
+func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action string `json:"action"`
+		Patch  string `json:"patch"`
+	}
+	if !inputLimit(w, r, &in, 512<<10) {
+		return
+	}
+	if in.Action != "stage" && in.Action != "unstage" && in.Action != "discard" {
+		http.Error(w, "action은 stage, unstage, discard 중 하나여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(in.Patch) == "" || !strings.Contains(in.Patch, "@@") {
+		http.Error(w, "유효한 Unified Diff Hunk 패치를 전달하세요.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	file, err := os.CreateTemp("", "ez-hunk-*.patch")
+	if err != nil {
+		http.Error(w, "임시 패치 파일을 생성할 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
+	defer os.Remove(file.Name())
+	patch := in.Patch
+	if !strings.HasSuffix(patch, "\n") {
+		patch += "\n"
+	}
+	if _, err := file.WriteString(patch); err != nil {
+		_ = file.Close()
+		http.Error(w, "패치 파일을 기록할 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
+	if err := file.Close(); err != nil {
+		http.Error(w, "패치 파일을 닫을 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
+	var args []string
+	switch in.Action {
+	case "stage":
+		args = []string{"apply", "--cached", "--whitespace=nowarn", "--", file.Name()}
+	case "unstage":
+		args = []string{"apply", "--cached", "--reverse", "--whitespace=nowarn", "--", file.Name()}
+	case "discard":
+		args = []string{"apply", "--reverse", "--whitespace=nowarn", "--", file.Name()}
+	}
+	if _, err := g.git(ctx, 16<<10, args...); err != nil {
+		http.Error(w, "Hunk 패치를 적용하지 못했습니다. 변경 사항을 새로고침 후 다시 시도하세요.", http.StatusConflict)
+		return
+	}
+	if in.Action == "discard" {
+		s.emitWorkspaceChanged(workspace.ID, "files", "git")
+	} else {
+		s.emitWorkspaceChanged(workspace.ID, "git")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// gitCommitMessage synthesizes a concise Conventional Commit message from staged (or unstaged) changes.
+func (s *State) gitCommitMessage(w http.ResponseWriter, r *http.Request) {
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), gitReadTimeout)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	status, err := g.status(ctx)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	source := status.Staged
+	if len(source) == 0 {
+		source = status.Unstaged
+	}
+	if len(source) == 0 {
+		writeJSON(w, obj{"message": ""})
+		return
+	}
+	added, modified, deleted, docsOnly, testsOnly := 0, 0, 0, true, true
+	scopes := map[string]int{}
+	names := make([]string, 0, 3)
+	for _, item := range source {
+		st := strings.ToUpper(item.Status)
+		switch {
+		case strings.Contains(st, "A") || strings.Contains(st, "?"):
+			added++
+		case strings.Contains(st, "D"):
+			deleted++
+		default:
+			modified++
+		}
+		lower := strings.ToLower(item.Path)
+		if !strings.HasSuffix(lower, ".md") && !strings.HasPrefix(lower, "docs/") {
+			docsOnly = false
+		}
+		if !strings.Contains(lower, "test") && !strings.Contains(lower, "spec") {
+			testsOnly = false
+		}
+		dir := filepath.Dir(item.Path)
+		if dir != "." && dir != "" {
+			top := strings.Split(dir, "/")[0]
+			if top != "" && top != "." {
+				scopes[top]++
+			}
+		}
+		if len(names) < 3 {
+			names = append(names, filepath.Base(item.Path))
+		}
+	}
+	kind := "chore"
+	switch {
+	case docsOnly:
+		kind = "docs"
+	case testsOnly:
+		kind = "test"
+	case added > 0 && modified == 0 && deleted == 0:
+		kind = "feat"
+	case deleted > 0 && added == 0 && modified == 0:
+		kind = "refactor"
+	default:
+		kind = "feat"
+	}
+	topScope := ""
+	topCount := 0
+	for sc, cnt := range scopes {
+		if cnt > topCount {
+			topScope, topCount = sc, cnt
+		}
+	}
+	prefix := kind
+	if topScope != "" {
+		prefix = kind + "(" + topScope + ")"
+	}
+	summary := strings.Join(names, ", ")
+	if len(source) > len(names) {
+		summary += " 외 " + itoa(len(source)-len(names)) + "개 파일 변경"
+	} else {
+		summary += " 업데이트"
+	}
+	writeJSON(w, obj{"message": prefix + ": " + summary})
+}
+
+func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
+	if g.head == "" {
+		return 0, 0
+	}
+	out, err := g.git(ctx, 128, "rev-list", "--left-right", "--count", "HEAD...@{u}")
+	if err != nil {
+		return 0, 0
+	}
+	var ahead, behind int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "%d\t%d", &ahead, &behind); err != nil {
+		_, _ = fmt.Sscanf(strings.TrimSpace(string(out)), "%d %d", &ahead, &behind)
+	}
+	return ahead, behind
+}
+
+// gitRemote runs fetch / pull (--ff-only) / push with host credentials and restricted https/ssh protocols.
+func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	var args []string
+	switch in.Action {
+	case "fetch":
+		args = []string{"fetch", "--prune"}
+	case "pull":
+		args = []string{"pull", "--ff-only"}
+	case "push":
+		args = []string{"push"}
+	default:
+		http.Error(w, "action은 fetch, pull, push 중 하나여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	_, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	env := []string{
+		"PATH=/usr/bin:/bin:/usr/local/bin",
+		"LANG=C", "LC_ALL=C",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_ALLOW_PROTOCOL=https:ssh",
+	}
+	for _, key := range []string{"HOME", "USER", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
+		if v := os.Getenv(key); v != "" {
+			env = append(env, key+"="+v)
+		}
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--no-optional-locks"}, args...)...)
+	cmd.Dir = workspace.Directory
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if len(msg) > 400 {
+			msg = msg[:400] + "…"
+		}
+		if msg == "" {
+			msg = "원격 Git 명령 실행에 실패했습니다."
+		}
+		http.Error(w, msg, http.StatusConflict)
+		return
+	}
+	invalidateBranchCache(workspace.Directory)
+	s.emitWorkspaceChanged(workspace.ID, "files", "git")
+	writeJSON(w, obj{"ok": true, "action": in.Action, "output": strings.TrimSpace(string(out))})
+}
+
+// gitStash manages Git stash entries (list, push, pop, apply, drop).
+func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action  string `json:"action"`
+		Message string `json:"message"`
+		Ref     string `json:"ref"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	root, err := openWorkspaceRoot(workspace.Directory)
+	if err != nil {
+		gitUnavailable(w, err)
+		return
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	g, available, err := discoverGit(ctx, root)
+	if err != nil || !available {
+		gitUnavailable(w, err)
+		return
+	}
+	validStashRef := func(ref string) bool {
+		if ref == "" {
+			return true
+		}
+		return strings.HasPrefix(ref, "stash@{") && strings.HasSuffix(ref, "}") && len(ref) <= 16
+	}
+	if !validStashRef(in.Ref) {
+		http.Error(w, "올바른 스태시 참조가 아닙니다.", http.StatusBadRequest)
+		return
+	}
+	switch in.Action {
+	case "list":
+		out, err := g.git(ctx, 64<<10, "stash", "list", "--format=%gd%x1f%gs%x1f%ar")
+		if err != nil {
+			writeJSON(w, obj{"items": []obj{}})
+			return
+		}
+		items := []obj{}
+		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+			if line == "" {
+				continue
+			}
+			parts := strings.Split(line, "\x1f")
+			if len(parts) >= 3 {
+				items = append(items, obj{"ref": parts[0], "message": parts[1], "date": parts[2]})
+			}
+		}
+		writeJSON(w, obj{"items": items})
+		return
+	case "push":
+		authorName, authorEmail := gitAuthorIdentity(ctx, workspace.Directory)
+		extraEnv := []string{
+			"GIT_AUTHOR_NAME=" + authorName,
+			"GIT_AUTHOR_EMAIL=" + authorEmail,
+			"GIT_COMMITTER_NAME=" + authorName,
+			"GIT_COMMITTER_EMAIL=" + authorEmail,
+		}
+		args := []string{"stash", "push", "--include-untracked"}
+		if msg := strings.TrimSpace(in.Message); msg != "" {
+			args = append(args, "-m", msg)
+		}
+		if _, err := gitCommand(ctx, workspaceFDPath(root), 32<<10, extraEnv, args...); err != nil {
+			http.Error(w, "스태시 저장에 실패했습니다.", http.StatusConflict)
+			return
+		}
+	case "pop", "apply", "drop":
+		args := []string{"stash", in.Action}
+		if in.Ref != "" {
+			args = append(args, in.Ref)
+		}
+		if _, err := g.git(ctx, 32<<10, args...); err != nil {
+			http.Error(w, "스태시 작업에 실패했습니다. 충돌 여부를 확인하세요.", http.StatusConflict)
+			return
+		}
+	default:
+		http.Error(w, "action은 list, push, pop, apply, drop 중 하나여야 합니다.", http.StatusBadRequest)
+		return
+	}
+	s.emitWorkspaceChanged(workspace.ID, "files", "git")
+	writeJSON(w, obj{"ok": true, "action": in.Action})
+}
+
+func workspaceFDPath(root *os.File) string {
+	return "/proc/self/fd/" + itoa(int(root.Fd()))
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}

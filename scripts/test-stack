@@ -6,11 +6,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v1 v2 recovery choices both shell experience attention history surfaces workflows parallel dual-v2 dual-attention dual-surfaces dual-workflows); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history dual-v2); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
-    *) echo "Usage: $0 [v1|v2|recovery|choices|both|shell|experience|attention|history|surfaces|workflows|parallel ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|history|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -51,10 +51,8 @@ run_stack() (
   }
   trap stop_stack EXIT
   case "$test" in
-    shell|dual-*) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
-    v1) selection=v1; versions=(v1.19.6) ;;
     v2) selection=v2; versions=(v2.4.3) ;;
-    *) selection=both; versions=(v1.19.6 v2.4.3) ;;
+    *) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
   esac
   mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
   ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"

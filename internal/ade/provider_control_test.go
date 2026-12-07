@@ -76,32 +76,24 @@ func TestConfirmationMatchesCurrentImpact(t *testing.T) {
 }
 
 func TestNativeSelectionAndCatalogChanges(t *testing.T) {
-	for _, protocol := range []string{"v1", "v2"} {
-		t.Run(protocol, func(t *testing.T) {
-			s := newState()
-			p := &Provider{Config: Config{ID: "native", Protocol: protocol}, catalog: new(atomic.Pointer[nativeCatalog])}
-			p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"custom/team/model"}})
-			s.save(p, obj{"id": "one", "agent": "old"}, "idle", nil)
-			ref := obj{"id": "team/model", "providerID": "custom"}
-			if protocol == "v1" {
-				s.nativeEvent(t.Context(), p, obj{"type": "session.updated", "properties": obj{"info": obj{"id": "one", "agent": "build", "model": ref}}})
-			} else {
-				s.nativeEvent(t.Context(), p, obj{"type": "session.agent.selected", "data": obj{"sessionID": "one", "agent": "build"}})
-				s.nativeEvent(t.Context(), p, obj{"type": "session.model.selected", "data": obj{"sessionID": "one", "model": ref}})
-			}
-			row := s.sessions["native~one"]
-			if row.Agent != "build" || row.Model != "custom/team/model" || !sessionChoicesAvailable(p, row) {
-				t.Fatalf("unexpected session choices: %#v", row)
-			}
-			p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"custom/other"}})
-			if sessionChoicesAvailable(p, row) || !sessionChoicesAvailable(p, Session{}) {
-				t.Fatal("only absent choices may use native defaults")
-			}
-			p.catalog.Store(&nativeCatalog{agents: []string{"build"}})
-			if sessionChoicesAvailable(p, Session{}) {
-				t.Fatal("empty catalog must disable submission")
-			}
-		})
+	s := newState()
+	p := &Provider{Config: Config{ID: "native", Protocol: "v2"}, catalog: new(atomic.Pointer[nativeCatalog])}
+	p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"custom/team/model"}})
+	s.save(p, obj{"id": "one", "agent": "old"}, "idle", nil)
+	ref := obj{"id": "team/model", "providerID": "custom"}
+	s.nativeEvent(t.Context(), p, obj{"type": "session.agent.selected", "data": obj{"sessionID": "one", "agent": "build"}})
+	s.nativeEvent(t.Context(), p, obj{"type": "session.model.selected", "data": obj{"sessionID": "one", "model": ref}})
+	row := s.sessions["native~one"]
+	if row.Agent != "build" || row.Model != "custom/team/model" || !sessionChoicesAvailable(p, row) {
+		t.Fatalf("unexpected session choices: %#v", row)
+	}
+	p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"custom/other"}})
+	if sessionChoicesAvailable(p, row) || !sessionChoicesAvailable(p, Session{}) {
+		t.Fatal("only absent choices may use native defaults")
+	}
+	p.catalog.Store(&nativeCatalog{agents: []string{"build"}})
+	if sessionChoicesAvailable(p, Session{}) {
+		t.Fatal("empty catalog must disable submission")
 	}
 }
 

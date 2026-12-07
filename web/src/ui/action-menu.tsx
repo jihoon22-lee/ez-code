@@ -1,25 +1,57 @@
-import * as Context from "@radix-ui/react-context-menu";
-import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { MoreHorizontal } from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type { ReactNode } from "react";
+import { cn } from "../lib/utils";
 
-export type MenuAction = { label: string; run: () => void };
-export function ActionMenu({ label, actions, children, trigger }: {
-  label: string; actions: MenuAction[]; children?: ReactNode; trigger?: ReactNode;
+export interface MenuEntry {
+  label: string;
+  icon?: ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
+  shortcut?: string;
+  onSelect: () => void;
+}
+
+export function ActionMenu({
+  trigger,
+  items,
+  align = "end",
+}: {
+  trigger: ReactNode;
+  items: (MenuEntry | "separator")[];
+  align?: "start" | "center" | "end";
 }) {
-  const button = <Dropdown.Root>
-    <Dropdown.Trigger className="menu-trigger" aria-label={label} title={label}>
-      {trigger ?? <MoreHorizontal size={16} />}
-    </Dropdown.Trigger>
-    <Dropdown.Portal><Dropdown.Content align="end" sideOffset={4} className="action-menu">
-      {actions.map(({ label, run }) => <Dropdown.Item key={label} onSelect={run}>{label}</Dropdown.Item>)}
-    </Dropdown.Content></Dropdown.Portal>
-  </Dropdown.Root>;
-  if (!children) return button;
-  return <Context.Root>
-    <Context.Trigger asChild><div className="tree-line">{children}{button}</div></Context.Trigger>
-    <Context.Portal><Context.Content className="action-menu">
-      {actions.map(({ label, run }) => <Context.Item key={label} onSelect={run}>{label}</Context.Item>)}
-    </Context.Content></Context.Portal>
-  </Context.Root>;
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align={align}
+          sideOffset={4}
+          className="z-50 min-w-[176px] max-h-[min(60vh,360px)] overflow-y-auto rounded-lg bg-panel border border-border2 shadow-xl p-1 text-[12.5px] text-text outline-none"
+        >
+          {items.map((item, idx) =>
+            item === "separator" ? (
+              <DropdownMenu.Separator key={`sep-${idx}`} className="my-1 h-px bg-border" />
+            ) : (
+              <DropdownMenu.Item
+                key={item.label + idx}
+                disabled={item.disabled}
+                onSelect={item.onSelect}
+                className={cn(
+                  "flex items-center gap-2 px-2.5 py-1.5 rounded-md cursor-pointer outline-none select-none data-[disabled]:opacity-40 data-[disabled]:cursor-default",
+                  item.danger
+                    ? "text-danger data-[highlighted]:bg-danger/15"
+                    : "text-text data-[highlighted]:bg-panel2",
+                )}
+              >
+                {item.icon && <span className="shrink-0 opacity-80">{item.icon}</span>}
+                <span className="flex-1 truncate">{item.label}</span>
+                {item.shortcut && <span className="text-[11px] font-mono text-faint">{item.shortcut}</span>}
+              </DropdownMenu.Item>
+            ),
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
 }

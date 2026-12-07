@@ -30,10 +30,21 @@ import (
 type nativeHTTPError struct {
 	method, path string
 	status       int
+	detail       string
 }
 
 func (e *nativeHTTPError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("%s %s: HTTP %d (%s)", e.method, e.path, e.status, e.detail)
+	}
 	return fmt.Sprintf("%s %s: HTTP %d", e.method, e.path, e.status)
+}
+func nativeErrorDetail(err error) (int, string) {
+	var response *nativeHTTPError
+	if errors.As(err, &response) {
+		return response.status, response.detail
+	}
+	return 0, ""
 }
 func nativeStatus(err error) int {
 	var response *nativeHTTPError
@@ -64,11 +75,12 @@ type Config struct {
 	StartupPolicy                                    string   `json:"startupPolicy,omitempty"`
 	AllowEnv                                         []string `json:"allowEnv,omitempty"`
 	NativeConfig                                     string   `json:"nativeConfig,omitempty"`
+	InheritPath                                      *bool    `json:"inheritPath,omitempty"`
+	EnableProjectConfig                              *bool    `json:"enableProjectConfig,omitempty"`
 }
 type Provider struct {
 	upstream        bool
 	manageSessions  bool
-	workflowTools   bool
 	jobSupport      *atomic.Int32
 	recovery        chan struct{}
 	refreshRequests chan *Provider
@@ -80,15 +92,9 @@ type Provider struct {
 	exited                              chan struct{}
 	catalog                             *atomic.Pointer[nativeCatalog]
 	client                              *http.Client
+	logs                                *nativeLogBuffer
 }
 
-func (p *Provider) v2() bool { return p.Protocol == "v2" }
-func (p *Provider) path(one, two string) string {
-	if p.v2() {
-		return two
-	}
-	return one
-}
 func (p *Provider) call(ctx context.Context, method, path string, body any) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -127,9 +133,6 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	}
 	req.SetBasicAuth("opencode", p.password)
 	req.Header.Set("Content-Type", "application/json")
-	if !p.v2() {
-		req.Header.Set("x-opencode-directory", url.PathEscape(p.workspace))
-	}
 	endpoint, _, _ := strings.Cut(path, "?")
 	r, err := p.client.Do(req)
 	if err != nil {
@@ -141,56 +144,56 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		return nil, err
 	}
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
-		// Native error bodies may include config, prompts or credentials.
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 		r.Body.Close()
-		return nil, &nativeHTTPError{method, endpoint, r.StatusCode}
+		return nil, &nativeHTTPError{method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
 	}
 	return r, nil
 }
 func (p *Provider) unwrap(v any) any {
-	if p.v2() {
-		return object(v)["data"]
-	}
-	return v
+	return object(v)["data"]
 }
 func (p *Provider) configure(base string) obj {
-	if p.v2() {
-		modelProvider := obj{
-			"name": "Local Demo", "package": "@opencode/ai/providers/openai-compatible",
-			"settings": obj{"baseURL": base}, "models": obj{"demo": obj{}},
-		}
+	if base == "" {
 		return obj{
-			"update": "disable", "model": "demo/demo", "share": "disabled", "automations": false,
-			"providers": obj{"demo": modelProvider},
+			"update": "disable", "share": "disabled", "automations": false,
 		}
 	}
 	modelProvider := obj{
-		"id": "demo", "name": "Local Demo", "npm": "@ai-sdk/openai-compatible", "env": []string{},
-		"options": obj{"apiKey": "local-demo", "baseURL": base},
-		"models":  obj{"demo": obj{"id": "demo", "name": "Local Demo", "limit": obj{"context": 100000, "output": 4096}}},
+		"name": "Local Demo", "package": "@opencode/ai/providers/openai-compatible",
+		"settings": obj{"baseURL": base}, "models": obj{"demo": obj{}},
 	}
 	return obj{
-		"model": "demo/demo", "small_model": "demo/demo", "autoupdate": false,
-		"enabled_providers": []string{"demo"}, "permission": "deny", "formatter": false, "lsp": false,
-		"provider": obj{"demo": modelProvider},
+		"update": "disable", "model": "demo/demo", "share": "disabled", "automations": false,
+		"providers": obj{"demo": modelProvider},
 	}
 }
 func startProvider(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker) (*Provider, error) {
+	return startProviderWithLogs(ctx, c, workspace, base, surfaces, nil)
+}
+func startProviderWithLogs(ctx context.Context, c Config, workspace, base string, surfaces *surfaceBroker, logs *nativeLogBuffer) (*Provider, error) {
 	if surfaces == nil {
-		return startProviderWithBridge(ctx, c, workspace, base, nil)
+		return startProviderWithBridgeAndLogs(ctx, c, workspace, base, nil, logs)
 	}
-	return startProviderWithBridge(ctx, c, workspace, base, surfaces.startNative)
+	return startProviderWithBridgeAndLogs(ctx, c, workspace, base, surfaces.startNative, logs)
 }
 func startProviderWithBridge(ctx context.Context, c Config, workspace, base string, bridge func(context.Context, *Provider) (string, string, error)) (*Provider, error) {
+	return startProviderWithBridgeAndLogs(ctx, c, workspace, base, bridge, nil)
+}
+func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, base string, bridge func(context.Context, *Provider) (string, string, error), logs *nativeLogBuffer) (*Provider, error) {
+	if logs == nil {
+		logs = newNativeLogBuffer()
+	}
 	p := &Provider{
 		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		logs: logs,
 		client: &http.Client{
 			Transport:     &http.Transport{MaxIdleConnsPerHost: 8},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	if c.Protocol != "v1" && c.Protocol != "v2" {
-		return nil, errors.New("unsupported native protocol")
+	if c.Protocol != "v2" {
+		return nil, errors.New("OpenCode V2 프로토콜만 지원합니다")
 	}
 	allowedEnv, err := externalEnvironment(c)
 	if err != nil {
@@ -226,6 +229,9 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 		}
 	} else if c.Management == "external" {
 		cfgpath = c.NativeConfig
+		if !filepath.IsAbs(cfgpath) {
+			cfgpath = filepath.Join(c.Profile, "config", cfgpath)
+		}
 		if info, err := os.Stat(cfgpath); err != nil || !info.Mode().IsRegular() {
 			return nil, errors.New("external Native config file is unavailable")
 		}
@@ -249,7 +255,13 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 		cfgpath = path
 	}
 	cmd := exec.CommandContext(ctx, c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
-	cmd.Dir = workspace
+	cmdDir := workspace
+	if cmdDir == "" {
+		cmdDir = filepath.Join(c.Profile, "home")
+	} else if info, statErr := os.Stat(cmdDir); statErr != nil || !info.IsDir() {
+		cmdDir = filepath.Join(c.Profile, "home")
+	}
+	cmd.Dir = cmdDir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 	var ownership sync.Mutex
 	group := 0
@@ -266,15 +278,34 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 		return err
 	}
 	cmd.WaitDelay = 3 * time.Second
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "OPENCODE_CONFIG=" + cfgpath, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_SHARE=1", "OPENCODE_DISABLE_FILEWATCHER=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", p.path("OPENCODE_SERVER_PASSWORD=", "OPENCODE_PASSWORD=") + p.password}
+	cmd.Stdout = p.logs
+	cmd.Stderr = p.logs
+	cmd.Env = []string{
+		"PATH=" + buildProviderPATH(c),
+		"LANG=C.UTF-8",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"OPENCODE_CONFIG=" + cfgpath,
+		"OPENCODE_DISABLE_AUTOUPDATE=1",
+		"OPENCODE_DISABLE_SHARE=1",
+		"OPENCODE_DISABLE_FILEWATCHER=1",
+		"OPENCODE_PASSWORD=" + p.password,
+	}
+	if !useProjectConfig(c) {
+		cmd.Env = append(cmd.Env,
+			"OPENCODE_DISABLE_MODELS_FETCH=1",
+			"OPENCODE_DISABLE_PROJECT_CONFIG=1",
+			"OPENCODE_DISABLE_CLAUDE_CODE=1",
+			"OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
+			"OPENCODE_DISABLE_LSP_DOWNLOAD=1",
+		)
+	}
 	cmd.Env = append(cmd.Env, allowedEnv...)
-	if bridge != nil && verified && c.PluginPolicy != "disabled" && (c.Management != "external" || c.PluginPolicy == "managed") {
+	if bridge != nil && c.PluginPolicy != "disabled" {
 		socketPath, secret, err := bridge(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		env, ready, err := prepareNativeWorkflowTools(c, socketPath, secret)
-		p.workflowTools = ready
+		env, err := prepareNativeSurfaceTool(c, socketPath, secret)
 		if err != nil {
 			return nil, err
 		}
@@ -287,13 +318,21 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 		probe, finish := context.WithTimeout(ctx, 10*time.Second)
 		check := exec.CommandContext(probe, c.Executable, "--version")
 		check.Env = cmd.Env
-		check.Dir = workspace
+		check.Dir = cmdDir
 		raw, err := check.Output()
 		finish()
-		reported := strings.TrimPrefix(strings.TrimSpace(string(raw)), "opencode v")
-		if err != nil || reported != c.Version {
-			return nil, errors.New("external CLI version differs from registration")
+		reported := strings.TrimSpace(string(raw))
+		reported = strings.TrimPrefix(reported, "opencode v")
+		reported = strings.TrimPrefix(reported, "v")
+		if err != nil || reported == "" {
+			return nil, errors.New("external CLI version could not be probed")
 		}
+		if c.Version != "" && compareSemver(reported, c.Version) < 0 {
+			return nil, errors.New("external CLI version is older than registered version")
+		}
+		// Allow forward in-place V2 upgrades (e.g. 2.4.3 -> 2.5.0)
+		c.Version = reported
+		p.Config.Version = reported
 	}
 	if verified || c.Management == "external" {
 		if err := bindNativeProfile(c); err != nil {
@@ -344,11 +383,14 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 		var health any
 		if health, err = p.health(probe); err == nil {
 			p.upstream = verified
-			reported := p.verifyNativeWorkflowVersion(health)
-			if c.Management != "" && reported != c.Version {
-				err = errors.New("Native server reported a different version")
+			reported := p.verifyNativeVersion(health)
+			if c.Management != "" && reported != "" && c.Version != "" && compareSemver(reported, c.Version) < 0 {
+				err = errors.New("Native server reported an older version than registered")
 			} else if c.Management == "external" {
 				err = p.verifyExternalAuthentication(probe)
+			}
+			if err == nil && reported != "" {
+				p.Config.Version = reported
 			}
 			if err != nil {
 				_ = cmd.Process.Kill()
@@ -369,7 +411,7 @@ func startProviderWithBridge(ctx context.Context, c Config, workspace, base stri
 	}
 }
 func (p *Provider) health(ctx context.Context) (any, error) {
-	return p.call(ctx, "GET", p.path("/global/health", "/api/info"), nil)
+	return p.call(ctx, "GET", "/api/info", nil)
 }
 
 type nativeModelSpeed struct {
@@ -382,6 +424,7 @@ type nativeCatalog struct {
 	speeds         map[string]nativeModelSpeed
 	variants       map[string][]string
 	models, agents []string
+	defaultModel   string
 }
 
 func (p *Provider) choices() nativeCatalog {
@@ -394,55 +437,43 @@ func (p *Provider) choices() nativeCatalog {
 }
 
 func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) {
-	v, err := p.call(ctx, "GET", p.path("/provider", "/api/model"), nil)
+	v, err := p.call(ctx, "GET", "/api/model", nil)
 	if err != nil {
 		return nil, err
 	}
-	if p.v2() && rows(p.unwrap(v)) == nil || !p.v2() && (rows(object(v)["all"]) == nil || rows(object(v)["connected"]) == nil) {
+	if rows(p.unwrap(v)) == nil {
 		return nil, errors.New("invalid native model catalog")
 	}
 	options := &nativeCatalog{models: p.modelChoices(v), agents: []string{}}
+	options.defaultModel = p.configuredDefaultModel(ctx)
+	if options.defaultModel != "" {
+		options.models = prioritizeModels(options.models, options.defaultModel)
+	} else {
+		options.models = prioritizeModels(options.models, "")
+	}
 	options.variants = map[string][]string{}
-	if p.v2() {
-		for _, raw := range rows(p.unwrap(v)) {
-			m := object(raw)
-			key := str(m["providerID"]) + "/" + str(m["id"])
-			if !slices.Contains(options.models, key) {
-				continue
-			}
-			if speed := object(object(m["experimental"])["speed"]); speed != nil {
-				base, id := str(speed["base"]), str(speed["id"])
-				if faster, ok := speed["faster"].(bool); ok && base != "" && id != "" {
-					if options.speeds == nil {
-						options.speeds = map[string]nativeModelSpeed{}
-					}
-					options.speeds[key] = nativeModelSpeed{base, id, faster}
+	for _, raw := range rows(p.unwrap(v)) {
+		m := object(raw)
+		key := str(m["providerID"]) + "/" + str(m["id"])
+		if !slices.Contains(options.models, key) {
+			continue
+		}
+		if speed := object(object(m["experimental"])["speed"]); speed != nil {
+			base, id := str(speed["base"]), str(speed["id"])
+			if faster, ok := speed["faster"].(bool); ok && base != "" && id != "" {
+				if options.speeds == nil {
+					options.speeds = map[string]nativeModelSpeed{}
 				}
-			}
-			for _, raw := range rows(m["variants"]) {
-				if id := str(object(raw)["id"]); id != "" {
-					options.variants[key] = append(options.variants[key], id)
-				}
+				options.speeds[key] = nativeModelSpeed{base, id, faster}
 			}
 		}
-	} else {
-		for _, raw := range rows(object(v)["all"]) {
-			m := object(raw)
-			for id, entry := range object(m["models"]) {
-				key := str(m["id"]) + "/" + id
-				if !slices.Contains(options.models, key) {
-					continue
-				}
-				for variant, raw := range object(object(entry)["variants"]) {
-					if object(raw)["disabled"] != true {
-						options.variants[key] = append(options.variants[key], variant)
-					}
-				}
-				slices.Sort(options.variants[key])
+		for _, raw := range rows(m["variants"]) {
+			if id := str(object(raw)["id"]); id != "" {
+				options.variants[key] = append(options.variants[key], id)
 			}
 		}
 	}
-	v, err = p.call(ctx, "GET", p.path("/agent", "/api/agent"), nil)
+	v, err = p.call(ctx, "GET", "/api/agent", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +486,7 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 		if m["hidden"] == true || m["mode"] == "subagent" {
 			continue
 		}
-		if id := str(m[p.path("name", "id")]); id != "" {
+		if id := str(m["id"]); id != "" {
 			options.agents = append(options.agents, id)
 		}
 	}
@@ -470,34 +501,73 @@ func (p *Provider) modelChoices(v any) []string {
 			return
 		}
 		id := provider + "/" + model
-		if p.NativeConfig != "" || id == "demo/demo" {
+		if p.NativeConfig != "" || os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1" || id == "demo/demo" {
 			ids = append(ids, id)
 		}
 	}
-	if p.v2() {
-		for _, x := range rows(p.unwrap(v)) {
-			m := object(x)
-			if m["enabled"] == true {
-				add(str(m["providerID"]), str(m["id"]))
-			}
-		}
-	} else {
-		connected := map[string]bool{}
-		for _, id := range rows(object(v)["connected"]) {
-			connected[str(id)] = true
-		}
-		for _, x := range rows(object(v)["all"]) {
-			m := object(x)
-			id := str(m["id"])
-			if connected[id] {
-				for key := range object(m["models"]) {
-					add(id, key)
-				}
-			}
+	for _, x := range rows(p.unwrap(v)) {
+		m := object(x)
+		if m["enabled"] == true {
+			add(str(m["providerID"]), str(m["id"]))
 		}
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
+}
+
+func (p *Provider) configuredDefaultModel(ctx context.Context) string {
+	// 1) Try live OpenCode V2 /api/config
+	if raw, err := p.call(ctx, "GET", "/api/config", nil); err == nil {
+		cfg := object(p.unwrap(raw))
+		if m := str(cfg["model"]); strings.Contains(m, "/") {
+			return m
+		}
+		if ref := nativeModel(cfg); ref != "" {
+			return ref
+		}
+	}
+	// 2) Fallback: read configured NativeConfig JSON if available
+	cfgPath := p.NativeConfig
+	if cfgPath != "" && !filepath.IsAbs(cfgPath) && p.Profile != "" {
+		cfgPath = filepath.Join(p.Profile, "config", cfgPath)
+	}
+	if cfgPath != "" {
+		if raw, err := os.ReadFile(cfgPath); err == nil {
+			var cfg map[string]any
+			if json.Unmarshal(raw, &cfg) == nil {
+				if m := str(cfg["model"]); strings.Contains(m, "/") {
+					return m
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// prioritizeModels places the provider's configured default model first,
+// followed by non-bundled custom provider models, then built-in free models.
+func prioritizeModels(models []string, defaultModel string) []string {
+	if len(models) <= 1 {
+		return models
+	}
+	out := slices.Clone(models)
+	rank := func(id string) int {
+		if defaultModel != "" && id == defaultModel {
+			return 0
+		}
+		if strings.HasPrefix(id, "opencode/") && strings.HasSuffix(id, "-free") {
+			return 2
+		}
+		return 1
+	}
+	slices.SortStableFunc(out, func(a, b string) int {
+		ra, rb := rank(a), rank(b)
+		if ra != rb {
+			return ra - rb
+		}
+		return strings.Compare(a, b)
+	})
+	return out
 }
 func nativeModel(m obj) string {
 	ref := object(m["model"])
@@ -518,7 +588,7 @@ func (p *Provider) inWorkspace(projectID string, w Workspace) *Provider {
 }
 func (p *Provider) list(ctx context.Context) ([]any, error) {
 	directory := url.QueryEscape(p.workspace)
-	path := p.path("/session?directory="+directory, "/api/session?directory="+directory+"&limit=100")
+	path := "/api/session?directory=" + directory + "&limit=100"
 	var all []any
 	cursors := map[string]bool{}
 	for {
@@ -536,9 +606,6 @@ func (p *Provider) list(ctx context.Context) ([]any, error) {
 			}
 		}
 		all = append(all, items...)
-		if !p.v2() {
-			break
-		}
 		cursor := object(v)["cursor"]
 		if cursor == nil {
 			break
@@ -565,7 +632,7 @@ func nativeID(value any) bool {
 	return id != "" && strings.TrimSpace(id) == id
 }
 func (p *Provider) activity(ctx context.Context) (map[string]string, error) {
-	raw, err := p.call(ctx, "GET", p.path("/session/status", "/api/session/active"), nil)
+	raw, err := p.call(ctx, "GET", "/api/session/active", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -584,13 +651,10 @@ func (p *Provider) activity(ctx context.Context) (map[string]string, error) {
 	return statuses, nil
 }
 func (p *Provider) sessionDirectory(m obj) string {
-	if p.v2() {
-		return str(object(m["location"])["directory"])
-	}
-	return str(m["directory"])
+	return str(object(m["location"])["directory"])
 }
 func (p *Provider) sessionPath(id string) string {
-	return p.path("/session/", "/api/session/") + url.PathEscape(id)
+	return "/api/session/" + url.PathEscape(id)
 }
 func (p *Provider) create(ctx context.Context, title, agent, model string) (obj, error) {
 	choices := p.choices()
@@ -598,11 +662,13 @@ func (p *Provider) create(ctx context.Context, title, agent, model string) (obj,
 		return nil, errors.New("unsupported model or agent")
 	}
 	provider, id, _ := strings.Cut(model, "/")
-	body := obj{"title": title, "agent": agent, "model": obj{"id": id, "providerID": provider}}
-	if p.v2() {
-		body["location"] = obj{"directory": p.workspace}
+	body := obj{
+		"title":    title,
+		"agent":    agent,
+		"model":    obj{"id": id, "providerID": provider},
+		"location": obj{"directory": p.workspace},
 	}
-	v, err := p.call(ctx, "POST", p.path("/session", "/api/session"), body)
+	v, err := p.call(ctx, "POST", "/api/session", body)
 	return object(p.unwrap(v)), err
 }
 func (p *Provider) prompt(ctx context.Context, id, text, agent, model string) error {
@@ -620,35 +686,19 @@ func (p *Provider) dispatchPrompt(ctx context.Context, id, text, agent, model, v
 
 func (p *Provider) dispatchNativeInput(ctx context.Context, id, text, agent, model, variant, messageID string, body obj, command string, files ...promptAttachment) (any, error) {
 	body["text"] = text
-	if !p.v2() {
-		body = obj{"parts": []obj{{"type": "text", "text": text}}}
-		if variant != "" {
-			body["variant"] = variant
-		}
-		if agent != "" {
-			body["agent"] = agent
-		}
-		if provider, id, ok := strings.Cut(model, "/"); ok {
-			body["model"] = obj{"providerID": provider, "modelID": id}
-		}
-	}
 	for _, file := range files {
 		uri := "data:" + file.Mime + ";base64," + file.Data
-		if p.v2() {
-			attachments := rows(body["files"])
-			body["files"] = append(attachments, obj{"name": file.Name, "uri": uri})
-		} else {
-			body["parts"] = append(body["parts"].([]obj), obj{"type": "file", "filename": file.Name, "mime": file.Mime, "url": uri})
-		}
+		attachments := rows(body["files"])
+		body["files"] = append(attachments, obj{"name": file.Name, "uri": uri})
 	}
 	if command != "" {
 		body["name"] = command
 		return p.call(ctx, "POST", p.sessionPath(id)+"/command", body)
 	}
 	if messageID != "" {
-		body[p.path("messageID", "id")] = messageID
+		body["id"] = messageID
 	}
-	return p.call(ctx, "POST", p.sessionPath(id)+p.path("/prompt_async", "/prompt"), body)
+	return p.call(ctx, "POST", p.sessionPath(id)+"/prompt", body)
 }
 
 type Message struct {
@@ -660,14 +710,12 @@ type Message struct {
 }
 
 func (p *Provider) messages(ctx context.Context, id string) ([]Message, error) {
-	v, err := p.call(ctx, "GET", p.sessionPath(id)+p.path("/message?limit=100", "/message?limit=100&order=desc"), nil)
+	v, err := p.call(ctx, "GET", p.sessionPath(id)+"/message?limit=100&order=desc", nil)
 	if err != nil {
 		return nil, err
 	}
 	items := rows(p.unwrap(v))
-	if p.v2() {
-		slices.Reverse(items)
-	}
+	slices.Reverse(items)
 	result := []Message{}
 	for _, item := range items {
 		if message, visible := p.messageProjection(object(item)); visible {
@@ -678,13 +726,8 @@ func (p *Provider) messages(ctx context.Context, id string) ([]Message, error) {
 }
 
 func (p *Provider) messageProjection(item obj) (Message, bool) {
-	info := object(item["info"])
-	parts := rows(item["parts"])
-	message := Message{ID: str(info["id"]), Role: str(info["role"])}
-	if p.v2() {
-		message = Message{ID: str(item["id"]), Role: str(item["type"]), Text: str(item["text"])}
-		parts = rows(item["content"])
-	}
+	message := Message{ID: str(item["id"]), Role: str(item["type"]), Text: str(item["text"])}
+	parts := rows(item["content"])
 	if message.Role != "user" && message.Role != "assistant" {
 		return Message{}, false
 	}
@@ -713,7 +756,7 @@ func (p *Provider) nativeMessage(ctx context.Context, session, id string) (obj, 
 }
 
 func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj)) error {
-	r, err := p.request(ctx, "GET", p.path("/global/event", "/api/event"), nil)
+	r, err := p.request(ctx, "GET", "/api/event", nil)
 	if err != nil {
 		return err
 	}
@@ -727,13 +770,6 @@ func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func
 		if line == "" {
 			var e obj
 			if len(lines) > 0 && json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil {
-				if !p.v2() {
-					directory, payload := e["directory"], object(e["payload"])
-					if payload != nil {
-						payload["directory"] = directory
-					}
-					e = payload
-				}
 				if e != nil {
 					onEvent(e)
 				}

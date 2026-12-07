@@ -13,12 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
 type importFilter map[string]map[string]bool
 
 type importState struct {
+	mu      sync.Mutex
 	filters map[string]importFilter
 	cursor  cipher.AEAD
 }
@@ -122,7 +124,7 @@ type importCursor struct {
 	Native   string
 }
 
-func (i importState) sealCursor(cursor importCursor) string {
+func (i *importState) sealCursor(cursor importCursor) string {
 	secret, _ := json.Marshal(cursor)
 	nonce := make([]byte, i.cursor.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
@@ -131,7 +133,7 @@ func (i importState) sealCursor(cursor importCursor) string {
 	return base64.RawURLEncoding.EncodeToString(i.cursor.Seal(nonce, nonce, secret, nil))
 }
 
-func (i importState) readCursor(value string, want importCursor) (string, bool) {
+func (i *importState) readCursor(value string, want importCursor) (string, bool) {
 	if value == "" {
 		return "", true
 	}
@@ -368,8 +370,25 @@ func (p *Provider) verifyImport(ctx context.Context, items []importSelection) (i
 var errImportPath = errors.New("native import directory changed")
 
 func (s *State) applyImport(p *Provider, selected importSelections) (obj, error) {
+	// Validate directories (which spawns git rev-parse) and execute the SQLite
+	// transaction outside State.mu; serialize concurrent imports via imports.mu.
+	s.imports.mu.Lock()
+	defer s.imports.mu.Unlock()
+
+	for _, dir := range selected.dirs {
+		path := selected.paths[dir]
+		if !path.matches(dir) {
+			return nil, errImportPath
+		}
+	}
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	existingRestricted := make(map[string]bool, len(s.imports.filters))
+	for wsID := range s.imports.filters {
+		existingRestricted[wsID] = true
+	}
+	s.mu.Unlock()
+
 	tx, err := s.registry.db.Begin()
 	if err != nil {
 		return nil, err
@@ -381,9 +400,6 @@ func (s *State) applyImport(p *Provider, selected importSelections) (obj, error)
 	projectsSeen := map[string]bool{}
 	for _, dir := range selected.dirs {
 		path := selected.paths[dir]
-		if !path.matches(dir) {
-			return nil, errImportPath
-		}
 		workspace, project, created, err := s.registry.registerWorkspaceTx(tx, token()[:24], dir, "", path.common)
 		if err != nil {
 			return nil, err
@@ -394,7 +410,7 @@ func (s *State) applyImport(p *Provider, selected importSelections) (obj, error)
 				return nil, err
 			}
 		}
-		if _, restricted := s.imports.filters[workspace]; created || restricted {
+		if created || existingRestricted[workspace] {
 			filtered[dir] = workspace
 			for _, row := range selected.sessions[dir] {
 				if _, err = tx.Exec("INSERT OR IGNORE INTO import_sessions(workspace,provider,native) VALUES(?,?,?)",
@@ -423,6 +439,15 @@ func (s *State) applyImport(p *Provider, selected importSelections) (obj, error)
 		return nil, err
 	}
 
+	// Warm branch cache outside State.mu so projectList() stays lock-free.
+	for _, pr := range projects {
+		for _, ws := range pr.Workspaces {
+			workspaceGitBranch(ws.Directory)
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for dir, workspace := range filtered {
 		scope := s.imports.filters[workspace]
 		if scope == nil {

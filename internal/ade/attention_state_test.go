@@ -16,7 +16,7 @@ func TestAttentionDeliveryOwnershipAndRecovery(t *testing.T) {
 		response int
 		want     int
 	}{
-		{"accepted", 200, 204}, {"unknown", 503, 409}, {"invalid", 400, 400},
+		{"accepted", 204, 204}, {"unknown", 503, 409}, {"invalid", 400, 400},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := newState()
@@ -36,13 +36,13 @@ func TestAttentionDeliveryOwnershipAndRecovery(t *testing.T) {
 			started, finish := make(chan struct{}), make(chan struct{})
 			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/session/ses_a":
-					writeJSON(w, obj{"id": "ses_a", "directory": ws.Directory})
-				case "/permission":
-					writeJSON(w, []obj{{"id": "per_1", "sessionID": "ses_a", "permission": "read", "patterns": []string{"/allowed"}}})
-				case "/question":
-					writeJSON(w, []obj{})
-				case "/permission/per_1/reply":
+				case "/api/session/ses_a":
+					writeJSON(w, obj{"data": obj{"id": "ses_a", "location": obj{"directory": ws.Directory}}})
+				case "/api/permission/request":
+					writeJSON(w, obj{"data": []obj{{"id": "per_1", "sessionID": "ses_a", "action": "read", "resources": []string{"/allowed"}}}})
+				case "/api/form":
+					writeJSON(w, obj{"data": []obj{}})
+				case "/api/session/ses_a/permission/per_1/reply":
 					if r.Method != http.MethodPost {
 						t.Errorf("unexpected method %s", r.Method)
 					}
@@ -51,14 +51,13 @@ func TestAttentionDeliveryOwnershipAndRecovery(t *testing.T) {
 					}
 					<-finish
 					w.WriteHeader(test.response)
-					writeJSON(w, true)
 				default:
 					t.Errorf("unexpected Native call %s", r.URL.Path)
 					http.NotFound(w, r)
 				}
 			}))
 			defer native.Close()
-			p := &Provider{Config: Config{ID: "p", Protocol: "v1", Profile: t.TempDir()}, epoch: "gen", address: native.URL, client: native.Client()}
+			p := &Provider{Config: Config{ID: "p", Protocol: "v2", Profile: t.TempDir()}, epoch: "gen", address: native.URL, client: native.Client()}
 			s.providers["p"] = p
 			s.controls = map[string]*providerControl{"p": {config: p.Config, lifecycle: "running"}}
 			s.health["p"] = Health{Process: true, API: true, Stream: true}

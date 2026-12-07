@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,11 +32,51 @@ type browserSession struct {
 // Only token hashes go into the Gateway's private database. The independent
 // daemon can keep working while the Gateway closes every stream of a revoked
 // browser. In-flight API requests share the same revocation signal.
+type cachedBrowserSession struct {
+	id      string
+	expires int64
+}
+
 type browserSessions struct {
-	db   *sql.DB
-	root string
-	mu   sync.Mutex
-	live map[string]map[*http.Request]context.CancelFunc
+	db          *sql.DB
+	root        string
+	mu          sync.Mutex
+	live        map[string]map[*http.Request]context.CancelFunc
+	cache       map[string]cachedBrowserSession
+	pairAttempt map[string][]time.Time
+}
+
+func (b *browserSessions) allowPairAttempt(remoteAddr string, now time.Time) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil || host == "" {
+		host = remoteAddr
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pairAttempt == nil {
+		b.pairAttempt = map[string][]time.Time{}
+	}
+	cutoff := now.Add(-time.Minute)
+	prev := b.pairAttempt[host]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= 10 {
+		b.pairAttempt[host] = kept
+		return false
+	}
+	b.pairAttempt[host] = append(kept, now)
+	if len(b.pairAttempt) > 256 {
+		for k, times := range b.pairAttempt {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(b.pairAttempt, k)
+			}
+		}
+	}
+	return true
 }
 
 func browserDigest(secret string) string {
@@ -52,12 +93,15 @@ func openBrowserSessions(root string) (*browserSessions, error) {
 	if err = file.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open("sqlite3", sqliteDSN(path))
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	b := &browserSessions{db: db, root: root, live: make(map[string]map[*http.Request]context.CancelFunc)}
+	if err = configureSQLite(db, 8); err != nil {
+		db.Close()
+		return nil, err
+	}
+	b := &browserSessions{db: db, root: root, live: make(map[string]map[*http.Request]context.CancelFunc), cache: make(map[string]cachedBrowserSession)}
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS browser_sessions(
 		id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
 		created INTEGER NOT NULL, expires INTEGER NOT NULL, legacy INTEGER NOT NULL)`)
@@ -119,6 +163,10 @@ func browserName(name, ua string) string {
 }
 
 func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
+	if !b.allowPairAttempt(r.RemoteAddr, time.Now()) {
+		http.Error(w, "페어링 시도가 너무 많습니다. 잠시 후 다시 시도하세요.", http.StatusTooManyRequests)
+		return
+	}
 	var in struct{ Code, Name string }
 	if !input(w, r, &in) {
 		return
@@ -180,18 +228,26 @@ func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (str
 		http.Error(w, "로그인이 필요합니다.", 401)
 		return "", nil, nil, false
 	}
+	digest := browserDigest(cookie.Value)
+	now := time.Now().Unix()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var id string
 	var expires int64
-	err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", browserDigest(cookie.Value), time.Now().Unix()).Scan(&id, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
-		http.Error(w, "로그인이 필요합니다.", 401)
-		return "", nil, nil, false
-	}
-	if err != nil {
-		http.Error(w, "브라우저 권한을 확인할 수 없습니다.", 503)
-		return "", nil, nil, false
+	if cached, ok := b.cache[digest]; ok && cached.expires > now {
+		id, expires = cached.id, cached.expires
+	} else {
+		delete(b.cache, digest)
+		err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", digest, now).Scan(&id, &expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "로그인이 필요합니다.", 401)
+			return "", nil, nil, false
+		}
+		if err != nil {
+			http.Error(w, "브라우저 권한을 확인할 수 없습니다.", 503)
+			return "", nil, nil, false
+		}
+		b.cache[digest] = cachedBrowserSession{id: id, expires: expires}
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), time.Unix(expires, 0))
 	if b.live[id] == nil {
@@ -215,6 +271,11 @@ func (b *browserSessions) revoke(ctx context.Context, id string) error {
 	defer b.mu.Unlock()
 	if _, err := b.db.ExecContext(ctx, "DELETE FROM browser_sessions WHERE id=?", id); err != nil {
 		return err
+	}
+	for digest, cached := range b.cache {
+		if cached.id == id {
+			delete(b.cache, digest)
+		}
 	}
 	for _, cancel := range b.live[id] {
 		cancel()

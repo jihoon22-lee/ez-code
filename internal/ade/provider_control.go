@@ -24,6 +24,7 @@ type providerControl struct {
 	done      chan struct{}
 	confirm   confirmation
 	invalid   string
+	logs      *nativeLogBuffer
 	// lifecycle, problem and lastSeen are published under State.mu.
 	catalogError       bool
 	lifecycle, problem string
@@ -56,6 +57,12 @@ func inactiveProvider(c Config) *Provider {
 	return &Provider{Config: c, epoch: token()[:16]}
 }
 
+func (s *State) control(id string) *providerControl {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.controls[id]
+}
+
 func (s *State) initProviders(ctx context.Context, configs []Config, workspace, model string) error {
 	if err := s.openProviderCache(); err != nil {
 		return err
@@ -67,7 +74,15 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 		if config.ID == "" || strings.ContainsAny(config.ID, "~/") || s.controls[config.ID] != nil {
 			return errors.New("invalid or duplicate provider ID")
 		}
-		c := &providerControl{config: config, lifecycle: "stopped"}
+		c := &providerControl{config: config, lifecycle: "stopped", logs: newNativeLogBuffer()}
+		if config.Protocol == "v1" {
+			c.invalid = "OpenCode V1(1.19.6) 지원은 v0.4.0에서 종료되었습니다. OpenCode V2 Provider를 사용하세요."
+			c.problem = c.invalid
+			p := inactiveProvider(config)
+			s.controls[config.ID] = c
+			s.providers[config.ID] = p
+			continue
+		}
 		path := filepath.Clean(config.Profile)
 		if real, err := filepath.EvalSymlinks(path); err == nil {
 			path = real
@@ -158,8 +173,11 @@ func (c *providerControl) readLaunchConfig() (Config, error) {
 	if count != 1 {
 		return c.config, errors.New("Provider 등록 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
-	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management || next.Version != c.config.Version {
-		return c.config, errors.New("등록 방식, 버전, 프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	if next.Profile != c.config.Profile || next.Protocol != c.config.Protocol || next.Management != c.config.Management {
+		return c.config, errors.New("등록 방식, 프로필 경로나 프로토콜 변경은 Daemon을 다시 시작하면 적용됩니다.")
+	}
+	if next.Version != c.config.Version && (c.config.Protocol != "v2" || compareSemver(next.Version, c.config.Version) < 0) {
+		return c.config, errors.New("버전 다운그레이드 또는 비호환 변경은 Daemon을 다시 시작하면 적용됩니다.")
 	}
 	if !filepath.IsAbs(next.Executable) {
 		return c.config, errors.New("실행 파일에 절대 경로가 필요합니다.")
@@ -185,11 +203,17 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	if err != nil {
 		return fail(nil, err.Error())
 	}
-	p, err := startProvider(runCtx, cfg, workspace, model, s.surfaces)
+	if c.logs == nil {
+		c.logs = newNativeLogBuffer()
+	}
+	p, err := startProviderWithLogs(runCtx, cfg, workspace, model, s.surfaces, c.logs)
 	if err != nil {
+		_, _ = c.logs.Write([]byte("[ez-code] provider start error: " + sanitizeSecrets(err.Error()) + "\n"))
 		msg := "OpenCode를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요."
 		if errors.Is(err, os.ErrNotExist) {
 			msg = "실행 파일 또는 프로필 설정 파일을 찾을 수 없습니다."
+		} else if detail := c.logs.LastLine(); detail != "" {
+			msg = msg + " (" + detail + ")"
 		}
 		return fail(nil, msg)
 	}
@@ -265,6 +289,7 @@ func (s *State) halt(c *providerControl, p *Provider) {
 	for key, row := range s.sessions {
 		if row.Provider == c.config.ID {
 			delete(s.live, key)
+			delete(s.liveReasoning, key)
 			delete(s.textParts, key)
 			delete(s.submitting, key)
 		}
@@ -273,7 +298,13 @@ func (s *State) halt(c *providerControl, p *Provider) {
 }
 func (s *State) closeProviders() {
 	s.background.Wait()
+	s.mu.Lock()
+	controls := make(map[string]*providerControl, len(s.controls))
 	for id, c := range s.controls {
+		controls[id] = c
+	}
+	s.mu.Unlock()
+	for id, c := range controls {
 		c.op.Lock()
 		c.admission.Lock()
 		s.mu.Lock()
@@ -298,7 +329,7 @@ func (s *State) providerList() []*Provider {
 
 // Read locks only the selected provider while a submit is being accepted.
 func (s *State) admit(w http.ResponseWriter, id string) (*Provider, func()) {
-	c := s.controls[id]
+	c := s.control(id)
 	if c == nil {
 		http.Error(w, "등록된 Provider를 선택하세요.", 400)
 		return nil, nil
@@ -400,7 +431,7 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 func (s *State) providerAction(rootCtx context.Context, workspace, model string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, action := r.PathValue("id"), r.PathValue("action")
-		c := s.controls[id]
+		c := s.control(id)
 		if c == nil || !slices.Contains([]string{"start", "stop", "restart"}, action) {
 			http.NotFound(w, r)
 			return

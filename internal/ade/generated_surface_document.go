@@ -16,14 +16,14 @@ import (
 
 const (
 	surfaceCatalogID   = "urn:ez-code:a2ui:catalog:v1"
-	surfaceNativeLimit = 24 << 10
-	surfaceAnswerLimit = 8 << 10
-	surfaceJSONDepth   = 8
+	surfaceNativeLimit = 64 << 10
+	surfaceAnswerLimit = 16 << 10
+	surfaceJSONDepth   = 10
 )
 
 var (
 	errSurfaceDocument = errors.New("invalid generated surface document")
-	surfaceFieldID     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+	surfaceFieldID     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 )
 
 type surfaceSection struct {
@@ -75,7 +75,7 @@ func surfaceLabel(value string) bool {
 }
 
 func (doc surfaceDocument) validHeader() bool {
-	return surfaceLabel(doc.Title) && strings.TrimSpace(doc.Fallback) != "" && surfaceText(doc.Fallback, 4096, true)
+	return surfaceLabel(doc.Title) && strings.TrimSpace(doc.Fallback) != "" && surfaceText(doc.Fallback, 8192, true)
 }
 
 func (doc surfaceDocument) valid() bool {
@@ -84,9 +84,9 @@ func (doc surfaceDocument) valid() bool {
 	}
 	switch doc.Kind {
 	case "panel":
-		return doc.Columns == nil && doc.Rows == nil && doc.Sections == nil && doc.Fields == nil && (doc.Layout == "" || doc.Layout == "row" || doc.Layout == "column") && len(doc.Blocks) > 0 && len(doc.Blocks) <= 12 && !slices.ContainsFunc(doc.Blocks, func(block surfaceBlock) bool { return !block.valid() })
+		return doc.Columns == nil && doc.Rows == nil && doc.Sections == nil && doc.Fields == nil && (doc.Layout == "" || doc.Layout == "row" || doc.Layout == "column") && len(doc.Blocks) > 0 && len(doc.Blocks) <= 16 && !slices.ContainsFunc(doc.Blocks, func(block surfaceBlock) bool { return !block.valid() })
 	case "table":
-		if len(doc.Columns) == 0 || len(doc.Columns) > 8 || len(doc.Rows) == 0 || len(doc.Rows) > 24 || doc.Sections != nil || doc.Fields != nil {
+		if len(doc.Columns) == 0 || len(doc.Columns) > 12 || len(doc.Rows) == 0 || len(doc.Rows) > 80 || doc.Sections != nil || doc.Fields != nil {
 			return false
 		}
 		for _, label := range doc.Columns {
@@ -106,17 +106,17 @@ func (doc surfaceDocument) valid() bool {
 		}
 		return true
 	case "review":
-		if len(doc.Sections) == 0 || len(doc.Sections) > 12 || doc.Columns != nil || doc.Rows != nil || doc.Fields != nil {
+		if len(doc.Sections) == 0 || len(doc.Sections) > 16 || doc.Columns != nil || doc.Rows != nil || doc.Fields != nil {
 			return false
 		}
 		for _, section := range doc.Sections {
-			if !surfaceLabel(section.Title) || strings.TrimSpace(section.Text) == "" || !surfaceText(section.Text, 4096, true) {
+			if !surfaceLabel(section.Title) || strings.TrimSpace(section.Text) == "" || !surfaceText(section.Text, 8192, true) {
 				return false
 			}
 		}
 		return true
 	case "form":
-		if len(doc.Fields) == 0 || len(doc.Fields) > 8 || doc.Columns != nil || doc.Rows != nil || doc.Sections != nil {
+		if len(doc.Fields) == 0 || len(doc.Fields) > 16 || doc.Columns != nil || doc.Rows != nil || doc.Sections != nil {
 			return false
 		}
 		fields := map[string]bool{}

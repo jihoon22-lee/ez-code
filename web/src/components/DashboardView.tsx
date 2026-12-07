@@ -1,0 +1,403 @@
+import { useMemo } from "react";
+import {
+  Activity,
+  Bell,
+  Folder,
+  FolderPlus,
+  GitBranch,
+  MessageSquarePlus,
+  Pin,
+  Plus,
+  Server,
+  Settings2,
+} from "lucide-react";
+import type { Session } from "../lib/types";
+import { cn, formatRelativeTime, isRunningStatus, shortPath, statusMeta, workspaceLabel } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
+import { useUI } from "../store/ui-store";
+import { Badge, Button, EmptyState } from "../ui/primitives";
+import { AttentionCard } from "./AttentionCard";
+
+export function DashboardView() {
+  const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+  const sessions = useAppStore((s) => s.sessions);
+  const attention = useAppStore((s) => s.attention);
+
+  const mainView = useUI((s) => s.mainView);
+  const collection = useUI((s) => s.collection);
+  const pinnedSessions = useUI((s) => s.pinnedSessions);
+  const openSession = useUI((s) => s.openSession);
+  const openDraftSession = useUI((s) => s.openDraftSession);
+  const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
+  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
+  const openProviders = useUI((s) => s.openProviders);
+  const setAttentionOpen = useUI((s) => s.setAttentionOpen);
+  const attentionOpen = useUI((s) => s.attentionOpen);
+
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
+
+  const activeSessions = useMemo(() => sessions.filter((s) => !s.archived), [sessions]);
+  const runningSessions = useMemo(() => activeSessions.filter((s) => isRunningStatus(s.status)), [activeSessions]);
+  const attentionSessions = useMemo(
+    () => activeSessions.filter((s) => s.attention.permissions + s.attention.questions > 0),
+    [activeSessions],
+  );
+  const pinnedList = useMemo(() => activeSessions.filter((s) => pinnedSessions[s.key]), [activeSessions, pinnedSessions]);
+  const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running"), [providers]);
+
+  // Collection mode (Running / Attention / Pinned)
+  if (mainView === "collection") {
+    const title =
+      collection === "running" ? "실행 중인 세션" : collection === "attention" ? "응답이 필요한 요청" : "고정된 세션";
+    const items =
+      collection === "running" ? runningSessions : collection === "attention" ? attentionSessions : pinnedList;
+    const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
+
+    return (
+      <div className="h-full overflow-y-auto px-5 py-6 max-w-4xl mx-auto space-y-5">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[20px] font-bold text-text">{title}</h1>
+            <p className="text-[12.5px] text-dim mt-0.5 tabular-nums">
+              {collection === "attention" ? `${attention.length}건 대기 중` : `${items.length}개 세션`}
+            </p>
+          </div>
+          {collection === "attention" && attention.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => setAttentionOpen(true)}>
+              <Bell size={14} /> 요청함 모달 ({attention.length})
+            </Button>
+          )}
+        </div>
+        {collection === "attention" ? (
+          attention.length === 0 ? (
+            <EmptyState
+              icon={<Bell size={18} />}
+              title="응답이 필요한 요청이 없습니다"
+              description="에이전트가 권한 승인이나 질문을 보내면 여기에서 바로 승인·거절할 수 있습니다."
+              action={
+                <Button variant="primary" onClick={() => openDraftSession()}>
+                  <Plus size={14} /> 새 세션 시작
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-3">
+              {attention.map((item) => (
+                <AttentionCard
+                  key={`${item.session}:${item.kind}:${item.id}`}
+                  item={item}
+                  hotkeyEnabled={!attentionOpen && item.kind === "permission" && item.id === firstPermissionId}
+                  onOpenSession={() => openSession(item.session)}
+                />
+              ))}
+            </div>
+          )
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={collection === "running" ? <Activity size={18} /> : <Pin size={18} />}
+            title={`${title}이 없습니다`}
+            description="새 세션을 시작하거나 사이드바에서 프로젝트를 탐색해 보세요."
+            action={
+              <Button variant="primary" onClick={() => openDraftSession()}>
+                <Plus size={14} /> 새 세션 시작
+              </Button>
+            }
+          />
+        ) : (
+          <div className="space-y-2">
+            {items.map((s) => (
+              <SessionRowCard
+                key={s.key}
+                session={s}
+                projectName={projectMap.get(s.project)?.name ?? s.project}
+                providerName={providerMap.get(s.provider)?.name ?? s.provider}
+                onOpen={() => openSession(s.key)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full overflow-y-auto px-5 py-6">
+      <div className="max-w-4xl mx-auto space-y-6">
+        {/* Hero Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[22px] font-bold text-text tracking-tight">전체 프로젝트</h1>
+            <div className="flex flex-wrap items-center gap-2 mt-1 text-[12px] text-dim tabular-nums">
+              <span>프로젝트 {projects.length}</span>
+              <span>·</span>
+              <span>세션 {activeSessions.length}</span>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={openProviders}
+                className="inline-flex items-center gap-1 hover:text-text cursor-pointer"
+              >
+                <span className={cn("h-2 w-2 rounded-full", onlineProviders.length > 0 ? "bg-success" : "bg-danger")} />
+                <span>OpenCode {onlineProviders.length}/{providers.length} 실행 중</span>
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setAddProjectOpen(true)}>
+              <FolderPlus size={14} /> 프로젝트 등록
+            </Button>
+            <Button variant="primary" onClick={() => openDraftSession()} disabled={projects.length === 0 || onlineProviders.length === 0}>
+              <MessageSquarePlus size={14} /> 새 세션
+            </Button>
+          </div>
+        </div>
+
+        {/* Provider Offline Warning */}
+        {onlineProviders.length === 0 && (
+          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-warning/10 border border-warning/35 text-[12.5px]">
+            <div className="flex items-center gap-2 text-warning">
+              <Server size={15} />
+              <span>실행 중인 OpenCode Provider가 없습니다. Provider를 시작하거나 새로 등록하세요.</span>
+            </div>
+            <Button size="xs" variant="secondary" onClick={openProviders}>
+              Provider 관리
+            </Button>
+          </div>
+        )}
+
+        {/* Priority Section: Needs Attention (Inline Actionable Cards!) */}
+        {attention.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-input flex items-center gap-1.5 tabular-nums">
+                <Bell size={13} /> 응답 필요 ({attention.length})
+              </h2>
+              <Button size="xs" variant="ghost" onClick={() => setAttentionOpen(true)}>
+                요청함 모두 보기
+              </Button>
+            </div>
+            <div className="space-y-2">
+              {attention.slice(0, 3).map((item) => (
+                <AttentionCard
+                  key={`${item.session}:${item.kind}:${item.id}`}
+                  item={item}
+                  onOpenSession={() => openSession(item.session)}
+                />
+              ))}
+              {attention.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setAttentionOpen(true)}
+                  className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
+                >
+                  + {attention.length - 3}건 더 보기
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Priority Section: Running Now */}
+        {runningSessions.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-running flex items-center gap-1.5">
+              <Activity size={13} /> 실행 중 ({runningSessions.length})
+            </h2>
+            <div className="space-y-1.5">
+              {runningSessions.map((s) => (
+                <SessionRowCard
+                  key={s.key}
+                  session={s}
+                  projectName={projectMap.get(s.project)?.name ?? s.project}
+                  providerName={providerMap.get(s.provider)?.name ?? s.provider}
+                  onOpen={() => openSession(s.key)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Projects Grid */}
+        <section className="space-y-2.5">
+          <h2 className="text-[12px] font-semibold uppercase tracking-wider text-faint">프로젝트</h2>
+          {projects.length === 0 ? (
+            <EmptyState
+              icon={<Folder size={18} />}
+              title="첫 프로젝트를 등록해 보세요"
+              description="로컬 Git 저장소나 폴더를 등록하면 여러 OpenCode 에이전트를 동시에 실행할 수 있습니다."
+              action={
+                <Button variant="primary" onClick={() => setAddProjectOpen(true)}>
+                  <FolderPlus size={14} /> 프로젝트 등록
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {projects.map((p) => {
+                const pSessions = activeSessions.filter((s) => s.project === p.id);
+                const pRunning = pSessions.filter((s) => isRunningStatus(s.status)).length;
+                const pPending = pSessions.reduce((a, s) => a + s.attention.permissions + s.attention.questions, 0);
+                const pErrors = pSessions.filter((s) => s.status === "failed").length;
+                const lastUpdated = pSessions[0]?.updated;
+
+                return (
+                  <div
+                    key={p.id}
+                    className="rounded-lg bg-panel border border-border hover:border-border2 p-3.5 flex flex-col justify-between gap-3 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Folder size={15} className="text-folder shrink-0" />
+                          <span className="font-semibold text-[14px] text-text truncate">{p.name}</span>
+                        </div>
+                        <div className="text-[11.5px] font-mono text-faint mt-1 truncate" title={p.directory}>
+                          {shortPath(p.directory)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          title="프로젝트 설정"
+                          onClick={() => setProjectSettingsId(p.id)}
+                        >
+                          <Settings2 size={13} />
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => openDraftSession(p.id)}
+                          disabled={onlineProviders.length === 0}
+                        >
+                          <Plus size={12} /> 세션
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Worktrees & Active Badges (only non-zero status badges shown!) */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {p.workspaces.map((ws) => (
+                        <Badge key={ws.id} className="font-mono text-[10.5px]">
+                          <GitBranch size={10} />
+                          {workspaceLabel(ws, p.name)}
+                        </Badge>
+                      ))}
+                      {pRunning > 0 && (
+                        <Badge className="text-status-running bg-status-running/12 border-status-running/30">
+                          실행 {pRunning}
+                        </Badge>
+                      )}
+                      {pPending > 0 && (
+                        <Badge className="text-status-input bg-status-input/12 border-status-input/30">
+                          응답 대기 {pPending}
+                        </Badge>
+                      )}
+                      {pErrors > 0 && (
+                        <Badge className="text-danger bg-danger/12 border-danger/30">
+                          오류 {pErrors}
+                        </Badge>
+                      )}
+                      <span className="ml-auto text-[11px] text-faint tabular-nums">
+                        세션 {pSessions.length}{lastUpdated ? ` · ${formatRelativeTime(lastUpdated)}` : ""}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Recent Sessions (hidden when 0 projects to avoid double EmptyState stack) */}
+        {projects.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="text-[12px] font-semibold uppercase tracking-wider text-faint">최근 세션</h2>
+            {activeSessions.length === 0 ? (
+              <EmptyState
+                icon={<MessageSquarePlus size={18} />}
+                title="첫 세션을 시작해 보세요"
+                description="프롬프트를 바로 입력해 코드 분석, 수정, 리뷰 세션을 즉시 시작할 수 있습니다."
+                action={
+                  <Button variant="primary" onClick={() => openDraftSession()} disabled={onlineProviders.length === 0}>
+                    <Plus size={14} /> 새 세션 시작
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="space-y-1.5">
+                {activeSessions.slice(0, 10).map((s) => (
+                  <SessionRowCard
+                    key={s.key}
+                    session={s}
+                    projectName={projectMap.get(s.project)?.name ?? s.project}
+                    providerName={providerMap.get(s.provider)?.name ?? s.provider}
+                    onOpen={() => openSession(s.key)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SessionRowCard({
+  session,
+  projectName,
+  providerName,
+  onOpen,
+}: {
+  session: Session;
+  projectName: string;
+  providerName: string;
+  onOpen: () => void;
+}) {
+  const meta = statusMeta(session.status, session.offline);
+  const pending = session.attention.permissions + session.attention.questions;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-panel border border-border hover:border-border2 hover:bg-panel2/60 transition-colors text-left cursor-pointer"
+    >
+      <span
+        className={cn(
+          "h-2 w-2 rounded-full shrink-0",
+          meta.dotClass,
+          isRunningStatus(session.status) && !session.offline && "ez-living-dot",
+        )}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-medium text-text truncate">{session.title || "제목 없는 세션"}</div>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-faint mt-0.5">
+          <span className="text-dim">{projectName}</span>
+          <span>·</span>
+          <span className="font-mono">{providerName}</span>
+          {session.model && (
+            <>
+              <span>·</span>
+              <span className="font-mono truncate max-w-[200px]">{session.model}</span>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        {pending > 0 && (
+          <Badge className="text-status-input bg-status-input/12 border-status-input/30">
+            응답 {pending}
+          </Badge>
+        )}
+        <Badge className={meta.badgeClass}>{meta.label}</Badge>
+        {session.updated > 0 && (
+          <span className="text-[11px] text-faint hidden sm:inline">{formatRelativeTime(session.updated)}</span>
+        )}
+      </div>
+    </button>
+  );
+}

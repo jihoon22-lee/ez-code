@@ -48,25 +48,27 @@ type terminalSession struct {
 type terminalFactory func(Workspace, uint16, uint16) (terminalProcess, error)
 
 type terminalRegistry struct {
-	mu       sync.Mutex
-	epoch    string
-	spawn    terminalFactory
-	entries  map[string]*terminalSession
-	shutdown bool
+	mu           sync.Mutex
+	epoch        string
+	spawn        terminalFactory
+	entries      map[string]*terminalSession
+	starting     int
+	startingByWS map[string]int
+	shutdown     bool
 }
 
 func newTerminalRegistry(epoch string, spawn terminalFactory) *terminalRegistry {
-	return &terminalRegistry{epoch: epoch, spawn: spawn, entries: map[string]*terminalSession{}}
+	return &terminalRegistry{epoch: epoch, spawn: spawn, entries: map[string]*terminalSession{}, startingByWS: map[string]int{}}
 }
 
 func (r *terminalRegistry) start(project string, workspace Workspace, session string, cols, rows uint16) (terminalView, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.shutdown {
+		r.mu.Unlock()
 		return terminalView{}, errTerminalClosed
 	}
 
-	active, scoped := 0, 0
+	active, scoped := r.starting, r.startingByWS[workspace.ID]
 	for _, terminal := range r.entries {
 		view := terminal.snapshot()
 		if isTerminalActive(view) {
@@ -77,11 +79,29 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session st
 		}
 	}
 	if active >= terminalActiveLimit || scoped >= terminalWorkspaceLimit {
+		r.mu.Unlock()
 		return terminalView{}, errTerminalLimit
 	}
+	r.starting++
+	r.startingByWS[workspace.ID]++
+	r.mu.Unlock()
+
 	process, err := r.spawn(workspace, cols, rows)
+
+	r.mu.Lock()
+	r.starting--
+	r.startingByWS[workspace.ID]--
+	if r.startingByWS[workspace.ID] <= 0 {
+		delete(r.startingByWS, workspace.ID)
+	}
 	if err != nil {
+		r.mu.Unlock()
 		return terminalView{}, err
+	}
+	if r.shutdown {
+		r.mu.Unlock()
+		_ = process.Close()
+		return terminalView{}, errTerminalClosed
 	}
 	id := token()[:24]
 	view := terminalView{ID: id, Epoch: r.epoch, Project: project, Workspace: workspace.ID,
@@ -90,6 +110,7 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session st
 		wake: make(chan struct{}), done: make(chan struct{})}
 	r.entries[id] = terminal
 	go terminal.run(r.trim)
+	r.mu.Unlock()
 	return view, nil
 }
 

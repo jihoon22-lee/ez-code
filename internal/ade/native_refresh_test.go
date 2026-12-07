@@ -33,24 +33,24 @@ func TestWorkspaceRefreshKeepsNewerNativeEvents(t *testing.T) {
 			s := newState()
 			ws := Workspace{ID: "ws", Directory: dir}
 			s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
-			p := (&Provider{Config: Config{ID: "v1"}}).inWorkspace("project", ws)
-			session := obj{"id": "ses_one", "title": "Before", "directory": dir}
+			p := (&Provider{Config: Config{ID: "v2", Protocol: "v2"}}).inWorkspace("project", ws)
+			session := obj{"id": "ses_one", "title": "Before", "location": obj{"directory": dir}}
 			s.save(p, session, "idle", nil)
 			started, release := make(chan struct{}), make(chan struct{})
 			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/session":
-					writeJSON(w, []obj{session})
-				case "/session/status":
+				case "/api/session":
+					writeJSON(w, obj{"data": []obj{session}})
+				case "/api/session/active":
 					close(started)
 					select {
 					case <-release:
 					case <-r.Context().Done():
 						return
 					}
-					writeJSON(w, obj{})
-				case "/permission", "/question":
-					writeJSON(w, []obj{})
+					writeJSON(w, obj{"data": obj{}})
+				case "/api/permission/request", "/api/form":
+					writeJSON(w, obj{"data": []obj{}})
 				default:
 					t.Errorf("unexpected Native request %s", r.URL.Path)
 					http.NotFound(w, r)
@@ -64,19 +64,19 @@ func TestWorkspaceRefreshKeepsNewerNativeEvents(t *testing.T) {
 			go func() { done <- s.reconcileProject(ctx, p) }()
 			waitForRefresh(t, started)
 			if remove {
-				s.nativeEvent(ctx, p, obj{"type": "session.deleted", "properties": obj{"info": session}})
+				s.nativeEvent(ctx, p, obj{"type": "session.deleted", "data": obj{"info": session}})
 			} else {
-				s.nativeEvent(ctx, p, obj{"type": "session.status", "properties": obj{"sessionID": "ses_one", "status": obj{"type": "busy"}}})
-				s.nativeEvent(ctx, p, obj{"type": "session.updated", "properties": obj{
-					"info": obj{"id": "ses_one", "directory": dir, "title": "After"},
+				s.nativeEvent(ctx, p, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
+				s.nativeEvent(ctx, p, obj{"type": "session.updated", "data": obj{
+					"info": obj{"id": "ses_one", "location": obj{"directory": dir}, "title": "After"},
 				}})
 			}
 			close(release)
 			if err := waitForRefresh(t, done); err != nil {
 				t.Fatal(err)
 			}
-			row, exists := s.sessions["v1~ses_one"]
-			if remove && exists || !remove && (!exists || row.Status != "busy" || row.Title != "After") {
+			row, exists := s.sessions["v2~ses_one"]
+			if remove && exists || !remove && (!exists || row.Status != "running" || row.Title != "After") {
 				t.Fatalf("REST replaced newer Native events: %+v, present=%t", row, exists)
 			}
 		})
@@ -89,17 +89,17 @@ func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 	second := Workspace{ID: "second", Directory: t.TempDir()}
 	s.projects["first"] = Project{ID: "first", Directory: first.Directory, Workspaces: []Workspace{first}}
 	s.projects["second"] = Project{ID: "second", Directory: second.Directory, Workspaces: []Workspace{second}}
-	p := &Provider{Config: Config{ID: "v1"}}
+	p := &Provider{Config: Config{ID: "v2", Protocol: "v2"}}
 	s.providers[p.ID] = p
-	session := obj{"id": "ses_second", "title": "Second", "directory": second.Directory}
-	s.save(p.inWorkspace("second", second), session, "busy", nil)
+	session := obj{"id": "ses_second", "title": "Second", "location": obj{"directory": second.Directory}}
+	s.save(p.inWorkspace("second", second), session, "running", nil)
 
 	stream := make(chan obj)
 	listCalls := make(chan string, 8)
 	block, release := make(chan struct{}), make(chan struct{})
 	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/global/event":
+		case "/api/event":
 			w.Header().Set("Content-Type", "text/event-stream")
 			flusher := w.(http.Flusher)
 			flusher.Flush()
@@ -113,7 +113,7 @@ func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 					flusher.Flush()
 				}
 			}
-		case "/session":
+		case "/api/session":
 			dir := r.URL.Query().Get("directory")
 			listCalls <- dir
 			select {
@@ -126,14 +126,14 @@ func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 			default:
 			}
 			if dir == second.Directory {
-				writeJSON(w, []obj{session})
+				writeJSON(w, obj{"data": []obj{session}})
 			} else {
-				writeJSON(w, []obj{})
+				writeJSON(w, obj{"data": []obj{}})
 			}
-		case "/session/status":
-			writeJSON(w, obj{"ses_second": obj{"type": "busy"}})
-		case "/permission", "/question":
-			writeJSON(w, []obj{})
+		case "/api/session/active":
+			writeJSON(w, obj{"data": obj{"ses_second": obj{"type": "running"}}})
+		case "/api/permission/request", "/api/form":
+			writeJSON(w, obj{"data": []obj{}})
 		default:
 			t.Errorf("unexpected Native request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -159,7 +159,7 @@ func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 					return
 				}
 			}
-			next := s.wake
+			next := s.broker.nextSignal()
 			s.mu.Unlock()
 			select {
 			case <-next:
@@ -173,25 +173,24 @@ func TestProviderMonitorDeliversTextWhileTargetedRefreshWaits(t *testing.T) {
 	send := func(dir, kind string, data obj) {
 		t.Helper()
 		select {
-		case stream <- obj{"directory": dir, "payload": obj{"type": kind, "properties": data}}:
+		case stream <- obj{"type": kind, "location": obj{"directory": dir}, "data": data}:
 		case <-time.After(3 * time.Second):
 			t.Fatalf("native monitor did not read %s", kind)
 		}
 	}
-	send(first.Directory, "session.created", obj{"info": obj{"id": "ses_first", "directory": first.Directory}})
+	send(first.Directory, "session.created", obj{"info": obj{"id": "ses_first", "location": obj{"directory": first.Directory}}})
 	if dir := waitForRefresh(t, listCalls); dir != first.Directory {
 		t.Fatalf("refreshed unrelated workspace %q", dir)
 	}
-	send(second.Directory, "message.part.updated", obj{"part": obj{"sessionID": "ses_second", "id": "part", "type": "text"}})
-	send(second.Directory, "message.part.delta", obj{"sessionID": "ses_second", "messageID": "message", "partID": "part", "field": "text", "delta": "streaming"})
+	send(second.Directory, "session.text.delta", obj{"sessionID": "ses_second", "assistantMessageID": "message", "delta": "streaming"})
 	waitEvent("text-delta", func(event Event) bool {
-		return event.Key == "v1~ses_second" && strings.Contains(string(event.Data), "streaming")
+		return event.Key == "v2~ses_second" && strings.Contains(string(event.Data), "streaming")
 	})
 	close(release)
 }
 
 func TestUnregisterRejectsMalformedNativeSnapshots(t *testing.T) {
-	for _, protocol := range []string{"v1", "v2"} {
+	for _, protocol := range []string{"v2"} {
 		for _, tc := range []struct {
 			name, endpoint string
 			value          any
@@ -294,13 +293,13 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 			s := newState()
 			ws := Workspace{ID: "ws", Directory: dir}
 			s.projects["project"] = Project{ID: "project", Directory: dir, Workspaces: []Workspace{ws}}
-			p := (&Provider{Config: Config{ID: "v1"}}).inWorkspace("project", ws)
-			s.save(p, obj{"id": "ses_one", "title": "Cached", "directory": dir}, "idle", nil)
+			p := (&Provider{Config: Config{ID: "v2", Protocol: "v2"}}).inWorkspace("project", ws)
+			s.save(p, obj{"id": "ses_one", "title": "Cached", "location": obj{"directory": dir}}, "idle", nil)
 			var calls atomic.Int32
 			native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				switch r.URL.Path {
-				case "/session":
+				case "/api/session":
 					if mode == "replaced-during-list" {
 						if err := os.Rename(dir, filepath.Join(parent, "moved")); err != nil {
 							t.Error(err)
@@ -309,11 +308,11 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 							t.Error(err)
 						}
 					}
-					writeJSON(w, []obj{})
-				case "/session/status":
-					writeJSON(w, obj{})
-				case "/permission", "/question":
-					writeJSON(w, []obj{})
+					writeJSON(w, obj{"data": []obj{}})
+				case "/api/session/active":
+					writeJSON(w, obj{"data": obj{}})
+				case "/api/permission/request", "/api/form":
+					writeJSON(w, obj{"data": []obj{}})
 				default:
 					http.NotFound(w, r)
 				}
@@ -330,7 +329,7 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			_, cached := s.sessions["v1~ses_one"]
+			_, cached := s.sessions["v2~ses_one"]
 			if cached != (mode != "present") || mode == "missing" && calls.Load() != 0 {
 				t.Fatalf("cached session present=%t Native GETs=%d", cached, calls.Load())
 			}

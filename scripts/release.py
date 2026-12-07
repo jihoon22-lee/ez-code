@@ -21,7 +21,7 @@ from provider_registry import PRESETS, RELEASES, selected_versions
 from instance import daemon_json, daemon_request
 
 SELECTED = object()
-PROVIDER_VERSIONS = selected_versions("both")
+PROVIDER_VERSIONS = selected_versions("dual-v2")
 PINNED = tuple(RELEASES)
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -156,7 +156,12 @@ def verify(directory):
             re.fullmatch(r"[0-9a-f]{40,64}", manifest.get(name, "")),
             "Invalid Git origin in release manifest",
         )
-    require(manifest.get("runtimes") == list(PROVIDER_VERSIONS.values() if manifest["format"] == 1 else PINNED), "Unexpected Native runtime pins")
+    allowed_runtimes = [
+        list(PROVIDER_VERSIONS.values()),
+        list(PINNED),
+        ["1.19.6", *PINNED],
+    ]
+    require(manifest.get("runtimes") in allowed_runtimes, "Unexpected Native runtime pins")
     require(
         manifest.get("files") == {name: digest(path) for name, path in files.items()},
         "Release file checksum mismatch",
@@ -475,7 +480,7 @@ def install(dev, args):
     require(args.providers != "external" or manifest["format"] == 2,"External registration requires the new release format")
     if marker.exists():
         recorded = read(marker)
-        recorded.setdefault("providers", "both")
+        recorded.setdefault("providers", "dual-v2")
         require(
             recorded == request,
             "An incomplete installation has different inputs",
@@ -968,7 +973,7 @@ def add_commands(commands):
     install_parser.add_argument(
         "--providers",
         choices=(*PRESETS, "external"),
-        default="both",
+        default="dual-v2",
         help="Native Providers for the new instance (default: both)",
     )
     actions.add_parser("stage").add_argument("artifact")

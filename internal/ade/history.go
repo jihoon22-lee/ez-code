@@ -100,27 +100,10 @@ func historyMessageID(id string) bool {
 }
 
 func (p *Provider) historyItemID(item obj, session string) string {
-	if p.v2() {
-		if owner, present := item["sessionID"]; present && owner != session {
-			return ""
-		}
-		return str(item["id"])
-	}
-	info := object(item["info"])
-	if info["sessionID"] != session {
+	if owner, present := item["sessionID"]; present && owner != session {
 		return ""
 	}
-	id := str(info["id"])
-	for _, value := range rows(item["parts"]) {
-		part := object(value)
-		if owner, present := part["sessionID"]; present && owner != session {
-			return ""
-		}
-		if parent, present := part["messageID"]; present && parent != id {
-			return ""
-		}
-	}
-	return id
+	return str(item["id"])
 }
 
 func (p *Provider) historyPage(ctx context.Context, session string, cursor historyCursor, limit int, timeline bool) ([]historyMessage, historyCursor, error) {
@@ -128,14 +111,10 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 	defer cancel()
 	path := p.sessionPath(session) + "/message"
 	query := url.Values{"limit": {strconv.Itoa(limit)}}
-	if p.v2() {
-		if cursor.Native == "" {
-			query.Set("order", "desc")
-		} else {
-			query.Set("cursor", cursor.Native)
-		}
-	} else if cursor.Native != "" {
-		query.Set("before", cursor.Native)
+	if cursor.Native == "" {
+		query.Set("order", "desc")
+	} else {
+		query.Set("cursor", cursor.Native)
 	}
 	response, err := p.request(ctx, http.MethodGet, path+"?"+query.Encode(), nil)
 	if err != nil {
@@ -155,37 +134,30 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 	}
 
 	var older historyCursor
-	if p.v2() {
-		cursorFields := object(object(value)["cursor"])
-		if cursorFields == nil {
+	cursorFields := object(object(value)["cursor"])
+	if cursorFields == nil {
+		return nil, historyCursor{}, errors.New("invalid native history continuation")
+	}
+	if candidate := cursorFields["next"]; candidate != nil {
+		next, ok := candidate.(string)
+		if !ok || !historyNativeCursor(next) {
 			return nil, historyCursor{}, errors.New("invalid native history continuation")
 		}
-		if candidate := cursorFields["next"]; candidate != nil {
-			next, ok := candidate.(string)
-			if !ok || !historyNativeCursor(next) {
-				return nil, historyCursor{}, errors.New("invalid native history continuation")
-			}
-			if len(items) == limit {
-				older.Native = next
-			}
+		if len(items) == limit {
+			older.Native = next
 		}
-		if len(items) == 0 && cursor.Native != "" {
-			// V2 returns an empty page both at EOF and if the anchor was
-			// deleted. Only the latter invalidates an otherwise valid cursor.
-			if _, err := p.nativeMessage(ctx, session, cursor.Anchor); err != nil {
-				if nativeStatus(err) == http.StatusNotFound {
-					return nil, historyCursor{}, errHistoryCursor
-				}
-				return nil, historyCursor{}, err
+	}
+	if len(items) == 0 && cursor.Native != "" {
+		// V2 returns an empty page both at EOF and if the anchor was
+		// deleted. Only the latter invalidates an otherwise valid cursor.
+		if _, err := p.nativeMessage(ctx, session, cursor.Anchor); err != nil {
+			if nativeStatus(err) == http.StatusNotFound {
+				return nil, historyCursor{}, errHistoryCursor
 			}
-		}
-		slices.Reverse(items)
-	} else {
-		older.Native, err = v1HistoryCursor(response.Header, path)
-		if err != nil {
 			return nil, historyCursor{}, err
 		}
 	}
+	slices.Reverse(items)
 	if older.Native != "" {
 		if len(items) == 0 || older.Native == cursor.Native {
 			return nil, historyCursor{}, errors.New("invalid native history continuation")
@@ -210,45 +182,6 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 		}
 	}
 	return messages, older, nil
-}
-
-// V1 sends the same cursor in both headers. Use the legacy Link only as
-// a source for the opaque token, never as a request URL.
-func v1HistoryCursor(headers http.Header, path string) (string, error) {
-	const invalid = "invalid native history continuation"
-	if cursor := headers.Get("X-Next-Cursor"); cursor != "" {
-		if !historyNativeCursor(cursor) {
-			return "", errors.New(invalid)
-		}
-		return cursor, nil
-	}
-	for _, header := range headers.Values("Link") {
-		for _, link := range strings.Split(header, ",") {
-			urlPart, attributes, found := strings.Cut(strings.TrimSpace(link), ">")
-			if !found || !strings.HasPrefix(urlPart, "<") {
-				continue
-			}
-			attrs := strings.Split(attributes, ";")
-			next := slices.ContainsFunc(attrs, func(attr string) bool {
-				name, value, ok := strings.Cut(strings.TrimSpace(attr), "=")
-				return ok && strings.EqualFold(name, "rel") && strings.Trim(value, `"`) == "next"
-			})
-			if !next {
-				continue
-			}
-			address, err := url.Parse(urlPart[1:])
-			if err != nil || address.EscapedPath() != path || address.User != nil || address.Fragment != "" ||
-				(address.Scheme != "" && address.Scheme != "http" && address.Scheme != "https") {
-				return "", errors.New(invalid)
-			}
-			query, err := url.ParseQuery(address.RawQuery)
-			if err != nil || len(query["before"]) != 1 || !historyNativeCursor(query.Get("before")) {
-				return "", errors.New(invalid)
-			}
-			return query.Get("before"), nil
-		}
-	}
-	return "", nil
 }
 
 func (s *State) historyReady(key string) (historyContext, *Provider, cipher.AEAD, uint64, bool) {
@@ -330,6 +263,16 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 				nativeError(w, err)
 			}
 			return
+		}
+		if s.searchIndex != nil && len(messages) > 0 {
+			s.mu.Lock()
+			sessTitle := s.sessions[scope.Key].Title
+			s.mu.Unlock()
+			plain := make([]Message, len(messages))
+			for i, hm := range messages {
+				plain[i] = hm.Message
+			}
+			go s.searchIndex.indexMessages(scope.Key, scope.Project, sessTitle, plain)
 		}
 		result := obj{"messages": messages, "revision": revision, "epoch": scope.Epoch}
 		if older.Native != "" {

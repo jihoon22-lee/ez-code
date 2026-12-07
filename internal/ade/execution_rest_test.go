@@ -23,37 +23,6 @@ func executionRESTProvider(t *testing.T, protocol string, handler http.HandlerFu
 	return p, row
 }
 
-func TestExecutionRESTV1Projection(t *testing.T) {
-	p, row := executionRESTProvider(t, "v1", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/session/ses_parent/message" || r.URL.Query().Get("limit") != "32" {
-			t.Errorf("unexpected request %s %s", r.Method, r.URL)
-		}
-		fmt.Fprint(w, `[
-		  {"info":{"id":"msg_user","sessionID":"ses_parent","role":"user","time":{"created":1}},"parts":[]},
-		  {"info":{"id":"msg_assistant","sessionID":"ses_parent","role":"assistant","time":{"created":2,"completed":8}},"parts":[
-		    {"id":"prt_step","sessionID":"ses_parent","messageID":"msg_assistant","type":"step-start"},
-		    {"id":"prt_tool","sessionID":"ses_parent","messageID":"msg_assistant","type":"tool","callID":"call_1","tool":"read","state":{"status":"error","time":{"start":3,"end":6}}},
-		    {"id":"prt_text","sessionID":"ses_parent","messageID":"msg_assistant","type":"text","text":"filtered"},
-		    {"id":"prt_finish","sessionID":"ses_parent","messageID":"msg_assistant","type":"step-finish","reason":"stop"}
-		  ]}
-		]`)
-	})
-	events, err := p.executionHistory(context.Background(), row)
-	if err != nil || len(events) != 4 {
-		t.Fatalf("history length %d, error %v", len(events), err)
-	}
-	wantTimes := []float64{2, 6, 8, 8}
-	for i, event := range events {
-		if event["source"] != "rest" || event["created"] != wantTimes[i] {
-			t.Fatalf("event %d = %#v", i, event)
-		}
-	}
-	tool := object(object(events[1]["properties"])["part"])
-	if tool["id"] != "prt_tool" || object(tool["state"])["status"] != "error" || events[3]["type"] != "message.updated" {
-		t.Fatalf("wrong native evidence %#v", events)
-	}
-}
-
 func TestExecutionRESTV2Projection(t *testing.T) {
 	p, row := executionRESTProvider(t, "v2", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

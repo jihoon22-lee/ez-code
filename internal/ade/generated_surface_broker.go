@@ -26,7 +26,7 @@ const (
 	surfaceRetained         = 256
 	surfaceMessageLimit     = 4
 	surfaceLifetime         = 30 * 24 * time.Hour
-	surfaceFormLifetime     = 3 * time.Minute
+	surfaceFormLifetime     = 30 * time.Minute
 )
 
 var (
@@ -44,17 +44,18 @@ type surfaceOwner struct {
 }
 
 type generatedSurface struct {
-	Call     string `json:"call,omitempty"`
-	ID       string `json:"id"`
-	Session  string `json:"session"`
-	Message  string `json:"message"`
-	Kind     string `json:"kind"`
-	Title    string `json:"title"`
-	Fallback string `json:"fallback"`
-	State    string `json:"state"`
-	Created  int64  `json:"created"`
-	Version  string `json:"version,omitempty"`
-	Messages []obj  `json:"messages"`
+	Call     string           `json:"call,omitempty"`
+	ID       string           `json:"id"`
+	Session  string           `json:"session"`
+	Message  string           `json:"message"`
+	Kind     string           `json:"kind"`
+	Title    string           `json:"title"`
+	Fallback string           `json:"fallback"`
+	State    string           `json:"state"`
+	Created  int64            `json:"created"`
+	Version  string           `json:"version,omitempty"`
+	Document *surfaceDocument `json:"document,omitempty"`
+	Messages []obj            `json:"messages"`
 }
 
 type pendingSurface struct {
@@ -107,9 +108,6 @@ func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, s
 	}
 	secret := token()
 	mux := http.NewServeMux()
-	if b.state.workflows != nil {
-		b.registerNativeWorkflowRoutes(mux, p, secret, b.state.workflows.nativeAdmission())
-	}
 	mux.Handle("POST /native/surfaces", b.nativeHandler(p, secret))
 	server := &http.Server{
 		Handler: mux, ConnContext: surfaceConnContext, ReadHeaderTimeout: 3 * time.Second,
@@ -240,20 +238,16 @@ func (p *Provider) verifySurfaceCall(ctx context.Context, owner surfaceOwner, re
 	if err != nil {
 		return "", err
 	}
-	role := object(message["info"])["role"]
-	parts := rows(message["parts"])
-	if p.v2() {
-		role, parts = message["type"], rows(message["content"])
-	}
+	role, parts := message["type"], rows(message["content"])
 	if role != "assistant" {
 		return "", errors.New("native surface message is not an assistant message")
 	}
 	verified := ""
 	for _, raw := range parts {
 		part := object(raw)
-		if part["type"] == "tool" && part[p.path("tool", "name")] == "ez_surface" &&
+		if part["type"] == "tool" && part["name"] == "ez_surface" &&
 			object(part["state"])["status"] == "running" {
-			call := str(part[p.path("callID", "id")])
+			call := str(part["id"])
 			if call == "" || (request.Call != "" && request.Call != call) {
 				continue
 			}
@@ -394,24 +388,40 @@ func (b *surfaceBroker) hasPending(project, workspace string) bool {
 
 func (b *surfaceBroker) admit(ctx context.Context, p *Provider, epoch string, owner surfaceOwner, request nativeSurfaceRequest) (generatedSurface, *pendingSurface, error) {
 	b.state.mu.Lock()
-	defer b.state.mu.Unlock()
 	current, issuer, ok := b.ownerLocked(owner.Session)
-	if !ok || current != owner || issuer != p || !b.currentProvider(p) || p.epoch != epoch || ctx.Err() != nil || b.state.registry == nil {
+	valid := ok && current == owner && issuer == p && b.currentProvider(p) && p.epoch == epoch && ctx.Err() == nil && b.state.registry != nil
+	b.state.mu.Unlock()
+	if !valid {
 		return generatedSurface{}, nil, errors.New("generated surface scope changed")
 	}
 	doc := request.Document
 	surface := generatedSurface{ID: "surface-" + token()[:24], Session: owner.Session, Message: request.Message, Call: request.Call,
 		Kind: doc.Kind, Title: doc.Title, Fallback: doc.Fallback, State: "ready", Created: time.Now().UnixMilli()}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if doc.Kind == "form" && !b.canPend(owner) {
-		return generatedSurface{}, nil, errSurfaceLimit
+	if doc.Kind == "form" {
+		b.mu.Lock()
+		allowed := b.canPend(owner)
+		b.mu.Unlock()
+		if !allowed {
+			return generatedSurface{}, nil, errSurfaceLimit
+		}
 	}
+	// Run SQLite write transaction outside State.mu and surfaceBroker.mu.
 	if err := b.writeSurface(owner, epoch, request.Call, surface, doc); err != nil {
 		return generatedSurface{}, nil, err
 	}
+	b.state.mu.Lock()
+	defer b.state.mu.Unlock()
+	current, issuer, ok = b.ownerLocked(owner.Session)
+	if !ok || current != owner || issuer != p || !b.currentProvider(p) || p.epoch != epoch || ctx.Err() != nil {
+		return generatedSurface{}, nil, errors.New("generated surface scope changed")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	var pending *pendingSurface
 	if doc.Kind == "form" {
+		if !b.canPend(owner) {
+			return generatedSurface{}, nil, errSurfaceLimit
+		}
 		surface.State, surface.Version = "pending", token()[:32]
 		pending = &pendingSurface{surface: surface, owner: owner, issuer: p, epoch: epoch, doc: doc, ctx: ctx,
 			answer: make(chan map[string]string, 1)}
@@ -521,7 +531,9 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 		} else if !doc.valid() {
 			return nil, errSurfaceDocument
 		}
+		docCopy := doc
 		item.Session, item.Kind, item.Title, item.Fallback = owner.Session, doc.Kind, doc.Title, doc.Fallback
+		item.Document = &docCopy
 		item.Messages = generatedSurfaceMessages(item.ID, doc, false)
 		indices[item.ID] = len(surfaces)
 		surfaces = append(surfaces, item)
@@ -540,6 +552,8 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 				continue
 			}
 			item := active.surface
+			docCopy := active.doc
+			item.Document = &docCopy
 			item.Messages = generatedSurfaceMessages(item.ID, active.doc, true)
 			if index, ok := indices[id]; ok {
 				surfaces[index] = item

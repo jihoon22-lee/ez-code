@@ -1,0 +1,380 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
+import { api, ApiError } from "../lib/api";
+import { buildFormReply, buildPermissionReply } from "../lib/contracts";
+import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
+import { cn } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
+import { toast } from "../store/toast-store";
+import { Badge, Button, Input } from "../ui/primitives";
+
+function conditionMatches(actual: unknown, cond: AttentionCondition): boolean {
+  let match = false;
+  if (Array.isArray(actual)) {
+    match = typeof cond.value === "string" && actual.includes(cond.value);
+  } else {
+    match = actual === cond.value;
+  }
+  return cond.op === "eq" ? match : !match;
+}
+
+function isFieldVisible(field: AttentionField, values: Record<string, unknown>): boolean {
+  if (field.hidden) return false;
+  if (!field.when || field.when.length === 0) return true;
+  return field.when.every((cond) => {
+    if (!(cond.key in values)) return false;
+    return conditionMatches(values[cond.key], cond);
+  });
+}
+
+function initialValues(fields: AttentionField[] | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const field of fields ?? []) {
+    if (field.hidden || field.type === "external") continue;
+    if (field.default !== undefined) {
+      out[field.key] = field.default;
+    } else if (field.type === "boolean") {
+      out[field.key] = false;
+    } else if (field.type === "multiselect" || field.multiple) {
+      out[field.key] = [];
+    }
+  }
+  return out;
+}
+
+export function AttentionCard({
+  item,
+  inline,
+  hotkeyEnabled,
+  onOpenSession,
+}: {
+  item: AttentionItem;
+  inline?: boolean;
+  hotkeyEnabled?: boolean;
+  onOpenSession?: () => void;
+}) {
+  const projects = useAppStore((s) => s.projects);
+  const sessions = useAppStore((s) => s.sessions);
+  const refreshAttention = useAppStore((s) => s.refreshAttention);
+
+  const [values, setValues] = useState<Record<string, unknown>>(() => initialValues(item.fields));
+  const [customInput, setCustomInput] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setValues(initialValues(item.fields));
+    setCustomInput({});
+  }, [item.id, item.version]);
+
+  const projectName = projects.find((p) => p.id === item.project)?.name ?? item.project;
+  const sessionTitle = sessions.find((s) => s.key === item.session)?.title ?? item.session;
+
+  const visibleFields = useMemo(
+    () => (item.fields ?? []).filter((f) => isFieldVisible(f, values)),
+    [item.fields, values],
+  );
+  const hasExternalField = useMemo(
+    () => visibleFields.some((f) => f.type === "external"),
+    [visibleFields],
+  );
+
+  async function submitReply(body: Record<string, unknown>) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api(
+        `/api/sessions/${encodeURIComponent(item.session)}/attention/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}`,
+        { method: "POST", body },
+      );
+      await refreshAttention();
+    } catch (err) {
+      toast("응답 전송 실패", "error", err instanceof ApiError ? err.message : undefined);
+      await refreshAttention();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitFormAnswers() {
+    const answers: Record<string, unknown> = {};
+    for (const field of visibleFields) {
+      if (field.type === "external") continue;
+      let val = values[field.key];
+      const custom = customInput[field.key]?.trim();
+      if (field.type === "multiselect" || field.multiple) {
+        const list = Array.isArray(val) ? [...(val as string[])] : [];
+        if (custom && !list.includes(custom)) list.push(custom);
+        if (list.length > 0 || field.required) {
+          answers[field.key] = list;
+        }
+        continue;
+      }
+      if (field.type === "number" || field.type === "integer") {
+        if (val === undefined || val === "") continue;
+        const parsed = Number(val);
+        if (Number.isNaN(parsed)) {
+          toast(`${field.title}: 올바른 숫자를 입력하세요`, "error");
+          return;
+        }
+        answers[field.key] = field.type === "integer" ? Math.trunc(parsed) : parsed;
+        continue;
+      }
+      if (field.type === "boolean") {
+        answers[field.key] = Boolean(val);
+        continue;
+      }
+      const strVal = custom || (val !== undefined && val !== null ? String(val) : "");
+      if (strVal !== "" || field.required) {
+        answers[field.key] = strVal;
+      }
+    }
+    void submitReply(buildFormReply(item, "answer", answers) as unknown as Record<string, unknown>);
+  }
+
+  const decisions = item.decisions && item.decisions.length > 0 ? item.decisions : ["once", "always", "reject"];
+
+  // Keyboard triage shortcuts (Y = once, A = always, N = reject) for the top active permission card
+  useEffect(() => {
+    if (!hotkeyEnabled || item.kind !== "permission") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === "y" && decisions.includes("once")) {
+        e.preventDefault();
+        void submitReply(buildPermissionReply(item, "once") as unknown as Record<string, unknown>);
+      } else if (key === "a" && decisions.includes("always")) {
+        e.preventDefault();
+        void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>);
+      } else if (key === "n" && decisions.includes("reject")) {
+        e.preventDefault();
+        void submitReply(buildPermissionReply(item, "reject") as unknown as Record<string, unknown>);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hotkeyEnabled, item, decisions, busy]);
+
+  return (
+    <div className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-2 min-w-0">
+          <span className="mt-0.5 text-status-input shrink-0">
+            {item.kind === "permission" ? <ShieldAlert size={16} /> : <HelpCircle size={16} />}
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[13px] font-semibold text-text">
+                {item.title || (item.kind === "permission" ? "권한 승인 요청" : "에이전트 질문")}
+              </span>
+              {!inline && (
+                <Badge className="text-[10.5px]">
+                  {projectName} · {sessionTitle}
+                </Badge>
+              )}
+              {item.status && item.status !== "pending" && (
+                <Badge className="text-[10.5px]">{item.status}</Badge>
+              )}
+            </div>
+          </div>
+        </div>
+        {!inline && onOpenSession && (
+          <Button size="xs" variant="ghost" onClick={onOpenSession}>
+            세션 열기
+          </Button>
+        )}
+      </div>
+
+      {item.resources && item.resources.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {item.resources.map((res) => (
+            <code key={res} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[11.5px] font-mono text-text break-all">
+              {res}
+            </code>
+          ))}
+        </div>
+      )}
+
+      {visibleFields.length > 0 && (
+        <div className="space-y-3">
+          {visibleFields.map((field) => {
+            if (field.type === "external") {
+              return (
+                <div
+                  key={field.key}
+                  className="flex items-start gap-2 rounded-md bg-warning/10 border border-warning/35 px-3 py-2 text-[12px] text-warning"
+                >
+                  <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold">{field.title}</div>
+                    {field.description && <div className="text-dim mt-0.5">{field.description}</div>}
+                    <div className="text-[11px] text-dim mt-1">
+                      외부 인증/연동 액션은 보안상 웹에서 자동 실행할 수 없습니다. 거절하거나 Native 클라이언트에서 확인하세요.
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            const current = values[field.key];
+            const isMulti = field.type === "multiselect" || field.multiple;
+
+            if (field.type === "boolean") {
+              return (
+                <label key={field.key} className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(current)}
+                    onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.checked }))}
+                    className="mt-1 accent-accent"
+                  />
+                  <div>
+                    <div className="text-[12.5px] font-medium text-text">{field.title}</div>
+                    {field.description && <div className="text-[11.5px] text-dim">{field.description}</div>}
+                  </div>
+                </label>
+              );
+            }
+
+            if (field.options && field.options.length > 0) {
+              return (
+                <div key={field.key} className="space-y-1.5">
+                  <div className="text-[12px] font-medium text-text">
+                    {field.title}
+                    {field.required && <span className="text-danger ml-1">*</span>}
+                  </div>
+                  {field.description && <div className="text-[11.5px] text-dim whitespace-pre-wrap">{field.description}</div>}
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {field.options.map((opt) => {
+                      const optVal = opt.value ?? opt.label;
+                      const selected = isMulti
+                        ? Array.isArray(current) && current.includes(optVal)
+                        : current === optVal;
+                      return (
+                        <button
+                          key={optVal}
+                          type="button"
+                          onClick={() => {
+                            setValues((prev) => {
+                              if (isMulti) {
+                                const list = Array.isArray(prev[field.key]) ? [...(prev[field.key] as string[])] : [];
+                                const idx = list.indexOf(optVal);
+                                if (idx >= 0) list.splice(idx, 1);
+                                else list.push(optVal);
+                                return { ...prev, [field.key]: list };
+                              }
+                              return { ...prev, [field.key]: optVal };
+                            });
+                          }}
+                          className={cn(
+                            "text-left px-3 py-2 rounded-md border transition-colors cursor-pointer",
+                            selected
+                              ? "bg-accent/14 border-accent text-text"
+                              : "bg-panel2/60 border-border hover:border-border2 text-dim",
+                          )}
+                        >
+                          <div className="text-[12.5px] font-medium text-text">{opt.label}</div>
+                          {opt.description && <div className="text-[11.5px] text-dim mt-0.5">{opt.description}</div>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {field.custom && (
+                    <Input
+                      value={customInput[field.key] ?? ""}
+                      onChange={(e) => setCustomInput((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      placeholder={field.placeholder ?? "직접 입력 (선택)…"}
+                      className="mt-1"
+                    />
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <div key={field.key} className="space-y-1">
+                <label className="text-[12px] font-medium text-text">
+                  {field.title}
+                  {field.required && <span className="text-danger ml-1">*</span>}
+                </label>
+                {field.description && <div className="text-[11.5px] text-dim">{field.description}</div>}
+                <Input
+                  type={field.type === "number" || field.type === "integer" ? "number" : "text"}
+                  step={field.type === "integer" ? "1" : "any"}
+                  value={current !== undefined && current !== null ? String(current) : ""}
+                  onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                  placeholder={field.placeholder ?? "답변 입력…"}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {item.kind === "permission" ? (
+          <>
+            {decisions.includes("once") && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy}
+                onClick={() => void submitReply(buildPermissionReply(item, "once") as unknown as Record<string, unknown>)}
+              >
+                <Check size={13} /> 이번만 허용
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] opacity-80">[Y]</kbd>}
+              </Button>
+            )}
+            {decisions.includes("always") && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>)}
+              >
+                항상 허용{item.saveResources && item.saveResources.length > 0 ? ` (${item.saveResources[0]})` : ""}
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[A]</kbd>}
+              </Button>
+            )}
+            {decisions.includes("reject") && (
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => void submitReply(buildPermissionReply(item, "reject") as unknown as Record<string, unknown>)}
+              >
+                <X size={13} /> 거절
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] opacity-80">[N]</kbd>}
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            {!hasExternalField && (
+              <Button size="sm" variant="primary" disabled={busy} onClick={submitFormAnswers}>
+                <Check size={13} /> 답변 보내기
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void submitReply(buildFormReply(item, "reject") as unknown as Record<string, unknown>)}
+            >
+              취소/거절
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

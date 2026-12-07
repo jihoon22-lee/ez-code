@@ -10,14 +10,30 @@ import (
 // end is an offset in the browser's UTF-16 string. The existing Text field stays
 // canonical for receipts and old clients, including messages with mixed parts.
 type conversationPart struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Call   string `json:"call,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Status string `json:"status,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	Path   string `json:"path,omitempty"`
-	End    int    `json:"end,omitempty"`
+	ID         string         `json:"id"`
+	Kind       string         `json:"kind"`
+	Call       string         `json:"call,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	Title      string         `json:"title,omitempty"`
+	Status     string         `json:"status,omitempty"`
+	Detail     string         `json:"detail,omitempty"`
+	Path       string         `json:"path,omitempty"`
+	Input      map[string]any `json:"input,omitempty"`
+	Output     string         `json:"output,omitempty"`
+	Error      string         `json:"error,omitempty"`
+	Diff       string         `json:"diff,omitempty"`
+	DurationMs int64          `json:"durationMs,omitempty"`
+	End        int            `json:"end,omitempty"`
+}
+
+type messageUsage struct {
+	Input      int64   `json:"input,omitempty"`
+	Output     int64   `json:"output,omitempty"`
+	Reasoning  int64   `json:"reasoning,omitempty"`
+	CacheRead  int64   `json:"cacheRead,omitempty"`
+	CacheWrite int64   `json:"cacheWrite,omitempty"`
+	Total      int64   `json:"total,omitempty"`
+	Cost       float64 `json:"cost,omitempty"`
 }
 
 func clippedText(text string, limit int) string {
@@ -33,7 +49,68 @@ func clippedText(text string, limit int) string {
 type historyMessage struct {
 	Created int64 `json:"created,omitempty"`
 	Message
-	Parts []conversationPart `json:"parts,omitempty"`
+	Model  string             `json:"model,omitempty"`
+	Finish string             `json:"finish,omitempty"`
+	Usage  *messageUsage      `json:"usage,omitempty"`
+	Parts  []conversationPart `json:"parts,omitempty"`
+}
+
+func boundedToolInput(args obj) map[string]any {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make(map[string]any, min(len(args), 16))
+	count := 0
+	for k, v := range args {
+		if count >= 16 {
+			break
+		}
+		count++
+		switch val := v.(type) {
+		case string:
+			out[k] = clippedText(val, 8192)
+		case float64, bool:
+			out[k] = val
+		case []any:
+			out[k] = "[" + strconv.Itoa(len(val)) + " items]"
+		case map[string]any:
+			out[k] = "{...}"
+		}
+	}
+	return out
+}
+
+func extractMessageUsage(info obj) *messageUsage {
+	tokens := object(info["tokens"])
+	cost, hasCost := info["cost"].(float64)
+	if len(tokens) == 0 && !hasCost {
+		return nil
+	}
+	u := &messageUsage{Cost: cost}
+	intField := func(m obj, k string) int64 {
+		if v, ok := m[k].(float64); ok {
+			return int64(v)
+		}
+		return 0
+	}
+	u.Input = intField(tokens, "input")
+	u.Output = intField(tokens, "output")
+	u.Reasoning = intField(tokens, "reasoning")
+	u.Total = intField(tokens, "total")
+	if cache := object(tokens["cache"]); cache != nil {
+		u.CacheRead = intField(cache, "read")
+		u.CacheWrite = intField(cache, "write")
+	} else {
+		u.CacheRead = intField(tokens, "cacheRead")
+		u.CacheWrite = intField(tokens, "cacheWrite")
+	}
+	if u.Total == 0 {
+		u.Total = u.Input + u.Output + u.Reasoning + u.CacheRead + u.CacheWrite
+	}
+	if u.Total == 0 && u.Cost == 0 {
+		return nil
+	}
+	return u
 }
 
 func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage, bool) {
@@ -42,45 +119,78 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 	if !timeline {
 		return message, ok
 	}
-	info, parts := object(item["info"]), rows(item["parts"])
-	if p.v2() {
-		info, parts = item, rows(item["content"])
-	}
+	info, parts := item, rows(item["content"])
 	if n, ok := object(info["time"])["created"].(float64); ok {
 		message.Created = int64(n)
 	}
 	if !ok {
-		if !p.v2() {
-			return historyMessage{}, false
-		}
 		kind := str(item["type"])
 		switch kind {
-		case "idle", "shell", "compaction":
+		// Suppress internal idle outcome rows from rendering as phantom chat bubbles;
+		// session status already displays completion/failure cleanly.
+		case "shell", "compaction":
 		default:
 			return historyMessage{}, false
 		}
 		message.Message = Message{ID: str(item["id"]), Role: "event"}
 		part := conversationPart{ID: message.ID, Kind: kind, Status: str(item["status"])}
 		switch kind {
-		case "idle":
-			part.Status = str(item["outcome"])
 		case "shell":
 			part.Name = clippedText(str(item["command"]), 1024)
-			part.Detail = clippedText(str(item["output"]), 8192)
+			part.Detail = clippedText(str(item["output"]), 16384)
+			part.Output = part.Detail
 		case "compaction":
-			part.Detail = clippedText(str(item["summary"]), 8192)
+			part.Detail = clippedText(str(item["summary"]), 16384)
 		}
 		message.Parts = []conversationPart{part}
+		return message, true
+	}
+	if message.Role == "user" {
+		// Preserve user file/image attachments and workspace references in history.
+		for i, raw := range parts {
+			part := object(raw)
+			kind := str(part["type"])
+			if kind != "file" && kind != "image" && kind != "agent" && kind != "skill" {
+				continue
+			}
+			id := str(part["id"])
+			if id == "" {
+				id = "user-part-" + strconv.Itoa(i)
+			}
+			name := str(part["filename"])
+			if name == "" {
+				name = str(part["name"])
+			}
+			path := str(object(part["source"])["uri"])
+			if path == "" {
+				path = str(part["path"])
+			}
+			message.Parts = append(message.Parts, conversationPart{
+				ID:     id,
+				Kind:   kind,
+				Name:   clippedText(name, 240),
+				Path:   clippedText(path, 2048),
+				Detail: clippedText(str(part["mime"]), 120),
+			})
+		}
 		return message, true
 	}
 	if message.Role != "assistant" {
 		return message, true
 	}
-	end, budget := 0, 32768
-	if p.v2() {
-		for _, r := range str(item["text"]) {
-			end += utf16.RuneLen(r)
-		}
+	message.Model = nativeModel(info)
+	if message.Model == "" {
+		message.Model = str(info["modelID"])
+	}
+	message.Finish = str(info["finish"])
+	if message.Finish == "" {
+		message.Finish = str(info["finishReason"])
+	}
+	message.Usage = extractMessageUsage(info)
+
+	end, budget := 0, 524288
+	for _, r := range str(item["text"]) {
+		end += utf16.RuneLen(r)
 	}
 	if end > 0 {
 		message.Parts = append(message.Parts, conversationPart{ID: "body", Kind: "text", End: end})
@@ -98,35 +208,67 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 				end += utf16.RuneLen(r)
 			}
 			next.End = end
-		case "reasoning":
-			next.Detail = str(part["text"])
+		case "reasoning", "thinking":
+			next.Kind = "reasoning"
+			text := str(part["text"])
+			if text == "" {
+				text = str(part["reasoning"])
+			}
+			next.Detail = text
 		case "tool":
-			next.Call = str(part[p.path("callID", "id")])
-			next.Name = clippedText(str(part[p.path("tool", "name")]), 240)
+			next.Call = str(part["id"])
+			next.Name = clippedText(str(part["name"]), 240)
 			state := object(part["state"])
 			next.Status = str(state["status"])
+			next.Title = clippedText(str(state["title"]), 240)
 			args := object(state["input"])
-			for _, key := range []string{"filePath", "path"} {
+			if args == nil {
+				args = object(part["input"])
+			}
+			next.Input = boundedToolInput(args)
+			for _, key := range []string{"filePath", "path", "file"} {
 				if value := str(args[key]); value != "" {
 					next.Path = clippedText(value, 2048)
 					break
 				}
 			}
+			if timing := object(state["time"]); timing != nil {
+				if s0, ok1 := timing["start"].(float64); ok1 {
+					if s1, ok2 := timing["end"].(float64); ok2 && s1 >= s0 {
+						next.DurationMs = int64(s1 - s0)
+					}
+				}
+			}
+			if meta := object(state["metadata"]); meta != nil {
+				if diff := str(meta["diff"]); diff != "" {
+					next.Diff = clippedText(diff, 32768)
+				}
+			}
+			if out := str(state["output"]); out != "" {
+				next.Output = clippedText(out, 32768)
+			}
+			if errText := str(state["error"]); errText != "" {
+				next.Error = clippedText(errText, 8192)
+			}
 			var detail []string
-			for _, key := range []string{"command", "pattern", "query"} {
+			for _, key := range []string{"command", "pattern", "query", "url"} {
 				if v := str(args[key]); v != "" {
 					detail = append(detail, clippedText(v, 1024))
 				}
 			}
 			for _, key := range []string{"title", "output", "error"} {
 				if v := str(state[key]); v != "" {
-					detail = append(detail, clippedText(v, 8192))
+					detail = append(detail, clippedText(v, 16384))
 				}
 			}
 			for _, v := range rows(state["content"]) {
 				if c := object(v); c["type"] == "text" {
-					detail = append(detail, clippedText(str(c["text"]), 4096))
-					if len(detail) >= 4 {
+					text := clippedText(str(c["text"]), 8192)
+					detail = append(detail, text)
+					if next.Output == "" {
+						next.Output = text
+					}
+					if len(detail) >= 6 {
 						break
 					}
 				}
@@ -141,15 +283,24 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 		if len(message.Parts) >= 256 {
 			break
 		}
-		next.Detail = clippedText(next.Detail, min(8192, budget))
+		partLimit := min(65536, budget)
+		next.Detail = clippedText(next.Detail, partLimit)
 		budget = max(0, budget-len(next.Detail))
 		message.Parts = append(message.Parts, next)
 	}
 	if retry := object(info["retry"]); retry != nil {
-		message.Parts = append(message.Parts, conversationPart{ID: "retry", Kind: "retry", Detail: clippedText(str(object(retry["error"])["message"]), 1024)})
+		msg := str(object(retry["error"])["message"])
+		if msg == "" {
+			msg = str(retry["message"])
+		}
+		message.Parts = append(message.Parts, conversationPart{ID: "retry", Kind: "retry", Detail: clippedText(msg, 2048)})
 	}
 	if e := object(info["error"]); e != nil {
-		message.Parts = append(message.Parts, conversationPart{ID: "error", Kind: "error", Name: clippedText(str(e["name"]), 240), Detail: clippedText(str(object(e["data"])["message"]), 2048)})
+		errMsg := str(object(e["data"])["message"])
+		if errMsg == "" {
+			errMsg = str(e["message"])
+		}
+		message.Parts = append(message.Parts, conversationPart{ID: "error", Kind: "error", Name: clippedText(str(e["name"]), 240), Detail: clippedText(errMsg, 4096), Error: clippedText(errMsg, 4096)})
 	}
 	return message, true
 }

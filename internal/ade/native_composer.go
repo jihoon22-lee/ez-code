@@ -65,7 +65,7 @@ func (p *Provider) workspaceChoices(ctx context.Context) (workspaceChoices, erro
 
 func (s *State) nativeComposerCatalog(w http.ResponseWriter, r *http.Request) {
 	scope, p, _, _, online := s.historyReady(r.PathValue("key"))
-	if !online || p == nil || !p.v2() || !p.manageSessions {
+	if !online || p == nil || !p.manageSessions {
 		http.Error(w, "Native 입력을 사용할 수 없습니다.", 409)
 		return
 	}
@@ -89,7 +89,7 @@ func (p *Provider) nativeInput(ctx context.Context, opt nativePromptOptions) (ob
 	if opt.Delivery == "" && len(opt.References) == 0 {
 		return body, "", nil
 	}
-	if !p.v2() || !p.manageSessions || len(opt.References) > 8 || (opt.Delivery != "" && opt.Delivery != "steer") {
+	if !p.manageSessions || len(opt.References) > 8 || (opt.Delivery != "" && opt.Delivery != "steer") {
 		return nil, "", errNativeInput
 	}
 	if opt.Delivery != "" {
@@ -153,11 +153,11 @@ func nativeFileReference(directory, path string) (obj, error) {
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 40000 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<10 {
 		return nil, errNativeInput
 	}
-	data, err := io.ReadAll(io.LimitReader(file, 40001))
-	if err != nil || len(data) > 40000 || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
+	data, err := io.ReadAll(io.LimitReader(file, (256<<10)+1))
+	if err != nil || len(data) > 256<<10 || !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
 		return nil, errNativeInput
 	}
 	uri := url.URL{Scheme: "file", Path: filepath.Join(directory, path)}

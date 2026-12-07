@@ -2,12 +2,17 @@ package ade
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,11 +29,57 @@ type promptReceipt struct {
 
 var errSteerIdle = errors.New("실행이 끝났습니다. 일반 메시지로 보내세요.")
 var errPromptConflict = errors.New("다른 세션 또는 메시지에 사용된 전송 ID입니다.")
+var (
+	errHandoffScope     = errors.New("Native scope could not be verified")
+	errHandoffRejected  = errors.New("Native rejected the request")
+	errHandoffUncertain = errors.New("Native receipt could not be confirmed")
+)
+
+func handoffDigest(value any) string {
+	raw, _ := json.Marshal(value)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *Provider) handoffBinding() (string, error) {
+	if p.ID == "" || p.workspaceID == "" || p.projectID == "" || p.epoch == "" ||
+		!filepath.IsAbs(p.workspace) || !filepath.IsAbs(p.Profile) || p.Protocol != "v2" {
+		return "", errHandoffScope
+	}
+	identity := []string{p.ID, p.Protocol, p.projectID, p.workspaceID}
+	for _, path := range []string{p.workspace, p.Profile} {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || resolved != path {
+			return "", errHandoffScope
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || !info.IsDir() {
+			return "", errHandoffScope
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return "", errHandoffScope
+		}
+		identity = append(identity, path, fmt.Sprintf("%d:%d", stat.Dev, stat.Ino))
+	}
+	return handoffDigest(identity), nil
+}
+
+func handoffWriteError(err error) error {
+	switch nativeStatus(err) {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
+		http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
+		return errHandoffRejected
+	default:
+		return errHandoffUncertain
+	}
+}
 
 func initPromptReceipts(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_receipts(
 		request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL,
-		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')))`)
+		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')));
+		CREATE INDEX IF NOT EXISTS idx_prompt_receipts_binding_status ON prompt_receipts(binding, status)`)
 	return err
 }
 
@@ -81,7 +132,7 @@ func (rec *promptReceipt) observe(ctx context.Context, db *sql.DB, p *Provider, 
 		if ok && msg.Role == "user" && handoffDigest(msg.Text) == rec.textHash() {
 			return rec.settle(ctx, db, "accepted")
 		}
-	} else if p.v2() && nativeStatus(err) == http.StatusNotFound {
+	} else if nativeStatus(err) == http.StatusNotFound {
 		value, err := p.call(ctx, http.MethodGet, p.sessionPath(session)+"/inbox", nil)
 		if err == nil {
 			for _, item := range rows(p.unwrap(value)) {
@@ -162,7 +213,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		delete(s.submitting, row.Key)
 		s.mu.Unlock()
 		status = "rejected"
-	} else if p.v2() && command == "" && !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
+	} else if command == "" && !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
 		return rec, nil
 	}
 	err = rec.settle(ctx, db, status)

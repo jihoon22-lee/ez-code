@@ -62,6 +62,9 @@ type githubRecord struct {
 	} `json:"user"`
 	Body        string          `json:"body"`
 	PullRequest json.RawMessage `json:"pull_request"`
+	Head        struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
 }
 
 func (record githubRecord) view(repository, kind string, detail bool) obj {
@@ -178,7 +181,44 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 				http.NotFound(w, r)
 				return
 			}
-			writeJSON(w, obj{"repository": repo, "item": item.view(repo, kind, true)})
+			view := item.view(repo, kind, true)
+			// Best-effort fetch of comments (up to 20)
+			if rawComments, err := viewer.read(ctx, "/repos/"+repo+"/issues/"+strconv.Itoa(in.Number)+"/comments?per_page=20", in.UseGitHubLogin); err == nil {
+				var rows []struct {
+					User struct {
+						Login string `json:"login"`
+					} `json:"user"`
+					Body      string `json:"body"`
+					CreatedAt string `json:"created_at"`
+				}
+				if json.Unmarshal(rawComments, &rows) == nil && len(rows) > 0 {
+					comments := make([]obj, 0, len(rows))
+					for _, c := range rows {
+						comments = append(comments, obj{"author": c.User.Login, "body": c.Body, "createdAt": c.CreatedAt})
+					}
+					view["comments"] = comments
+				}
+			}
+			// Best-effort fetch of PR CI check runs when head SHA is present
+			if kind == "pulls" && validGitOID(item.Head.SHA) {
+				if rawChecks, err := viewer.read(ctx, "/repos/"+repo+"/commits/"+item.Head.SHA+"/check-runs?per_page=20", in.UseGitHubLogin); err == nil {
+					var payload struct {
+						CheckRuns []struct {
+							Name       string `json:"name"`
+							Status     string `json:"status"`
+							Conclusion string `json:"conclusion"`
+						} `json:"check_runs"`
+					}
+					if json.Unmarshal(rawChecks, &payload) == nil && len(payload.CheckRuns) > 0 {
+						checks := make([]obj, 0, len(payload.CheckRuns))
+						for _, ck := range payload.CheckRuns {
+							checks = append(checks, obj{"name": ck.Name, "status": ck.Status, "conclusion": ck.Conclusion})
+						}
+						view["checks"] = checks
+					}
+				}
+			}
+			writeJSON(w, obj{"repository": repo, "item": view})
 			return
 		}
 		var rows []githubRecord
@@ -197,5 +237,94 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 			result["nextPage"] = in.Page + 1
 		}
 		writeJSON(w, result)
+	})
+
+	// Checkout a PR branch locally via host GitHub CLI
+	mux.HandleFunc("POST /api/workspaces/{workspace}/github/pulls/checkout", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Number int `json:"number"`
+		}
+		if !input(w, r, &in) || in.Number <= 0 {
+			http.Error(w, "유효한 PR 번호를 지정하세요.", http.StatusBadRequest)
+			return
+		}
+		_, ws, release, ok := s.acquireWorkspace(w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		cmd, err := hostGitHubCommand(ctx, "pr", "checkout", strconv.Itoa(in.Number))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		cmd.Dir = ws.Directory
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg == "" {
+				msg = "PR 체크아웃에 실패했습니다. gh 로그인과 작업 트리 상태를 확인하세요."
+			}
+			http.Error(w, msg, http.StatusConflict)
+			return
+		}
+		invalidateBranchCache(ws.Directory)
+		branch := workspaceGitBranch(ws.Directory)
+		s.mu.Lock()
+		s.emit("", "projects", s.projectList())
+		s.emit("", "workspace-changed", obj{"workspace": ws.ID, "kinds": []string{"files", "git"}, "branch": branch})
+		s.mu.Unlock()
+		writeJSON(w, obj{"ok": true, "branch": branch, "output": strings.TrimSpace(string(out))})
+	})
+
+	// Create a new Pull Request via host GitHub CLI
+	mux.HandleFunc("POST /api/workspaces/{workspace}/github/pulls/create", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Title string `json:"title"`
+			Body  string `json:"body"`
+			Base  string `json:"base"`
+			Draft bool   `json:"draft"`
+		}
+		if !input(w, r, &in) {
+			return
+		}
+		title := strings.TrimSpace(in.Title)
+		if title == "" || len(title) > 256 {
+			http.Error(w, "PR 제목을 입력하세요.", http.StatusBadRequest)
+			return
+		}
+		_, ws, release, ok := s.acquireWorkspace(w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		args := []string{"pr", "create", "--title", title, "--body", in.Body}
+		if base := strings.TrimSpace(in.Base); base != "" && !strings.HasPrefix(base, "-") {
+			args = append(args, "--base", base)
+		}
+		if in.Draft {
+			args = append(args, "--draft")
+		}
+		cmd, err := hostGitHubCommand(ctx, args...)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		cmd.Dir = ws.Directory
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg == "" {
+				msg = "PR 생성에 실패했습니다. 원격 브랜치 푸시와 gh 로그인을 확인하세요."
+			}
+			http.Error(w, msg, http.StatusConflict)
+			return
+		}
+		urlStr := strings.TrimSpace(string(out))
+		writeJSON(w, obj{"ok": true, "url": urlStr})
 	})
 }

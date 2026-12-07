@@ -1,0 +1,845 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  FileCode2,
+  FilePlus2,
+  Folder,
+  FolderPlus,
+  MessageSquareQuote,
+  Pencil,
+  Save,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { api, ApiError } from "../../lib/api";
+import { cn } from "../../lib/utils";
+import { streamBus } from "../../store/app-store";
+import { toast } from "../../store/toast-store";
+import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
+import { Button, Input } from "../../ui/primitives";
+
+interface TreeEntry {
+  name: string;
+  path: string;
+  kind: "directory" | "file" | "symlink";
+  size?: number;
+}
+
+interface SearchMatch {
+  path: string;
+  line?: number;
+  text?: string;
+}
+
+interface FileContent {
+  path: string;
+  content: string;
+  size: number;
+  truncated?: boolean;
+  binary?: boolean;
+  etag?: string;
+  mtime?: number;
+}
+
+export function FilesPanel({ workspaceId, mobile }: { workspaceId: string; mobile?: boolean }) {
+  const fileTarget = useUI((s) => s.fileTarget);
+  const clearFileTarget = useUI((s) => s.clearFileTarget);
+  const focusedKey = useUI(getFocusedSessionKey);
+  const insertQuote = useUI((s) => s.insertQuote);
+  const theme = useUI((s) => s.theme);
+
+  const [entriesByDir, setEntriesByDir] = useState<Record<string, TreeEntry[]>>({});
+  const [cursorByDir, setCursorByDir] = useState<Record<string, string>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [selectedPath, setSelectedPath] = useState("");
+  const [targetLine, setTargetLine] = useState<number | undefined>();
+  const [file, setFile] = useState<FileContent | null>(null);
+  const [loadingFile, setLoadingFile] = useState(false);
+
+  // Create / Rename / Delete state
+  const [createMode, setCreateMode] = useState<"file" | "directory" | null>(null);
+  const [createPath, setCreatePath] = useState("");
+  const [renameTarget, setRenameTarget] = useState<TreeEntry | null>(null);
+  const [renameTo, setRenameTo] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<TreeEntry | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<{ path: string; line?: number } | null>(null);
+
+  // Editor state: always editable for non-binary, non-truncated files (Cmd/Ctrl+S saves cleanly)
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Search state
+  const [searchMode, setSearchMode] = useState<"name" | "text">("name");
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<SearchMatch[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  const treeScrollRef = useRef<HTMLDivElement>(null);
+  const cmHostRef = useRef<HTMLDivElement>(null);
+  const suppressDirtyRef = useRef(false);
+  const cmApiRef = useRef<{
+    view: {
+      destroy: () => void;
+      dispatch: (spec: unknown) => void;
+      state: {
+        doc: {
+          toString: () => string;
+          line: (n: number) => { from: number };
+          lineAt: (pos: number) => { number: number };
+          lines: number;
+        };
+        selection: { main: { from: number; to: number } };
+      };
+    };
+    reconfigureEditable: (nextEditable: boolean) => void;
+    reconfigureTheme: (nextLight: boolean) => void;
+    scrollToLine: (lineNo: number) => void;
+  } | null>(null);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+
+  const loadDir = useCallback(
+    async (dirPath: string, cursor = "") => {
+      if (!workspaceId) return;
+      try {
+        const params = new URLSearchParams({ path: dirPath });
+        if (cursor) params.set("cursor", cursor);
+        const res = await api<{ entries?: TreeEntry[]; nextCursor?: string }>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/tree?${params.toString()}`,
+        );
+        const filtered = (res.entries ?? []).filter((e) => e.name !== ".git");
+        setEntriesByDir((prev) => ({
+          ...prev,
+          [dirPath]: cursor ? [...(prev[dirPath] ?? []), ...filtered] : filtered,
+        }));
+        setCursorByDir((prev) => ({ ...prev, [dirPath]: res.nextCursor ?? "" }));
+      } catch { /* ignore */ }
+    },
+    [workspaceId],
+  );
+
+  useEffect(() => {
+    setEntriesByDir({});
+    setCursorByDir({});
+    setExpanded({});
+    setSelectedPath("");
+    setFile(null);
+    setRecentFiles([]);
+    setDirty(false);
+    if (workspaceId) void loadDir("");
+  }, [workspaceId, loadDir]);
+
+  // Real-time fsnotify refresh for workspace file tree
+  useEffect(() => {
+    if (!workspaceId) return;
+    return streamBus.onWorkspaceChanged((ev) => {
+      if (ev.workspace !== workspaceId) return;
+      if (ev.kinds.includes("files")) {
+        void loadDir("");
+      }
+    });
+  }, [workspaceId, loadDir]);
+
+  const openFile = useCallback(
+    async (path: string, line?: number, force = false) => {
+      if (!workspaceId || !path) return;
+      if (!force && dirty && path !== selectedPath) {
+        setPendingOpen({ path, line });
+        return;
+      }
+      setSelectedPath(path);
+      setTargetLine(line);
+      setDirty(false);
+      setLoadingFile(true);
+      setRecentFiles((prev) => [path, ...prev.filter((p) => p !== path)].slice(0, 8));
+      try {
+        const res = await api<FileContent>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`,
+        );
+        setFile(res);
+        setDirty(false);
+      } catch (err) {
+        toast("파일을 열 수 없습니다", "error", err instanceof ApiError ? err.message : undefined);
+        setFile(null);
+      } finally {
+        setLoadingFile(false);
+      }
+    },
+    [workspaceId, dirty, selectedPath],
+  );
+
+  // Handle jump-to-file requests from chat/cards
+  useEffect(() => {
+    if (!fileTarget || fileTarget.diff || fileTarget.workspaceId !== workspaceId) return;
+    void openFile(fileTarget.path, fileTarget.line);
+    clearFileTarget();
+  }, [fileTarget, workspaceId, openFile, clearFileTarget]);
+
+  // Run workspace search
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || !workspaceId) {
+      setMatches([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await api<{ matches?: SearchMatch[]; entries?: SearchMatch[] }>(
+          `/api/workspaces/${encodeURIComponent(workspaceId)}/search?mode=${searchMode}&q=${encodeURIComponent(q)}`,
+        );
+        setMatches(res.matches ?? res.entries ?? []);
+      } catch {
+        setMatches([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query, searchMode, workspaceId]);
+
+  // Mount lazy CodeMirror 6 ONCE per opened file; reconfigure editable & theme via Compartments (zero destructive remounts!)
+  useEffect(() => {
+    if (!file || file.binary || !cmHostRef.current) return;
+    let disposed = false;
+    const host = cmHostRef.current;
+    host.innerHTML = "";
+
+    const resolveLight = (t: string) =>
+      t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+
+    async function mount() {
+      const ext = file!.path.split(".").pop()?.toLowerCase() ?? "";
+      const loadLang = async (): Promise<unknown[]> => {
+        try {
+          if (["ts", "tsx", "js", "jsx", "mjs", "cjs"].includes(ext)) {
+            const { javascript } = await import("@codemirror/lang-javascript");
+            return [javascript({ typescript: ext.startsWith("ts"), jsx: ext.endsWith("x") })];
+          }
+          if (ext === "json") return [(await import("@codemirror/lang-json")).json()];
+          if (ext === "go") return [(await import("@codemirror/lang-go")).go()];
+          if (ext === "py") return [(await import("@codemirror/lang-python")).python()];
+          if (ext === "rs") return [(await import("@codemirror/lang-rust")).rust()];
+          if (ext === "css") return [(await import("@codemirror/lang-css")).css()];
+          if (ext === "html" || ext === "htm" || ext === "xml") return [(await import("@codemirror/lang-html")).html()];
+          if (ext === "md" || ext === "markdown") return [(await import("@codemirror/lang-markdown")).markdown()];
+          if (ext === "yml" || ext === "yaml") return [(await import("@codemirror/lang-yaml")).yaml()];
+        } catch { /* fallback to plain text */ }
+        return [];
+      };
+
+      const [
+        { Compartment, EditorState },
+        { EditorView, lineNumbers, highlightActiveLine },
+        { syntaxHighlighting },
+        { classHighlighter },
+        langExt,
+      ] = await Promise.all([
+        import("@codemirror/state"),
+        import("@codemirror/view"),
+        import("@codemirror/language"),
+        import("@lezer/highlight"),
+        loadLang(),
+      ]);
+
+      if (disposed) return;
+
+      const makeThemeExts = (isLight: boolean) => [
+        EditorView.theme(
+          {
+            "&": {
+              height: "100%",
+              fontSize: "12.5px",
+              fontFamily: "var(--font-mono)",
+              backgroundColor: "var(--color-code-bg)",
+              color: "var(--color-text)",
+            },
+            ".cm-gutters": {
+              backgroundColor: "var(--color-panel)",
+              color: "var(--color-faint)",
+              borderRight: "1px solid var(--color-border)",
+            },
+            ".cm-activeLine": {
+              backgroundColor: isLight ? "rgba(44, 91, 208, 0.06)" : "rgba(122, 162, 247, 0.08)",
+            },
+            ".cm-scroller": { overflow: "auto", lineHeight: "1.55" },
+          },
+          { dark: !isLight },
+        ),
+        syntaxHighlighting(classHighlighter, { fallback: true }),
+      ];
+
+      const editableComp = new Compartment();
+      const themeComp = new Compartment();
+      const initialLight = resolveLight(themeRef.current);
+
+      const canEdit = !file!.binary && !file!.truncated;
+      const state = EditorState.create({
+        doc: file!.content,
+        extensions: [
+          lineNumbers(),
+          highlightActiveLine(),
+          EditorView.lineWrapping,
+          themeComp.of(makeThemeExts(initialLight) as never),
+          ...(langExt as never[]),
+          editableComp.of([EditorState.readOnly.of(!canEdit), EditorView.editable.of(canEdit)]),
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged && !suppressDirtyRef.current) {
+              setDirty(true);
+            }
+          }),
+        ],
+      });
+
+      const view = new EditorView({ state, parent: host });
+      cmApiRef.current = {
+        view: view as unknown as NonNullable<typeof cmApiRef.current>["view"],
+        reconfigureEditable: (nextEditable: boolean) => {
+          view.dispatch({
+            effects: editableComp.reconfigure([
+              EditorState.readOnly.of(!nextEditable),
+              EditorView.editable.of(nextEditable),
+            ]),
+          });
+        },
+        reconfigureTheme: (nextLight: boolean) => {
+          view.dispatch({
+            effects: themeComp.reconfigure(makeThemeExts(nextLight) as never),
+          });
+        },
+        scrollToLine: (lineNo: number) => {
+          if (lineNo <= 0 || lineNo > view.state.doc.lines) return;
+          const lineInfo = view.state.doc.line(lineNo);
+          view.dispatch({
+            selection: { anchor: lineInfo.from },
+            effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+          });
+        },
+      };
+
+      // Scroll and highlight target line when jumping from search!
+      if (targetLine && targetLine > 0 && targetLine <= view.state.doc.lines) {
+        cmApiRef.current.scrollToLine(targetLine);
+      }
+    }
+
+    void mount();
+    return () => {
+      disposed = true;
+      cmApiRef.current?.view.destroy();
+      cmApiRef.current = null;
+    };
+  }, [file]);
+
+  // Reconfigure theme without recreating CodeMirror!
+  useEffect(() => {
+    const isLight =
+      theme === "light" ||
+      (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+    cmApiRef.current?.reconfigureTheme(isLight);
+  }, [theme]);
+
+  // Scroll to target line without recreating CodeMirror!
+  useEffect(() => {
+    if (!targetLine || targetLine <= 0) return;
+    cmApiRef.current?.scrollToLine?.(targetLine);
+  }, [targetLine]);
+
+  const saveEditedFile = useCallback(async () => {
+    if (!file || saving) return;
+    const currentText = cmApiRef.current ? cmApiRef.current.view.state.doc.toString() : file.content;
+    setSaving(true);
+    try {
+      const res = await api<{ etag?: string; mtime?: number; size: number }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/file`,
+        {
+          method: "PUT",
+          body: { path: file.path, content: currentText, etag: file.etag ?? "" },
+        },
+      );
+      setFile({ ...file, content: currentText, size: res.size, etag: res.etag, mtime: res.mtime });
+      setDirty(false);
+      toast(`${file.path} 저장 완료`, "success");
+    } catch (err) {
+      toast("파일 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  }, [file, saving, workspaceId]);
+
+  // Cmd/Ctrl+S saves active edited file
+  useEffect(() => {
+    if (!file || file.binary || file.truncated) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (dirty) void saveEditedFile();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [file, dirty, saveEditedFile]);
+
+  function parentDirOf(p: string): string {
+    const idx = p.lastIndexOf("/");
+    return idx >= 0 ? p.slice(0, idx) : "";
+  }
+
+  async function submitCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!createMode || !createPath.trim()) return;
+    const target = createPath.trim().replace(/^\/+/, "");
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/file`, {
+        method: "POST",
+        body: { path: target, kind: createMode, content: "" },
+      });
+      toast(`${createMode === "directory" ? "폴더" : "파일"} 생성: ${target}`, "success");
+      setCreateMode(null);
+      setCreatePath("");
+      await loadDir(parentDirOf(target));
+      if (parentDirOf(target) !== "") await loadDir("");
+      if (createMode === "file") {
+        await openFile(target, undefined, true);
+      }
+    } catch (err) {
+      toast("생성 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function submitRename(e: React.FormEvent) {
+    e.preventDefault();
+    if (!renameTarget || !renameTo.trim()) return;
+    const to = renameTo.trim().replace(/^\/+/, "");
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/rename`, {
+        method: "POST",
+        body: { from: renameTarget.path, to },
+      });
+      toast(`이름 변경: ${to}`, "success");
+      const oldPath = renameTarget.path;
+      setRenameTarget(null);
+      setRenameTo("");
+      await loadDir(parentDirOf(oldPath));
+      if (parentDirOf(to) !== parentDirOf(oldPath)) await loadDir(parentDirOf(to));
+      if (selectedPath === oldPath) void openFile(to, undefined, true);
+    } catch (err) {
+      toast("이름 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    const path = deleteTarget.path;
+    try {
+      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`, {
+        method: "DELETE",
+      });
+      toast(`삭제 완료: ${path}`, "info");
+      if (selectedPath === path) {
+        setSelectedPath("");
+        setFile(null);
+        setDirty(false);
+      }
+      await loadDir(parentDirOf(path));
+    } catch (err) {
+      toast("삭제 실패", "error", err instanceof ApiError ? err.message : undefined);
+    }
+  }
+
+  // Flatten visible directory tree into a single array for @tanstack/react-virtual (with Load More pagination rows!)
+  const flatTree = useMemo(() => {
+    type FlatRow =
+      | { kind: "entry"; entry: TreeEntry; depth: number; isOpen: boolean }
+      | { kind: "more"; dirPath: string; cursor: string; depth: number };
+    const rows: FlatRow[] = [];
+    const walk = (dirPath: string, depth: number) => {
+      const items = entriesByDir[dirPath] ?? [];
+      for (const entry of items) {
+        const isOpen = entry.kind === "directory" && Boolean(expanded[entry.path]);
+        rows.push({ kind: "entry", entry, depth, isOpen });
+        if (isOpen) walk(entry.path, depth + 1);
+      }
+      const nextCursor = cursorByDir[dirPath];
+      if (nextCursor) {
+        rows.push({ kind: "more", dirPath, cursor: nextCursor, depth });
+      }
+    };
+    walk("", 0);
+    return rows;
+  }, [entriesByDir, expanded, cursorByDir]);
+
+  const isSearching = Boolean(query.trim());
+  const searchVirtualizer = useVirtualizer({
+    count: isSearching ? matches.length : 0,
+    getScrollElement: () => treeScrollRef.current,
+    estimateSize: () => 44,
+    overscan: 10,
+  });
+  const treeVirtualizer = useVirtualizer({
+    count: isSearching ? 0 : flatTree.length,
+    getScrollElement: () => treeScrollRef.current,
+    estimateSize: () => 32,
+    overscan: 10,
+  });
+
+  const showMobileViewer = mobile && Boolean(selectedPath);
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      {/* Search Bar + Create Actions */}
+      {!showMobileViewer && (
+        <div className="p-2 border-b border-border space-y-1.5 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint pointer-events-none" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={searchMode === "name" ? "파일명 검색…" : "파일 내용 검색…"}
+                className="w-full h-7.5 pl-7 pr-6 rounded-md bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-faint hover:text-text cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-[11px] shrink-0">
+              <button
+                type="button"
+                onClick={() => setSearchMode("name")}
+                className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "name" ? "bg-panel2 text-text font-medium" : "text-dim")}
+              >
+                파일
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchMode("text")}
+                className={cn("px-2 py-0.5 rounded cursor-pointer", searchMode === "text" ? "bg-panel2 text-text font-medium" : "text-dim")}
+              >
+                내용
+              </button>
+            </div>
+            <button
+              type="button"
+              title="새 파일 만들기"
+              aria-label="새 파일"
+              onClick={() => { setCreateMode("file"); setCreatePath(""); }}
+              className="h-7.5 w-7.5 inline-flex items-center justify-center rounded-md border border-border bg-bg text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
+            >
+              <FilePlus2 size={13} />
+            </button>
+            <button
+              type="button"
+              title="새 폴더 만들기"
+              aria-label="새 폴더"
+              onClick={() => { setCreateMode("directory"); setCreatePath(""); }}
+              className="h-7.5 w-7.5 inline-flex items-center justify-center rounded-md border border-border bg-bg text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
+            >
+              <FolderPlus size={13} />
+            </button>
+          </div>
+
+          {createMode && (
+            <form onSubmit={submitCreate} className="flex items-center gap-1.5">
+              <Input
+                value={createPath}
+                onChange={(e) => setCreatePath(e.target.value)}
+                placeholder={createMode === "directory" ? "새 폴더 경로 (예: src/utils)" : "새 파일 경로 (예: src/new.ts)"}
+                className="h-7 text-[11.5px] font-mono flex-1"
+                autoFocus
+              />
+              <Button type="submit" size="xs" variant="primary" disabled={!createPath.trim()}>생성</Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setCreateMode(null)}>취소</Button>
+            </form>
+          )}
+
+          {renameTarget && (
+            <form onSubmit={submitRename} className="flex items-center gap-1.5">
+              <Input
+                value={renameTo}
+                onChange={(e) => setRenameTo(e.target.value)}
+                placeholder="새 경로 입력…"
+                className="h-7 text-[11.5px] font-mono flex-1"
+                autoFocus
+              />
+              <Button type="submit" size="xs" variant="primary" disabled={!renameTo.trim()}>변경</Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setRenameTarget(null)}>취소</Button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Body: Desktop split (tree + code), Mobile master-detail */}
+      <div className="flex-1 min-h-0 flex flex-col">
+        {!showMobileViewer && (
+          <div
+            ref={treeScrollRef}
+            className={cn("overflow-y-auto p-1.5", selectedPath && !mobile ? "h-[38%] border-b border-border" : "flex-1")}
+          >
+            {isSearching ? (
+              searching ? (
+                <div className="p-3 text-[12px] text-faint">검색 중…</div>
+              ) : matches.length === 0 ? (
+                <div className="p-3 text-[12px] text-faint">검색 결과가 없습니다.</div>
+              ) : (
+                <div style={{ height: `${searchVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+                  {searchVirtualizer.getVirtualItems().map((vRow) => {
+                    const m = matches[vRow.index];
+                    if (!m) return null;
+                    return (
+                      <div
+                        key={`${m.path}:${m.line ?? vRow.index}`}
+                        data-index={vRow.index}
+                        ref={searchVirtualizer.measureElement}
+                        style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void openFile(m.path, m.line)}
+                          className="w-full text-left px-2 py-1.5 rounded hover:bg-panel2 cursor-pointer space-y-0.5"
+                        >
+                          <div className="flex items-center gap-1.5 text-[12px] font-mono text-text truncate">
+                            <span className="truncate">{m.path}</span>
+                            {m.line && <span className="text-accent shrink-0">:{m.line}</span>}
+                          </div>
+                          {m.text && <div className="text-[11px] font-mono text-dim truncate">{m.text}</div>}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <div style={{ height: `${treeVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+                {treeVirtualizer.getVirtualItems().map((vRow) => {
+                  const row = flatTree[vRow.index];
+                  if (!row) return null;
+                  if (row.kind === "more") {
+                    return (
+                      <div
+                        key={`more:${row.dirPath}`}
+                        data-index={vRow.index}
+                        ref={treeVirtualizer.measureElement}
+                        style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void loadDir(row.dirPath, row.cursor)}
+                          style={{ paddingLeft: `${row.depth * 14 + 22}px` }}
+                          className="w-full py-1 text-left text-[11.5px] text-accent hover:underline cursor-pointer"
+                        >
+                          더 보기…
+                        </button>
+                      </div>
+                    );
+                  }
+                  const { entry, depth, isOpen } = row;
+                  const isDir = entry.kind === "directory";
+                  const isSelected = selectedPath === entry.path;
+                  return (
+                    <div
+                      key={entry.path}
+                      data-index={vRow.index}
+                      ref={treeVirtualizer.measureElement}
+                      style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                      className={cn(
+                        "group/item flex items-center rounded transition-colors",
+                        isSelected ? "bg-accent/15 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isDir) {
+                            const next = !isOpen;
+                            setExpanded((p) => ({ ...p, [entry.path]: next }));
+                            if (next && !entriesByDir[entry.path]) void loadDir(entry.path);
+                          } else {
+                            void openFile(entry.path);
+                          }
+                        }}
+                        style={{ paddingLeft: `${depth * 14 + 8}px` }}
+                        className="flex-1 min-w-0 flex items-center gap-1.5 pr-1 py-1.5 text-[12px] text-left cursor-pointer touch-target"
+                      >
+                        {isDir ? (
+                          <>
+                            {isOpen ? <ChevronDown size={12} className="text-faint shrink-0" /> : <ChevronRight size={12} className="text-faint shrink-0" />}
+                            <Folder size={13} className="text-folder shrink-0" />
+                          </>
+                        ) : (
+                          <>
+                            <span className="w-3 shrink-0" />
+                            <FileCode2 size={13} className="text-dim shrink-0" />
+                          </>
+                        )}
+                        <span className="truncate font-mono">{entry.name}</span>
+                      </button>
+                      <div className="flex items-center gap-0.5 pr-1 sm:opacity-0 sm:group-hover/item:opacity-100 focus-within:opacity-100 shrink-0">
+                        <button
+                          type="button"
+                          title="이름 변경"
+                          aria-label={`${entry.name} 이름 변경`}
+                          onClick={() => { setRenameTarget(entry); setRenameTo(entry.path); }}
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer"
+                        >
+                          <Pencil size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          title="삭제"
+                          aria-label={`${entry.name} 삭제`}
+                          onClick={() => setDeleteTarget(entry)}
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectedPath && (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-panel border-b border-border shrink-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {mobile && (
+                  <Button size="xs" variant="ghost" onClick={() => setSelectedPath("")}>
+                    <ArrowLeft size={13} /> 목록
+                  </Button>
+                )}
+                {recentFiles.length > 1 ? (
+                  <select
+                    aria-label="최근 파일 전환"
+                    value={selectedPath}
+                    onChange={(e) => void openFile(e.target.value)}
+                    className="h-6 max-w-[190px] bg-transparent font-mono text-[11.5px] text-text outline-none cursor-pointer truncate"
+                  >
+                    {recentFiles.map((rp) => (
+                      <option key={rp} value={rp}>{rp}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-[11.5px] font-mono text-text truncate" title={selectedPath}>
+                    {selectedPath}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {focusedKey && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    title="선택한 코드 범위 또는 파일 참조를 채팅에 삽입"
+                    onClick={() => {
+                      const cm = cmApiRef.current;
+                      if (cm) {
+                        const sel = cm.view.state.selection.main;
+                        if (sel.to > sel.from) {
+                          const startLine = cm.view.state.doc.lineAt(sel.from).number;
+                          const endLine = cm.view.state.doc.lineAt(sel.to).number;
+                          const range = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
+                          insertQuote(focusedKey, `@${selectedPath}:${range} `);
+                          toast(`@${selectedPath}:${range} 인용을 삽입했습니다`, "info");
+                          return;
+                        }
+                      }
+                      insertQuote(focusedKey, targetLine ? `@${selectedPath}:L${targetLine} ` : `@${selectedPath} `);
+                    }}
+                  >
+                    <MessageSquareQuote size={12} />
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  title="경로 복사"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(selectedPath).then(() => toast("경로를 복사했습니다", "info")).catch(() => {});
+                  }}
+                >
+                  <Copy size={12} />
+                </Button>
+                {file && !file.binary && !file.truncated && dirty && (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setDirty(false);
+                        if (cmApiRef.current && file) {
+                          suppressDirtyRef.current = true;
+                          try {
+                            const curLen = cmApiRef.current.view.state.doc.toString().length;
+                            cmApiRef.current.view.dispatch({ changes: { from: 0, to: curLen, insert: file.content } });
+                          } finally {
+                            suppressDirtyRef.current = false;
+                          }
+                        }
+                      }}
+                    >
+                      되돌리기
+                    </Button>
+                    <Button size="xs" variant="primary" disabled={saving} onClick={() => void saveEditedFile()}>
+                      <Save size={12} /> {saving ? "저장…" : "저장*"}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 relative overflow-hidden">
+              {loadingFile ? (
+                <div className="p-4 text-[12px] text-faint">파일 불러오는 중…</div>
+              ) : file?.binary ? (
+                <div className="p-4 text-[12px] text-dim">바이너리 파일은 미리보기를 지원하지 않습니다.</div>
+              ) : (
+                <div ref={cmHostRef} className="h-full w-full" />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
+        title="파일 / 폴더 삭제"
+        description={`"${deleteTarget?.path ?? ""}" 항목을 워크스페이스에서 영구 삭제합니다.`}
+        confirmLabel="삭제"
+        danger
+        onConfirm={confirmDelete}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingOpen)}
+        onOpenChange={(o) => { if (!o) setPendingOpen(null); }}
+        title="저장하지 않은 변경 사항"
+        description="편집 중인 변경 내용을 저장하지 않고 다른 파일을 열까요?"
+        confirmLabel="저장 안 하고 이동"
+        danger
+        onConfirm={() => {
+          if (!pendingOpen) return;
+          const next = pendingOpen;
+          setPendingOpen(null);
+          void openFile(next.path, next.line, true);
+        }}
+      />
+    </div>
+  );
+}

@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	maxPreviewBytes = 256 << 10
-	maxReplayBytes  = 4 << 20
-	maxReplayEvents = 512
+	maxPreviewBytes = 512 << 10
+	maxReplayBytes  = 16 << 20
+	maxReplayEvents = 2048
 )
 
 // The Builder is append-only and lives behind a pointer. Its immutable
@@ -64,6 +64,85 @@ func (s *State) appendLiveText(key, id, chunk string) {
 		s.replayBytes += p.body.Cap() - oldCap
 	}
 	s.emit(key, "text-delta", textDelta{ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated, Unverified: p.unverified})
+}
+
+func (s *State) appendLiveReasoning(key, id, chunk string) {
+	if chunk == "" {
+		return
+	}
+	p := s.liveReasoning[key]
+	if p == nil || p.id != id {
+		p = &textPreview{id: id}
+		s.liveReasoning[key] = p
+	}
+	if p.truncated {
+		return
+	}
+	offset := p.body.Len()
+	if remaining := maxPreviewBytes - offset; len(chunk) > remaining {
+		end := remaining
+		for end > 0 && !utf8.RuneStart(chunk[end]) {
+			end--
+		}
+		chunk = chunk[:end]
+		p.truncated = true
+	}
+	p.body.WriteString(chunk)
+	s.emit(key, "reasoning-delta", textDelta{ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated})
+}
+
+func (s *State) emitToolUpdate(key, typ string, data obj) {
+	state := object(data["state"])
+	args := object(state["input"])
+	if args == nil {
+		args = object(data["input"])
+	}
+	name := str(data["name"])
+	if name == "" {
+		name = str(data["tool"])
+	}
+	callID := str(data["callID"])
+	if callID == "" {
+		callID = str(data["toolCallID"])
+	}
+	if callID == "" {
+		callID = str(data["id"])
+	}
+	status := str(state["status"])
+	if status == "" {
+		switch typ {
+		case "session.tool.started":
+			status = "running"
+		case "session.tool.completed":
+			status = "completed"
+		case "session.tool.failed", "session.tool.error":
+			status = "error"
+		default:
+			status = "running"
+		}
+	}
+	summary := ""
+	for _, k := range []string{"command", "filePath", "path", "pattern", "query", "url"} {
+		if v := str(args[k]); v != "" {
+			summary = clippedText(v, 240)
+			break
+		}
+	}
+	payload := obj{
+		"key":       key,
+		"messageID": eventMessageID(typ, data),
+		"call":      callID,
+		"name":      clippedText(name, 120),
+		"status":    status,
+		"summary":   summary,
+	}
+	if out := str(state["output"]); out != "" {
+		payload["output"] = clippedText(out, 2048)
+	}
+	if errText := str(state["error"]); errText != "" {
+		payload["error"] = clippedText(errText, 1024)
+	}
+	s.emit(key, "tool-update", payload)
 }
 
 func (s *State) retainEvent(e Event) {
