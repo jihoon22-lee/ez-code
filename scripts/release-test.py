@@ -53,7 +53,11 @@ def command(*words, fail=None):
 def ready():
     rows = api("/api/state")["providers"]
     return len(rows) == 2 and all(
-        row["lifecycle"] == "running" and all(row["health"].values()) for row in rows
+        row["lifecycle"] == "running"
+        and all(row["health"].values())
+        and "build" in (row.get("agents") or [])
+        and "demo/demo" in (row.get("models") or [])
+        for row in rows
     )
 
 
