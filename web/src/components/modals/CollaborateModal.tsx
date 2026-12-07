@@ -71,7 +71,7 @@ export function CollaborateModal() {
 
       // Optional: create a dedicated git worktree for parallel work
       if (action === "worktree") {
-        const wt = await api<{ workspace?: string; workspaceId?: string }>(
+        const wt = await api<{ workspace: string }>(
           `/api/workspaces/${encodeURIComponent(session.workspace)}/managed-worktrees`,
           {
             method: "POST",
@@ -81,7 +81,8 @@ export function CollaborateModal() {
             },
           },
         );
-        targetWorkspace = wt.workspace ?? wt.workspaceId ?? session.workspace;
+        if (!wt.workspace || wt.workspace === session.workspace) throw new Error("새 Worktree의 등록 경로를 확인할 수 없습니다.");
+        targetWorkspace = wt.workspace;
       }
 
       const titles: Record<CollabAction, string> = {

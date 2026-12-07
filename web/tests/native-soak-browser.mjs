@@ -31,10 +31,10 @@ try {
   const page = await context.newPage();
   await page.addInitScript(({ tabs, slots }) => {
     const [first, second] = tabs;
-    localStorage.setItem("ez.active", first);
-    localStorage.setItem("ez.sessionLayout", JSON.stringify({
-      tabs, primary: first, secondary: second, focused: "primary", split: true, sizes: [50, 50],
-    }));
+    localStorage.setItem("ez-code-ui-v4", JSON.stringify({ version: 0, state: {
+      mainView: "session", openTabs: tabs, activeSessionLeft: first, activeSessionRight: second,
+      focusedPane: "left", splitMode: true,
+    } }));
     const stats = {
       opens: 0, errors: 0, resets: 0, received: Object.fromEntries(slots.map(slot => [slot, {}])), assistantIds: Object.fromEntries(slots.map(slot => [slot, []])),
     };
@@ -67,7 +67,7 @@ try {
     };
   }, { tabs: keys, slots });
   await page.goto(base, { waitUntil: "domcontentloaded" });
-  for (const { key } of sessions) await page.locator("[data-session-key]").filter({ has: page.getByRole("textbox", { name: "메시지" }) }).and(page.locator(`[data-session-key="${key}"]`)).waitFor({ timeout: 30000 });
+  for (const { key } of sessions) await page.locator(`[data-session-key="${key}"] textarea`).waitFor({ timeout: 30000 });
   await page.waitForFunction(() => Object.values(window.__nativeSoak.received).every(rows => Object.keys(rows).length > 0), null, { timeout: 30000 });
   writeFileSync(join(fixtureRoot, "browser-soak-ready"), "", { mode: 0o600 });
   while (!existsSync(join(fixtureRoot, "browser-soak-stop"))) await wait(500);
@@ -83,18 +83,18 @@ try {
     if (!message?.text.includes("FX")) throw Error("Final Native assistant message is missing");
     const target={key,id:message.id,expected:message.text.trimEnd()};
     try { await page.waitForFunction(({ key, id, expected }) => {
-      const selector = `[data-session-key="${CSS.escape(key)}"] .history [data-message-id="${CSS.escape(id)}"] .conversation-markdown`;
-      const text = Array.from(document.querySelectorAll(selector), (node) => node.textContent.trimEnd()).join("");
-      return text === expected;
+      const selector = `[data-session-key="${CSS.escape(key)}"] [data-message-id="${CSS.escape(id)}"] .prose-ez`;
+      const text = Array.from(document.querySelectorAll(selector), (node) => node.innerText.trimEnd()).join("");
+      return text.replace(/\s+/g, " ").trim() === expected.replace(/\s+/g, " ").trim();
     }, target, { timeout: 30000 }); } catch(error){
       const report=await page.evaluate(({key,id,expected})=>{
-        const history=document.querySelector(`[data-session-key="${CSS.escape(key)}"] .history`);
+        const history=document.querySelector(`[data-session-key="${CSS.escape(key)}"]`);
         const node=history?.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
-        const body=Array.from(node?.querySelectorAll(".conversation-markdown") ?? [], n=>n.textContent.trimEnd()).join("");
+        const body=Array.from(node?.querySelectorAll(".prose-ez") ?? [], n=>n.textContent.trimEnd()).join("");
         let matched=0;while(matched<body.length && body[matched]===expected[matched])matched++;
         return {pane:!!history, mounted:!!node, visibleRows:history?.querySelectorAll("[data-message-id]").length,
           scroll:history?.scrollTop,height:history?.scrollHeight,view:history?.clientHeight,
-          expected:expected.length,rendered:body.length,matched,parts:node?.querySelectorAll(".conversation-markdown").length};
+          expected:expected.length,rendered:body.length,matched,parts:node?.querySelectorAll(".prose-ez").length};
       },target);
       throw new Error("Canonical Native message did not reconcile: "+JSON.stringify(report),{cause:error});
     }

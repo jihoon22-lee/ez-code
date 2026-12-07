@@ -54,7 +54,7 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, ".git 내부 파일은 직접 수정할 수 없습니다.", http.StatusForbidden)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -232,7 +232,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "파일 크기(최대 1 MiB UTF-8)를 확인하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -338,7 +338,7 @@ func (s *State) renameWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, obj{"from": in.From, "to": in.To})
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}
@@ -405,7 +405,7 @@ func (s *State) deleteWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "올바른 삭제 경로를 입력하세요.", http.StatusBadRequest)
 		return
 	}
-	_, workspace, release, ok := s.acquireWorkspace(w, r)
+	_, workspace, release, ok := s.lockWorkspace(w, r, true)
 	if !ok {
 		return
 	}

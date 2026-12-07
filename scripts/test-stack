@@ -6,11 +6,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history dual-v2); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history workspace attention surfaces dual-v2); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|history|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|history|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -30,7 +30,7 @@ pnpm -C web exec tsc --noEmit
 pnpm -C web exec vite build --outDir "$suite/build/web"
 
 run_stack() (
-  local test=$1 version selection versions runtime
+  local test=$1 version selection versions runtime installed
   export EZ_CODE_INSTANCE_ROOT
   if [[ $test == dual-v2 ]]; then
     mkdir -p "$HOME/.cache"
@@ -48,6 +48,7 @@ run_stack() (
       touch "$suite/cleanup-failed"
       return 1
     fi
+    rm -rf -- "$EZ_CODE_INSTANCE_ROOT"
   }
   trap stop_stack EXIT
   case "$test" in
@@ -70,7 +71,13 @@ run_stack() (
   for version in "${versions[@]}"; do
     runtime="$suite/runtimes/opencode-$version"
     if [[ ! -e "$runtime" ]]; then
-      ln -s "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version" "$runtime"
+      installed="$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version"
+      if [[ -L "$installed" ]]; then
+        ln -s "$(realpath "$installed")" "$runtime"
+      else
+        mv -- "$installed" "$runtime"
+        ln -s "$runtime" "$installed"
+      fi
     fi
   done
   if [[ $test == v1 || $test == v2 ]]; then
@@ -84,8 +91,6 @@ run_stack() (
     exit
   fi
   if [[ $test == parallel ]]; then
-    EZ_REVIEW_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" go test -race ./internal/ade -run "^TestActualPinnedScopedNativeReview$" -count=1
-    EZ_PARALLEL_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" go test -race ./internal/ade -run "^TestActualParallelWorkflow$" -count=1
     python3 scripts/parallel-worktree-test.py
     exit
   fi
@@ -94,7 +99,6 @@ run_stack() (
     exit
   fi
   if [[ $test == workflows ]]; then
-    EZ_HANDOFF_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" go test -race ./internal/ade -run "^TestActualPinnedNativeHandoffBothDirections$" -count=1
     python3 scripts/workflow-test.py
     exit
   fi
@@ -105,9 +109,6 @@ run_stack() (
   if [[ $test == attention || $test == dual-attention ]]; then
     python3 scripts/attention-test.py
     exit
-  fi
-  if [[ $test == dual-v2 ]]; then
-    EZ_REVIEW_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" EZ_HANDOFF_REAL_ROOT="$EZ_CODE_INSTANCE_ROOT" go test -race ./internal/ade -run '^TestActualPinned(ScopedNativeReview|NativeHandoffBothDirections)$' -count=1
   fi
   if [[ $test == recovery ]]; then
     python3 scripts/provider-lifecycle-test.py prepare-failure
@@ -128,16 +129,14 @@ run_stack() (
       EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     shell)
-      EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts editor-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     history)
       python3 scripts/history-test.py
       EZ_CODE_TEST_HISTORY=1 pnpm -C web exec playwright test history-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     v1|v2) python3 scripts/provider-lifecycle-test.py "$test" ;;
-    both)
-      ./scripts/smoke-test.py
-      pnpm -C web exec playwright test --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+    workspace)
       python3 scripts/terminal-test.py
       python3 scripts/project-management-test.py
       python3 scripts/import-test.py

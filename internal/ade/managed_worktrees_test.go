@@ -51,7 +51,7 @@ func TestManagedWorktreeAppliesReviewedCommitAndPreservesUntrackedOnReclaim(t *t
 		}
 	}
 	var item managedWorkspace
-	req := obj{"requestId": strings.Repeat("a", 32)}
+	req := obj{"requestId": strings.Repeat("a", 32), "branch": "feature/review"}
 	call("POST", base, req, 200, &item)
 	if item.Workspace == "" || item.Workspace == ws.ID || item.Base == "" {
 		t.Fatal(item)

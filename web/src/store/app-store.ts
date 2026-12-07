@@ -181,7 +181,8 @@ interface AppState {
 
 let activeES: EventSource | null = null;
 let activeClientId = "";
-let subscribedKeysSig = "";
+let subscribedKeys: string[] = [];
+let updatingSubscription: EventSource | null = null;
 let reconnectTimer: number | null = null;
 let hasReceivedSnapshot = false;
 
@@ -303,31 +304,33 @@ function notifyResyncListeners() {
 export function connectEventStream(sessionKeys: string[]) {
   const unique = Array.from(new Set(sessionKeys.filter(Boolean))).slice(0, 2);
   const sig = unique.join("|");
-  if (activeES && sig === subscribedKeysSig) {
+  if (activeES && sig === subscribedKeys.join("|")) {
     return;
   }
 
   // Keep the existing EventSource alive and update watched session keys dynamically
   // via PUT /api/events/subscription (zero teardown, zero redundant snapshot storm).
-  if (activeES && activeES.readyState === EventSource.OPEN && activeClientId) {
-    const prevSig = subscribedKeysSig;
-    subscribedKeysSig = sig;
+  if (activeES && activeES.readyState === EventSource.OPEN && !updatingSubscription && activeClientId) {
+    const stream = activeES;
+    updatingSubscription = stream;
+    subscribedKeys = unique;
     void api("/api/events/subscription", {
       method: "PUT",
       body: { clientId: activeClientId, sessions: unique },
     }).catch(() => {
       // Fallback to clean reconnect if daemon restarted or stream wasn't registered.
-      if (subscribedKeysSig === sig) {
-        subscribedKeysSig = prevSig;
+      if (activeES === stream) {
         disconnectEventStream();
         connectEventStream(unique);
       }
+    }).finally(() => {
+      if (updatingSubscription === stream) updatingSubscription = null;
     });
     return;
   }
 
   disconnectEventStream();
-  subscribedKeysSig = sig;
+  subscribedKeys = unique;
   activeClientId = generateStreamClientId();
   hasReceivedSnapshot = false;
 
@@ -344,6 +347,15 @@ export function connectEventStream(sessionKeys: string[]) {
   activeES = es;
 
   es.onopen = () => {
+    if (activeES !== es) return;
+    // Native EventSource reconnects to its original URL after a Gateway outage.
+    if (subscribedKeys.join("|") !== sig) {
+      const latest = subscribedKeys;
+      disconnectEventStream();
+      connectEventStream(latest);
+      notifyResyncListeners();
+      return;
+    }
     useAppStore.getState().setConnected(true);
   };
 
@@ -501,6 +513,7 @@ export function disconnectEventStream() {
     activeES = null;
   }
   activeClientId = "";
-  subscribedKeysSig = "";
+  subscribedKeys = [];
+  updatingSubscription = null;
   hasReceivedSnapshot = false;
 }

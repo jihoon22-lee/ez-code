@@ -97,15 +97,15 @@ def main():
     assert linked["id"] == owner["id"] and len(linked["workspaces"]) == 2
     primary = next(w for w in linked["workspaces"] if w["directory"] == str(repo))
     alternate = next(w for w in linked["workspaces"] if w["directory"] == str(work))
-    v1 = providers["provider-v1"]
+    peer = providers["provider-v2-225"]
     one = api(
         "/api/sessions",
         {
             "project": owner["id"],
             "workspace": primary["id"],
-            "provider": v1["id"],
-            "model": v1["models"][0],
-            "agent": v1["agents"][0],
+            "provider": peer["id"],
+            "model": peer["models"][0],
+            "agent": peer["agents"][0],
             "title": "작업 경로 삭제 검증",
         },
     )
@@ -118,7 +118,7 @@ def main():
         )
         wait_until(
             lambda: any(
-                s["key"] == one["key"] and s["status"] == "busy"
+                s["key"] == one["key"] and s["status"] in ("running", "busy")
                 for s in api("/api/state")["sessions"]
             )
         )
@@ -128,7 +128,7 @@ def main():
         api("/ipc/test-model/release", method="POST")
     wait_until(
         lambda: any(
-            s["key"] == one["key"] and s["status"] == "idle"
+            s["key"] == one["key"] and s["status"] in ("idle", "succeeded")
             for s in api("/api/state")["sessions"]
         )
     )
@@ -165,14 +165,14 @@ def main():
             "/api/sessions",
             {
                 "project": project["id"],
-                "provider": v1["id"],
-                "model": v1["models"][0],
-                "agent": v1["agents"][0],
+                "provider": peer["id"],
+                "model": peer["models"][0],
+                "agent": peer["agents"][0],
                 "title": "직접 고른 Provider",
             },
         )
         assert (
-            api("/api/sessions/" + fallback["key"])["session"]["provider"] == v1["id"]
+            api("/api/sessions/" + fallback["key"])["session"]["provider"] == peer["id"]
         )
     finally:
         stopped = next(

@@ -230,6 +230,7 @@ export const MessageTurn = memo(function MessageTurn({
     }
     const parts = turn.parts;
     const allItems: { isStep: boolean; hasError?: boolean; node: React.ReactNode }[] = [];
+    const attachedCalls = new Set<string>();
     let readCount = 0;
     let cmdCount = 0;
     let editCount = 0;
@@ -301,7 +302,8 @@ export const MessageTurn = memo(function MessageTurn({
             />
           ),
         });
-        if (part.call) {
+        if (part.call && !attachedCalls.has(part.call)) {
+          attachedCalls.add(part.call);
           const matchedSurfaces = surfaces.filter((s) => s.call === part.call);
           for (const s of matchedSurfaces) {
             allItems.push({
@@ -336,7 +338,6 @@ export const MessageTurn = memo(function MessageTurn({
     }
 
     // Any turn-level surfaces/attention not tied to a specific tool call
-    const attachedCalls = new Set(parts.map((p) => p.call).filter(Boolean));
     for (const s of surfaces) {
       if (!s.call || !attachedCalls.has(s.call)) {
         allItems.push({

@@ -165,7 +165,7 @@ export function ChatPane({
         if (err instanceof DOMException && err.name === "AbortError") return;
         // Provider might be offline; keep existing cached list
       } finally {
-        if (seq === msgSeqRef.current && !opts?.silent) setLoading(false);
+        if (seq === msgSeqRef.current) setLoading(false);
       }
     },
     [session.key],
@@ -603,7 +603,8 @@ export function ChatPane({
       const msgText = ut.message.text.trim();
       const match = checkpoints.find((cp) => {
         if (used.has(cp.id)) return false;
-        if (cp.messageId && cp.messageId === ut.message.id) return true;
+        if (cp.messageId?.startsWith("msg_")) return cp.messageId === ut.message.id;
+        // v0.6.1 and earlier recorded the request ID instead of the Native message ID.
         if (cp.label && msgText && msgText.startsWith(cp.label.replace(/…$/, ""))) return true;
         return false;
       });
@@ -997,7 +998,7 @@ export function ChatPane({
       )}
 
       {/* Transcript Scroll Region */}
-      <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-4 py-3">
+      <div ref={scrollRef} data-conversation-history onScroll={onScroll} className="flex-1 overflow-y-auto px-4 py-3">
         <div className="max-w-3xl mx-auto">
           {olderCursor && (
             <div className="flex justify-center pb-3">

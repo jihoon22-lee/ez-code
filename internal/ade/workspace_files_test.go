@@ -317,3 +317,37 @@ func TestWorkspaceFileReadsRemainConfinedDuringRename(t *testing.T) {
 		t.Fatal("symlinked root was accepted")
 	}
 }
+
+func TestConcurrentEditorSavesRequireFreshETag(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes"), []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mux := workspaceFileTestState(t, dir)
+	start := make(chan struct{})
+	codes := make(chan int, 16)
+	for i := range cap(codes) {
+		go func() {
+			body := fmt.Sprintf(`{"path":"notes","content":"edit %d","etag":%q}`, i, fileContentETag([]byte("initial")))
+			req := httptest.NewRequest("PUT", "/api/workspaces/ws-0/file", strings.NewReader(body))
+			w := httptest.NewRecorder()
+			<-start
+			mux.ServeHTTP(w, req)
+			codes <- w.Code
+		}()
+	}
+	close(start)
+	var saved int
+	for range cap(codes) {
+		switch code := <-codes; code {
+		case http.StatusOK:
+			saved++
+		case http.StatusConflict:
+		default:
+			t.Errorf("unexpected save status %d", code)
+		}
+	}
+	if saved != 1 {
+		t.Errorf("%d edits committed using the same ETag", saved)
+	}
+}

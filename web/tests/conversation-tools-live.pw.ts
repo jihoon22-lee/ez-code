@@ -50,9 +50,33 @@ test("두 OpenCode V2 세션의 대화 전송, 큐 및 우측 도구 컨텍스�
     await expect(pane).toBeVisible();
 
     const composer = pane.locator('textarea[placeholder*="메시지"]');
-    await composer.fill("안녕하세요 v0.4.0 테스트");
-    await pane.getByRole("button", { name: "전송" }).click();
-    await expect(pane.getByText("안녕하세요 v0.4.0 테스트")).toBeVisible();
+    const controlModel = (action: "hold" | "release") => execFileSync("python3", ["-c",
+      `from instance import daemon_request; assert daemon_request("/ipc/test-model/${action}", method="POST")[0] < 300`],
+      { cwd: resolve("../scripts") });
+    controlModel("hold");
+    try {
+      await composer.fill("첫 번째 작업");
+      await pane.getByRole("button", { name: "메시지 전송" }).click();
+      await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible();
+      await composer.fill("대기열 후속 작업");
+      await pane.getByRole("button", { name: "메시지 전송" }).click();
+      await expect(pane.getByText("대기 중인 후속 요청 (1)")).toBeVisible();
+      const reconnected = page.waitForRequest(req => {
+        const url = new URL(req.url());
+        return url.pathname === "/api/events" && url.searchParams.getAll("session").includes(key);
+      });
+      execFileSync("python3", ["-c", "from instance import kill_gateway; kill_gateway()"], { cwd: resolve("../scripts") });
+      execFileSync(resolve("../scripts/dev"), ["start"]);
+      await reconnected;
+    } finally {
+      controlModel("release");
+    }
+    const route = base + "/api/sessions/" + encodeURIComponent(key) + "/messages";
+    await expect.poll(async () => {
+      const { messages } = await (await page.request.get(route)).json();
+      return messages.map((m: { role: string; text: string }) => m.role === "user" ? m.text : m.role);
+    }, { timeout: 25000 }).toEqual(["첫 번째 작업", "assistant", "대기열 후속 작업", "assistant"]);
+    await expect(pane.getByRole("button", { name: "대기열 항목 삭제" })).toHaveCount(0);
   }
 
   if (shots) {
