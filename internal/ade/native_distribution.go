@@ -287,5 +287,6 @@ func (p *Provider) nativeCapabilities() obj {
 		"modelSpeed":           len(speeds) > 0,
 		"manageSessions":       p.manageSessions,
 		"verifiedDistribution": p.upstream,
+		"readOnlyGitReview":    p.supportsReadOnlyReview(),
 	}
 }

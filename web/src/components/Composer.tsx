@@ -101,7 +101,7 @@ export function Composer({
 
   // Load lightweight command/skill/agent catalog once per session (files are searched on-demand on @!)
   useEffect(() => {
-    if (offline) return;
+    if (offline || session.readOnlyReview) return;
     const ac = new AbortController();
     api<{ agent?: { id: string; name: string }[]; command?: { id: string; name: string }[]; skill?: { id: string; name: string }[] }>(
       `/api/sessions/${encodeURIComponent(session.key)}/native-choices`,
@@ -131,7 +131,7 @@ export function Composer({
         setCatalog({ commands, skills, agents, files: [] });
       });
     return () => { ac.abort(); };
-  }, [session.key, offline]);
+  }, [session.key, offline, session.readOnlyReview]);
 
   // Smart @ fuzzy server file search (replaces upfront 200-file dump!)
   useEffect(() => {
@@ -198,6 +198,7 @@ export function Composer({
   }, [acQuery, catalog, searchedFiles]);
 
   function updateAutocomplete(value: string, cursor: number) {
+    if (session.readOnlyReview) return;
     const before = value.slice(0, cursor);
     const match = before.match(/(?:^|\s)([@/])([^\s]*)$/);
     if (match) {
@@ -250,6 +251,7 @@ export function Composer({
   }
 
   async function addFiles(fileList: FileList | File[]) {
+    if (session.readOnlyReview) return;
     const files = Array.from(fileList);
     let currentCount = attachments.length;
     for (const file of files) {
@@ -365,7 +367,7 @@ export function Composer({
       // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
       const refsToSend: { kind: "file" | "agent" | "skill" | "command"; value: string }[] = [...pendingRefs];
       let promptText = text;
-      if (!running && text.startsWith("/")) {
+      if (!session.readOnlyReview && !running && text.startsWith("/")) {
         const [cmdToken, ...rest] = text.slice(1).split(/\s+/);
         const matchedCmd = catalog.commands.find((c) => c.id === cmdToken || c.name === cmdToken);
         if (matchedCmd) {
@@ -670,7 +672,7 @@ export function Composer({
             />
             <button
               type="button"
-              disabled={offline}
+              disabled={offline || session.readOnlyReview}
               onClick={() => fileInputRef.current?.click()}
               title="이미지·파일 첨부"
               aria-label="파일 첨부"
@@ -707,7 +709,7 @@ export function Composer({
                 trigger={
                   <button
                     type="button"
-                    disabled={running || offline}
+                    disabled={running || offline || session.readOnlyReview}
                     className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[11.5px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
                   >
                     <Sparkles size={11} className="text-violet shrink-0" />

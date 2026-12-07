@@ -1,0 +1,120 @@
+package ade
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+var errReadOnlyReview = errors.New("고정 Native의 읽기 전용 리뷰 권한 또는 작업 경로를 확인할 수 없습니다")
+
+func (s *State) loadReadOnlyReviews() error {
+	db := s.registry.db
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS read_only_reviews(project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL PRIMARY KEY)`); err != nil {
+		return err
+	}
+	rows, err := db.Query("SELECT project,workspace,session FROM read_only_reviews")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k archiveKey
+		if err := rows.Scan(&k.Project, &k.Workspace, &k.Session); err != nil {
+			return err
+		}
+		s.reviews[k] = true
+	}
+	return rows.Err()
+}
+
+func (s *State) reserveReview(ctx context.Context, k archiveKey) error {
+	if _, err := s.registry.db.ExecContext(ctx, "INSERT INTO read_only_reviews(project,workspace,session) VALUES(?,?,?)", k.Project, k.Workspace, k.Session); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.reviews[k] = true
+	s.mu.Unlock()
+	return nil
+}
+
+func (p *Provider) supportsReadOnlyReview() bool {
+	return p.Management == "managed" && p.upstream && (p.Version == "2.2.5" || p.Version == "2.4.3")
+}
+
+func readOnlyPolicy(session obj) bool {
+	rules := rows(session["permissions"])
+	if len(rules) != 1 || object(session["metadata"])["ezCodeReadOnlyReview"] != true {
+		return false
+	}
+	rule := object(rules[0])
+	return rule["action"] == "*" && rule["resource"] == "*" && rule["effect"] == "deny"
+}
+
+// Native receives a bounded snapshot as data, so reviewing a diff needs no
+// filesystem, shell, plugin or delegation tool permission in the model session.
+func (p *Provider) reviewEvidence(ctx context.Context, id string) (promptAttachment, error) {
+	raw, err := p.call(ctx, http.MethodGet, p.sessionPath(id), nil)
+	m := object(p.unwrap(raw))
+	if err != nil || !p.supportsReadOnlyReview() || m["id"] != id || p.sessionDirectory(m) != p.workspace || !readOnlyPolicy(m) {
+		return promptAttachment{}, errReadOnlyReview
+	}
+	root, err := openWorkspaceRoot(p.workspace)
+	if err != nil {
+		return promptAttachment{}, err
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
+	defer cancel()
+	g, ok, err := discoverGit(ctx, root)
+	if err != nil || !ok {
+		return promptAttachment{}, errors.New("등록된 Git 작업 경로를 읽을 수 없습니다")
+	}
+	state, err := g.status(ctx)
+	if err != nil {
+		return promptAttachment{}, err
+	}
+	const budget = 96 << 10
+	var text strings.Builder
+	text.WriteString("Current workspace Git changes\n")
+	truncated := state.Truncated
+	for i, c := range state.Changes {
+		if i >= 32 || text.Len() >= budget {
+			truncated = true
+			break
+		}
+		for _, side := range []string{"staged", "unstaged"} {
+			if (side == "staged" && c.Staged == "") || (side == "unstaged" && c.Unstaged == "") {
+				continue
+			}
+			diff, err := g.diff(ctx, c.Path, side)
+			if err != nil {
+				return promptAttachment{}, err
+			}
+			fmt.Fprintf(&text, "\n%s %q\n", side, c.Path)
+			if diff.Binary {
+				text.WriteString("[binary]\n")
+				continue
+			}
+			remain := budget - text.Len()
+			if remain <= 0 {
+				truncated = true
+				break
+			}
+			if len(diff.Diff) > remain {
+				text.WriteString(strings.ToValidUTF8(diff.Diff[:remain], ""))
+				truncated = true
+				break
+			}
+			text.WriteString(diff.Diff)
+			truncated = truncated || diff.Truncated
+		}
+	}
+	if truncated {
+		text.WriteString("\n[Diff truncated]\n")
+	}
+	return promptAttachment{Name: "workspace-review.diff", Mime: "text/plain", Data: base64.StdEncoding.EncodeToString([]byte(text.String()))}, nil
+}

@@ -19,20 +19,21 @@ import (
 )
 
 type Session struct {
-	Archived     bool      `json:"archived,omitempty"`
-	Variant      string    `json:"variant,omitempty"`
-	ParentNative string    `json:"parentNative,omitempty"`
-	Model        string    `json:"model,omitempty"`
-	Workspace    string    `json:"workspace"`
-	Attention    Attention `json:"attention"`
-	Key          string    `json:"key"`
-	Project      string    `json:"project"`
-	Native       string    `json:"native"`
-	Provider     string    `json:"provider"`
-	Title        string    `json:"title"`
-	Agent        string    `json:"agent"`
-	Status       string    `json:"status"`
-	Updated      int64     `json:"updated"`
+	ReadOnlyReview bool      `json:"readOnlyReview,omitempty"`
+	Archived       bool      `json:"archived,omitempty"`
+	Variant        string    `json:"variant,omitempty"`
+	ParentNative   string    `json:"parentNative,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	Workspace      string    `json:"workspace"`
+	Attention      Attention `json:"attention"`
+	Key            string    `json:"key"`
+	Project        string    `json:"project"`
+	Native         string    `json:"native"`
+	Provider       string    `json:"provider"`
+	Title          string    `json:"title"`
+	Agent          string    `json:"agent"`
+	Status         string    `json:"status"`
+	Updated        int64     `json:"updated"`
 }
 type Health struct {
 	Process bool `json:"process"`
@@ -54,6 +55,7 @@ type scopeRefresh struct {
 type State struct {
 	checkpointMu    sync.Mutex
 	archives        map[archiveKey]bool
+	reviews         map[archiveKey]bool
 	nativeEventTest *nativeEventTestControl
 	managedTrees    *worktreeService
 	surfaces        *surfaceBroker
@@ -94,7 +96,7 @@ type State struct {
 }
 
 func newState() *State {
-	s := &State{archives: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
+	s := &State{archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
@@ -340,6 +342,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	if next.Model == "" {
 		next.Model = old.Model
 	}
+	next.ReadOnlyReview = old.ReadOnlyReview || s.reviews[archiveKey{p.projectID, p.workspaceID, key}] || object(m["metadata"])["ezCodeReadOnlyReview"] == true
 	next.Workspace = p.workspaceID
 	next.Archived = s.archives[archiveKey{next.Project, next.Workspace, next.Key}]
 	next.ParentNative = str(m["parentID"])

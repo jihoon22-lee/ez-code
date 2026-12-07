@@ -108,6 +108,10 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 		if p == nil {
 			return
 		}
+		if row.ReadOnlyReview && in.Action == "fork" {
+			http.Error(w, "읽기 전용 리뷰를 일반 세션으로 분기할 수 없습니다.", 409)
+			return
+		}
 		if !p.manageSessions {
 			http.Error(w, "확인된 Native 버전에서만 세션을 관리할 수 있습니다.", 409)
 			return
