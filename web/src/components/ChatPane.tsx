@@ -821,6 +821,7 @@ export function ChatPane({
               <Badge className={cn("hidden sm:inline-flex text-[10.5px]", meta.badgeClass)}>{meta.label}</Badge>
             </div>
             <div className="text-[10px] sm:text-[10.5px] text-faint truncate">
+              {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
               {project?.name}
               {workspace ? ` · ${workspaceLabel(workspace, project?.name)}` : ""}
               {provider ? ` · ${provider.name}` : ""}

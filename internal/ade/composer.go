@@ -67,6 +67,10 @@ func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWrit
 		if p == nil {
 			return
 		}
+		if row.ReadOnlyReview && in.Field == "agent" {
+			http.Error(w, "리뷰 Agent는 변경할 수 없습니다.", 409)
+			return
+		}
 		if row.Project != in.Project || row.Workspace != in.Workspace || p.epoch != in.Epoch || s.generation != in.Generation {
 			http.Error(w, "세션 실행 범위가 변경되었습니다.", 409)
 			return

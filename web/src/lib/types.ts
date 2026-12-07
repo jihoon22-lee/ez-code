@@ -40,6 +40,7 @@ export interface ProviderCapabilities {
   modelSpeed?: boolean;
   manageSessions?: boolean;
   verifiedDistribution?: boolean;
+  readOnlyGitReview?: boolean;
   scopedReview?: {
     available: boolean;
     mode?: string;
@@ -89,6 +90,7 @@ export interface SessionAttention {
 }
 
 export interface Session {
+  readOnlyReview?: boolean;
   key: string;
   native: string;
   provider: string;

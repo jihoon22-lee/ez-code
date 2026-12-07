@@ -657,6 +657,9 @@ func (p *Provider) sessionPath(id string) string {
 	return "/api/session/" + url.PathEscape(id)
 }
 func (p *Provider) create(ctx context.Context, title, agent, model string) (obj, error) {
+	return p.createSession(ctx, title, agent, model, "")
+}
+func (p *Provider) createSession(ctx context.Context, title, agent, model string, reviewID string) (obj, error) {
 	choices := p.choices()
 	if !slices.Contains(choices.agents, agent) || !slices.Contains(choices.models, model) {
 		return nil, errors.New("unsupported model or agent")
@@ -668,8 +671,20 @@ func (p *Provider) create(ctx context.Context, title, agent, model string) (obj,
 		"model":    obj{"id": id, "providerID": provider},
 		"location": obj{"directory": p.workspace},
 	}
+	if reviewID != "" {
+		body["id"] = reviewID
+		if !p.supportsReadOnlyReview() {
+			return nil, errReadOnlyReview
+		}
+		body["metadata"] = obj{"ezCodeReadOnlyReview": true}
+		body["permissions"] = []obj{{"action": "*", "resource": "*", "effect": "deny"}}
+	}
 	v, err := p.call(ctx, "POST", "/api/session", body)
-	return object(p.unwrap(v)), err
+	m := object(p.unwrap(v))
+	if err == nil && reviewID != "" && (m["id"] != reviewID || !readOnlyPolicy(m) || p.sessionDirectory(m) != p.workspace) {
+		return nil, errReadOnlyReview
+	}
+	return m, err
 }
 func (p *Provider) prompt(ctx context.Context, id, text, agent, model string) error {
 	_, err := p.sendPrompt(ctx, id, text, agent, model, "")

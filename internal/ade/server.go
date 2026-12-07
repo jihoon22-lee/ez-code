@@ -104,6 +104,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	defer registry.db.Close()
 	s.registry = registry
+	if err := s.loadReadOnlyReviews(); err != nil {
+		return err
+	}
 	if err := s.loadArchives(); err != nil {
 		return err
 	}
@@ -220,7 +223,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("PUT /api/events/subscription", s.updateEventSubscription)
 	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Provider, Title, Agent, Model, Project, Workspace string }
+		var in struct{ Provider, Title, Agent, Model, Project, Workspace, ReviewSource string }
 		if !input(w, r, &in) {
 			return
 		}
@@ -281,7 +284,34 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			return
 		}
 		p = p.inWorkspace(project.ID, workspace)
-		m, err := p.create(ctx, in.Title, in.Agent, in.Model)
+		reviewID := ""
+		if in.ReviewSource != "" {
+			s.mu.Lock()
+			source, ok := s.sessions[in.ReviewSource]
+			s.mu.Unlock()
+			if !ok || source.Project != project.ID || source.Workspace != workspace.ID {
+				http.Error(w, "원본 리뷰 세션의 작업 경로가 다릅니다.", 409)
+				return
+			}
+			if !p.supportsReadOnlyReview() {
+				http.Error(w, errReadOnlyReview.Error(), 409)
+				return
+			}
+			if commonGitDirectory(workspace.Directory) == "" {
+				http.Error(w, "Git 리뷰를 시작할 Git 작업 경로를 선택하세요.", http.StatusConflict)
+				return
+			}
+			reviewID = "ses_" + token()[:26]
+			if err := s.reserveReview(ctx, archiveKey{project.ID, workspace.ID, p.ID + "~" + reviewID}); err != nil {
+				http.Error(w, "리뷰 권한을 기록할 수 없습니다.", 503)
+				return
+			}
+		}
+		m, err := p.createSession(ctx, in.Title, in.Agent, in.Model, reviewID)
+		if errors.Is(err, errReadOnlyReview) {
+			http.Error(w, err.Error(), 409)
+			return
+		}
 		if err != nil {
 			nativeError(w, err)
 			return
@@ -302,7 +332,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 			return
 		}
 		s.save(p, m, "", nil)
-		writeJSON(w, obj{"key": p.ID + "~" + str(m["id"])})
+		writeJSON(w, obj{"key": p.ID + "~" + str(m["id"]), "readOnlyReview": reviewID != ""})
 	})
 	lookup := func(w http.ResponseWriter, r *http.Request) (Session, *Provider) {
 		s.mu.Lock()
@@ -440,6 +470,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		if !inputLimit(w, r, &in, 16<<20) {
 			return
 		}
+		if row.ReadOnlyReview && in.RequestID == "" {
+			http.Error(w, "읽기 전용 리뷰는 전송 ID를 포함해야 합니다.", http.StatusBadRequest)
+			return
+		}
 		structured := len(in.Native.References) > 0 || in.Native.Delivery != ""
 		if structured && (in.RequestID == "" || in.Project == "" || in.Workspace == "" || in.Epoch == "" || in.Generation == "" || in.Queued) {
 			http.Error(w, errNativeInput.Error(), 400)
@@ -494,6 +528,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 				return
 			}
 			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
+			if errors.Is(err, errReadOnlyReview) {
+				http.Error(w, err.Error(), 409)
+				return
+			}
 			if errors.Is(err, errNativeInput) {
 				http.Error(w, err.Error(), 400)
 				return

@@ -32,11 +32,7 @@ export function CollaborateModal() {
   const [promptText, setPromptText] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const otherProviders = useMemo(() => {
-    if (!session) return onlineProviders;
-    const others = onlineProviders.filter((p) => p.id !== session.provider);
-    return others.length > 0 ? others : onlineProviders;
-  }, [onlineProviders, session]);
+  const available = action === "review" ? onlineProviders.filter((p) => p.capabilities?.readOnlyGitReview) : onlineProviders;
 
   // Initialize ONLY when collaborate modal opens for a session (never wipe user input on background SSE ticks).
   useEffect(() => {
@@ -53,7 +49,7 @@ export function CollaborateModal() {
     setAction("review");
   }, [sessionKey]);
 
-  const provider = onlineProviders.find((p) => p.id === targetProvider) ?? onlineProviders[0];
+  const provider = available.find((p) => p.id === targetProvider) ?? available[0];
 
   useEffect(() => {
     if (!provider) return;
@@ -97,6 +93,7 @@ export function CollaborateModal() {
         body: {
           project: session.project,
           workspace: targetWorkspace,
+          ...(action === "review" ? { reviewSource: session.key } : {}),
           provider: provider.id,
           model: targetModel,
           agent: action === "review" && provider.agents.includes("plan") ? "plan" : provider.agents[0] || "build",
@@ -172,7 +169,7 @@ export function CollaborateModal() {
   }
 
   const actions: { id: CollabAction; label: string; desc: string; icon: React.ReactNode }[] = [
-    { id: "review", label: "Git 변경 리뷰", desc: "다른 OpenCode로 현재 변경을 리뷰", icon: <SearchCode size={14} /> },
+    { id: "review", label: "Git 변경 리뷰", desc: "도구 실행을 차단하고 현재 Git diff를 전달", icon: <SearchCode size={14} /> },
     { id: "compare", label: "같은 질문 비교", desc: "다른 모델에 같은 질문을 보내 비교", icon: <GitCompareArrows size={14} /> },
     { id: "handoff", label: "세션 이어가기", desc: "다른 OpenCode로 작업을 인계", icon: <MessageSquareShare size={14} /> },
     { id: "worktree", label: "워크트리 병렬 작업", desc: "별도 브랜치 Worktree에서 독립 실행", icon: <GitBranch size={14} /> },
@@ -213,7 +210,8 @@ export function CollaborateModal() {
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">대상 OpenCode</label>
             <Select value={provider?.id ?? ""} onChange={(e) => setTargetProvider(e.target.value)} className="w-full">
-              {onlineProviders.map((p) => (
+              {available.length === 0 && <option value="">사용 가능한 OpenCode 없음</option>}
+              {available.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.version}){p.id === session?.provider ? " · 현재" : ""}
                 </option>

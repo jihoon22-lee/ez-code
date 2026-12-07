@@ -137,4 +137,18 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
   await page.getByRole("button", { name: "우측 도구 닫기" }).click();
   await expect(page.locator(`[data-session-key="${s2.key}"] textarea`)).toBeVisible();
+
+  await page.locator(`[data-session-key="${s2.key}"]`).getByRole("button", { name: "협업" }).click();
+  const reviewRequest = page.waitForResponse(r => new URL(r.url()).pathname === "/api/sessions" && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "협업 시작" }).click();
+  const review = await (await reviewRequest).json();
+  expect(review.readOnlyReview).toBe(true);
+  const reviewPane = page.locator(`[data-session-key="${review.key}"]`);
+  await expect(reviewPane.getByText("읽기 전용 리뷰", { exact: true })).toBeVisible();
+  await expect(reviewPane.getByRole("button", { name: "파일 첨부" })).toBeDisabled();
+  if (screenshots) await page.screenshot({ path: join(screenshots, "mobile-read-only-review.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await expect(reviewPane.getByText("읽기 전용 리뷰", { exact: true })).toBeVisible();
+  if (screenshots) await page.screenshot({ path: join(screenshots, "desktop-read-only-review.png") });
 });

@@ -176,6 +176,16 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	if opt.Delivery == "steer" && !executing(row.Status) {
 		return rec, errSteerIdle
 	}
+	if row.ReadOnlyReview {
+		if len(files) > 0 || len(opt.References) > 0 {
+			return rec, errReadOnlyReview
+		}
+		evidence, err := p.reviewEvidence(ctx, row.Native)
+		if err != nil {
+			return rec, err
+		}
+		files = []promptAttachment{evidence}
+	}
 	body, command, err := p.nativeInput(ctx, opt)
 	if err != nil {
 		return rec, err
@@ -203,7 +213,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	s.mu.Lock()
 	s.submitting[row.Key] = true
 	s.mu.Unlock()
-	if opt.Delivery != "steer" {
+	if opt.Delivery != "steer" && !row.ReadOnlyReview {
 		s.recordTurnCheckpoint(ctx, row, rec.Message, text)
 	}
 	value, err := p.dispatchNativeInput(ctx, row.Native, text, row.Agent, row.Model, row.Variant, rec.Message, body, command, files...)
