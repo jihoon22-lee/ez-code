@@ -952,6 +952,9 @@ type scopedText struct {
 	ProviderEpoch string `json:"providerEpoch"`
 }
 
+// sseHeartbeat paces the stream heartbeat event (a variable for tests).
+var sseHeartbeat = 12 * time.Second
+
 func (s *State) events(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	key := query.Get("session")
@@ -1101,7 +1104,7 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 	if !sendCaptured(true) {
 		return
 	}
-	heartbeat := time.NewTicker(12 * time.Second)
+	heartbeat := time.NewTicker(sseHeartbeat)
 	defer heartbeat.Stop()
 
 	for {
@@ -1172,7 +1175,8 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			_ = writer.SetWriteDeadline(time.Now().Add(30 * time.Second))
-			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+			// A named event (no id) so browsers can observe liveness.
+			if _, err := fmt.Fprint(w, "event: heartbeat\ndata: {}\n\n"); err != nil {
 				return
 			}
 			if writer.Flush() != nil {
