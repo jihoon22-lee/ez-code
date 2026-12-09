@@ -3,7 +3,9 @@ import fixtureSource from "./export-fixture/conversation.json?raw";
 import expectedPlain from "./export-fixture/expected.md?raw";
 import expectedTools from "./export-fixture/expected-tools.md?raw";
 import {
+  balanceMarkdown,
   conversationDocument,
+  UNFINISHED,
   exportFilename,
   fenced,
   inlineCode,
@@ -28,6 +30,7 @@ const fixture = JSON.parse(fixtureSource) as {
 const utc = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const turns = groupMessagesIntoTurns(fixture.messages);
 const opts = { workspaceDir: fixture.workspaceDir, surfaces: fixture.surfaces, formatTime: utc };
+fixture.meta.zone = "UTC+00:00";
 
 function assistant(text: string, parts?: Message["parts"]): GroupedTurn {
   return groupMessagesIntoTurns([{ id: "a1", role: "assistant", text, parts }])[0];
@@ -112,13 +115,13 @@ describe("single turn", () => {
 
 describe("ranges", () => {
   test("Markdown sections carry role headings and times", () => {
-    const md = turnsMarkdown(turns.slice(2), opts);
-    expect(md).toBe("## 사용자 · 2025-12-09 06:01\n\n고마워요 & <감사> 합니다\n\n## 어시스턴트 (demo/demo) · 2025-12-09 06:01\n\n천만에요! 😀\n\n> **오류** APIError: rate limited\n\n> 생성된 화면 · 표: 설치 요약");
+    const md = turnsMarkdown(turns.slice(2, 4), opts);
+    expect(md).toBe("## 사용자 · 2025-12-09 06:01\n\n고마워요 & <감사> 합니다\n\n## 어시스턴트 (demo/demo) · 2025-12-09 06:01\n\n천만에요! 😀\n\n> **오류** provider_error: rate limited\n\n> 생성된 화면 · 표: 설치 요약");
   });
 
   test("plain text sections start with the heading line", () => {
-    expect(turnsPlainText(turns.slice(2), opts)).toBe(
-      "사용자 · 2025-12-09 06:01\n고마워요 & <감사> 합니다\n\n어시스턴트 (demo/demo) · 2025-12-09 06:01\n천만에요! 😀\n\n> 오류 APIError: rate limited\n\n> 생성된 화면 · 표: 설치 요약",
+    expect(turnsPlainText(turns.slice(2, 4), opts)).toBe(
+      "사용자 · 2025-12-09 06:01\n고마워요 & <감사> 합니다\n\n어시스턴트 (demo/demo) · 2025-12-09 06:01\n천만에요! 😀\n\n> 오류 provider_error: rate limited\n\n> 생성된 화면 · 표: 설치 요약",
     );
   });
 
@@ -143,6 +146,31 @@ describe("ranges", () => {
 });
 
 describe("Markdown helpers", () => {
+  test("an unclosed fence or a line-initial HTML comment stays inside its message", () => {
+    expect(balanceMarkdown("a\n```python\nx = 1")).toBe("a\n```python\nx = 1\n```");
+    expect(balanceMarkdown("~~~~\n```\nstill code")).toBe("~~~~\n```\nstill code\n~~~~");
+    expect(balanceMarkdown("```\ncode\n```\n<!-- note")).toBe("```\ncode\n```\n\\<!-- note");
+    expect(balanceMarkdown("```\n<!-- in code\n```")).toBe("```\n<!-- in code\n```");
+    expect(balanceMarkdown("``` a`b\nnot a fence")).toBe("``` a`b\nnot a fence");
+    const doc = conversationDocument(fixture.meta, turns, opts);
+    expect(doc).toContain("```python\nprint('unfinished')\n```\n\n> **하위 작업**");
+  });
+
+  test("durations round half up, carriage returns become line breaks, long lines say they were cut", () => {
+    const doc = conversationDocument(fixture.meta, turns, { ...opts, tools: true });
+    expect(doc).toContain("`bash` · 완료 · 1.3s");
+    expect(doc).toContain("> 10%\n> 20%\n> 100%");
+    expect(doc).toContain("> ```\n> … 이후 생략");
+    expect(doc).toContain("입력: `echo a\u3000 b`");
+  });
+
+  test("a document whose last reply has no finish reason says so", () => {
+    expect(conversationDocument(fixture.meta, turns, opts).trimEnd().endsWith(UNFINISHED)).toBe(true);
+    const done = turns.slice(0, 4);
+    expect(conversationDocument(fixture.meta, done, opts)).not.toContain(UNFINISHED);
+    expect(conversationDocument({ ...fixture.meta, running: true }, done, opts)).toContain(UNFINISHED);
+  });
+
   test("fences outgrow backtick runs in the body", () => {
     expect(fenced("a\n```\nb")).toBe("````\na\n```\nb\n````");
     expect(fenced("x", "diff")).toBe("```diff\nx\n```");
@@ -178,6 +206,9 @@ describe("export filename", () => {
   test("removes path separators, reserved characters and control characters", () => {
     expect(exportFilename("../a/b:c*?\u0007 \"d\"", at, "json")).toBe("a b c d-20261209-1403.json");
     expect(exportFilename("   ", at)).toBe("대화-20261209-1403.md");
-    expect(exportFilename("가".repeat(200), at)).toBe(`${"가".repeat(80)}-20261209-1403.md`);
+    // 180 UTF-8 bytes at most, cut on a character boundary (filesystems allow 255).
+    expect(exportFilename("가".repeat(200), at)).toBe(`${"가".repeat(60)}-20261209-1403.md`);
+    expect(exportFilename("😀".repeat(50), at)).toBe(`${"😀".repeat(45)}-20261209-1403.md`);
+    expect(exportFilename("전각\u3000공백", at)).toBe("전각\u3000공백-20261209-1403.md");
   });
 });

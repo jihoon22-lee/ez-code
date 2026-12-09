@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,9 +13,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // GET /api/sessions/{key}/export assembles a whole conversation from every
@@ -37,6 +39,7 @@ var (
 )
 
 const exportOutputLines, exportOutputChars, exportSummaryChars = 20, 2000, 200
+const exportFilenameTitleBytes = 180
 
 type exportQuery struct {
 	JSON     bool
@@ -85,13 +88,15 @@ func parseExportQuery(r *http.Request) (exportQuery, bool) {
 type exportMeta struct {
 	Title, Project, Workspace, Provider, Model, Parent string
 	ExportedAt                                         time.Time
+	Running                                            bool // the session is still generating
 }
 
 func (s *State) exportMeta(scope historyContext) exportMeta {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row := s.sessions[scope.Key]
-	meta := exportMeta{Title: row.Title, Project: s.projects[row.Project].Name, Model: row.Model, ExportedAt: time.Now()}
+	meta := exportMeta{Title: row.Title, Project: s.projects[row.Project].Name, Model: row.Model, ExportedAt: time.Now(),
+		Running: executing(row.Status)}
 	if workspace, ok := s.projects[row.Project].workspace(row.Workspace); ok {
 		meta.Workspace = workspace.Branch
 		if meta.Workspace == "" {
@@ -144,10 +149,18 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 // exportPlan is the result of the first pass.
 type exportPlan struct {
 	cursors []historyCursor // cursor of every page, newest page first
+	bounds  [][2]string     // first and last message ID of every page, to check re-reads
 	head    []historyMessage
 	tail    []historyMessage // oldest page read
 	start   string           // first message ID to include ("" = from the oldest)
 	omitted int              // messages kept when older ones were left out (0 = none left out)
+}
+
+func exportBounds(msgs []historyMessage) [2]string {
+	if len(msgs) == 0 {
+		return [2]string{}
+	}
+	return [2]string{msgs[0].ID, msgs[len(msgs)-1].ID}
 }
 
 var (
@@ -172,6 +185,7 @@ func (s *State) planExport(ctx context.Context, scope historyContext, p, provide
 			return plan, err
 		}
 		plan.cursors = append(plan.cursors, cursor)
+		plan.bounds = append(plan.bounds, exportBounds(msgs))
 		if len(plan.cursors) == 1 {
 			plan.head = msgs
 		}
@@ -210,11 +224,49 @@ func (s *State) planExport(ctx context.Context, scope historyContext, p, provide
 
 // --- Markdown ----------------------------------------------------------------
 
+// Whitespace is the ASCII set, as in conversation-format.ts.
+const exportSpaceSet = " \t\n\r\f\v"
+
 var (
-	exportLineBreak = regexp.MustCompile(`\s*\n\s*`)
+	exportLineBreak = regexp.MustCompile("[ \t\n\r\f\v]*\n[ \t\n\r\f\v]*")
 	exportBadName   = regexp.MustCompile("[\x00-\x1f\x7f<>:\"/\\\\|?*]+")
-	exportSpaces    = regexp.MustCompile(`\s+`)
+	exportSpaces    = regexp.MustCompile("[ \t\n\r\f\v]+")
+	exportFenceOpen = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+	exportFenceEnd  = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})[ \t]*$")
+	exportComment   = regexp.MustCompile("^ {0,3}<!--")
+	exportNewlines  = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 )
+
+func exportTrim(text string) string { return strings.Trim(text, exportSpaceSet) }
+
+func exportFirstLine(text string) string {
+	return strings.SplitN(exportNewlines.Replace(text), "\n", 2)[0]
+}
+
+// exportBalance mirrors balanceMarkdown: close an unclosed fence and escape a
+// line-initial "<!--" so one message cannot swallow the rest of the document.
+func exportBalance(source string) string {
+	lines := strings.Split(exportNewlines.Replace(source), "\n")
+	openCh, openLen := byte(0), 0
+	for i, line := range lines {
+		if openCh != 0 {
+			if m := exportFenceEnd.FindStringSubmatch(line); m != nil && m[1][0] == openCh && len(m[1]) >= openLen {
+				openCh = 0
+			}
+			continue
+		}
+		if m := exportFenceOpen.FindStringSubmatch(line); m != nil && !(m[1][0] == '`' && strings.Contains(m[2], "`")) {
+			openCh, openLen = m[1][0], len(m[1])
+		} else if exportComment.MatchString(line) {
+			lines[i] = strings.Replace(line, "<!--", "\\<!--", 1)
+		}
+	}
+	text := strings.Join(lines, "\n")
+	if openCh != 0 {
+		text += "\n" + strings.Repeat(string(openCh), openLen)
+	}
+	return text
+}
 
 var exportInputKeys = []string{"command", "filePath", "path", "file", "pattern", "query", "url", "description", "prompt"}
 
@@ -240,7 +292,7 @@ func exportLongestRun(text string, ch rune) int {
 }
 
 func exportInlineCode(value string) string {
-	text := exportLineBreak.ReplaceAllString(value, " ")
+	text := exportLineBreak.ReplaceAllString(exportNewlines.Replace(value), " ")
 	ticks := strings.Repeat("`", exportLongestRun(text, '`')+1)
 	if len(ticks) > 1 || strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
 		text = " " + text + " "
@@ -292,22 +344,23 @@ func exportDuration(ms int64) string {
 	if ms <= 0 {
 		return ""
 	}
-	if ms >= 1000 {
-		return strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64) + "s"
+	if ms < 1000 {
+		return strconv.FormatInt(ms, 10) + "ms"
 	}
-	return strconv.FormatInt(ms, 10) + "ms"
+	tenths := (ms + 50) / 100 // half up, in integers on both sides
+	return strconv.FormatInt(tenths/10, 10) + "." + strconv.FormatInt(tenths%10, 10) + "s"
 }
 
 func exportInputSummary(part conversationPart, dir string) string {
 	for _, key := range exportInputKeys {
 		value, _ := part.Input[key].(string)
-		if strings.TrimSpace(value) == "" {
+		if exportTrim(value) == "" {
 			continue
 		}
 		if key == "filePath" || key == "path" || key == "file" {
 			return exportClip(exportRelative(value, dir), exportSummaryChars)
 		}
-		return exportClip(strings.TrimSpace(value), exportSummaryChars)
+		return exportClip(exportTrim(value), exportSummaryChars)
 	}
 	if part.Path != "" {
 		return exportClip(exportRelative(part.Path, dir), exportSummaryChars)
@@ -315,15 +368,16 @@ func exportInputSummary(part conversationPart, dir string) string {
 	return ""
 }
 
-func exportTrimOutput(text string) (string, int) {
-	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+// exportTrimOutput returns the excerpt, the omitted line count, and whether a
+// line was cut by the character limit (mirrors trimOutput).
+func exportTrimOutput(text string) (string, int, bool) {
+	lines := strings.Split(strings.TrimRight(exportNewlines.Replace(text), "\n"), "\n")
 	kept := lines[:min(len(lines), exportOutputLines)]
 	body := strings.Join(kept, "\n")
 	if runes := []rune(body); len(runes) > exportOutputChars {
-		body = string(runes[:exportOutputChars])
-		kept = strings.Split(body, "\n")
+		return string(runes[:exportOutputChars]), 0, true
 	}
-	return body, len(lines) - len(kept)
+	return body, len(lines) - len(kept), false
 }
 
 var exportKindLabels = map[string]string{"shell": "셸", "patch": "패치", "file": "파일", "subtask": "하위 작업", "compaction": "대화 압축"}
@@ -345,7 +399,11 @@ func exportStep(part conversationPart, dir string) string {
 			lines = append(lines, "입력: "+exportInlineCode(summary))
 		}
 	case "shell":
-		lines = append(lines, "**셸** "+exportInlineCode(part.Name)+" · "+exportStatus(part))
+		head := "**셸**"
+		if part.Name != "" {
+			head += " " + exportInlineCode(part.Name)
+		}
+		lines = append(lines, head+" · "+exportStatus(part))
 	default:
 		label := exportKindLabels[part.Kind]
 		if label == "" {
@@ -358,7 +416,7 @@ func exportStep(part conversationPart, dir string) string {
 		}
 	}
 	if part.Error != "" {
-		lines = append(lines, "오류: "+exportClip(strings.SplitN(part.Error, "\n", 2)[0], 300))
+		lines = append(lines, "오류: "+exportClip(exportFirstLine(part.Error), 300))
 	}
 	body := part.Diff
 	if body == "" {
@@ -367,14 +425,16 @@ func exportStep(part conversationPart, dir string) string {
 	if body == "" && part.Kind != "tool" && part.Kind != "shell" {
 		body = part.Detail
 	}
-	if strings.TrimSpace(body) != "" {
-		excerpt, omitted := exportTrimOutput(body)
+	if exportTrim(body) != "" {
+		excerpt, omitted, cut := exportTrimOutput(body)
 		lang := ""
 		if part.Diff != "" {
 			lang = "diff"
 		}
 		lines = append(lines, "", exportFenced(excerpt, lang))
-		if omitted > 0 {
+		if cut {
+			lines = append(lines, "… 이후 생략")
+		} else if omitted > 0 {
 			lines = append(lines, "… "+strconv.Itoa(omitted)+"줄 생략")
 		}
 	}
@@ -386,7 +446,7 @@ func exportErrorBlock(part conversationPart) string {
 	if detail == "" {
 		detail = part.Error
 	}
-	detail = strings.SplitN(detail, "\n", 2)[0]
+	detail = exportFirstLine(detail)
 	var text []string
 	for _, v := range []string{part.Name, detail} {
 		if v != "" {
@@ -402,8 +462,8 @@ func exportMessageBlocks(m historyMessage, tools bool, dir string) []string {
 	text := utf16.Encode([]rune(m.Text))
 	var blocks []string
 	prose := func(start, end int) {
-		if slice := strings.TrimSpace(string(utf16.Decode(text[start:end]))); slice != "" {
-			blocks = append(blocks, slice)
+		if slice := exportTrim(string(utf16.Decode(text[start:end]))); slice != "" {
+			blocks = append(blocks, exportBalance(slice))
 		}
 	}
 	consumed := 0
@@ -420,11 +480,33 @@ func exportMessageBlocks(m historyMessage, tools bool, dir string) []string {
 			blocks = append(blocks, exportErrorBlock(part))
 		case tools && part.Kind != "reasoning" && part.Kind != "retry" && m.Role != "user":
 			blocks = append(blocks, exportStep(part, dir))
+		case (part.Kind == "subtask" || part.Kind == "file") && m.Role == "assistant":
+			blocks = append(blocks, exportSummaryLine(part, dir))
 		}
 	}
 	prose(consumed, len(text))
 	return blocks
 }
+
+// One line for a delegation or an attached file when steps are not shown.
+func exportSummaryLine(part conversationPart, dir string) string {
+	if part.Kind == "subtask" {
+		what := part.Detail
+		if what == "" {
+			what = part.Name
+		}
+		if what = exportFirstLine(what); what != "" {
+			return exportQuote("**하위 작업** " + exportClip(what, exportSummaryChars))
+		}
+		return exportQuote("**하위 작업**")
+	}
+	if part.Name != "" {
+		return exportQuote("**파일** " + exportInlineCode(exportRelative(part.Name, dir)))
+	}
+	return exportQuote("**파일**")
+}
+
+const exportUnfinished = "_(응답이 끝나지 않았습니다 — 내보낸 시점까지의 내용입니다)_"
 
 var exportSurfaceKinds = map[string]string{"panel": "패널", "table": "표", "review": "리뷰", "form": "입력 양식"}
 
@@ -449,9 +531,13 @@ type markdownExport struct {
 	dir      string
 	surfaces []surfaceSummary
 	wrote    bool
-	open     bool // an assistant section is open
-	body     bool // the open section has a block
-	ids      map[string]bool
+	sections bool // a message section was written
+	running  bool
+	// The last user or assistant message was a reply without a finish reason.
+	unfinished bool
+	open       bool // an assistant section is open
+	body       bool // the open section has a block
+	ids        map[string]bool
 }
 
 func (e *markdownExport) block(text string) error {
@@ -487,7 +573,13 @@ func (e *markdownExport) header(meta exportMeta, omitted int) error {
 	if meta.Parent != "" {
 		facts = append(facts, "- 상위 세션: "+meta.Parent)
 	}
-	facts = append(facts, "- 내보낸 시각: "+e.stamp(meta.ExportedAt.UnixMilli()))
+	_, offset := meta.ExportedAt.In(e.loc).Zone()
+	sign := "+"
+	if offset < 0 {
+		sign, offset = "-", -offset
+	}
+	zone := fmt.Sprintf("UTC%s%02d:%02d", sign, offset/3600, offset%3600/60)
+	facts = append(facts, "- 내보낸 시각: "+e.stamp(meta.ExportedAt.UnixMilli())+" · 시각은 모두 "+zone+" 기준")
 	blocks := []string{"# " + title, strings.Join(facts, "\n")}
 	if omitted > 0 {
 		blocks = append(blocks, exportQuote("최근 메시지 "+exportThousands(omitted)+"개만 포함했습니다. 이전 기록은 생략되었습니다."))
@@ -540,6 +632,15 @@ func (e *markdownExport) closeSection() error {
 }
 
 func (e *markdownExport) message(m historyMessage) error {
+	if m.Role != "event" || e.tools {
+		e.sections = true
+	}
+	switch m.Role {
+	case "user":
+		e.unfinished = false
+	case "assistant":
+		e.unfinished = m.Finish == ""
+	}
 	if m.Role == "user" {
 		if err := e.closeSection(); err != nil {
 			return err
@@ -547,8 +648,8 @@ func (e *markdownExport) message(m historyMessage) error {
 		if err := e.heading(m); err != nil {
 			return err
 		}
-		if text := strings.TrimRightFunc(m.Text, unicode.IsSpace); text != "" {
-			if err := e.block(text); err != nil {
+		if text := strings.TrimRight(m.Text, exportSpaceSet); text != "" {
+			if err := e.block(exportBalance(text)); err != nil {
 				return err
 			}
 		}
@@ -597,6 +698,10 @@ func (e *markdownExport) finish(truncated bool) error {
 		}
 	} else if err := e.closeSection(); err != nil {
 		return err
+	} else if e.sections && (e.running || e.unfinished) {
+		if err := e.block(exportUnfinished); err != nil {
+			return err
+		}
 	}
 	_, err := io.WriteString(e.w, "\n")
 	return err
@@ -604,25 +709,78 @@ func (e *markdownExport) finish(truncated bool) error {
 
 // --- JSON ----------------------------------------------------------------------
 
-func exportJSONMessage(m historyMessage, tools bool) (historyMessage, bool) {
+// The JSON export ("ez-code.conversation/1") has its own types, so a change to
+// the internal history projection cannot silently change the published format.
+type exportJSONMessage struct {
+	ID      string           `json:"id"`
+	Role    string           `json:"role"`
+	Created int64            `json:"created,omitempty"`
+	Model   string           `json:"model,omitempty"`
+	Finish  string           `json:"finish,omitempty"`
+	Text    string           `json:"text"`
+	Parts   []exportJSONPart `json:"parts,omitempty"`
+}
+
+type exportJSONPart struct {
+	Kind       string         `json:"kind"`
+	Call       string         `json:"call,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	Title      string         `json:"title,omitempty"`
+	Status     string         `json:"status,omitempty"`
+	Text       string         `json:"text,omitempty"` // a text part's own prose
+	Path       string         `json:"path,omitempty"` // relative to the workspace when inside it
+	Input      map[string]any `json:"input,omitempty"`
+	Output     string         `json:"output,omitempty"`
+	Error      string         `json:"error,omitempty"`
+	Diff       string         `json:"diff,omitempty"`
+	Detail     string         `json:"detail,omitempty"`
+	DurationMs int64          `json:"durationMs,omitempty"`
+}
+
+func exportJSON(m historyMessage, tools bool, dir string) (exportJSONMessage, bool) {
 	if m.Role == "event" && !tools {
-		return m, false
+		return exportJSONMessage{}, false
 	}
-	parts := make([]conversationPart, 0, len(m.Parts))
+	out := exportJSONMessage{ID: m.ID, Role: m.Role, Created: m.Created, Model: m.Model, Finish: m.Finish, Text: m.Text}
+	text := utf16.Encode([]rune(m.Text))
+	consumed := 0
 	for _, part := range m.Parts {
 		switch part.Kind {
 		case "reasoning", "retry":
 			continue
-		case "text", "error", "file", "image", "agent", "skill":
+		case "text":
+			end := len(text)
+			if part.End != 0 {
+				end = min(len(text), max(consumed, part.End))
+			}
+			out.Parts = append(out.Parts, exportJSONPart{Kind: "text", Text: string(utf16.Decode(text[consumed:end]))})
+			consumed = end
+			continue
+		case "error", "file", "image", "agent", "skill", "subtask":
 		default:
 			if !tools {
 				continue
 			}
 		}
-		parts = append(parts, part)
+		item := exportJSONPart{Kind: part.Kind, Call: part.Call, Name: part.Name, Title: part.Title, Status: part.Status,
+			Path: exportRelative(part.Path, dir), Output: part.Output, Error: part.Error, Diff: part.Diff,
+			Detail: part.Detail, DurationMs: part.DurationMs}
+		if len(part.Input) > 0 {
+			item.Input = make(map[string]any, len(part.Input))
+			for key, value := range part.Input {
+				if path, ok := value.(string); ok && (key == "filePath" || key == "path" || key == "file") {
+					value = exportRelative(path, dir)
+				}
+				item.Input[key] = value
+			}
+		}
+		// A tool's detail only repeats its input, title, output and error.
+		if part.Kind == "tool" || item.Detail == item.Output {
+			item.Detail = ""
+		}
+		out.Parts = append(out.Parts, item)
 	}
-	m.Parts = parts
-	return m, true
+	return out, true
 }
 
 // --- response ------------------------------------------------------------------
@@ -630,9 +788,14 @@ func exportJSONMessage(m historyMessage, tools bool) (historyMessage, bool) {
 // exportFilename mirrors exportFilename in conversation-format.ts.
 func exportFilename(title string, at time.Time, ext string) string {
 	base := exportSpaces.ReplaceAllString(exportBadName.ReplaceAllString(title, " "), " ")
-	base = strings.Trim(strings.TrimSpace(base), ". ")
-	if runes := []rune(base); len(runes) > 80 {
-		base = strings.TrimSpace(string(runes[:80]))
+	base = strings.Trim(exportTrim(base), ". ")
+	// Filesystems cap names at 255 bytes: keep the title to 180 UTF-8 bytes.
+	if len(base) > exportFilenameTitleBytes {
+		cut := exportFilenameTitleBytes
+		for cut > 0 && !utf8.RuneStart(base[cut]) {
+			cut--
+		}
+		base = exportTrim(base[:cut])
 	}
 	if base == "" {
 		base = "대화"
@@ -652,6 +815,33 @@ func exportDisposition(name string, at time.Time, ext string) string {
 	return `attachment; filename="conversation-` + at.Format("20060102-1504") + "." + ext + `"; filename*=UTF-8''` + encoded.String()
 }
 
+// At most exportSessionLimit exports of one session run at a time: each walks
+// every Native page.
+const exportSessionLimit = 2
+
+type exportLimiter struct {
+	mu     sync.Mutex
+	active map[string]int
+}
+
+var exportSlots = &exportLimiter{active: map[string]int{}}
+
+func (l *exportLimiter) acquire(key string) (func(), bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.active[key] >= exportSessionLimit {
+		return nil, false
+	}
+	l.active[key]++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.active[key]--; l.active[key] == 0 {
+			delete(l.active, key)
+		}
+	}, true
+}
+
 type countingWriter struct {
 	w io.Writer
 	n int64
@@ -665,6 +855,11 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 
 func (s *State) exportRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sessions/{key}/export", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "GET으로 요청하세요.", http.StatusMethodNotAllowed)
+			return
+		}
 		q, ok := parseExportQuery(r)
 		if !ok {
 			http.Error(w, "내보낼 형식과 범위를 확인하세요.", http.StatusBadRequest)
@@ -679,6 +874,12 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 			http.Error(w, "Provider가 오프라인이라 대화 기록을 읽을 수 없습니다. Provider를 다시 시작한 뒤 내보내세요.", http.StatusServiceUnavailable)
 			return
 		}
+		release, admitted := exportSlots.acquire(scope.Key)
+		if !admitted {
+			http.Error(w, "이 대화를 이미 내보내고 있습니다. 끝난 뒤 다시 시도하세요.", http.StatusTooManyRequests)
+			return
+		}
+		defer release()
 		provider := p.inWorkspace(scope.Project, Workspace{ID: scope.Workspace, Directory: scope.Directory})
 		plan, err := s.planExport(r.Context(), scope, p, provider, q)
 		switch {
@@ -730,13 +931,13 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 		var jsonFirst = true
 		if q.JSON {
 			head, _ := json.Marshal(map[string]any{"title": meta.Title, "project": meta.Project, "workspace": meta.Workspace,
-				"provider": meta.Provider, "model": meta.Model, "parent": meta.Parent})
+				"provider": meta.Provider, "model": meta.Model, "parent": meta.Parent, "running": meta.Running})
 			_, err := io.WriteString(out, `{"format":"ez-code.conversation/1","session":`+string(head)+
 				`,"exportedAt":"`+meta.ExportedAt.Format(time.RFC3339)+`","tools":`+strconv.FormatBool(q.Tools)+
 				`,"omittedOlder":`+strconv.Itoa(plan.omitted)+`,"messages":[`)
 			abort(err)
 		} else {
-			md = &markdownExport{w: out, loc: time.Local, tools: q.Tools, dir: scope.Directory, surfaces: surfaces}
+			md = &markdownExport{w: out, loc: time.Local, tools: q.Tools, dir: scope.Directory, surfaces: surfaces, running: meta.Running}
 			abort(md.header(meta, plan.omitted))
 		}
 
@@ -753,7 +954,7 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 					return false
 				}
 				if q.JSON {
-					if item, ok := exportJSONMessage(m, q.Tools); ok {
+					if item, ok := exportJSON(m, q.Tools, scope.Directory); ok {
 						encoded, err := json.Marshal(item)
 						abort(err)
 						if !jsonFirst {
@@ -779,7 +980,8 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 				msgs = plan.head
 			case i < len(plan.cursors)-1:
 				msgs, _, err = provider.historyPage(r.Context(), scope.Session, plan.cursors[i], maxHistoryLimit, true)
-				if err != nil || !s.historyCurrent(scope, p) {
+				// A page that changed since the first pass would leave a gap or a duplicate.
+				if err != nil || !s.historyCurrent(scope, p) || exportBounds(msgs) != plan.bounds[i] {
 					panic(http.ErrAbortHandler)
 				}
 			}

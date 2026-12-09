@@ -29,6 +29,10 @@ export interface FormatOptions {
 
 export interface DocumentMeta {
   title: string;
+  /** Time zone of every time in the document, e.g. "UTC+09:00" (default: the browser's). */
+  zone?: string;
+  /** The session is still running: the last reply may be incomplete. */
+  running?: boolean;
   project?: string;
   workspace?: string;
   provider?: string;
@@ -55,6 +59,30 @@ export function formatStamp(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** "UTC+09:00" for the local offset at `ms`. */
+export function zoneLabel(ms: number): string {
+  const offset = -new Date(ms).getTimezoneOffset();
+  const abs = Math.abs(offset);
+  return `UTC${offset < 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+// Whitespace is the ASCII set in both serializers (Go's RE2 \s is ASCII only,
+// JavaScript's is Unicode), so a U+3000 or NBSP in a title or command renders
+// the same on both sides.
+const SPACE = "[ \\t\\n\\r\\f\\v]";
+const LINE_BREAK_RE = new RegExp(`${SPACE}*\\n${SPACE}*`, "g");
+const SPACES_RE = new RegExp(`${SPACE}+`, "g");
+const EDGE_SPACES_RE = new RegExp(`^${SPACE}+|${SPACE}+$`, "g");
+const TRAILING_SPACES_RE = new RegExp(`${SPACE}+$`);
+
+function trimSpace(text: string) {
+  return text.replace(EDGE_SPACES_RE, "");
+}
+
+function normalizeLines(text: string) {
+  return text.replace(/\r\n?/g, "\n");
+}
+
 function codePoints(text: string) {
   return Array.from(text);
 }
@@ -76,7 +104,7 @@ function longestRun(text: string, ch: string) {
 
 /** Inline code that survives backticks in the value. */
 export function inlineCode(value: string): string {
-  const text = value.replace(/\s*\n\s*/g, " ");
+  const text = normalizeLines(value).replace(LINE_BREAK_RE, " ");
   const ticks = "`".repeat(longestRun(text, "`") + 1);
   const padded = ticks.length > 1 || text.startsWith("`") || text.endsWith("`") ? ` ${text} ` : text;
   return `${ticks}${padded}${ticks}`;
@@ -112,31 +140,61 @@ function statusLabel(part: ConversationPart) {
 
 function duration(ms?: number) {
   if (!ms || ms <= 0) return "";
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+  if (ms < 1000) return `${ms}ms`;
+  const tenths = Math.floor((ms + 50) / 100); // half up, in integers on both sides
+  return `${Math.floor(tenths / 10)}.${tenths % 10}s`;
 }
 
 function inputSummary(part: ConversationPart, dir?: string) {
   const input = part.input ?? {};
   for (const key of INPUT_KEYS) {
     const value = input[key];
-    if (typeof value === "string" && value.trim()) {
-      return clip(PATH_KEYS.has(key) ? relative(value, dir) : value.trim(), SUMMARY_CHARS);
+    if (typeof value === "string" && trimSpace(value)) {
+      return clip(PATH_KEYS.has(key) ? relative(value, dir) : trimSpace(value), SUMMARY_CHARS);
     }
   }
   if (part.path) return clip(relative(part.path, dir), SUMMARY_CHARS);
   return "";
 }
 
-/** Trims tool output to a readable excerpt; returns the excerpt and the omitted line count. */
-function trimOutput(text: string): [string, number] {
-  const lines = text.replace(/\n+$/, "").split("\n");
-  let kept = lines.slice(0, OUTPUT_LINES);
-  let body = kept.join("\n");
-  if (codePoints(body).length > OUTPUT_CHARS) {
-    body = codePoints(body).slice(0, OUTPUT_CHARS).join("");
-    kept = body.split("\n");
+/**
+ * Trims tool output to a readable excerpt. Returns the excerpt and how it was
+ * cut: the omitted line count, or that a line was cut by the character limit.
+ */
+function trimOutput(text: string): [string, number, boolean] {
+  const lines = normalizeLines(text).replace(/\n+$/, "").split("\n");
+  const kept = lines.slice(0, OUTPUT_LINES);
+  const body = kept.join("\n");
+  const chars = codePoints(body);
+  if (chars.length > OUTPUT_CHARS) return [chars.slice(0, OUTPUT_CHARS).join(""), 0, true];
+  return [body, lines.length - kept.length, false];
+}
+
+/**
+ * Keeps one message's Markdown from leaking into the rest of a document: an
+ * unclosed code fence gets its closing fence, and a line-initial "<!--" (an
+ * HTML block that would swallow everything after it) is escaped, which is how
+ * the transcript shows it anyway.
+ */
+export function balanceMarkdown(source: string): string {
+  const lines = normalizeLines(source).split("\n");
+  let open: { ch: string; len: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (open) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === open.ch && close[1].length >= open.len) open = null;
+      continue;
+    }
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) {
+      open = { ch: fence[1][0], len: fence[1].length };
+    } else if (/^ {0,3}<!--/.test(line)) {
+      lines[i] = line.replace("<!--", "\\<!--");
+    }
   }
-  return [body, lines.length - kept.length];
+  const text = lines.join("\n");
+  return open ? `${text}\n${open.ch.repeat(open.len)}` : text;
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -157,23 +215,37 @@ function stepBlock(part: ConversationPart, dir?: string): string {
     const summary = inputSummary(part, dir);
     if (summary) lines.push(`입력: ${inlineCode(summary)}`);
   } else if (part.kind === "shell") {
-    lines.push(`**셸** ${inlineCode(part.name || "")} · ${statusLabel(part)}`);
+    lines.push([part.name ? `**셸** ${inlineCode(part.name)}` : "**셸**", statusLabel(part)].join(" · "));
   } else {
     const label = KIND_LABELS[part.kind] ?? part.kind;
     lines.push(part.name ? `**${label}** ${inlineCode(relative(part.name, dir))}` : `**${label}**`);
   }
-  if (part.error) lines.push(`오류: ${clip(part.error.split("\n")[0] ?? "", 300)}`);
+  if (part.error) lines.push(`오류: ${clip(firstLine(part.error), 300)}`);
   const body = part.diff || part.output || (part.kind === "tool" || part.kind === "shell" ? "" : part.detail) || "";
-  if (body.trim()) {
-    const [excerpt, omitted] = trimOutput(body);
+  if (trimSpace(body)) {
+    const [excerpt, omitted, cut] = trimOutput(body);
     lines.push("", fenced(excerpt, part.diff ? "diff" : ""));
-    if (omitted > 0) lines.push(`… ${omitted}줄 생략`);
+    if (cut) lines.push("… 이후 생략");
+    else if (omitted > 0) lines.push(`… ${omitted}줄 생략`);
   }
   return quote(lines.join("\n"));
 }
 
+function firstLine(text: string) {
+  return normalizeLines(text).split("\n")[0] ?? "";
+}
+
+/** Delegations and files an assistant attached, in one line, when steps are not shown. */
+function summaryLine(part: ConversationPart, dir?: string) {
+  if (part.kind === "subtask") {
+    const what = firstLine(part.detail || part.name || "");
+    return quote(what ? `**하위 작업** ${clip(what, SUMMARY_CHARS)}` : "**하위 작업**");
+  }
+  return quote(part.name ? `**파일** ${inlineCode(relative(part.name, dir))}` : "**파일**");
+}
+
 function errorBlock(part: ConversationPart) {
-  const detail = (part.detail || part.error || "").split("\n")[0] ?? "";
+  const detail = firstLine(part.detail || part.error || "");
   const text = [part.name, detail].filter(Boolean).join(": ");
   return quote(`**오류** ${clip(text, 500)}`);
 }
@@ -186,8 +258,8 @@ export function messageBlocks(message: Message, opts: FormatOptions = {}): strin
   const text = message.text ?? "";
   const blocks: string[] = [];
   const prose = (start: number, end: number) => {
-    const slice = text.slice(start, end).trim();
-    if (slice) blocks.push(slice);
+    const slice = trimSpace(text.slice(start, end));
+    if (slice) blocks.push(balanceMarkdown(slice));
   };
   const parts = message.parts ?? [];
   let consumed = 0;
@@ -201,6 +273,8 @@ export function messageBlocks(message: Message, opts: FormatOptions = {}): strin
       blocks.push(errorBlock(part));
     } else if (opts.tools && part.kind !== "reasoning" && part.kind !== "retry" && message.role !== "user") {
       blocks.push(stepBlock(part, opts.workspaceDir));
+    } else if ((part.kind === "subtask" || part.kind === "file") && message.role === "assistant") {
+      blocks.push(summaryLine(part, opts.workspaceDir));
     }
   }
   prose(consumed, text.length);
@@ -234,7 +308,7 @@ function visibleMessages(turn: GroupedTurn, opts: FormatOptions): Message[] {
 
 function turnBodyBlocks(turn: GroupedTurn, opts: FormatOptions): string[] {
   if (turn.kind === "user") {
-    const text = turn.message.text.replace(/\s+$/, "");
+    const text = balanceMarkdown(turn.message.text.replace(TRAILING_SPACES_RE, ""));
     const names = attachmentNames(turn.message, opts.workspaceDir);
     return [text, names.length > 0 ? `첨부: ${names.map(inlineCode).join(" · ")}` : ""].filter(Boolean);
   }
@@ -252,7 +326,7 @@ export function turnMarkdown(turn: GroupedTurn, opts: FormatOptions = {}): strin
 export function turnPlainText(turn: GroupedTurn, opts: FormatOptions = {}): string {
   if (turn.kind === "user") {
     const names = attachmentNames(turn.message, opts.workspaceDir);
-    return [turn.message.text.replace(/\s+$/, ""), names.length > 0 ? `첨부: ${names.join(", ")}` : ""].filter(Boolean).join("\n\n");
+    return [turn.message.text.replace(TRAILING_SPACES_RE, ""), names.length > 0 ? `첨부: ${names.join(", ")}` : ""].filter(Boolean).join("\n\n");
   }
   return markdownToPlainText(turnMarkdown(turn, { ...opts, tools: false }));
 }
@@ -303,7 +377,7 @@ export function documentHeader(meta: DocumentMeta, opts: FormatOptions = {}): st
   const facts: string[] = [];
   if (place.length > 0) facts.push(`- ${place.join(" · ")}`);
   if (meta.parent) facts.push(`- 상위 세션: ${meta.parent}`);
-  facts.push(`- 내보낸 시각: ${(opts.formatTime ?? formatStamp)(meta.exportedAt)}`);
+  facts.push(`- 내보낸 시각: ${(opts.formatTime ?? formatStamp)(meta.exportedAt)} · 시각은 모두 ${meta.zone ?? zoneLabel(meta.exportedAt)} 기준`);
   const blocks = [`# ${meta.title.trim() || "제목 없는 세션"}`, facts.join("\n")];
   if (meta.omittedOlder) {
     blocks.push(quote(`최근 메시지 ${meta.omittedOlder.toLocaleString("en-US")}개만 포함했습니다. 이전 기록은 생략되었습니다.`));
@@ -315,7 +389,18 @@ export function documentHeader(meta: DocumentMeta, opts: FormatOptions = {}): st
 /** A complete Markdown document (header + turns), the same format the Daemon exports. */
 export function conversationDocument(meta: DocumentMeta, turns: GroupedTurn[], opts: FormatOptions = {}): string {
   const sections = turns.flatMap((t) => turnSection(t, opts));
+  if (sections.length > 0 && (meta.running || lastReplyUnfinished(turns, opts))) sections.push(UNFINISHED);
   return `${[...documentHeader(meta, opts), ...sections].join("\n\n")}\n`;
+}
+
+export const UNFINISHED = "_(응답이 끝나지 않았습니다 — 내보낸 시점까지의 내용입니다)_";
+
+/** The document ends with a reply that has no finish reason (still generating, or stopped). */
+function lastReplyUnfinished(turns: GroupedTurn[], opts: FormatOptions) {
+  const last = [...turns].reverse().find((t) => visibleMessages(t, opts).length > 0);
+  if (!last || last.kind !== "assistant") return false;
+  const reply = [...last.messages].reverse().find((m) => m.role === "assistant");
+  return Boolean(reply && !reply.finish);
 }
 
 /**
@@ -333,14 +418,23 @@ export function turnMessageIds(turn: GroupedTurn): string[] {
   return turnMessages(turn).map((m) => m.id);
 }
 
+const FILENAME_TITLE_BYTES = 180;
 const FILENAME_BAD = /[\u0000-\u001f\u007f<>:"/\\|?*]+/g;
 
 /** "<session title>-<YYYYMMDD-HHmm>.<ext>" with characters unsafe in filenames removed. */
 export function exportFilename(title: string, at: number, ext = "md"): string {
   const d = new Date(at);
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
-  let base = title.replace(FILENAME_BAD, " ").replace(/\s+/g, " ").trim().replace(/^[.\s]+|[.\s]+$/g, "");
-  base = codePoints(base).slice(0, 80).join("").trim();
+  let base = trimSpace(title.replace(FILENAME_BAD, " ").replace(SPACES_RE, " ")).replace(/^[. ]+|[. ]+$/g, "");
+  // Filesystems cap names at 255 bytes: keep the title to 180 UTF-8 bytes.
+  let bytes = 0;
+  let cut = "";
+  for (const ch of base) {
+    bytes += new TextEncoder().encode(ch).length;
+    if (bytes > FILENAME_TITLE_BYTES) break;
+    cut += ch;
+  }
+  base = trimSpace(cut);
   return `${base || "대화"}-${stamp}.${ext}`;
 }
 

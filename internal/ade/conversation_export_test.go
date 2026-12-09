@@ -19,8 +19,9 @@ import (
 )
 
 type exportFixture struct {
-	WorkspaceDir string           `json:"workspaceDir"`
-	Messages     []historyMessage `json:"messages"`
+	Native       map[string]json.RawMessage `json:"native"`
+	WorkspaceDir string                     `json:"workspaceDir"`
+	Messages     []historyMessage           `json:"messages"`
 	Surfaces     []struct {
 		Message, Title, Kind string
 	} `json:"surfaces"`
@@ -70,6 +71,40 @@ func renderFixture(t *testing.T, tools bool) (string, string) {
 	return out.String(), string(want)
 }
 
+// The fixture's error fields are what the V2 projection makes of the
+// Session.StructuredError objects Native sends (2.2.5 and 2.4.3 schemas).
+func TestExportFixtureErrorsComeFromNativeShapes(t *testing.T) {
+	raw, err := os.ReadFile("../../web/src/lib/export-fixture/conversation.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture exportFixture
+	if err = json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{Config: Config{Protocol: "v2"}}
+	errorsOf := func(parts []conversationPart) []string {
+		var out []string
+		for _, part := range parts {
+			if part.Error != "" {
+				out = append(out, part.Kind+"|"+part.Name+"|"+part.Error)
+			}
+		}
+		return out
+	}
+	for _, id := range []string{"msg_004", "msg_006"} {
+		var item obj
+		if err = json.Unmarshal(fixture.Native[id], &item); err != nil {
+			t.Fatal(err)
+		}
+		projected, _ := p.conversationMessage(item, true)
+		idx := slices.IndexFunc(fixture.Messages, func(m historyMessage) bool { return m.ID == id })
+		if got, want := errorsOf(projected.Parts), errorsOf(fixture.Messages[idx].Parts); !slices.Equal(got, want) {
+			t.Fatalf("%s: native projection %v, fixture %v", id, got, want)
+		}
+	}
+}
+
 // The web serializer renders the same fixture to the same bytes.
 func TestExportMarkdownMatchesSharedFixture(t *testing.T) {
 	for _, tools := range []bool{false, true} {
@@ -99,7 +134,7 @@ func newExportNative(t *testing.T, count int) *exportNative {
 			n.messages = append(n.messages, obj{"id": id, "type": "user", "text": "질문 " + strconv.Itoa(i), "time": obj{"created": created}})
 		} else {
 			n.messages = append(n.messages, obj{"id": id, "type": "assistant", "time": obj{"created": created},
-				"model": obj{"id": "demo", "providerID": "demo"}, "content": []any{
+				"model": obj{"id": "demo", "providerID": "demo"}, "finish": "stop", "content": []any{
 					obj{"type": "tool", "id": "prt_tool_" + id, "name": "bash",
 						"state": obj{"status": "completed", "input": obj{"command": "echo " + id}, "output": "out " + id}},
 					obj{"type": "reasoning", "text": "private thought"},
@@ -168,7 +203,7 @@ func exportGET(mux *http.ServeMux, key, query string) *httptest.ResponseRecorder
 
 type exportJSONDoc struct {
 	Format       string
-	Session      map[string]string
+	Session      map[string]any
 	OmittedOlder int
 	Tools        bool
 	Truncated    bool
@@ -420,7 +455,9 @@ func TestExportFilename(t *testing.T) {
 		"설치 절차 정리":               "설치 절차 정리-20261209-1403.md",
 		"../a/b:c*?\x07 \"d\"":   "a b c d-20261209-1403.md",
 		"   ":                    "대화-20261209-1403.md",
-		strings.Repeat("가", 200): strings.Repeat("가", 80) + "-20261209-1403.md",
+		strings.Repeat("가", 200): strings.Repeat("가", 60) + "-20261209-1403.md",
+		strings.Repeat("😀", 50):  strings.Repeat("😀", 45) + "-20261209-1403.md",
+		"전각\u3000공백":             "전각\u3000공백-20261209-1403.md",
 		"line\nbreak\ttab":       "line break tab-20261209-1403.md",
 		"..hidden..":             "hidden-20261209-1403.md",
 	}
@@ -440,5 +477,130 @@ func TestExportFeatureDeclared(t *testing.T) {
 	}
 	if slices.Contains(gatewayFeatures, "conversation-export") {
 		t.Fatal("the Gateway must keep working with a Daemon without conversation-export")
+	}
+}
+
+// A middle page that changed between the two passes would leave a gap or a
+// duplicate, so the export aborts instead.
+func TestExportAbortsWhenAReReadPageChanged(t *testing.T) {
+	native := newExportNative(t, 250)
+	native.hook = func(cursor string, read int) bool {
+		if cursor == "off-100" && read == 2 {
+			native.mu.Lock()
+			native.messages = slices.Delete(native.messages, 120, 121)
+			native.mu.Unlock()
+		}
+		return true
+	}
+	_, mux := exportTestState(t, native)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	response, err := http.Get(server.URL + "/api/sessions/provider~ses_one/export?format=json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if body, err := io.ReadAll(response.Body); err == nil {
+		t.Fatalf("changed page was exported: %d bytes", len(body))
+	}
+}
+
+func TestExportHeadAndConcurrentLimit(t *testing.T) {
+	native := newExportNative(t, 250)
+	gate := make(chan struct{})
+	var waiting atomic.Int32
+	native.hook = func(cursor string, read int) bool {
+		if cursor == "" {
+			waiting.Add(1)
+			<-gate
+		}
+		return true
+	}
+	_, mux := exportTestState(t, native)
+	head := httptest.NewRecorder()
+	mux.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/api/sessions/provider~ses_one/export", nil))
+	if head.Code != http.StatusMethodNotAllowed || waiting.Load() != 0 {
+		t.Fatalf("HEAD = %d, native reads %d", head.Code, waiting.Load())
+	}
+	done := make(chan int, exportSessionLimit)
+	for range exportSessionLimit {
+		go func() { done <- exportGET(mux, "provider~ses_one", "").Code }()
+	}
+	for waiting.Load() < exportSessionLimit {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if busy := exportGET(mux, "provider~ses_one", ""); busy.Code != http.StatusTooManyRequests || !strings.Contains(busy.Body.String(), "이미 내보내고") {
+		t.Fatalf("third concurrent export = %d %s", busy.Code, busy.Body)
+	}
+	close(gate)
+	for range exportSessionLimit {
+		if code := <-done; code != http.StatusOK {
+			t.Fatalf("admitted export = %d", code)
+		}
+	}
+	if again := exportGET(mux, "provider~ses_one", ""); again.Code != http.StatusOK {
+		t.Fatalf("slots not released: %d", again.Code)
+	}
+}
+
+// ez-code.conversation/1 is published: its fields are pinned here, and a
+// tool's detail (a repeat of its input, output and error) is left out.
+func TestExportJSONSchemaIsPinned(t *testing.T) {
+	m := historyMessage{Created: 1, Model: "m", Finish: "stop", Message: Message{ID: "msg_1", Role: "assistant", Text: "ab"},
+		Parts: []conversationPart{
+			{ID: "body", Kind: "text", End: 1},
+			{ID: "r", Kind: "reasoning", Detail: "private"},
+			{ID: "t", Kind: "tool", Call: "c", Name: "read", Title: "t", Status: "error", Path: "/w/a.go",
+				Input: map[string]any{"filePath": "/w/a.go", "n": 1.0}, Output: "o", Error: "e", Diff: "d", Detail: "o", DurationMs: 5},
+			{ID: "s", Kind: "subtask", Detail: "delegate"},
+			{ID: "x", Kind: "text", End: 2},
+		}}
+	got, _ := exportJSON(m, true, "/w")
+	encoded, _ := json.Marshal(got)
+	var decoded map[string]any
+	_ = json.Unmarshal(encoded, &decoded)
+	keys := func(v map[string]any) []string {
+		out := make([]string, 0, len(v))
+		for k := range v {
+			out = append(out, k)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if k := keys(decoded); !slices.Equal(k, []string{"created", "finish", "id", "model", "parts", "role", "text"}) {
+		t.Fatalf("message fields = %v", k)
+	}
+	parts := decoded["parts"].([]any)
+	if len(parts) != 4 {
+		t.Fatalf("parts = %s", encoded)
+	}
+	tool := parts[1].(map[string]any)
+	if k := keys(tool); !slices.Equal(k, []string{"call", "diff", "durationMs", "error", "input", "kind", "name", "output", "path", "status", "title"}) {
+		t.Fatalf("tool fields = %v", k)
+	}
+	if tool["path"] != "a.go" || tool["input"].(map[string]any)["filePath"] != "a.go" {
+		t.Fatalf("paths not relative: %v", tool)
+	}
+	if parts[0].(map[string]any)["text"] != "a" || parts[3].(map[string]any)["text"] != "b" || parts[2].(map[string]any)["detail"] != "delegate" {
+		t.Fatalf("text and summary parts = %s", encoded)
+	}
+	plain, _ := exportJSON(m, false, "/w")
+	if len(plain.Parts) != 3 {
+		t.Fatalf("tools=0 parts = %+v", plain.Parts)
+	}
+}
+
+func TestExportMarksARunningSession(t *testing.T) {
+	s, mux := exportTestState(t, newExportNative(t, 4))
+	if body := exportGET(mux, "provider~ses_one", "").Body.String(); strings.Contains(body, exportUnfinished) {
+		t.Fatal("a finished, idle session was marked unfinished")
+	}
+	s.mu.Lock()
+	row := s.sessions["provider~ses_one"]
+	row.Status = "busy"
+	s.sessions[row.Key] = row
+	s.mu.Unlock()
+	if body := exportGET(mux, "provider~ses_one", "").Body.String(); !strings.HasSuffix(body, exportUnfinished+"\n") {
+		t.Fatalf("running export tail = %q", body[max(0, len(body)-120):])
 	}
 }
