@@ -58,6 +58,12 @@ describe("buildFileMenu", () => {
     expect(entry(menu, "terminal").label).toBe("이 폴더에서 터미널 열기");
   });
 
+  it("does not offer a terminal for a symbolic link", () => {
+    const menu = buildFileMenu(fileState({ kind: "symlink", path: "link" }), fileActions);
+    expect(entry(menu, "terminal").disabled).toBe(true);
+    expect(entry(menu, "terminal").reason).toMatch(/심볼릭/);
+  });
+
   it("disables what needs the workspace directory when it is unknown", () => {
     const menu = buildFileMenu(fileState({ workspaceDirectory: "" }), fileActions);
     expect(entry(menu, "copy-absolute").disabled).toBe(true);

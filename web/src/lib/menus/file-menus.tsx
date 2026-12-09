@@ -90,7 +90,15 @@ export function buildFileMenu(s: FileMenuState, a: FileMenuActions): MenuNode[] 
     { id: "copy-relative", label: "상대 경로 복사", icon: <Copy size={ICON} />, onSelect: a.copyRelative },
     { id: "copy-absolute", label: "절대 경로 복사", icon: <Copy size={ICON} />, disabled: !s.workspaceDirectory, reason: noRoot, onSelect: a.copyAbsolute },
     // Always a new terminal that starts in the folder; no path is ever typed into a shell.
-    { id: "terminal", label: "이 폴더에서 터미널 열기", icon: <Terminal size={ICON} />, onSelect: a.openTerminal },
+    {
+      id: "terminal",
+      label: "이 폴더에서 터미널 열기",
+      icon: <Terminal size={ICON} />,
+      // The Daemon never starts a shell through a symbolic link, like the file tools.
+      disabled: s.kind === "symlink",
+      reason: "심볼릭 링크는 터미널을 열 폴더로 쓸 수 없습니다",
+      onSelect: a.openTerminal,
+    },
     "separator",
     { id: "rename", label: "이름 변경", icon: <Pencil size={ICON} />, onSelect: a.rename },
     { id: "delete", label: "삭제", icon: <Trash2 size={ICON} />, danger: true, onSelect: a.remove },

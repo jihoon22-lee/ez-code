@@ -122,3 +122,14 @@ export function removeTerminal(view: TerminalView, id: string): TerminalView {
 export function replaceTerminals(view: TerminalView, list: TerminalRecord[]): TerminalView {
   return { terminals: list, activeId: list.some((terminal) => terminal.id === view.activeId) ? view.activeId : list[0]?.id ?? "" };
 }
+
+/**
+ * A restart that asked for the old folder falls back to the workspace root
+ * only when the Daemon says that folder is gone (404 with its own message).
+ * A bare 404 (unknown workspace or session) and every other refusal are final.
+ */
+export function shouldRetryAtRoot(cwd: string, error: { status?: number; message?: string } | unknown): boolean {
+  if (!cwd || typeof error !== "object" || error === null) return false;
+  const { status, message } = error as { status?: number; message?: string };
+  return status === 404 && typeof message === "string" && message.includes("폴더를 찾을 수 없습니다");
+}

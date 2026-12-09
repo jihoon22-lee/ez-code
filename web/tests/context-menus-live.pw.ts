@@ -546,3 +546,45 @@ test.describe("touch", () => {
     });
   });
 });
+
+// "이 폴더에서 터미널 열기" starts a NEW shell in the folder through the Daemon;
+// no path is ever typed. A hostile directory name is only data.
+test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시작한다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+  test.setTimeout(180000);
+  const s = await setup(page);
+  const { a, row, menu, atlas } = s;
+  const hostile = "a b;$(id) 'q'";
+  mkdirSync(join(atlas, "src", hostile));
+  writeFileSync(join(atlas, "src", hostile, "x.txt"), "x\n");
+  await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click();
+  const panel = page.locator("#right-sidebar");
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+  await panel.getByRole("tab", { name: "파일", exact: true }).click();
+  await panel.getByRole("button", { name: "src", exact: true }).click();
+
+  const where = async (expected: string) => {
+    const terminal = panel.locator(".xterm").last();
+    await expect(terminal).toBeVisible();
+    await terminal.click();
+    await page.keyboard.type('echo "[$(basename "$PWD")][$(basename "$(dirname "$PWD")")]"');
+    await page.keyboard.press("Enter");
+    await expect(panel.locator(".xterm-rows").last()).toContainText(expected, { timeout: 15000 });
+  };
+
+  // A folder row: the shell starts in that folder.
+  await panel.locator(`[data-tree-path="${`src/${hostile}`}"]`).click({ button: "right", position: { x: 40, y: 8 } });
+  await menu().getByRole("menuitem", { name: "이 폴더에서 터미널 열기" }).click();
+  await expect(panel.getByRole("tab", { name: "터미널", exact: true })).toHaveAttribute("aria-selected", "true");
+  await where(`[${hostile}][src]`);
+  // The tab names the folder.
+  await expect(panel.locator("[data-terminal-id]").first()).toContainText(hostile);
+  await s.shot("terminal-in-folder");
+
+  // A file row: its parent folder, in yet another new terminal.
+  await panel.getByRole("tab", { name: "파일", exact: true }).click();
+  await panel.locator('[data-tree-path="src/app.ts"]').click({ button: "right", position: { x: 40, y: 8 } });
+  await menu().getByRole("menuitem", { name: "이 폴더에서 터미널 열기" }).click();
+  await expect(panel.locator("[data-terminal-id]")).toHaveCount(2);
+  await where("[src][Atlas API]");
+});

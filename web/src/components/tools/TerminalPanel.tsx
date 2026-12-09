@@ -4,6 +4,7 @@ import { api, ApiError } from "../../lib/api";
 import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
 import { commandRefusal } from "../../lib/terminal-command";
 import { cn } from "../../lib/utils";
+import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
@@ -19,6 +20,7 @@ import {
   removeTerminal,
   replaceTerminals,
   resurfaceFailed,
+  shouldRetryAtRoot,
   terminalDotClass,
   terminalPhase,
   terminalStatusLabel,
@@ -457,6 +459,18 @@ export function TerminalPanel({
     for (const id of autoDismissTargets(terminals)) void dismissTerminal(id, "auto");
   }, [terminals, dismissTerminal]);
 
+  // POST of a new terminal. `cwd` is sent only to a Daemon that announced
+  // "terminal-cwd": an older one refuses unknown fields outright.
+  const postTerminal = useCallback(
+    (cwd: string) =>
+      api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
+        method: "POST",
+        body: { cols: 100, rows: 28, ...(cwd ? { cwd } : {}) },
+      }),
+    [workspaceId],
+  );
+  const supportsCwd = useAppStore((s) => s.features.includes("terminal-cwd"));
+
   // Starts a new shell, optionally in a workspace-relative folder. The Daemon
   // resolves the folder beneath the workspace; no path is ever typed into a shell.
   const createTerminal = useCallback(
@@ -464,18 +478,15 @@ export function TerminalPanel({
       if (!workspaceId || creating) return;
       setCreating(true);
       try {
-        const cwd = opts.cwd ?? "";
-        const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
-          method: "POST",
-          body: { cols: 100, rows: 28, ...(cwd ? { cwd } : {}) },
-        });
+        let cwd = opts.cwd ?? "";
+        if (cwd && !supportsCwd) {
+          cwd = "";
+          toast("작업 경로 루트에서 열었습니다", "info", "이 Daemon은 터미널을 열 폴더를 지정할 수 없습니다. Daemon을 업데이트하면 선택한 폴더에서 열립니다.");
+        }
+        const res = await postTerminal(cwd);
         if (res?.id && opts.command) pendingRunRef.current = { id: res.id, command: opts.command, at: Date.now() };
         await loadList();
         if (res?.id) setActiveId(res.id);
-        // An older Daemon ignores the folder and opens the shell at the workspace root.
-        if (cwd && res && res.cwd === undefined) {
-          toast("작업 경로 루트에서 열었습니다", "info", "이 Daemon은 터미널의 시작 폴더를 지정할 수 없습니다. Daemon을 업데이트하면 폴더에서 열립니다.");
-        }
       } catch (err) {
         pendingRunRef.current = null;
         toast("터미널 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -483,7 +494,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, loadList],
+    [workspaceId, creating, loadList, supportsCwd, postTerminal],
   );
 
   // "이 폴더에서 터미널 열기": always a new terminal that starts in the folder.
@@ -522,12 +533,19 @@ export function TerminalPanel({
       if (!workspaceId || creating) return;
       setCreating(true);
       try {
-        // The new shell starts where the ended one did.
-        const cwd = terminals.find((t) => t.id === id)?.cwd;
-        const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
-          method: "POST",
-          body: { cols: 100, rows: 28, ...(cwd ? { cwd } : {}) },
-        });
+        // The new shell starts where the ended one did. When that folder is
+        // gone the Daemon says so (404 with its own message) and the restart
+        // goes on at the workspace root, which the user is told. Any other
+        // refusal, including a bare 404 for an unknown workspace, is not retried.
+        const cwd = supportsCwd ? (terminals.find((t) => t.id === id)?.cwd ?? "") : "";
+        let res: TerminalRecord;
+        try {
+          res = await postTerminal(cwd);
+        } catch (err) {
+          if (!shouldRetryAtRoot(cwd, err)) throw err;
+          res = await postTerminal("");
+          toast("작업 경로 루트에서 다시 시작했습니다", "info", `이전 폴더(${cwd})를 찾을 수 없습니다.`);
+        }
         await dismissTerminal(id, "auto");
         await loadList();
         if (res?.id) setActiveId(res.id);
@@ -537,7 +555,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, terminals, dismissTerminal, loadList],
+    [workspaceId, creating, terminals, supportsCwd, postTerminal, dismissTerminal, loadList],
   );
 
   function quoteOutputToChat(id = activeId) {
