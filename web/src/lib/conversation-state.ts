@@ -284,9 +284,13 @@ function pendingMessage(p: PendingPrompt): Message {
   };
 }
 
+// OpenCode 2.2.5 / 2.4.3 `finish` enum: stop, length, tool-calls,
+// content-filter, error, unknown. Only values that end a turn count;
+// tool-calls, unknown and absent values keep the turn open.
+const TERMINAL_FINISH = new Set(["stop", "length", "content-filter", "error"]);
+
 function terminalFinish(m: Message | undefined) {
-  const finish = m?.finish ?? "";
-  return finish !== "" && finish !== "tool-calls" && finish !== "tool_calls";
+  return TERMINAL_FINISH.has(m?.finish ?? "");
 }
 
 /**
@@ -357,4 +361,24 @@ export function buildDisplayMessages(
     list.push(item.message);
   }
   return list;
+}
+
+/**
+ * A gap cannot be repaired from REST mid-run, so one refetch per gapped
+ * message is enough. The latch clears on a snapshot, a successful append or
+ * a delta for another message.
+ */
+export function createGapLatch() {
+  let gapped = "";
+  return {
+    /** True when this gap should trigger a refetch. */
+    gap(id: string) {
+      if (gapped === id) return false;
+      gapped = id;
+      return true;
+    },
+    clear() {
+      gapped = "";
+    },
+  };
 }

@@ -26,6 +26,7 @@ import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/
 import {
   applyHistoryHead,
   buildDisplayMessages,
+  createGapLatch,
   EMPTY_OVERLAY,
   mergeOlderPage,
   nextTailSeq,
@@ -380,8 +381,10 @@ export function ChatPane({
     };
 
     // A gap cannot be repaired from REST mid-run (text is empty until idle):
-    // keep what is shown and refetch at most once per window.
+    // keep what is shown, refetch once per gapped message and at most once
+    // per window.
     const gapRefetch = createThrottle(requestHistory, GAP_REFETCH_MS);
+    const gapLatch = createGapLatch();
 
     const unsubSnap = streamBus.onTextSnapshot((ev) => {
       if (ev.key !== session.key) return;
@@ -393,6 +396,7 @@ export function ChatPane({
         unverified: ev.unverified,
       });
       if (pendingText?.id === ev.id) pendingText = null;
+      gapLatch.clear();
       apply((o) => overlayWithText(o, ev.id, ev.text ?? "", ev.truncated, meta()));
     });
 
@@ -406,10 +410,11 @@ export function ChatPane({
         unverified: ev.unverified,
       });
       if (res === "gap") {
-        gapRefetch.call();
+        if (gapLatch.gap(ev.id)) gapRefetch.call();
         return;
       }
       if (res) {
+        gapLatch.clear();
         pendingText = { id: res.id, text: res.text, truncated: res.truncated };
         scheduleFlush();
       }
@@ -653,11 +658,16 @@ export function ChatPane({
     if (tools.length === 0) return "";
     return tools.find((t) => t.messageID)?.messageID ?? "live-streaming";
   }, [overlay]);
+  // Stable per key list: a new function on every render would invalidate the
+  // virtualizer's measurement memo on every streamed delta.
+  const turnKeySig = groupedTurns.map((t) => t.key).join("\n");
+  const turnKeys = useMemo(() => (turnKeySig ? turnKeySig.split("\n") : []), [turnKeySig]);
+  const getItemKey = useCallback((index: number) => turnKeys[index] ?? index, [turnKeys]);
   // Unified virtualizer across all grouped turns (no >30 remount cliff).
   const rowVirtualizer = useVirtualizer({
     count: groupedTurns.length,
     getScrollElement: () => scrollRef.current,
-    getItemKey: (index) => groupedTurns[index]?.key ?? index,
+    getItemKey,
     estimateSize: () => 150,
     overscan: 8,
   });

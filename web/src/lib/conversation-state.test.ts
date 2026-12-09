@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyHistoryHead,
+  createGapLatch,
   buildDisplayMessages,
   EMPTY_OVERLAY,
   expireUnmatchedCommands,
@@ -146,6 +147,19 @@ describe("live overlay placement", () => {
     expect(turns[1].kind === "assistant" && turns[1].text).toBe("파일을 읽겠습니다\n\n완료했습니다");
   });
 
+  it("keeps a tool step and the next live step in one turn (finish: tool-calls)", () => {
+    const canonical: Message[] = [
+      { id: "u1", role: "user", text: "q" },
+      { id: "a1", role: "assistant", text: "읽겠습니다", finish: "tool-calls" },
+    ];
+    const unknown: Message[] = [canonical[0], { ...canonical[1], finish: "unknown" }];
+    const overlay = overlayWithText(EMPTY_OVERLAY, "a2", "다음 단계", false, { seq: 4, run: 0 });
+    expect(keys(buildDisplayMessages(canonical, overlay, [], NO_ALIASES))).toEqual(["user:u1", "assistant:a1"]);
+    expect(keys(buildDisplayMessages(unknown, overlay, [], NO_ALIASES))).toEqual(["user:u1", "assistant:a1"]);
+    const stopped: Message[] = [canonical[0], { ...canonical[1], finish: "stop" }];
+    expect(keys(buildDisplayMessages(stopped, overlay, [], NO_ALIASES))).toEqual(["user:u1", "assistant:a1", "assistant:a2"]);
+  });
+
   it("keeps earlier streamed messages of a run when the next message starts", () => {
     let overlay = overlayWithText(EMPTY_OVERLAY, "a1", "첫 단계", false, { seq: 3, run: 1 });
     overlay = overlayWithText(overlay, "a2", "둘", false, { seq: 4, run: 1 });
@@ -254,6 +268,16 @@ describe("fetch coalescing and gap throttling", () => {
     task.request();
     task.dispose();
     expect(started[2].aborted).toBe(true);
+  });
+
+  it("refetches once per gapped message until the stream re-anchors", () => {
+    const latch = createGapLatch();
+    expect(latch.gap("a1")).toBe(true);
+    expect(latch.gap("a1")).toBe(false);
+    expect(latch.gap("a1")).toBe(false);
+    expect(latch.gap("a2")).toBe(true);
+    latch.clear();
+    expect(latch.gap("a2")).toBe(true);
   });
 
   it("collapses a burst of stream gaps into one leading and one trailing refetch", () => {
