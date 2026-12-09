@@ -383,6 +383,7 @@ type usageRange struct {
 	descending bool
 	limit      int
 	after      *usageSortKey // keyset cursor: the last root of the previous page
+	session    string        // only this session (and its sub-agents), whatever its depth
 }
 
 const maxUsageDays = 731
@@ -394,7 +395,7 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 	}
 	allowed := map[string]bool{"from": true, "to": true, "tz": true, "project": true}
 	if sessions {
-		for _, k := range []string{"sort", "order", "limit", "cursor"} {
+		for _, k := range []string{"sort", "order", "limit", "cursor", "session"} {
 			allowed[k] = true
 		}
 	} else {
@@ -463,6 +464,12 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 			return usageRange{}, "limit은 1–500입니다."
 		}
 		r.limit = n
+	}
+	if key := query.Get("session"); key != "" {
+		if len(key) > 256 {
+			return usageRange{}, "세션을 확인하세요."
+		}
+		r.session = key
 	}
 	if c := query.Get("cursor"); c != "" {
 		after, ok := decodeUsageCursor(c)
@@ -895,6 +902,14 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	page := roots[start:min(start+q.limit, len(roots))]
+	if q.session != "" {
+		page, start = nil, 0
+		if row := rows[q.session]; row != nil {
+			rollup(row)
+			page = []*usageSessionRow{row}
+		}
+		roots = page
+	}
 	out := []*usageSessionRow{}
 	var walk func(*usageSessionRow, int)
 	walk = func(row *usageSessionRow, depth int) {

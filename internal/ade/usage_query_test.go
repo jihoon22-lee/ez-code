@@ -445,3 +445,21 @@ func TestUsageSessionsCursorIsStableUnderIngestion(t *testing.T) {
 		}
 	}
 }
+
+// One session's row (with its sub-agents' roll-up) without the whole list.
+func TestUsageSessionsFilterToOneSession(t *testing.T) {
+	_, mux := usageQueryState(t)
+	var out usageTestSessions
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&session=provider~ses_one", 200, &out)
+	if len(out.Rows) != 2 || out.Rows[0].Key != "provider~ses_one" || out.Rows[0].Rollup == nil || out.Rows[1].Depth != 1 || out.Next != "" {
+		t.Fatalf("%+v", out)
+	}
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&session=provider~ses_child", 200, &out)
+	if len(out.Rows) != 1 || out.Rows[0].Key != "provider~ses_child" || out.Rows[0].Depth != 0 {
+		t.Fatalf("%+v", out)
+	}
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&session=provider~ses_unreg", 200, &out)
+	if len(out.Rows) != 0 {
+		t.Fatalf("unregistered session leaked: %+v", out)
+	}
+}
