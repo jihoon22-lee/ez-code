@@ -9,8 +9,12 @@ export interface UsageMetrics {
   cacheWrite: number;
   /** input + output + reasoning + cache read + cache write */
   total: number;
+  /** Sum of the costs Native reported; meaningful only when pricedTurns > 0. */
   cost: number;
+  /** Assistant messages that reported tokens or a cost (model response steps). */
   turns: number;
+  /** Turns that carried a non-zero cost (0 = the provider reports no price). */
+  pricedTurns: number;
 }
 
 export interface UsageTotals extends UsageMetrics {
@@ -34,6 +38,8 @@ export interface UsageCoverage {
   sessionsIngested: number;
   /** Not walked because their provider is offline (excluded, not pending). */
   sessionsOffline?: number;
+  /** Not walked because Native keeps failing to serve their history (retried later). */
+  sessionsUnreadable?: number;
   oldestIngested?: number;
   updatedAt?: number;
   inProgress: boolean;
@@ -82,6 +88,8 @@ export interface UsageSessionRow extends UsageMetrics {
   /** This session plus all its sub-agents, within the range. */
   rollup?: UsageMetrics;
   descendants?: number;
+  /** Source session's key when this session is a fork (its copied history counts only there). */
+  fork?: string;
 }
 
 export interface UsageQuery {
@@ -104,17 +112,38 @@ export function fetchUsageSummary(q: UsageQuery, bucket: UsageBucketUnit, by: Us
 const SESSION_PAGE = 500;
 const SESSION_PAGES = 8;
 
-/** All session rows of the range (paged by root on the server). */
+/**
+ * All session rows of the range (paged by root on the server with a keyset
+ * cursor). A row seen twice across pages (its values changed between
+ * requests) is kept once.
+ */
 export async function fetchUsageSessions(q: UsageQuery, signal?: AbortSignal): Promise<{ rows: UsageSessionRow[]; truncated: boolean }> {
   const rows: UsageSessionRow[] = [];
+  const seen = new Set<string>();
   let cursor = "";
   for (let page = 0; page < SESSION_PAGES; page++) {
     const extra: Record<string, string> = { limit: String(SESSION_PAGE), sort: "last" };
     if (cursor) extra.cursor = cursor;
     const res = await api<{ rows: UsageSessionRow[]; next?: string }>(`/api/usage/sessions?${params(q, extra)}`, { signal });
-    rows.push(...res.rows);
+    for (const row of res.rows) {
+      if (seen.has(row.key)) continue;
+      seen.add(row.key);
+      rows.push(row);
+    }
     if (!res.next) return { rows, truncated: false };
     cursor = res.next;
   }
   return { rows, truncated: true };
+}
+
+/** The top roots of a range by roll-up total (one small page). */
+export async function fetchTopUsageSessions(q: UsageQuery, limit: number, signal?: AbortSignal): Promise<UsageSessionRow[]> {
+  const res = await api<{ rows: UsageSessionRow[] }>(`/api/usage/sessions?${params(q, { limit: String(limit), sort: "total" })}`, { signal });
+  return res.rows.filter((r) => r.depth === 0);
+}
+
+/** One session's row with its sub-agents' roll-up, or null when it has no usage in range. */
+export async function fetchUsageSession(q: UsageQuery, key: string, signal?: AbortSignal): Promise<UsageSessionRow | null> {
+  const res = await api<{ rows: UsageSessionRow[] }>(`/api/usage/sessions?${params(q, { session: key, limit: "1" })}`, { signal });
+  return res.rows.find((r) => r.key === key) ?? null;
 }
