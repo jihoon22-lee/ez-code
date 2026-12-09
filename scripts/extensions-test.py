@@ -6,6 +6,7 @@ import json
 import secrets
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -108,6 +109,9 @@ def check_provider(item):
     connected = wait_status(workspace, ident, "fixture", "connected")
     assert connected["origin"] == "managed" and connected["editable"] and connected["type"] == "local", connected
     assert provider(ident)["pid"] == pid, "adding a server must not restart the provider"
+    # The profile is shared, so another loaded workspace gets the server too.
+    other = next(w["id"] for p in api("/api/state")["projects"] for w in p["workspaces"] if w["id"] != workspace)
+    wait_status(other, ident, "fixture", "connected")
     stored = json.loads(managed.read_text())["mcp"]["servers"]["fixture"]
     assert stored["environment"]["FIXTURE_TOKEN"] == SECRET and "enabled" not in stored, stored
     assert managed.stat().st_mode & 0o777 == 0o600
@@ -147,6 +151,20 @@ def check_provider(item):
     removed = ok("DELETE", f"/api/providers/{ident}/mcp/fixture")
     assert removed["apply"]["state"] == "live", removed
     wait_until(lambda: server(workspace, ident, "fixture") is None, timeout=20, message="removed server still listed")
+
+    # A slow-starting server (npx/uvx download) is reported as starting, not failed.
+    started = time.monotonic()
+    slow = ok(
+        "PUT",
+        f"/api/providers/{ident}/mcp/slow",
+        {"type": "local", "command": [sys.executable, "-I", str(FIXTURE), "--delay", "14"], "create": True},
+    )
+    elapsed = time.monotonic() - started
+    assert slow["apply"]["state"] == "live" and "시작 중" in slow["apply"].get("message", ""), slow
+    assert elapsed < 13, f"apply waited {elapsed:.1f}s for a slow server"
+    wait_status(workspace, ident, "slow", "connected")
+    ok("DELETE", f"/api/providers/{ident}/mcp/slow")
+    wait_until(lambda: server(workspace, ident, "slow") is None, timeout=20, message="slow server still listed")
 
     # Skills: write, list, view, remove.
     skill = "ez-fixture-skill"

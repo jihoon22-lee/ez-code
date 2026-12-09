@@ -89,6 +89,52 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await card.getByRole("switch", { name: "fixture 켜기" }).click();
   await expect(card.getByText("연결됨")).toBeVisible({ timeout: 20000 });
 
+  // Deferred apply → confirmation with token → failed apply → restart. The
+  // Daemon responses are stubbed; the live suite covers the real decisions.
+  const providerUrl = `${base}/api/providers/${encodeURIComponent(managed.id)}`;
+  const deferred = "응답을 기다리는 세션이 있어 적용을 미뤘습니다.";
+  await page.route(`${providerUrl}/mcp/fixture`, (route) =>
+    route.request().method() === "PATCH" ? route.fulfill({ json: { apply: { state: "pending", message: deferred } } }) : route.fallback(),
+  );
+  const applyBodies: { confirmation?: string; epoch?: string }[] = [];
+  await page.route(`${providerUrl}/extensions/apply`, (route) => {
+    const body = route.request().postDataJSON();
+    applyBodies.push(body);
+    if (!body.confirmation) {
+      return route.fulfill({
+        status: 409,
+        json: {
+          message: "영향을 받는 작업을 확인하세요.",
+          confirmation: "stub-token",
+          affected: [{ project: project.id, title: "배포 스크립트 검토", key: "stub", reason: "승인 대기" }],
+        },
+      });
+    }
+    return route.fulfill({ json: { apply: { state: "failed", message: "OpenCode가 다시 불러오기에 실패했습니다." } } });
+  });
+  const restartBodies: { confirmation?: string }[] = [];
+  await page.route(`${providerUrl}/restart`, (route) => {
+    restartBodies.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await card.getByRole("switch", { name: "fixture 끄기" }).click();
+  const banner = panel.getByTestId("extensions-apply-pending");
+  await expect(banner).toContainText(deferred);
+  await shot(page, "desktop-apply-pending");
+  await banner.getByRole("button", { name: "지금 적용" }).click();
+  const confirm = page.getByRole("dialog", { name: "지금 적용할까요?" });
+  await expect(confirm.getByText("배포 스크립트 검토")).toBeVisible();
+  await expect(confirm.getByText("승인 대기")).toBeVisible();
+  await shot(page, "desktop-apply-confirm");
+  await confirm.getByRole("button", { name: "취소하고 적용" }).click();
+  await expect(banner.getByRole("button", { name: /Provider 다시 시작/ })).toBeVisible();
+  expect(applyBodies.map((b) => b.confirmation)).toEqual(["", "stub-token"]);
+  await shot(page, "desktop-apply-failed");
+  await banner.getByRole("button", { name: /Provider 다시 시작/ }).click();
+  await expect(banner).toBeHidden();
+  expect(restartBodies).toHaveLength(1);
+  await page.unrouteAll();
+
   // Skills: add, view rendered Markdown, remove.
   await panel.getByRole("tab", { name: /스킬/ }).click();
   await panel.getByRole("button", { name: "스킬 추가" }).click();
@@ -125,6 +171,19 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await panel.getByRole("tab", { name: /MCP 서버/ }).click();
   await expect(panel.getByTestId("mcp-fixture")).toBeVisible();
   await shot(page, "mobile-overview");
+  await page.route(`${providerUrl}/mcp/fixture`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ json: { apply: { state: "failed", message: "OpenCode가 다시 불러오기에 실패했습니다." } } })
+      : route.fallback(),
+  );
+  await page.route(`${providerUrl}/restart`, (route) => route.fulfill({ json: {} }));
+  await panel.getByTestId("mcp-fixture").getByRole("switch", { name: "fixture 끄기" }).click();
+  const mobileBanner = panel.getByTestId("extensions-apply-pending");
+  await expect(mobileBanner.getByRole("button", { name: /Provider 다시 시작/ })).toBeVisible();
+  await shot(page, "mobile-apply-failed");
+  await mobileBanner.getByRole("button", { name: /Provider 다시 시작/ }).click();
+  await expect(mobileBanner).toBeHidden();
+  await page.unrouteAll();
   await panel.getByTestId("mcp-fixture").getByRole("button", { name: /fixture/ }).first().click();
   await panel.getByTestId("mcp-fixture").getByRole("button", { name: "도구 불러오기" }).click();
   await expect(panel.getByTestId("mcp-fixture").getByText("도구 3개")).toBeVisible({ timeout: 20000 });
