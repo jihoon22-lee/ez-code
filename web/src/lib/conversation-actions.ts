@@ -101,6 +101,7 @@ export async function writeClipboard(text: string, title = "복사할 내용"): 
     }
   }
   if (legacyCopy(text)) return true;
+  toast("클립보드에 복사하지 못했습니다", "error", "열린 창에서 내용을 직접 복사하세요.");
   useCopyDialogs.getState().setFallback({ title, text, reason });
   return false;
 }

@@ -745,7 +745,7 @@ export const MessageTurn = memo(function MessageTurn({
             <button
               type="button"
               onClick={() => setStepsExpanded((o) => !o)}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
             >
               <Layers size={13} className="text-accent shrink-0" />
               <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
@@ -784,7 +784,7 @@ function ReasoningCard({ part }: { part: ConversationPart }) {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer"
+        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
       >
         <Brain size={13} className="text-violet shrink-0" />
         <span className="font-medium shrink-0">{isRunning ? "생각하는 중…" : "생각 과정"}</span>
@@ -828,7 +828,7 @@ function ReadGroupCard({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer"
+        className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
       >
         <FileSearch size={13} className="text-cyan shrink-0" />
         <span className="truncate flex-1 font-mono text-[11.5px]">{summary}</span>
@@ -923,21 +923,21 @@ function ToolOperationCard({
           <button
             type="button"
             onClick={() => onJump(workspaceId, relPath, { diff: isEdit })}
-            className="text-[11px] text-accent hover:underline shrink-0 cursor-pointer"
+            className="text-[11px] text-accent hover:underline shrink-0 cursor-pointer select-none"
           >
             {isEdit ? "Diff 열기" : "파일 열기"}
           </button>
         )}
 
         {part.durationMs !== undefined && part.durationMs > 0 && (
-          <span className="text-[10.5px] font-mono tabular-nums text-faint shrink-0">
+          <span className="text-[10.5px] font-mono tabular-nums text-faint shrink-0 select-none">
             {part.durationMs >= 1000 ? `${(part.durationMs / 1000).toFixed(1)}s` : `${part.durationMs}ms`}
           </span>
         )}
 
         <span
           className={cn(
-            "text-[10.5px] px-1.5 py-0.5 rounded font-medium shrink-0",
+            "text-[10.5px] px-1.5 py-0.5 rounded font-medium shrink-0 select-none",
             isError
               ? "bg-danger/20 text-danger"
               : isRunning

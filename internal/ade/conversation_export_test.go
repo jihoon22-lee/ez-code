@@ -111,7 +111,7 @@ func newExportNative(t *testing.T, count int) *exportNative {
 }
 
 func (n *exportNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/session/ses_one/message" {
+	if !strings.HasPrefix(r.URL.Path, "/api/session/ses_") || !strings.HasSuffix(r.URL.Path, "/message") {
 		http.NotFound(w, r)
 		return
 	}
@@ -325,9 +325,10 @@ func TestExportOwnershipOfflineAndInputs(t *testing.T) {
 	child.Key, child.Native, child.ParentNative, child.Title = "provider~ses_child", "ses_child", "ses_one", "하위 작업"
 	s.sessions[child.Key] = child
 	s.mu.Unlock()
-	meta := s.exportMeta(historyContext{Key: child.Key})
-	if meta.Parent != "설치: 정리/요약" || meta.Title != "하위 작업" {
-		t.Fatalf("child meta = %+v", meta)
+	childDoc := exportGET(mux, child.Key, "")
+	if childDoc.Code != http.StatusOK || !strings.HasPrefix(childDoc.Body.String(), "# 하위 작업\n") ||
+		!strings.Contains(childDoc.Body.String(), "\n- 상위 세션: 설치: 정리/요약\n") {
+		t.Fatalf("child export = %d %q", childDoc.Code, childDoc.Body.String()[:min(childDoc.Body.Len(), 300)])
 	}
 
 	s.mu.Lock()

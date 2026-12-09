@@ -117,6 +117,21 @@ test("대화를 턴·범위·선택·전체로 복사하고 파일로 내보낸�
     expect(native).not.toMatch(/복사|재시도/);
   }
 
+  // Above 1 MiB the whole-conversation copy asks first and can save a file instead.
+  const big = `# 큰 대화\n\n${"가나다라 ".repeat(260_000)}\n`;
+  await page.route("**/export?format=markdown*", (route) =>
+    route.fulfill({ status: 200, contentType: "text/markdown; charset=utf-8", body: big }));
+  const last = page.locator(`[data-session-key="${records[1].key}"]`);
+  await sessionMenu(page, last, "대화 전체 복사");
+  const ask = page.getByRole("dialog", { name: "긴 대화를 복사할까요?" });
+  await expect(ask).toBeVisible();
+  await expect(ask).toContainText("MB");
+  const [saved] = await Promise.all([page.waitForEvent("download"), ask.getByRole("button", { name: "파일로 저장" }).click()]);
+  expect(saved.suggestedFilename()).toMatch(/^Pagination fixture-\d{8}-\d{4}\.md$/);
+  expect(readFileSync((await saved.path())!, "utf8")).toBe(big);
+  await expect(ask).toBeHidden();
+  await page.unroute("**/export?format=markdown*");
+
   // Without a usable clipboard the text opens in a select-all dialog.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
@@ -127,6 +142,7 @@ test("대화를 턴·범위·선택·전체로 복사하고 파일로 내보낸�
   await pane.locator("article").filter({ hasText: REPLY }).last().getByRole("button", { name: "응답 복사", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "메시지 복사" });
   await expect(dialog).toBeVisible();
+  await expect(page.getByText("클립보드에 복사하지 못했습니다")).toBeVisible();
   await expect(dialog.locator("textarea")).toHaveValue(REPLY);
   expect(await dialog.locator("textarea").evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart)).toBe(REPLY.length);
   await dialog.getByRole("button", { name: "닫기" }).first().click();
