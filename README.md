@@ -51,7 +51,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**v0.6.2에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. 새 Gateway는 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다.
+**v0.6.1 또는 v0.6.2에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. 새 Gateway는 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다.
 
 ```sh
 ./scripts/dev check-idle
@@ -61,7 +61,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev status
 ```
 
-사용량, 확장 관리, 대화 전체 내보내기, 폴더에서 터미널 열기는 v0.7.0 Daemon이 제공합니다. Daemon만 v0.7.0으로 바꾼 동안에는 이전 Gateway의 화면이 그대로 동작합니다. 브라우저의 화면 상태는 v0.7.0 화면이 처음 한 번 이전 저장 키에서 가져오며 이전 키는 수정하지 않습니다. Gateway를 v0.6.2로 되돌리면 업데이트 전의 탭·분할·테마가 다시 보입니다. 사용량 화면은 Native가 토큰을 기록한 응답만 집계하므로 토큰 기록이 없는 이전 대화는 표에 나타나지 않습니다.
+사용량, 확장 관리, 대화 전체 내보내기, 폴더에서 터미널 열기는 v0.7.0 Daemon이 제공합니다. Daemon만 v0.7.0으로 바꾼 동안에는 이전 Gateway의 화면이 그대로 동작합니다. 브라우저의 화면 상태는 v0.7.0 화면이 처음 한 번 이전 저장 키에서 가져오며 이전 키는 수정하지 않습니다. Gateway를 이전 버전으로 되돌리면 업데이트 전의 탭·분할·테마가 다시 보입니다. 사용량 화면은 Native가 토큰을 기록한 응답만 집계하므로 토큰 기록이 없는 이전 대화는 표에 나타나지 않습니다.
 
 > 기존 `providers.json`에 남아 있는 레거시 OpenCode V1(`protocol: "v1"`) 항목은 부팅을 중단시키지 않고 안전하게 정지(deprecated) 상태로 표시됩니다.
 
