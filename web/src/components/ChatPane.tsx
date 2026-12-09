@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
+import { followBottomOnResize } from "../lib/follow-bottom";
 import {
   announce,
   copyConversation,
@@ -215,6 +216,7 @@ export function ChatPane({
   const [selection, setSelection] = useState<TurnSelection>(EMPTY_SELECTION);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
 
@@ -611,6 +613,18 @@ export function ChatPane({
     });
     return () => window.cancelAnimationFrame(raf);
   }, [displayMessages.length, overlay, sessionAttention.length]);
+
+  // Stay on the last line when the scroller or its content changes size
+  // without a new message (change-set bar, composer growing, late layout).
+  useEffect(() => {
+    const el = scrollRef.current;
+    const content = transcriptRef.current;
+    if (!el || !content) return;
+    return followBottomOnResize(el, content, {
+      pinned: () => stickToBottomRef.current,
+      moved: (top) => { lastScrollTopRef.current = top; },
+    });
+  }, [session.key]);
 
   function onScroll() {
     const el = scrollRef.current;
@@ -1279,7 +1293,7 @@ export function ChatPane({
         onScroll={onScroll}
         className="flex-1 overflow-y-auto px-4 py-3"
       >
-        <div className="max-w-3xl mx-auto">
+        <div ref={transcriptRef} className="max-w-3xl mx-auto">
           <div className="sr-only" role="status" aria-live="polite">{sendStatus}</div>
           {historyError && displayMessages.length > 0 && (
             <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-[11.5px] text-danger">
