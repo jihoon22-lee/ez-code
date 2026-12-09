@@ -438,3 +438,21 @@ func TestUsageUnreadableSessionDoesNotBlockOthers(t *testing.T) {
 		return out.Coverage.SessionsUnreadable == 0 && out.Coverage.SessionsIngested == 3
 	})
 }
+
+// The SSE status path (not only the REST reconcile) marks a finished run.
+func TestUsageMarksDirtyWhenSSEStatusLeavesRunning(t *testing.T) {
+	s, _ := historyTestState(t, "v2", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	db, ledger := openUsageTestDB(t, filepath.Join(t.TempDir(), "projects.sqlite"))
+	defer db.Close()
+	s.usage = ledger
+	key := "provider~ses_one"
+	p := s.providers["provider"]
+	s.nativeEvent(context.Background(), p, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
+	if len(ledger.takeDirty()) != 0 {
+		t.Fatal("a starting run marked the session dirty")
+	}
+	s.nativeEvent(context.Background(), p, obj{"type": "session.execution.succeeded", "data": obj{"sessionID": "ses_one"}})
+	if dirty := ledger.takeDirty(); !dirty[key] {
+		t.Fatalf("finished run not marked: %v", dirty)
+	}
+}

@@ -27,7 +27,7 @@ type usageTestSummary struct {
 type usageTestSessions struct {
 	Rows []struct {
 		usageMetrics
-		Key, Title, Project, State, Parent string
+		Key, Title, Project, State, Parent, Fork string
 		Depth, Descendants                 int
 		Models                             []string
 		Rollup                             *usageMetrics
@@ -221,7 +221,7 @@ func TestUsageQueryValidation(t *testing.T) {
 		usageGET(t, mux, "/api/usage/summary?"+q, 400, nil)
 	}
 	usageGET(t, mux, "/api/usage/summary?from=2026-03-01&to=2026-03-02&project=dropped", 404, nil)
-	for _, q := range []string{"limit=0", "limit=501", "cursor=-1", "sort=price", "order=up", "bucket=day"} {
+	for _, q := range []string{"limit=0", "limit=501", "cursor=-1", "cursor=2", "cursor=e30", "sort=price", "order=up", "bucket=day"} {
 		usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-02&"+q, 400, nil)
 	}
 }
@@ -259,10 +259,14 @@ func TestUsageSessionsRollUpChildrenUnderTheirRoot(t *testing.T) {
 	}
 	// Paging is by root; a child never lands apart from its root.
 	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&limit=1", 200, &out)
-	if len(out.Rows) != 2 || out.Next != "1" {
+	if len(out.Rows) != 2 || out.Next == "" {
 		t.Fatalf("%+v", out)
 	}
-	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&limit=1&cursor=2", 200, &out)
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&limit=1&cursor="+out.Next, 200, &out)
+	if len(out.Rows) != 1 || out.Rows[0].Key != "provider~ses_gone" || out.Next == "" {
+		t.Fatalf("%+v", out)
+	}
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&limit=1&cursor="+out.Next, 200, &out)
 	if len(out.Rows) != 1 || out.Rows[0].Key != "provider~ses_other" || out.Next != "" {
 		t.Fatalf("%+v", out)
 	}
@@ -346,6 +350,98 @@ func TestProjectUsageReportsUnavailableInsteadOfZero(t *testing.T) {
 	for _, row := range out.Sessions {
 		if (row.Key == "provider~ses_one") == row.Unavailable || row.Key == "provider~ses_one" && row.InputTokens != 5 {
 			t.Fatalf("%+v", row)
+		}
+	}
+}
+
+// Assistant messages that used no tokens and reported no cost are not turns.
+func TestUsageZeroRowsAreNotTurns(t *testing.T) {
+	s, mux := usageQueryState(t)
+	row := s.sessions["provider~ses_one"]
+	zero, _ := nativeUsageRecord(obj{"id": "msg_zero", "type": "assistant", "time": obj{"created": float64(ms("2026-03-02T20:00:00Z"))}})
+	if err := s.usage.save(context.Background(), row, nil, []usageRecord{zero}); err != nil {
+		t.Fatal(err)
+	}
+	var out usageTestSummary
+	usageGET(t, mux, "/api/usage/summary?from=2026-03-01&to=2026-03-03&tz=UTC", 200, &out)
+	if out.Totals.Turns != 5 || out.Buckets[1].Turns != 3 {
+		t.Fatalf("zero-usage message counted as a turn: %+v %+v", out.Totals, out.Buckets[1])
+	}
+	var sessions usageTestSessions
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03", 200, &sessions)
+	if sessions.Rows[0].Turns != 2 || sessions.Rows[0].Context.Used != turnTotal(20) {
+		t.Fatalf("zero row changed the session: %+v %+v", sessions.Rows[0].usageMetrics, sessions.Rows[0].Context)
+	}
+}
+
+// Cost distinguishes "no price reported" from a priced total.
+func TestUsagePricedTurnsTellUnpricedFromZero(t *testing.T) {
+	s, mux := usageQueryState(t)
+	row := s.sessions["provider~ses_other"]
+	unpriced := usageItem("msg_free", ms("2026-03-03T02:00:00Z"), 5)
+	unpriced["cost"] = 0.0
+	record, _ := nativeUsageRecord(unpriced)
+	if err := s.usage.save(context.Background(), row, nil, []usageRecord{record}); err != nil {
+		t.Fatal(err)
+	}
+	var out usageTestSummary
+	usageGET(t, mux, "/api/usage/summary?from=2026-03-01&to=2026-03-03", 200, &out)
+	if out.Totals.Turns != 6 || out.Totals.PricedTurns != 5 || out.Totals.Cost != 2.5 {
+		t.Fatalf("%+v", out.Totals)
+	}
+	usageGET(t, mux, "/api/usage/summary?from=2026-03-03&to=2026-03-03&project=other", 200, &out)
+	if out.Totals.PricedTurns != 1 || out.Totals.Turns != 2 {
+		t.Fatalf("%+v", out.Totals)
+	}
+}
+
+// Context use is the session's newest turn even when the range ends earlier.
+func TestUsageContextIsTheSessionsNewestTurn(t *testing.T) {
+	_, mux := usageQueryState(t)
+	var out usageTestSessions
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-01&tz=UTC", 200, &out)
+	if len(out.Rows) != 1 || out.Rows[0].Key != "provider~ses_one" || out.Rows[0].Context == nil || out.Rows[0].Context.Used != turnTotal(20) {
+		t.Fatalf("%+v", out.Rows)
+	}
+}
+
+// Keyset paging: a root ingested between page requests does not shift the
+// roots that kept their values; context sort puts unknown limits last.
+func TestUsageSessionsCursorIsStableUnderIngestion(t *testing.T) {
+	s, mux := usageQueryState(t)
+	var first, second usageTestSessions
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&limit=1", 200, &first)
+	// A new session outranks everything before the next page is read.
+	big := Session{Key: "provider~ses_big", Provider: "provider", Native: "ses_big", Project: "other", Workspace: "ws-other", Title: "Big"}
+	s.sessions[big.Key] = big
+	record, _ := nativeUsageRecord(usageItem("b1", ms("2026-03-02T09:00:00Z"), 99999))
+	if err := s.usage.save(context.Background(), big, nil, []usageRecord{record}); err != nil {
+		t.Fatal(err)
+	}
+	usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&limit=1&cursor="+first.Next, 200, &second)
+	if second.Rows[0].Key != "provider~ses_gone" {
+		t.Fatalf("offset-style shift: %+v", second.Rows[0].Key)
+	}
+	gpt := Session{Key: "provider~ses_gpt", Provider: "provider", Native: "ses_gpt", Project: "other", Workspace: "ws-other", Title: "GPT"}
+	s.sessions[gpt.Key] = gpt
+	record, _ = nativeUsageRecord(usageItem("g9", ms("2026-03-02T09:00:00Z"), 1))
+	record.Model = "openai/gpt"
+	if err := s.usage.save(context.Background(), gpt, nil, []usageRecord{record}); err != nil {
+		t.Fatal(err)
+	}
+	for _, order := range []string{"asc", "desc"} {
+		var out usageTestSessions
+		usageGET(t, mux, "/api/usage/sessions?from=2026-03-01&to=2026-03-03&sort=context&order="+order, 200, &out)
+		unknown := false
+		for _, r := range out.Rows {
+			if r.Depth > 0 {
+				continue
+			}
+			if r.Context == nil || r.Context.Limit == 0 {
+				unknown = true
+			} else if unknown {
+				t.Fatalf("%s: a known limit sorted after an unknown one: %s", order, r.Key)
+			}
 		}
 	}
 }

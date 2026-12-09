@@ -61,6 +61,7 @@ func initUsageLedger(db *sql.DB) (*usageLedger, error) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_usage_ledger_created ON usage_ledger(created);
 		CREATE INDEX IF NOT EXISTS idx_usage_ledger_project_created ON usage_ledger(project, created);
+		CREATE INDEX IF NOT EXISTS idx_usage_ledger_session_created ON usage_ledger(session, created);
 		CREATE TABLE IF NOT EXISTS usage_sessions(
 			session TEXT PRIMARY KEY,
 			project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL,
@@ -159,6 +160,8 @@ func nativeUsageRecord(item obj) (usageRecord, bool) {
 		return usageRecord{}, false
 	}
 	completed, _ := times["completed"].(float64)
+	// A message without tokens or cost is kept as a zero row, so a later read
+	// with usage updates it in place; queries skip zero rows (usageTurnSQL).
 	usage, _ := readMessageUsage(item)
 	model := nativeModel(item)
 	if model == "" && str(item["providerID"]) != "" && str(item["modelID"]) != "" {

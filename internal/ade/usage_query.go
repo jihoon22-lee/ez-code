@@ -3,6 +3,8 @@ package ade
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -16,15 +18,26 @@ import (
 
 // usageMetrics are summed token counts. Total = input + output + reasoning +
 // cache read + cache write; Native reports no total of its own.
+//
+// A turn is one assistant message that reported token use or a cost: one
+// model response step. Assistant messages with neither (aborted before the
+// model answered, or still empty) stay in the ledger but are not turns and
+// are left out of every query.
+//
+// Cost is the sum of what Native reported. PricedTurns counts the turns that
+// carried a non-zero cost, so "no price reported" (0 priced turns) is told
+// apart from a real total, and a range that mixes priced and unpriced turns
+// is visible (PricedTurns < Turns).
 type usageMetrics struct {
-	Input      int64   `json:"input"`
-	Output     int64   `json:"output"`
-	Reasoning  int64   `json:"reasoning"`
-	CacheRead  int64   `json:"cacheRead"`
-	CacheWrite int64   `json:"cacheWrite"`
-	Total      int64   `json:"total"`
-	Cost       float64 `json:"cost"`
-	Turns      int     `json:"turns"`
+	Input       int64   `json:"input"`
+	Output      int64   `json:"output"`
+	Reasoning   int64   `json:"reasoning"`
+	CacheRead   int64   `json:"cacheRead"`
+	CacheWrite  int64   `json:"cacheWrite"`
+	Total       int64   `json:"total"`
+	Cost        float64 `json:"cost"`
+	Turns       int     `json:"turns"`
+	PricedTurns int     `json:"pricedTurns"`
 }
 
 func (m *usageMetrics) add(r ledgerRow) {
@@ -36,6 +49,9 @@ func (m *usageMetrics) add(r ledgerRow) {
 	m.Total += r.Input + r.Output + r.Reasoning + r.CacheRead + r.CacheWrite
 	m.Cost += r.Cost
 	m.Turns++
+	if r.Cost > 0 {
+		m.PricedTurns++
+	}
 }
 
 func (m *usageMetrics) merge(o usageMetrics) {
@@ -47,6 +63,7 @@ func (m *usageMetrics) merge(o usageMetrics) {
 	m.Total += o.Total
 	m.Cost += o.Cost
 	m.Turns += o.Turns
+	m.PricedTurns += o.PricedTurns
 }
 
 type usageTotals struct {
@@ -258,8 +275,11 @@ func (v *usageView) projectIDs() []string {
 	return nil
 }
 
+// usageTurnSQL selects ledger rows that count as turns (see usageMetrics).
+const usageTurnSQL = "(input+output+reasoning+cache_read+cache_write>0 OR cost>0)"
+
 func (l *usageLedger) rows(ctx context.Context, start, end int64, projects []string, each func(ledgerRow)) error {
-	query := "SELECT session,project,workspace,provider,model,created,input,output,reasoning,cache_read,cache_write,cost FROM usage_ledger WHERE created>=? AND created<?"
+	query := "SELECT session,project,workspace,provider,model,created,input,output,reasoning,cache_read,cache_write,cost FROM usage_ledger WHERE created>=? AND created<? AND " + usageTurnSQL
 	args := []any{start, end}
 	if len(projects) > 0 {
 		query += " AND project IN (?" + strings.Repeat(",?", len(projects)-1) + ")"
@@ -283,7 +303,7 @@ func (l *usageLedger) rows(ctx context.Context, start, end int64, projects []str
 }
 
 func (l *usageLedger) oldest(ctx context.Context) (map[string]int64, error) {
-	rows, err := l.db.QueryContext(ctx, "SELECT session,min(created) FROM usage_ledger GROUP BY session")
+	rows, err := l.db.QueryContext(ctx, "SELECT session,min(created) FROM usage_ledger WHERE "+usageTurnSQL+" GROUP BY session")
 	if err != nil {
 		return nil, err
 	}
@@ -296,6 +316,26 @@ func (l *usageLedger) oldest(ctx context.Context) (map[string]int64, error) {
 			return nil, err
 		}
 		out[key] = created
+	}
+	return out, rows.Err()
+}
+
+// latestTurns returns each session's newest turn. SQLite takes the bare
+// columns from the row that holds max(created).
+func (l *usageLedger) latestTurns(ctx context.Context) (map[string]ledgerRow, error) {
+	rows, err := l.db.QueryContext(ctx, "SELECT session,model,input,output,reasoning,cache_read,cache_write,max(created) FROM usage_ledger WHERE "+
+		usageTurnSQL+" GROUP BY session")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ledgerRow{}
+	for rows.Next() {
+		var r ledgerRow
+		if err := rows.Scan(&r.Session, &r.Model, &r.Input, &r.Output, &r.Reasoning, &r.CacheRead, &r.CacheWrite, &r.Created); err != nil {
+			return nil, err
+		}
+		out[r.Session] = r
 	}
 	return out, rows.Err()
 }
@@ -342,7 +382,7 @@ type usageRange struct {
 	sort       string
 	descending bool
 	limit      int
-	offset     int
+	after      *usageSortKey // keyset cursor: the last root of the previous page
 }
 
 const maxUsageDays = 731
@@ -425,11 +465,11 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 		r.limit = n
 	}
 	if c := query.Get("cursor"); c != "" {
-		n, err := strconv.Atoi(c)
-		if err != nil || n < 0 {
+		after, ok := decodeUsageCursor(c)
+		if !ok {
 			return usageRange{}, "cursor를 확인하세요."
 		}
-		r.offset = n
+		r.after = &after
 	}
 	return r, ""
 }
@@ -746,7 +786,6 @@ type usageSessionRow struct {
 	Descendants  int           `json:"descendants,omitempty"`
 	usageMetrics
 	models map[string]bool
-	latest ledgerRow
 }
 
 func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
@@ -784,7 +823,6 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 			row.First = lr.Created
 		}
 		row.Last = lr.Created
-		row.latest = lr
 		if lr.Model != "" && !row.models[lr.Model] {
 			row.models[lr.Model] = true
 			row.Models = append(row.Models, lr.Model)
@@ -800,13 +838,20 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 			ensure(parent)
 		}
 	}
+	// Context use is the session's newest turn, whatever the range: it
+	// describes the conversation as it stands now.
+	latest, err := s.usage.latestTurns(r.Context())
+	if err != nil {
+		http.Error(w, "사용량 기록을 읽을 수 없습니다.", http.StatusInternalServerError)
+		return
+	}
 	children := map[string][]*usageSessionRow{}
 	var roots []*usageSessionRow
 	for _, row := range rows {
-		if row.Turns > 0 {
-			used := row.latest.Input + row.latest.Output + row.latest.Reasoning + row.latest.CacheRead + row.latest.CacheWrite
-			row.Context = &usageContext{Used: used, Model: row.latest.Model}
-			if limit := view.contexts[row.Provider][row.latest.Model]; limit > 0 {
+		if last, ok := latest[row.Key]; ok {
+			used := last.Input + last.Output + last.Reasoning + last.CacheRead + last.CacheWrite
+			row.Context = &usageContext{Used: used, Model: last.Model}
+			if limit := view.contexts[row.Provider][last.Model]; limit > 0 {
 				row.Context.Limit = limit
 				row.Context.Ratio = float64(used) / float64(limit)
 			}
@@ -836,7 +881,20 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	less := usageRowCompare(q.sort, q.descending)
 	slices.SortFunc(roots, less)
-	page := roots[min(q.offset, len(roots)):min(q.offset+q.limit, len(roots))]
+	// Keyset paging: the next page starts after the last root sent, by its
+	// sort value and key, so ingestion between requests cannot shift rows
+	// that kept their values onto another page.
+	start := 0
+	if q.after != nil {
+		start = len(roots)
+		for i, root := range roots {
+			if compareUsageSortKeys(usageSortValue(q.sort, root), *q.after, q.descending) > 0 {
+				start = i
+				break
+			}
+		}
+	}
+	page := roots[start:min(start+q.limit, len(roots))]
 	out := []*usageSessionRow{}
 	var walk func(*usageSessionRow, int)
 	walk = func(row *usageSessionRow, depth int) {
@@ -852,63 +910,99 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 		walk(root, 0)
 	}
 	result := obj{"rows": out, "roots": len(roots), "range": obj{"from": q.fromText, "to": q.toText, "tz": q.zone}}
-	if q.offset+q.limit < len(roots) {
-		result["next"] = strconv.Itoa(q.offset + q.limit)
+	if start+q.limit < len(roots) {
+		result["next"] = encodeUsageCursor(usageSortValue(q.sort, page[len(page)-1]))
 	}
 	writeJSON(w, result)
 }
 
-// usageRowCompare sorts sessions by a column; roots compare by their roll-up
-// so a parent ranks with its sub-agents' usage. Ties break on the key.
+// usageSortKey is a row's position in a sort: its value (number or text) and
+// its key as the tie-break. Rows without a value (context use with an unknown
+// limit) sort after all others in both directions.
+type usageSortKey struct {
+	Has  bool    `json:"h"`
+	Num  float64 `json:"n,omitempty"`
+	Text string  `json:"t,omitempty"`
+	Key  string  `json:"k"`
+}
+
+// usageSortValue reads a column; roots compare by their roll-up so a parent
+// ranks with its sub-agents' usage.
+func usageSortValue(sort string, row *usageSessionRow) usageSortKey {
+	v := row.usageMetrics
+	if row.Rollup != nil {
+		v = *row.Rollup
+	}
+	k := usageSortKey{Has: true, Key: row.Key}
+	switch sort {
+	case "input":
+		k.Num = float64(v.Input)
+	case "output":
+		k.Num = float64(v.Output)
+	case "reasoning":
+		k.Num = float64(v.Reasoning)
+	case "cacheRead":
+		k.Num = float64(v.CacheRead)
+	case "cacheWrite":
+		k.Num = float64(v.CacheWrite)
+	case "cost":
+		k.Num = v.Cost
+	case "turns":
+		k.Num = float64(v.Turns)
+	case "last":
+		k.Num = float64(row.Last)
+	case "first":
+		k.Num = float64(row.First)
+	case "title":
+		k.Text = row.Title
+	case "context":
+		if row.Context == nil || row.Context.Limit == 0 {
+			k.Has = false
+		} else {
+			k.Num = row.Context.Ratio
+		}
+	default:
+		k.Num = float64(v.Total)
+	}
+	return k
+}
+
+func compareUsageSortKeys(a, b usageSortKey, descending bool) int {
+	if a.Has != b.Has {
+		if a.Has {
+			return -1
+		}
+		return 1
+	}
+	n := cmp.Compare(a.Num, b.Num)
+	if n == 0 {
+		n = strings.Compare(a.Text, b.Text)
+	}
+	if descending {
+		n = -n
+	}
+	if n != 0 {
+		return n
+	}
+	return strings.Compare(a.Key, b.Key)
+}
+
 func usageRowCompare(sort string, descending bool) func(a, b *usageSessionRow) int {
-	value := func(row *usageSessionRow) usageMetrics {
-		if row.Rollup != nil {
-			return *row.Rollup
-		}
-		return row.usageMetrics
-	}
 	return func(a, b *usageSessionRow) int {
-		var n int
-		va, vb := value(a), value(b)
-		switch sort {
-		case "input":
-			n = cmp.Compare(va.Input, vb.Input)
-		case "output":
-			n = cmp.Compare(va.Output, vb.Output)
-		case "reasoning":
-			n = cmp.Compare(va.Reasoning, vb.Reasoning)
-		case "cacheRead":
-			n = cmp.Compare(va.CacheRead, vb.CacheRead)
-		case "cacheWrite":
-			n = cmp.Compare(va.CacheWrite, vb.CacheWrite)
-		case "cost":
-			n = cmp.Compare(va.Cost, vb.Cost)
-		case "turns":
-			n = cmp.Compare(va.Turns, vb.Turns)
-		case "last":
-			n = cmp.Compare(a.Last, b.Last)
-		case "first":
-			n = cmp.Compare(a.First, b.First)
-		case "title":
-			n = strings.Compare(a.Title, b.Title)
-		case "context":
-			ra, rb := 0.0, 0.0
-			if a.Context != nil {
-				ra = a.Context.Ratio
-			}
-			if b.Context != nil {
-				rb = b.Context.Ratio
-			}
-			n = cmp.Compare(ra, rb)
-		default:
-			n = cmp.Compare(va.Total, vb.Total)
-		}
-		if descending {
-			n = -n
-		}
-		if n != 0 {
-			return n
-		}
-		return strings.Compare(a.Key, b.Key)
+		return compareUsageSortKeys(usageSortValue(sort, a), usageSortValue(sort, b), descending)
 	}
+}
+
+func encodeUsageCursor(k usageSortKey) string {
+	raw, _ := json.Marshal(k)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeUsageCursor(value string) (usageSortKey, bool) {
+	var k usageSortKey
+	raw, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(raw) > 2048 || json.Unmarshal(raw, &k) != nil || k.Key == "" {
+		return usageSortKey{}, false
+	}
+	return k, true
 }
