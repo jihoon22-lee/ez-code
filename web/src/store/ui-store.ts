@@ -30,7 +30,6 @@ export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "te
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection";
 export type CollectionFilter = "running" | "attention" | "pinned";
 export type SidebarFilter = "all" | "archived";
-export type FocusedPane = PaneId;
 
 export interface FileFocusTarget {
   workspaceId: string;

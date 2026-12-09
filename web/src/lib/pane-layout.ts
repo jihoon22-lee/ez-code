@@ -54,10 +54,6 @@ export function allTabs(l: PaneLayout): string[] {
   return [...l.left.tabs, ...(l.right?.tabs ?? [])];
 }
 
-export function isSplit(l: PaneLayout): boolean {
-  return l.right !== null;
-}
-
 /** The root tab active in the focused pane. */
 export function focusedTab(l: PaneLayout): string {
   return getPane(l, l.focused)?.active || l.left.active;

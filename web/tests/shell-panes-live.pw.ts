@@ -70,12 +70,14 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   const kid1 = await createNativeChild(root, a, "라우트 테스트 작성");
   const kid2 = await createNativeChild(root, a, "보안 헤더 점검", "general");
   const grand = await createNativeChild(root, kid2, "CSP 정책 조사", "general");
+  // And one on the other pinned binary (B runs on 2.2.5, A on 2.4.3).
+  const kidB = await createNativeChild(root, b, "오류 코드 표 정리");
   await expect.poll(async () => {
     const rows = (await snapshot()).sessions;
     const parent = (key: string) => rows.find((s) => s.key === key)?.parentNative;
-    return [parent(kid1), parent(kid2), parent(grand)].join(",");
-  }, { timeout: 30000 }).toBe([a, a, kid2].map((k) => k.split("~")[1]).join(","));
-  const kidRows = (await snapshot()).sessions.filter((s) => [kid1, kid2, grand].includes(s.key));
+    return [parent(kid1), parent(kid2), parent(grand), parent(kidB)].join(",");
+  }, { timeout: 30000 }).toBe([a, a, kid2, b].map((k) => k.split("~")[1]).join(","));
+  const kidRows = (await snapshot()).sessions.filter((s) => [kid1, kid2, grand, kidB].includes(s.key));
   expect(kidRows.every((s) => s.project === projects[0].id && s.workspace === projects[0].workspaces[0].id)).toBe(true);
 
   // A v0.6 layout (shared tab bar, split) is imported once into the new key.
@@ -120,6 +122,11 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(row(grand)).toHaveCount(0);
   await row(kid2).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
   await expect(row(grand)).toBeVisible();
+  await expect(row(kidB)).toHaveCount(0);
+  await row(b).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
+  await expect(row(kidB)).toBeVisible();
+  await row(b).getByRole("button", { name: "서브에이전트 1개 접기" }).click();
+  await expect(row(kidB)).toHaveCount(0);
   await shot("desktop-split-tree-expanded-dark");
 
   // Focus follows keyboard focus into a pane; opening a session that is
@@ -170,11 +177,16 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(right.locator(`[data-session-key="${d}"]`)).toBeVisible();
   await expect(left.locator(`[data-session-key="${kid1}"]`)).toBeVisible();
 
-  // "패널 닫기" merges the pane's tabs into the other one.
+  // "패널 닫기" merges the pane's tabs into the other one; an unsent draft
+  // (kept per session key) survives the move.
+  await right.locator(`[data-session-key="${d}"] textarea`).fill("패널을 닫아도 남는 초안");
   await right.getByRole("button", { name: "오른쪽 패널 닫기" }).click();
   await expect(right).toHaveCount(0);
   const single = page.getByRole("group", { name: "세션 패널" });
   await expect(tabs(single)).toHaveCount(3);
+  await tabs(single).filter({ hasText: "색상 토큰" }).click();
+  await expect(single.locator(`[data-session-key="${d}"] textarea`)).toHaveValue("패널을 닫아도 남는 초안");
+  await tabs(single).filter({ hasText: "라우트 검토" }).click();
 
   // "옆으로 분할" moves the active tab into a new right pane.
   await single.getByRole("button", { name: "옆으로 분할" }).click();
