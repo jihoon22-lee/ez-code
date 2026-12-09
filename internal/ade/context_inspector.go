@@ -515,11 +515,11 @@ func queryProviderExtensionsOnce(ctx context.Context, p *Provider, directory str
 	managedPaths := managedConfigPaths(cfg)
 	var secrets []string
 	for _, entry := range managed {
-		secrets = append(secrets, definitionSecrets(object(entry))...)
+		secrets = append(secrets, effectiveSecrets(cfg, object(entry))...)
 	}
 	for _, doc := range docs {
 		for _, entry := range managedServers(doc.info, false) {
-			secrets = append(secrets, definitionSecrets(object(entry))...)
+			secrets = append(secrets, effectiveSecrets(cfg, object(entry))...)
 		}
 	}
 	mcps := []extensionItem{}

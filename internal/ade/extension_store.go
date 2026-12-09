@@ -406,7 +406,12 @@ func buildMCPEntry(in mcpInput, existing map[string]any) (map[string]any, error)
 			command[i] = arg
 		}
 		entry["command"] = command
-		env, err := mergeSecretMap(in.Environment, object(existing["environment"]), envNamePattern, "환경 변수")
+		// Stored values stay with the program they were given to.
+		storedEnv, retarget := object(existing["environment"]), ""
+		if previous := rows(existing["command"]); len(previous) == 0 || str(previous[0]) != in.Command[0] {
+			retarget = "실행 명령이 바뀌어"
+		}
+		env, err := mergeSecretMap(in.Environment, storedEnv, envNamePattern, "환경 변수", retarget)
 		if err != nil {
 			return nil, err
 		}
@@ -414,7 +419,12 @@ func buildMCPEntry(in mcpInput, existing map[string]any) (map[string]any, error)
 			entry["environment"] = env
 		}
 	case "remote":
-		if err := validMCPURL(in.URL); err != nil {
+		storedURL := ""
+		if str(existing["type"]) == "remote" {
+			storedURL = str(existing["url"])
+		}
+		resolved, err := resolveMCPURL(in.URL, storedURL)
+		if err != nil {
 			return nil, err
 		}
 		if len(in.Command) > 0 || in.Environment != nil {
@@ -424,8 +434,13 @@ func buildMCPEntry(in mcpInput, existing map[string]any) (map[string]any, error)
 			keep("oauth")
 		}
 		entry["type"] = "remote"
-		entry["url"] = in.URL
-		headers, err := mergeSecretMap(in.Headers, object(existing["headers"]), headerNamePattern, "헤더")
+		entry["url"] = resolved
+		// Stored headers are sent only to the origin they were saved for.
+		retarget := ""
+		if storedURL == "" || urlOrigin(storedURL) != urlOrigin(resolved) {
+			retarget = "서버 주소가 바뀌어"
+		}
+		headers, err := mergeSecretMap(in.Headers, object(existing["headers"]), headerNamePattern, "헤더", retarget)
 		if err != nil {
 			return nil, err
 		}
@@ -461,6 +476,66 @@ func buildMCPEntry(in mcpInput, existing map[string]any) (map[string]any, error)
 	return entry, nil
 }
 
+// urlOrigin is scheme://host[:port], lowercased.
+func urlOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+// resolveMCPURL turns an edited URL into the value to store. A query value
+// shown masked (•••) keeps the stored value for that key when the origin is
+// unchanged; the mask itself is never stored or sent. Removing a parameter
+// clears it and typing a value replaces it.
+func resolveMCPURL(input, stored string) (string, error) {
+	if stored != "" && input == maskURL(stored) {
+		return stored, nil
+	}
+	if !strings.Contains(input, maskedValue) {
+		return input, validMCPURL(input)
+	}
+	if err := validMCPURL(input); err != nil {
+		return "", err
+	}
+	if stored == "" || urlOrigin(stored) != urlOrigin(input) {
+		return "", errors.New("서버 주소가 바뀌어 URL의 " + maskedValue + " 값을 유지할 수 없습니다. 값을 다시 입력하세요.")
+	}
+	u, err := url.Parse(input)
+	if err != nil {
+		return "", errors.New("서버 URL 형식을 확인하세요.")
+	}
+	old, _ := url.Parse(stored)
+	if strings.Contains(u.Host+u.Path+u.RawPath+u.Fragment, maskedValue) {
+		return "", errors.New("URL의 " + maskedValue + "는 저장된 쿼리 값을 유지할 때만 쓸 수 있습니다.")
+	}
+	query, oldQuery := u.Query(), old.Query()
+	for key, values := range query {
+		if strings.Contains(key, maskedValue) {
+			return "", errors.New("URL의 " + maskedValue + "는 저장된 쿼리 값을 유지할 때만 쓸 수 있습니다.")
+		}
+		var merged []string
+		for _, value := range values {
+			switch {
+			case value == maskedValue:
+				if len(oldQuery[key]) == 0 {
+					return "", fmt.Errorf("URL의 %s 값이 저장되어 있지 않습니다. 값을 입력하세요.", clippedText(key, 40))
+				}
+				merged = append(merged, oldQuery[key]...)
+			case strings.Contains(value, maskedValue):
+				return "", fmt.Errorf("URL의 %s 값에 %s를 섞어 쓸 수 없습니다.", clippedText(key, 40), maskedValue)
+			default:
+				merged = append(merged, value)
+			}
+		}
+		query[key] = merged
+	}
+	u.RawQuery = query.Encode()
+	result := u.String()
+	return result, validMCPURL(result)
+}
+
 func validMCPURL(raw string) error {
 	if !plainText(raw, 2048, false) {
 		return errors.New("서버 URL을 입력하세요.")
@@ -477,7 +552,10 @@ func validMCPURL(raw string) error {
 
 // mergeSecretMap applies key/value input where a nil value keeps the stored
 // secret. Keys absent from the input are removed.
-func mergeSecretMap(in map[string]*string, stored map[string]any, pattern *regexp.Regexp, label string) (map[string]any, error) {
+//
+// retarget is set when the destination changed (another command or origin):
+// a stored value is then not carried over and must be entered again.
+func mergeSecretMap(in map[string]*string, stored map[string]any, pattern *regexp.Regexp, label, retarget string) (map[string]any, error) {
 	if len(in) > maxMCPDefinitionValues {
 		return nil, fmt.Errorf("%s는 %d개까지 입력할 수 있습니다.", label, maxMCPDefinitionValues)
 	}
@@ -488,6 +566,9 @@ func mergeSecretMap(in map[string]*string, stored map[string]any, pattern *regex
 		}
 		if value == nil {
 			previous, ok := stored[key].(string)
+			if ok && retarget != "" {
+				return nil, fmt.Errorf("%s 저장된 %s %s의 값을 다시 입력하세요.", retarget, label, key)
+			}
 			if !ok {
 				return nil, fmt.Errorf("%s %s의 값을 입력하세요.", label, key)
 			}
@@ -496,6 +577,9 @@ func mergeSecretMap(in map[string]*string, stored map[string]any, pattern *regex
 		}
 		if len(*value) > 8192 || !utf8.ValidString(*value) || strings.ContainsAny(*value, "\x00\r\n") {
 			return nil, fmt.Errorf("%s %s의 값 형식을 확인하세요.", label, key)
+		}
+		if strings.Contains(*value, maskedValue) {
+			return nil, fmt.Errorf("%s %s의 값에 %s를 쓸 수 없습니다. 저장된 값을 유지하려면 비워 두세요.", label, key, maskedValue)
 		}
 		out[key] = *value
 	}
@@ -571,9 +655,7 @@ func definitionSecrets(entry map[string]any) []string {
 	var out []string
 	for _, field := range []string{"environment", "headers"} {
 		for _, value := range object(entry[field]) {
-			if text := str(value); len(text) >= 3 {
-				out = append(out, text)
-			}
+			out = append(out, secretTokens(str(value))...)
 		}
 	}
 	if oauth := object(entry["oauth"]); oauth != nil {
@@ -669,4 +751,54 @@ func splitSkillDocument(doc string) (description, body string) {
 		description = value
 	}
 	return description, rest
+}
+
+// effectiveSecrets lists every value the Daemon hands to a probe child or
+// sends as a header or URL: stored values, the tokens inside them, values
+// resolved from {env:NAME} references and the provider's AllowEnv values.
+func effectiveSecrets(c Config, entry map[string]any) []string {
+	out := definitionSecrets(entry)
+	allowed, _ := externalEnvironment(c)
+	for _, kv := range allowed {
+		if _, value, ok := strings.Cut(kv, "="); ok && len(value) >= 8 {
+			out = append(out, value)
+		}
+	}
+	base, _ := mcpProbeEnvironment(c)
+	var values []string
+	for _, field := range []string{"environment", "headers"} {
+		for _, value := range object(entry[field]) {
+			values = append(values, str(value))
+		}
+	}
+	for _, arg := range rows(entry["command"]) {
+		values = append(values, str(arg))
+	}
+	values = append(values, str(entry["url"]))
+	for _, value := range values {
+		for _, match := range envReference.FindAllStringSubmatch(value, -1) {
+			if resolved := expandEnvReferences(match[0], base); len(resolved) >= 3 {
+				out = append(out, resolved)
+			}
+		}
+		if expanded := expandEnvReferences(value, base); expanded != value {
+			out = append(out, secretTokens(expanded)...)
+		}
+	}
+	return out
+}
+
+// secretTokens returns a value and each word in it long enough to be a
+// credential, so "Bearer tok-…" also scrubs a bare "tok-…" echo.
+func secretTokens(value string) []string {
+	var out []string
+	if len(value) >= 3 {
+		out = append(out, value)
+	}
+	for _, word := range strings.Fields(value) {
+		if len(word) >= 6 && word != value && !slices.Contains([]string{"Bearer", "Basic", "Token", "Digest"}, word) {
+			out = append(out, word)
+		}
+	}
+	return out
 }

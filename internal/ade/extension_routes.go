@@ -547,7 +547,7 @@ func (s *State) runToolProbe(w http.ResponseWriter, r *http.Request, cfg Config,
 	defer s.extensions.endProbe(probeKey)
 	list, err := probeMCPTools(r.Context(), cfg, entry)
 	if err != nil {
-		http.Error(w, mcpErrorText(err, definitionSecrets(entry)), http.StatusBadGateway)
+		http.Error(w, mcpErrorText(err, effectiveSecrets(cfg, entry)), http.StatusBadGateway)
 		return
 	}
 	s.extensions.store(key, list)
