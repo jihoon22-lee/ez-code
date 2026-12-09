@@ -272,7 +272,7 @@ export function CommandPalette() {
                   />
                 )}
                 {paneCommands && layout.right && (
-                  <CmdItem icon={<PanelRightClose size={14} />} label="현재 패널 닫기 (탭 합치기)" onSelect={() => run(() => closePane(layout.focused))} />
+                  <CmdItem icon={<PanelRightClose size={14} />} label="분할 해제 (탭 유지)" onSelect={() => run(() => closePane(layout.focused))} />
                 )}
                 <CmdItem icon={<PanelBottom size={14} />} label="터미널 하단 도킹 전환" onSelect={() => run(toggleTerminalDockedBottom)} />
                 <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => setRightTab("files"))} />

@@ -126,7 +126,7 @@ function paneEntries(s: SessionMenuState, a: Pick<SessionMenuActions, "open" | "
   } else {
     out.push({
       id: "move-pane",
-      label: "옆 분할로 이동",
+      label: "옆으로 분할",
       icon: <Columns2 size={ICON} />,
       disabled: tabsInPane < 2,
       reason: "열려 있는 탭이 하나뿐입니다",

@@ -256,7 +256,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   // (kept per session key) survives the move.
   await right.locator(`[data-session-key="${d}"] textarea`).fill("패널을 닫아도 남는 초안");
   // It lives in the ⋯ menu (no look-alike icon next to the tools toggle).
-  await expect(right.getByRole("button", { name: /패널 닫기/ })).toHaveCount(0);
+  await expect(right.getByRole("button", { name: /분할 해제/ })).toHaveCount(0);
   await right.getByRole("button", { name: "탭 작업" }).click();
   await page.getByRole("menuitem", { name: /분할 해제/ }).click();
   await expect(right).toHaveCount(0);
