@@ -340,17 +340,26 @@ export interface ProjectUsageResponse {
 }
 
 export interface ExtensionItem {
+  id?: string;
   name: string;
   description?: string;
   status?: string;
   source?: string;
+  error?: string;
+  type?: string;
+  origin?: string;
+  editable?: boolean;
+  definition?: import("./extensions").McpDefinitionView;
 }
 
 export interface ExtensionsResponse {
   online: boolean;
+  incomplete?: boolean;
   provider?: string;
   name?: string;
   version?: string;
+  management?: { editable: boolean; reason?: string };
+  apply?: { pending: boolean };
   mcp: ExtensionItem[];
   skills: ExtensionItem[];
   plugins: ExtensionItem[];
