@@ -351,6 +351,8 @@ for (const colorScheme of ["dark", "light"] as const) {
       await expect(page.getByRole("menu")).toHaveCount(0);
       await longPress(rich.locator(":scope > div").first().getByText("OpenCode"));
       await expect(page.getByRole("menuitem", { name: "질문과 함께 복사" })).toBeVisible();
+      const shots = process.env.EZ_PHASE6_SHOTS;
+      if (shots) await page.screenshot({ path: `${shots}/conversation-turn-long-press-390-${colorScheme}.png` });
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
       await page.evaluate(() => window.getSelection()?.removeAllRanges());
