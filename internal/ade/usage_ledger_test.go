@@ -81,9 +81,9 @@ func openUsageTestDB(t *testing.T, path string) (*sql.DB, *usageLedger) {
 }
 
 type ledgerSum struct {
-	rows                                          int
+	rows                                         int
 	input, output, reasoning, cacheRead, cacheWr int64
-	cost                                          float64
+	cost                                         float64
 }
 
 func sumLedger(t *testing.T, db *sql.DB, session string) ledgerSum {
