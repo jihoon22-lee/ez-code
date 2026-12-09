@@ -110,7 +110,7 @@ func TestM2ProviderConfigAndMCPToggleRoutes(t *testing.T) {
 	}
 
 	// PUT valid JSON -> 200 and 0600 file permissions
-	goodBody, _ := json.Marshal(obj{"content": `{"model":"pics/PICS LLM","mcp":{"docs":{"type":"local","enabled":true}}}`})
+	goodBody, _ := json.Marshal(obj{"content": `{"model":"pics/PICS LLM","mcp":{"servers":{"docs":{"type":"local","command":["docs-mcp"]}}}}`})
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/providers/p1/config", bytes.NewReader(goodBody)))
 	if rec.Code != 200 {
@@ -121,7 +121,8 @@ func TestM2ProviderConfigAndMCPToggleRoutes(t *testing.T) {
 		t.Fatalf("expected 0600 permissions, got %v %v", info.Mode().Perm(), err)
 	}
 
-	// PATCH MCP toggle -> disables docs
+	// PATCH MCP toggle -> writes the V2 shape mcp.servers.<name>.disabled
+	// in the file Native reads (<profile>/config/opencode/opencode.json).
 	toggleBody, _ := json.Marshal(obj{"enabled": false})
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("PATCH", "/api/providers/p1/mcp/docs", bytes.NewReader(toggleBody)))
@@ -133,9 +134,9 @@ func TestM2ProviderConfigAndMCPToggleRoutes(t *testing.T) {
 	if err := json.Unmarshal(raw, &updated); err != nil {
 		t.Fatal(err)
 	}
-	docs := object(object(updated["mcp"])["docs"])
-	if docs["enabled"] != false {
-		t.Fatalf("expected docs.enabled=false, got %+v", docs)
+	docs := object(object(object(updated["mcp"])["servers"])["docs"])
+	if docs["disabled"] != true || docs["enabled"] != nil || updated["model"] != "pics/PICS LLM" {
+		t.Fatalf("expected mcp.servers.docs.disabled=true, got %+v", updated)
 	}
 }
 

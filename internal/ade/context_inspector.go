@@ -238,10 +238,29 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 type extensionItem struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Status      string `json:"status,omitempty"`
-	Source      string `json:"source,omitempty"`
+	ID          string             `json:"id,omitempty"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	Status      string             `json:"status,omitempty"`
+	Source      string             `json:"source,omitempty"`
+	Error       string             `json:"error,omitempty"`
+	Type        string             `json:"type,omitempty"`
+	Origin      string             `json:"origin,omitempty"`
+	Editable    bool               `json:"editable,omitempty"`
+	Definition  *mcpDefinitionView `json:"definition,omitempty"`
+}
+
+// extensionEnvelope adds the provider's management scope and owed-apply state.
+func (s *State) extensionEnvelope(cfg Config, epoch string, body obj) obj {
+	editable, reason := extensionManagement(cfg)
+	body["provider"] = cfg.ID
+	if body["name"] == nil {
+		body["name"] = cfg.Name
+		body["version"] = cfg.Version
+	}
+	body["management"] = obj{"editable": editable, "reason": reason}
+	body["apply"] = obj{"pending": s.extensions.isPending(cfg.ID, epoch)}
+	return body
 }
 
 func (s *State) sessionExtensions(w http.ResponseWriter, r *http.Request) {
@@ -251,18 +270,10 @@ func (s *State) sessionExtensions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !online {
-		writeJSON(w, obj{
-			"online":   false,
-			"provider": p.ID,
-			"mcp":      []extensionItem{},
-			"skills":   []extensionItem{},
-			"plugins":  []extensionItem{},
-			"agents":   []extensionItem{},
-			"commands": []extensionItem{},
-		})
+		writeJSON(w, s.extensionEnvelope(p.Config, p.epoch, offlineExtensions(p.Config)))
 		return
 	}
-	writeJSON(w, queryProviderExtensions(r.Context(), p, scope.Directory))
+	writeJSON(w, s.extensionEnvelope(p.Config, p.epoch, queryProviderExtensions(r.Context(), p, scope.Directory)))
 }
 
 func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
@@ -278,16 +289,25 @@ func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	var chosen *Provider
+	var chosen, offline *Provider
 	if found {
 		if providerID != "" {
-			if p := s.providers[providerID]; p != nil && s.health[providerID].API {
-				chosen = p.inWorkspace(projID, ws)
+			if p := s.providers[providerID]; p != nil {
+				if s.health[providerID].API {
+					chosen = p.inWorkspace(projID, ws)
+				} else {
+					offline = p
+				}
 			}
 		}
-		if chosen == nil {
-			for id, p := range s.providers {
-				if p != nil && s.health[id].API {
+		if chosen == nil && offline == nil {
+			ids := make([]string, 0, len(s.providers))
+			for id := range s.providers {
+				ids = append(ids, id)
+			}
+			slices.Sort(ids)
+			for _, id := range ids {
+				if p := s.providers[id]; p != nil && s.health[id].API {
 					chosen = p.inWorkspace(projID, ws)
 					break
 				}
@@ -300,6 +320,10 @@ func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if chosen == nil {
+		if offline != nil {
+			writeJSON(w, s.extensionEnvelope(offline.Config, offline.epoch, offlineExtensions(offline.Config)))
+			return
+		}
 		writeJSON(w, obj{
 			"online":   false,
 			"mcp":      []extensionItem{},
@@ -310,96 +334,126 @@ func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, queryProviderExtensions(r.Context(), chosen, ws.Directory))
+	writeJSON(w, s.extensionEnvelope(chosen.Config, chosen.epoch, queryProviderExtensions(r.Context(), chosen, ws.Directory)))
+}
+
+// managedSnapshot reads the ez-code-owned MCP servers and skills of a profile.
+func managedSnapshot(cfg Config) (servers map[string]any, skills []string) {
+	store, err := openManagedStore(cfg)
+	if err != nil {
+		return nil, nil
+	}
+	defer store.Close()
+	if doc, err := store.readConfig(); err == nil {
+		servers = managedServers(doc, false)
+	}
+	return servers, store.managedSkills()
+}
+
+func managedMCPItem(name string, entry map[string]any) extensionItem {
+	return extensionItem{Name: name, Type: str(entry["type"]), Origin: "managed", Editable: true, Definition: maskedMCPDefinition(entry)}
+}
+
+// offlineExtensions still lists what ez-code manages so it can be edited
+// while the provider is stopped.
+func offlineExtensions(cfg Config) obj {
+	mcps, skills := []extensionItem{}, []extensionItem{}
+	if editable, _ := extensionManagement(cfg); editable {
+		servers, names := managedSnapshot(cfg)
+		for name, entry := range servers {
+			mcps = append(mcps, managedMCPItem(name, object(entry)))
+		}
+		for _, name := range names {
+			skills = append(skills, extensionItem{ID: name, Name: name, Origin: "managed", Editable: true})
+		}
+	}
+	sortExtensionItems(mcps)
+	return obj{
+		"online":   false,
+		"mcp":      mcps,
+		"skills":   skills,
+		"plugins":  []extensionItem{},
+		"agents":   []extensionItem{},
+		"commands": []extensionItem{},
+	}
+}
+
+func sortExtensionItems(items []extensionItem) {
+	slices.SortFunc(items, func(a, b extensionItem) int { return strings.Compare(a.Name, b.Name) })
 }
 
 func queryProviderExtensions(ctx context.Context, p *Provider, directory string) obj {
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	q := "?location%5Bdirectory%5D=" + url.QueryEscape(directory)
+	cfg := p.Config
+	editable, _ := extensionManagement(cfg)
 
 	var (
-		mcps         = []extensionItem{}
-		fallbackMCPs = []extensionItem{}
-		skills       = []extensionItem{}
-		plugins      = []extensionItem{}
-		agents       = []extensionItem{}
-		commands     = []extensionItem{}
-		wg           sync.WaitGroup
+		nativeMCP []any
+		docs      []nativeConfigDoc
+		skills    = []extensionItem{}
+		plugins   = []extensionItem{}
+		agents    = []extensionItem{}
+		commands  = []extensionItem{}
+		wg        sync.WaitGroup
 	)
-
-	// Run all 5 OpenCode V2 extension endpoints concurrently.
-	wg.Add(5)
-
-	// 1) MCP servers (/api/mcp)
-	go func() {
-		defer wg.Done()
-		raw, err := p.call(callCtx, "GET", "/api/mcp"+q, nil)
-		if err != nil {
-			return
-		}
-		data := p.unwrap(raw)
-		if m := object(data); m != nil {
-			for name, entry := range m {
-				e := object(entry)
-				status := str(e["status"])
-				if status == "" {
-					if errStr := str(e["error"]); errStr != "" {
-						status = "error"
-					} else {
-						status = "configured"
-					}
-				}
-				mcps = append(mcps, extensionItem{
-					Name:        name,
-					Status:      status,
-					Description: clippedText(str(e["error"]), 200),
-				})
+	fetch := func(path string, use func(any)) {
+		wg.Go(func() {
+			if raw, err := p.call(callCtx, "GET", path+q, nil); err == nil {
+				use(raw)
 			}
-		} else if list := rows(data); list != nil {
-			for _, rawItem := range list {
-				e := object(rawItem)
-				name := str(e["name"])
-				if name == "" {
-					name = str(e["id"])
-				}
-				if name != "" {
-					mcps = append(mcps, extensionItem{Name: name, Status: str(e["status"]), Description: clippedText(str(e["error"]), 200)})
-				}
+		})
+	}
+	// Mcp.Server: {name, status: {status, error?}, title?, integrationID?}
+	fetch("/api/mcp", func(raw any) { nativeMCP = rows(p.unwrap(raw)) })
+	// Config.Entry[]: documents (path?, info) and directories, lowest priority first.
+	fetch("/api/config", func(raw any) {
+		for _, item := range rows(raw) {
+			if entry := object(item); str(entry["type"]) == "document" {
+				docs = append(docs, nativeConfigDoc{path: str(entry["path"]), info: object(entry["info"])})
 			}
 		}
-	}()
-
-	// 2) Skills (/api/skill)
-	go func() {
-		defer wg.Done()
-		raw, err := p.call(callCtx, "GET", "/api/skill"+q, nil)
-		if err != nil {
-			return
-		}
+	})
+	// Skill.Info: {id, name, description, path, content}; content is served per skill.
+	fetch("/api/skill", func(raw any) {
 		for _, rawItem := range rows(p.unwrap(raw)) {
 			e := object(rawItem)
 			name := str(e["name"])
 			if name == "" {
 				name = str(e["id"])
 			}
-			if name != "" {
-				skills = append(skills, extensionItem{
-					Name:        name,
-					Description: clippedText(str(e["description"]), 240),
-					Source:      clippedText(str(e["location"]), 200),
-				})
+			if name == "" {
+				continue
 			}
+			origin := skillOrigin(cfg, str(e["path"]))
+			skills = append(skills, extensionItem{
+				ID: str(e["id"]), Name: name,
+				Description: clippedText(str(e["description"]), 240),
+				Source:      clippedText(str(e["path"]), 300),
+				Origin:      origin, Editable: editable && origin == "managed",
+			})
 		}
-	}()
-
-	// 3) Agents (/api/agent)
-	go func() {
-		defer wg.Done()
-		raw, err := p.call(callCtx, "GET", "/api/agent"+q, nil)
-		if err != nil {
-			return
+	})
+	// Plugin.Info: {id, source: {type, target?|path?}, features, state: {status, error?}}
+	fetch("/api/plugin", func(raw any) {
+		for _, rawItem := range rows(p.unwrap(raw)) {
+			e := object(rawItem)
+			source, state := object(e["source"]), object(e["state"])
+			name := str(e["id"])
+			if name == "" {
+				name = str(source["target"])
+			}
+			if name == "" {
+				continue
+			}
+			plugins = append(plugins, extensionItem{
+				Name: name, Status: str(state["status"]), Source: str(source["type"]),
+				Error: clippedText(sanitizeSecrets(str(state["error"])), 300),
+			})
 		}
+	})
+	fetch("/api/agent", func(raw any) {
 		for _, rawItem := range rows(p.unwrap(raw)) {
 			e := object(rawItem)
 			if e["hidden"] == true {
@@ -410,22 +464,11 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 				name = str(e["name"])
 			}
 			if name != "" {
-				agents = append(agents, extensionItem{
-					Name:        name,
-					Description: clippedText(str(e["description"]), 240),
-					Status:      str(e["mode"]),
-				})
+				agents = append(agents, extensionItem{Name: name, Description: clippedText(str(e["description"]), 240), Status: str(e["mode"])})
 			}
 		}
-	}()
-
-	// 4) Commands (/api/command)
-	go func() {
-		defer wg.Done()
-		raw, err := p.call(callCtx, "GET", "/api/command"+q, nil)
-		if err != nil {
-			return
-		}
+	})
+	fetch("/api/command", func(raw any) {
 		for _, rawItem := range rows(p.unwrap(raw)) {
 			e := object(rawItem)
 			name := str(e["name"])
@@ -433,55 +476,67 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 				name = str(e["id"])
 			}
 			if name != "" {
-				commands = append(commands, extensionItem{
-					Name:        name,
-					Description: clippedText(str(e["description"]), 240),
-					Source:      str(e["source"]),
-				})
+				commands = append(commands, extensionItem{Name: name, Description: clippedText(str(e["description"]), 240), Source: str(e["source"])})
 			}
 		}
-	}()
+	})
+	var managed map[string]any
+	if editable {
+		managed, _ = managedSnapshot(cfg)
+	}
+	wg.Wait()
 
-	// 5) Plugins & configured MCP fallback from /api/config
-	go func() {
-		defer wg.Done()
-		raw, err := p.call(callCtx, "GET", "/api/config"+q, nil)
-		if err != nil {
-			return
+	managedPaths := managedConfigPaths(cfg)
+	var secrets []string
+	for _, entry := range managed {
+		secrets = append(secrets, definitionSecrets(object(entry))...)
+	}
+	for _, doc := range docs {
+		for _, entry := range managedServers(doc.info, false) {
+			secrets = append(secrets, definitionSecrets(object(entry))...)
 		}
-		cfg := object(p.unwrap(raw))
-		for _, rawPlugin := range rows(cfg["plugins"]) {
-			if name := str(rawPlugin); name != "" {
-				plugins = append(plugins, extensionItem{Name: name, Status: "loaded"})
-			} else if objPlugin := object(rawPlugin); objPlugin != nil {
-				if name := str(objPlugin["name"]); name != "" {
-					plugins = append(plugins, extensionItem{Name: name, Status: "loaded"})
+	}
+	mcps := []extensionItem{}
+	seen := map[string]bool{}
+	for _, rawItem := range nativeMCP {
+		e := object(rawItem)
+		name := str(e["name"])
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		status := object(e["status"])
+		item := extensionItem{Name: name, Status: str(status["status"]), Error: clippedText(scrubSecrets(str(status["error"]), secrets), 500)}
+		external := externalMCPDefinition(docs, managedPaths, name)
+		switch {
+		case external != nil:
+			item.Origin, item.Type = "config", str(external["type"])
+		case managed[name] != nil:
+			entry := object(managed[name])
+			item.Origin, item.Type, item.Editable, item.Definition = "managed", str(entry["type"]), editable, maskedMCPDefinition(entry)
+		default:
+			item.Origin = "runtime"
+			for _, doc := range docs {
+				if entry := object(managedServers(doc.info, false)[name]); entry != nil && slices.Contains(managedPaths, doc.path) {
+					// Native loaded it from the managed file, which ez-code could not read now.
+					item.Origin, item.Type = "managed", str(entry["type"])
 				}
 			}
 		}
-		for name, entry := range object(cfg["mcp"]) {
-			e := object(entry)
-			status := "enabled"
-			if enabled, ok := e["enabled"].(bool); ok && !enabled {
-				status = "disabled"
-			}
-			fallbackMCPs = append(fallbackMCPs, extensionItem{Name: name, Status: status, Source: str(e["type"])})
+		mcps = append(mcps, item)
+	}
+	// Saved but not (yet) loaded by Native, e.g. an apply that is still owed.
+	for name, entry := range managed {
+		if !seen[name] {
+			mcps = append(mcps, managedMCPItem(name, object(entry)))
 		}
-	}()
-
-	wg.Wait()
-	if len(mcps) == 0 && len(fallbackMCPs) > 0 {
-		mcps = fallbackMCPs
 	}
 
-	sortExt := func(items []extensionItem) {
-		slices.SortFunc(items, func(a, b extensionItem) int { return strings.Compare(a.Name, b.Name) })
-	}
-	sortExt(mcps)
-	sortExt(skills)
-	sortExt(plugins)
-	sortExt(agents)
-	sortExt(commands)
+	sortExtensionItems(mcps)
+	sortExtensionItems(skills)
+	sortExtensionItems(plugins)
+	sortExtensionItems(agents)
+	sortExtensionItems(commands)
 
 	return obj{
 		"online":   true,

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
 )
 
 const maxProviderConfigBytes = 256 << 10
@@ -184,69 +183,5 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 		writeJSON(w, obj{"ok": true, "path": path, "restartRequired": true})
 	})
 
-	mux.HandleFunc("PATCH /api/providers/{id}/mcp/{name}", func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("id")
-		name := strings.TrimSpace(r.PathValue("name"))
-		if name == "" || len(name) > 128 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			http.Error(w, "올바른 MCP 서버 이름을 확인하세요.", http.StatusBadRequest)
-			return
-		}
-		ctrl := s.control(id)
-		if ctrl == nil {
-			http.NotFound(w, r)
-			return
-		}
-		var in struct {
-			Enabled bool `json:"enabled"`
-		}
-		if !input(w, r, &in) {
-			return
-		}
-
-		s.providerFileMu.Lock()
-		defer s.providerFileMu.Unlock()
-		s.mu.Lock()
-		cfg := ctrl.config
-		s.mu.Unlock()
-		path, err := resolveProviderConfigPath(cfg)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		parsed := map[string]any{}
-		if raw, err := os.ReadFile(path); err == nil {
-			if err := json.Unmarshal(raw, &parsed); err != nil {
-				http.Error(w, "기존 opencode.json을 파싱할 수 없습니다.", http.StatusConflict)
-				return
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			http.Error(w, "설정 파일을 읽을 수 없습니다.", http.StatusInternalServerError)
-			return
-		}
-		mcpMap, _ := parsed["mcp"].(map[string]any)
-		if mcpMap == nil {
-			mcpMap = map[string]any{}
-		}
-		entry, _ := mcpMap[name].(map[string]any)
-		if entry == nil {
-			entry = map[string]any{}
-		}
-		entry["enabled"] = in.Enabled
-		mcpMap[name] = entry
-		parsed["mcp"] = mcpMap
-
-		var pretty bytes.Buffer
-		enc := json.NewEncoder(&pretty)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(parsed); err != nil {
-			http.Error(w, "설정을 직렬화할 수 없습니다.", http.StatusInternalServerError)
-			return
-		}
-		if err := writeAtomicPrivateFile(path, pretty.Bytes()); err != nil {
-			http.Error(w, "설정 파일을 저장하지 못했습니다.", http.StatusInternalServerError)
-			return
-		}
-		writeJSON(w, obj{"ok": true, "name": name, "enabled": in.Enabled, "restartRequired": true})
-	})
+	s.extensionRoutes(mux)
 }
