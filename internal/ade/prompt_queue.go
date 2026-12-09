@@ -272,7 +272,17 @@ func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 	scoped := p.inWorkspace(row.Project, ws)
 
 	if q.State == "waiting" {
-		if !idle || q.Generation != s.generation || q.Epoch != p.epoch || !sessionChoicesAvailable(p, row) {
+		if !idle || q.Generation != s.generation || q.Epoch != p.epoch {
+			return
+		}
+		if !sessionChoicesAvailable(p, row) {
+			// A loaded catalog that no longer offers the session's model or
+			// agent would hold the item forever; report it as blocked instead.
+			// An empty catalog is still loading, so the item keeps waiting.
+			if choices := p.choices(); len(choices.agents) > 0 && len(choices.models) > 0 {
+				_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
+				s.notifyQueue()
+			}
 			return
 		}
 		res, e := db.ExecContext(ctx, "UPDATE prompt_queue SET state='sending', revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)

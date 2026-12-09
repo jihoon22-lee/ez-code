@@ -673,9 +673,13 @@ func nativeError(w http.ResponseWriter, err error) {
 	http.Error(w, "Provider 요청에 실패했습니다.", 502)
 }
 
+// sessionChoicesAvailable reports whether a session can be sent to with its
+// stored choices. The session's own agent only has to be listed by Native in
+// any mode: a sub-agent session keeps its sub-agent mode, while new sessions
+// and agent switches still require a primary agent.
 func sessionChoicesAvailable(p *Provider, row Session) bool {
 	choices := p.choices()
 	return len(choices.agents) > 0 && len(choices.models) > 0 &&
-		(row.Agent == "" || slices.Contains(choices.agents, row.Agent)) &&
+		(row.Agent == "" || slices.Contains(choices.agents, row.Agent) || slices.Contains(choices.listedAgents, row.Agent)) &&
 		(row.Model == "" || slices.Contains(choices.models, row.Model))
 }

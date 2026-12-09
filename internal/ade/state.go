@@ -606,7 +606,7 @@ func (s *State) refreshCatalog(ctx context.Context, p *Provider) time.Duration {
 		return 5 * time.Second
 	}
 	old := p.choices()
-	if current && (statusChanged || !slices.Equal(old.agents, options.agents) || !slices.Equal(old.models, options.models) || !maps.Equal(old.speeds, options.speeds) || !maps.EqualFunc(old.variants, options.variants, slices.Equal[[]string])) {
+	if current && (statusChanged || !slices.Equal(old.agents, options.agents) || !slices.Equal(old.listedAgents, options.listedAgents) || !slices.Equal(old.models, options.models) || !maps.Equal(old.speeds, options.speeds) || !maps.EqualFunc(old.variants, options.variants, slices.Equal[[]string])) {
 		p.catalog.Store(options)
 		s.emit("", "providers", s.providerViews())
 	}

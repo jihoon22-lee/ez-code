@@ -1,10 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
+
+function controlModel(action: "hold" | "release") {
+  execFileSync("python3", ["-c",
+    `from instance import daemon_request; assert daemon_request("/ipc/test-model/${action}", method="POST")[0] < 300`],
+  { cwd: resolve("../scripts") });
+}
 
 // Per-pane tab strips, the v4 → v5 layout import and the sub-agent tree on
 // real Native child sessions (created through the Native API of the private
@@ -71,7 +78,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   const kid2 = await createNativeChild(root, a, "보안 헤더 점검", "general");
   const grand = await createNativeChild(root, kid2, "CSP 정책 조사", "general");
   // And one on the other pinned binary (B runs on 2.2.5, A on 2.4.3).
-  const kidB = await createNativeChild(root, b, "오류 코드 표 정리");
+  const kidB = await createNativeChild(root, b, "오류 코드 표 정리", "general");
   await expect.poll(async () => {
     const rows = (await snapshot()).sessions;
     const parent = (key: string) => rows.find((s) => s.key === key)?.parentNative;
@@ -152,11 +159,47 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await strip.getByRole("tab", { name: /메인/ }).click();
   await expect(left.locator(`[data-session-key="${a}"]`)).toBeVisible();
 
-  // The composer of a sub-agent session sends like any other session.
+  // The composer of a sub-agent session sends like any other session, also
+  // when the session keeps its sub-agent mode ("general", as the task tool
+  // creates them): Native runs it and the reply arrives (2.4.3).
   await strip.getByRole("tab", { name: /라우트 테스트 작성/ }).click();
   await kidPane.locator("textarea").fill("서브에이전트 세션에서 보낸 요청");
   await kidPane.locator("textarea").press("Enter");
   await expect(kidPane.getByText("서브에이전트 세션에서 보낸 요청").first()).toBeVisible();
+  await strip.getByRole("tab", { name: /보안 헤더 점검/ }).click();
+  const generalPane = left.locator(`[data-session-key="${kid2}"]`);
+  await expect(generalPane.getByRole("button", { name: /general/ }).first()).toBeVisible();
+  await generalPane.locator("textarea").fill("general 모드 서브에이전트에 보낸 요청");
+  await generalPane.locator("textarea").press("Enter");
+  await expect(generalPane.getByText("general 모드 서브에이전트에 보낸 요청").first()).toBeVisible();
+  const history = async (key: string) =>
+    ((await (await page.request.get(base + `/api/sessions/${encodeURIComponent(key)}/messages`)).json()) as { messages: { role: string; text: string }[] }).messages;
+  await expect.poll(async () => (await history(kid2)).some((m) => m.role === "assistant"), { timeout: 30000 }).toBe(true);
+
+  // A queued follow-up for a "general" sub-agent drains after the run (2.2.5).
+  controlModel("hold");
+  try {
+    const prompt = await page.request.post(base + `/api/sessions/${encodeURIComponent(kidB)}/prompt`, { headers, data: { text: "먼저 실행할 요청" } });
+    expect(prompt.ok()).toBeTruthy();
+    await expect.poll(async () => (await snapshot()).sessions.find((x) => x.key === kidB)?.status, { timeout: 30000 }).toBe("running");
+    const state = await snapshot();
+    const queued = await page.request.post(base + `/api/sessions/${encodeURIComponent(kidB)}/queue`, {
+      headers,
+      data: {
+        id: randomBytes(16).toString("hex"),
+        action: "add",
+        project: projects[0].id,
+        workspace: projects[0].workspaces[0].id,
+        epoch: state.providers.find((x) => x.id === kidB.split("~")[0])!.epoch,
+        generation: (state as StateSnapshot & { epoch: string }).epoch,
+        text: "대기열에서 보낸 후속 요청",
+      },
+    });
+    expect(queued.ok()).toBeTruthy();
+  } finally {
+    controlModel("release");
+  }
+  await expect.poll(async () => (await history(kidB)).some((m) => m.role === "user" && m.text.includes("대기열에서 보낸 후속 요청")), { timeout: 60000 }).toBe(true);
 
   await row(a).getByRole("button", { name: "서브에이전트 2개 접기" }).click();
   await expect(row(kid1)).toHaveCount(0);

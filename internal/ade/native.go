@@ -424,7 +424,11 @@ type nativeCatalog struct {
 	speeds         map[string]nativeModelSpeed
 	variants       map[string][]string
 	models, agents []string
-	defaultModel   string
+	// listedAgents holds every agent Native lists, in any mode. Pickers offer
+	// only primary agents; an existing session may keep using its own stored
+	// agent (for example a sub-agent session in "general") while Native lists it.
+	listedAgents []string
+	defaultModel string
 }
 
 func (p *Provider) choices() nativeCatalog {
@@ -483,14 +487,18 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 	}
 	for _, x := range agents {
 		m := object(x)
+		id := str(m["id"])
+		if id == "" {
+			continue
+		}
+		options.listedAgents = append(options.listedAgents, id)
 		if m["hidden"] == true || m["mode"] == "subagent" {
 			continue
 		}
-		if id := str(m["id"]); id != "" {
-			options.agents = append(options.agents, id)
-		}
+		options.agents = append(options.agents, id)
 	}
 	slices.Sort(options.agents)
+	slices.Sort(options.listedAgents)
 	return options, nil
 }
 
