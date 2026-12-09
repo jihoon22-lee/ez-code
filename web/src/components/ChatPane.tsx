@@ -772,7 +772,7 @@ export function ChatPane({
     const scroller = scrollRef.current;
     focusSoon(() => {
       const row = key ? scroller?.querySelector<HTMLElement>(`[data-selectable-turn="${CSS.escape(key)}"] [data-selection-checkbox]`) : null;
-      return row ?? scroller?.querySelector<HTMLElement>("[data-selection-checkbox]:not(:disabled)") ?? selectionBarRef.current;
+      return row ?? firstVisible(scroller, "[data-selection-checkbox]:not(:disabled)") ?? selectionBarRef.current;
     });
   }, []);
   const handleCopyFromHere = useCallback((key: string) => {
@@ -1547,4 +1547,15 @@ function checkboxLabel(turn: GroupedTurn): string {
   if (turn.kind === "user") return `내 메시지 선택: ${lead(turn.message.text) || "첨부"}`;
   const time = turn.created ? ` · ${formatClockTime(turn.created)}` : "";
   return `응답 선택${time}: ${lead(turn.text) || "작업 단계"}`;
+}
+
+/** First match inside the scroller's visible area (the virtual list renders some rows off screen). */
+function firstVisible(scroller: HTMLElement | null, selector: string): HTMLElement | null {
+  if (!scroller) return null;
+  const view = scroller.getBoundingClientRect();
+  for (const el of scroller.querySelectorAll<HTMLElement>(selector)) {
+    const box = el.getBoundingClientRect();
+    if (box.top >= view.top && box.bottom <= view.bottom) return el;
+  }
+  return null;
 }

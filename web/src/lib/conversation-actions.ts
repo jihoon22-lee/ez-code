@@ -406,7 +406,7 @@ export function copyConversation(sessionKey: string, opts: ConversationOptions =
       return text;
     };
     const askLarge = (text: string) => {
-      finish(`대화가 ${formatBytes(size)}입니다`, "info", "복사할지 파일로 저장할지 고르세요.");
+      // The dialog asks; the progress toast just goes away behind it.
       useCopyDialogs.getState().setLarge({ sessionKey, title, bytes: size, text, opts });
       return false;
     };
