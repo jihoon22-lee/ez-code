@@ -14,6 +14,9 @@ import { McpServerCard } from "./extensions/McpServerCard";
 import { McpServerDialog } from "./extensions/McpServerDialog";
 import { SkillEditDialog, SkillViewDialog } from "./extensions/SkillDialogs";
 
+const mcpPollDelay = 3000;
+const mcpPollLimit = 10;
+
 type Section = "mcp" | "skills" | "agents" | "commands" | "plugins";
 
 const SECTIONS: { id: Section; label: string; icon: React.ReactNode }[] = [
@@ -76,6 +79,27 @@ export function ExtensionsPanel({
   useEffect(() => {
     if (provider?.lifecycle === "running") void load();
   }, [provider?.epoch, provider?.lifecycle, load]);
+
+  // A server can still be starting after a save returns. Re-read quietly while
+  // any server shows "연결 중", up to a bounded number of times per change.
+  const connecting = Boolean(data?.online && data.mcp?.some((item) => item.status === "pending"));
+  const [pollCount, setPollCount] = useState(0);
+  useEffect(() => {
+    if (!connecting) {
+      setPollCount(0);
+      return;
+    }
+    if (pollCount >= mcpPollLimit) return;
+    const timer = window.setTimeout(() => {
+      setPollCount((n) => n + 1);
+      if (!workspaceId || !selectedId) return;
+      api<ExtensionsResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/extensions?provider=${encodeURIComponent(selectedId)}`)
+        .then((next) => setData(next))
+        .catch(() => undefined);
+    }, mcpPollDelay);
+    return () => window.clearTimeout(timer);
+  }, [connecting, pollCount, workspaceId, selectedId]);
+  useEffect(() => setPollCount(0), [lastApply]);
 
   const editable = Boolean(data?.management?.editable);
   const online = Boolean(data?.online);
@@ -209,9 +233,17 @@ export function ExtensionsPanel({
           </div>
         )}
         {editable && online && pending && (
-          <div className="space-y-2 rounded-md border border-accent/35 bg-accent/10 px-2.5 py-2 text-[11.5px] text-text" role="status" data-testid="extensions-apply-pending">
+          <div
+            className={cn(
+              "space-y-2 rounded-md border px-2.5 py-2 text-[11.5px] text-text",
+              lastApply?.state === "failed" ? "border-danger/35 bg-danger/10" : "border-accent/35 bg-accent/10",
+            )}
+            role="status"
+            data-testid="extensions-apply-pending"
+          >
             <p>
-              <span className="font-medium">적용 대기</span> — {lastApply?.message || "저장한 변경 사항이 아직 OpenCode에 적용되지 않았습니다."}
+              <span className="font-medium">{lastApply?.state === "failed" ? "적용하지 못함" : "적용 대기"}</span> —{" "}
+              {lastApply?.message || "저장한 변경 사항이 아직 OpenCode에 적용되지 않았습니다."}
             </p>
             <div className="flex flex-wrap justify-end gap-1.5">
               {lastApply?.state === "failed" && (

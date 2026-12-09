@@ -351,7 +351,8 @@ export function formatFetchedAt(ms: number, now = Date.now()): string {
 export function applySummary(apply: ApplyResult | undefined, saved: string): { kind: "success" | "info" | "error"; title: string; detail?: string } {
   switch (apply?.state) {
     case "live":
-      return { kind: "success", title: `${saved} 적용했습니다` };
+      // A server still starting is worth saying; the plain confirmation is not.
+      return { kind: "success", title: `${saved} 적용했습니다`, detail: apply.message && apply.message !== "적용했습니다." ? apply.message : undefined };
     case "pending":
       return { kind: "info", title: `${saved} 저장했습니다 — 적용 대기`, detail: apply.message };
     case "saved":

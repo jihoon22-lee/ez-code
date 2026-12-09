@@ -99,5 +99,7 @@ describe("display helpers", () => {
     expect(matchesQuery({ name: "github" }, "slack")).toBe(false);
     expect(applySummary({ state: "pending", message: "m" }, "스킬을").title).toContain("적용 대기");
     expect(applySummary({ state: "failed" }, "서버를").kind).toBe("error");
+    expect(applySummary({ state: "live", message: "적용했습니다." }, "서버를").detail).toBeUndefined();
+    expect(applySummary({ state: "live", message: "적용했습니다. 서버가 아직 시작 중입니다." }, "서버를").detail).toContain("시작 중");
   });
 });
