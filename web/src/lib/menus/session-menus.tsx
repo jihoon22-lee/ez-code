@@ -92,7 +92,6 @@ export interface SessionMenuActions {
   copyId: () => void;
   setArchived: (archived: boolean) => void;
   remove: () => void;
-  reveal: () => void;
 }
 
 /** "열기" and where to open it beside: the pane entries shared by every session menu. */

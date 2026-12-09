@@ -1,27 +1,25 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Activity,
-  Archive,
   BarChart3,
   Bell,
   ChevronDown,
   ChevronRight,
-  Columns2,
   Folder,
   FolderPlus,
   GitBranch,
-  GitFork,
   LayoutGrid,
   MoreHorizontal,
-  Pencil,
   Pin,
   Plus,
   Search,
   Settings2,
-  Trash2,
   X,
 } from "lucide-react";
+import { copyText } from "../lib/clipboard";
+import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock } from "../lib/menus/project-menus";
+import { buildSessionMenu, placementOf } from "../lib/menus/session-menus";
 import { focusedView, targetFromPointer, visibleKeys, type OpenTarget } from "../lib/pane-layout";
 import {
   buildSessionForest,
@@ -32,18 +30,13 @@ import {
   runningRoots,
   type SubtreeStats,
 } from "../lib/session-forest";
-import type { Project, Session } from "../lib/types";
+import type { Project, Session, Workspace } from "../lib/types";
 import { cn, formatRelativeTime, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
-import {
-  allowedSessionActions,
-  deleteSession,
-  forkSession,
-  renameSession,
-  setSessionArchived,
-} from "../store/session-actions";
+import { setProjectFavorite, unregisterProject } from "../store/project-actions";
+import { deleteSession, forkSession, renameSession, setSessionArchived } from "../store/session-actions";
 import { useUI } from "../store/ui-store";
-import { ActionMenu, type MenuEntry } from "../ui/action-menu";
+import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Modal } from "../ui/dialog";
 import { Button, CountBadge, Input } from "../ui/primitives";
@@ -55,7 +48,7 @@ const INDENT_STEP = 16;
 
 type SidebarRow =
   | { kind: "project"; key: string; project: Project; rootCount: number; running: number; pending: number; collapsed: boolean }
-  | { kind: "workspace"; key: string; label: string; directory: string }
+  | { kind: "workspace"; key: string; label: string; directory: string; projectId: string; workspace: Workspace }
   | {
       kind: "session";
       key: string;
@@ -94,10 +87,18 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const openDraftSession = useUI((s) => s.openDraftSession);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
+  const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
+  const openToolFor = useUI((s) => s.openToolFor);
+  const setProjectsCollapsed = useUI((s) => s.setProjectsCollapsed);
+  const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
+  const sidebarReveal = useUI((s) => s.sidebarReveal);
 
   const [renameTarget, setRenameTarget] = useState<Session | null>(null);
   const [renameText, setRenameText] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
+  const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
+  /** Row shown by "사이드바에서 보기", flashed for a moment. */
+  const [flashKey, setFlashKey] = useState("");
 
   const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -198,7 +199,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       const multiWS = project.workspaces.length > 1;
       for (const ws of project.workspaces) {
         if (multiWS) {
-          out.push({ kind: "workspace", key: `w:${ws.id}`, label: workspaceLabel(ws, project.name), directory: ws.directory });
+          out.push({ kind: "workspace", key: `w:${ws.id}`, label: workspaceLabel(ws, project.name), directory: ws.directory, projectId: project.id, workspace: ws });
         }
         for (const r of roots) if (r.workspace === ws.id) pushSession(r, 0);
       }
@@ -236,22 +237,106 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     if (await renameSession(renameTarget, renameText)) setRenameTarget(null);
   }
 
-  function sessionMenu(s: Session, isChild: boolean): (MenuEntry | "separator")[] {
-    const allowed = new Set(allowedSessionActions(isChild));
-    const pinned = Boolean(pinnedSessions[s.key]);
-    const items: (MenuEntry | "separator")[] = [];
-    if (!mobile) items.push({ label: "다른 패널에 열기", icon: <Columns2 size={13} />, shortcut: "⌘클릭", onSelect: () => openSession(s.key, "other") });
-    if (allowed.has("pin")) items.push({ label: pinned ? "고정 해제" : "상단 고정", icon: <Pin size={13} />, onSelect: () => togglePinSession(s.key) });
-    if (allowed.has("rename")) items.push({ label: "이름 변경", icon: <Pencil size={13} />, onSelect: () => { setRenameTarget(s); setRenameText(s.title); } });
-    if (allowed.has("fork")) items.push({ label: "세션 분기", icon: <GitFork size={13} />, onSelect: () => void forkSession(s) });
-    if (allowed.has("archive")) {
-      items.push({ label: s.archived ? "보관 해제" : "보관함으로 이동", icon: <Archive size={13} />, onSelect: () => void setSessionArchived(s, !s.archived) });
-    }
-    if (allowed.has("delete")) {
-      items.push("separator", { label: "세션 영구 삭제", icon: <Trash2 size={13} />, danger: true, onSelect: () => setDeleteTarget(s) });
-    }
-    return items;
+  const providersOnline = useMemo(() => providers.some((p) => p.lifecycle === "running" && p.health?.api), [providers]);
+
+  function sessionMenu(s: Session, isChild: boolean): MenuSource {
+    return () => {
+      const parentKey = forest.parentOf.get(s.key);
+      const parent = parentKey ? forest.byKey.get(parentKey) : undefined;
+      const stats = forest.stats(s.key);
+      return buildSessionMenu(
+        {
+          session: s,
+          provider: providerMap.get(s.provider),
+          providers,
+          isChild,
+          parent,
+          pinned: Boolean(pinnedSessions[s.key]),
+          childCount: (forest.children.get(s.key) ?? []).length,
+          childrenExpanded: Boolean(expandedSessions[s.key]),
+          subtreeRunning: stats.running > 0,
+          placement: placementOf(layout, forest.rootOf(s.key)),
+          splitAvailable: !mobile,
+        },
+        {
+          open: () => openSession(s.key),
+          openBeside: () => openSession(s.key, "other"),
+          moveToOtherPane: () => moveTabToOtherPane(forest.rootOf(s.key)),
+          openParent: () => parentKey && openSession(parentKey),
+          togglePin: () => togglePinSession(s.key),
+          rename: () => {
+            setRenameTarget(s);
+            setRenameText(s.title);
+          },
+          fork: () => void forkSession(s),
+          collaborate: (action) => setCollaborateSessionKey(s.key, action),
+          toggleChildren: () => toggleSessionExpanded(s.key),
+          copyId: () => void copyText(s.native, "세션 ID를"),
+          setArchived: (archived) => void setSessionArchived(s, archived),
+          remove: () => setDeleteTarget(s),
+        },
+      );
+    };
   }
+
+  function projectMenu(project: Project): MenuSource {
+    return () => {
+      const ws = primaryWorkspace(project);
+      const tool = (tab: "terminal" | "files" | "git") => () => ws && openToolFor(project.id, ws.id, tab);
+      return buildProjectMenu(
+        {
+          project,
+          canStartSession: providersOnline,
+          projectCount: projects.length,
+          collapsedCount: projects.filter((p) => collapsedProjects[p.id]).length,
+          unregisterBlock: unregisterBlock(project, sessions),
+        },
+        {
+          newSession: () => openDraftSession(project.id),
+          openTerminal: tool("terminal"),
+          openFiles: tool("files"),
+          openGit: tool("git"),
+          toggleFavorite: () => void setProjectFavorite(project, !project.favorite),
+          collapseAll: () => setProjectsCollapsed(projects.map((p) => p.id), true),
+          expandAll: () => setProjectsCollapsed(projects.map((p) => p.id), false),
+          copyPath: () => void copyText(project.directory, "경로를"),
+          settings: () => setProjectSettingsId(project.id),
+          unregister: () => setUnregisterTarget(project),
+        },
+      );
+    };
+  }
+
+  function workspaceMenu(project: Project | undefined, workspace: Workspace | undefined): MenuSource {
+    return () => {
+      if (!project || !workspace) return [];
+      return buildWorkspaceMenu(
+        { workspace, canStartSession: providersOnline },
+        {
+          newSession: () => openDraftSession(project.id, workspace.id),
+          openTerminal: () => openToolFor(project.id, workspace.id, "terminal"),
+          openFiles: () => openToolFor(project.id, workspace.id, "files"),
+          copyPath: () => void copyText(workspace.directory, "경로를"),
+          copyBranch: () => void copyText(workspace.branch ?? "", "브랜치 이름을"),
+        },
+      );
+    };
+  }
+
+  // "사이드바에서 보기": scroll to the row and flash it.
+  const handledReveal = useRef(0);
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+  useEffect(() => {
+    if (!sidebarReveal || sidebarReveal.seq === handledReveal.current) return;
+    const index = flatRows.findIndex((r) => r.kind === "session" && r.session.key === sidebarReveal.key);
+    if (index < 0) return;
+    handledReveal.current = sidebarReveal.seq;
+    sidebarVirtualizer.scrollToIndex(index, { align: "center" });
+    setFlashKey(sidebarReveal.key);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashKey(""), 1800);
+  }, [sidebarReveal, flatRows, sidebarVirtualizer]);
 
   return (
     <div className={cn("flex flex-col h-full bg-panel select-none", !mobile && "border-r border-border")}>
@@ -376,16 +461,15 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                         onToggleCollapse={() => toggleProjectCollapsed(item.project.id)}
                         onNewSession={() => openDraftSession(item.project.id)}
                         onProjectSettings={() => setProjectSettingsId(item.project.id)}
+                        menu={projectMenu(item.project)}
                       />
                     </div>
                   ) : item.kind === "workspace" ? (
-                    <div
-                      title={item.directory}
-                      className="flex items-center gap-1.5 pl-5 pr-2 py-0.5 text-[11px] font-mono text-faint truncate"
-                    >
-                      <GitBranch size={11} className="shrink-0 text-dim" />
-                      <span className="truncate">{item.label}</span>
-                    </div>
+                    <WorkspaceRow
+                      label={item.label}
+                      directory={item.directory}
+                      menu={workspaceMenu(projectMap.get(item.projectId), item.workspace)}
+                    />
                   ) : item.kind === "empty" ? (
                     <div className="pl-5 pr-2 py-1 text-[11.5px] text-faint">세션 없음</div>
                   ) : (
@@ -395,6 +479,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                         active={highlight.focused === item.session.key}
                         visibleElsewhere={!mobile && highlight.others.has(item.session.key)}
                         pinned={Boolean(pinnedSessions[item.session.key])}
+                        flash={flashKey === item.session.key}
                         providerName={providerMap.get(item.session.provider)?.name ?? item.session.provider}
                         menu={sessionMenu(item.session, item.depth > 0)}
                         onSelect={(target) => openSession(item.session.key, target)}
@@ -429,6 +514,18 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(unregisterTarget)}
+        onOpenChange={(open) => { if (!open) setUnregisterTarget(null); }}
+        title="프로젝트 등록 해제"
+        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다.\n실행 중인 작업이나 응답 대기 요청, 열린 터미널이 있으면 안전하게 차단됩니다.`}
+        confirmLabel="등록 해제"
+        danger
+        onConfirm={async () => {
+          if (unregisterTarget) await unregisterProject(unregisterTarget);
+        }}
+      />
 
       {/* Permanent Delete Confirm */}
       <ConfirmDialog
@@ -487,6 +584,7 @@ function ProjectHeaderRow({
   onToggleCollapse,
   onNewSession,
   onProjectSettings,
+  menu,
 }: {
   project: Project;
   rootCount: number;
@@ -496,9 +594,11 @@ function ProjectHeaderRow({
   onToggleCollapse: () => void;
   onNewSession: () => void;
   onProjectSettings: () => void;
+  menu: MenuSource;
 }) {
   return (
-    <div className="group flex items-center gap-1 px-1.5 h-8 rounded-md hover:bg-panel2/70">
+    <ContextMenuArea items={menu} header={project.name}>
+    <div className="group flex items-center gap-1 px-1.5 h-8 rounded-md hover:bg-panel2/70 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2">
       <button
         type="button"
         onClick={onToggleCollapse}
@@ -537,8 +637,50 @@ function ProjectHeaderRow({
         >
           <Settings2 size={12} />
         </button>
+        <ActionMenu
+          items={menu}
+          header={project.name}
+          trigger={
+            <button
+              type="button"
+              aria-label={`${project.name} 메뉴`}
+              className="h-6 w-6 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            >
+              <MoreHorizontal size={13} />
+            </button>
+          }
+        />
       </div>
     </div>
+    </ContextMenuArea>
+  );
+}
+
+function WorkspaceRow({ label, directory, menu }: { label: string; directory: string; menu: MenuSource }) {
+  return (
+    <ContextMenuArea items={menu} header={directory}>
+      <div
+        tabIndex={0}
+        title={directory}
+        className="group/ws flex items-center gap-1.5 pl-5 pr-1 py-0.5 rounded-md text-[11px] font-mono text-faint hover:bg-panel2/60 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent -outline-offset-2"
+      >
+        <GitBranch size={11} className="shrink-0 text-dim" />
+        <span className="truncate flex-1">{label}</span>
+        <ActionMenu
+          items={menu}
+          header={directory}
+          trigger={
+            <button
+              type="button"
+              aria-label={`${label} 메뉴`}
+              className="h-5 w-5 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/ws:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            >
+              <MoreHorizontal size={12} />
+            </button>
+          }
+        />
+      </div>
+    </ContextMenuArea>
   );
 }
 
@@ -547,6 +689,7 @@ function SessionItemRow({
   active,
   visibleElsewhere,
   pinned,
+  flash,
   providerName,
   menu,
   filtering,
@@ -557,8 +700,10 @@ function SessionItemRow({
   active: boolean;
   visibleElsewhere: boolean;
   pinned: boolean;
+  /** Just revealed by "사이드바에서 보기". */
+  flash: boolean;
   providerName: string;
-  menu: (MenuEntry | "separator")[];
+  menu: MenuSource;
   filtering: boolean;
   onSelect: (target?: OpenTarget) => void;
   onToggleChildren: () => void;
@@ -572,11 +717,13 @@ function SessionItemRow({
   const indent = Math.min(depth, MAX_INDENT_DEPTH) * INDENT_STEP;
 
   return (
+    <ContextMenuArea items={menu} header={s.title || undefined}>
     <div
       data-sidebar-session={s.key}
       style={indent ? { marginLeft: indent } : undefined}
       className={cn(
-        "group/row relative flex items-center gap-1 pr-1.5 rounded-md transition-colors",
+        "group/row relative flex items-center gap-1 pr-1.5 rounded-md transition-colors data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:bg-panel2 has-[[data-state=open]]:ring-1 has-[[data-state=open]]:ring-accent/55",
+        flash && "ring-2 ring-accent",
         child ? "py-1 pl-1" : "py-1.5 pl-1",
         active
           ? "bg-accent/14 text-text border border-accent/35"
@@ -664,13 +811,15 @@ function SessionItemRow({
           <button
             type="button"
             aria-label={`${s.title} 메뉴`}
-            className="h-7 w-7 sm:h-6 sm:w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 sm:opacity-0 sm:group-hover/row:opacity-100 focus:opacity-100 cursor-pointer shrink-0"
+            className="h-7 w-7 sm:h-6 sm:w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 sm:opacity-0 sm:group-hover/row:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 cursor-pointer shrink-0"
           >
             <MoreHorizontal size={13} />
           </button>
         }
         items={menu}
+        header={s.title || undefined}
       />
     </div>
+    </ContextMenuArea>
   );
 }

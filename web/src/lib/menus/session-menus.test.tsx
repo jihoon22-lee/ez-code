@@ -40,7 +40,7 @@ const provider = (over: Partial<Provider> & { manage?: boolean; review?: boolean
 const noop = () => {};
 const actions = (): SessionMenuActions => ({
   open: noop, openBeside: noop, moveToOtherPane: noop, openParent: noop, togglePin: noop, rename: noop, fork: noop,
-  collaborate: noop, toggleChildren: noop, copyId: noop, setArchived: noop, remove: noop, reveal: noop,
+  collaborate: noop, toggleChildren: noop, copyId: noop, setArchived: noop, remove: noop,
 });
 
 const state = (over: Partial<SessionMenuState> = {}): SessionMenuState => {
