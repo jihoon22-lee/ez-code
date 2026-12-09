@@ -48,7 +48,7 @@ export function buildTerminalMenu(s: TerminalMenuState, a: TerminalMenuActions):
       id: "dock",
       label: s.dockedBottom ? "우측 패널로 이동" : "하단에 도킹",
       icon: s.dockedBottom ? <PanelRight size={ICON} /> : <PanelBottom size={ICON} />,
-      shortcut: "Ctrl+`",
+      shortcut: "⌘`",
       onSelect: a.toggleDock,
     });
   }

@@ -4,6 +4,8 @@ export interface TerminalRecord {
   status: string;
   exitCode?: number;
   created?: number;
+  /** Folder the shell started in, relative to the workspace ("" = its root). Absent on an older Daemon. */
+  cwd?: string;
 }
 
 export type TerminalPhase = "running" | "closing" | "exited" | "failed";

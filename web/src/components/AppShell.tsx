@@ -14,7 +14,6 @@ import {
   X,
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { activeToolsScope } from "../lib/tools-scope";
 import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
@@ -214,7 +213,19 @@ export function AppShell() {
   }, [isDesktop, setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
   // Sync focused workspace for bottom-docked terminal
-  const toolsScope = useUI((s) => activeToolsScope(s.toolsScope, getFocusedSessionKey(s)));
+  const rawToolsScope = useUI((s) => s.toolsScope);
+  const clearToolsScope = useUI((s) => s.clearToolsScope);
+  // The scope belongs to the session that was focused when a menu set it, and to
+  // a workspace that must still exist. Anything else drops it for good, so it
+  // cannot come back when that session is focused again.
+  const scopeValid =
+    rawToolsScope !== null &&
+    rawToolsScope.forKey === focusedKey &&
+    projects.some((p) => p.id === rawToolsScope.projectId && p.workspaces.some((w) => w.id === rawToolsScope.workspaceId));
+  useEffect(() => {
+    if (rawToolsScope && !scopeValid) clearToolsScope();
+  }, [rawToolsScope, scopeValid, clearToolsScope]);
+  const toolsScope = scopeValid ? rawToolsScope : null;
   const focusedWorkspaceId = useMemo(() => {
     if (toolsScope) return toolsScope.workspaceId;
     const sess = sessions.find((s) => s.key === focusedKey);
@@ -415,7 +426,11 @@ export function AppShell() {
                   <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
                   <Panel id="bottom-terminal" defaultSize="34%" minSize="18%" className="min-h-0">
                     <Suspense fallback={<LazyFallback label="터미널 불러오는 중…" />}>
-                      <TerminalPanel workspaceId={focusedWorkspaceId} dockedBottom />
+                      <TerminalPanel
+                        workspaceId={focusedWorkspaceId}
+                        dockedBottom
+                        quoteSessionKey={sessions.find((x) => x.key === focusedKey && x.workspace === focusedWorkspaceId)?.key}
+                      />
                     </Suspense>
                   </Panel>
                 </Group>

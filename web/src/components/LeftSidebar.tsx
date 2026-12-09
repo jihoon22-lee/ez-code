@@ -35,6 +35,7 @@ import { cn, formatRelativeTime, statusMeta, workspaceLabel } from "../lib/utils
 import { useAppStore } from "../store/app-store";
 import { setProjectFavorite, unregisterProject } from "../store/project-actions";
 import { deleteSession, forkSession, renameSession, setSessionArchived } from "../store/session-actions";
+import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -289,7 +290,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           canStartSession: providersOnline,
           projectCount: projects.length,
           collapsedCount: projects.filter((p) => collapsedProjects[p.id]).length,
-          unregisterBlock: unregisterBlock(project, sessions),
+          unregisterBlock: unregisterBlock(project, sessions, providers),
         },
         {
           newSession: () => openDraftSession(project.id),
@@ -330,7 +331,28 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   useEffect(() => {
     if (!sidebarReveal || sidebarReveal.seq === handledReveal.current) return;
     const index = flatRows.findIndex((r) => r.kind === "session" && r.session.key === sidebarReveal.key);
-    if (index < 0) return;
+    if (index < 0) {
+      // The user's own search or archive filter hides the row. Say so and let
+      // them decide; their filter is never reset for them.
+      handledReveal.current = sidebarReveal.seq;
+      const revealed = sessions.find((x) => x.key === sidebarReveal.key);
+      if (!revealed) return;
+      const byArchive = Boolean(revealed.archived) !== showArchived;
+      toast(
+        "목록 필터 때문에 사이드바에서 보이지 않습니다",
+        "info",
+        byArchive ? "보관함 보기와 활성 보기 중 다른 쪽에 있는 세션입니다." : "검색어와 일치하지 않는 세션입니다.",
+        {
+          label: "필터 해제하고 보기",
+          run: () => {
+            useUI.getState().setSidebarQuery("");
+            useUI.getState().setSidebarFilter(revealed.archived ? "archived" : "all");
+            useUI.getState().revealInSidebar(revealed.key);
+          },
+        },
+      );
+      return;
+    }
     handledReveal.current = sidebarReveal.seq;
     sidebarVirtualizer.scrollToIndex(index, { align: "center" });
     setFlashKey(sidebarReveal.key);
@@ -810,8 +832,8 @@ function SessionItemRow({
         trigger={
           <button
             type="button"
-            aria-label={`${s.title} 메뉴`}
-            className="h-7 w-7 sm:h-6 sm:w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 sm:opacity-0 sm:group-hover/row:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 cursor-pointer shrink-0"
+            aria-label={`${s.title || (child ? "서브에이전트" : "제목 없는 세션")} 메뉴`}
+            className="h-6 w-6 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 cursor-pointer shrink-0"
           >
             <MoreHorizontal size={13} />
           </button>

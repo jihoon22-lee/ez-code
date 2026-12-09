@@ -1,9 +1,9 @@
 // Menu builders for sidebar project and workspace rows.
 
-import { ChevronsDownUp, ChevronsUpDown, Copy, FileCode2, FolderTree, GitBranch, Plus, Settings2, Star, StarOff, Terminal, Trash2 } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Copy, FileCode2, FolderTree, GitBranch, Plus, Settings2, Star, StarOff, Terminal, Unplug } from "lucide-react";
 import type { MenuNode } from "../../ui/menu-model";
 import { isLiveRunning, pendingOf } from "../session-forest";
-import type { Project, Session, Workspace } from "../types";
+import type { Project, Provider, Session, Workspace } from "../types";
 
 const ICON = 13;
 
@@ -17,7 +17,10 @@ export function primaryWorkspace(project: Project): Workspace | undefined {
  * knows. The Daemon still has the last word (it also counts open terminals)
  * and its reason is shown when it refuses.
  */
-export function unregisterBlock(project: Project, sessions: Session[]): string | undefined {
+export function unregisterBlock(project: Project, sessions: Session[], providers: Provider[] = []): string | undefined {
+  // The Daemon refuses while any Provider's state cannot be read.
+  const unready = providers.find((p) => p.lifecycle !== "running" || !p.health?.api);
+  if (unready) return `${unready.name}의 작업 상태를 확인할 수 없습니다`;
   const own = sessions.filter((s) => s.project === project.id);
   const running = own.filter(isLiveRunning).length;
   if (running > 0) return `실행 중인 작업이 ${running}개 있습니다`;
@@ -63,22 +66,13 @@ export function buildProjectMenu(s: ProjectMenuState, a: ProjectMenuActions): Me
     { id: "git", label: "Git 변경 보기", icon: <GitBranch size={ICON} />, disabled: !hasWorkspace, reason: noWorkspace, onSelect: a.openGit },
     "separator",
     { id: "favorite", label: favorite ? "즐겨찾기 해제" : "즐겨찾기", icon: favorite ? <StarOff size={ICON} /> : <Star size={ICON} />, onSelect: a.toggleFavorite },
-    {
-      id: "collapse-all",
-      label: "모든 프로젝트 접기",
-      icon: <ChevronsDownUp size={ICON} />,
-      disabled: s.collapsedCount >= s.projectCount,
-      reason: "이미 모두 접혀 있습니다",
-      onSelect: a.collapseAll,
-    },
-    {
-      id: "expand-all",
-      label: "모든 프로젝트 펼치기",
-      icon: <ChevronsUpDown size={ICON} />,
-      disabled: s.collapsedCount === 0,
-      reason: "이미 모두 펼쳐져 있습니다",
-      onSelect: a.expandAll,
-    },
+    // Only the bulk actions that would change something are offered.
+    ...(s.collapsedCount < s.projectCount
+      ? [{ id: "collapse-all", label: "모든 프로젝트 접기", icon: <ChevronsDownUp size={ICON} />, onSelect: a.collapseAll }]
+      : []),
+    ...(s.collapsedCount > 0
+      ? [{ id: "expand-all", label: "모든 프로젝트 펼치기", icon: <ChevronsUpDown size={ICON} />, onSelect: a.expandAll }]
+      : []),
     "separator",
     { id: "copy-path", label: "경로 복사", icon: <Copy size={ICON} />, onSelect: a.copyPath },
     { id: "settings", label: "프로젝트 설정", icon: <Settings2 size={ICON} />, onSelect: a.settings },
@@ -86,7 +80,7 @@ export function buildProjectMenu(s: ProjectMenuState, a: ProjectMenuActions): Me
     {
       id: "unregister",
       label: "등록 해제",
-      icon: <Trash2 size={ICON} />,
+      icon: <Unplug size={ICON} />,
       danger: true,
       disabled: Boolean(s.unregisterBlock),
       reason: s.unregisterBlock,

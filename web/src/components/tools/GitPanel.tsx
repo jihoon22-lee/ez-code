@@ -659,6 +659,7 @@ function ChangeRow({
   return (
     <ContextMenuArea items={menu} header={change.path}>
     <div
+      title="오른쪽 클릭으로 메뉴"
       className={cn(
         "group flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] transition-colors data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:bg-panel2",
         active ? "bg-accent/15 text-text" : "text-dim hover:text-text hover:bg-panel2",

@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
-import { absolutePath, buildFileMenu, cdCommand, quoteText, type FileMenuState } from "../../lib/menus/file-menus";
+import { absolutePath, buildFileMenu, quoteText, terminalFolder, type FileMenuState } from "../../lib/menus/file-menus";
 import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
 import { editorBuffers, type EditorFile } from "../../store/editor-buffers";
@@ -49,7 +49,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   const clearFileTarget = useUI((s) => s.clearFileTarget);
   const insertQuote = useUI((s) => s.insertQuote);
   const jumpToFile = useUI((s) => s.jumpToFile);
-  const runInTerminal = useUI((s) => s.runInTerminal);
+  const openTerminalIn = useUI((s) => s.openTerminalIn);
   const theme = useUI((s) => s.theme);
   const workspaceDirectory = useAppStore(
     (s) => s.projects.flatMap((p) => p.workspaces).find((w) => w.id === workspaceId)?.directory ?? "",
@@ -604,10 +604,8 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       },
       copyRelative: () => void copyText(entry.path, "상대 경로를"),
       copyAbsolute: () => void copyText(absolutePath(workspaceDirectory, entry.path), "절대 경로를"),
-      openTerminal: () => {
-        const command = cdCommand(workspaceDirectory, entry.path, entry.kind);
-        if (command) runInTerminal(workspaceId, command);
-      },
+      // A new terminal that starts in the folder; nothing is typed into any shell.
+      openTerminal: () => openTerminalIn(workspaceId, terminalFolder(entry.path, entry.kind)),
       showDiff: () => jumpToFile(workspaceId, entry.path, { diff: true }),
       newFile: () => {
         setCreateMode("file");
@@ -778,10 +776,11 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                         style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                       >
                         <ContextMenuArea items={fileMenu({ path: m.path, name: m.path.split("/").pop() ?? m.path, kind: "file" })} header={m.path}>
+                        <div className="flex items-center rounded hover:bg-panel2 data-[state=open]:bg-panel2">
                         <button
                           type="button"
                           onClick={() => void openFile(m.path, m.line)}
-                          className="w-full text-left px-2 py-1.5 rounded hover:bg-panel2 data-[state=open]:bg-panel2 cursor-pointer space-y-0.5"
+                          className="flex-1 min-w-0 text-left px-2 py-1.5 cursor-pointer space-y-0.5"
                         >
                           <div className="flex items-center gap-1.5 text-[12px] font-mono text-text truncate">
                             <span className="truncate">{m.path}</span>
@@ -789,6 +788,19 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                           </div>
                           {m.text && <div className="text-[11px] font-mono text-dim truncate">{m.text}</div>}
                         </button>
+                        {/* Touch has no right-click: the same menu behind a visible button. */}
+                        <span className="pointer-fine:hidden shrink-0 pr-1">
+                          <ActionMenu
+                            items={fileMenu({ path: m.path, name: m.path.split("/").pop() ?? m.path, kind: "file" })}
+                            header={m.path}
+                            trigger={
+                              <button type="button" aria-label={`${m.path} 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
+                                <MoreHorizontal size={13} />
+                              </button>
+                            }
+                          />
+                        </span>
+                        </div>
                         </ContextMenuArea>
                       </div>
                     );
@@ -856,7 +868,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                         )}
                         <span className="truncate font-mono">{entry.name}</span>
                       </button>
-                      <div className="flex items-center gap-0.5 pr-1 sm:opacity-0 sm:group-hover/item:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 shrink-0">
+                      <div className="flex items-center gap-0.5 pr-1 pointer-fine:opacity-0 pointer-fine:group-hover/item:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 shrink-0">
                         <button
                           type="button"
                           title="이름 변경"

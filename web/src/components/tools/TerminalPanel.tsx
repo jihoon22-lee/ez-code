@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
+import { commandRefusal } from "../../lib/terminal-command";
 import { cn } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
-import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import {
@@ -315,15 +317,29 @@ function TerminalInstance({
   );
 }
 
-export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: string; dockedBottom?: boolean }) {
+// A queued "실행" command or "terminal here" request that no terminal picked up
+// within this time is dropped, so it can never fire in a later, different context.
+const REQUEST_TTL_MS = 8000;
+
+export function TerminalPanel({
+  workspaceId,
+  dockedBottom,
+  quoteSessionKey,
+}: {
+  workspaceId: string;
+  dockedBottom?: boolean;
+  /** The focused session when it belongs to this workspace: the only conversation output may be quoted into. */
+  quoteSessionKey?: string;
+}) {
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const theme = useUI((s) => s.theme);
   const reducedMotion = useUI((s) => s.reducedMotion);
-  const focusedKey = useUI(getFocusedSessionKey);
   const insertQuote = useUI((s) => s.insertQuote);
   const isDesktop = useIsDesktop();
   const pendingTerminalCommand = useUI((s) => s.pendingTerminalCommand);
   const clearTerminalCommand = useUI((s) => s.clearTerminalCommand);
+  const pendingTerminalOpen = useUI((s) => s.pendingTerminalOpen);
+  const clearTerminalOpen = useUI((s) => s.clearTerminalOpen);
 
   const [view, setView] = useState<TerminalView>({ terminals: [], activeId: "" });
   const { terminals, activeId } = view;
@@ -336,18 +352,22 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const epochRef = useRef("");
   epochRef.current = epoch;
   const handlesRef = useRef(new Map<string, TerminalHandle>());
-  const pendingRunQueueRef = useRef<string | null>(null);
+  // A command waiting for the terminal created for it (and only that one).
+  const pendingRunRef = useRef<{ id: string; command: string; at: number } | null>(null);
+  const [closeOthersFor, setCloseOthersFor] = useState<string | null>(null);
 
   const registerHandle = useCallback((id: string, handle: TerminalHandle | null) => {
     if (handle) {
       handlesRef.current.set(id, handle);
-      if (pendingRunQueueRef.current) {
-        const cmd = pendingRunQueueRef.current;
-        pendingRunQueueRef.current = null;
-        window.setTimeout(() => {
-          handle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
-          handle.focus();
-        }, 120);
+      const queued = pendingRunRef.current;
+      if (queued && queued.id === id) {
+        pendingRunRef.current = null;
+        if (Date.now() - queued.at < REQUEST_TTL_MS) {
+          window.setTimeout(() => {
+            handle.sendInput(queued.command.endsWith("\n") ? queued.command : `${queued.command}\n`);
+            handle.focus();
+          }, 120);
+        }
       }
     } else {
       handlesRef.current.delete(id);
@@ -437,37 +457,63 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     for (const id of autoDismissTargets(terminals)) void dismissTerminal(id, "auto");
   }, [terminals, dismissTerminal]);
 
-  const createTerminal = useCallback(async () => {
-    if (!workspaceId || creating) return;
-    setCreating(true);
-    try {
-      const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
-        method: "POST",
-        body: { cols: 100, rows: 28 },
-      });
-      await loadList();
-      if (res?.id) setActiveId(res.id);
-    } catch (err) {
-      toast("터미널 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
-    } finally {
-      setCreating(false);
-    }
-  }, [workspaceId, creating, loadList]);
+  // Starts a new shell, optionally in a workspace-relative folder. The Daemon
+  // resolves the folder beneath the workspace; no path is ever typed into a shell.
+  const createTerminal = useCallback(
+    async (opts: { cwd?: string; command?: string } = {}) => {
+      if (!workspaceId || creating) return;
+      setCreating(true);
+      try {
+        const cwd = opts.cwd ?? "";
+        const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
+          method: "POST",
+          body: { cols: 100, rows: 28, ...(cwd ? { cwd } : {}) },
+        });
+        if (res?.id && opts.command) pendingRunRef.current = { id: res.id, command: opts.command, at: Date.now() };
+        await loadList();
+        if (res?.id) setActiveId(res.id);
+        // An older Daemon ignores the folder and opens the shell at the workspace root.
+        if (cwd && res && res.cwd === undefined) {
+          toast("작업 경로 루트에서 열었습니다", "info", "이 Daemon은 터미널의 시작 폴더를 지정할 수 없습니다. Daemon을 업데이트하면 폴더에서 열립니다.");
+        }
+      } catch (err) {
+        pendingRunRef.current = null;
+        toast("터미널 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
+      } finally {
+        setCreating(false);
+      }
+    },
+    [workspaceId, creating, loadList],
+  );
+
+  // "이 폴더에서 터미널 열기": always a new terminal that starts in the folder.
+  useEffect(() => {
+    if (!pendingTerminalOpen || pendingTerminalOpen.workspaceId !== workspaceId) return;
+    const { cwd, at } = pendingTerminalOpen;
+    clearTerminalOpen();
+    if (Date.now() - at > REQUEST_TTL_MS) return;
+    void createTerminal({ cwd });
+  }, [pendingTerminalOpen, workspaceId, clearTerminalOpen, createTerminal]);
 
   // Execute shell snippet sent from Markdown code fence ("실행" button)
   useEffect(() => {
     if (!pendingTerminalCommand || pendingTerminalCommand.workspaceId !== workspaceId) return;
-    const cmd = pendingTerminalCommand.command;
+    const { command: cmd, at } = pendingTerminalCommand;
     clearTerminalCommand();
-    // An ended, closing or failed tab cannot take input: queue the command for a new terminal.
+    if (Date.now() - at > REQUEST_TTL_MS) return;
+    const refusal = commandRefusal(cmd);
+    if (refusal) {
+      toast("터미널에서 실행하지 않았습니다", "error", refusal);
+      return;
+    }
+    // An ended, closing or failed tab cannot take input: run it in a new terminal.
     const usable = canRunInTerminal(terminals, activeId);
     const activeHandle = usable && activeId ? handlesRef.current.get(activeId) : undefined;
     if (activeHandle) {
       activeHandle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
       activeHandle.focus();
     } else {
-      pendingRunQueueRef.current = cmd;
-      if (!usable) void createTerminal();
+      void createTerminal({ command: cmd });
     }
   }, [pendingTerminalCommand, workspaceId, activeId, terminals, clearTerminalCommand, createTerminal]);
 
@@ -476,9 +522,11 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       if (!workspaceId || creating) return;
       setCreating(true);
       try {
+        // The new shell starts where the ended one did.
+        const cwd = terminals.find((t) => t.id === id)?.cwd;
         const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
           method: "POST",
-          body: { cols: 100, rows: 28 },
+          body: { cols: 100, rows: 28, ...(cwd ? { cwd } : {}) },
         });
         await dismissTerminal(id, "auto");
         await loadList();
@@ -489,20 +537,25 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         setCreating(false);
       }
     },
-    [workspaceId, creating, dismissTerminal, loadList],
+    [workspaceId, creating, terminals, dismissTerminal, loadList],
   );
 
   function quoteOutputToChat(id = activeId) {
-    if (!focusedKey || !id) return;
+    if (!quoteSessionKey || !id) return;
     const handle = handlesRef.current.get(id);
     const recent = handle?.readRecentOutput(35) ?? "";
     if (!recent) {
       toast("인용할 터미널 출력이 없습니다", "info");
       return;
     }
-    insertQuote(focusedKey, `\`\`\`text\n${recent}\n\`\`\`\n`);
+    insertQuote(quoteSessionKey, `\`\`\`text\n${recent}\n\`\`\`\n`);
     toast("최근 터미널 출력을 대화 입력창에 인용했습니다", "success");
   }
+
+  const terminalHeader = (t: TerminalRecord, idx: number) => (t.cwd ? `터미널 ${idx + 1} · ${t.cwd}` : `터미널 ${idx + 1}`);
+
+  const others = closeOthersFor ? terminals.filter((t) => t.id !== closeOthersFor) : [];
+  const runningOthers = others.filter((t) => !isEnded(t));
 
   const terminalMenu = (t: TerminalRecord): MenuSource => () => {
     const phase = terminalPhase(t);
@@ -514,15 +567,13 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         failed: phase === "failed",
         closing: phase === "closing",
         creating,
-        canQuote: Boolean(focusedKey),
+        canQuote: Boolean(quoteSessionKey),
         dockedBottom: Boolean(dockedBottom),
         dockAvailable: isDesktop,
       },
       {
         close: () => void dismissTerminal(t.id),
-        closeOthers: () => {
-          for (const other of terminals) if (other.id !== t.id) void dismissTerminal(other.id);
-        },
+        closeOthers: () => setCloseOthersFor(t.id),
         restart: () => void restartTerminal(t.id),
         quoteOutput: () => {
           setActiveId(t.id);
@@ -542,9 +593,10 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
           {terminals.map((t, idx) => {
             const phase = terminalPhase(t);
             return (
-              <ContextMenuArea key={t.id} items={terminalMenu(t)} header={`터미널 ${idx + 1}`}>
+              <ContextMenuArea key={t.id} items={terminalMenu(t)} header={terminalHeader(t, idx)}>
               <div
                 data-terminal-id={t.id}
+                title={t.cwd ? `${terminalHeader(t, idx)} (오른쪽 클릭으로 메뉴)` : "오른쪽 클릭으로 메뉴"}
                 onMouseDown={(e) => {
                   if (e.button === 1) e.preventDefault();
                 }}
@@ -562,6 +614,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                 <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", terminalDotClass(t))} title={terminalStatusLabel(t)} />
                 <button type="button" onClick={() => setActiveId(t.id)} className="cursor-pointer tabular-nums">
                   터미널 {idx + 1}
+                  {t.cwd && <span className="ml-1.5 font-mono text-[10.5px] text-faint font-normal max-w-[96px] truncate inline-block align-bottom">{t.cwd.split("/").pop()}</span>}
                   {phase === "closing" && <span className="ml-1 text-faint font-normal">닫는 중</span>}
                 </button>
                 <button
@@ -575,7 +628,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                 <span className="pointer-fine:hidden">
                   <ActionMenu
                     items={terminalMenu(t)}
-                    header={`터미널 ${idx + 1}`}
+                    header={terminalHeader(t, idx)}
                     trigger={
                       <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="h-8 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
                         <MoreHorizontal size={12} />
@@ -593,7 +646,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {focusedKey && activeId && (
+          {quoteSessionKey && activeId && (
             <Button
               size="xs"
               variant="ghost"
@@ -695,6 +748,21 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
           </div>
         </>
       )}
+      <ConfirmDialog
+        open={closeOthersFor !== null}
+        onOpenChange={(o) => { if (!o) setCloseOthersFor(null); }}
+        title="다른 터미널 닫기"
+        description={
+          runningOthers.length > 0
+            ? `터미널 ${others.length}개를 닫습니다. 그중 ${runningOthers.length}개는 아직 실행 중이라 진행 중인 작업(서버, 빌드, 편집기 등)이 끝납니다:\n${runningOthers.map((t) => `터미널 ${terminals.indexOf(t) + 1}`).join(", ")}`
+            : `이미 종료된 터미널 ${others.length}개를 닫습니다.`
+        }
+        confirmLabel={`${others.length}개 닫기`}
+        danger={runningOthers.length > 0}
+        onConfirm={() => {
+          for (const other of others) void dismissTerminal(other.id);
+        }}
+      />
     </div>
   );
 }

@@ -257,7 +257,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             )}
             {visitedTabs.terminal && (!terminalDockedBottom || mobile) && (
               <div className={activeTab === "terminal" ? "h-full" : "hidden"}>
-                <TerminalPanel workspaceId={workspace.id} />
+                <TerminalPanel workspaceId={workspace.id}
+                  quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
               </div>
             )}
           </Suspense>

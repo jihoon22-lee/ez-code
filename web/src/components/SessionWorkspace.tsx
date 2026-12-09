@@ -96,8 +96,13 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const providerOf = (provider: string) => providers.find((p) => p.id === provider);
   const canSplitHere = !split && canSplitFocused(layout);
   // On mobile the strip lists both panes: fold them into one pane first.
-  const foldPanes = (from: PaneId) => {
-    if (mobile && layout.right) closePane(from === "left" ? "right" : "left");
+  // A tab menu may belong to a tab that is not active, and the merge keeps only
+  // the active one of the pane that stays when it has to drop tabs: make the
+  // tab the menu belongs to the active one first.
+  const foldPanes = (from: PaneId, key: string) => {
+    if (!mobile || !layout.right) return;
+    activateTab(from, key);
+    closePane(from === "left" ? "right" : "left");
   };
   const renameTab = (e: TabEntry) => {
     activateTab(e.pane, e.key);
@@ -118,12 +123,11 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
       {
         close: () => closeTab(entry.key),
         closeOthers: () => {
-          // Closing the other pane keeps this pane's active tab, so a bounded merge cannot drop it.
-          foldPanes(entry.pane);
+          foldPanes(entry.pane, entry.key);
           closeOtherTabs(mobile && layout.right ? "left" : entry.pane, entry.key);
         },
         closeRight: () => {
-          foldPanes(entry.pane);
+          foldPanes(entry.pane, entry.key);
           closeTabsToRight(entry.key);
         },
         closeAll: () => closeAllTabs(mobile ? undefined : entry.pane),

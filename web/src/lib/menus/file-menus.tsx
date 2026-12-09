@@ -55,33 +55,14 @@ export function absolutePath(workspaceDirectory: string, path: string): string {
   return path ? `${root}/${path}` : root;
 }
 
-/** Any control character (newline, tab, escape, DEL, ...) would end or alter a typed command. */
-const CONTROL = /[\x00-\x1f\x7f]/;
-
-/**
- * Single-quotes a value as one POSIX-shell argument: the only character that
- * cannot sit inside single quotes is the quote itself, written as '\''.
- * Returns null when the value has a control character; such a value is never
- * turned into terminal input.
- */
-export function shellQuote(value: string): string | null {
-  if (CONTROL.test(value)) return null;
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 /** The text that references a path in the composer. */
 export function quoteText(path: string, kind: FileMenuState["kind"]): string {
   return `@${path}${kind === "directory" ? "/" : ""} `;
 }
 
-/**
- * The `cd` that puts a terminal into the folder a row belongs to (the parent
- * folder for a file). `--` keeps a name that starts with "-" from being read
- * as an option. Null when a path has a control character.
- */
-export function cdCommand(workspaceDirectory: string, path: string, kind: FileMenuState["kind"]): string | null {
-  const quoted = shellQuote(absolutePath(workspaceDirectory, kind === "directory" ? path : parentPath(path)));
-  return quoted === null ? null : `cd -- ${quoted}`;
+/** The workspace-relative folder a "terminal here" opens in: the row itself for a folder, its parent for a file. */
+export function terminalFolder(path: string, kind: FileMenuState["kind"]): string {
+  return kind === "directory" ? path : parentPath(path);
 }
 
 export function buildFileMenu(s: FileMenuState, a: FileMenuActions): MenuNode[] {
@@ -106,16 +87,10 @@ export function buildFileMenu(s: FileMenuState, a: FileMenuActions): MenuNode[] 
   }
   items.push(
     "separator",
-    {
-      id: "copy-path",
-      label: "경로 복사",
-      icon: <Copy size={ICON} />,
-      items: [
-        { id: "copy-relative", label: "상대 경로", onSelect: a.copyRelative },
-        { id: "copy-absolute", label: "절대 경로", disabled: !s.workspaceDirectory, reason: noRoot, onSelect: a.copyAbsolute },
-      ],
-    },
-    { id: "terminal", label: "이 폴더에서 터미널 열기", icon: <Terminal size={ICON} />, disabled: !s.workspaceDirectory || cdCommand(s.workspaceDirectory, s.path, s.kind) === null, reason: s.workspaceDirectory ? "경로에 제어 문자가 있어 터미널 명령으로 만들 수 없습니다" : noRoot, onSelect: a.openTerminal },
+    { id: "copy-relative", label: "상대 경로 복사", icon: <Copy size={ICON} />, onSelect: a.copyRelative },
+    { id: "copy-absolute", label: "절대 경로 복사", icon: <Copy size={ICON} />, disabled: !s.workspaceDirectory, reason: noRoot, onSelect: a.copyAbsolute },
+    // Always a new terminal that starts in the folder; no path is ever typed into a shell.
+    { id: "terminal", label: "이 폴더에서 터미널 열기", icon: <Terminal size={ICON} />, onSelect: a.openTerminal },
     "separator",
     { id: "rename", label: "이름 변경", icon: <Pencil size={ICON} />, onSelect: a.rename },
     { id: "delete", label: "삭제", icon: <Trash2 size={ICON} />, danger: true, onSelect: a.remove },

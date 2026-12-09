@@ -211,7 +211,7 @@ export function PaneTabStrip({
               role="presentation"
               data-tab-key={entry.key}
               className={cn(
-                "group/tab relative data-[state=open]:bg-panel2 data-[state=open]:text-text flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
+                "group/tab relative data-[state=open]:bg-panel2 data-[state=open]:text-text data-[state=open]:ring-1 data-[state=open]:ring-inset data-[state=open]:ring-accent/55 flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
                 isActive
                   ? cn("-mb-px border-b border-b-bg", split && !focused ? "bg-panel2/40 text-faint" : "bg-bg text-text")
                   : cn("text-dim hover:text-text hover:bg-panel2/60", split && !focused && "text-faint"),
@@ -269,6 +269,24 @@ export function PaneTabStrip({
               >
                 <X size={mobile ? 14 : 11} />
               </button>
+              {/* Touch cannot right-click: the strip's own button serves the active tab, this one the others. */}
+              {!isActive && (
+                <span className="pointer-fine:hidden shrink-0">
+                  <ActionMenu
+                    items={tabMenu(entry)}
+                    header={title}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label={`${title} 탭 작업`}
+                        className="h-9 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
+                      >
+                        <MoreHorizontal size={13} />
+                      </button>
+                    }
+                  />
+                </span>
+              )}
             </div>
             </ContextMenuArea>
           );
@@ -317,7 +335,7 @@ export function PaneTabStrip({
               </button>
             }
             items={tabMenu(active)}
-            header={place}
+            header={active.session.title || "제목 없는 세션"}
           />
         )}
       </div>
@@ -444,6 +462,18 @@ export function SubAgentStrip({
           );
         })}
       </div>
+      {/* Touch cannot right-click a chip: a visible button opens the menu of the chip being shown. */}
+      <span className="hidden @md/pane:pointer-coarse:inline-flex shrink-0">
+        <ActionMenu
+          items={chipMenu(selected)}
+          header={selectedTitle}
+          trigger={
+            <button type="button" aria-label={`${selectedTitle} 대화 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
+              <MoreHorizontal size={13} />
+            </button>
+          }
+        />
+      </span>
       {/* A narrow pane names the shown conversation and lists the rest. */}
       <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[11.5px] text-text" aria-hidden>
         {selectedTitle}

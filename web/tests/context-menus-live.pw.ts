@@ -133,7 +133,7 @@ test("사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 
   const tab = tabsOf(right).filter({ hasText: "탐색 개선" });
   await tab.click({ button: "right" });
   await expect(menu().getByRole("menuitem", { name: "탭 닫기", exact: true })).toBeVisible();
-  expect((await labels()).slice(0, 4)).toEqual(["탭 닫기", "다른 탭 닫기", "오른쪽 탭 닫기", "모두 닫기"]);
+  expect((await labels()).slice(0, 4)).toEqual(["탭 닫기", "다른 탭 닫기", "오른쪽 탭 닫기", "이 패널의 탭 모두 닫기"]);
   await expect(menu().getByRole("menuitem", { name: /오른쪽 탭 닫기/ })).toHaveAttribute("aria-disabled", "true");
   await s.shot("tab-menu-dark");
   await page.keyboard.press("Escape");
@@ -195,7 +195,7 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   await panel.getByRole("button", { name: "src", exact: true }).click();
   const appRow = panel.locator('[data-tree-path="src/app.ts"]');
   await appRow.click({ button: "right", position: { x: 40, y: 8 } });
-  expect(await labels()).toEqual(expect.arrayContaining(["열기", "대화에 인용", "Diff 보기", "경로 복사", "이 폴더에서 터미널 열기", "이름 변경", "삭제"]));
+  expect(await labels()).toEqual(expect.arrayContaining(["열기", "대화에 인용", "Diff 보기", "상대 경로 복사", "절대 경로 복사", "이 폴더에서 터미널 열기", "이름 변경", "삭제"]));
   await s.shot("file-menu-dark");
   await menu().getByRole("menuitem", { name: "대화에 인용" }).click();
   await expect(page.locator("textarea").first()).toHaveValue(/@src\/app\.ts /);
@@ -215,9 +215,10 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   // Git change row.
   const change = panel.getByRole("button", { name: "notes.txt", exact: true });
   await change.click({ button: "right" });
-  expect(await labels()).toEqual(expect.arrayContaining(["Diff 열기", "파일 열기", "스테이징", "변경 되돌리기", "대화에 인용", "경로 복사"]));
+  expect(await labels()).toEqual(expect.arrayContaining(["Diff 보기", "파일 열기", "스테이징", "대화에 인용", "상대 경로 복사", "절대 경로 복사", "변경 되돌리기"]));
   await s.shot("git-menu-dark");
   await menu().getByRole("menuitem", { name: "스테이징" }).click();
+  await expect(panel.getByText("스테이징됨 (1)")).toBeVisible();
   await change.click({ button: "right" });
   await expect(menu().getByRole("menuitem", { name: "스테이징 해제" })).toBeVisible();
   await expect(menu().getByRole("menuitem", { name: /변경 되돌리기/ })).toHaveAttribute("aria-disabled", "true");
@@ -235,6 +236,15 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   await expect(menu().getByRole("menuitem", { name: "다시 시작" })).toHaveAttribute("aria-disabled", "true");
   await s.shot("terminal-menu-dark");
   await menu().getByRole("menuitem", { name: "다른 터미널 닫기" }).click();
+  // Closing the others asks first, and names how many shells go.
+  const confirm = page.getByRole("dialog");
+  await expect(confirm).toContainText("터미널 1개를 닫습니다");
+  await s.shot("terminal-close-others-confirm-dark");
+  await confirm.getByRole("button", { name: "취소" }).click();
+  await expect(closers).toHaveCount(2);
+  await tab.click({ button: "right" });
+  await menu().getByRole("menuitem", { name: "다른 터미널 닫기" }).click();
+  await confirm.getByRole("button", { name: "1개 닫기" }).click();
   await expect(closers).toHaveCount(1);
   await panel.locator("[data-terminal-id]").first().click({ button: "right" });
   await menu().getByRole("menuitem", { name: "닫기", exact: true }).click();
@@ -245,7 +255,7 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   const header = sidebar.getByRole("button", { name: /Mobile Client/ }).first();
   await header.click({ button: "right" });
   expect(await labels()).toEqual([
-    "새 세션", "터미널 열기", "파일 보기", "Git 변경 보기", "즐겨찾기", "모든 프로젝트 접기", "모든 프로젝트 펼치기", "경로 복사", "프로젝트 설정", "등록 해제",
+    "새 세션", "터미널 열기", "파일 보기", "Git 변경 보기", "즐겨찾기", "모든 프로젝트 접기", "경로 복사", "프로젝트 설정", "등록 해제",
   ]);
   await s.shot("project-menu-dark");
   await menu().getByRole("menuitem", { name: "파일 보기" }).click();

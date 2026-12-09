@@ -28,7 +28,9 @@ import {
 import { getSessionForest } from "../lib/session-forest";
 import type { ToolsScope } from "../lib/tools-scope";
 import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
+import { commandRefusal } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
+import { toast } from "./toast-store";
 import { setOpenSessionCheck } from "./composer-memory";
 import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
@@ -143,6 +145,7 @@ interface UIState {
   workspaceByProject: Record<string, string>;
   setProjectWorkspace: (projectId: string, workspaceId: string) => void;
   fileTarget: FileFocusTarget | null;
+  /** Retargets the tools at `workspaceId` when a pointed-at project holds another one. */
   jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
   clearFileTarget: () => void;
 
@@ -152,9 +155,16 @@ interface UIState {
   clearQuote: () => void;
 
   // Run shell snippet from Markdown code block directly in workspace terminal
-  pendingTerminalCommand: { workspaceId: string; command: string; seq: number } | null;
+  pendingTerminalCommand: { workspaceId: string; command: string; seq: number; at: number } | null;
+  /** Refuses (with a toast) a command that has control or bidi characters. */
   runInTerminal: (workspaceId: string, command: string) => void;
   clearTerminalCommand: () => void;
+  /** A request for a NEW terminal that starts in a workspace-relative folder ("" = root). */
+  pendingTerminalOpen: { workspaceId: string; cwd: string; seq: number; at: number } | null;
+  openTerminalIn: (workspaceId: string, cwd: string) => void;
+  clearTerminalOpen: () => void;
+  /** Drops the tools scope (a sidebar menu pointed the tools somewhere else). */
+  clearToolsScope: () => void;
 
   // Per-session text drafts (in-memory + persisted, bounded LRU)
   drafts: Record<string, string>;
@@ -223,6 +233,11 @@ function scheduleSaveDrafts(drafts: Record<string, string>) {
 function defaultReducedMotion(): boolean {
   if (typeof window === "undefined") return false;
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+}
+
+/** The scope that survives a request aimed at `workspaceId`: its own, or none. */
+function scopeFor(scope: ToolsScope | null, workspaceId: string): ToolsScope | null {
+  return scope && scope.workspaceId === workspaceId ? scope : null;
 }
 
 export const useUI = create<UIState>()(
@@ -393,13 +408,14 @@ export const useUI = create<UIState>()(
           if (!session) return s;
           const expandedSessions = { ...s.expandedSessions };
           for (const a of getSessionForest(sessions).ancestors(key)) expandedSessions[a] = true;
+          // The user's own search and archive filter stay as they set them; the
+          // sidebar says so when the row is hidden by one of them.
           return {
-            sidebarQuery: "",
-            sidebarFilter: session.archived ? "archived" : "all",
             collapsedProjects: { ...s.collapsedProjects, [session.project]: false },
             expandedSessions,
             leftSidebarOpen: true,
-            mobileNavOpen: true,
+            // The drawer exists only below the desktop breakpoint.
+            mobileNavOpen: !window.matchMedia("(min-width: 768px)").matches,
             sidebarReveal: { key, seq: ++jumpSeq },
           };
         }),
@@ -441,12 +457,15 @@ export const useUI = create<UIState>()(
 
       fileTarget: null,
       jumpToFile: (workspaceId, path, opts) =>
-        set({
+        set((s) => ({
           fileTarget: { workspaceId, path, line: opts?.line, diff: opts?.diff, seq: ++jumpSeq },
+          // The panels ignore a request for a workspace they are not showing:
+          // when the tools point elsewhere, hand them back to the session.
+          toolsScope: scopeFor(s.toolsScope, workspaceId),
           rightTab: opts?.diff ? "git" : "files",
           rightSidebarOpen: true,
           mobileToolsOpen: true,
-        }),
+        })),
       clearFileTarget: () => set({ fileTarget: null }),
 
       pendingQuote: null,
@@ -455,14 +474,32 @@ export const useUI = create<UIState>()(
       clearQuote: () => set({ pendingQuote: null }),
 
       pendingTerminalCommand: null,
-      runInTerminal: (workspaceId, command) =>
+      runInTerminal: (workspaceId, command) => {
+        const refusal = commandRefusal(command);
+        if (refusal) {
+          toast("터미널에서 실행하지 않았습니다", "error", refusal);
+          return;
+        }
         set((s) => ({
-          pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq },
+          pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq, at: Date.now() },
+          toolsScope: scopeFor(s.toolsScope, workspaceId),
+          rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
+          rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
+          mobileToolsOpen: true,
+        }));
+      },
+      clearTerminalCommand: () => set({ pendingTerminalCommand: null }),
+      pendingTerminalOpen: null,
+      openTerminalIn: (workspaceId, cwd) =>
+        set((s) => ({
+          pendingTerminalOpen: { workspaceId, cwd, seq: ++jumpSeq, at: Date.now() },
+          toolsScope: scopeFor(s.toolsScope, workspaceId),
           rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
           rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
           mobileToolsOpen: true,
         })),
-      clearTerminalCommand: () => set({ pendingTerminalCommand: null }),
+      clearTerminalOpen: () => set({ pendingTerminalOpen: null }),
+      clearToolsScope: () => set((s) => (s.toolsScope ? { toolsScope: null } : s)),
 
       drafts: loadStoredDrafts(),
       setDraft: (sessionKey, text) =>

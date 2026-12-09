@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findEntry, flattenEntries, type MenuNode } from "../../ui/menu-model";
-import type { Project, Session, Workspace } from "../types";
+import type { Project, Provider, Session, Workspace } from "../types";
 import {
   buildProjectMenu,
   buildWorkspaceMenu,
@@ -50,12 +50,13 @@ describe("buildProjectMenu", () => {
     expect(entry(buildProjectMenu(state({ project: project({ favorite: true }) }), actions), "favorite").label).toBe("즐겨찾기 해제");
   });
 
-  it("disables fold-all and unfold-all when they would change nothing", () => {
-    const allFolded = buildProjectMenu(state({ collapsedCount: 3 }), actions);
-    expect(entry(allFolded, "collapse-all").disabled).toBe(true);
-    expect(entry(allFolded, "expand-all").disabled).toBe(false);
-    const noneFolded = buildProjectMenu(state({ collapsedCount: 0 }), actions);
-    expect(entry(noneFolded, "expand-all").disabled).toBe(true);
+  it("offers only the bulk fold action that would change something", () => {
+    const ids = (n: number) => flattenEntries(buildProjectMenu(state({ collapsedCount: n }), actions)).map((e) => e.id);
+    expect(ids(0)).toContain("collapse-all");
+    expect(ids(0)).not.toContain("expand-all");
+    expect(ids(3)).toContain("expand-all");
+    expect(ids(3)).not.toContain("collapse-all");
+    expect(ids(1)).toEqual(expect.arrayContaining(["collapse-all", "expand-all"]));
   });
 
   it("keeps the unregistration block and its reason, and marks it dangerous", () => {
@@ -78,6 +79,13 @@ describe("unregisterBlock", () => {
     expect(unregisterBlock(project(), [session({ attention: { known: true, permissions: 1, questions: 1 } })])).toMatch(/2건/);
     expect(unregisterBlock(project(), [session({ attention: { known: false, permissions: 0, questions: 0 } })])).toMatch(/확인할 수 없습니다/);
     expect(unregisterBlock(project(), [session({ project: "other", status: "running" })])).toBeUndefined();
+  });
+
+  it("blocks while any provider is not ready, as the Daemon does", () => {
+    const ready = { id: "p", name: "OpenCode", lifecycle: "running", health: { api: true } } as Provider;
+    expect(unregisterBlock(project(), [], [ready])).toBeUndefined();
+    expect(unregisterBlock(project(), [], [{ ...ready, lifecycle: "restarting" } as Provider])).toMatch(/OpenCode/);
+    expect(unregisterBlock(project(), [], [{ ...ready, health: { api: false } } as Provider])).toMatch(/확인할 수 없습니다/);
   });
 
   it("does not count an offline session as running", () => {

@@ -9,6 +9,7 @@ import {
   buildTabMenu,
   manageBlock,
   placementOf,
+  sessionChangeBlock,
   type SessionMenuActions,
   type SessionMenuState,
   type TabMenuActions,
@@ -119,14 +120,48 @@ describe("buildSessionMenu (sidebar root)", () => {
     expect(manageBlock(session(), provider())).toBeUndefined();
   });
 
-  it("blocks archive and delete while the session or a sub-agent runs", () => {
-    for (const s of [state({ session: session({ status: "running" }) }), state({ subtreeRunning: true })]) {
-      const menu = buildSessionMenu(s, actions());
-      expect(entry(menu, "archive").disabled).toBe(true);
-      expect(entry(menu, "delete").disabled).toBe(true);
-      expect(entry(menu, "rename").disabled).toBeFalsy();
-      expect(entry(menu, "fork").disabled).toBeFalsy();
+  it("blocks rename, branch, archive and delete while the session runs", () => {
+    const menu = buildSessionMenu(state({ session: session({ status: "running" }) }), actions());
+    for (const id of ["rename", "fork", "archive", "delete"]) {
+      expect(entry(menu, id).disabled).toBe(true);
+      expect(entry(menu, id).reason).toMatch(/실행 중/);
     }
+  });
+
+  it("blocks archive and delete, not rename or branch, while only a sub-agent runs", () => {
+    const menu = buildSessionMenu(state({ subtreeRunning: true }), actions());
+    expect(entry(menu, "archive").disabled).toBe(true);
+    expect(entry(menu, "delete").disabled).toBe(true);
+    expect(entry(menu, "rename").disabled).toBeFalsy();
+    expect(entry(menu, "fork").disabled).toBeFalsy();
+  });
+
+  it("blocks all four while requests wait for an answer or their state is unknown", () => {
+    const pending = buildSessionMenu(state({ session: session({ attention: { known: true, permissions: 1, questions: 2 } }) }), actions());
+    const unknown = buildSessionMenu(state({ session: session({ attention: { known: false, permissions: 0, questions: 0 } }) }), actions());
+    for (const id of ["rename", "fork", "archive", "delete"]) {
+      expect(entry(pending, id).disabled).toBe(true);
+      expect(entry(pending, id).reason).toMatch(/3건/);
+      expect(entry(unknown, id).disabled).toBe(true);
+      expect(entry(unknown, id).reason).toMatch(/확인할 수 없습니다/);
+    }
+    expect(entry(pending, "open").disabled).toBeFalsy();
+    expect(entry(pending, "copy-id").disabled).toBeFalsy();
+  });
+
+  it("lets an archived session be restored even while requests are pending", () => {
+    const menu = buildSessionMenu(state({ session: session({ archived: true, attention: { known: true, permissions: 1, questions: 0 } }) }), actions());
+    expect(entry(menu, "archive").disabled).toBeFalsy();
+  });
+
+  it("mirrors the Daemon's idle rule in one place", () => {
+    expect(sessionChangeBlock(session())).toBeUndefined();
+    expect(sessionChangeBlock(session({ status: "running" }))).toMatch(/실행 중/);
+    expect(sessionChangeBlock(session({ status: "running", offline: true }))).toBeUndefined();
+    expect(sessionChangeBlock(session({ attention: { known: true, permissions: 0, questions: 1 } }))).toMatch(/1건/);
+    expect(sessionChangeBlock(session({ attention: { known: false, permissions: 0, questions: 0 } }))).toMatch(/확인할 수 없습니다/);
+    expect(sessionChangeBlock(session(), { subtreeRunning: true })).toBeUndefined();
+    expect(sessionChangeBlock(session(), { subtreeRunning: true, subtree: true })).toMatch(/서브에이전트/);
   });
 
   it("allows restoring an archived session but not pinning, branching or collaborating", () => {
@@ -187,9 +222,16 @@ describe("buildSessionMenu (dashboard)", () => {
     expect(ids(buildDashboardSessionMenu(state(), actions()))).toEqual(["open", "open-beside", "pin", "archive"]);
   });
 
-  it("keeps the archive block while running", () => {
-    const menu = buildDashboardSessionMenu(state({ session: session({ status: "running" }) }), actions());
-    expect(entry(menu, "archive").disabled).toBe(true);
+  it("blocks the archive while running, with requests pending or unknown", () => {
+    for (const over of [
+      { status: "running" },
+      { attention: { known: true, permissions: 1, questions: 0 } },
+      { attention: { known: false, permissions: 0, questions: 0 } },
+    ]) {
+      const menu = buildDashboardSessionMenu(state({ session: session(over) }), actions());
+      expect(entry(menu, "archive").disabled).toBe(true);
+      expect(entry(menu, "archive").reason).toBeTruthy();
+    }
   });
 });
 
@@ -238,11 +280,27 @@ describe("buildTabMenu", () => {
     expect(entry(buildTabMenu(tabState(), tabActions()), "close-right").disabled).toBe(false);
   });
 
-  it("moves to the other pane in a split and offers closing the pane", () => {
+  it("moves to the other pane in a split and says closing the pane keeps the tabs", () => {
     const menu = buildTabMenu(tabState({ split: true }), tabActions());
     expect(ids(menu)).toContain("move-pane");
     expect(ids(menu)).toContain("close-pane");
     expect(ids(menu)).not.toContain("split");
+    expect(entry(menu, "close-pane").label).toBe("분할 해제 (탭 유지)");
+    expect(entry(menu, "close-pane").shortcut).toBeUndefined();
+    expect(entry(menu, "close-all").label).toBe("이 패널의 탭 모두 닫기");
+    expect(entry(buildTabMenu(tabState(), tabActions()), "close-all").label).toBe("모두 닫기");
+  });
+
+  it("shows the split shortcut only where it does exactly that", () => {
+    // ⌘\ opens the split candidate; with several tabs the entry moves this tab instead.
+    expect(entry(buildTabMenu(tabState({ tabKeys: ["p~s1"] }), tabActions()), "split").shortcut).toBe("⌘\\");
+    expect(entry(buildTabMenu(tabState(), tabActions()), "split").shortcut).toBeUndefined();
+    expect(entry(buildTabMenu(tabState(), tabActions()), "split").label).toBe("옆으로 분할");
+  });
+
+  it("blocks rename while the session runs or has requests waiting", () => {
+    expect(entry(buildTabMenu(tabState({ session: session({ status: "running" }) }), tabActions()), "rename").disabled).toBe(true);
+    expect(entry(buildTabMenu(tabState({ session: session({ attention: { known: true, permissions: 0, questions: 1 } }) }), tabActions()), "rename").disabled).toBe(true);
   });
 
   it("splits a single tab only when there is a session to put beside it", () => {
@@ -282,7 +340,13 @@ describe("buildChipMenu", () => {
     const menu = buildChipMenu({ session: session(), provider: provider(), isMain: true, selected: true }, chipActions);
     expect(ids(menu)).toEqual(["open", "copy-id"]);
     expect(entry(menu, "open").current).toBe(true);
-    expect(entry(menu, "open").disabled).toBe(true);
+    expect(entry(menu, "open").shortcut).toBe("보는 중");
+    expect(entry(menu, "open").disabled).toBeFalsy();
+  });
+
+  it("blocks the sub-agent rename while it runs", () => {
+    const menu = buildChipMenu({ session: session({ status: "running" }), provider: provider(), isMain: false, selected: false }, chipActions);
+    expect(entry(menu, "rename").disabled).toBe(true);
   });
 
   it("blocks rename when the provider cannot manage sessions", () => {

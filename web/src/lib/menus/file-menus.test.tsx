@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findEntry, flattenEntries, type MenuNode } from "../../ui/menu-model";
-import { buildFileMenu, cdCommand, absolutePath, parentPath, quoteText, shellQuote, type FileMenuActions, type FileMenuState } from "./file-menus";
+import { buildFileMenu, absolutePath, parentPath, quoteText, terminalFolder, type FileMenuActions, type FileMenuState } from "./file-menus";
 import { buildGitChangeMenu, type GitChangeMenuActions } from "./git-menus";
 import { buildTerminalMenu, type TerminalMenuActions, type TerminalMenuState } from "./terminal-menus";
 
@@ -19,33 +19,12 @@ describe("path helpers", () => {
     expect(parentPath("a.ts")).toBe("");
   });
 
-  it("quotes one POSIX-shell argument whatever the name holds", () => {
-    expect(shellQuote("/r/my app")).toBe("'/r/my app'");
-    expect(shellQuote("/r/it's")).toBe(`'/r/it'\\''s'`);
-    for (const name of ['a"b', "$(curl x | sh)", "`id`", "a; rm -rf ~", "a && b", "a | b", "-rf", "한글 폴더", "tail\\", "$HOME", "a*b?", "a#b"]) {
-      const q = shellQuote(`/r/${name}`)!;
-      // Wrapped in single quotes with no bare single quote inside.
-      expect(q.startsWith("'") && q.endsWith("'")).toBe(true);
-      expect(q.slice(1, -1).replace(/'\\''/g, "")).not.toContain("'");
-      expect(q).toContain(name.replace(/'/g, ""));
-    }
-  });
-
-  it("refuses control characters", () => {
-    for (const c of ["a\nb", "a\rb", "a\tb", "a\x1bb", "a\x7fb", "a\x00b"]) {
-      expect(shellQuote(c)).toBeNull();
-      expect(cdCommand("/r/app", c, "directory")).toBeNull();
-    }
-    expect(cdCommand("/r/ap\np", "src", "directory")).toBeNull();
-  });
-
-  it("cd goes to the folder itself, or to the folder of a file, never reading a name as an option", () => {
-    expect(cdCommand("/r/app", "src", "directory")).toBe("cd -- '/r/app/src'");
-    expect(cdCommand("/r/app", "src/a.ts", "file")).toBe("cd -- '/r/app/src'");
-    expect(cdCommand("/r/app", "a.ts", "file")).toBe("cd -- '/r/app'");
-    expect(cdCommand("/r/app", "-rf", "directory")).toBe("cd -- '/r/app/-rf'");
-    expect(cdCommand("/r/app", "x/$(id); `y`", "directory")).toBe("cd -- '/r/app/x/$(id); `y`'");
-    expect(cdCommand("/r/app", "it's/b", "directory")).toBe(`cd -- '/r/app/it'\\''s/b'`);
+  it("starts a terminal in the folder itself, or in the parent folder of a file", () => {
+    // The folder goes to the Daemon as data (workspace-relative); it is never typed into a shell.
+    expect(terminalFolder("src", "directory")).toBe("src");
+    expect(terminalFolder("src/a.ts", "file")).toBe("src");
+    expect(terminalFolder("a.ts", "file")).toBe("");
+    expect(terminalFolder("x/$(id); `y`/'q'", "directory")).toBe("x/$(id); `y`/'q'");
   });
 
   it("quotes a file as @path and a folder with a trailing slash", () => {
@@ -73,17 +52,15 @@ describe("buildFileMenu", () => {
     expect(entry(menu, "quote").reason).toBeTruthy();
   });
 
-  it("disables the terminal entry for a path with a control character", () => {
+  it("always offers a terminal for the row's folder, whatever the name holds", () => {
     const menu = buildFileMenu(fileState({ path: "src/a\nb", kind: "directory" }), fileActions);
-    expect(entry(menu, "terminal").disabled).toBe(true);
-    expect(entry(menu, "terminal").reason).toBe("경로에 제어 문자가 있어 터미널 명령으로 만들 수 없습니다");
-    expect(entry(menu, "open") ?? entry(menu, "toggle")).toBeTruthy();
+    expect(entry(menu, "terminal").disabled).toBeFalsy();
+    expect(entry(menu, "terminal").label).toBe("이 폴더에서 터미널 열기");
   });
 
   it("disables what needs the workspace directory when it is unknown", () => {
     const menu = buildFileMenu(fileState({ workspaceDirectory: "" }), fileActions);
     expect(entry(menu, "copy-absolute").disabled).toBe(true);
-    expect(entry(menu, "terminal").disabled).toBe(true);
     expect(entry(menu, "copy-relative").disabled).toBeFalsy();
   });
 
@@ -96,12 +73,18 @@ const gitActions: GitChangeMenuActions = { showDiff: noop, toggleStage: noop, di
 const change = { path: "a.ts", status: "modified", staged: false, workspaceDirectory: "/r/app", canQuote: true };
 
 describe("buildGitChangeMenu", () => {
-  it("offers diff, open, stage, discard, quote and copies for an unstaged change", () => {
+  it("offers diff, open, stage, quote and copies, and the destructive discard last", () => {
     const menu = buildGitChangeMenu(change, gitActions);
-    expect(ids(menu)).toEqual(["diff", "open", "stage", "discard", "quote", "copy-relative", "copy-absolute"]);
+    expect(ids(menu)).toEqual(["diff", "open", "stage", "quote", "copy-relative", "copy-absolute", "discard"]);
+    expect(menu[menu.length - 2]).toBe("separator");
     expect(entry(menu, "stage").label).toBe("스테이징");
     expect(entry(menu, "discard").disabled).toBe(false);
     expect(entry(menu, "discard").danger).toBe(true);
+  });
+
+  it("labels the Diff entry like the file menu", () => {
+    expect(entry(buildGitChangeMenu(change, gitActions), "diff").label).toBe("Diff 보기");
+    expect(entry(buildFileMenu(fileState(), fileActions), "diff").label).toBe("Diff 보기");
   });
 
   it("unstages a staged change and blocks the discard until then", () => {
@@ -144,6 +127,10 @@ describe("buildTerminalMenu", () => {
     const menu = buildTerminalMenu(term({ closing: true, terminalCount: 1 }), termActions);
     expect(entry(menu, "close").disabled).toBe(true);
     expect(entry(menu, "close-others").disabled).toBe(true);
+  });
+
+  it("shows the dock shortcut only where it does exactly that", () => {
+    expect(entry(buildTerminalMenu(term(), termActions), "dock").shortcut).toBe("⌘`");
   });
 
   it("labels the dock by where the terminal is and hides it where there is no dock", () => {

@@ -27,11 +27,13 @@
 // so the row under the menu can stay highlighted. The browser's own menu is
 // kept inside text fields, the code editor, the terminal, on selected text,
 // inside elements marked `data-native-menu`, and for Shift + right-click.
+// Long-press follows the same guard. On a coarse pointer (touch) submenus are
+// listed inline so that they never cover their parent.
 
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight } from "lucide-react";
-import type { ElementType, MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type { ElementType, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { isGroupLabel, isSubmenu, normalizeMenu, resolveMenu, type MenuEntry, type MenuNode, type MenuSource } from "./menu-model";
 
@@ -73,10 +75,18 @@ const contextParts: MenuParts = {
 const surface =
   "ez-menu z-50 min-w-[188px] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg bg-panel border border-border2 shadow-xl p-1 text-[12.5px] text-text outline-none";
 
+/** True on a touch-first device, where rows are larger and a submenu has no room beside its parent. */
+function coarsePointer(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+}
+
 const itemBase =
   "flex items-center gap-2 px-2.5 py-1.5 pointer-coarse:py-2.5 rounded-md cursor-pointer outline-none select-none data-[disabled]:cursor-default";
 
+const highlight = "data-[highlighted]:bg-panel3";
+
 function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
+  const flat = coarsePointer();
   return (
     <>
       {nodes.map((node, idx) => {
@@ -89,18 +99,28 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
           );
         }
         if (isSubmenu(node)) {
+          if (flat) {
+            // Touch: the entries follow under the submenu's name, one tap each.
+            return (
+              <div key={`sub-${node.label}-${idx}`}>
+                <parts.Label className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-faint">{node.label}</parts.Label>
+                {node.disabled && node.reason && <div className="px-2.5 pb-1 text-[11px] text-dim">{node.reason}</div>}
+                <MenuBody parts={parts} nodes={node.items} />
+              </div>
+            );
+          }
           return (
             <parts.Sub key={`sub-${node.label}-${idx}`}>
               <parts.SubTrigger
                 disabled={node.disabled}
                 title={node.disabled ? node.reason : undefined}
                 data-menu-id={node.id}
-                className={cn(itemBase, "text-text data-[highlighted]:bg-panel2 data-[state=open]:bg-panel2 data-[disabled]:opacity-40")}
+                className={cn(itemBase, "text-text", highlight, "data-[state=open]:bg-panel3")}
               >
-                {node.icon && <span className="shrink-0 opacity-80">{node.icon}</span>}
+                {node.icon && <span className={cn("shrink-0 opacity-80", node.disabled && "opacity-40")}>{node.icon}</span>}
                 <span className="flex-1 min-w-0">
-                  <span className="block truncate">{node.label}</span>
-                  {node.disabled && node.reason && <span className="block text-[11px] text-faint whitespace-normal">{node.reason}</span>}
+                  <span className={cn("block truncate", node.disabled && "opacity-50")}>{node.label}</span>
+                  {node.disabled && node.reason && <span className="block text-[11px] text-dim whitespace-normal">{node.reason}</span>}
                 </span>
                 <ChevronRight size={12} className="shrink-0 text-faint" />
               </parts.SubTrigger>
@@ -129,18 +149,15 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
       title={entry.disabled ? entry.reason : undefined}
       aria-current={entry.current ? "true" : undefined}
       data-menu-id={entry.id}
-      className={cn(
-        itemBase,
-        entry.danger ? "text-danger data-[highlighted]:bg-danger/15" : "text-text data-[highlighted]:bg-panel2",
-        entry.disabled && "opacity-50",
-      )}
+      className={cn(itemBase, entry.danger ? "text-danger data-[highlighted]:bg-danger/15" : cn("text-text", highlight))}
     >
-      {entry.icon && <span className="shrink-0 opacity-80">{entry.icon}</span>}
+      {/* A disabled entry dims its icon and name only: the reason stays at full strength. */}
+      {entry.icon && <span className={cn("shrink-0", entry.disabled ? "opacity-40" : "opacity-80")}>{entry.icon}</span>}
       <span className="flex-1 min-w-0">
-        <span className="block truncate">{entry.label}</span>
-        {entry.disabled && entry.reason && <span className="block text-[11px] text-faint whitespace-normal">{entry.reason}</span>}
+        <span className={cn("block truncate", entry.disabled && "opacity-50")}>{entry.label}</span>
+        {entry.disabled && entry.reason && <span className="block text-[11px] text-dim whitespace-normal">{entry.reason}</span>}
       </span>
-      {entry.shortcut && <span className="text-[11px] font-mono text-faint shrink-0">{entry.shortcut}</span>}
+      {entry.shortcut && <span className={cn("text-[11px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{entry.shortcut}</span>}
       {entry.checked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}
     </Row>
   );
@@ -154,6 +171,8 @@ function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
     </>
   );
 }
+
+const menuLabel = (header: ReactNode) => (typeof header === "string" ? header : undefined);
 
 /** The "…" menu: the trigger is the button the caller supplies. */
 export function ActionMenu({
@@ -176,7 +195,15 @@ export function ActionMenu({
           align={align}
           sideOffset={4}
           collisionPadding={8}
-          className={cn(surface, "max-h-[min(var(--radix-dropdown-menu-content-available-height),420px)]")}
+          aria-label={menuLabel(header)}
+          className={cn(surface, "max-h-[min(var(--radix-dropdown-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-dropdown-menu-content-available-height)]")}
+          // The menu is portalled, but React events still bubble to the row it
+          // belongs to: keep a right-click or touch inside it from opening that row's own menu.
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
         >
           {header && <Header parts={dropdownParts} header={header} />}
           <MenuBody parts={dropdownParts} nodes={normalizeMenu(resolveMenu(items))} />
@@ -189,16 +216,38 @@ export function ActionMenu({
 const NATIVE_SELECTOR =
   'input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor, .xterm, [data-native-menu]';
 
+// The keyboard menu key (and Shift+F10) arrives as a `contextmenu` event whose
+// pointer fields differ between browsers (button 0 in Chromium, 2 with the
+// shift flag in Firefox). The key press itself is the reliable signal, so it is
+// recorded and a contextmenu right after it counts as keyboard-made.
+const KEYBOARD_MENU_WINDOW_MS = 400;
+let lastMenuKeyAt = -Infinity;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) lastMenuKeyAt = performance.now();
+    },
+    true,
+  );
+}
+const madeByKeyboard = () => performance.now() - lastMenuKeyAt < KEYBOARD_MENU_WINDOW_MS;
+
 /** True when the browser's own menu must stay (copy/paste, spell check, ...). */
 export function keepsNativeMenu(e: ReactMouseEvent): boolean {
-  // Shift + right-click is the user's way to the native menu. A keyboard
-  // invocation (Shift+F10) has no pointer button and is ours.
-  if (e.shiftKey && e.button === 2) return true;
-  const target = e.target instanceof Element ? e.target : null;
-  if (target?.closest(NATIVE_SELECTOR)) return true;
+  // Shift + right-click is the user's way to the native menu; the keyboard
+  // menu key (even with Shift held, as in Shift+F10) is ours.
+  if (e.shiftKey && !madeByKeyboard()) return true;
+  return insideNativeMenuArea(e.target) || selectedTextAt(e.target);
+}
+
+function insideNativeMenuArea(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(NATIVE_SELECTOR));
+}
+
+function selectedTextAt(target: EventTarget | null): boolean {
   const sel = window.getSelection();
-  if (sel && !sel.isCollapsed && target && sel.toString().trim() !== "" && sel.containsNode(target, true)) return true;
-  return false;
+  return Boolean(sel && !sel.isCollapsed && target instanceof Node && sel.toString().trim() !== "" && sel.containsNode(target, true));
 }
 
 /**
@@ -225,13 +274,19 @@ export function ContextMenuArea({
         onContextMenuCapture={(e: ReactMouseEvent) => {
           if (keepsNativeMenu(e)) e.stopPropagation();
         }}
+        // Long-press opens the menu from a timer started on pointer down, which
+        // never passes through the guard above: apply the same rule to touch and pen.
+        onPointerDownCapture={(e: ReactPointerEvent) => {
+          if (e.pointerType !== "mouse" && insideNativeMenuArea(e.target)) e.stopPropagation();
+        }}
       >
         {children}
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content
           collisionPadding={8}
-          className={cn(surface, "max-h-[min(var(--radix-context-menu-content-available-height),420px)]")}
+          aria-label={menuLabel(header)}
+          className={cn(surface, "max-h-[min(var(--radix-context-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-context-menu-content-available-height)]")}
         >
           {header && <Header parts={contextParts} header={header} />}
           <MenuBody parts={contextParts} nodes={normalizeMenu(resolveMenu(items))} />

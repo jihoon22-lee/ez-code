@@ -486,12 +486,32 @@ function SessionRowCard({
   );
 }
 
-/** Wraps an "응답 필요" card so the session it belongs to has its menu. */
+/**
+ * Wraps an "응답 필요" card so the session it belongs to has its menu. The
+ * wrapper is always rendered: swapping it in later would remount the card and
+ * drop an answer being typed. Touch gets a visible "…" beside the card.
+ */
 function AttentionRow({ session, menu, children }: { session?: Session; menu: (s: Session) => MenuSource; children: React.ReactNode }) {
-  if (!session) return <>{children}</>;
+  const title = session?.title || "제목 없는 세션";
+  const items = session ? menu(session) : [];
   return (
-    <ContextMenuArea items={menu(session)} header={session.title || "제목 없는 세션"}>
-      <div className="rounded-lg data-[state=open]:ring-1 data-[state=open]:ring-accent/55">{children}</div>
+    <ContextMenuArea items={items} header={title} disabled={!session}>
+      <div className="flex items-start gap-1 rounded-lg data-[state=open]:ring-1 data-[state=open]:ring-accent/55">
+        <div className="flex-1 min-w-0">{children}</div>
+        {session && (
+          <span className="pointer-fine:hidden shrink-0 pt-1">
+            <ActionMenu
+              items={items}
+              header={title}
+              trigger={
+                <button type="button" aria-label={`${title} 메뉴`} className="h-9 w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
+                  <MoreHorizontal size={14} />
+                </button>
+              }
+            />
+          </span>
+        )}
+      </div>
     </ContextMenuArea>
   );
 }

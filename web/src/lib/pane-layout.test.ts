@@ -279,6 +279,18 @@ describe("the per-pane tab bound", () => {
     expect(loaded.left.active).toBe("r19");
   });
 
+  it("a tab menu acts on a tab that is not active: activating it first keeps it through the merge", () => {
+    // Mobile folds both panes into one before "다른 탭 닫기" / "오른쪽 탭 닫기".
+    const target = "r3";
+    // Every other tab was used more recently than the target.
+    const withMru = (l: PaneLayout): PaneLayout => ({ ...l, mru: [...l.left.tabs, ...(l.right?.tabs ?? [])].filter((k) => k !== target) });
+    const bare = closePane(withMru(split()), "left");
+    expect(bare.left.tabs).not.toContain(target); // an inactive, long unused tab is the bound's victim
+    const activated = closePane(activateTab(withMru(split()), "right", target), "left");
+    expect(activated.left.tabs).toContain(target);
+    expect(closeOtherTabs(activated, "left", target).left.tabs).toEqual([target]);
+  });
+
   it("holds after moving tabs into a full pane", () => {
     let l = normalizeLayout({
       left: { tabs: keys("l", 24), active: "l5" },
