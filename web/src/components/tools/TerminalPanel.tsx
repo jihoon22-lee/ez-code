@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquareQuote, PanelBottom, PanelRight, Plus, Trash2 } from "lucide-react";
+import { MessageSquareQuote, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
 import { Button } from "../../ui/primitives";
-
-interface TerminalRecord {
-  id: string;
-  workspace: string;
-  status: string;
-  exitCode?: number;
-  created?: number;
-}
+import {
+  autoDismissTargets,
+  canRunInTerminal,
+  dismissedTerminals,
+  dismissFailureAction,
+  isEnded,
+  removeTerminal,
+  replaceTerminals,
+  resurfaceFailed,
+  terminalDotClass,
+  terminalPhase,
+  terminalStatusLabel,
+  type DismissMode,
+  type TerminalRecord,
+  type TerminalView,
+} from "./terminal-state";
 
 interface TerminalHandle {
   sendInput: (data: string) => void;
@@ -137,6 +145,16 @@ function TerminalInstance({
               const bytes = Uint8Array.from(atob(payload.data), (c) => c.charCodeAt(0));
               byteOffset += bytes.byteLength;
               term.write(bytes);
+            }
+          } catch { /* ignore */ }
+        });
+        es.addEventListener("status", (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as { status?: string };
+            if (payload.status === "exited" || payload.status === "failed") {
+              // The server ends the stream after this event; stop EventSource from reconnecting.
+              es?.close();
+              onExited(terminalId);
             }
           } catch { /* ignore */ }
         });
@@ -303,11 +321,16 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const pendingTerminalCommand = useUI((s) => s.pendingTerminalCommand);
   const clearTerminalCommand = useUI((s) => s.clearTerminalCommand);
 
-  const [terminals, setTerminals] = useState<TerminalRecord[]>([]);
+  const [view, setView] = useState<TerminalView>({ terminals: [], activeId: "" });
+  const { terminals, activeId } = view;
+  const setActiveId = useCallback((id: string) => setView((prev) => ({ ...prev, activeId: id })), []);
   const [epoch, setEpoch] = useState("");
-  const [activeId, setActiveId] = useState("");
   const [creating, setCreating] = useState(false);
+  const [closeErrors, setCloseErrors] = useState<Record<string, string>>({});
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const epochRef = useRef("");
+  epochRef.current = epoch;
   const handlesRef = useRef(new Map<string, TerminalHandle>());
   const pendingRunQueueRef = useRef<string | null>(null);
 
@@ -333,23 +356,82 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       const res = await api<{ epoch?: string; terminals?: TerminalRecord[]; items?: TerminalRecord[] }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`,
       );
-      if (res.epoch) setEpoch(res.epoch);
-      const list = res.terminals ?? res.items ?? [];
-      setTerminals(list);
-      setActiveId((prev) => (list.some((t) => t.id === prev) ? prev : list[0]?.id ?? ""));
+      if (res.epoch) {
+        epochRef.current = res.epoch;
+        setEpoch(res.epoch);
+      }
+      const list = resurfaceFailed(res.terminals ?? res.items ?? []);
+      setView((prev) => replaceTerminals(prev, list));
     } catch {
-      setTerminals([]);
+      setView((prev) => replaceTerminals(prev, []));
     }
   }, [workspaceId]);
 
   useEffect(() => {
-    setActiveId("");
+    setView({ terminals: [], activeId: "" });
     void loadList();
   }, [loadList]);
 
   const handleExited = useCallback(() => {
     void loadList();
   }, [loadList]);
+
+  // The panel can be mounted twice (sidebar and bottom dock) and hidden with CSS.
+  // Refresh when it becomes visible so a close made elsewhere leaves no stale tab.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    let shown = root.offsetWidth > 0 && root.offsetHeight > 0;
+    const observer = new ResizeObserver(() => {
+      const now = root.offsetWidth > 0 && root.offsetHeight > 0;
+      if (now && !shown) void loadList();
+      shown = now;
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [loadList]);
+
+  // `auto` dismissals (the shell exited with code 0) stay hidden for the page session even
+  // if DELETE fails, so a failing Daemon is never hit in a loop. A user's close rolls back
+  // and explains the failure.
+  const dismissTerminal = useCallback(
+    async (id: string, mode: DismissMode = "user") => {
+      dismissedTerminals.add(id);
+      setView((prev) => removeTerminal(prev, id));
+      setCloseErrors((prev) => {
+        if (!(id in prev)) return prev;
+        const { [id]: _removed, ...rest } = prev;
+        return rest;
+      });
+      const epochQuery = epochRef.current ? `?epoch=${encodeURIComponent(epochRef.current)}` : "";
+      try {
+        await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}${epochQuery}`, {
+          method: "DELETE",
+        });
+      } catch (err) {
+        const status = err instanceof ApiError ? err.status : 0;
+        const message = err instanceof ApiError ? err.message : undefined;
+        const action = dismissFailureAction(mode, status);
+        if (action === "keep") return;
+        if (action === "refetch") {
+          await loadList();
+          return;
+        }
+        dismissedTerminals.delete(id);
+        if (mode === "user") {
+          setCloseErrors((prev) => ({ ...prev, [id]: message ?? "터미널을 닫지 못했습니다." }));
+          toast("터미널 닫기 실패", "error", message);
+        }
+        await loadList();
+      }
+    },
+    [workspaceId, loadList],
+  );
+
+  // A shell that ended with exit code 0 (`exit`, Ctrl+D) closes its own tab.
+  useEffect(() => {
+    for (const id of autoDismissTargets(terminals)) void dismissTerminal(id, "auto");
+  }, [terminals, dismissTerminal]);
 
   const createTerminal = useCallback(async () => {
     if (!workspaceId || creating) return;
@@ -373,29 +455,38 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     if (!pendingTerminalCommand || pendingTerminalCommand.workspaceId !== workspaceId) return;
     const cmd = pendingTerminalCommand.command;
     clearTerminalCommand();
-    const activeHandle = activeId ? handlesRef.current.get(activeId) : undefined;
+    // An ended, closing or failed tab cannot take input: queue the command for a new terminal.
+    const usable = canRunInTerminal(terminals, activeId);
+    const activeHandle = usable && activeId ? handlesRef.current.get(activeId) : undefined;
     if (activeHandle) {
       activeHandle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
       activeHandle.focus();
     } else {
       pendingRunQueueRef.current = cmd;
-      if (terminals.length === 0) {
-        void createTerminal();
-      }
+      if (!usable) void createTerminal();
     }
-  }, [pendingTerminalCommand, workspaceId, activeId, terminals.length, clearTerminalCommand, createTerminal]);
+  }, [pendingTerminalCommand, workspaceId, activeId, terminals, clearTerminalCommand, createTerminal]);
 
-  async function closeTerminal(id: string) {
-    try {
-      const q = epoch ? `?epoch=${encodeURIComponent(epoch)}` : "";
-      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}${q}`, {
-        method: "DELETE",
-      });
-      await loadList();
-    } catch (err) {
-      toast("터미널 종료 실패", "error", err instanceof ApiError ? err.message : undefined);
-    }
-  }
+  const restartTerminal = useCallback(
+    async (id: string) => {
+      if (!workspaceId || creating) return;
+      setCreating(true);
+      try {
+        const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
+          method: "POST",
+          body: { cols: 100, rows: 28 },
+        });
+        await dismissTerminal(id, "auto");
+        await loadList();
+        if (res?.id) setActiveId(res.id);
+      } catch (err) {
+        toast("터미널 다시 시작 실패", "error", err instanceof ApiError ? err.message : undefined);
+      } finally {
+        setCreating(false);
+      }
+    },
+    [workspaceId, creating, dismissTerminal, loadList],
+  );
 
   function quoteOutputToChat() {
     if (!focusedKey || !activeId) return;
@@ -410,15 +501,21 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   }
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-term">
+    <div ref={rootRef} className="flex flex-col h-full min-h-0 bg-term">
       {/* Persistent Terminal Tab Strip */}
       <div className="h-9 px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1 overflow-x-auto min-w-0">
           {terminals.map((t, idx) => {
-            const exited = t.status === "exited" || t.status === "closed";
+            const phase = terminalPhase(t);
             return (
               <div
                 key={t.id}
+                onMouseDown={(e) => {
+                  if (e.button === 1) e.preventDefault();
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) void dismissTerminal(t.id);
+                }}
                 className={cn(
                   "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-[11.5px] shrink-0",
                   activeId === t.id
@@ -426,27 +523,18 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                     : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
                 )}
               >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full shrink-0",
-                    exited
-                      ? t.exitCode && t.exitCode !== 0
-                        ? "bg-danger"
-                        : "bg-faint"
-                      : "bg-success",
-                  )}
-                  title={exited ? `종료됨 (${t.exitCode ?? 0})` : "실행 중"}
-                />
+                <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", terminalDotClass(t))} title={terminalStatusLabel(t)} />
                 <button type="button" onClick={() => setActiveId(t.id)} className="cursor-pointer tabular-nums">
                   터미널 {idx + 1}
+                  {phase === "closing" && <span className="ml-1 text-faint font-normal">닫는 중</span>}
                 </button>
                 <button
                   type="button"
-                  aria-label={`터미널 ${idx + 1} 종료`}
-                  onClick={() => void closeTerminal(t.id)}
-                  className="text-faint hover:text-danger cursor-pointer p-0.5"
+                  aria-label={`터미널 ${idx + 1} 닫기`}
+                  onClick={() => void dismissTerminal(t.id)}
+                  className="h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
                 >
-                  <Trash2 size={11} />
+                  <X size={11} />
                 </button>
               </div>
             );
@@ -506,6 +594,31 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
               />
             ))}
           </div>
+          {terminals.map((t) => {
+            if (t.id !== activeId || !isEnded(t)) return null;
+            const failed = terminalPhase(t) === "failed";
+            return (
+              <div
+                key={t.id}
+                role="status"
+                className="px-2 py-1.5 bg-panel border-t border-border flex items-center justify-between gap-2 shrink-0"
+              >
+                <span className="text-[11.5px] min-w-0 text-danger" title={closeErrors[t.id]}>
+                  {failed ? (closeErrors[t.id] ?? "터미널 정리를 확인하지 못했습니다. 닫기를 눌러 다시 시도하세요.") : terminalStatusLabel(t)}
+                </span>
+                <span className="flex items-center gap-1 shrink-0">
+                  {!failed && (
+                    <Button size="xs" variant="ghost" onClick={() => void restartTerminal(t.id)} disabled={creating}>
+                      <RotateCcw size={12} /> 다시 시작
+                    </Button>
+                  )}
+                  <Button size="xs" variant="ghost" onClick={() => void dismissTerminal(t.id)}>
+                    닫기
+                  </Button>
+                </span>
+              </div>
+            );
+          })}
           {/* Mobile Terminal Shortcut Key Bar (Esc, Tab, Ctrl+C, Arrows) */}
           <div className="md:hidden px-2 py-1.5 bg-panel border-t border-border flex items-center gap-1.5 overflow-x-auto shrink-0">
             {[

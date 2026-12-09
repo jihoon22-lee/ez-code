@@ -1,0 +1,122 @@
+export interface TerminalRecord {
+  id: string;
+  workspace: string;
+  status: string;
+  exitCode?: number;
+  created?: number;
+}
+
+export type TerminalPhase = "running" | "closing" | "exited" | "failed";
+
+// IDs the user closed or that exited cleanly. An older Daemon keeps ended
+// terminals in its list after DELETE, so the UI hides them for the page session.
+// Shared by every TerminalPanel instance (right sidebar, mobile sheet, bottom dock).
+export const dismissedTerminals = new Set<string>();
+
+export function terminalPhase(terminal: Pick<TerminalRecord, "status">): TerminalPhase {
+  switch (terminal.status) {
+    case "closing":
+      return "closing";
+    case "failed":
+      return "failed";
+    case "exited":
+    case "closed":
+      return "exited";
+    default:
+      return "running";
+  }
+}
+
+export function isEnded(terminal: TerminalRecord): boolean {
+  const phase = terminalPhase(terminal);
+  return phase === "exited" || phase === "failed";
+}
+
+// Exit code 0 means the user left the shell (`exit`, Ctrl+D): the tab closes itself.
+export function exitedCleanly(terminal: TerminalRecord): boolean {
+  return terminalPhase(terminal) === "exited" && terminal.exitCode === 0;
+}
+
+export function terminalStatusLabel(terminal: TerminalRecord): string {
+  switch (terminalPhase(terminal)) {
+    case "closing":
+      return "닫는 중";
+    case "failed":
+      return "정리 실패";
+    case "exited":
+      return `종료됨 (코드 ${terminal.exitCode ?? 0})`;
+    default:
+      return "실행 중";
+  }
+}
+
+export function terminalDotClass(terminal: TerminalRecord): string {
+  switch (terminalPhase(terminal)) {
+    case "closing":
+      return "bg-warning";
+    case "failed":
+      return "bg-danger";
+    case "exited":
+      return exitedCleanly(terminal) ? "bg-faint" : "bg-danger";
+    default:
+      return "bg-success";
+  }
+}
+
+export function visibleTerminals(list: TerminalRecord[], dismissed: ReadonlySet<string> = dismissedTerminals): TerminalRecord[] {
+  return list.filter((terminal) => !dismissed.has(terminal.id));
+}
+
+// A failed terminal still blocks project removal and updates on the Daemon, so a
+// list that contains one always shows it again, even if the user closed it before.
+export function resurfaceFailed(list: TerminalRecord[], dismissed: Set<string> = dismissedTerminals): TerminalRecord[] {
+  for (const terminal of list) if (terminalPhase(terminal) === "failed") dismissed.delete(terminal.id);
+  return visibleTerminals(list, dismissed);
+}
+
+// Terminals whose shell left with exit code 0 and that were not already dismissed.
+// Callers add them to the dismissed set before sending DELETE, so each is attempted once.
+export function autoDismissTargets(list: TerminalRecord[], dismissed: ReadonlySet<string> = dismissedTerminals): string[] {
+  return list.filter((terminal) => exitedCleanly(terminal) && !dismissed.has(terminal.id)).map((terminal) => terminal.id);
+}
+
+export type DismissMode = "user" | "auto";
+
+// refetch: the terminal is gone or the epoch is stale, reload the list.
+// keep: stay hidden without retrying. rollback: show the tab again and explain.
+export function dismissFailureAction(mode: DismissMode, status: number): "refetch" | "keep" | "rollback" {
+  if (status === 404) return "refetch";
+  if (mode === "auto" && status !== 409) return "keep";
+  return "rollback";
+}
+
+// Whether "run in terminal" can send input to the active tab.
+export function canRunInTerminal(list: TerminalRecord[], activeId: string): boolean {
+  return list.some((terminal) => terminal.id === activeId && terminalPhase(terminal) === "running");
+}
+
+export interface TerminalView {
+  terminals: TerminalRecord[];
+  activeId: string;
+}
+
+// The tab to select after `closedId` disappears: the neighbour, preferring the next one.
+export function nextActiveId(list: TerminalRecord[], closedId: string, activeId: string): string {
+  if (activeId !== closedId && list.some((terminal) => terminal.id === activeId)) return activeId;
+  const index = list.findIndex((terminal) => terminal.id === closedId);
+  const rest = list.filter((terminal) => terminal.id !== closedId);
+  return rest[Math.min(Math.max(index, 0), rest.length - 1)]?.id ?? "";
+}
+
+// State updaters. They take the previous view so several dismissals in one pass
+// cannot bring an already closed tab back.
+export function removeTerminal(view: TerminalView, id: string): TerminalView {
+  return {
+    terminals: view.terminals.filter((terminal) => terminal.id !== id),
+    activeId: nextActiveId(view.terminals, id, view.activeId),
+  };
+}
+
+export function replaceTerminals(view: TerminalView, list: TerminalRecord[]): TerminalView {
+  return { terminals: list, activeId: list.some((terminal) => terminal.id === view.activeId) ? view.activeId : list[0]?.id ?? "" };
+}

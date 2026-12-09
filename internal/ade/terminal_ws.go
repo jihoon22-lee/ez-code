@@ -71,8 +71,8 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			if !isTerminalActive(view) {
-				// Terminal process exited cleanly; notify client and close.
+			if !isTerminalActive(view) || view.Status == "failed" {
+				// The terminal ended or its cleanup failed; notify the client and close.
 				_ = conn.Close(websocket.StatusNormalClosure, "terminal exited")
 				return
 			}

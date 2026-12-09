@@ -144,6 +144,17 @@ def main():
             t["id"] == path.rsplit("/", 1)[1] for t in gateway_json(base)["items"]
         )
         wait_until(lambda: not os.path.exists(f"/proc/{shell}"))
+        # Dismissing the ended terminal removes it; closing a running one does too.
+        api(path + "?" + urlencode({"epoch": epoch}), method="DELETE")
+        assert all(t["id"] != path.rsplit("/", 1)[1] for t in api(base)["items"])
+        running = api(base, {"cols": 80, "rows": 24})
+        assert any(t["id"] == running["id"] for t in api(base)["items"])
+        api(base + "/" + running["id"], method="DELETE")
+        wait_until(
+            lambda: all(t["id"] != running["id"] for t in api(base)["items"]),
+            message="Closed running terminal stayed listed",
+        )
+        assert api(base)["items"] == []
         api("/api/projects/" + project, method="DELETE")
         assert (directory / "cwd").is_file()
     assert before == identities()

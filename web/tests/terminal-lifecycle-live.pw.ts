@@ -1,0 +1,122 @@
+import { expect, test, type Page } from "@playwright/test";
+import { openPrivateBrowser } from "./private-browser";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
+
+const shots = process.env.EZ_TERMINAL_SCREENSHOTS;
+
+async function shot(page: Page, name: string) {
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: join(shots, name + ".png") });
+  }
+}
+
+async function type(page: Page, text: string) {
+  await page.locator(".xterm:visible").first().click();
+  await page.keyboard.type(text + "\n");
+}
+
+test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료는 다시 시작할 수 있다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
+  test.setTimeout(120000);
+  const { root, base, post } = await openPrivateBrowser(page);
+  const dir = mkdtempSync(join(root, "test-workspaces/terminal-"));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const project = await post("/api/projects", { directory: dir });
+  const title = "터미널 수명 " + project.id;
+  const { providers } = await (await page.request.get(base + "/api/state")).json();
+  await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
+  await page.getByText(title, { exact: true }).first().click();
+  const panel = page.locator("#right-sidebar");
+  const terminals = project.workspaces[0].id;
+  const list = async () =>
+    (await (await page.request.get(base + "/api/workspaces/" + terminals + "/terminals")).json()).items as { status: string }[];
+  const tabs = () => page.getByRole("button", { name: /^터미널 \d+ 닫기$/ });
+  const empty = () => page.getByText("열려 있는 터미널이 없습니다.");
+
+  const openTerminalTab = async () => {
+    if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+    await panel.getByRole("tab", { name: "터미널", exact: true }).click();
+  };
+  await openTerminalTab();
+  await expect(empty()).toBeVisible();
+  await shot(page, "desktop-empty");
+
+  // exit 0 closes the tab by itself, and the Daemon forgets it.
+  await panel.getByRole("button", { name: "새 터미널 열기" }).click();
+  await expect(tabs()).toHaveCount(1);
+  await type(page, "exit 0");
+  await expect(tabs()).toHaveCount(0);
+  await expect(empty()).toBeVisible();
+  await expect.poll(async () => (await list()).length).toBe(0);
+
+  // A non-zero exit keeps the tab with restart and close actions.
+  await panel.getByRole("button", { name: "새 터미널 열기" }).click();
+  await expect(tabs()).toHaveCount(1);
+  await shot(page, "desktop-running");
+  await type(page, "exit 3");
+  const ended = panel.getByRole("status").filter({ hasText: "종료됨 (코드 3)" });
+  await expect(ended).toBeVisible();
+  await expect(tabs()).toHaveCount(1);
+  await shot(page, "desktop-ended");
+  await ended.getByRole("button", { name: "다시 시작" }).click();
+  await expect(panel.getByRole("status")).toHaveCount(0);
+  await expect(tabs()).toHaveCount(1);
+  await expect.poll(async () => (await list()).map((t) => t.status)).toEqual(["running"]);
+
+  // The close button removes a running tab immediately and it stays gone after reload.
+  await tabs().first().click();
+  await expect(tabs()).toHaveCount(0);
+  await expect.poll(async () => (await list()).length).toBe(0);
+  await page.reload();
+  await page.getByText(title, { exact: true }).first().click();
+  await openTerminalTab();
+  await expect(empty()).toBeVisible();
+  await expect(tabs()).toHaveCount(0);
+
+  // Dark and light themes keep the ended state readable.
+  for (const scheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await panel.getByRole("button", { name: "새 터미널 열기" }).click();
+    await expect(tabs()).toHaveCount(1);
+    await type(page, "exit 3");
+    await expect(panel.getByRole("status").filter({ hasText: "종료됨 (코드 3)" })).toBeVisible();
+    await shot(page, "desktop-ended-" + scheme);
+    await panel.getByRole("status").getByRole("button", { name: "닫기", exact: true }).click();
+    await expect(tabs()).toHaveCount(0);
+  }
+
+  // The sidebar and the bottom dock are separate instances: a close in one leaves no stale tab in the other.
+  await panel.getByRole("button", { name: "새 터미널 열기" }).click();
+  await expect(tabs()).toHaveCount(1);
+  await panel.getByRole("button", { name: "새 터미널", exact: true }).click();
+  await expect(tabs()).toHaveCount(2);
+  await page.getByRole("button", { name: "하단 도킹" }).click();
+  await expect(tabs()).toHaveCount(2);
+  await tabs().first().click();
+  await expect(tabs()).toHaveCount(1);
+  await expect.poll(async () => (await list()).length).toBe(1);
+  await page.getByRole("button", { name: "우측으로" }).click();
+  await openTerminalTab();
+  await expect(tabs()).toHaveCount(1);
+  await tabs().first().click();
+  await expect(tabs()).toHaveCount(0);
+  await expect.poll(async () => (await list()).length).toBe(0);
+
+  // Mobile sheet.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
+  await page.getByRole("tab", { name: "터미널", exact: true }).click();
+  await expect(empty()).toBeVisible();
+  await shot(page, "mobile-empty");
+  await page.getByRole("button", { name: "새 터미널 열기" }).click();
+  await expect(tabs()).toHaveCount(1);
+  await shot(page, "mobile-running");
+  await type(page, "exit 3");
+  await expect(page.getByRole("status").filter({ hasText: "종료됨 (코드 3)" })).toBeVisible();
+  await shot(page, "mobile-ended");
+  await tabs().first().click();
+  await expect(tabs()).toHaveCount(0);
+  await expect.poll(async () => (await list()).length).toBe(0);
+});

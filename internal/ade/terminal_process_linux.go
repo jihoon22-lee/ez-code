@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,9 @@ type terminalProcess interface {
 	Resize(cols, rows uint16) error
 	Close() error
 	Wait() (int, error)
+	// Cleanup retries killing the processes a failed terminal left behind. It
+	// returns nil only when every one of them is confirmed gone.
+	Cleanup() error
 }
 
 type workspacePTY struct {
@@ -40,12 +44,28 @@ type workspacePTY struct {
 	closeErr  error
 	waitErr   error
 	exit      int
+
+	survivorMu sync.Mutex
+	survivors  []terminalSurvivor
+	unknown    bool // the helper left no report of what it could not clean up
 }
 
 type terminalHelperStatus struct {
 	Ready   bool   `json:"ready,omitempty"`
 	Exit    *int   `json:"exit,omitempty"`
 	Failure string `json:"failure,omitempty"`
+	// Survivors lists processes still alive when cleanup gave up. The start
+	// time keeps a reused PID from matching an unrelated process.
+	Survivors []terminalSurvivor `json:"survivors,omitempty"`
+	// Scanned is true when the helper could read /proc, so an empty Survivors
+	// list means nothing was left rather than that nothing could be checked.
+	Scanned bool `json:"scanned,omitempty"`
+}
+
+type terminalSurvivor struct {
+	PID   int    `json:"pid"`
+	Start string `json:"start"`
+	Name  string `json:"name,omitempty"`
 }
 
 const (
@@ -215,11 +235,14 @@ func (p *workspacePTY) Wait() (int, error) {
 		var receipt terminalHelperStatus
 		if decodeErr := p.decoder.Decode(&receipt); decodeErr != nil || receipt.Exit == nil {
 			p.waitErr = errors.New("terminal helper did not report shell exit")
+			p.unknown = true
 			return
 		}
 		p.exit = *receipt.Exit
 		if receipt.Failure != "" {
 			p.waitErr = errors.New("terminal descendant cleanup is unconfirmed")
+			p.survivors = dedupeTerminalSurvivors(receipt.Survivors)
+			p.unknown = !receipt.Scanned
 			return
 		}
 		if p.helper.ProcessState == nil || p.helper.ProcessState.ExitCode() != p.exit {
@@ -227,6 +250,144 @@ func (p *workspacePTY) Wait() (int, error) {
 		}
 	})
 	return p.exit, p.waitErr
+}
+
+// Cleanup finishes what the helper could not: it re-signals every recorded
+// survivor and every live descendant of a confirmed survivor. A process is only
+// signalled through a pidfd after its PID and start time were re-checked.
+func (p *workspacePTY) Cleanup() error {
+	p.survivorMu.Lock()
+	defer p.survivorMu.Unlock()
+	if p.unknown {
+		return errTerminalUnconfirmable
+	}
+	p.survivors = terminateTerminalSurvivors(p.survivors)
+	if len(p.survivors) == 0 {
+		return nil
+	}
+	names := make([]string, len(p.survivors))
+	for i, survivor := range p.survivors {
+		names[i] = strconv.Itoa(survivor.PID)
+		if survivor.Name != "" {
+			names[i] += " " + survivor.Name
+		}
+	}
+	return fmt.Errorf("%w: 프로세스 %d개(PID %s)가 종료되지 않았습니다", errTerminalCleanup, len(p.survivors), strings.Join(names, ", "))
+}
+
+func dedupeTerminalSurvivors(list []terminalSurvivor) []terminalSurvivor {
+	seen := map[terminalSurvivor]bool{}
+	out := list[:0:0]
+	for _, survivor := range list {
+		key := terminalSurvivor{PID: survivor.PID, Start: survivor.Start}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, survivor)
+		}
+	}
+	return out
+}
+
+// terminateTerminalSurvivors returns the survivors that are still alive after
+// several rounds of expanding to confirmed descendants and sending SIGKILL.
+func terminateTerminalSurvivors(known []terminalSurvivor) []terminalSurvivor {
+	for round := 0; round < 3; round++ {
+		table, ok := terminalProcessTable()
+		if !ok {
+			return known
+		}
+		live := expandTerminalSurvivors(table, known)
+		if len(live) == 0 {
+			return nil
+		}
+		for _, survivor := range live {
+			signalTerminalSurvivor(survivor)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && slices.ContainsFunc(live, terminalSurvivorAlive) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		known = slices.DeleteFunc(live, func(survivor terminalSurvivor) bool { return !terminalSurvivorAlive(survivor) })
+		if len(known) == 0 {
+			return nil
+		}
+	}
+	return known
+}
+
+// expandTerminalSurvivors keeps the known survivors that still match their
+// identity in the snapshot, then adds every live descendant of those.
+func expandTerminalSurvivors(table map[int]terminalChildIdentity, known []terminalSurvivor) []terminalSurvivor {
+	children := map[int][]int{}
+	for pid, identity := range table {
+		children[identity.parent] = append(children[identity.parent], pid)
+	}
+	var live []terminalSurvivor
+	seen := map[int]bool{}
+	var visit func(pid int)
+	visit = func(pid int) {
+		for _, child := range children[pid] {
+			identity := table[child]
+			if seen[child] || identity.state == 'Z' || identity.state == 'X' {
+				continue
+			}
+			seen[child] = true
+			live = append(live, terminalSurvivor{PID: child, Start: identity.start, Name: identity.name})
+			visit(child)
+		}
+	}
+	for _, survivor := range known {
+		identity, ok := table[survivor.PID]
+		if !ok || identity.start != survivor.Start || identity.state == 'Z' || identity.state == 'X' || seen[survivor.PID] {
+			continue
+		}
+		seen[survivor.PID] = true
+		live = append(live, terminalSurvivor{PID: survivor.PID, Start: survivor.Start, Name: identity.name})
+		visit(survivor.PID)
+	}
+	return live
+}
+
+func signalTerminalSurvivor(survivor terminalSurvivor) {
+	if !terminalSurvivorAlive(survivor) {
+		return
+	}
+	fd, err := unix.PidfdOpen(survivor.PID, 0)
+	if err != nil {
+		return
+	}
+	defer unix.Close(fd)
+	if terminalSurvivorAlive(survivor) {
+		_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+	}
+}
+
+func terminalSurvivorAlive(survivor terminalSurvivor) bool {
+	child, err := terminalChild(survivor.PID)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return child.start == survivor.Start && child.state != 'Z' && child.state != 'X'
+}
+
+// terminalProcessTable snapshots every process identity. ok is false when /proc
+// could not be read, in which case nothing can be concluded.
+func terminalProcessTable() (map[int]terminalChildIdentity, bool) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, false
+	}
+	table := map[int]terminalChildIdentity{}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		if identity, err := terminalChild(pid); err == nil {
+			table[pid] = identity
+		}
+	}
+	return table, true
 }
 
 func validUserShell(path string) bool {
@@ -352,13 +513,15 @@ func RunTerminalHelper() int {
 	}
 	if shutdownErr != nil || shell.ProcessState == nil {
 		unknown := -1
-		_ = report.Encode(terminalHelperStatus{Exit: &unknown, Failure: "cleanup"})
+		survivors, scanned := terminalDescendants(os.Getpid())
+		_ = report.Encode(terminalHelperStatus{Exit: &unknown, Failure: "cleanup", Survivors: survivors, Scanned: scanned})
 		return 125
 	}
 	exit := terminalShellExit(shell.ProcessState)
 	result := terminalHelperStatus{Exit: &exit}
 	if err := terminateTerminalChildren(os.Getpid()); err != nil {
 		result.Failure = "cleanup"
+		result.Survivors, result.Scanned = terminalDescendants(os.Getpid())
 	}
 	_ = report.Encode(result)
 	return exit
@@ -420,6 +583,8 @@ func terminalShellExit(state *os.ProcessState) int {
 type terminalChildIdentity struct {
 	parent int
 	start  string
+	state  byte
+	name   string
 }
 
 func terminalChild(pid int) (terminalChildIdentity, error) {
@@ -428,6 +593,10 @@ func terminalChild(pid int) (terminalChildIdentity, error) {
 		return terminalChildIdentity{}, err
 	}
 	end := strings.LastIndexByte(string(data), ')')
+	name := ""
+	if open := strings.IndexByte(string(data), '('); open >= 0 && open < end {
+		name = string(data[open+1 : end])
+	}
 	if end < 0 {
 		return terminalChildIdentity{}, errors.New("process identity is malformed")
 	}
@@ -436,7 +605,7 @@ func terminalChild(pid int) (terminalChildIdentity, error) {
 		return terminalChildIdentity{}, errors.New("process identity is missing")
 	}
 	parent, err := strconv.Atoi(parts[1])
-	return terminalChildIdentity{parent: parent, start: parts[19]}, err
+	return terminalChildIdentity{parent: parent, start: parts[19], state: parts[0][0], name: name}, err
 }
 
 func terminateTerminalChildren(parent int) error {
@@ -474,6 +643,21 @@ func terminateTerminalChildren(parent int) error {
 		// Reaping a direct child may expose its children as new adoptees.
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// terminalDescendants lists every live process below root, however deep. scanned
+// is false when /proc could not be read.
+func terminalDescendants(root int) (survivors []terminalSurvivor, scanned bool) {
+	table, ok := terminalProcessTable()
+	if !ok {
+		return nil, false
+	}
+	for _, survivor := range expandTerminalSurvivors(table, []terminalSurvivor{{PID: root, Start: table[root].start}}) {
+		if survivor.PID != root {
+			survivors = append(survivors, survivor)
+		}
+	}
+	return survivors, true
 }
 
 func signalTerminalChild(parent, pid int) error {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -105,6 +106,20 @@ func (s *State) terminalTarget(w http.ResponseWriter, r *http.Request, epoch str
 }
 
 func terminalActionError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errTerminalUnconfirmable) {
+		http.Error(w, "남은 프로세스를 확인할 수 없어 닫을 수 없습니다. Daemon을 다시 시작하면 정리됩니다.", http.StatusConflict)
+		return
+	}
+	if errors.Is(err, errTerminalCleanup) {
+		detail := strings.TrimPrefix(err.Error(), errTerminalCleanup.Error())
+		detail = strings.TrimPrefix(detail, ": ")
+		message := "터미널 정리를 확인하지 못했습니다."
+		if detail != "" {
+			message += " " + detail + ". 잠시 후 다시 시도하세요."
+		}
+		http.Error(w, message, http.StatusConflict)
+		return
+	}
 	if errors.Is(err, errTerminalClosed) {
 		http.Error(w, "터미널이 종료되었거나 닫히는 중입니다.", http.StatusConflict)
 		return
@@ -167,7 +182,7 @@ func (s *State) closeTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if err := terminal.stop(); err != nil {
+	if err := s.terminals.dismiss(terminal); err != nil {
 		terminalActionError(w, err)
 		return
 	}
