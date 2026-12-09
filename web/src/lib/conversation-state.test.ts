@@ -1,0 +1,273 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  applyHistoryHead,
+  buildDisplayMessages,
+  EMPTY_OVERLAY,
+  expireUnmatchedCommands,
+  mergeOlderPage,
+  overlayIsEmpty,
+  overlayWithReasoning,
+  overlayWithText,
+  overlayWithTool,
+  reconcilePending,
+  receiptOutcome,
+  retireOverlay,
+  type PendingPrompt,
+} from "./conversation-state";
+import { createCoalescedTask, createThrottle } from "./coalesce";
+import { groupMessagesIntoTurns } from "./turn-grouping";
+import type { Message } from "./types";
+
+const NO_ALIASES: ReadonlyMap<string, string> = new Map();
+
+function pending(over: Partial<PendingPrompt> = {}): PendingPrompt {
+  return {
+    key: "pending:r1",
+    requestId: "r1",
+    text: "두 번째 질문",
+    parts: [],
+    state: "sending",
+    matchById: true,
+    baselineUserIds: ["u1"],
+    seq: 10,
+    steer: false,
+    ...over,
+  };
+}
+
+const firstTurn: Message[] = [
+  { id: "u1", role: "user", text: "첫 질문" },
+  { id: "a1", role: "assistant", text: "첫 답변", finish: "stop" },
+];
+
+function keys(list: Message[]) {
+  return groupMessagesIntoTurns(list).map((t) => `${t.kind}:${t.key}`);
+}
+
+describe("optimistic prompt bubble", () => {
+  it("renders a sending prompt immediately after canonical history", () => {
+    const list = buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [pending()], NO_ALIASES);
+    expect(list.map((m) => m.id)).toEqual(["u1", "a1", "pending:r1"]);
+    expect(list[2]).toMatchObject({ role: "user", text: "두 번째 질문", pending: "sending", clientKey: "pending:r1" });
+  });
+
+  it("keeps the same render key when the canonical message replaces the bubble", () => {
+    const sent = pending({ state: "accepted", messageId: "msg_2" });
+    const before = keys(buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [sent], NO_ALIASES));
+    const canonical: Message[] = [...firstTurn, { id: "msg_2", role: "user", text: "두 번째 질문" }];
+
+    // Same render, before the store has reconciled: no duplicate, same key.
+    const racing = buildDisplayMessages(canonical, EMPTY_OVERLAY, [sent], NO_ALIASES);
+    expect(racing.map((m) => m.id)).toEqual(["u1", "a1", "msg_2"]);
+    expect(keys(racing)).toEqual(before);
+    expect(racing[2].pending).toBeUndefined();
+
+    const { remaining, aliases } = reconcilePending([sent], canonical);
+    expect(remaining).toEqual([]);
+    expect(aliases).toEqual([["msg_2", "pending:r1"]]);
+    const after = buildDisplayMessages(canonical, EMPTY_OVERLAY, remaining, new Map(aliases));
+    expect(keys(after)).toEqual(before);
+    expect(groupMessagesIntoTurns(after)[2].id).toBe("msg_2");
+  });
+
+  it("resolves a prompt whose history arrives before its receipt", () => {
+    const sending = pending({ state: "sending" });
+    const canonical: Message[] = [...firstTurn, { id: "msg_2", role: "user", text: "두 번째 질문" }];
+    const { remaining, aliases } = reconcilePending([sending], canonical);
+    expect(remaining).toEqual([]);
+    expect(aliases).toEqual([["msg_2", "pending:r1"]]);
+    const other: Message[] = [...firstTurn, { id: "msg_3", role: "user", text: "다른 탭의 질문" }];
+    expect(reconcilePending([sending], other).remaining).toEqual([sending]);
+  });
+
+  it("shows a failed prompt with its error and keeps it until the user acts", () => {
+    const failed = pending({ state: "failed", error: "Provider 상태가 변경되었습니다." });
+    const list = buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [failed], NO_ALIASES);
+    expect(list[2]).toMatchObject({ pending: "failed", pendingError: "Provider 상태가 변경되었습니다." });
+    expect(reconcilePending([failed], firstTurn).remaining).toEqual([failed]);
+  });
+
+  it("parses the prompt receipt body", () => {
+    expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "accepted" })).toEqual({ state: "accepted", messageId: "msg_1" });
+    expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "uncertain" })).toEqual({ state: "uncertain", messageId: "msg_1" });
+    expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "rejected" })).toMatchObject({ state: "failed" });
+    expect(receiptOutcome(undefined)).toEqual({ state: "accepted" });
+    expect(receiptOutcome({ messageID: "not-a-message" })).toEqual({ state: "accepted" });
+  });
+
+  it("matches commands and ID-less receipts to the first new user message, then expires them after the run", () => {
+    const command = pending({ key: "pending:c", requestId: "c", text: "/compact", matchById: false, state: "accepted" });
+    const steer = pending({ key: "pending:s", requestId: "s", messageId: "msg_s", state: "accepted", seq: 11 });
+    const canonical: Message[] = [...firstTurn, { id: "msg_x", role: "user", text: "Summarize the conversation" }];
+    const { remaining, aliases } = reconcilePending([command, steer], canonical);
+    expect(aliases).toEqual([["msg_x", "pending:c"]]);
+    expect(remaining).toEqual([steer]);
+
+    const lost = pending({ key: "pending:c2", requestId: "c2", matchById: false, state: "accepted", seq: 3 });
+    expect(expireUnmatchedCommands([lost, steer], 5)).toEqual([steer]);
+    expect(expireUnmatchedCommands([lost], 2)).toEqual([lost]);
+  });
+});
+
+describe("live overlay placement", () => {
+  it("places a steer after the live output and its answer after the steer", () => {
+    let overlay = overlayWithText(EMPTY_OVERLAY, "a1", "첫 답변 진행 중", false, { seq: 5, run: 1 });
+    const steer = pending({ state: "accepted", messageId: "msg_s", steer: true, seq: 6 });
+    overlay = overlayWithText(overlay, "a2", "지시를 반영합니다", false, { seq: 7, run: 1 });
+    const canonical: Message[] = [{ id: "u1", role: "user", text: "첫 질문" }];
+    const list = buildDisplayMessages(canonical, overlay, [steer], NO_ALIASES);
+    expect(list.map((m) => m.id)).toEqual(["u1", "a1", "pending:r1", "a2"]);
+    expect(list[2]).toMatchObject({ pending: "accepted", pendingSteer: true });
+  });
+
+  it("never merges a live answer into the previous turn across a pending prompt", () => {
+    const overlay = overlayWithText(EMPTY_OVERLAY, "a2", "두 번째 답변", false, { seq: 11, run: 2 });
+    const list = buildDisplayMessages(firstTurn, overlay, [pending({ state: "accepted", messageId: "msg_2" })], NO_ALIASES);
+    expect(keys(list)).toEqual(["user:u1", "assistant:a1", "user:pending:r1", "assistant:a2"]);
+  });
+
+  it("starts a new turn for a live answer of a new run even without a local prompt (queue drain)", () => {
+    const overlay = overlayWithText(EMPTY_OVERLAY, "a2", "대기열 답변", false, { seq: 11, run: 2 });
+    const live = buildDisplayMessages(firstTurn, overlay, [], NO_ALIASES);
+    expect(keys(live)).toEqual(["user:u1", "assistant:a1", "assistant:a2"]);
+    const landed: Message[] = [...firstTurn, { id: "u2", role: "user", text: "대기열 후속" }, { id: "a2", role: "assistant", text: "" }];
+    expect(keys(buildDisplayMessages(landed, overlay, [], NO_ALIASES))).toEqual(["user:u1", "assistant:a1", "user:u2", "assistant:a2"]);
+  });
+
+  it("keeps multi-step messages of one run in a single turn", () => {
+    let overlay = overlayWithText(EMPTY_OVERLAY, "a1", "파일을 읽겠습니다", false, { seq: 3, run: 1 });
+    overlay = overlayWithText(overlay, "a2", "완료했습니다", false, { seq: 4, run: 1 });
+    const canonical: Message[] = [
+      { id: "u1", role: "user", text: "첫 질문" },
+      { id: "a1", role: "assistant", text: "" },
+    ];
+    expect(keys(buildDisplayMessages(canonical, overlay, [], NO_ALIASES))).toEqual(["user:u1", "assistant:a1"]);
+    const turns = groupMessagesIntoTurns(buildDisplayMessages(canonical, overlay, [], NO_ALIASES));
+    expect(turns[1].kind === "assistant" && turns[1].text).toBe("파일을 읽겠습니다\n\n완료했습니다");
+  });
+
+  it("keeps earlier streamed messages of a run when the next message starts", () => {
+    let overlay = overlayWithText(EMPTY_OVERLAY, "a1", "첫 단계", false, { seq: 3, run: 1 });
+    overlay = overlayWithText(overlay, "a2", "둘", false, { seq: 4, run: 1 });
+    const canonical: Message[] = [
+      { id: "u1", role: "user", text: "첫 질문" },
+      { id: "a1", role: "assistant", text: "" },
+      { id: "a2", role: "assistant", text: "" },
+    ];
+    const list = buildDisplayMessages(canonical, overlay, [], NO_ALIASES);
+    expect(list.map((m) => m.text)).toEqual(["첫 질문", "첫 단계", "둘"]);
+  });
+
+  it("attaches live reasoning and tools to the streaming message", () => {
+    let overlay = overlayWithText(EMPTY_OVERLAY, "a1", "실행", false, { seq: 3, run: 1 });
+    overlay = overlayWithReasoning(overlay, "a1", "생각 중", { seq: 3, run: 1 });
+    overlay = overlayWithTool(overlay, { key: "s", messageID: "a1", call: "c1", name: "bash", status: "running", summary: "ls" }, { seq: 3, run: 1 });
+    const list = buildDisplayMessages([{ id: "u1", role: "user", text: "q" }], overlay, [], NO_ALIASES);
+    expect(list[1].parts?.map((p) => p.kind)).toEqual(["reasoning", "tool"]);
+    expect(list[1].parts?.[1]).toMatchObject({ call: "c1", status: "running", title: "ls" });
+  });
+});
+
+describe("run completion", () => {
+  const live = overlayWithText(EMPTY_OVERLAY, "a1", "완성된 긴 답변입니다", false, { seq: 3, run: 1 });
+  const question: Message = { id: "u1", role: "user", text: "q" };
+
+  it("keeps the overlay while canonical text is stale and never shrinks the transcript", () => {
+    const stale: Message[] = [question, { id: "a1", role: "assistant", text: "" }];
+    const kept = retireOverlay(live, stale);
+    expect(overlayIsEmpty(kept)).toBe(false);
+    expect(buildDisplayMessages(stale, kept, [], NO_ALIASES)[1].text).toBe("완성된 긴 답변입니다");
+  });
+
+  it("drops the overlay once canonical text is complete, without duplicates", () => {
+    const fresh: Message[] = [question, { id: "a1", role: "assistant", text: "완성된 긴 답변입니다", finish: "stop" }];
+    const retired = retireOverlay(live, fresh);
+    expect(overlayIsEmpty(retired)).toBe(true);
+    const list = buildDisplayMessages(fresh, retired, [], NO_ALIASES);
+    expect(list.map((m) => m.id)).toEqual(["u1", "a1"]);
+    expect(list[1].text).toBe("완성된 긴 답변입니다");
+  });
+
+  it("retires tools once canonical history has them in a final state", () => {
+    const tooled = overlayWithTool(EMPTY_OVERLAY, { key: "s", messageID: "a1", call: "c1", name: "bash", status: "completed" }, { seq: 3, run: 1 });
+    const canonical: Message[] = [question, { id: "a1", role: "assistant", text: "", parts: [{ id: "p", kind: "tool", call: "c1", status: "completed" }] }];
+    expect(overlayIsEmpty(retireOverlay(tooled, canonical))).toBe(true);
+    const running: Message[] = [question, { id: "a1", role: "assistant", text: "", parts: [{ id: "p", kind: "tool", call: "c1", status: "running" }] }];
+    expect(overlayIsEmpty(retireOverlay(tooled, running))).toBe(false);
+  });
+});
+
+describe("history pages", () => {
+  const prev = { messages: firstTurn, olderCursor: "older-1" };
+
+  it("keeps the last loaded conversation on an offline response", () => {
+    const next = applyHistoryHead(prev, { messages: [], offline: true });
+    expect(next).toEqual({ messages: firstTurn, olderCursor: "older-1", offline: true });
+  });
+
+  it("keeps older pages when the head page refreshes", () => {
+    const loaded = { messages: [{ id: "o1", role: "user", text: "old" } as Message, ...firstTurn], olderCursor: "older-0" };
+    const head = applyHistoryHead(loaded, { messages: [firstTurn[1], { id: "u2", role: "user", text: "new" }], older: "head-older" });
+    expect(head.messages.map((m) => m.id)).toEqual(["o1", "u1", "a1", "u2"]);
+    expect(head.olderCursor).toBe("older-0");
+    expect(head.offline).toBe(false);
+  });
+
+  it("replaces the list when the head page does not overlap", () => {
+    const head = applyHistoryHead(prev, { messages: [{ id: "z", role: "user", text: "z" }], older: "c" });
+    expect(head.messages.map((m) => m.id)).toEqual(["z"]);
+    expect(head.olderCursor).toBe("c");
+  });
+
+  it("removes duplicate IDs from pages", () => {
+    const head = applyHistoryHead({ messages: [], olderCursor: "" }, { messages: [firstTurn[0], firstTurn[1], { ...firstTurn[1], text: "새 답변" }] });
+    expect(head.messages.map((m) => m.id)).toEqual(["u1", "a1"]);
+    expect(head.messages[1].text).toBe("새 답변");
+    const older = mergeOlderPage(head.messages, { messages: [{ id: "o", role: "user", text: "o" }, firstTurn[0]], older: "x" });
+    expect(older.messages.map((m) => m.id)).toEqual(["o", "u1", "a1"]);
+    expect(older.olderCursor).toBe("x");
+  });
+});
+
+describe("fetch coalescing and gap throttling", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("runs one fetch at a time with a single trailing fetch and never aborts", async () => {
+    const started: AbortSignal[] = [];
+    const resolvers: (() => void)[] = [];
+    const task = createCoalescedTask((signal) => {
+      started.push(signal);
+      return new Promise<void>((resolve) => resolvers.push(resolve));
+    });
+    task.request();
+    task.request();
+    task.request();
+    expect(started).toHaveLength(1);
+    resolvers[0]();
+    await vi.runAllTimersAsync();
+    expect(started).toHaveLength(2);
+    expect(started[0].aborted).toBe(false);
+    resolvers[1]();
+    await vi.runAllTimersAsync();
+    expect(started).toHaveLength(2);
+    task.request();
+    task.dispose();
+    expect(started[2].aborted).toBe(true);
+  });
+
+  it("collapses a burst of stream gaps into one leading and one trailing refetch", () => {
+    const fn = vi.fn();
+    const throttle = createThrottle(fn, 1000);
+    for (let i = 0; i < 20; i++) throttle.call();
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1000);
+    expect(fn).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(5000);
+    expect(fn).toHaveBeenCalledTimes(2);
+    throttle.call();
+    throttle.cancel();
+    expect(fn).toHaveBeenCalledTimes(3);
+  });
+});
+
