@@ -603,6 +603,7 @@ export const MessageTurn = memo(function MessageTurn({
   return (
     <article
       data-message-id={turn.id}
+      data-turn-key={turn.key}
       className={cn(
         "group py-3.5 border-b border-border/50 last:border-b-0 rounded-lg transition-colors",
         highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",

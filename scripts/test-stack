@@ -130,7 +130,7 @@ run_stack() (
       EZ_CODE_INSTANCE_ROOT="$external" python3 scripts/external-provider-test.py "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-v2.4.3/opencode"
       ;;
     experience)
-      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     shell)
       EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts editor-live.pw.ts terminal-lifecycle-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
