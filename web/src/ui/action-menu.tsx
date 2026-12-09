@@ -174,9 +174,10 @@ function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
     <>
       <parts.Label
         title={typeof header === "string" ? header : undefined}
-        className="px-2.5 pt-1 pb-1.5 text-[11px] text-dim max-w-[280px] break-words line-clamp-2"
+        className="px-2.5 pt-1 pb-1.5 text-[11px] text-dim max-w-[280px] break-words"
       >
-        {header}
+        {/* The clamp sits on an inner box: on a padded one the next line peeks out below the second. */}
+        <span className="block line-clamp-2">{header}</span>
       </parts.Label>
       <parts.Separator className="my-1 h-px bg-border" />
     </>

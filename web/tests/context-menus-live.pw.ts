@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
@@ -17,7 +17,12 @@ const schemes: ("dark" | "light")[] = shots ? ["dark", "light"] : ["dark"];
 // of the shared instance only lists the current test's rows.
 const registered: { base: string; id: string }[] = [];
 test.afterEach(async ({ page }) => {
-  for (const p of registered.splice(0)) await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } });
+  for (const p of registered.splice(0)) {
+    // A running terminal keeps its project registered, and the Daemon caps live terminals.
+    const state = (await (await page.request.get(`${p.base}/api/state`)).json()) as StateSnapshot;
+    for (const workspace of state.projects.find((x) => x.id === p.id)?.workspaces ?? []) await closeTerminals(page, p.base, workspace.id);
+    await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } });
+  }
 });
 
 // The Daemon accepts 10 pairings per minute from one host; this spec pairs a
@@ -263,7 +268,7 @@ for (const scheme of schemes)
   await menu().getByRole("menuitem", { name: "다른 터미널 닫기" }).click();
   // Closing the others asks first, and names how many shells go.
   const confirm = page.getByRole("dialog");
-  await expect(confirm).toContainText("터미널 1개를 닫습니다");
+  await expect(confirm).toContainText("터미널 2에서 실행 중인 작업(서버, 빌드 등)이 끝납니다");
   await s.shot("terminal-close-others-confirm");
   await confirm.getByRole("button", { name: "취소" }).click();
   await expect(closers).toHaveCount(2);
@@ -607,3 +612,126 @@ test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시
   await expect(panel.locator("[data-terminal-id]")).toHaveCount(2);
   await where("[src][Atlas API]");
 });
+
+// The Daemon caps live terminals (4 per workspace, 16 in all); a test that opens
+// many closes them so the shared instance keeps room for the next one.
+async function closeTerminals(page: Page, base: string, workspace: string) {
+  const headers = { Origin: base };
+  const list = await page.request.get(`${base}/api/workspaces/${encodeURIComponent(workspace)}/terminals`, { headers });
+  if (!list.ok()) return;
+  const { epoch, items } = (await list.json()) as { epoch: string; items: { id: string }[] };
+  for (const item of items) {
+    await page.request.delete(`${base}/api/workspaces/${encodeURIComponent(workspace)}/terminals/${item.id}?epoch=${encodeURIComponent(epoch)}`, { headers });
+  }
+}
+
+function controlModel(action: "hold" | "release") {
+  execFileSync("python3", ["-c", `from instance import daemon_request; assert daemon_request("/ipc/test-model/${action}", method="POST")[0] < 300`], {
+    cwd: resolve("../scripts"),
+  });
+}
+
+// "+ 새 터미널" is not part of the scrolling strip: with many tabs and long folder
+// names it stays whole at the end, in the right sidebar and in the bottom dock.
+for (const scheme of schemes)
+  test(`터미널 탭이 많고 폴더 이름이 길어도 새 터미널 버튼은 온전히 보인다${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+    test.setTimeout(180000);
+    const s = await setup(page, scheme);
+    const { a, row, atlas } = s;
+    const longName = "아주-긴-폴더-이름-".repeat(6) + "끝";
+    mkdirSync(join(atlas, "src", longName));
+    const workspace = s.projects[0].workspaces[0].id;
+    try {
+      // The Daemon allows four terminals per workspace.
+      for (const cwd of ["", `src/${longName}`, "src", `src/${longName}`]) {
+        await s.post(`/api/workspaces/${encodeURIComponent(workspace)}/terminals`, { cols: 80, rows: 24, ...(cwd ? { cwd } : {}) });
+      }
+      await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click();
+      const panel = page.locator("#right-sidebar");
+      if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+      await panel.getByRole("tab", { name: "터미널", exact: true }).click();
+      await expect(panel.locator("[data-terminal-id]")).toHaveCount(4);
+      const create = panel.getByRole("button", { name: "새 터미널", exact: true });
+      await expect(create).toBeInViewport({ ratio: 1 });
+      await expect(create).toHaveText(/새 터미널/);
+      // The long folder is cut in the tab and whole in its tooltip.
+      const longTab = panel.locator(`[data-terminal-id][title*="${longName}"]`).first();
+      await expect(longTab).toBeVisible();
+      expect((await longTab.boundingBox())!.width).toBeLessThan(220);
+      await s.shot("terminal-strip-sidebar");
+
+      await panel.getByRole("button", { name: "하단 도킹" }).click();
+      const dock = page.locator("[data-terminal-id]").first().locator("xpath=ancestor::*[contains(@class,'@container/term')][1]");
+      await expect(dock.locator("[data-terminal-id]")).toHaveCount(4);
+      await expect(dock.getByRole("button", { name: "새 터미널", exact: true })).toBeInViewport({ ratio: 1 });
+      await s.shot("terminal-strip-dock");
+    } finally {
+      await closeTerminals(page, s.base, workspace);
+    }
+  });
+
+// Evidence the first review asked for: a disabled 등록 해제 with its reason, a
+// menu of an untitled session, and a very long header.
+for (const scheme of schemes)
+  test(`등록 해제가 막힌 이유, 제목 없는 세션과 긴 제목의 메뉴 머리글${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+    test.setTimeout(180000);
+    const s = await setup(page, scheme);
+    const { a, row, menu, sidebar } = s;
+    const longTitle = "아주 긴 제목의 세션입니다 ".repeat(5).trim(); // the Daemon caps a title at 240 bytes
+    const longKey = (await s.post("/api/sessions", {
+      project: s.projects[1].id,
+      workspace: s.projects[1].workspaces[0].id,
+      provider: (await s.state()).providers[0].id,
+      model: "demo/demo",
+      agent: "build",
+      title: longTitle,
+    })).key;
+    await page.reload();
+    await expect(row(longKey)).toBeVisible();
+    await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === longKey)?.attention.known, { timeout: 30000 }).toBe(true);
+    await row(longKey).click({ button: "right", position: { x: 60, y: 8 } });
+    const header = menu().locator("[role=presentation], [role=group], div").filter({ hasText: longTitle.slice(0, 20) }).first();
+    await expect(header).toBeVisible();
+    await s.shot("menu-long-header");
+    await page.keyboard.press("Escape");
+
+    // A session the Daemon has not titled yet: the Daemon names it "새 세션", and the menu always has a name.
+    const untitledKey = (await s.post("/api/sessions", {
+      project: s.projects[1].id,
+      workspace: s.projects[1].workspaces[0].id,
+      provider: (await s.state()).providers[0].id,
+      model: "demo/demo",
+      agent: "build",
+    })).key;
+    await page.reload();
+    await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === untitledKey)?.attention.known, { timeout: 30000 }).toBe(true);
+    await row(untitledKey).click({ button: "right", position: { x: 60, y: 8 } });
+    await expect(menu()).toHaveAttribute("aria-label", /.+/);
+    await s.shot("menu-untitled-session");
+    await page.keyboard.press("Escape");
+
+    // A running session blocks 등록 해제 and says why.
+    controlModel("hold");
+    try {
+      const sent = await page.request.post(s.base + `/api/sessions/${encodeURIComponent(a)}/prompt`, { headers: { Origin: s.base }, data: { text: "오래 걸리는 요청" } });
+      expect(sent.ok()).toBeTruthy();
+      await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === a)?.status, { timeout: 30000 }).toBe("running");
+      // The sidebar learns of the run from the event stream a moment after the Daemon does.
+      const unregister = menu().getByRole("menuitem", { name: /등록 해제/ });
+      await expect(async () => {
+        await sidebar.getByRole("button", { name: /Atlas API/ }).last().click({ button: "right" });
+        await expect(unregister).toHaveAttribute("aria-disabled", "true", { timeout: 1500 });
+      }).toPass({ timeout: 20000 });
+      await expect(unregister).toContainText("실행 중인 작업이 1개 있습니다");
+      await s.shot("project-menu-unregister-blocked");
+      await page.keyboard.press("Escape");
+      // While it runs, the session's own entries say what they cannot do.
+      await row(a).click({ button: "right", position: { x: 60, y: 8 } });
+      await expect(menu().getByRole("menuitem", { name: "세션 분기" })).toContainText("분기할 수 없습니다");
+      await page.keyboard.press("Escape");
+    } finally {
+      controlModel("release");
+    }
+  });
