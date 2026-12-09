@@ -252,13 +252,13 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(right.locator(`[data-session-key="${d}"]`)).toBeVisible();
   await expect(left.locator(`[data-session-key="${kid2}"]`)).toBeVisible();
 
-  // "패널 닫기" merges the pane's tabs into the other one; an unsent draft
+  // "분할 해제 (탭 유지)" merges the pane's tabs into the other one; an unsent draft
   // (kept per session key) survives the move.
   await right.locator(`[data-session-key="${d}"] textarea`).fill("패널을 닫아도 남는 초안");
   // It lives in the ⋯ menu (no look-alike icon next to the tools toggle).
   await expect(right.getByRole("button", { name: /패널 닫기/ })).toHaveCount(0);
   await right.getByRole("button", { name: "탭 작업" }).click();
-  await page.getByRole("menuitem", { name: /패널 닫기/ }).click();
+  await page.getByRole("menuitem", { name: /분할 해제/ }).click();
   await expect(right).toHaveCount(0);
   const single = page.getByRole("group", { name: "세션 패널" });
   await expect(tabs(single)).toHaveCount(3);
