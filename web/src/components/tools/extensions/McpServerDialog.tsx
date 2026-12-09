@@ -20,6 +20,9 @@ import { Modal } from "../../../ui/dialog";
 import { Button, Input } from "../../../ui/primitives";
 import { McpToolList } from "./McpToolList";
 
+/** Changes that ask first while sessions run. */
+export type McpChange = "off" | "edit" | "delete";
+
 export function McpServerDialog({
   open,
   onOpenChange,
@@ -34,7 +37,7 @@ export function McpServerDialog({
   /** Must be a stable snapshot: a new object resets the form. */
   editing?: { name: string; definition: McpDefinitionView };
   /** Confirms replacing a server that running sessions may be using. */
-  ask: (name: string, what: string) => AskImpact;
+  ask: (name: string, action: McpChange) => AskImpact;
   onSaved: (providerId: string, name: string, apply?: ApplyResult) => void;
 }) {
   const creating = !editing;
@@ -97,7 +100,7 @@ export function McpServerDialog({
         "PUT",
         providerPath(providerId, "mcp", form.name),
         { ...mcpPayload(form), ...(creating ? { create: true } : {}) },
-        ask(form.name, "바꾸기"),
+        ask(form.name, "edit"),
       );
       if (!res) return;
       onSaved(providerId, form.name, res.apply);

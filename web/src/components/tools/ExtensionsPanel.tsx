@@ -12,7 +12,7 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, EmptyState, Select } from "../../ui/primitives";
 import { useImpactDialog } from "./extensions/ImpactDialog";
 import { McpServerCard } from "./extensions/McpServerCard";
-import { McpServerDialog } from "./extensions/McpServerDialog";
+import { McpServerDialog, type McpChange } from "./extensions/McpServerDialog";
 import { SkillEditDialog, SkillViewDialog } from "./extensions/SkillDialogs";
 
 const mcpPollDelay = 3000;
@@ -165,14 +165,20 @@ export function ExtensionsPanel({
     if (providerId === scopeRef.current.split("\u0000")[1]) void load();
   }
 
-  const askMcpChange = (name: string, what: string) =>
-    impact.ask(`${name} 서버를 ${what}할까요?`, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 작업의 도구 호출이 실패할 수 있습니다.", what);
+  const askMcpChange = (name: string, action: McpChange) => {
+    const [title, label] = {
+      off: [`${name} 서버를 끌까요?`, "끄기"],
+      edit: [`${name} 서버 설정을 바꿀까요?`, "바꾸기"],
+      delete: [`${name} 서버를 삭제할까요?`, "삭제"],
+    }[action];
+    return impact.ask(title, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 작업의 도구 호출이 실패할 수 있습니다.", label);
+  };
 
   async function toggle(name: string, enabled: boolean) {
     const providerId = selectedId;
     setToggling(name);
     try {
-      const res = await sendWithConfirmation<{ apply?: ApplyResult }>("PATCH", providerPath(providerId, "mcp", name), { enabled }, askMcpChange(name, "끄기"));
+      const res = await sendWithConfirmation<{ apply?: ApplyResult }>("PATCH", providerPath(providerId, "mcp", name), { enabled }, askMcpChange(name, "off"));
       if (res) afterSave(providerId, `${name} 서버를 ${enabled ? "켜고" : "끄고"}`, res.apply);
     } catch (err) {
       toast("서버 설정을 바꾸지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
@@ -466,7 +472,7 @@ export function ExtensionsPanel({
           if (!name) return;
           const providerId = selectedId;
           try {
-            const res = await sendWithConfirmation<{ apply?: ApplyResult }>("DELETE", providerPath(providerId, "mcp", name), undefined, askMcpChange(name, "삭제"));
+            const res = await sendWithConfirmation<{ apply?: ApplyResult }>("DELETE", providerPath(providerId, "mcp", name), undefined, askMcpChange(name, "delete"));
             if (res) afterSave(providerId, `${name} 서버를 삭제하고`, res.apply);
           } catch (err) {
             toast("서버를 삭제하지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);

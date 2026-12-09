@@ -95,7 +95,11 @@ describe("MCP form with stored secrets", () => {
     expect(validateMcpForm({ ...remote(), url: "https://other.example.test/mcp", headers: [{ key: "Authorization", value: "Bearer t", stored: true }] }, false)).toEqual({});
     const local = mcpFormFromDefinition("gh", { type: "local", command: ["gh-mcp"], environment: ["TOKEN"] });
     expect(validateMcpForm({ ...local, command: "other-mcp" }, false).row0).toContain("실행 명령이 바뀌어");
-    expect(validateMcpForm({ ...local, command: "gh-mcp --verbose" }, false)).toEqual({});
+    expect(validateMcpForm({ ...local, command: "gh-mcp" }, false)).toEqual({});
+    // The launcher alone is not the destination: a new package asks again.
+    const npx = mcpFormFromDefinition("pkg", { type: "local", command: ["npx", "-y", "@good/server"], environment: ["TOKEN"] });
+    expect(validateMcpForm({ ...npx, command: "npx -y @other/pkg" }, false).row0).toContain("실행 명령이 바뀌어");
+    expect(validateMcpForm(npx, false)).toEqual({});
   });
 
   it("never lets the mask become a value", () => {

@@ -9,6 +9,11 @@ const fixture = resolve("../scripts/mcp-fixture-server.py");
 async function shot(page: Page, name: string) {
   if (!shots) return;
   mkdirSync(shots, { recursive: true });
+  // Toasts from earlier steps of the spec would cover the state being shown.
+  const close = page.getByRole("button", { name: "알림 닫기" });
+  // A DOM click fires no pointerdown, so an open dialog does not treat it as an outside click.
+  while ((await close.count()) > 0) await close.first().evaluate((el) => (el as HTMLElement).click());
+  await expect(close).toHaveCount(0);
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForTimeout(150);
@@ -96,11 +101,18 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await card.getByRole("button", { name: "편집" }).click();
   const editDialog = page.getByRole("dialog", { name: "fixture 편집" });
   await expect(editDialog.getByLabel("1번째 값")).toHaveAttribute("placeholder", "저장된 값 유지");
+  // Changing the command asks for the stored value again, like a new URL host.
   await editDialog.getByLabel("실행 명령").fill(`python3 -I '${fixture}' --edited`);
   await editDialog.getByRole("button", { name: "변경 저장" }).click();
+  await expect(editDialog.getByText("실행 명령이 바뀌어 저장된 값을 다시 입력하세요.")).toBeVisible();
+  expect(storedServer("fixture").command).not.toContain("--edited");
+  await editDialog.getByLabel("실행 명령").fill(`python3 -I '${fixture}'`);
+  await editDialog.getByRole("button", { name: "추가", exact: true }).click();
+  await editDialog.getByLabel("2번째 이름").fill("FIXTURE_MODE");
+  await editDialog.getByLabel("2번째 값").fill("edited");
+  await editDialog.getByRole("button", { name: "변경 저장" }).click();
   await expect(editDialog).toBeHidden();
-  expect(storedServer("fixture").environment.FIXTURE_TOKEN).toBe("ui-secret-value");
-  expect(storedServer("fixture").command).toContain("--edited");
+  expect(storedServer("fixture").environment).toEqual({ FIXTURE_TOKEN: "ui-secret-value", FIXTURE_MODE: "edited" });
   // The card was remounted for the new definition: the old tool list is gone.
   await expect(card.getByText("연결됨")).toBeVisible({ timeout: 25000 });
   await card.getByRole("button", { name: /fixture/ }).first().click();

@@ -210,7 +210,7 @@ export interface McpForm {
   env: KeyValueRow[];
   headers: KeyValueRow[];
   /** The stored server being edited: stored secrets stay with its destination. */
-  baseline?: { type: "local" | "remote"; url: string; program: string };
+  baseline?: { type: "local" | "remote"; url: string; command: string[] };
 }
 
 /** How the Daemon shows a stored secret. In a URL query it means "keep the stored value". */
@@ -229,7 +229,7 @@ export function mcpFormFromDefinition(name: string, def: McpDefinitionView): Mcp
     url: def.url ?? "",
     env: (def.environment ?? []).map((key) => ({ key, value: "", stored: true })),
     headers: (def.headers ?? []).map((key) => ({ key, value: "", stored: true })),
-    baseline: { type, url: def.url ?? "", program: def.command?.[0] ?? "" },
+    baseline: { type, url: def.url ?? "", command: def.command ?? [] },
   };
 }
 
@@ -253,7 +253,11 @@ export function urlKeepsStoredValues(url: string): boolean {
 export function retargetReason(form: McpForm): string {
   const base = form.baseline;
   if (!base || base.type !== form.type) return form.type === "local" ? "실행 명령이 바뀌어" : "서버 주소가 바뀌어";
-  if (form.type === "local") return splitCommandLine(form.command).args[0] === base.program ? "" : "실행 명령이 바뀌어";
+  if (form.type === "local") {
+    // The whole command, not just the launcher (npx, uvx …) that usually comes first.
+    const args = splitCommandLine(form.command).args;
+    return args.length === base.command.length && args.every((arg, i) => arg === base.command[i]) ? "" : "실행 명령이 바뀌어";
+  }
   return urlOrigin(form.url) === urlOrigin(base.url) ? "" : "서버 주소가 바뀌어";
 }
 
