@@ -107,6 +107,52 @@ def gateway(path, status=200):
         connection.close()
 
 
+def export(session, query):
+    access = json.loads((ROOT / "access.json").read_text())
+    connection = http.client.HTTPConnection("127.0.0.1", access["Local"], timeout=60)
+    try:
+        connection.request(
+            "GET",
+            "/api/sessions/" + quote(session, safe="") + "/export?" + urlencode(query),
+            headers={"Cookie": gateway_cookie()},
+        )
+        with connection.getresponse() as response:
+            content = response.read()
+            assert response.status == 200, (query, response.status, content[:200])
+            return content.decode(), dict(response.getheaders())
+    finally:
+        connection.close()
+
+
+def check_export(session, tag):
+    """The Daemon's export walks every page and agrees with the paged API."""
+    paged, pages = flatten(session, page(session))
+    assert len(paged) > 100 and len(pages) > 2, "export must span more than one Native page"
+    body, headers = export(session, {"format": "json"})
+    document = json.loads(body)
+    assert document["omittedOlder"] == 0 and not document["truncated"]
+    exported = [(m["id"], m["role"], m["text"]) for m in document["messages"]]
+    assert exported == [(m["id"], m["role"], m["text"]) for m in paged], (
+        len(exported),
+        len(paged),
+    )
+    assert headers["Content-Type"].startswith("application/json")
+    markdown, headers = export(session, {"format": "markdown", "tools": "1"})
+    disposition = headers["Content-Disposition"]
+    assert disposition.startswith('attachment; filename="conversation-') and "filename*=UTF-8''Pagination%20fixture-" in disposition, disposition
+    users = [m for m in paged if m["role"] == "user"]
+    assert markdown.startswith("# Pagination fixture\n") and markdown.count("\n## 사용자") == len(users)
+    positions = [markdown.index(m["text"]) for m in users]
+    assert positions == sorted(positions), "Markdown export is out of order"
+    middle = paged[95:105]
+    ranged = json.loads(export(session, {"format": "json", "from": middle[0]["id"], "to": middle[-1]["id"]})[0])
+    assert [m["id"] for m in ranged["messages"]] == [m["id"] for m in middle]
+    print(
+        f"V2 export ({tag}): {len(exported)} messages over {len(pages)} history pages match the paged API in order; Markdown {len(markdown)} bytes; from/to across a page boundary",
+        flush=True,
+    )
+
+
 def message_route(session):
     return "/api/sessions/" + quote(session, safe="") + "/messages"
 
@@ -320,6 +366,7 @@ def v2_history(provider, config, foreign_cursor=None, label=None):
         expected
     ) == 120
     assert len(pages) == 5 and not pages[-1].get("older")
+    check_export(session, tag)
     print(
         f"V2 history ({tag}): 180 native rows / 120 visible IDs in order, cursor stable across a new streamed turn, same message ID updated",
         flush=True,
