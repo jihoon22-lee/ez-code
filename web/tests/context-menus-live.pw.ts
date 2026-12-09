@@ -10,6 +10,8 @@ import { openPrivateBrowser } from "./private-browser";
 // keyboard menu key open one shared item list per target.
 
 const shots = process.env.EZ_PHASE5_SHOTS;
+// Screenshots are taken in both themes; plain runs use the dark one only.
+const schemes: ("dark" | "light")[] = shots ? ["dark", "light"] : ["dark"];
 
 // Projects a test registered; they are unregistered afterwards so the sidebar
 // of the shared instance only lists the current test's rows.
@@ -18,10 +20,10 @@ test.afterEach(async ({ page }) => {
   for (const p of registered.splice(0)) await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } });
 });
 
-async function setup(page: Page, scheme: "dark" | "light" = "dark") {
+async function setup(page: Page, scheme: "dark" | "light" = "dark", viewport: { width: number; height: number } = { width: 1440, height: 900 }) {
   await page.emulateMedia({ colorScheme: scheme });
   const { root, base, post } = await openPrivateBrowser(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(viewport);
   const dir = mkdtempSync(join(root, "test-workspaces/menus-"));
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", ["-c", "user.name=ez", "-c", "user.email=ez@example.invalid", ...args], { cwd, stdio: "pipe" });
@@ -67,17 +69,18 @@ async function setup(page: Page, scheme: "dark" | "light" = "dark") {
     if (!shots) return;
     mkdirSync(shots, { recursive: true });
     await page.waitForTimeout(350);
-    await page.screenshot({ path: join(shots, name + ".png") });
+    await page.screenshot({ path: join(shots, `${name}-${scheme}.png`) });
   };
   return { root, base, post, page, projects, a, b, c, d, atlas, sidebar, row, menu, labels, shot, state };
 }
 
 const tabsOf = (pane: Locator) => pane.getByRole("tablist", { name: /세션 탭/ }).getByRole("tab");
 
-test("사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 메뉴 키에서 같은 항목을 보여 준다", async ({ page }) => {
+for (const scheme of schemes)
+  test(`사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 메뉴 키에서 같은 항목을 보여 준다${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
   test.setTimeout(180000);
-  const s = await setup(page);
+  const s = await setup(page, scheme);
   const { a, b, c, row, menu, labels } = s;
 
   // Open one session so the split has something to sit beside.
@@ -90,7 +93,7 @@ test("사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 
   const viaContext = await labels();
   expect(viaContext).toEqual(expect.arrayContaining(["열기", "옆 분할에서 열기", "상단 고정", "이름 변경", "세션 분기", "세션 ID 복사", "보관함으로 이동", "세션 영구 삭제"]));
   await expect(menu().getByRole("menuitem", { name: /협업/ })).toBeVisible();
-  await s.shot("sidebar-session-menu-dark");
+  await s.shot("sidebar-session-menu");
   await page.keyboard.press("Escape");
   await expect(menu()).toHaveCount(0);
   await row(a).hover();
@@ -116,7 +119,7 @@ test("사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 
   await row(a).click({ button: "right", position: { x: 60, y: 10 } });
   await menu().getByRole("menuitem", { name: /협업/ }).hover();
   await expect(page.getByRole("menuitem", { name: /같은 질문 비교/ })).toBeVisible();
-  await s.shot("sidebar-session-submenu-dark");
+  await s.shot("sidebar-session-submenu");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 
@@ -135,11 +138,13 @@ test("사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 
   await expect(menu().getByRole("menuitem", { name: "탭 닫기", exact: true })).toBeVisible();
   expect((await labels()).slice(0, 4)).toEqual(["탭 닫기", "다른 탭 닫기", "오른쪽 탭 닫기", "이 패널의 탭 모두 닫기"]);
   await expect(menu().getByRole("menuitem", { name: /오른쪽 탭 닫기/ })).toHaveAttribute("aria-disabled", "true");
-  await s.shot("tab-menu-dark");
+  await s.shot("tab-menu");
   await page.keyboard.press("Escape");
 
-  // The pane's "⋯" shows the active tab's menu.
+  // The pane's "⋯" shows the active tab's menu; the open tab keeps its marking
+  // because the dropdown does not cover it.
   await right.getByRole("button", { name: "탭 작업" }).click();
+  await s.shot("tab-dropdown-menu");
   expect(await labels()).toEqual(expect.arrayContaining(["탭 닫기", "다른 탭 닫기", "이름 변경", "사이드바에서 보기"]));
   await page.keyboard.press("Escape");
 
@@ -181,10 +186,11 @@ test("사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 
   await expect(menu()).toBeVisible();
 });
 
-test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
+for (const scheme of schemes)
+  test(`파일·Git·터미널·프로젝트 메뉴${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
   test.setTimeout(180000);
-  const s = await setup(page);
+  const s = await setup(page, scheme);
   const { a, row, menu, labels } = s;
   await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click();
   const panel = page.locator("#right-sidebar");
@@ -196,7 +202,7 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   const appRow = panel.locator('[data-tree-path="src/app.ts"]');
   await appRow.click({ button: "right", position: { x: 40, y: 8 } });
   expect(await labels()).toEqual(expect.arrayContaining(["열기", "대화에 인용", "Diff 보기", "상대 경로 복사", "절대 경로 복사", "이 폴더에서 터미널 열기", "이름 변경", "삭제"]));
-  await s.shot("file-menu-dark");
+  await s.shot("file-menu");
   await menu().getByRole("menuitem", { name: "대화에 인용" }).click();
   await expect(page.locator("textarea").first()).toHaveValue(/@src\/app\.ts /);
 
@@ -216,7 +222,7 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   const change = panel.getByRole("button", { name: "notes.txt", exact: true });
   await change.click({ button: "right" });
   expect(await labels()).toEqual(expect.arrayContaining(["Diff 보기", "파일 열기", "스테이징", "대화에 인용", "상대 경로 복사", "절대 경로 복사", "변경 되돌리기"]));
-  await s.shot("git-menu-dark");
+  await s.shot("git-menu");
   await menu().getByRole("menuitem", { name: "스테이징" }).click();
   await expect(panel.getByText("스테이징됨 (1)")).toBeVisible();
   await change.click({ button: "right" });
@@ -234,12 +240,12 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   await tab.click({ button: "right" });
   expect(await labels()).toEqual(["닫기", "다른 터미널 닫기", "다시 시작", "출력을 대화에 인용", "새 터미널", "하단에 도킹"]);
   await expect(menu().getByRole("menuitem", { name: "다시 시작" })).toHaveAttribute("aria-disabled", "true");
-  await s.shot("terminal-menu-dark");
+  await s.shot("terminal-menu");
   await menu().getByRole("menuitem", { name: "다른 터미널 닫기" }).click();
   // Closing the others asks first, and names how many shells go.
   const confirm = page.getByRole("dialog");
   await expect(confirm).toContainText("터미널 1개를 닫습니다");
-  await s.shot("terminal-close-others-confirm-dark");
+  await s.shot("terminal-close-others-confirm");
   await confirm.getByRole("button", { name: "취소" }).click();
   await expect(closers).toHaveCount(2);
   await tab.click({ button: "right" });
@@ -257,37 +263,23 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   expect(await labels()).toEqual([
     "새 세션", "터미널 열기", "파일 보기", "Git 변경 보기", "즐겨찾기", "모든 프로젝트 접기", "경로 복사", "프로젝트 설정", "등록 해제",
   ]);
-  await s.shot("project-menu-dark");
+  await s.shot("project-menu");
   await menu().getByRole("menuitem", { name: "파일 보기" }).click();
   await expect(panel.getByRole("tab", { name: "파일", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByText("Mobile Client", { exact: true }).first()).toBeVisible();
 });
 
-test("모바일에서는 … 버튼이 같은 항목을 연다", async ({ page }) => {
+for (const scheme of schemes)
+  test(`대시보드 카드와 응답 필요 행의 메뉴${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
   test.setTimeout(120000);
-  const s = await setup(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션" }).click();
-  const moreButton = s.row(s.a).getByRole("button", { name: /라우트 검토 메뉴/ });
-  await expect(moreButton).toBeVisible();
-  await moreButton.click();
-  const items = await s.labels();
-  expect(items).toEqual(expect.arrayContaining(["열기", "상단 고정", "이름 변경", "세션 분기", "세션 ID 복사"]));
-  expect(items).not.toContain("옆 분할에서 열기");
-  await s.shot("mobile-session-menu-dark");
-});
-
-test("대시보드 카드와 응답 필요 행의 메뉴", async ({ page }) => {
-  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
-  test.setTimeout(120000);
-  const s = await setup(page);
+  const s = await setup(page, scheme);
   const { menu, labels } = s;
   const card = page.getByTitle("⌘/Ctrl 클릭: 다른 패널에 열기").filter({ hasText: "오류 응답 정리" }).first();
   await expect(card).toBeVisible();
   await card.click({ button: "right" });
   expect(await labels()).toEqual(["열기", "옆 분할에서 열기", "상단 고정", "보관함으로 이동"]);
-  await s.shot("dashboard-card-menu-dark");
+  await s.shot("dashboard-card-menu");
   await menu().getByRole("menuitem", { name: "상단 고정" }).click();
   await card.click({ button: "right" });
   await expect(menu().getByRole("menuitem", { name: "고정 해제" })).toBeVisible();
@@ -295,28 +287,13 @@ test("대시보드 카드와 응답 필요 행의 메뉴", async ({ page }) => {
   await expect(page.getByRole("group", { name: "세션 패널" })).toBeVisible();
 });
 
-test("메뉴 스크린샷 (밝은 테마)", async ({ page }) => {
-  test.skip(!shots || process.env.EZ_CODE_TEST_SHELL !== "1", "Set EZ_PHASE5_SHOTS to capture");
-  test.setTimeout(180000);
-  const s = await setup(page, "light");
-  const { a, b, row, menu } = s;
-  await row(b).getByRole("button").filter({ hasText: "오류 응답 정리" }).click();
-  await row(a).click({ button: "right", position: { x: 60, y: 10 } });
-  await s.shot("sidebar-session-menu-light");
-  await menu().getByRole("menuitem", { name: /협업/ }).hover();
-  await s.shot("sidebar-session-submenu-light");
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await tabsOf(page.getByRole("group", { name: "세션 패널" })).first().click({ button: "right" });
-  await s.shot("tab-menu-light");
-});
-
 // createNativeChild is shared with the pane spec; the sub-agent menus need a
 // real Native child, created through the Native API of the private instance.
-test("서브에이전트 행과 칩의 메뉴", async ({ page }) => {
+for (const scheme of schemes)
+  test(`서브에이전트 행과 칩의 메뉴${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
   test.setTimeout(180000);
-  const s = await setup(page);
+  const s = await setup(page, scheme);
   const { a, root, row, menu, labels } = s;
   const kid = await createNativeChild(root, a, "라우트 테스트 작성");
   await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === kid)?.parentNative, { timeout: 30000 }).toBe(a.split("~")[1]);
@@ -325,13 +302,13 @@ test("서브에이전트 행과 칩의 메뉴", async ({ page }) => {
   await expect(row(kid)).toBeVisible();
   await row(kid).click({ button: "right", position: { x: 60, y: 8 } });
   expect(await labels()).toEqual(["열기", "옆 분할에서 열기", "부모 세션으로 이동", "이름 변경", "세션 분기", "세션 ID 복사", "세션 영구 삭제"]);
-  await s.shot("sidebar-subagent-menu-dark");
+  await s.shot("sidebar-subagent-menu");
   await menu().getByRole("menuitem", { name: "열기", exact: true }).click();
   const chip = page.getByRole("tab", { name: /라우트 테스트 작성/ });
   await expect(chip).toHaveAttribute("aria-selected", "true");
   await chip.click({ button: "right" });
   expect(await labels()).toEqual(["열기", "이름 변경", "세션 ID 복사"]);
-  await s.shot("chip-menu-dark");
+  await s.shot("chip-menu");
   await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: /메인/ }).click({ button: "right" });
   expect(await labels()).toEqual(["메인 대화 열기", "세션 ID 복사"]);
@@ -378,4 +355,194 @@ test("메뉴에서 연 대화상자를 닫아도 화면이 계속 클릭된다",
   expect(await bodyPointer()).not.toBe("none");
   await row(b).getByRole("button").filter({ hasText: "오류 응답 정리" }).click({ timeout: 5000 });
   await expect(page.locator(`[data-session-key="${b}"]`)).toBeVisible({ timeout: 5000 });
+});
+
+// Keyboard origin. Firefox reports the menu key / Shift+F10 as a contextmenu
+// event with button 2 and the shift flag, which looks like Shift+right-click.
+// Only Chromium is installed here, so that browser's event shape is replayed.
+test("메뉴 키는 브라우저가 달라도 우리 메뉴를, Shift+오른쪽 클릭은 브라우저 메뉴를 연다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+  test.setTimeout(120000);
+  const s = await setup(page);
+  const { a, row, menu } = s;
+  const target = row(a).getByRole("button").filter({ hasText: "라우트 검토" });
+  const fireContextMenu = (init: MouseEventInit) =>
+    target.evaluate((el, i) => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...i })), init);
+
+  // Firefox: Shift+F10 arrives as button 2 with shift held, right after the key.
+  await target.focus();
+  await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true })));
+  await fireContextMenu({ button: 2, shiftKey: true });
+  await expect(menu()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu()).toHaveCount(0);
+
+  // The same event without a menu key just before it is Shift + right-click: native menu, none of ours.
+  await page.waitForTimeout(600);
+  await fireContextMenu({ button: 2, shiftKey: true });
+  await expect(menu()).toHaveCount(0);
+
+  // The ContextMenu key itself.
+  await target.focus();
+  await page.keyboard.press("ContextMenu");
+  await expect(menu()).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
+// Keyboard-opened menus on the other list targets, with the focus ring visible.
+for (const scheme of schemes)
+  test(`Shift+F10은 세션 행, 파일 행, Git 변경 행에서 같은 메뉴를 연다${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+  test.setTimeout(180000);
+  const s = await setup(page, scheme);
+  const { a, row, menu } = s;
+  const sessionButton = row(a).getByRole("button").filter({ hasText: "라우트 검토" });
+  await sessionButton.focus();
+  await page.keyboard.press("Shift+F10");
+  await expect(menu().getByRole("menuitem", { name: "세션 영구 삭제" })).toBeVisible();
+  await s.shot("keyboard-session-menu");
+  await page.keyboard.press("Escape");
+  await expect(sessionButton).toBeFocused();
+
+  await sessionButton.click();
+  const panel = page.locator("#right-sidebar");
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+  await panel.getByRole("tab", { name: "파일", exact: true }).click();
+  const fileButton = panel.locator('[data-tree-path="README.md"] button').first();
+  await fileButton.focus();
+  await page.keyboard.press("Shift+F10");
+  await expect(menu().getByRole("menuitem", { name: "상대 경로 복사" })).toBeVisible();
+  await s.shot("keyboard-file-menu");
+  await page.keyboard.press("Escape");
+
+  await panel.getByRole("tab", { name: "Git", exact: true }).click();
+  const changeButton = panel.getByRole("button", { name: "notes.txt", exact: true });
+  await changeButton.focus();
+  await page.keyboard.press("Shift+F10");
+  await expect(menu().getByRole("menuitem", { name: "변경 되돌리기" })).toBeVisible();
+  await s.shot("keyboard-git-menu");
+  await page.keyboard.press("Escape");
+});
+
+test.describe("touch", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  const cdpTouch = async (page: Page) => {
+    const cdp = await page.context().newCDPSession(page);
+    const point = async (loc: Locator) => {
+      await loc.scrollIntoViewIfNeeded();
+      const box = (await loc.boundingBox())!;
+      return { x: Math.round(box.x + Math.min(box.width / 2, 60)), y: Math.round(box.y + box.height / 2) };
+    };
+    return {
+      point,
+      press: (p: { x: number; y: number }) => cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [p] }),
+      move: (p: { x: number; y: number }) => cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [p] }),
+      release: () => cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }),
+    };
+  };
+  const openSessionsTab = (page: Page) =>
+    page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션" }).click();
+
+  for (const scheme of schemes)
+  test(`터치 기기에서는 메뉴 행이 크고, 하위 메뉴가 펼쳐져 있고, 끝 항목까지 스크롤된다${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+    test.setTimeout(180000);
+    const s = await setup(page, scheme, { width: 390, height: 844 });
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    await openSessionsTab(page);
+    await s.row(s.a).getByRole("button", { name: /라우트 검토 메뉴/ }).tap();
+    await expect(s.menu()).toBeVisible();
+
+    // Rows are touch-sized (the fine-pointer density is about 29px).
+    const open = s.menu().getByRole("menuitem", { name: "열기", exact: true });
+    expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(34);
+    // The collaboration entries sit in the same list: no submenu to cover its parent.
+    await expect(s.menu().getByRole("menuitem", { name: /같은 질문 비교/ })).toBeVisible();
+    expect(await s.menu().getByRole("menuitem", { name: /^협업$/ }).count()).toBe(0);
+    // The menu stays inside the screen and the destructive entry is reachable by scrolling it.
+    const box = (await s.menu().boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(844);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    const del = s.menu().getByRole("menuitem", { name: "세션 영구 삭제" });
+    await del.scrollIntoViewIfNeeded();
+    await expect(del).toBeInViewport();
+    await s.shot("mobile-touch-session-menu");
+    await page.keyboard.press("Escape");
+
+    // The project menu is the tallest: the last entry is reachable too.
+    const projectMore = s.sidebar.getByRole("button", { name: "Atlas API 메뉴" }).first();
+    await projectMore.tap();
+    const unregister = s.menu().getByRole("menuitem", { name: /등록 해제/ });
+    await unregister.scrollIntoViewIfNeeded();
+    await expect(unregister).toBeInViewport();
+    await s.shot("mobile-touch-project-menu");
+    await page.keyboard.press("Escape");
+  });
+
+  test("길게 누르면 메뉴가 열리고 세션은 열리지 않으며, 스크롤이나 입력창에서는 열리지 않는다", async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+    test.setTimeout(180000);
+    const s = await setup(page, "dark", { width: 390, height: 844 });
+    const touch = await cdpTouch(page);
+    await openSessionsTab(page);
+    const rowButton = s.row(s.a).getByRole("button").filter({ hasText: "라우트 검토" });
+
+    // A finger that moves is a scroll, not a long-press.
+    const p = await touch.point(rowButton);
+    await touch.press(p);
+    await touch.move({ x: p.x, y: p.y - 60 });
+    await page.waitForTimeout(900);
+    await touch.release();
+    await expect(s.menu()).toHaveCount(0);
+
+    // A long-press opens the menu and does not open the session.
+    const q = await touch.point(rowButton);
+    await touch.press(q);
+    await page.waitForTimeout(900);
+    await touch.release();
+    await expect(s.menu().getByRole("menuitem", { name: "세션 영구 삭제" })).toBeVisible();
+    await expect(page.locator(`[data-session-key="${s.a}"]`)).toHaveCount(0);
+    await s.shot("mobile-touch-longpress-menu");
+    await page.keyboard.press("Escape");
+    await expect(s.menu()).toHaveCount(0);
+
+    // Open the session; a long-press on a (non-active) tab opens the tab's menu.
+    await rowButton.tap();
+    await expect(page.locator(`[data-session-key="${s.a}"]`)).toBeVisible();
+    await openSessionsTab(page);
+    await s.row(s.b).getByRole("button").filter({ hasText: "오류 응답 정리" }).tap();
+    const tab = page.getByRole("tab", { name: /라우트 검토/ });
+    const t = await touch.point(tab);
+    await touch.press(t);
+    await page.waitForTimeout(900);
+    await touch.release();
+    await expect(s.menu().getByRole("menuitem", { name: "탭 닫기", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // A long-press in the composer keeps the browser's own handling.
+    const composer = page.locator("textarea").first();
+    await composer.fill("붙여넣을 위치");
+    const c = await touch.point(composer);
+    await touch.press(c);
+    await page.waitForTimeout(900);
+    await touch.release();
+    await expect(s.menu()).toHaveCount(0);
+  });
+
+  test.describe("tablet", () => {
+    test.use({ viewport: { width: 820, height: 1180 } });
+    test("터치 태블릿에서는 사이드바 행의 … 버튼이 늘 보인다", async ({ page }) => {
+      test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+      test.setTimeout(120000);
+      const s = await setup(page, "dark", { width: 820, height: 1180 });
+      const more = s.row(s.a).getByRole("button", { name: /라우트 검토 메뉴/ });
+      await expect(more).toBeVisible();
+      expect(await more.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+      await more.tap();
+      await expect(s.menu()).toBeVisible();
+      await s.shot("tablet-touch-session-menu");
+    });
+  });
 });
