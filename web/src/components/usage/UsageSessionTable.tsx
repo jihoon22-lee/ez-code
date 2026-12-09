@@ -9,8 +9,12 @@ import { Meter } from "../../ui/charts/Sparkline";
 import { useElementWidth } from "../../ui/charts/use-width";
 
 const PAGE_ROOTS = 50;
-/** Below this table width, 추론 moves into tooltips and the two cache columns merge. */
-const COMPACT_BELOW = 1120;
+/**
+ * Below this table width, 추론 moves into tooltips and the two cache columns
+ * merge (1280 px with the sidebar open). At 1440 with the sidebar the full set
+ * stays: the fixed columns take 874 px, leaving the session about 220 px.
+ */
+const COMPACT_BELOW = 1060;
 
 interface Column {
   key: SortKey;
@@ -30,7 +34,7 @@ const CONTEXT_TITLE = "세션의 마지막 턴이 쓴 토큰. 모델의 컨텍�
 const COLUMNS: Column[] = [
   { key: "title", label: "세션" },
   { key: "project", label: "프로젝트", width: 92 },
-  { key: "model", label: "모델", width: 150 },
+  { key: "model", label: "모델", width: 140 },
   { key: "turns", label: "턴", numeric: true, width: 44, title: "토큰을 보고한 모델 응답 수" },
   { key: "input", label: "입력", numeric: true, width: 60 },
   { key: "output", label: "출력", numeric: true, width: 60 },
@@ -40,7 +44,7 @@ const COLUMNS: Column[] = [
   { key: "cache", label: "캐시", numeric: true, width: 62, compact: true, title: "캐시 읽기 + 캐시 쓰기 (칸에 마우스를 올리면 나눠 표시)" },
   { key: "total", label: "합계", numeric: true, width: 66, title: "입력 + 출력 + 추론 + 캐시 읽기 + 캐시 쓰기" },
   { key: "cost", label: "비용", numeric: true, cost: true, width: 62, title: "Provider가 보고한 값" },
-  { key: "context", label: "컨텍스트", width: 96, title: CONTEXT_TITLE },
+  { key: "context", label: "컨텍스트", width: 88, title: CONTEXT_TITLE },
   { key: "last", label: "최근 활동", width: 68 },
 ];
 
@@ -382,7 +386,7 @@ export function UsageSessionTable({
         empty
       ) : (
         <div className="max-h-[640px] overflow-auto border-t border-border">
-          <table className={cn("w-full table-fixed border-separate border-spacing-0 text-[12px]", compact ? "min-w-[880px]" : "min-w-[1080px]")}>
+          <table className={cn("w-full table-fixed border-separate border-spacing-0 text-[12px]", compact ? "min-w-[880px]" : "min-w-[1040px]")}>
             <colgroup>
               {columns.map((c) => (
                 <col key={c.key} style={c.width ? { width: c.width } : undefined} />

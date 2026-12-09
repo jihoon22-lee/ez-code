@@ -27,6 +27,20 @@ export function barPercent(value: number, max: number): number {
 }
 
 /**
+ * The rows to draw (the first `limit` items, then the rest folded into
+ * "기타") and the scale. The scale is the largest drawn row: the folded row
+ * can exceed every single item.
+ */
+export function rankedLayout(items: RankedItem[], limit: number): { rows: RankedItem[]; total: number; max: number } {
+  const total = items.reduce((s, i) => s + i.value, 0);
+  const shown = items.slice(0, limit);
+  const rest = items.slice(limit);
+  const rows: RankedItem[] =
+    rest.length > 0 ? [...shown, { key: "__rest__", label: `기타 ${rest.length}개`, value: rest.reduce((s, i) => s + i.value, 0), exact: "", slot: -1 }] : shown;
+  return { rows, total, max: Math.max(0, ...rows.map((i) => i.value)) };
+}
+
+/**
  * Ranked horizontal bars, largest first, one baseline: compares parts more
  * exactly than a pie. The value and share sit at the bar's end.
  */
@@ -43,16 +57,10 @@ export function RankedBars({
   limit?: number;
   ariaLabel: string;
 }) {
-  const total = items.reduce((s, i) => s + i.value, 0);
-  const shown = items.slice(0, limit);
-  const rest = items.slice(limit);
+  const { rows, total, max } = rankedLayout(items, limit);
   if (items.length === 0 || total <= 0) {
     return <p className="py-6 text-center text-[12px] text-faint">{emptyText}</p>;
   }
-  const rows: RankedItem[] = rest.length > 0 ? [...shown, { key: "__rest__", label: `기타 ${rest.length}개`, value: rest.reduce((s, i) => s + i.value, 0), exact: "", slot: -1 }] : shown;
-  // Scale against the largest drawn row: the folded "기타" can exceed every
-  // single item.
-  const max = Math.max(...rows.map((i) => i.value));
   return (
     <ol className="space-y-2.5" aria-label={ariaLabel}>
       {rows.map((item) => {
