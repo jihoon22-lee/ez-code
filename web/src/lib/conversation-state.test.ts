@@ -126,6 +126,7 @@ describe("optimistic prompt bubble", () => {
     expect(receiptOutcome(undefined)).toEqual({ state: "accepted" });
     // Never received by the Daemon: retryable with the same request ID.
     expect(receiptOutcome({ requestID: "r", status: "unseen" })).toMatchObject({ state: "failed", unseen: true });
+    expect(receiptOutcome({ requestID: "r", status: "abandoned" })).toMatchObject({ state: "failed", abandoned: true });
     // Unknown or missing status: not proof of acceptance.
     expect(receiptOutcome({ messageID: "not-a-message" })).toEqual({ state: "uncertain" });
     expect(receiptOutcome({ messageID: "msg_1", status: "later" })).toEqual({ state: "uncertain", messageId: "msg_1" });

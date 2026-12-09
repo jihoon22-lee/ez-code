@@ -198,12 +198,20 @@ const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
  * Gateways answer 202 without a body. `unseen` means the Daemon never stored
  * the request ID; any other unknown status is not proof of acceptance.
  */
-export function receiptOutcome(body: unknown): { state: PendingState; messageId?: string; error?: string; unseen?: boolean } {
+export function receiptOutcome(body: unknown): {
+  state: PendingState;
+  messageId?: string;
+  error?: string;
+  unseen?: boolean;
+  abandoned?: boolean;
+} {
   if (body === undefined || body === null || body === "") return { state: "accepted" };
   const rec = typeof body === "object" ? (body as { messageID?: unknown; status?: unknown }) : {};
   const messageId = typeof rec.messageID === "string" && MESSAGE_ID.test(rec.messageID) ? rec.messageID : undefined;
   if (rec.status === "rejected") return { state: "failed", error: "Provider가 요청을 거부했습니다." };
   if (rec.status === "unseen") return { state: "failed", unseen: true, error: "요청이 전달되지 않았습니다." };
+  // Fenced by the client (POST …/abandon): the ID can never be dispatched.
+  if (rec.status === "abandoned") return { state: "failed", abandoned: true, error: "요청이 취소되었습니다." };
   const state: PendingState = rec.status === "accepted" ? "accepted" : "uncertain";
   return messageId ? { state, messageId } : { state };
 }

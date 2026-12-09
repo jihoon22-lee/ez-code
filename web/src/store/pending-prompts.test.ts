@@ -82,11 +82,11 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
   });
 
-  it("mints a new ID only after the lookup positively answers unseen", async () => {
+  it("mints a new ID only after the fence answers abandoned", async () => {
     const { store, calls } = harness([
       throwing(new ApiError(502, "Bad Gateway")),
       () => ({ requestID: "req1", status: "unseen" }),
-      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req1", status: "abandoned" }),
       () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
     ]);
     const key = begin(store);
@@ -96,7 +96,7 @@ describe("pending prompt store", () => {
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       "POST /api/sessions/s1/prompt",
       "GET /api/sessions/s1/prompt-receipts/req1",
-      "GET /api/sessions/s1/prompt-receipts/req1",
+      "POST /api/sessions/s1/prompt-receipts/req1/abandon",
       "POST /api/sessions/s1/prompt",
     ]);
     // A genuinely new request ID carries the current epoch/generation.
@@ -104,42 +104,109 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102 });
   });
 
+  it("does not treat a plain unseen read as grounds for a new ID", async () => {
+    // The original POST may still be on its way to the receipt INSERT.
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", status: "unseen" }),
+      throwing(new ApiError(0, "offline")), // fence call fails: same ID
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req1"]);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req1" });
+  });
+
+  it("adopts the receipt the fence finds instead of sending again", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+    expect(calls.filter((c) => c.url.endsWith("/prompt"))).toHaveLength(1);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "req1" });
+  });
+
+  it("mints a new ID when the fence finds a rejected receipt", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "rejected" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+    expect(calls[3].body).toMatchObject({ requestId: "req2" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2" });
+  });
+
+  it("falls back to the receipt read on a Daemon without the fence", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(404, "404 page not found")), // old Daemon: no abandon route
+      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls.map((c) => `${c.method} ${c.url}`).slice(2)).toEqual([
+      "POST /api/sessions/s1/prompt-receipts/req1/abandon",
+      "GET /api/sessions/s1/prompt-receipts/req1",
+      "POST /api/sessions/s1/prompt",
+    ]);
+    expect(calls[4].body).toMatchObject({ requestId: "req2" });
+  });
+
   it("resends the identical first body with the same ID while the receipt cannot be read", async () => {
     const down = new ApiError(0, "서버와 연결할 수 없습니다.");
     const { store, calls } = harness([
       throwing(down), // first POST: stored on the Daemon, response lost
       throwing(down), // receipt lookup fails (Daemon restarting)
-      throwing(down), // retry: lookup fails again
+      throwing(down), // retry: fence call fails
       throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")), // same-ID resend rejected by pre-checks
       throwing(down), // lookup after the failed resend fails too
-      throwing(down), // retry: lookup still fails
+      throwing(down), // retry: fence call fails again
       throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")),
       throwing(down),
-      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // retry: lookup answers
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // retry: the fence finds the receipt
     ]);
     const key = begin(store);
     await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
     const restarted = { ...target, epoch: "e2", generation: "g2" };
     await expect(store.retryPrompt(key, restarted, false)).rejects.toBeInstanceOf(ApiError);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
     // A 4xx on a repeated POST says nothing about the first attempt.
     expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "req1" });
     await expect(store.retryPrompt(key, restarted, false)).rejects.toBeInstanceOf(ApiError);
     expect(entry(store, key)).toMatchObject({ failure: "indeterminate", requestId: "req1" });
     await store.retryPrompt(key, restarted, false);
-    const posts = calls.filter((c) => c.method === "POST");
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
     expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req1", "req1"]);
     expect(posts[1].body).toEqual(posts[0].body);
     expect(posts[2].body).toEqual(posts[0].body);
     expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "req1" });
   });
 
-  it("checks a failed prompt before it may be queued", async () => {
+  it("fences a failed prompt before it may be queued", async () => {
     const down = new ApiError(0, "offline");
-    const { store } = harness([
+    const { store, calls } = harness([
       throwing(down),
       throwing(down), // submit: lookup fails → indeterminate
-      throwing(down), // check: lookup fails → unknown, keep the bubble
-      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // check: stored → adopt
+      throwing(down), // check: fence call fails → unknown, keep the bubble
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // check: the fence finds it → adopt
     ]);
     const key = begin(store);
     await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
@@ -147,15 +214,25 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate" });
     expect(await store.checkFailed("s1", key)).toBe("stored");
     expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
 
-    const second = harness([
-      throwing(down),
-      throwing(down),
-      () => ({ requestID: "req1", status: "unseen" }),
-    ]);
+    // A plain unseen read is not enough; only the fence's answer is.
+    const second = harness([throwing(down), () => ({ requestID: "req1", status: "unseen" }), () => ({ requestID: "req1", status: "abandoned" })]);
     const k2 = begin(second.store);
     await expect(second.store.submitPrompt(k2, target)).rejects.toBeInstanceOf(ApiError);
     expect(await second.store.checkFailed("s1", k2)).toBe("absent");
+    expect(second.calls[2].url).toBe("/api/sessions/s1/prompt-receipts/req1/abandon");
+
+    // Old Daemon without the fence: the receipt read decides.
+    const old = harness([
+      throwing(down),
+      throwing(down),
+      throwing(new ApiError(405, "Method Not Allowed")),
+      () => ({ requestID: "req1", status: "unseen" }),
+    ]);
+    const k4 = begin(old.store);
+    await expect(old.store.submitPrompt(k4, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await old.store.checkFailed("s1", k4)).toBe("absent");
 
     const definite = harness([throwing(new ApiError(409, "conflict"))]);
     const k3 = begin(definite.store);
@@ -175,16 +252,16 @@ describe("pending prompt store", () => {
     await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
     expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate" });
     await store.retryPrompt(key, target, false);
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect(calls.filter((c) => c.url.endsWith("/prompt"))).toHaveLength(1);
     await store.settled();
     expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
   });
 
-  it("drops an idle steer delivery only when nothing was stored for the old ID", async () => {
+  it("drops an idle steer delivery only after the old ID is fenced", async () => {
     const { store, calls } = harness([
       throwing(new ApiError(0, "offline")),
       () => ({ requestID: "req1", status: "unseen" }),
-      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req1", status: "abandoned" }),
       () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
     ]);
     const key = begin(store, { steer: true, payload: { ...payload, delivery: "steer" } });

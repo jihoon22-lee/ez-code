@@ -202,6 +202,46 @@ export function createPendingStore(deps: PendingDeps) {
     }
   }
 
+  /**
+   * Fences a request ID on the Daemon before its prompt may go out under a
+   * new ID or into the queue. `fenced`: the ID can never be dispatched (fence
+   * created, or the receipt was rejected); `stored`: the original reached the
+   * Daemon first; `unsupported`: an older Daemon without the endpoint; null:
+   * the call failed, nothing may change.
+   */
+  async function fenceReceipt(sessionKey: string, requestId: string) {
+    try {
+      const outcome = receiptOutcome(
+        await deps.request<unknown>(
+          `/api/sessions/${encodeURIComponent(sessionKey)}/prompt-receipts/${encodeURIComponent(requestId)}/abandon`,
+          { method: "POST", body: {} },
+        ),
+      );
+      if (outcome.state === "accepted" || outcome.state === "uncertain") return { kind: "stored" as const, outcome };
+      if (outcome.state === "failed" && !outcome.unseen) return { kind: "fenced" as const };
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) return { kind: "unsupported" as const };
+      return null;
+    }
+  }
+
+  /**
+   * Whether the failed request ID may be replaced: "stored" (adopt the
+   * receipt), "absent" (provably never dispatched) or "unknown". Uses the
+   * fence; an older Daemon falls back to reading the receipt.
+   */
+  async function resolveIndeterminate(sessionKey: string, requestId: string) {
+    const fence = await fenceReceipt(sessionKey, requestId);
+    if (fence?.kind === "stored") return { kind: "stored" as const, outcome: fence.outcome };
+    if (fence?.kind === "fenced") return { kind: "absent" as const };
+    if (fence?.kind !== "unsupported") return { kind: "unknown" as const };
+    const stored = await lookupReceipt(sessionKey, requestId);
+    if (!stored) return { kind: "unknown" as const };
+    if (stored.state === "accepted" || stored.state === "uncertain") return { kind: "stored" as const, outcome: stored };
+    return { kind: "absent" as const };
+  }
+
   function adopt(sessionKey: string, key: string, requestId: string, outcome: { state: PendingPrompt["state"]; messageId?: string }) {
     const entry = find(sessionKey, key);
     if (!entry) return;
@@ -300,13 +340,9 @@ export function createPendingStore(deps: PendingDeps) {
     const entry = find(sessionKey, key);
     if (!entry || entry.state !== "failed") return "absent";
     if (entry.failure !== "indeterminate") return "absent";
-    const stored = await lookupReceipt(sessionKey, entry.requestId);
-    if (!stored) return "unknown";
-    if (stored.state === "accepted" || stored.state === "uncertain") {
-      adopt(sessionKey, key, entry.requestId, stored);
-      return "stored";
-    }
-    return "absent";
+    const result = await resolveIndeterminate(sessionKey, entry.requestId);
+    if (result.kind === "stored") adopt(sessionKey, key, entry.requestId, result.outcome);
+    return result.kind;
   }
 
   /**
@@ -319,18 +355,19 @@ export function createPendingStore(deps: PendingDeps) {
     const sessionKey = target.session.key;
     const entry = find(sessionKey, key);
     if (!entry || entry.state !== "failed") return;
-    // A new request ID only when nothing can be stored under the old one: a
-    // definite failure, or a receipt lookup that positively answered
-    // unseen/rejected. A failed lookup resends the same ID and body.
+    // A new request ID only when nothing can ever be dispatched under the old
+    // one: a definite failure, or the Daemon's fence (a plain "unseen" read
+    // is not enough: the original POST may still be on its way to the
+    // receipt INSERT). Otherwise the same ID and body are sent again.
     let fresh = entry.failure !== "indeterminate";
     if (!fresh) {
-      const stored = await lookupReceipt(sessionKey, entry.requestId);
-      if (stored && (stored.state === "accepted" || stored.state === "uncertain")) {
+      const result = await resolveIndeterminate(sessionKey, entry.requestId);
+      if (result.kind === "stored") {
         update(sessionKey, key, { seq: deps.nextSeq(), steer: running });
-        adopt(sessionKey, key, entry.requestId, stored);
+        adopt(sessionKey, key, entry.requestId, result.outcome);
         return;
       }
-      fresh = stored?.state === "failed";
+      fresh = result.kind === "absent";
     }
     const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
     update(sessionKey, key, {
