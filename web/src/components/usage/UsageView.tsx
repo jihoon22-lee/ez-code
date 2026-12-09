@@ -63,7 +63,8 @@ function rangeText(from: string, to: string): string {
   return `${f.toLocaleDateString("ko-KR", opts)} – ${t.toLocaleDateString("ko-KR", opts)}`;
 }
 
-function Delta({ value, label }: { value: number | null; label: string }) {
+/** Change vs the previous period: relative (%) or, for rates, points (%p). */
+function Delta({ value, label, points }: { value: number | null; label: string; points?: boolean }) {
   if (value === null) return null;
   const flat = Math.abs(value) < 0.005;
   const up = value > 0;
@@ -73,20 +74,21 @@ function Delta({ value, label }: { value: number | null; label: string }) {
         {flat ? "■" : up ? "▲" : "▼"}
       </span>
       <span>
-        {flat ? "변화 없음" : `${Math.abs(value * 100) >= 100 ? Math.round(Math.abs(value * 100)) : Math.abs(value * 100).toFixed(1)}%`}
+        {flat ? "변화 없음" : `${Math.abs(value * 100) >= 100 ? Math.round(Math.abs(value * 100)) : Math.abs(value * 100).toFixed(1)}${points ? "%p" : "%"}`}
       </span>
       <span className="sr-only">{up ? "증가" : "감소"}</span>
     </span>
   );
 }
 
-function Tile({ label, value, title, sub, delta, deltaLabel, className, children }: {
+function Tile({ label, value, title, sub, delta, deltaLabel, points, className, children }: {
   label: string;
   value: string;
   title?: string;
   sub?: ReactNode;
   delta?: number | null;
   deltaLabel: string;
+  points?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
@@ -94,7 +96,7 @@ function Tile({ label, value, title, sub, delta, deltaLabel, className, children
     <div data-kpi={label} className={cn("min-w-0 rounded-xl border border-border bg-panel px-3 py-2.5 sm:px-4 sm:py-3.5", className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] text-dim">{label}</span>
-        <Delta value={delta ?? null} label={deltaLabel} />
+        <Delta value={delta ?? null} label={deltaLabel} points={points} />
       </div>
       <div className="mt-1 flex items-end justify-between gap-3">
         <div className="min-w-0">
@@ -118,8 +120,11 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
   const hit = cacheHitRate(t);
   const prevHit = cacheHitRate(p);
   const avg = perTurn(t);
+  // Columns follow the container, not the viewport: the sidebars change the
+  // room. Narrow: 2 columns; medium: 4 (two filled rows); wide: one row.
   return (
-    <div className={cn("grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-3", showCost ? "xl:grid-cols-7" : "xl:grid-cols-6")}>
+    <div className="@container">
+      <div className={cn("grid grid-cols-2 gap-2 sm:gap-3 @min-[640px]:grid-cols-4", showCost ? "@min-[1080px]:grid-cols-7" : "@min-[1080px]:grid-cols-6")}>
       <Tile
         label="총 토큰"
         value={formatCompact(t.total)}
@@ -149,10 +154,12 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
         title="캐시 읽기 ÷ (입력 + 캐시 읽기)"
         sub={`읽기 ${formatCompact(t.cacheRead)} · 쓰기 ${formatCompact(t.cacheWrite)}`}
         delta={hit !== null && prevHit !== null && comparable ? hit - prevHit : null}
-        deltaLabel={`${deltaLabel} (%p)`}
+        deltaLabel={deltaLabel}
+        points
       />
       <Tile
         label="세션 · 턴"
+        className={showCost ? undefined : "@min-[640px]:col-span-2 @min-[1080px]:col-span-1"}
         value={`${t.sessions.toLocaleString("ko-KR")} · ${t.turns.toLocaleString("ko-KR")}`}
         sub="서브에이전트 세션 포함"
         delta={change(t.turns, p.turns, comparable)}
@@ -160,6 +167,7 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
       />
       <Tile
         label="턴당 평균"
+        className={showCost ? undefined : "@min-[640px]:col-span-2 @min-[1080px]:col-span-1"}
         value={avg === null ? "—" : formatCompact(avg)}
         title={avg === null ? undefined : `${formatExact(avg)} 토큰`}
         sub="응답 1회의 토큰"
@@ -173,9 +181,10 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
           sub="Provider가 보고한 값"
           delta={change(t.cost, p.cost, comparable)}
           deltaLabel={deltaLabel}
-          className="col-span-2 md:col-span-1"
+          className="col-span-2 @min-[1080px]:col-span-1"
         />
       )}
+      </div>
     </div>
   );
 }

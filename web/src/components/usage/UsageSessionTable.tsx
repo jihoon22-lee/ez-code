@@ -190,7 +190,7 @@ export function UsageSessionTable({
         className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10.5px] font-medium text-dim ring-1 ring-border hover:bg-panel3 hover:text-text cursor-pointer"
       >
         <ChevronRight size={11} className={cn("transition-transform", line.expanded && "rotate-90")} />
-        {line.childCount}
+        {desktop ? line.childCount : `서브에이전트 ${line.childCount}`}
       </button>
     ) : null;
 
