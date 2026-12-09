@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -382,7 +383,29 @@ func sortExtensionItems(items []extensionItem) {
 	slices.SortFunc(items, func(a, b extensionItem) int { return strings.Compare(a.Name, b.Name) })
 }
 
+// queryProviderExtensions reads one location. Native answers a location it is
+// still loading with empty lists (verified on 2.2.5 and 2.4.3); every location
+// has built-in agents and plugins, so an empty list means "not loaded yet".
 func queryProviderExtensions(ctx context.Context, p *Provider, directory string) obj {
+	var out obj
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return out
+			case <-time.After(400 * time.Millisecond):
+			}
+		}
+		out = queryProviderExtensionsOnce(ctx, p, directory)
+		if len(out["agents"].([]extensionItem)) > 0 && len(out["plugins"].([]extensionItem)) > 0 || out["incomplete"] == true {
+			return out
+		}
+	}
+	out["incomplete"] = true
+	return out
+}
+
+func queryProviderExtensionsOnce(ctx context.Context, p *Provider, directory string) obj {
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	q := "?location%5Bdirectory%5D=" + url.QueryEscape(directory)
@@ -398,10 +421,13 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 		commands  = []extensionItem{}
 		wg        sync.WaitGroup
 	)
+	var failed atomic.Int32
 	fetch := func(path string, use func(any)) {
 		wg.Go(func() {
 			if raw, err := p.call(callCtx, "GET", path+q, nil); err == nil {
 				use(raw)
+			} else {
+				failed.Add(1)
 			}
 		})
 	}
@@ -539,14 +565,15 @@ func queryProviderExtensions(ctx context.Context, p *Provider, directory string)
 	sortExtensionItems(commands)
 
 	return obj{
-		"online":   true,
-		"provider": p.ID,
-		"name":     p.Name,
-		"version":  p.Version,
-		"mcp":      mcps,
-		"skills":   skills,
-		"plugins":  plugins,
-		"agents":   agents,
-		"commands": commands,
+		"online":     true,
+		"incomplete": failed.Load() > 0,
+		"provider":   p.ID,
+		"name":       p.Name,
+		"version":    p.Version,
+		"mcp":        mcps,
+		"skills":     skills,
+		"plugins":    plugins,
+		"agents":     agents,
+		"commands":   commands,
 	}
 }

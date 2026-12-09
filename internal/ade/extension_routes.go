@@ -652,10 +652,15 @@ func skillOrigin(c Config, path string) string {
 	return "other"
 }
 
-func nativeSkills(ctx context.Context, p *Provider) ([]map[string]any, error) {
+// nativeSkills lists skills of a location; "" is the serve's default location.
+func nativeSkills(ctx context.Context, p *Provider, directory string) ([]map[string]any, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	raw, err := p.call(callCtx, http.MethodGet, "/api/skill", nil)
+	path := "/api/skill"
+	if directory != "" {
+		path += "?location%5Bdirectory%5D=" + url.QueryEscape(directory)
+	}
+	raw, err := p.call(callCtx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -679,8 +684,26 @@ func (s *State) getSkill(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	name := r.PathValue("name")
 	managed, _ := extensionManagement(cfg)
-	if p := s.onlineProvider(cfg.ID); p != nil {
-		if list, err := nativeSkills(r.Context(), p); err == nil {
+	directory := ""
+	if wsID := r.URL.Query().Get("workspace"); wsID != "" {
+		s.mu.Lock()
+		for _, project := range s.projects {
+			if ws, ok := project.workspace(wsID); ok {
+				directory = ws.Directory
+			}
+		}
+		s.mu.Unlock()
+	}
+	// A location that is rebuilding after a reload lists only some skills; retry briefly.
+	for attempt := 0; attempt < 4 && s.onlineProvider(cfg.ID) != nil; attempt++ {
+		if attempt > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		p := s.onlineProvider(cfg.ID)
+		if p == nil {
+			break
+		}
+		if list, err := nativeSkills(r.Context(), p, directory); err == nil {
 			for _, entry := range list {
 				if str(entry["id"]) != name && str(entry["name"]) != name {
 					continue
@@ -746,7 +769,7 @@ func (s *State) putSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	if !exists {
 		if p := s.onlineProvider(cfg.ID); p != nil {
-			if list, err := nativeSkills(r.Context(), p); err == nil {
+			if list, err := nativeSkills(r.Context(), p, ""); err == nil {
 				for _, entry := range list {
 					if (str(entry["id"]) == name || str(entry["name"]) == name) && skillOrigin(cfg, str(entry["path"])) != "managed" {
 						store.Close()
@@ -800,13 +823,22 @@ func (s *State) deleteSkill(w http.ResponseWriter, r *http.Request) {
 
 // skillSettled waits for Native's asynchronous skill discovery after a reload.
 func skillSettled(name string, present bool) func(context.Context, *Provider) bool {
+	var previous string
 	return func(ctx context.Context, p *Provider) bool {
-		list, err := nativeSkills(ctx, p)
+		list, err := nativeSkills(ctx, p, "")
 		if err != nil {
 			return false
 		}
-		found := slices.ContainsFunc(list, func(entry map[string]any) bool { return str(entry["id"]) == name })
-		return found == present
+		ids := make([]string, 0, len(list))
+		for _, entry := range list {
+			ids = append(ids, str(entry["id"]))
+		}
+		slices.Sort(ids)
+		current := strings.Join(ids, "\x00")
+		// Right after a reload Native serves partial lists; wait for two equal reads.
+		stable := current == previous
+		previous = current
+		return stable && slices.Contains(ids, name) == present
 	}
 }
 
