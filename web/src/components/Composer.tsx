@@ -231,7 +231,7 @@ export function Composer({
   const settleUnsettled = useCallback(async () => {
     const key = session.key;
     await unsettledAdds.settle(key, (id) => resolveQueueAdd(queueDeps, key, id), (add, outcome) => {
-      if (outcome === "absent" || outcome === "rejected") {
+      if (outcome === "absent") {
         const current = useUI.getState().drafts[key] ?? "";
         useUI.getState().setDraft(key, current.trim() ? `${current}\n${add.text}` : add.text);
         toast("대기열에 추가되지 않았습니다", "info", "보낸 내용을 입력창으로 되돌렸습니다.");
@@ -504,8 +504,19 @@ export function Composer({
           discardPending(session.key, restored.key);
         }
         if (result.outcome === "unknown") {
-          unsettledAdds.add(session.key, { id: result.id, text: queuedText, at: Date.now() });
-          toast("대기열 추가 결과를 확인하지 못했습니다", "error", "연결이 돌아오면 자동으로 다시 확인합니다.");
+          if (unsettledAdds.add(session.key, { id: result.id, text: queuedText, at: Date.now() })) {
+            toast("대기열 추가 결과를 확인하지 못했습니다", "error", "연결이 돌아오면 자동으로 다시 확인합니다.");
+          } else {
+            // Too many unsettled adds are already kept: the text stays with
+            // the user instead of evicting an older one.
+            if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+            setReferences(pendingRefs);
+            toast(
+              "대기열 추가 결과를 확인하지 못했습니다",
+              "error",
+              "확인 대기 항목이 너무 많아 보낸 내용을 입력창에 남겼습니다. 대기열에 이미 추가됐을 수 있으니 다시 보내기 전에 대기열을 확인하세요.",
+            );
+          }
         } else if (result.outcome === "delivered") {
           toast("이미 전달된 메시지입니다", "info");
         } else {

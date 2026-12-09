@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QueueAddOutcome } from "../lib/queue-state";
-import { createUnsettledAdds, UNSETTLED_PER_SESSION, UNSETTLED_STORAGE_KEY, type KeyValueStorage } from "./unsettled-queue";
+import { createUnsettledAdds, UNSETTLED_PER_SESSION, UNSETTLED_STORAGE_KEY, UNSETTLED_TOTAL, type KeyValueStorage } from "./unsettled-queue";
 
 function memory(): KeyValueStorage & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -48,10 +48,77 @@ describe("unsettled queue adds", () => {
     expect(a.list("p~s")).toEqual([]);
   });
 
-  it("is bounded per session", () => {
+  it("refuses a new add at the per-session bound instead of evicting older text", () => {
     const a = createUnsettledAdds(memory());
-    for (let i = 0; i < UNSETTLED_PER_SESSION + 3; i++) a.add("p~s", { id: `q${i}`, text: "x", at: i });
+    for (let i = 0; i < UNSETTLED_PER_SESSION; i++) expect(a.add("p~s", { id: `q${i}`, text: `t${i}`, at: i })).toBe(true);
+    expect(a.add("p~s", { id: "late", text: "late", at: 99 })).toBe(false);
     expect(a.list("p~s")).toHaveLength(UNSETTLED_PER_SESSION);
-    expect(a.list("p~s")[0].id).toBe("q3");
+    expect(a.list("p~s")[0].text).toBe("t0");
+  });
+
+  it("refuses a new add at the total bound", () => {
+    const a = createUnsettledAdds(memory());
+    for (let i = 0; i < UNSETTLED_TOTAL; i++) expect(a.add(`s${i % 8}`, { id: `q${i}`, text: "x", at: i })).toBe(true);
+    expect(a.add("other", { id: "late", text: "late", at: 99 })).toBe(false);
+    expect(a.list("other")).toEqual([]);
+  });
+
+  it("two tabs never erase or resurrect each other's entries", () => {
+    const storage = memory();
+    const tabA = createUnsettledAdds(storage);
+    const tabB = createUnsettledAdds(storage);
+    tabA.add("p~s", { id: "x", text: "from A", at: 1 });
+    tabB.add("p~s", { id: "y", text: "from B", at: 2 });
+    tabA.add("p~t", { id: "z", text: "A again", at: 3 });
+    tabB.remove("p~s", "y");
+    tabA.remove("p~t", "z");
+    const reloaded = createUnsettledAdds(storage);
+    expect(reloaded.list("p~s").map((a) => a.id)).toEqual(["x"]);
+    expect(reloaded.list("p~t")).toEqual([]);
+    // A stale copy in tab B still writes on top of the current list.
+    tabB.add("p~u", { id: "w", text: "B later", at: 4 });
+    expect(createUnsettledAdds(storage).list("p~s").map((a) => a.id)).toEqual(["x"]);
+    expect(createUnsettledAdds(storage).list("p~t")).toEqual([]);
+  });
+
+  it("picks up another tab's change through the storage notification", () => {
+    const storage = memory();
+    let notify = () => {};
+    const tabA = createUnsettledAdds(storage, (fn) => { notify = fn; });
+    const tabB = createUnsettledAdds(storage);
+    let seen = 0;
+    tabA.subscribe(() => { seen++; });
+    tabB.add("p~s", { id: "y", text: "from B", at: 1 });
+    notify();
+    expect(tabA.list("p~s").map((a) => a.id)).toEqual(["y"]);
+    expect(seen).toBe(1);
+  });
+
+  it("returns an absent text to only one tab when both settle it", async () => {
+    const storage = memory();
+    const tabA = createUnsettledAdds(storage);
+    tabA.add("p~s", { id: "x", text: "계속", at: 1 });
+    const tabB = createUnsettledAdds(storage);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const resolve = async (): Promise<QueueAddOutcome> => { await gate; return "absent"; };
+    const returned: string[] = [];
+    const both = Promise.all([
+      tabA.settle("p~s", resolve, (add) => returned.push("A:" + add.text)),
+      tabB.settle("p~s", resolve, (add) => returned.push("B:" + add.text)),
+    ]);
+    release();
+    await both;
+    expect(returned).toHaveLength(1);
+  });
+
+  it("drops entries of sessions that no longer exist, never on an empty list", () => {
+    const a = createUnsettledAdds(memory());
+    a.add("p~s", { id: "x", text: "kept", at: 1 });
+    a.add("p~gone", { id: "y", text: "gone", at: 2 });
+    a.retainSessions([]);
+    expect(a.sessions().sort()).toEqual(["p~gone", "p~s"]);
+    a.retainSessions(["p~s"]);
+    expect(a.sessions()).toEqual(["p~s"]);
   });
 });

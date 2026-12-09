@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
+import { unsettledAdds } from "./unsettled-queue";
 import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
@@ -216,7 +217,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   applySnapshot: (snap) => {
     if (!snap || typeof snap !== "object") return;
     const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
-    if (Array.isArray(snap.sessions)) prunePendingPrompts(sessions.map((s) => s.key));
+    if (Array.isArray(snap.sessions)) {
+      prunePendingPrompts(sessions.map((s) => s.key));
+      unsettledAdds.retainSessions(sessions.map((s) => s.key));
+    }
     if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
     set({
       generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
