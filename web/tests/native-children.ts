@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 
 // Creates real Native sub-agent (child) sessions for live tests. The fixture
@@ -33,22 +34,46 @@ function nativeServes(root: string): Record<string, NativeServe> {
   return out;
 }
 
-/** Returns the Native ID of a new child of `parentKey` (`provider~native`). */
-export async function createNativeChild(root: string, parentKey: string, title: string, agent = "build"): Promise<string> {
-  const [provider, parentNative] = parentKey.split("~");
+async function nativeRequest(root: string, provider: string, method: string, path: string, body?: unknown) {
   const serve = nativeServes(root)[provider];
   if (!serve) throw new Error(`No Native serve process of ${provider} in ${root}`);
-  const response = await fetch(`http://127.0.0.1:${serve.port}/api/session`, {
-    method: "POST",
+  const response = await fetch(`http://127.0.0.1:${serve.port}${path}`, {
+    method,
     headers: {
       "Content-Type": "application/json",
       Authorization: "Basic " + Buffer.from("opencode:" + serve.password).toString("base64"),
     },
-    body: JSON.stringify({ parentID: parentNative, title, agent, model: { id: "demo", providerID: "demo" } }),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`Native child creation failed: ${response.status}`);
-  const body = (await response.json()) as { data?: { id: string }; id?: string };
+  if (!response.ok) throw new Error(`Native ${method} ${path} failed: ${response.status}`);
+  const text = await response.text();
+  return text ? JSON.parse(text) : undefined;
+}
+
+/** Returns the Native ID of a new child of `parentKey` (`provider~native`). */
+export async function createNativeChild(root: string, parentKey: string, title: string, agent = "build"): Promise<string> {
+  const [provider, parentNative] = parentKey.split("~");
+  const body = (await nativeRequest(root, provider, "POST", "/api/session", {
+    parentID: parentNative, title, agent, model: { id: "demo", providerID: "demo" },
+  })) as { data?: { id: string }; id?: string };
   const id = body.data?.id ?? body.id;
   if (!id) throw new Error("Native child creation returned no ID");
   return `${provider}~${id}`;
+}
+
+/**
+ * Imports `rows` (Native V2 message rows) as a new session next to
+ * `templateKey`, a session of the same provider and workspace, the way
+ * history-test.py seeds long histories. Returns the new key.
+ */
+export async function importNativeSession(root: string, templateKey: string, title: string, directory: string, rows: unknown[]): Promise<string> {
+  const [provider, template] = templateKey.split("~");
+  const data = (value: { data?: unknown }) => value.data ?? value;
+  const info = data(await nativeRequest(root, provider, "GET", "/api/session/" + template)) as Record<string, unknown>;
+  const imported = data(await nativeRequest(root, provider, "POST", "/api/experimental/session/import", {
+    info: { ...info, id: "ses_" + randomUUID().replaceAll("-", ""), title },
+    messages: rows,
+    location: { directory },
+  })) as { id: string };
+  return `${provider}~${imported.id}`;
 }

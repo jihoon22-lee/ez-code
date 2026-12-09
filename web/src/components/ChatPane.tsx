@@ -616,13 +616,23 @@ export function ChatPane({
 
   // Stay on the last line when the scroller or its content changes size
   // without a new message (change-set bar, composer growing, late layout).
+  // A turn the reader expands keeps its place and releases the follow.
   useEffect(() => {
     const el = scrollRef.current;
     const content = transcriptRef.current;
     if (!el || !content) return;
     return followBottomOnResize(el, content, {
+      row: "[data-transcript-row]",
       pinned: () => stickToBottomRef.current,
       moved: (top) => { lastScrollTopRef.current = top; },
+      released: () => {
+        stickToBottomRef.current = false;
+        setShowScrollBtn(true);
+      },
+      rejoined: () => {
+        stickToBottomRef.current = true;
+        setShowScrollBtn(false);
+      },
     });
   }, [session.key]);
 
@@ -1424,6 +1434,7 @@ export function ChatPane({
                   <div
                     key={turn.key}
                     data-index={vRow.index}
+                    data-transcript-row
                     ref={rowVirtualizer.measureElement}
                     style={{
                       position: "absolute",
