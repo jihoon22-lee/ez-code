@@ -183,12 +183,17 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(bar).toContainText("1개 선택");
 
     // Shift+Space on an earlier checkbox selects the range from the anchor.
-    await boxes.nth(count - 3).focus();
+    // The boxes are found by turn: focusing one scrolls the virtualized list,
+    // which mounts other turns and shifts positions.
+    const last3 = [count - 3, count - 2, count - 1];
+    const names = await Promise.all(last3.map((i) => boxes.nth(i).getAttribute("aria-label")));
+    expect(new Set(names).size).toBe(3);
+    const turnKeys = await Promise.all(last3.map((i) => boxes.nth(i).evaluate((el) => el.closest("[data-selectable-turn]")!.getAttribute("data-selectable-turn")!)));
+    const range = turnKeys.map((key) => pane.locator(`[data-selectable-turn="${key}"] [data-selection-checkbox]`));
+    await range[0].focus();
     await page.keyboard.press("Shift+Space");
     await expect(bar).toContainText("3개 선택");
-    for (const i of [count - 3, count - 2, count - 1]) await expect(boxes.nth(i)).toHaveAttribute("aria-checked", "true");
-    const names = await Promise.all([count - 3, count - 2, count - 1].map((i) => boxes.nth(i).getAttribute("aria-label")));
-    expect(new Set(names).size).toBe(3);
+    for (const box of range) await expect(box).toHaveAttribute("aria-checked", "true");
 
     // Esc in the search box closes the search only.
     await page.keyboard.press("Control+f");

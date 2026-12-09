@@ -133,7 +133,7 @@ run_stack() (
       EZ_CODE_TEST_RECOVERY=1 pnpm -C web exec playwright test recovery-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     experience)
-      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts transcript-follow-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     shell)
       EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts shell-panes-live.pw.ts editor-live.pw.ts terminal-lifecycle-live.pw.ts context-menus-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
