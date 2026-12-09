@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -255,6 +256,12 @@ func (s *State) runtimeLocations(ctx context.Context, p *Provider) []string {
 	return slices.Compact(out)
 }
 
+// mcpRuntimeWait bounds how long a save waits for Native's runtime MCP call.
+// Native answers PUT only once the server has connected (verified on 2.2.5
+// and 2.4.3 with a server that takes 20 s to initialize), and keeps
+// connecting after the client gives up, so a timeout means "still starting".
+var mcpRuntimeWait = 8 * time.Second
+
 // applyMCPRuntime makes a saved MCP change live in every loaded location
 // through Native's runtime endpoints. Unlike a location reload it neither
 // restarts other servers nor cancels pending permission requests.
@@ -263,28 +270,38 @@ func (s *State) applyMCPRuntime(ctx context.Context, id, name string, entry map[
 	if p == nil {
 		return applyResult{State: "saved", Message: "저장했습니다. Provider를 시작하면 적용됩니다."}
 	}
-	failed := 0
-	locations := s.runtimeLocations(ctx, p)
-	for _, dir := range locations {
-		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		path := "/api/experimental/mcp/" + url.PathEscape(name) + "?location%5Bdirectory%5D=" + url.QueryEscape(dir)
-		var err error
-		if entry == nil {
-			_, err = p.call(callCtx, http.MethodDelete, path, nil)
-			var native *nativeHTTPError
-			if errors.As(err, &native) && native.status == http.StatusNotFound {
-				err = nil
+	var failed, starting atomic.Int32
+	var wg sync.WaitGroup
+	for _, dir := range s.runtimeLocations(ctx, p) {
+		wg.Go(func() {
+			callCtx, cancel := context.WithTimeout(ctx, mcpRuntimeWait)
+			defer cancel()
+			path := "/api/experimental/mcp/" + url.PathEscape(name) + "?location%5Bdirectory%5D=" + url.QueryEscape(dir)
+			var err error
+			if entry == nil {
+				_, err = p.call(callCtx, http.MethodDelete, path, nil)
+				var native *nativeHTTPError
+				if errors.As(err, &native) && native.status == http.StatusNotFound {
+					err = nil
+				}
+			} else {
+				_, err = p.call(callCtx, http.MethodPut, path, obj{"config": entry})
 			}
-		} else {
-			_, err = p.call(callCtx, http.MethodPut, path, obj{"config": entry})
-		}
-		cancel()
-		if err != nil {
-			failed++
-		}
+			switch {
+			case err == nil:
+			case entry != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
+				starting.Add(1)
+			default:
+				failed.Add(1)
+			}
+		})
 	}
-	if failed > 0 {
+	wg.Wait()
+	if failed.Load() > 0 {
 		return applyResult{State: "failed", Message: "저장했지만 일부 작업 경로에 바로 적용하지 못했습니다. Provider를 다시 시작하면 적용됩니다."}
+	}
+	if starting.Load() > 0 {
+		return applyResult{State: "live", Message: "적용했습니다. 서버가 아직 시작 중입니다."}
 	}
 	return applyResult{State: "live", Message: "적용했습니다."}
 }

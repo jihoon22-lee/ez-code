@@ -9,6 +9,7 @@ pages tools/list so clients must follow nextCursor.
 import json
 import os
 import sys
+import time
 
 PAGES = [
     [
@@ -49,6 +50,8 @@ def send(message):
 
 
 def main():
+    # --delay SECONDS simulates a slow-starting server (npx/uvx downloads).
+    delay = float(sys.argv[sys.argv.index("--delay") + 1]) if "--delay" in sys.argv else 0
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -59,6 +62,7 @@ def main():
             continue
         params = message.get("params") or {}
         if method == "initialize":
+            time.sleep(delay)
             result = {
                 "protocolVersion": params.get("protocolVersion", "2025-06-18"),
                 "capabilities": {"tools": {}},

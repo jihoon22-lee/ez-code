@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestExtensionManagementPredicate(t *testing.T) {
@@ -74,6 +75,8 @@ type extensionFixture struct {
 	skills   []any
 	reloads  int
 	docs     []any
+	mcpDelay time.Duration
+	mcpCode  int
 }
 
 func newExtensionFixture(t *testing.T, online bool) *extensionFixture {
@@ -101,6 +104,16 @@ func newExtensionFixture(t *testing.T, online bool) *extensionFixture {
 func (f *extensionFixture) serveNative(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
+	delay := f.mcpDelay
+	f.mu.Unlock()
+	if strings.HasPrefix(r.URL.Path, "/api/experimental/mcp/") && delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
 	f.bodies = append(f.bodies, string(body))
@@ -109,6 +122,10 @@ func (f *extensionFixture) serveNative(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/debug/location":
 		writeJSON(w, []any{map[string]any{"directory": "/work/a"}, map[string]any{"directory": "/work/b"}})
 	case strings.HasPrefix(r.URL.Path, "/api/experimental/mcp/"):
+		if f.mcpCode != 0 {
+			http.Error(w, "boom", f.mcpCode)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.URL.Path == "/api/location/reload":
 		f.reloads++
@@ -605,5 +622,28 @@ func TestExtensionReadMappingFromNativeFixtures(t *testing.T) {
 func TestExtensionFeatureTokenDeclared(t *testing.T) {
 	if !slices.Contains(daemonFeatures, "extension-management") || !slices.Contains(gatewayFeatures, "extension-management") {
 		t.Fatal("extension-management must be declared for the Daemon and required by the Gateway")
+	}
+}
+
+func TestMCPRuntimeApplyTreatsSlowStartAsStarting(t *testing.T) {
+	previous := mcpRuntimeWait
+	mcpRuntimeWait = 150 * time.Millisecond
+	defer func() { mcpRuntimeWait = previous }()
+	f := newExtensionFixture(t, true)
+	f.mcpDelay = time.Second
+	start := time.Now()
+	code, body := f.do(t, http.MethodPut, "/api/providers/prov/mcp/slow", map[string]any{"type": "local", "command": []string{"x"}})
+	if code != http.StatusOK || !strings.Contains(body, `"state":"live"`) || !strings.Contains(body, "시작 중") {
+		t.Fatalf("slow start: %d %s", code, body)
+	}
+	if elapsed := time.Since(start); elapsed > 900*time.Millisecond {
+		t.Fatalf("locations must be applied concurrently and bounded: %s", elapsed)
+	}
+	f.mu.Lock()
+	f.mcpDelay = 0
+	f.mcpCode = http.StatusInternalServerError
+	f.mu.Unlock()
+	if code, body := f.do(t, http.MethodPut, "/api/providers/prov/mcp/slow", map[string]any{"type": "local", "command": []string{"x"}}); code != http.StatusOK || !strings.Contains(body, `"state":"failed"`) {
+		t.Fatalf("failed apply: %d %s", code, body)
 	}
 }
