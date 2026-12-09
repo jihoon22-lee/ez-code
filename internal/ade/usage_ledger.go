@@ -27,8 +27,11 @@ type usageLedger struct {
 	ctx   context.Context // the Daemon's; browser-read writes stop with it
 	mu    sync.Mutex
 	dirty map[string]bool
-	wake  chan struct{}
-	reads chan struct{}
+	// failed tracks sessions whose reads fail, for a per-session back-off.
+	// Memory only: a restart tries every session again.
+	failed map[string]usageFailure
+	wake   chan struct{}
+	reads  chan struct{}
 }
 
 type usageProgress struct {
@@ -71,7 +74,7 @@ func initUsageLedger(db *sql.DB) (*usageLedger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &usageLedger{db: db, ctx: context.Background(), dirty: map[string]bool{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
+	return &usageLedger{db: db, ctx: context.Background(), dirty: map[string]bool{}, failed: map[string]usageFailure{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
 }
 
 // markDirty asks the sweep to re-read a session's newest page soon. It never
@@ -87,6 +90,54 @@ func (l *usageLedger) markDirty(key string) {
 	case l.wake <- struct{}{}:
 	default:
 	}
+}
+
+type usageFailure struct {
+	count int
+	until time.Time
+}
+
+// usageRetryBase is the first retry delay after a failed read; it doubles per
+// consecutive failure up to usageRetryMax.
+var usageRetryBase = 2 * time.Second
+
+const (
+	usageRetryMax = 10 * time.Minute
+	// usageUnreadableAfter consecutive failures report a session as
+	// unreadable in coverage. It is still retried at the back-off pace.
+	usageUnreadableAfter = 3
+)
+
+func (l *usageLedger) retryLater(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return now.Before(l.failed[key].until)
+}
+
+func (l *usageLedger) noteResult(key string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err == nil {
+		delete(l.failed, key)
+		return
+	}
+	f := l.failed[key]
+	f.count++
+	f.until = time.Now().Add(min(usageRetryMax, usageRetryBase<<min(f.count-1, 20)))
+	l.failed[key] = f
+}
+
+// unreadable lists sessions whose reads keep failing.
+func (l *usageLedger) unreadable() map[string]bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]bool{}
+	for key, f := range l.failed {
+		if f.count >= usageUnreadableAfter {
+			out[key] = true
+		}
+	}
+	return out
 }
 
 func (l *usageLedger) takeDirty() map[string]bool {

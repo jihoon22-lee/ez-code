@@ -10,25 +10,27 @@ import (
 // backfillUsage walks every reachable, idle session of a registered workspace
 // one page per sweep with its own resumable cursor (independent of the search
 // index), and re-reads the newest page of sessions that just finished a run.
-// It reads one page at a time and never holds State.mu across I/O. A provider
-// whose reads fail is skipped with a growing delay.
+// It reads one page at a time and never holds State.mu across I/O. A session
+// whose reads fail is retried with its own growing delay; the others go on.
+// An offline provider's sessions are skipped through its health.
 func (s *State) backfillUsage(ctx context.Context) {
 	if s.usage == nil {
 		return
 	}
-	retry := map[string]time.Time{}
-	failures := map[string]int{}
-	fail := func(provider string) {
-		failures[provider]++
-		retry[provider] = time.Now().Add(min(time.Minute, time.Second<<min(failures[provider], 6)))
-	}
 	for ctx.Err() == nil {
 		advanced := false
+		now := time.Now()
 		for key := range s.usage.takeDirty() {
 			if ctx.Err() != nil {
 				return
 			}
-			if ok, err := s.ingestUsageHead(ctx, key); err != nil {
+			if s.usage.retryLater(key, now) {
+				s.usage.markDirtyLater(key)
+				continue
+			}
+			ok, err := s.ingestUsageHead(ctx, key)
+			s.usage.noteResult(key, err)
+			if err != nil {
 				s.usage.markDirtyLater(key)
 			} else if ok {
 				advanced = true
@@ -45,22 +47,17 @@ func (s *State) backfillUsage(ctx context.Context) {
 			}
 			s.mu.Unlock()
 			slices.Sort(keys)
-			now := time.Now()
 			for _, key := range keys {
 				if ctx.Err() != nil {
 					return
 				}
-				provider, _, _ := splitSessionKey(key)
-				if now.Before(retry[provider]) {
+				if s.usage.retryLater(key, time.Now()) {
 					continue
 				}
 				ok, err := s.ingestUsagePage(ctx, key, progress[key])
-				switch {
-				case err != nil:
-					fail(provider)
-				case ok:
+				s.usage.noteResult(key, err)
+				if err == nil && ok {
 					advanced = true
-					delete(failures, provider)
 				}
 			}
 		}

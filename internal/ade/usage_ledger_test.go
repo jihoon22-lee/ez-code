@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -385,4 +386,55 @@ func TestUsageIncompleteRowNeverReplacesCompletedRow(t *testing.T) {
 	if got := sumLedger(t, db, row.Key); got.input != 1001 {
 		t.Fatalf("browser read regressed the completed row: %+v", got)
 	}
+}
+
+// One session Native cannot serve must not stop the walk of the sessions
+// after it, and coverage must report it instead of "in progress" forever.
+func TestUsageUnreadableSessionDoesNotBlockOthers(t *testing.T) {
+	defer func(base time.Duration) { usageRetryBase = base }(usageRetryBase)
+	usageRetryBase = 5 * time.Millisecond
+	fake := newFakeUsageNative()
+	var bad atomic.Int32
+	s, _ := historyTestState(t, "v2", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "ses_aaa") {
+			bad.Add(1)
+			http.Error(w, "corrupt", http.StatusInternalServerError)
+			return
+		}
+		fake.handler(w, r)
+	})
+	db, ledger := openUsageTestDB(t, filepath.Join(t.TempDir(), "projects.sqlite"))
+	defer db.Close()
+	s.usage = ledger
+	s.sessions["provider~ses_aaa"] = Session{Key: "provider~ses_aaa", Provider: "provider", Native: "ses_aaa", Project: "one", Workspace: "ws-one"}
+	mux := http.NewServeMux()
+	s.usageRoutes(mux)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.backfillUsage(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, func() bool { return sumLedger(t, db, "provider~ses_one").rows == 101 })
+	var out usageTestSummary
+	waitFor(t, func() bool {
+		usageGET(t, mux, "/api/usage/summary?from=2023-11-01&to=2023-11-30", 200, &out)
+		return !out.Coverage.InProgress
+	})
+	if out.Coverage.SessionsUnreadable != 1 || out.Coverage.SessionsIngested != 2 || out.Coverage.SessionsTotal != 3 {
+		t.Fatalf("%+v", out.Coverage)
+	}
+	// It is still retried later, with a growing delay, and recovers.
+	tries := bad.Load()
+	time.Sleep(30 * time.Millisecond)
+	if bad.Load()-tries > 3 {
+		t.Fatalf("no back-off: %d reads in 30ms", bad.Load()-tries)
+	}
+	s.mu.Lock()
+	delete(s.sessions, "provider~ses_aaa")
+	s.sessions["provider~ses_aaa"] = Session{Key: "provider~ses_aaa", Provider: "provider", Native: "ses_one", Project: "one", Workspace: "ws-one"}
+	s.mu.Unlock()
+	waitFor(t, func() bool {
+		usageGET(t, mux, "/api/usage/summary?from=2023-11-01&to=2023-11-30", 200, &out)
+		return out.Coverage.SessionsUnreadable == 0 && out.Coverage.SessionsIngested == 3
+	})
 }

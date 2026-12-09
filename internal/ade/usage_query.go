@@ -98,7 +98,8 @@ type usageView struct {
 	liveTotal  int
 	liveDone   int
 	offline    int // live sessions whose provider is offline and not yet walked
-	pending    int // live sessions on an online provider not yet walked
+	unreadable int // live sessions not yet walked whose reads keep failing
+	pending    int // live sessions on an online provider still to be walked
 	updatedAt  int64
 	selectedID []string
 }
@@ -138,6 +139,7 @@ func (l *usageLedger) sessionsMeta(ctx context.Context) ([]usageSessionMeta, err
 // projects and workspaces, only sessions the workspace import scope allows,
 // and a live session only under its current project and workspace.
 func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageView, bool) {
+	unreadable := s.usage.unreadable()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := &usageView{projects: map[string]Project{}, providers: map[string]string{}, contexts: map[string]map[string]int64{}, sessions: map[string]usageSessionView{}}
@@ -205,10 +207,13 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 		if _, counted := owners[key]; !counted || walked[key] {
 			continue
 		}
-		if s.health[row.Provider].API {
-			v.pending++
-		} else {
+		switch {
+		case !s.health[row.Provider].API:
 			v.offline++
+		case unreadable[key]:
+			v.unreadable++
+		default:
+			v.pending++
 		}
 	}
 	// Nest a sub-agent under its parent only where the sidebar does: same
@@ -515,14 +520,17 @@ type usageCoverage struct {
 	SessionsTotal    int `json:"sessionsTotal"`
 	SessionsIngested int `json:"sessionsIngested"`
 	// SessionsOffline are not walked because their provider is offline.
-	SessionsOffline int   `json:"sessionsOffline"`
-	OldestIngested  int64 `json:"oldestIngested,omitempty"`
-	UpdatedAt       int64 `json:"updatedAt,omitempty"`
-	InProgress      bool  `json:"inProgress"`
+	SessionsOffline int `json:"sessionsOffline"`
+	// SessionsUnreadable are not walked because Native keeps failing to
+	// serve their history; they are retried with a growing delay.
+	SessionsUnreadable int   `json:"sessionsUnreadable"`
+	OldestIngested     int64 `json:"oldestIngested,omitempty"`
+	UpdatedAt          int64 `json:"updatedAt,omitempty"`
+	InProgress         bool  `json:"inProgress"`
 }
 
 func (s *State) usageCoverage(ctx context.Context, v *usageView) (usageCoverage, error) {
-	c := usageCoverage{SessionsTotal: v.liveTotal, SessionsIngested: v.liveDone, SessionsOffline: v.offline, UpdatedAt: v.updatedAt}
+	c := usageCoverage{SessionsTotal: v.liveTotal, SessionsIngested: v.liveDone, SessionsOffline: v.offline, SessionsUnreadable: v.unreadable, UpdatedAt: v.updatedAt}
 	c.InProgress = v.pending > 0
 	oldest, err := s.usage.oldest(ctx)
 	if err != nil {
