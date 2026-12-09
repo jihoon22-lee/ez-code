@@ -94,8 +94,9 @@ const ANNOUNCE_MS = 8000;
 const clearTimers: Record<"status" | "alert", number> = { status: 0, alert: 0 };
 
 /** A visible toast that is also announced. */
-function notify(title: string, kind: "info" | "success" | "error", detail?: string) {
-  toast(title, kind, detail);
+function notify(title: string, kind: "info" | "success" | "error", detail?: string, key?: string) {
+  if (key) useToasts.getState().push({ title, kind, detail, key });
+  else toast(title, kind, detail);
   announce(detail ? `${title} · ${detail}` : title, kind === "error" ? "alert" : "status");
 }
 
@@ -303,6 +304,17 @@ export function dispositionFilename(header: string | null): string {
 export const EXPORT_IDLE_MS = 120_000;
 export const EXPORT_TIMED_OUT = "대화를 불러오는 동안 2분 넘게 진행이 없어 멈췄습니다. 다시 시도하세요.";
 
+export const SESSION_GONE = "세션을 찾을 수 없습니다. 목록을 새로 고친 뒤 다시 시도하세요.";
+
+/** Toasts about one session's whole conversation replace each other. */
+const toastKey = (sessionKey: string) => `conversation:${sessionKey}`;
+
+/** The session a toast is about, since its pane may not be on screen. */
+export function sessionLabel(title: string): string {
+  const name = title.trim() || "제목 없는 세션";
+  return `‘${name.length > 40 ? `${name.slice(0, 39)}…` : name}’`;
+}
+
 async function fetchExport(sessionKey: string, opts: ConversationOptions, signal?: AbortSignal): Promise<Response> {
   let res: Response;
   try {
@@ -312,6 +324,8 @@ async function fetchExport(sessionKey: string, opts: ConversationOptions, signal
   }
   if (!res.ok) {
     const text = (await res.text().catch(() => "")).trim();
+    // A deleted or unregistered session: the Daemon's bare 404 is not for people.
+    if (res.status === 404 && !/[가-힣]/.test(text)) throw new Error(SESSION_GONE);
     throw new Error(text || `요청 실패 (${res.status})`);
   }
   return res;
@@ -378,12 +392,15 @@ async function guarded(
     return false;
   }
   useConversationBusy.setState((s) => ({ busy: { ...s.busy, [sessionKey]: true } }));
+  const label = sessionLabel(useAppStore.getState().sessionsByKey[sessionKey]?.title ?? "");
   const toasts = useToasts.getState();
-  const id = toasts.push({ kind: "info", title: progress, detail: "전체 기록을 모으고 있습니다." }, true);
-  announce(progress);
+  const id = toasts.push({ kind: "info", title: progress, detail: `${label} · 전체 기록을 모으고 있습니다.`, key: toastKey(sessionKey) }, true);
+  announce(`${progress} ${label}`);
   let settled = false;
-  const finish = (title: string, kind: "success" | "error" | "info", detail?: string) => {
+  const finish = (title: string, kind: "success" | "error" | "info", note?: string) => {
     settled = true;
+    // A file name already carries the title; anything else is said with the session's name.
+    const detail = kind === "success" && note ? note : note ? `${label} · ${note}` : label;
     useToasts.getState().update(id, { kind, title, detail });
     announce(detail ? `${title} · ${detail}` : title, kind === "error" ? "alert" : "status");
   };
@@ -500,7 +517,7 @@ export function copyConversation(sessionKey: string, opts: ConversationOptions =
 /** "그래도 복사" in the size dialog: a fresh click, so the clipboard accepts it. */
 export async function copyLargeAnyway(large: LargeCopy): Promise<boolean> {
   const ok = await writeClipboard(large.text, "대화 전체 복사");
-  if (ok) notify(copiedMessage("대화 전체를", large.opts.tools ? "tools" : "markdown", large.bytes), "success");
+  if (ok) notify(copiedMessage("대화 전체를", large.opts.tools ? "tools" : "markdown", large.bytes), "success", sessionLabel(large.title), toastKey(large.sessionKey));
   return ok;
 }
 
@@ -508,7 +525,7 @@ export async function copyLargeAnyway(large: LargeCopy): Promise<boolean> {
 export function saveLargeAsFile(large: LargeCopy) {
   const name = exportFilename(large.title, Date.now());
   downloadBlob(new Blob([large.text], { type: "text/markdown;charset=utf-8" }), name);
-  notify(`대화를 Markdown 파일로 저장했습니다 · ${formatBytes(large.bytes)}`, "success", name);
+  notify(`대화를 Markdown 파일로 저장했습니다 · ${formatBytes(large.bytes)}`, "success", name, toastKey(large.sessionKey));
 }
 
 export function formatBytes(bytes: number): string {

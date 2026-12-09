@@ -7,6 +7,11 @@ export interface ToastItem {
   detail?: string;
   /** One follow-up the toast offers (it closes the toast). */
   action?: { label: string; run: () => void };
+  /**
+   * Toasts about the same thing share a key: a new one replaces the previous
+   * instead of stacking (a second export of the same session, say).
+   */
+  key?: string;
 }
 
 interface ToastState {
@@ -21,7 +26,7 @@ interface ToastState {
 let seq = 0;
 
 function expire(set: (fn: (s: ToastState) => Partial<ToastState>) => void, id: string, kind: ToastItem["kind"]) {
-  window.setTimeout(() => {
+  setTimeout(() => {
     set((s) => ({ items: s.items.filter((t) => t.id !== id) }));
   }, kind === "error" ? 6000 : 3500);
 }
@@ -30,7 +35,10 @@ export const useToasts = create<ToastState>((set, get) => ({
   items: [],
   push: (item, sticky = false) => {
     const id = `toast-${++seq}`;
-    set((s) => ({ items: [...s.items.slice(-4), { ...item, id }] }));
+    set((s) => {
+      const rest = item.key ? s.items.filter((t) => t.key !== item.key) : s.items;
+      return { items: [...rest.slice(-4), { ...item, id }] };
+    });
     if (!sticky) expire(set, id, item.kind);
     return id;
   },
@@ -39,7 +47,7 @@ export const useToasts = create<ToastState>((set, get) => ({
       get().push(item);
       return;
     }
-    set((s) => ({ items: s.items.map((t) => (t.id === id ? { ...item, id } : t)) }));
+    set((s) => ({ items: s.items.map((t) => (t.id === id ? { key: t.key, ...item, id } : t)) }));
     expire(set, id, item.kind);
   },
   dismiss: (id) => set((s) => ({ items: s.items.filter((t) => t.id !== id) })),

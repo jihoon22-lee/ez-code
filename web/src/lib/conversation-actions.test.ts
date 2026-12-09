@@ -46,3 +46,14 @@ describe("capabilities", () => {
     expect(exportCapability([EXPORT_FEATURE], false).reason).toContain("오프라인");
   });
 });
+
+describe("session named in whole-conversation toasts", () => {
+  test("quotes the title, truncated, or names an untitled session", async () => {
+    const { sessionLabel } = await import("./conversation-actions");
+    expect(sessionLabel("라우트 검토")).toBe("‘라우트 검토’");
+    expect(sessionLabel("  ")).toBe("‘제목 없는 세션’");
+    const long = sessionLabel("가".repeat(60));
+    expect(long).toHaveLength(42);
+    expect(long.endsWith("…’")).toBe(true);
+  });
+});
