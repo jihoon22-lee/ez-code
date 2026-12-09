@@ -77,3 +77,85 @@ test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰
   await expect(page.getByText("파일 저장 실패", { exact: true })).toBeVisible();
   expect(readFileSync(join(deep, "watched.txt"), "utf8")).toBe("external conflict");
 });
+
+test("저장하지 않은 편집은 작업 경로·세션 전환 뒤에도 남고 떠나기 전에 경고한다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
+  const shots = process.env.EZ_PHASE3_SHOTS;
+  if (shots) mkdirSync(shots, { recursive: true });
+  const { root, base, post } = await openPrivateBrowser(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { providers } = await (await page.request.get(base + "/api/state")).json();
+  const sessions: { title: string; dir: string; workspace: string }[] = [];
+  for (const name of ["first", "second"]) {
+    const dir = mkdtempSync(join(root, `test-workspaces/unsaved-${name}-`));
+    writeFileSync(join(dir, `${name}.txt`), `original ${name}`);
+    writeFileSync(join(dir, `${name}-other.txt`), "other");
+    const project = await post("/api/projects", { directory: dir });
+    const title = `저장 안 됨 검토 ${name} ${project.id}`;
+    await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
+    sessions.push({ title, dir, workspace: project.workspaces[0].id });
+  }
+  const panel = page.locator("#right-sidebar");
+  const filesTab = panel.getByRole("tab", { name: "파일", exact: true });
+  const editor = panel.locator(".cm-content");
+  await page.getByText(sessions[0].title, { exact: true }).first().click();
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+  await filesTab.click();
+  await panel.getByRole("button", { name: "first.txt", exact: true }).click();
+  await expect(editor).toHaveText("original first");
+  await editor.fill("unsaved first edit");
+  await expect(panel.getByText("저장 안 됨", { exact: true })).toBeVisible();
+  await expect(filesTab).toHaveAttribute("title", "저장 안 됨: first.txt");
+
+  // Replacing the dirty file asks first.
+  await panel.getByRole("button", { name: "first-other.txt", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "저장하지 않은 변경 사항" });
+  await expect(confirm).toContainText("first-other.txt");
+  if (shots) await page.screenshot({ path: join(shots, "desktop-unsaved-confirm.png") });
+  await confirm.getByRole("button", { name: "취소" }).click();
+  await expect(editor).toHaveText("unsaved first edit");
+
+  // Focus another session: the panel follows its workspace and unmounts the editor.
+  await page.getByText(sessions[1].title, { exact: true }).first().click();
+  await expect(panel.getByRole("button", { name: "second.txt", exact: true })).toBeVisible();
+  await expect(filesTab).toHaveAttribute("title", "저장 안 됨: first.txt");
+  await panel.getByRole("button", { name: "second.txt", exact: true }).click();
+  await expect(editor).toHaveText("original second");
+  if (shots) await page.screenshot({ path: join(shots, "desktop-unsaved-other-workspace.png") });
+
+  // Back: the buffer is restored with its baseline and saves normally.
+  await page.getByText(sessions[0].title, { exact: true }).first().click();
+  await expect(editor).toHaveText("unsaved first edit");
+  await expect(panel.getByText("저장 안 됨", { exact: true })).toBeVisible();
+  if (shots) await page.screenshot({ path: join(shots, "desktop-unsaved-restored.png") });
+  await panel.getByRole("button", { name: "저장*" }).click();
+  await expect.poll(() => readFileSync(join(sessions[0].dir, "first.txt"), "utf8")).toBe("unsaved first edit");
+  await expect(filesTab).not.toHaveAttribute("title", /저장 안 됨/);
+
+  // An external change while the panel was away still conflicts on save.
+  await editor.fill("second unsaved edit");
+  await page.getByText(sessions[1].title, { exact: true }).first().click();
+  await expect(editor).toHaveText("original second");
+  writeFileSync(join(sessions[0].dir, "first.txt"), "changed elsewhere");
+  await page.getByText(sessions[0].title, { exact: true }).first().click();
+  await expect(editor).toHaveText("second unsaved edit");
+  await panel.getByRole("button", { name: "저장*" }).click();
+  await expect(page.getByText("파일 저장 실패", { exact: true }).first()).toBeVisible();
+  expect(readFileSync(join(sessions[0].dir, "first.txt"), "utf8")).toBe("changed elsewhere");
+
+  if (shots) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
+    const sheet = page.getByRole("tab", { name: "파일", exact: true });
+    await sheet.click();
+    await expect(page.getByText("저장 안 됨", { exact: true })).toBeVisible();
+    await page.screenshot({ path: join(shots, "mobile-unsaved.png") });
+    await page.getByRole("button", { name: "우측 도구 닫기" }).click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  // Leaving the page while unsaved asks the browser to confirm.
+  const dialog = new Promise<string>((done) => page.once("dialog", (d) => { done(d.type()); void d.dismiss(); }));
+  await page.close({ runBeforeUnload: true });
+  expect(await dialog).toBe("beforeunload");
+});
