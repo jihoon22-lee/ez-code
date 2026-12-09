@@ -23,6 +23,7 @@ export interface ComposerMemory {
 }
 
 const composerMemory = new Map<string, ComposerMemory>();
+const listeners = new Map<string, Set<() => void>>();
 const EMPTY_MEMORY: ComposerMemory = { attachments: [], references: [], restored: null };
 
 export function readMemory(key: string): ComposerMemory {
@@ -34,6 +35,19 @@ export function writeMemory(key: string, patch: Partial<ComposerMemory>) {
   const next = { ...readMemory(key), ...patch };
   if (next.attachments.length === 0 && next.references.length === 0 && !next.restored) composerMemory.delete(key);
   else composerMemory.set(key, next);
+  // A send that finishes after its composer unmounted writes here; the
+  // composer mounted for the same session must see it.
+  for (const fn of listeners.get(key) ?? []) fn();
+}
+
+export function subscribeMemory(key: string, fn: () => void): () => void {
+  let set = listeners.get(key);
+  if (!set) listeners.set(key, (set = new Set()));
+  set.add(fn);
+  return () => {
+    set.delete(fn);
+    if (set.size === 0) listeners.delete(key);
+  };
 }
 
 export function rememberedSessionCount(): number {

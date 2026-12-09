@@ -380,7 +380,8 @@ export function SubAgentStrip({
   const summary = running ? `서브에이전트 ${items.length}개 · ${running}개 실행 중` : `서브에이전트 ${items.length}개`;
   return (
     <div className="flex items-center gap-1.5 flex-1 min-w-0">
-      <span className="inline-flex items-center gap-1 text-[11px] text-faint shrink-0" title={summary} aria-label={summary}>
+      {/* In a narrow pane the list button carries the count. */}
+      <span className="hidden @md/pane:inline-flex items-center gap-1 text-[11px] text-faint shrink-0" title={summary} aria-label={summary}>
         <Workflow size={12} />
         <span className="hidden @3xl/pane:inline">서브에이전트</span>
         <span className="tabular-nums">{items.length}</span>

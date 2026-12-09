@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -42,7 +42,7 @@ import {
   wasResolved,
   type PromptPayload,
 } from "../store/pending-prompts";
-import { readMemory, writeMemory, type AttachedFile, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
+import { readMemory, subscribeMemory, writeMemory, type AttachedFile, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
@@ -59,14 +59,12 @@ interface WorkspaceCatalog {
 }
 
 function useRemembered<F extends "attachments" | "references">(key: string, field: F) {
-  const [value, setValue] = useState<ComposerMemory[F]>(() => readMemory(key)[field]);
-  useEffect(() => setValue(readMemory(key)[field]), [key, field]);
+  const subscribe = useCallback((fn: () => void) => subscribeMemory(key, fn), [key]);
+  const value = useSyncExternalStore(subscribe, () => readMemory(key)[field]);
   const set = useCallback(
     (u: ComposerMemory[F] | ((prev: ComposerMemory[F]) => ComposerMemory[F])) => {
       const prev = readMemory(key)[field];
-      const next = typeof u === "function" ? u(prev) : u;
-      writeMemory(key, { [field]: next } as Partial<ComposerMemory>);
-      setValue(next);
+      writeMemory(key, { [field]: typeof u === "function" ? u(prev) : u } as Partial<ComposerMemory>);
     },
     [key, field],
   );

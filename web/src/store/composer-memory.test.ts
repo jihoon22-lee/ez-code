@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readMemory, rememberedSessionCount, writeMemory } from "./composer-memory";
+import { readMemory, rememberedSessionCount, subscribeMemory, writeMemory } from "./composer-memory";
 
 describe("composer memory", () => {
   it("keeps attachments, references and a restored prompt per session across remounts", () => {
@@ -20,5 +20,18 @@ describe("composer memory", () => {
     expect(rememberedSessionCount()).toBe(before + 1);
     writeMemory("p~c", { references: [] });
     expect(rememberedSessionCount()).toBe(before);
+  });
+
+  it("notifies the mounted composer of a write made after another unmounted", () => {
+    // A failed send restores its attachments from a continuation whose
+    // composer is gone; the composer now shown for the session re-reads.
+    let seen = 0;
+    const stop = subscribeMemory("p~d", () => seen++);
+    writeMemory("p~d", { attachments: [{ id: "f", name: "b.png", mime: "image/png", data: "" }] });
+    writeMemory("p~other", { references: [{ kind: "file", value: "x" }] });
+    expect(seen).toBe(1);
+    stop();
+    writeMemory("p~d", { attachments: [] });
+    expect(seen).toBe(1);
   });
 });
