@@ -108,5 +108,8 @@ describe("editor buffers", () => {
     expect(calls).toBe(1);
     b.retain(["kept"]);
     expect(calls).toBe(1);
+    // An empty or not-yet-loaded projects list never drops unsaved work.
+    b.retain([]);
+    expect(b.dirty()).toEqual([{ workspace: "kept", path: "a.txt" }]);
   });
 });

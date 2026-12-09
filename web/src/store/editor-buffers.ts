@@ -106,10 +106,14 @@ export function createEditorBuffers(now: () => number = () => Date.now()) {
     },
     /**
      * Drops the state of workspaces that are no longer registered: their
-     * files cannot be reached or saved from here any more.
+     * files cannot be reached or saved from here any more. Ignores an empty
+     * list.
      */
     retain(workspaces: Iterable<string>) {
       const keep = new Set(workspaces);
+      // An empty (or not yet loaded) list never proves a workspace is gone:
+      // unsaved buffers are only dropped against a real list.
+      if (keep.size === 0) return;
       let changed = false;
       for (const workspace of [...entries.keys()]) {
         if (keep.has(workspace)) continue;

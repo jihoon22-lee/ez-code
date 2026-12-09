@@ -3,7 +3,7 @@ import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { buildFormReply, buildPermissionReply } from "../lib/contracts";
 import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
-import { alwaysGrantAllowed, alwaysScope, permissionHotkey } from "../lib/permission-hotkeys";
+import { ALWAYS_CONFIRM_DELAY_MS, alwaysGrantAllowed, alwaysScope, permissionHotkey } from "../lib/permission-hotkeys";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
@@ -72,17 +72,29 @@ export function AttentionCard({
     refocusArm.current = !next && returnFocus;
     setAlwaysArmedState(next);
   }
+  // The confirm button shows itself unavailable for the short guard window,
+  // so a too-fast confirm is visibly not taken rather than silently dropped.
+  const [confirmReady, setConfirmReady] = useState(false);
+  useEffect(() => {
+    setConfirmReady(false);
+    if (!alwaysArmed) return;
+    const timer = window.setTimeout(() => setConfirmReady(true), ALWAYS_CONFIRM_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [alwaysArmed]);
   useEffect(() => {
     if (alwaysArmed || !refocusArm.current) return;
     refocusArm.current = false;
     cardRef.current?.querySelector<HTMLButtonElement>("[data-always-arm]")?.focus();
   }, [alwaysArmed]);
-  // Esc while armed cancels only the confirmation: handled on window in the
-  // capture phase, before a surrounding dialog would close on it.
+  // Esc while armed and focused in this card cancels only the confirmation:
+  // handled on window in the capture phase, before a surrounding dialog would
+  // close on it. Esc elsewhere (a menu, the composer popup, another dialog)
+  // is left alone.
   useEffect(() => {
     if (!alwaysArmed) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing) return;
+      if (!(e.target instanceof Node) || !cardRef.current?.contains(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       setAlwaysArmed(false, true);
@@ -435,6 +447,8 @@ export function AttentionCard({
               variant="primary"
               autoFocus
               disabled={busy}
+              aria-disabled={!confirmReady || undefined}
+              className={cn(!confirmReady && "opacity-60 cursor-wait")}
               // A held key keeps repeating into the newly focused button.
               onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
               onClick={grantAlways}
