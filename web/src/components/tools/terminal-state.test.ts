@@ -106,9 +106,12 @@ describe("shouldRetryAtRoot", () => {
   it("retries only when the Daemon says the folder is gone", () => {
     expect(shouldRetryAtRoot("src/a", gone)).toBe(true);
   });
+  it("retries when the Daemon no longer accepts the folder (400, e.g. it became a symlink)", () => {
+    expect(shouldRetryAtRoot("src/a", { status: 400, message: "터미널을 열 폴더를 확인하세요." })).toBe(true);
+  });
   it("never retries a bare 404 (unknown workspace or session) or other refusals", () => {
     expect(shouldRetryAtRoot("src/a", { status: 404, message: "404 page not found" })).toBe(false);
-    expect(shouldRetryAtRoot("src/a", { status: 400, message: "터미널을 열 폴더를 확인하세요." })).toBe(false);
+    expect(shouldRetryAtRoot("src/a", { status: 400, message: "요청 형식을 확인하세요." })).toBe(false);
     expect(shouldRetryAtRoot("src/a", { status: 409, message: "터미널을 열 폴더를 찾을 수 없습니다." })).toBe(false);
     expect(shouldRetryAtRoot("src/a", new Error("network"))).toBe(false);
     expect(shouldRetryAtRoot("src/a", undefined)).toBe(false);

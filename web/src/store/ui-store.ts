@@ -28,7 +28,7 @@ import {
 import { getSessionForest } from "../lib/session-forest";
 import type { ToolsScope } from "../lib/tools-scope";
 import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
-import { commandRefusal } from "../lib/terminal-command";
+import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { setOpenSessionCheck } from "./composer-memory";
@@ -474,7 +474,8 @@ export const useUI = create<UIState>()(
       clearQuote: () => set({ pendingQuote: null }),
 
       pendingTerminalCommand: null,
-      runInTerminal: (workspaceId, command) => {
+      runInTerminal: (workspaceId, rawCommand) => {
+        const command = normalizeCommand(rawCommand);
         const refusal = commandRefusal(command);
         if (refusal) {
           toast("터미널에서 실행하지 않았습니다", "error", refusal);
@@ -491,13 +492,18 @@ export const useUI = create<UIState>()(
       clearTerminalCommand: () => set({ pendingTerminalCommand: null }),
       pendingTerminalOpen: null,
       openTerminalIn: (workspaceId, cwd) =>
-        set((s) => ({
-          pendingTerminalOpen: { workspaceId, cwd, seq: ++jumpSeq, at: Date.now() },
-          toolsScope: scopeFor(s.toolsScope, workspaceId),
-          rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
-          rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
-          mobileToolsOpen: true,
-        })),
+        set((s) => {
+          // The request is for this workspace's terminal: scope the tools to it, so a
+          // bottom dock that follows the focused session's workspace still serves it.
+          const project = useAppStore.getState().projects.find((p) => p.workspaces.some((w) => w.id === workspaceId));
+          return {
+            pendingTerminalOpen: { workspaceId, cwd, seq: ++jumpSeq, at: Date.now() },
+            toolsScope: project ? { projectId: project.id, workspaceId, forKey: getFocusedSessionKey(s) } : scopeFor(s.toolsScope, workspaceId),
+            rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
+            rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
+            mobileToolsOpen: true,
+          };
+        }),
       clearTerminalOpen: () => set({ pendingTerminalOpen: null }),
       clearToolsScope: () => set((s) => (s.toolsScope ? { toolsScope: null } : s)),
 

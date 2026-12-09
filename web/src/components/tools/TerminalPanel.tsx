@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
-import { commandRefusal } from "../../lib/terminal-command";
+import { commandRefusal, normalizeCommand } from "../../lib/terminal-command";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
@@ -475,7 +475,12 @@ export function TerminalPanel({
   // resolves the folder beneath the workspace; no path is ever typed into a shell.
   const createTerminal = useCallback(
     async (opts: { cwd?: string; command?: string } = {}) => {
-      if (!workspaceId || creating) return;
+      if (!workspaceId) return;
+      if (creating) {
+        // A request that asked for something specific must not vanish without a word.
+        if (opts.cwd || opts.command) toast("터미널을 만드는 중입니다", "info", "요청을 처리하지 못했습니다. 잠시 뒤에 다시 시도하세요.");
+        return;
+      }
       setCreating(true);
       try {
         let cwd = opts.cwd ?? "";
@@ -502,16 +507,23 @@ export function TerminalPanel({
     if (!pendingTerminalOpen || pendingTerminalOpen.workspaceId !== workspaceId) return;
     const { cwd, at } = pendingTerminalOpen;
     clearTerminalOpen();
-    if (Date.now() - at > REQUEST_TTL_MS) return;
+    if (Date.now() - at > REQUEST_TTL_MS) {
+      toast("터미널을 열지 못했습니다", "info", "요청이 오래되어 취소되었습니다. 다시 시도하세요.");
+      return;
+    }
     void createTerminal({ cwd });
   }, [pendingTerminalOpen, workspaceId, clearTerminalOpen, createTerminal]);
 
   // Execute shell snippet sent from Markdown code fence ("실행" button)
   useEffect(() => {
     if (!pendingTerminalCommand || pendingTerminalCommand.workspaceId !== workspaceId) return;
-    const { command: cmd, at } = pendingTerminalCommand;
+    const { command: queued, at } = pendingTerminalCommand;
+    const cmd = normalizeCommand(queued);
     clearTerminalCommand();
-    if (Date.now() - at > REQUEST_TTL_MS) return;
+    if (Date.now() - at > REQUEST_TTL_MS) {
+      toast("명령을 실행하지 않았습니다", "info", "요청이 오래되어 취소되었습니다. 다시 시도하세요.");
+      return;
+    }
     const refusal = commandRefusal(cmd);
     if (refusal) {
       toast("터미널에서 실행하지 않았습니다", "error", refusal);
@@ -544,7 +556,7 @@ export function TerminalPanel({
         } catch (err) {
           if (!shouldRetryAtRoot(cwd, err)) throw err;
           res = await postTerminal("");
-          toast("작업 경로 루트에서 다시 시작했습니다", "info", `이전 폴더(${cwd})를 찾을 수 없습니다.`);
+          toast("작업 경로 루트에서 다시 시작했습니다", "info", `이전 폴더(${cwd})를 열 수 없어 작업 경로의 최상위에서 시작했습니다.`);
         }
         await dismissTerminal(id, "auto");
         await loadList();

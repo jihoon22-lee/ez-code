@@ -102,3 +102,19 @@ describe("pruneSessions", () => {
     expect(l.left.active).not.toBe("b~1");
   });
 });
+
+describe("openTerminalIn", () => {
+  it("scopes the tools to the target workspace so a docked terminal serves the request", () => {
+    useAppStore.setState({
+      projects: [
+        { id: "p1", workspaces: [{ id: "w1" }] },
+        { id: "p2", workspaces: [{ id: "w2" }] },
+      ] as never,
+    });
+    useUI.setState({ toolsScope: null, mainView: "overview", terminalDockedBottom: true });
+    useUI.getState().openTerminalIn("w2", "src");
+    const s = useUI.getState();
+    expect(s.toolsScope).toMatchObject({ projectId: "p2", workspaceId: "w2" });
+    expect(s.pendingTerminalOpen).toMatchObject({ workspaceId: "w2", cwd: "src" });
+  });
+});

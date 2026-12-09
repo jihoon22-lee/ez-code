@@ -125,11 +125,15 @@ export function replaceTerminals(view: TerminalView, list: TerminalRecord[]): Te
 
 /**
  * A restart that asked for the old folder falls back to the workspace root
- * only when the Daemon says that folder is gone (404 with its own message).
- * A bare 404 (unknown workspace or session) and every other refusal are final.
+ * only when the Daemon says that folder is gone (404 with its own message) or
+ * no longer acceptable (400 with its own message, e.g. it became a symlink).
+ * A bare 404 (unknown workspace or session), the older Daemon's 400 for an
+ * unknown field and every other refusal are final.
  */
 export function shouldRetryAtRoot(cwd: string, error: { status?: number; message?: string } | unknown): boolean {
   if (!cwd || typeof error !== "object" || error === null) return false;
   const { status, message } = error as { status?: number; message?: string };
-  return status === 404 && typeof message === "string" && message.includes("폴더를 찾을 수 없습니다");
+  if (typeof message !== "string") return false;
+  if (status === 404) return message.includes("폴더를 찾을 수 없습니다");
+  return status === 400 && message.includes("터미널을 열 폴더를 확인하세요");
 }
