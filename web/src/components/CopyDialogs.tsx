@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy, FileDown } from "lucide-react";
 import { copyLargeAnyway, formatBytes, saveLargeAsFile, useCopyDialogs, useCopyStatus } from "../lib/conversation-actions";
+import { shortcutLabel } from "../lib/shortcuts";
 import { Modal } from "../ui/dialog";
 import { Button } from "../ui/primitives";
 
@@ -55,7 +56,7 @@ export function CopyDialogs() {
         open={Boolean(fallback)}
         onOpenChange={(open) => { if (!open) setFallback(null); }}
         title={fallback?.title ?? "복사할 내용"}
-        description={fallback ? `${fallback.reason} 아래 내용이 모두 선택되어 있으니 ⌘C 또는 Ctrl+C로 복사하세요.` : undefined}
+        description={fallback ? `${fallback.reason} 아래 내용이 모두 선택되어 있으니 ${shortcutLabel("C")}로 복사하세요.` : undefined}
         className="sm:max-w-xl break-keep [overflow-wrap:anywhere]"
       >
         <textarea
@@ -71,7 +72,7 @@ export function CopyDialogs() {
         <div className="flex items-center justify-between gap-2 mt-3">
           {copied === "failed" ? (
             <span role="alert" className="text-[11.5px] text-danger">
-              복사하지 못했습니다 · ⌘C 또는 Ctrl+C를 누르세요
+              복사하지 못했습니다 · {shortcutLabel("C")}를 누르세요
             </span>
           ) : (
             <span className="text-[11.5px] text-faint tabular-nums">

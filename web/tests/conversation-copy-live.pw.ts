@@ -289,7 +289,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
   const length = (await area.inputValue()).length;
   expect(await area.evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart)).toBe(length);
   await dialog.getByRole("button", { name: "다시 복사" }).click();
-  await expect(dialog).toContainText("복사하지 못했습니다 · ⌘C 또는 Ctrl+C를 누르세요");
+  await expect(dialog).toContainText(/복사하지 못했습니다 · (⌘C|Ctrl\+C)를 누르세요/);
   await dialog.getByRole("button", { name: "닫기" }).first().click();
   await expect(dialog).toBeHidden();
 });

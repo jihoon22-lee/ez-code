@@ -181,8 +181,6 @@ interface AppState {
   /** Capability names the Daemon announced ("terminal-cwd", ...); empty until the first state. */
   features: string[];
   sessions: Session[];
-  /** Daemon capability tokens; kept when a snapshot omits them. */
-  features: string[];
   sessionsByKey: Record<string, Session>;
   attention: AttentionItem[];
   bootstrap: () => Promise<void>;
@@ -216,7 +214,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   providers: [],
   features: [],
   sessions: [],
-  features: [],
   sessionsByKey: {},
   attention: [],
 
@@ -237,7 +234,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       features: Array.isArray(snap.features) ? snap.features : get().features,
       sessions,
       sessionsByKey: indexSessions(sessions),
-      features: Array.isArray(snap.features) ? snap.features : get().features,
     });
   },
 
