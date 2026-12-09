@@ -31,7 +31,7 @@ import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
-export type MainView = "overview" | "session" | "draft" | "providers" | "collection";
+export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage";
 export type CollectionFilter = "running" | "attention" | "pinned";
 export type SidebarFilter = "all" | "archived";
 
@@ -81,6 +81,7 @@ interface UIState {
   openCollection: (kind: CollectionFilter) => void;
   openDraftSession: (projectId?: string) => void;
   openProviders: () => void;
+  openUsage: () => void;
   /**
    * Opens a session. Sub-agent sessions open inside their root's tab. A
    * session already shown in a pane is focused there, never duplicated.
@@ -250,6 +251,7 @@ export const useUI = create<UIState>()(
           mobileToolsOpen: false,
         })),
       openProviders: () => set({ mainView: "providers", settingsOpen: false, mobileNavOpen: false, mobileToolsOpen: false }),
+      openUsage: () => set({ mainView: "usage", mobileNavOpen: false, mobileToolsOpen: false }),
 
       openSession: (key, target) =>
         set((s) => {

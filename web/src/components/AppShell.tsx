@@ -34,6 +34,7 @@ const SessionWorkspace = lazy(() => import("./SessionWorkspace").then((m) => ({ 
 const ProviderManagerView = lazy(() =>
   import("./modals/ProviderManagerView").then((m) => ({ default: m.ProviderManagerView })),
 );
+const UsageView = lazy(() => import("./usage/UsageView").then((m) => ({ default: m.UsageView })));
 const TerminalPanel = lazy(() => import("./tools/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) => ({ default: m.AddProjectModal })));
 const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
@@ -252,6 +253,10 @@ export function AppShell() {
     mainView === "providers" ? (
       <Suspense fallback={<LazyFallback />}>
         <ProviderManagerView />
+      </Suspense>
+    ) : mainView === "usage" ? (
+      <Suspense fallback={<LazyFallback />}>
+        <UsageView />
       </Suspense>
     ) : mainView === "draft" ? (
       <DraftSessionPane />

@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Activity,
   Archive,
+  BarChart3,
   Bell,
   ChevronDown,
   ChevronRight,
@@ -83,6 +84,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
 
   const openOverview = useUI((s) => s.openOverview);
   const openCollection = useUI((s) => s.openCollection);
+  const openUsage = useUI((s) => s.openUsage);
   const openSession = useUI((s) => s.openSession);
   const setSidebarQuery = useUI((s) => s.setSidebarQuery);
   const setSidebarFilter = useUI((s) => s.setSidebarFilter);
@@ -279,6 +281,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           count={counts.pinned}
           onClick={() => openCollection("pinned")}
         />
+        <NavButton active={mainView === "usage"} icon={<BarChart3 size={14} />} label="사용량" onClick={openUsage} />
       </nav>
 
       {/* Compact Project Header + Search + Active/Archived Toggle */}

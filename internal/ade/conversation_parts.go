@@ -81,12 +81,22 @@ func boundedToolInput(args obj) map[string]any {
 }
 
 func extractMessageUsage(info obj) *messageUsage {
+	u, ok := readMessageUsage(info)
+	if !ok || u.Total == 0 && u.Cost == 0 {
+		return nil
+	}
+	return &u
+}
+
+// readMessageUsage maps Native token usage, keeping zero values. Native has
+// no total, so it is computed from the parts when absent.
+func readMessageUsage(info obj) (messageUsage, bool) {
 	tokens := object(info["tokens"])
 	cost, hasCost := info["cost"].(float64)
 	if len(tokens) == 0 && !hasCost {
-		return nil
+		return messageUsage{}, false
 	}
-	u := &messageUsage{Cost: cost}
+	u := messageUsage{Cost: cost}
 	intField := func(m obj, k string) int64 {
 		if v, ok := m[k].(float64); ok {
 			return int64(v)
@@ -107,10 +117,7 @@ func extractMessageUsage(info obj) *messageUsage {
 	if u.Total == 0 {
 		u.Total = u.Input + u.Output + u.Reasoning + u.CacheRead + u.CacheWrite
 	}
-	if u.Total == 0 && u.Cost == 0 {
-		return nil
-	}
-	return u
+	return u, true
 }
 
 func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage, bool) {

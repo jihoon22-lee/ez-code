@@ -58,6 +58,7 @@ export function CommandPalette() {
   const openSession = useUI((s) => s.openSession);
   const openDraftSession = useUI((s) => s.openDraftSession);
   const openProviders = useUI((s) => s.openProviders);
+  const openUsage = useUI((s) => s.openUsage);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
@@ -239,6 +240,7 @@ export function CommandPalette() {
                 <CmdItem icon={<LayoutGrid size={14} />} label="전체 프로젝트 개요" onSelect={() => run(openOverview)} />
                 <CmdItem icon={<Bell size={14} />} label="응답 필요 열기" onSelect={() => run(() => setAttentionOpen(true))} />
                 <CmdItem icon={<Server size={14} />} label="OpenCode Provider 관리" onSelect={() => run(openProviders)} />
+                <CmdItem icon={<BarChart3 size={14} />} label="사용량 보기 (토큰 차트 · 세션별 표)" onSelect={() => run(openUsage)} />
                 <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => setSettingsOpen(true))} />
               </Command.Group>
 

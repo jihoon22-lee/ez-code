@@ -1,125 +1,270 @@
-import { useCallback, useEffect, useState } from "react";
-import { Activity, Cpu, RefreshCw, Server } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Activity, ArrowRight, Cpu, RefreshCw, Server } from "lucide-react";
 import { api } from "../../lib/api";
 import { targetFromPointer } from "../../lib/pane-layout";
 import type { ProjectUsageResponse } from "../../lib/types";
-import { cn, formatKiB, formatTokens, statusMeta } from "../../lib/utils";
-import { useUI } from "../../store/ui-store";
+import { fetchTopUsageSessions, fetchUsageSession, type UsageMetrics, type UsageSessionRow } from "../../lib/usage-api";
+import { browserZone, cacheHitRate, formatPercent, presetRange } from "../../lib/usage-model";
+import { cn, formatKiB } from "../../lib/utils";
+import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { formatCompact, formatExact, isoDate } from "../../ui/charts/chart-math";
+import { Meter, Sparkline } from "../../ui/charts/Sparkline";
 import { Badge, Button } from "../../ui/primitives";
+import { useUsageData } from "../usage/use-usage-data";
 
+function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-[12px] font-semibold text-text">{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Breakdown({ m }: { m: UsageMetrics }) {
+  const parts: [string, number][] = [
+    ["입력", m.input],
+    ["출력", m.output],
+    ["추론", m.reasoning],
+    ["캐시 읽기", m.cacheRead],
+    ["캐시 쓰기", m.cacheWrite],
+  ];
+  return (
+    <dl className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-[11.5px]">
+      {parts.map(([label, v]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-faint">{label}</dt>
+          <dd className="tabular-nums text-text" title={formatExact(v)}>
+            {formatCompact(v)}
+          </dd>
+        </div>
+      ))}
+      <div>
+        <dt className="text-faint">캐시 적중</dt>
+        <dd className="tabular-nums text-text">{formatPercent(cacheHitRate(m))}</dd>
+      </div>
+    </dl>
+  );
+}
+
+/**
+ * Compact usage summary for the focused project/session: today and 7 days
+ * with a sparkline, this session's breakdown and context window, the top
+ * sessions, and the Daemon/Provider load. The full view has the rest.
+ */
 export function UsageLoadPanel({ projectId }: { projectId: string }) {
   const openSession = useUI((s) => s.openSession);
-  const [data, setData] = useState<ProjectUsageResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!projectId) return;
-    setLoading(true);
-    try {
-      const res = await api<ProjectUsageResponse>(`/api/projects/${encodeURIComponent(projectId)}/usage`);
-      setData(res);
-    } catch {
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [projectId]);
+  const openUsage = useUI((s) => s.openUsage);
+  const focusedKey = useUI(getFocusedSessionKey);
+  const zone = useMemo(() => browserZone(), []);
+  const week = presetRange("7d", new Date());
+  const query = useMemo(() => ({ from: week.from, to: week.to, tz: zone, projects: projectId ? [projectId] : [] }), [week.from, week.to, zone, projectId]);
+  // Only what the panel shows: the 7-day summary, the top five roots, and the
+  // focused session's row. Lists are re-read only when the ledger changed.
+  const usage = useUsageData(query, "day", "model", false);
+  const stamp = usage.summary ? `${usage.summary.coverage.updatedAt ?? 0}:${usage.summary.totals.total}` : "";
+  const [top, setTop] = useState<UsageSessionRow[]>([]);
+  const [focused, setFocused] = useState<UsageSessionRow | null>(null);
+  const [load, setLoad] = useState<ProjectUsageResponse | null>(null);
+  const [loadBusy, setLoadBusy] = useState(false);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!stamp || !projectId) return;
+    const controller = new AbortController();
+    fetchTopUsageSessions(query, 5, controller.signal)
+      .then(setTop)
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [query, stamp, projectId]);
+
+  // The focused session's whole recorded usage (the ledger keeps two years).
+  useEffect(() => {
+    if (!focusedKey || !projectId) {
+      setFocused(null);
+      return;
+    }
+    const controller = new AbortController();
+    const since = new Date();
+    since.setDate(since.getDate() - 729);
+    fetchUsageSession({ from: isoDate(since), to: week.to, tz: zone, projects: [projectId] }, focusedKey, controller.signal)
+      .then(setFocused)
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [focusedKey, projectId, week.to, zone, stamp]);
+  useEffect(() => setFocused((f) => (f && f.key === focusedKey ? f : null)), [focusedKey]);
+
+  const loadData = useCallback(async () => {
+    if (!projectId) return;
+    setLoadBusy(true);
+    try {
+      setLoad(await api<ProjectUsageResponse>(`/api/projects/${encodeURIComponent(projectId)}/usage`));
+    } catch {
+      setLoad(null);
+    } finally {
+      setLoadBusy(false);
+    }
+  }, [projectId]);
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
 
   if (!projectId) {
     return <div className="p-4 text-[12.5px] text-faint">프로젝트나 세션을 선택하면 사용량과 부하를 볼 수 있습니다.</div>;
   }
 
+  const summary = usage.summary;
+  const buckets = summary?.buckets ?? [];
+  const today = buckets[buckets.length - 1];
+  const ctx = focused?.context;
+
   return (
-    <div className="h-full overflow-y-auto p-3 space-y-4">
-      <div className="flex items-center justify-between">
-        <span className="text-[12px] font-semibold text-text">프로젝트 토큰 사용량</span>
-        <Button size="xs" variant="ghost" onClick={() => void load()} disabled={loading}>
-          <RefreshCw size={12} className={loading ? "animate-spin" : ""} /> 새로고침
-        </Button>
+    <div className="h-full space-y-5 overflow-y-auto p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold text-text">프로젝트 사용량</span>
+        <div className="flex items-center gap-1">
+          <Button size="xs" variant="ghost" onClick={openUsage}>
+            전체 사용량 보기 <ArrowRight size={12} />
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label="새로고침"
+            onClick={() => {
+              usage.reload();
+              void loadData();
+            }}
+          >
+            <RefreshCw size={12} className={usage.loading || loadBusy ? "animate-spin" : ""} />
+          </Button>
+        </div>
       </div>
 
-      {data && (
+      {usage.error && !summary ? (
+        <p className="text-[12px] text-faint">
+          {usage.unsupported ? "Daemon을 업데이트하면 사용량 기록을 볼 수 있습니다." : usage.error}
+        </p>
+      ) : summary ? (
         <>
-          {/* Totals Summary Cards */}
-          <div className="grid grid-cols-2 gap-2">
-            <MetricBox label="총 토큰" value={formatTokens(data.totals.totalTokens)} sub={`입력 ${formatTokens(data.totals.inputTokens)} · 출력 ${formatTokens(data.totals.outputTokens)}`} />
-            <MetricBox label="캐시 읽기" value={formatTokens(data.totals.cacheReadTokens)} sub={data.totals.reasoningTokens > 0 ? `추론 ${formatTokens(data.totals.reasoningTokens)}` : `비용 $${data.totals.cost.toFixed(4)}`} />
-          </div>
-
-          {/* Per-Session Token Breakdown */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-faint">
-              세션별 사용량 ({data.sessions.length})
-            </div>
-            {data.sessions.length === 0 ? (
-              <div className="text-[12px] text-faint py-2">기록된 세션이 없습니다.</div>
-            ) : (
-              <div className="space-y-1.5">
-                {data.sessions.map((s) => {
-                  const meta = statusMeta(s.status);
-                  return (
-                    <button
-                      key={s.key}
-                      type="button"
-                      onClick={(e) => openSession(s.key, targetFromPointer(e))}
-                      onAuxClick={(e) => { if (e.button === 1) openSession(s.key, "other"); }}
-                      className="w-full text-left rounded-lg bg-panel2/60 border border-border hover:border-border2 p-2.5 space-y-1 cursor-pointer transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", meta.dotClass)} />
-                          <span className="text-[12px] font-medium text-text truncate">{s.title || "세션"}</span>
-                        </span>
-                        <span className="text-[11.5px] font-mono text-accent shrink-0">
-                          {formatTokens(s.totalTokens)}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono text-faint">
-                        <span>{s.providerName || s.provider}</span>
-                        {s.model && <span className="truncate max-w-[140px]">· {s.model}</span>}
-                        {s.contextItems > 0 && <span>· 컨텍스트 {s.contextItems}</span>}
-                      </div>
-                    </button>
-                  );
-                })}
+          <div className="rounded-lg border border-border bg-panel2/50 p-3">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <div className="text-[11px] text-faint">최근 7일</div>
+                <div className="text-[20px] font-semibold leading-tight text-text" title={`${formatExact(summary.totals.total)} 토큰`}>
+                  {formatCompact(summary.totals.total)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-dim tabular-nums">
+                  오늘 {formatCompact(today?.total ?? 0)} · 턴 {summary.totals.turns.toLocaleString("ko-KR")}
+                </div>
               </div>
+              <Sparkline values={buckets.map((b) => b.total)} width={112} height={38} label="최근 7일 일별 토큰 추이" />
+            </div>
+            {summary.coverage.inProgress && (
+              <p className="mt-2 text-[11px] text-faint tabular-nums">
+                세션 {summary.coverage.sessionsTotal}개 중 {summary.coverage.sessionsIngested}개 집계됨 · 집계 중…
+              </p>
             )}
           </div>
 
-          {/* Daemon & Provider Load */}
-          <div className="space-y-2 pt-2 border-t border-border">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-faint">
-              <Cpu size={12} /> Daemon · Provider 부하
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <MetricBox label="Daemon 메모리" value={formatKiB(data.load.daemonRSSKiB)} sub={`Heap ${formatKiB(data.load.heapAllocKiB)}`} />
-              <MetricBox label="활성 스트림" value={String(data.load.liveStreams)} sub={`고루틴 ${data.load.goroutines}`} />
-            </div>
-            <div className="space-y-1.5">
-              {data.load.providers.map((p) => (
-                <div key={p.id} className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-panel2/50 border border-border text-[11.5px]">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-medium text-text">
-                      <Server size={12} className="text-dim shrink-0" />
-                      <span className="truncate">{p.name}</span>
-                    </div>
-                    <div className="text-[10.5px] font-mono text-faint mt-0.5">
-                      세션 {p.totalSessions} · 실행 {p.activeSessions}
-                      {p.rssKiB ? ` · ${formatKiB(p.rssKiB)}` : ""}
-                    </div>
-                  </div>
-                  <Badge className={p.lifecycle === "running" ? "text-success border-success/35 bg-success/10" : ""}>
-                    <Activity size={10} /> {p.lifecycle === "running" ? "실행" : p.lifecycle}
-                  </Badge>
+          {focused && (
+            <Section title="이 세션">
+              <div className="space-y-2.5 rounded-lg border border-border p-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0 truncate text-[12px] text-dim">{focused.title || "제목 없는 세션"}</span>
+                  <span className="shrink-0 text-[13px] font-semibold tabular-nums text-text" title={`${formatExact(focused.total)} 토큰`}>
+                    {formatCompact(focused.total)}
+                  </span>
                 </div>
-              ))}
-            </div>
-          </div>
+                <Breakdown m={focused} />
+                {ctx && (
+                  <div className="space-y-1 pt-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-faint">컨텍스트 창 (마지막 턴)</span>
+                      <span className="tabular-nums text-dim">
+                        {ctx.limit ? `${formatCompact(ctx.used)} / ${formatCompact(ctx.limit)} · ${formatPercent(ctx.ratio)}` : `${formatCompact(ctx.used)} · 한도 알 수 없음`}
+                      </span>
+                    </div>
+                    {ctx.limit && ctx.ratio !== undefined ? <Meter ratio={ctx.ratio} label={`컨텍스트 사용률 ${formatPercent(ctx.ratio)}`} /> : null}
+                  </div>
+                )}
+                {focused.rollup && (
+                  <p className="text-[11px] text-faint tabular-nums">
+                    서브에이전트 {focused.descendants}개 포함 {formatCompact(focused.rollup.total)}
+                  </p>
+                )}
+              </div>
+            </Section>
+          )}
+
+          <Section title="많이 쓴 세션 · 7일">
+            {top.length === 0 ? (
+              <p className="text-[12px] text-faint">최근 7일에 기록된 사용량이 없습니다.</p>
+            ) : (
+              <ol className="space-y-1">
+                {top.map((r) => {
+                  const total = r.rollup?.total ?? r.total;
+                  const live = r.state === "live";
+                  return (
+                    <li key={r.key}>
+                      <button
+                        type="button"
+                        disabled={!live}
+                        onClick={(e) => openSession(r.key, targetFromPointer(e))}
+                        onAuxClick={(e) => {
+                          if (e.button === 1 && live) openSession(r.key, "other");
+                        }}
+                        className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors", live ? "hover:bg-panel2 cursor-pointer" : "opacity-70")}
+                      >
+                        <span className="min-w-0 truncate text-text">
+                          {r.title || "제목 없는 세션"}
+                          {r.state === "deleted" && <span className="ml-1.5 text-[10.5px] text-faint">삭제됨</span>}
+                        </span>
+                        <span className="shrink-0 tabular-nums text-dim" title={`${formatExact(total)} 토큰`}>
+                          {formatCompact(total)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </Section>
         </>
+      ) : (
+        <p className="text-[12px] text-faint">사용량을 불러오는 중…</p>
+      )}
+
+      {load && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-text">
+            <Cpu size={12} className="text-faint" /> Daemon · Provider 부하
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <MetricBox label="Daemon 메모리" value={formatKiB(load.load.daemonRSSKiB)} sub={`Heap ${formatKiB(load.load.heapAllocKiB)}`} />
+            <MetricBox label="활성 스트림" value={String(load.load.liveStreams)} sub={`고루틴 ${load.load.goroutines}`} />
+          </div>
+          <div className="space-y-1.5">
+            {load.load.providers.map((p) => (
+              <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-panel2/50 px-2.5 py-2 text-[11.5px]">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-medium text-text">
+                    <Server size={12} className="shrink-0 text-dim" />
+                    <span className="truncate">{p.name}</span>
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10.5px] text-faint">
+                    세션 {p.totalSessions} · 실행 {p.activeSessions}
+                    {p.rssKiB ? ` · ${formatKiB(p.rssKiB)}` : ""}
+                  </div>
+                </div>
+                <Badge className={p.lifecycle === "running" ? "border-success/35 bg-success/10 text-success" : ""}>
+                  <Activity size={10} /> {p.lifecycle === "running" ? "실행" : p.lifecycle}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -127,10 +272,10 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
 
 function MetricBox({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-lg bg-panel2/60 border border-border p-2.5">
+    <div className="rounded-lg border border-border bg-panel2/60 p-2.5">
       <div className="text-[11px] text-faint">{label}</div>
-      <div className="text-[15px] font-bold font-mono text-text mt-0.5">{value}</div>
-      {sub && <div className="text-[10.5px] text-dim mt-0.5 truncate">{sub}</div>}
+      <div className="mt-0.5 font-mono text-[15px] font-bold text-text">{value}</div>
+      {sub && <div className="mt-0.5 truncate text-[10.5px] text-dim">{sub}</div>}
     </div>
   );
 }

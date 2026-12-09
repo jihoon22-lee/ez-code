@@ -35,6 +35,24 @@
   --scrollbar: rgba(255, 255, 255, 0.12);
   --scrollbar-hover: rgba(255, 255, 255, 0.22);
 
+  /* Chart series: categorical slots in fixed order, validated (dataviz
+     validate_palette.js) against --panel in each theme: every check passes
+     for adjacent slots, and slots 1-4 also pass for every pair (the common
+     case of up to four series, in any stacking order). "Other" and single-
+     series bars are neutral. */
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #c040b0;
+  --series-5: #d28e05;
+  --series-6: #9887ef;
+  --series-7: #0aac23;
+  --series-8: #f0648f;
+  --series-other: #5d6679;
+  --chart-neutral: #6f7d99;
+  --chart-grid: rgba(255, 255, 255, 0.07);
+  --chart-axis: rgba(255, 255, 255, 0.16);
+
   /* Live --color-* aliases for CodeMirror & custom styles */
   --color-bg: var(--bg);
   --color-panel: var(--panel);
@@ -89,6 +107,19 @@
   --scrim: rgba(15, 23, 42, 0.34);
   --scrollbar: rgba(15, 23, 42, 0.14);
   --scrollbar-hover: rgba(15, 23, 42, 0.26);
+
+  --series-1: #257de0;
+  --series-2: #d95a1c;
+  --series-3: #00997a;
+  --series-4: #b0129b;
+  --series-5: #a87400;
+  --series-6: #6a4ce2;
+  --series-7: #008a17;
+  --series-8: #d63c6e;
+  --series-other: #a3aab8;
+  --chart-neutral: #8590a6;
+  --chart-grid: rgba(15, 23, 42, 0.07);
+  --chart-axis: rgba(15, 23, 42, 0.2);
 }
 
 @theme inline {

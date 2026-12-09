@@ -121,6 +121,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	s.searchIndex = searchIdx
+	if s.usage, err = initUsageLedger(registry.db); err != nil {
+		return err
+	}
+	if s.usage != nil {
+		s.usage.ctx = ctx
+	}
 	if ww, err := newWorkspaceWatcher(s); err == nil {
 		s.watcher = ww
 		defer ww.close()
@@ -191,6 +197,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.managedTrees.routes(mux)
 	s.surfaces.routes(mux)
 	s.insightRoutes(mux)
+	s.usageRoutes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
 	s.fileRoutes(mux)
@@ -645,6 +652,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	})
 	s.background.Go(func() { s.drainQueue(ctx) })
 	s.background.Go(func() { s.backfillMessages(ctx) })
+	s.background.Go(func() { s.backfillUsage(ctx) })
 	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")

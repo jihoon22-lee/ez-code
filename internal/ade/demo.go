@@ -66,6 +66,14 @@ func lastUserText(messages []obj) string {
 	return ""
 }
 
+// fixtureUsage is the OpenAI-style usage the test-control model reports for
+// every streamed reply (prompt tokens include the cached ones).
+var fixtureUsage = obj{
+	"prompt_tokens": 1200, "completion_tokens": 340, "total_tokens": 1540,
+	"prompt_tokens_details":     obj{"cached_tokens": 800},
+	"completion_tokens_details": obj{"reasoning_tokens": 60},
+}
+
 // Serve a deterministic chat-completions stream to the real native engines.
 func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarrier) (string, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -127,6 +135,14 @@ func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarri
 			}
 		}
 		emit(obj{}, "stop")
+		if barrier != nil {
+			// Test-control only: deterministic usage so the live suites can
+			// prove ledger ingestion on both Native binaries end to end.
+			b, _ := json.Marshal(obj{"id": id, "object": "chat.completion.chunk", "created": time.Now().Unix(), "model": "demo", "choices": []obj{},
+				"usage": fixtureUsage})
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			flush.Flush()
+		}
 		fmt.Fprint(w, "data: [DONE]\n\n")
 		flush.Flush()
 	})
