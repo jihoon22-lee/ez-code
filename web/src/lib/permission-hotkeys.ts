@@ -38,3 +38,15 @@ export function alwaysScope(item: { saveResources?: string[]; resources?: string
   if (item.saveResources && item.saveResources.length > 0) return item.saveResources;
   return item.resources ?? [];
 }
+
+/**
+ * Minimum time between arming "always" and granting it. Anything faster is
+ * the same gesture continuing (a double-click, a held or bounced key), not a
+ * second decision.
+ */
+export const ALWAYS_CONFIRM_DELAY_MS = 350;
+
+/** Whether an activation of the confirm button may grant "always". */
+export function alwaysGrantAllowed(sinceArmedMs: number, repeat = false): boolean {
+  return !repeat && sinceArmedMs >= ALWAYS_CONFIRM_DELAY_MS;
+}

@@ -36,6 +36,25 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
         await expect(inline.locator("code").first()).toBeVisible();
         await inline.getByRole("button", { name: /취소/ }).click();
         await expect(inline).toBeHidden();
+        const stillPending = async (label: string) => {
+          await page.waitForTimeout(700);
+          const { items: open }: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();
+          expect.soft(open.filter(i => i.session === session.key), label).toHaveLength(1);
+          expect.soft(observed(provider.id, scenario), label).toBe(0);
+        };
+        // A double-click on the arm button never lands on the grant.
+        await arm.dblclick();
+        await stillPending("double-click");
+        if (await inline.isVisible()) await inline.getByRole("button", { name: /취소/ }).click();
+        // A held Enter (auto-repeat) on the arm button never grants either.
+        await arm.focus();
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        await stillPending("held Enter");
+        if (await inline.isVisible()) await inline.getByRole("button", { name: /취소/ }).click();
+        await expect(inline).toBeHidden();
         // Keyboard triage in the inbox (its top permission card has hotkeys).
         const inbox = page.getByRole("dialog", { name: /요청함/ });
         await page.getByRole("button", { name: /^요청함 \(\d+건\)$/ }).click();
@@ -45,10 +64,14 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
         await page.keyboard.press("a");
         await expect(save).toBeFocused();
         if (shots) await page.screenshot({ path: join(shots, "desktop-always-confirm.png") });
-        // A second A never grants it.
+        // A second A never grants it; Esc cancels only the confirmation and
+        // gives focus back to the arm button.
         await page.keyboard.press("a");
-        await confirm.getByRole("button", { name: /취소/ }).click();
-        await expect(confirm).toBeHidden();
+        await page.keyboard.press("Escape");
+        await expect.soft(confirm).toBeHidden();
+        await expect.soft(inbox).toBeVisible();
+        await expect.soft(inbox.getByRole("button", { name: /항상 허용…/ }).first()).toBeFocused();
+        if (!(await inbox.isVisible())) await page.getByRole("button", { name: /^요청함 \(\d+건\)$/ }).click();
         await page.waitForTimeout(500);
         const pending: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();
         expect(pending.items.filter(i => i.session === session.key)).toHaveLength(1);
@@ -65,6 +88,8 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
         await inbox.getByRole("button", { name: /항상 허용…/ }).first().focus();
         await page.keyboard.press("a");
         await expect(save).toBeFocused();
+        // A deliberate second action, not the arming gesture continuing.
+        await page.waitForTimeout(500);
         await page.keyboard.press("Enter");
         await expect.poll(() => observed(provider.id, scenario)).toBe(1);
         await expect(inbox.getByRole("button", { name: /항상 허용…/ })).toHaveCount(0);
