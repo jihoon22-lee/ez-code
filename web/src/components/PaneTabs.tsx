@@ -323,6 +323,10 @@ export function PaneTabStrip({
   );
 }
 
+// Selecting a chip remounts the conversation, and the chips with it (they live
+// in its context bar). A keyboard selection hands focus to the new strip.
+let chipFocusPending = false;
+
 /**
  * Paseo-style sub-agent chips: 메인 + one chip per descendant (running first,
  * then newest; deeper levels follow their parent with a depth hint). Rendered
@@ -345,7 +349,18 @@ export function SubAgentStrip({
   useEffect(() => {
     const el = scrollerRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (chipFocusPending && el) {
+      chipFocusPending = false;
+      el.focus();
+    }
   }, [selected]);
+  const onChipKey = (e: KeyboardEvent<HTMLElement>) => {
+    const target = e.currentTarget;
+    if (e.key === "Enter" || e.key === " ") chipFocusPending = true;
+    else if (rovingKey(e)) chipFocusPending = true;
+    // Selecting the chip that is already shown does not remount anything.
+    if (target.getAttribute("aria-selected") === "true" && !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) chipFocusPending = false;
+  };
   if (items.length === 0) return null;
   const running = items.filter((i) => isLiveRunning(i.session)).length;
   const chip = (isSelected: boolean) =>
@@ -379,7 +394,7 @@ export function SubAgentStrip({
           aria-selected={!selected}
           tabIndex={!selected ? 0 : -1}
           onClick={() => onSelect(null)}
-          onKeyDown={rovingKey}
+          onKeyDown={onChipKey}
           className={chip(!selected)}
         >
           <StatusDot session={root} />
@@ -399,7 +414,7 @@ export function SubAgentStrip({
               data-subagent-key={session.key}
               title={`${session.title || "서브에이전트"}${depth > 1 ? ` · ${depth}단계` : ""}`}
               onClick={() => onSelect(session.key)}
-              onKeyDown={rovingKey}
+              onKeyDown={onChipKey}
               className={chip(isSelected)}
             >
               {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}

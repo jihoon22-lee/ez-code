@@ -129,7 +129,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   // Verify mobile viewport slide-over drawer and tools sheet
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션" }).click();
-  await expect(page.getByText("프로젝트 · 세션")).toBeVisible();
+  await expect(page.getByText("프로젝트와 세션")).toBeVisible();
   if (screenshots) {
     await page.screenshot({ path: join(screenshots, "mobile-drawer.png") });
   }

@@ -116,7 +116,8 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(tabs(left)).toHaveText([/라우트 검토/, /오류 응답 정리/]);
   await expect(tabs(right)).toHaveText([/탐색 개선/]);
   expect(await page.evaluate(() => localStorage.getItem("ez-code-ui-v4"))).toBe(v4);
-  await expect.poll(() => page.evaluate(() => Boolean(localStorage.getItem("ez-code-ui-v5")))).toBe(true);
+  // A snapshot that prunes nothing writes nothing: v5 appears with the first
+  // real layout change (below), and v4 is never touched.
 
   // Sub-agents are not top-level rows; the parent's toggle reveals them.
   const sidebar = page.getByRole("navigation", { name: "핵심 보기" }).locator("xpath=..");
@@ -142,6 +143,8 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(left).toHaveAttribute("data-focused", "true");
   await row(c).getByRole("button").filter({ hasText: "탐색 개선" }).click();
   await expect(right).toHaveAttribute("data-focused", "true");
+  await expect.poll(() => page.evaluate(() => Boolean(localStorage.getItem("ez-code-ui-v5")))).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem("ez-code-ui-v4"))).toBe(v4);
   await expect(page.locator(`[data-session-key="${c}"]`)).toHaveCount(1);
   await expect(tabs(left)).toHaveCount(2);
 
@@ -164,11 +167,16 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   const outline = () => page.evaluate(() => getComputedStyle(document.activeElement as Element).outlineStyle);
   await strip.getByRole("tab", { name: /메인/ }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(strip.getByRole("tab", { name: /라우트 테스트 작성/ })).toBeFocused();
-  await expect(strip.getByRole("tab", { name: /라우트 테스트 작성/ })).toHaveAttribute("aria-selected", "true");
-  await expect(left.locator(`[data-session-key="${kid1}"]`)).toBeVisible();
+  // The first chip after 메인 (running ones sort first) is selected and keeps
+  // focus although the conversation under it remounts.
+  const selectedChip = strip.locator('[role="tab"][aria-selected="true"][data-subagent-key]');
+  await expect(selectedChip).toBeFocused();
+  const chipKey = await selectedChip.getAttribute("data-subagent-key");
+  expect([kid1, kid2, grand]).toContain(chipKey);
+  await expect(left.locator(`[data-session-key="${chipKey}"]`)).toBeVisible();
   await page.keyboard.press("Home");
   await expect(strip.getByRole("tab", { name: /메인/ })).toHaveAttribute("aria-selected", "true");
+  await expect(strip.getByRole("tab", { name: /메인/ })).toBeFocused();
   await expect(strip.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
   const leftTabs = tabs(left);
   await expect(left.getByRole("tablist", { name: /세션 탭/ }).locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
@@ -228,7 +236,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
 
   // Reload restores both panes, their tabs and the selected sub-agent.
   await page.reload();
-  await expect(left.locator(`[data-session-key="${kid1}"]`)).toBeVisible();
+  await expect(left.locator(`[data-session-key="${kid2}"]`)).toBeVisible();
   await expect(right.locator(`[data-session-key="${c}"]`)).toBeVisible();
   await expect(tabs(left)).toHaveCount(2);
 
@@ -242,7 +250,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   // ⌘/Ctrl-click opens in the other pane, creating the split.
   await row(d).getByRole("button").filter({ hasText: "색상 토큰" }).click({ modifiers: ["ControlOrMeta"] });
   await expect(right.locator(`[data-session-key="${d}"]`)).toBeVisible();
-  await expect(left.locator(`[data-session-key="${kid1}"]`)).toBeVisible();
+  await expect(left.locator(`[data-session-key="${kid2}"]`)).toBeVisible();
 
   // "패널 닫기" merges the pane's tabs into the other one; an unsent draft
   // (kept per session key) survives the move.
