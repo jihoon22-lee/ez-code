@@ -124,6 +124,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if s.usage, err = initUsageLedger(registry.db); err != nil {
 		return err
 	}
+	if s.usage != nil {
+		s.usage.ctx = ctx
+	}
 	if ww, err := newWorkspaceWatcher(s); err == nil {
 		s.watcher = ww
 		defer ww.close()

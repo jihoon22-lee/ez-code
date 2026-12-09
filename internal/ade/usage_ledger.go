@@ -24,6 +24,7 @@ type usageRecord struct {
 // spent. The tables are additive; older releases ignore them.
 type usageLedger struct {
 	db    *sql.DB
+	ctx   context.Context // the Daemon's; browser-read writes stop with it
 	mu    sync.Mutex
 	dirty map[string]bool
 	wake  chan struct{}
@@ -70,7 +71,7 @@ func initUsageLedger(db *sql.DB) (*usageLedger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &usageLedger{db: db, dirty: map[string]bool{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
+	return &usageLedger{db: db, ctx: context.Background(), dirty: map[string]bool{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
 }
 
 // markDirty asks the sweep to re-read a session's newest page soon. It never
@@ -156,6 +157,8 @@ func (l *usageLedger) loadProgress(ctx context.Context) (map[string]usageProgres
 
 // save upserts records by (session, message id), so a page read twice, or a
 // message that was still running when first read, is never double counted.
+// An observation without time.completed never replaces a completed one: a
+// browser read that started during the run may commit after the final read.
 // A nil progress leaves the walk position untouched (head re-reads).
 func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProgress, records []usageRecord) error {
 	tx, err := l.db.BeginTx(ctx, nil)
@@ -170,7 +173,8 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 			project=excluded.project,workspace=excluded.workspace,provider=excluded.provider,native=excluded.native,
 			parent_native=excluded.parent_native,model=excluded.model,variant=excluded.variant,agent=excluded.agent,
 			created=excluded.created,completed=excluded.completed,input=excluded.input,output=excluded.output,
-			reasoning=excluded.reasoning,cache_read=excluded.cache_read,cache_write=excluded.cache_write,cost=excluded.cost`,
+			reasoning=excluded.reasoning,cache_read=excluded.cache_read,cache_write=excluded.cache_write,cost=excluded.cost
+			WHERE usage_ledger.completed=0 OR excluded.completed>0`,
 			row.Key, r.Message, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative,
 			r.Model, r.Variant, r.Agent, r.Created, r.Completed, r.Input, r.Output, r.Reasoning, r.CacheRead, r.CacheWrite, r.Cost)
 		if err != nil {

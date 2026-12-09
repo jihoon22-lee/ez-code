@@ -339,3 +339,50 @@ func TestUsageLedgerMigrationKeepsV062DatabaseOpenable(t *testing.T) {
 	}
 	registry.db.Close()
 }
+
+// A row read while its message was still running must never replace the
+// completed row, whatever order the writes commit in.
+func TestUsageIncompleteRowNeverReplacesCompletedRow(t *testing.T) {
+	db, ledger := openUsageTestDB(t, filepath.Join(t.TempDir(), "projects.sqlite"))
+	defer db.Close()
+	ctx := context.Background()
+	row := Session{Key: "provider~ses_one", Provider: "provider", Native: "ses_one", Project: "one", Workspace: "ws"}
+	partial := usageItem("msg_100", 5000, 990)
+	partial["time"] = obj{"created": 5000.0}
+	partial["tokens"] = obj{"input": 990.0, "output": 1.0}
+	final := usageItem("msg_100", 5000, 1000)
+	save := func(item obj) {
+		t.Helper()
+		record, _ := nativeUsageRecord(item)
+		if err := ledger.save(ctx, row, nil, []usageRecord{record}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(partial)
+	if got := sumLedger(t, db, row.Key); got.input != 990 || got.output != 1 {
+		t.Fatalf("partial row not stored: %+v", got)
+	}
+	save(final)
+	save(partial) // a browser read that started before the run ended commits late
+	if got := sumLedger(t, db, row.Key); got.rows != 1 || got.input != 1000 || got.output != 20 || got.cacheRead != 100 {
+		t.Fatalf("completed row regressed: %+v", got)
+	}
+	// A later completed observation (e.g. Native corrected it) still applies.
+	save(usageItem("msg_100", 5000, 1001))
+	if got := sumLedger(t, db, row.Key); got.input != 1001 {
+		t.Fatalf("completed row not updated: %+v", got)
+	}
+	// The browser-read path goes through the same guard.
+	s := newState()
+	s.usage = ledger
+	s.sessions[row.Key] = row
+	s.recordUsagePage(row.Key, []obj{partial})
+	deadline := time.Now().Add(5 * time.Second)
+	for len(ledger.reads) > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.background.Wait()
+	if got := sumLedger(t, db, row.Key); got.input != 1001 {
+		t.Fatalf("browser read regressed the completed row: %+v", got)
+	}
+}

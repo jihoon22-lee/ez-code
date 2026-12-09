@@ -213,7 +213,7 @@ func (s *State) recordUsagePage(key string, items []obj) {
 	}
 	go func() {
 		defer func() { <-s.usage.reads }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(s.usage.ctx, 5*time.Second)
 		defer cancel()
 		_ = s.usage.save(ctx, row, nil, records)
 	}()
