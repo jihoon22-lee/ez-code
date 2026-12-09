@@ -1,4 +1,5 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { X } from "lucide-react";
 import { bandLayout, labelStride, linearScale, niceTicks, stackBuckets } from "./chart-math";
 import { seriesColor, type ChartSeries } from "./series";
 import { useElementWidth } from "./use-width";
@@ -25,7 +26,9 @@ interface Props {
   formatAxis: (v: number) => string;
   totalLabel: string;
   ariaLabel: string;
-  /** Dim while a refetch is in flight (keeps the previous frame). */
+  /** Whole units only (token counts): no tick step below 1. */
+  integer?: boolean;
+  /** Dim while a query change is loading (keeps the previous frame). */
   stale?: boolean;
 }
 
@@ -40,26 +43,55 @@ function roundedTop(x: number, y: number, w: number, h: number, r: number): stri
 }
 
 /**
- * Stacked columns per time bucket. Each column's full-height slot is the
- * hover and focus target; arrow keys move between buckets. A visually
- * hidden table carries every value for screen readers.
+ * How a bucket became active. A mouse hover is transient; a tap or click
+ * pins the bucket until another tap, a tap outside, the close button or
+ * Esc; keyboard focus keeps it until focus leaves.
  */
-export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 220, format, formatPart = format, formatAxis, totalLabel, ariaLabel, stale }: Props) {
+type Source = "hover" | "pin" | "keyboard";
+
+/** Wide bars for short ranges, so seven days do not look like a sparse comb. */
+export function maxBarFor(count: number): number {
+  return count <= 15 ? 56 : 24;
+}
+
+/**
+ * Stacked columns per time bucket. Each column's full-height slot is the hover,
+ * tap and focus target; arrow keys move between buckets. A visually hidden
+ * table carries every value for screen readers.
+ */
+export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 220, format, formatPart = format, formatAxis, totalLabel, ariaLabel, integer, stale }: Props) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
-  const tableId = useId();
+  const [source, setSource] = useState<Source>("hover");
+  const summaryId = useId();
   const shown = useMemo(() => series.filter((s) => !hidden?.has(s.key)), [series, hidden]);
   const { segments, max } = useMemo(() => stackBuckets(values, shown.map((s) => s.key)), [values, shown]);
-  const ticks = niceTicks(max, plotHeight < 160 ? 3 : 4);
+  const ticks = niceTicks(max, plotHeight < 160 ? 3 : 4, integer ? 1 : 0);
   const domain = ticks[ticks.length - 1];
   const tickLabels = ticks.map(formatAxis);
   const left = Math.max(28, Math.max(...tickLabels.map((t) => t.length)) * 6.8 + 12);
   const plotWidth = Math.max(0, width - left - 4);
-  const { step, bands } = bandLayout(buckets.length, plotWidth);
+  const { step, bands } = bandLayout(buckets.length, plotWidth, maxBarFor(buckets.length));
   const y = linearScale(domain, TOP + plotHeight, TOP);
   const stride = labelStride(buckets.length, plotWidth, buckets.length > 20 ? 44 : 52);
   const height = TOP + plotHeight + X_AXIS;
   const byKey = new Map(series.map((s) => [s.key, s]));
+  const totals = useMemo(() => values.map((v) => shown.reduce((sum, s) => sum + (v?.[s.key] ?? 0), 0)), [values, shown]);
+
+  // A pinned bucket stays until a tap lands outside the chart.
+  useEffect(() => {
+    if (active === null || source !== "pin") return;
+    const away = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setActive(null);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [active, source, ref]);
+
+  // The data changed under a pinned bucket (new range): drop it.
+  useEffect(() => {
+    setActive((a) => (a !== null && a >= buckets.length ? null : a));
+  }, [buckets.length]);
 
   const move = (e: React.KeyboardEvent) => {
     if (buckets.length === 0) return;
@@ -71,27 +103,62 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
       return;
     }
     e.preventDefault();
+    setSource("keyboard");
     setActive(next);
   };
 
-  const activeTotal = active !== null ? shown.reduce((s, x) => s + (values[active]?.[x.key] ?? 0), 0) : 0;
+  const hover = (i: number, e: React.PointerEvent) => {
+    // Touch has no hover: a tap is handled by the click.
+    if (e.pointerType === "touch" || source !== "hover" && active !== null) return;
+    setSource("hover");
+    setActive(i);
+  };
+  const pin = (i: number) => {
+    if (source === "pin" && active === i) {
+      setActive(null);
+      setSource("hover");
+      return;
+    }
+    setSource("pin");
+    setActive(i);
+  };
+
+  const activeTotal = active !== null ? (totals[active] ?? 0) : 0;
   const tipLeft = active !== null && bands[active] ? left + bands[active].slot + step / 2 : 0;
+  const peak = totals.reduce((best, v, i) => (v > (totals[best] ?? -1) ? i : best), 0);
+  const summary =
+    buckets.length > 0
+      ? `${buckets.length}개 구간, 합계 ${format(totals.reduce((a, b) => a + b, 0))}, 가장 많은 구간 ${buckets[peak]?.longLabel ?? ""} ${format(totals[peak] ?? 0)}. 화살표 키로 구간별 값을 들을 수 있습니다.`
+      : "";
 
   return (
-    <div ref={ref} className={`relative w-full select-none transition-opacity ${stale ? "opacity-55" : ""}`}>
+    <div
+      ref={ref}
+      className={`relative w-full select-none transition-opacity ${stale ? "opacity-55" : ""}`}
+    >
       {width > 0 && (
         <svg
           width={width}
           height={height}
           role="group"
           aria-label={ariaLabel}
-          aria-describedby={tableId}
+          aria-describedby={summaryId}
           tabIndex={0}
           onKeyDown={move}
-          onFocus={() => setActive((a) => a ?? buckets.length - 1)}
-          onBlur={() => setActive(null)}
-          onPointerLeave={() => setActive(null)}
-          className="block outline-none focus-visible:outline-2 focus-visible:outline-accent rounded-md"
+          onFocus={(e) => {
+            // Focus from a pointer click is not keyboard focus.
+            if (e.target.matches(":focus-visible")) {
+              setSource("keyboard");
+              setActive((a) => a ?? buckets.length - 1);
+            }
+          }}
+          onBlur={() => {
+            if (source === "keyboard") setActive(null);
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType !== "touch" && source === "hover") setActive(null);
+          }}
+          className="block touch-manipulation outline-none focus-visible:outline-2 focus-visible:outline-accent rounded-md"
         >
           {ticks.map((t, i) => (
             <g key={t}>
@@ -106,7 +173,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
             const empty = stack.length === 0;
             return (
               <g key={buckets[i].key} transform={`translate(${left},0)`}>
-                {active === i && <rect x={band.slot + 1} y={TOP} width={Math.max(0, step - 2)} height={plotHeight} rx={4} className="fill-panel3" opacity={0.75} />}
+                {active === i && <rect x={band.slot + 1} y={TOP} width={Math.max(0, step - 2)} height={plotHeight} rx={4} className="fill-panel3" opacity={source === "pin" ? 1 : 0.75} />}
                 {empty ? (
                   <rect x={band.x + band.width / 2 - 1.5} y={TOP + plotHeight - 3} width={3} height={2} rx={1} fill="var(--chart-axis)" />
                 ) : (
@@ -133,7 +200,18 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
                     {buckets[i].label}
                   </text>
                 ) : null}
-                <rect x={band.slot} y={0} width={step} height={height} fill="transparent" onPointerEnter={() => setActive(i)} onPointerMove={() => setActive(i)} />
+                <rect
+                  data-bucket={buckets[i].key}
+                  x={band.slot}
+                  y={0}
+                  width={step}
+                  height={height}
+                  fill="transparent"
+                  className="cursor-pointer"
+                  onPointerEnter={(e) => hover(i, e)}
+                  onPointerMove={(e) => hover(i, e)}
+                  onClick={() => pin(i)}
+                />
               </g>
             );
           })}
@@ -141,13 +219,30 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
       )}
       {active !== null && buckets[active] && (
         <div
-          role="presentation"
-          className="pointer-events-none absolute top-0 z-10 min-w-[180px] max-w-[260px] rounded-lg border border-border2 bg-panel px-3 py-2 shadow-lg"
+          role={source === "pin" ? "dialog" : "presentation"}
+          aria-label={source === "pin" ? buckets[active].longLabel : undefined}
+          data-chart-tooltip={source}
+          className={`absolute top-0 z-10 min-w-[180px] max-w-[260px] rounded-lg border border-border2 bg-panel px-3 py-2 shadow-lg ${source === "pin" ? "pointer-events-auto" : "pointer-events-none"}`}
           style={{
             left: Math.min(Math.max(0, tipLeft + 14 + 240 > width ? tipLeft - 14 - 240 : tipLeft + 14), Math.max(0, width - 240)),
           }}
         >
-          <div className="text-[11.5px] text-dim">{buckets[active].longLabel}</div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="text-[11.5px] text-dim">{buckets[active].longLabel}</div>
+            {source === "pin" && (
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => {
+                  setActive(null);
+                  setSource("hover");
+                }}
+                className="-mr-1.5 -mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-faint hover:bg-panel2 hover:text-text cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
           <div className="mt-0.5 flex items-baseline justify-between gap-3">
             <span className="text-[15px] font-semibold text-text">{format(activeTotal)}</span>
             <span className="text-[11px] text-faint">{totalLabel}</span>
@@ -169,10 +264,14 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
           )}
         </div>
       )}
-      <span className="sr-only" aria-live="polite">
-        {active !== null && buckets[active] ? `${buckets[active].longLabel} ${totalLabel} ${format(activeTotal)}` : ""}
+      <span id={summaryId} className="sr-only">
+        {summary}
       </span>
-      <table id={tableId} className="sr-only">
+      {/* Announce only keyboard moves; mouse movement would flood the region. */}
+      <span className="sr-only" aria-live="polite">
+        {source === "keyboard" && active !== null && buckets[active] ? `${buckets[active].longLabel} ${totalLabel} ${format(activeTotal)}` : ""}
+      </span>
+      <table className="sr-only">
         <caption>{ariaLabel}</caption>
         <thead>
           <tr>
@@ -192,7 +291,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
               {shown.map((s) => (
                 <td key={s.key}>{format(values[i]?.[s.key] ?? 0)}</td>
               ))}
-              <td>{format(shown.reduce((sum, s) => sum + (values[i]?.[s.key] ?? 0), 0))}</td>
+              <td>{format(totals[i] ?? 0)}</td>
             </tr>
           ))}
         </tbody>
