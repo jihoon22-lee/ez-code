@@ -341,14 +341,14 @@ func TestTerminalFailedDismissRetriesCleanupAndKeepsEntryWhileSurvivorsRemain(t 
 	terminal := failTerminal(t, s, view, process, func() error {
 		attempts++
 		if attempts < 3 {
-			return errors.New("프로세스 1개가 종료되지 않았습니다")
+			return errors.New("프로세스 1개(PID 42 sleep)가 종료되지 않았습니다")
 		}
 		return nil
 	})
 	target := "/api/workspaces/a/terminals/" + view.ID
 	for range 2 {
 		response := terminalRequest(t, mux, "DELETE", target, "", 409)
-		if !strings.Contains(response.Body.String(), "프로세스 1개가 종료되지 않았습니다") {
+		if !strings.Contains(response.Body.String(), "PID 42 sleep") {
 			t.Fatalf("409 must explain the survivor: %q", response.Body)
 		}
 		if s.terminals.lookup("a", view.ID) != terminal || len(s.terminals.active("a")) != 1 || terminal.snapshot().Status != "failed" {
@@ -365,8 +365,11 @@ func TestTerminalFailedWithUnknownLivenessIsNotDismissed(t *testing.T) {
 	s, mux, processes := setupTerminalRoutes(t)
 	view := createFixtureTerminal(t, mux)
 	process := <-processes
-	failTerminal(t, s, view, process, func() error { return errors.New("남은 프로세스를 확인할 수 없습니다") })
-	terminalRequest(t, mux, "DELETE", "/api/workspaces/a/terminals/"+view.ID, "", 409)
+	failTerminal(t, s, view, process, func() error { return errTerminalUnconfirmable })
+	response := terminalRequest(t, mux, "DELETE", "/api/workspaces/a/terminals/"+view.ID, "", 409)
+	if !strings.Contains(response.Body.String(), "Daemon을 다시 시작하면 정리됩니다") || strings.Contains(response.Body.String(), "다시 시도") {
+		t.Fatalf("unconfirmable cleanup needs a truthful message: %q", response.Body)
+	}
 	if len(s.terminals.active("a")) != 1 {
 		t.Fatal("unconfirmed cleanup must keep blocking")
 	}

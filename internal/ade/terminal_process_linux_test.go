@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -250,31 +252,95 @@ func TestWorkspacePTYBoundsBlockedInput(t *testing.T) {
 	f.finish(t)
 }
 
-func TestKillTerminalSurvivorRequiresMatchingStartTime(t *testing.T) {
-	spawn := func() (*exec.Cmd, string) {
-		command := exec.Command("sleep", "60")
-		if err := command.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
-		identity, err := terminalChild(command.Process.Pid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return command, identity.start
-	}
-	unrelated, start := spawn()
-	// A reused PID has a different start time and must never be signalled.
-	if !killTerminalSurvivor(terminalSurvivor{PID: unrelated.Process.Pid, Start: start + "0"}) {
-		t.Fatal("a PID whose start time changed is a different process and counts as gone")
-	}
-	if !terminalSurvivorAlive(terminalSurvivor{PID: unrelated.Process.Pid, Start: start}) {
-		t.Fatal("killTerminalSurvivor signalled a process with a mismatched start time")
+func startSleepTree(t *testing.T) (shell *exec.Cmd, shellStart string, grandchild int) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "grandchild")
+	shell = exec.Command("sh", "-c", "sleep 60 & echo $! > "+pidFile+"; wait")
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
 	}
 	reaped := make(chan struct{})
-	go func() { _ = unrelated.Wait(); close(reaped) }()
-	if !killTerminalSurvivor(terminalSurvivor{PID: unrelated.Process.Pid, Start: start}) {
-		t.Fatal("matching survivor was not killed")
+	go func() { _ = shell.Wait(); close(reaped) }()
+	t.Cleanup(func() { _ = shell.Process.Kill(); <-reaped })
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if data, err := os.ReadFile(pidFile); err == nil && strings.TrimSpace(string(data)) != "" {
+			grandchild, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("grandchild did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	<-reaped
+	identity, err := terminalChild(shell.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shell, identity.start, grandchild
+}
+
+func TestTerminalDescendantsReportsWholeTreeAndScanFlag(t *testing.T) {
+	shell, _, grandchild := startSleepTree(t)
+	found, scanned := terminalDescendants(shell.Process.Pid)
+	if !scanned || len(found) != 1 || found[0].PID != grandchild || found[0].Name != "sleep" || found[0].Start == "" {
+		t.Fatalf("descendants of the shell = %+v (scanned %v), want its sleep grandchild", found, scanned)
+	}
+	// This process owns both: the report must reach the grandchild, not only direct children.
+	found, scanned = terminalDescendants(os.Getpid())
+	pids := []int{}
+	for _, survivor := range found {
+		pids = append(pids, survivor.PID)
+	}
+	if !scanned || !slices.Contains(pids, shell.Process.Pid) || !slices.Contains(pids, grandchild) {
+		t.Fatalf("descendants of the test process %v miss the shell %d or grandchild %d", pids, shell.Process.Pid, grandchild)
+	}
+	// A leaf has no descendants; that is a successful scan, not an unknown.
+	if found, scanned := terminalDescendants(grandchild); !scanned || len(found) != 0 {
+		t.Fatalf("leaf descendants = %+v scanned %v", found, scanned)
+	}
+}
+
+func TestTerminalCleanupKillsRecordedSurvivorAndItsChildren(t *testing.T) {
+	shell, start, grandchild := startSleepTree(t)
+	grandStart, err := terminalChild(grandchild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The report names only the shell; its child must be found and killed too.
+	pty := &workspacePTY{survivors: dedupeTerminalSurvivors([]terminalSurvivor{
+		{PID: shell.Process.Pid, Start: start, Name: "sh"}, {PID: shell.Process.Pid, Start: start}})}
+	if len(pty.survivors) != 1 {
+		t.Fatalf("shell listed twice: %+v", pty.survivors)
+	}
+	if err := pty.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if terminalSurvivorAlive(terminalSurvivor{PID: grandchild, Start: grandStart.start}) {
+		t.Fatal("child of a survivor stayed alive")
+	}
+	if terminalSurvivorAlive(terminalSurvivor{PID: shell.Process.Pid, Start: start}) {
+		t.Fatal("survivor stayed alive")
+	}
+}
+
+func TestTerminalCleanupNeverSignalsMismatchedStartTime(t *testing.T) {
+	shell, start, grandchild := startSleepTree(t)
+	pty := &workspacePTY{survivors: []terminalSurvivor{{PID: shell.Process.Pid, Start: start + "0"}}}
+	if err := pty.Cleanup(); err != nil {
+		t.Fatalf("a reused PID is not a survivor: %v", err)
+	}
+	if !terminalSurvivorAlive(terminalSurvivor{PID: shell.Process.Pid, Start: start}) || syscall.Kill(grandchild, 0) != nil {
+		t.Fatal("a process with a different start time was signalled")
+	}
+}
+
+func TestTerminalCleanupWithoutScanIsUnconfirmable(t *testing.T) {
+	if err := (&workspacePTY{unknown: true}).Cleanup(); !errors.Is(err, errTerminalUnconfirmable) {
+		t.Fatalf("unknown liveness must be reported as unconfirmable, got %v", err)
+	}
+	// Scan succeeded and found nothing: gone.
+	if err := (&workspacePTY{}).Cleanup(); err != nil {
+		t.Fatal(err)
+	}
 }

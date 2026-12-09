@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,6 +23,9 @@ var (
 	errTerminalLimit   = errors.New("too many active terminals")
 	errTerminalClosed  = errors.New("terminal is not running")
 	errTerminalCleanup = errors.New("terminal cleanup is unconfirmed")
+	// The Daemon cannot learn what a failed terminal left behind, so it can never
+	// be dismissed while this Daemon runs.
+	errTerminalUnconfirmable = errors.New("terminal cleanup cannot be confirmed")
 )
 
 type terminalView struct {
@@ -210,7 +214,10 @@ func (r *terminalRegistry) dismiss(terminal *terminalSession) error {
 	if errors.Is(err, errTerminalCleanup) {
 		_ = terminal.process.Close()
 		if cleanup := terminal.process.Cleanup(); cleanup != nil {
-			return fmt.Errorf("%w: %s", errTerminalCleanup, cleanup)
+			if errors.Is(cleanup, errTerminalUnconfirmable) {
+				return cleanup
+			}
+			return fmt.Errorf("%w: %s", errTerminalCleanup, strings.TrimPrefix(cleanup.Error(), errTerminalCleanup.Error()+": "))
 		}
 		err = nil
 	} else if err == nil && terminal.snapshot().Status != "exited" {
