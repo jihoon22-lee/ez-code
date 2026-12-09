@@ -1,9 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { clickShortcutLabel } from "../src/lib/shortcuts";
 import { dockTerm, PANE_TERMS } from "../src/lib/pane-terms";
+import { CONVERSATION_TERMS } from "../src/lib/menus/conversation-menus";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
@@ -307,7 +308,7 @@ for (const scheme of schemes)
   const card = page.getByTitle(`${clickShortcutLabel()}: ${PANE_TERMS.openBeside}`).filter({ hasText: "오류 응답 정리" }).first();
   await expect(card).toBeVisible();
   await card.click({ button: "right" });
-  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "상단 고정", "보관함으로 이동"]);
+  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, CONVERSATION_TERMS.group, "상단 고정", "보관함으로 이동"]);
   await s.shot("dashboard-card-menu");
   await menu().getByRole("menuitem", { name: "상단 고정" }).click();
   await card.click({ button: "right" });
@@ -330,17 +331,124 @@ for (const scheme of schemes)
   await row(a).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
   await expect(row(kid)).toBeVisible();
   await row(kid).click({ button: "right", position: { x: 60, y: 8 } });
-  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "부모 세션으로 이동", "이름 변경", "세션 분기", "세션 ID 복사", "세션 영구 삭제"]);
+  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "부모 세션으로 이동", "이름 변경", "세션 분기", CONVERSATION_TERMS.group, "세션 ID 복사", "세션 영구 삭제"]);
   await s.shot("sidebar-subagent-menu");
+  // The sub-agent's group exports the sub-agent's own conversation.
+  await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.group }).hover();
+  const [kidFile] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: CONVERSATION_TERMS.saveMarkdown }).click()]);
+  const kidMarkdown = readFileSync((await kidFile.path())!, "utf8");
+  expect(kidMarkdown.startsWith("# 라우트 테스트 작성\n")).toBe(true);
+  expect(kidMarkdown).toContain("- 상위 세션: 라우트 검토");
+  await row(kid).click({ button: "right", position: { x: 60, y: 8 } });
   await menu().getByRole("menuitem", { name: "열기", exact: true }).click();
   const chip = page.getByRole("tab", { name: /라우트 테스트 작성/ });
   await expect(chip).toHaveAttribute("aria-selected", "true");
   await chip.click({ button: "right" });
-  expect(await labels()).toEqual(["열기", "이름 변경", "세션 ID 복사"]);
+  expect(await labels()).toEqual(["열기", "이름 변경", CONVERSATION_TERMS.group, "세션 ID 복사"]);
   await s.shot("chip-menu");
   await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: /메인/ }).click({ button: "right" });
-  expect(await labels()).toEqual(["메인 대화 열기", "세션 ID 복사"]);
+  expect(await labels()).toEqual(["메인 대화 열기", CONVERSATION_TERMS.group, "세션 ID 복사"]);
+});
+
+// Conversations: a transcript turn has the same menu on right-click as on its
+// "…"; the sidebar, tab and dashboard menus copy or save a whole conversation,
+// also of a session that is not open.
+for (const scheme of schemes)
+  test(`대화 턴과 세션 메뉴의 대화 복사·내보내기${scheme === "light" ? " (밝은 테마)" : ""}`, async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+  test.setTimeout(180000);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const s = await setup(page, scheme);
+  const { a, base, row, menu, labels } = s;
+  const sent = await page.request.post(`${base}/api/sessions/${encodeURIComponent(a)}/prompt`, { headers: { Origin: base }, data: { text: "README를 정리해 줘" } });
+  expect(sent.ok()).toBeTruthy();
+  // The fixture model answers; wait until the Daemon's export has the finished answer.
+  const exported = async () => {
+    const res = await page.request.get(`${base}/api/sessions/${encodeURIComponent(a)}/export?format=json`);
+    if (!res.ok()) return "";
+    const doc = (await res.json()) as { messages: { role: string; text: string; finish?: string }[] };
+    const last = doc.messages[doc.messages.length - 1];
+    return last?.role === "assistant" && last.finish ? last.text : "";
+  };
+  await expect.poll(exported, { timeout: 60000 }).toContain("데모 작업을 시작했습니다");
+  await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === a)?.status, { timeout: 30000 }).not.toMatch(/running|busy|retry/);
+
+  // Not open in any pane: the sidebar's group saves the Daemon's export.
+  await expect(page.locator(`[data-session-key="${a}"]`)).toHaveCount(0);
+  await row(a).click({ button: "right", position: { x: 60, y: 10 } });
+  await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.group }).hover();
+  await expect(page.getByRole("menuitem", { name: CONVERSATION_TERMS.copyWhole })).toBeVisible();
+  await s.shot("conversation-sidebar-submenu");
+  const [fromSidebar] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: CONVERSATION_TERMS.saveMarkdown }).click()]);
+  const sidebarFile = readFileSync((await fromSidebar.path())!, "utf8");
+  expect(sidebarFile.startsWith("# 라우트 검토\n")).toBe(true);
+  expect(sidebarFile).toContain("README를 정리해 줘");
+
+  // Open it: the context bar's menu saves the same file (apart from the export time).
+  await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click();
+  const pane = page.locator(`[data-session-key="${a}"]`);
+  const answer = pane.locator("article").last();
+  await expect(answer).toContainText("데모 작업을 시작했습니다");
+  await pane.getByRole("button", { name: "대화 복사·내보내기" }).click();
+  const [fromBar] = await Promise.all([page.waitForEvent("download"), menu().getByRole("menuitem", { name: CONVERSATION_TERMS.saveMarkdown }).click()]);
+  const withoutTime = (text: string) => text.replace(/^- 내보낸 시각: .*$/m, "");
+  expect(withoutTime(readFileSync((await fromBar.path())!, "utf8"))).toBe(withoutTime(sidebarFile));
+
+  // A turn: right-click lists what its "…" lists, and 복사 puts Markdown on the clipboard.
+  await answer.locator(":scope > div").first().click({ button: "right", position: { x: 140, y: 8 } });
+  await expect(menu()).toBeVisible();
+  const viaContext = await labels();
+  expect(viaContext).toEqual([
+    CONVERSATION_TERMS.copyMarkdown,
+    CONVERSATION_TERMS.copyText,
+    CONVERSATION_TERMS.copyWithQuestion,
+    CONVERSATION_TERMS.copyFromHere,
+    `${CONVERSATION_TERMS.selectMode}…`,
+  ]);
+  await s.shot("conversation-turn-context-menu");
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.copyMarkdown }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("데모 작업을 시작했습니다");
+  await answer.getByRole("button", { name: "응답 복사 옵션" }).click();
+  expect(await labels()).toEqual(viaContext);
+  await page.keyboard.press("Escape");
+
+  // Selected text inside the turn keeps the browser's menu (its own Copy and Search).
+  const prose = answer.locator(".prose-ez").first();
+  await prose.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  });
+  await prose.click({ button: "right", position: { x: 20, y: 8 } });
+  await expect(menu()).toHaveCount(0);
+  await page.evaluate(() => window.getSelection()!.removeAllRanges());
+  // Shift + right-click on the turn keeps it as well.
+  await answer.click({ button: "right", modifiers: ["Shift"], position: { x: 140, y: 8 } });
+  await expect(menu()).toHaveCount(0);
+
+  // The tab's menu has the same group. While an export runs, it is disabled with the reason.
+  const slowExport = (url: URL) => url.pathname.endsWith("/export") && url.searchParams.get("format") === "markdown";
+  await page.route(slowExport, async (route) => {
+    await new Promise((r) => setTimeout(r, 4000));
+    await route.continue();
+  });
+  const tab = page.getByRole("tab", { name: /라우트 검토/ });
+  await tab.click({ button: "right" });
+  await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.group }).hover();
+  await s.shot("conversation-tab-submenu");
+  await page.getByRole("menuitem", { name: CONVERSATION_TERMS.copyWhole }).click();
+  await expect(page.getByText("대화 전체를 불러오는 중…").first()).toBeVisible();
+  await row(a).click({ button: "right", position: { x: 60, y: 10 } });
+  const group = menu().getByRole("menuitem", { name: new RegExp(CONVERSATION_TERMS.group) });
+  await expect(group).toHaveAttribute("data-disabled", "");
+  await expect(group).toContainText(CONVERSATION_TERMS.busy);
+  await s.shot("conversation-disabled-reason");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 20000 }).toContain("# 라우트 검토");
+  await page.unroute(slowExport);
 });
 
 // A dialog opened from a menu must hand the page back when it closes. Two

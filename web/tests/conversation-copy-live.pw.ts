@@ -200,6 +200,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(page.getByRole("menuitem", { name: "메시지 선택…" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(bar).toBeVisible();
+    await expect(boxes.last()).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(bar).toBeHidden();
     await expect(menu).toBeFocused();
@@ -334,6 +335,25 @@ for (const colorScheme of ["dark", "light"] as const) {
       }
       const retry = rich.getByRole("button", { name: "재시도" });
       if (await retry.count()) await big(retry);
+
+      // Long-press: on the answer's text it stays the platform's text selection;
+      // on the header it opens the same menu as the "…".
+      const cdp = await page.context().newCDPSession(page);
+      const longPress = async (target: Locator) => {
+        await target.scrollIntoViewIfNeeded();
+        const b = (await target.boundingBox())!;
+        const p = { x: Math.round(b.x + Math.min(b.width / 2, 40)), y: Math.round(b.y + b.height / 2) };
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [p] });
+        await page.waitForTimeout(900);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      };
+      await longPress(rich.getByText("먼저 확인해 볼게요."));
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await longPress(rich.locator(":scope > div").first().getByText("OpenCode"));
+      await expect(page.getByRole("menuitem", { name: "질문과 함께 복사" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
 
       await clearClipboard(page);
       await copy.tap();
