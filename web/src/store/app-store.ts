@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
+import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
@@ -164,7 +165,9 @@ function compareSessions(a: Session, b: Session): number {
 interface AppState {
   authState: "checking" | "unauthenticated" | "authenticated";
   bootstrapError: string;
+  /** The live stream is open and delivering (see `stream`). */
   connected: boolean;
+  stream: StreamView;
   generation: string;
   projects: Project[];
   providers: Provider[];
@@ -177,7 +180,6 @@ interface AppState {
   applySnapshot: (snap: StateSnapshot) => void;
   upsertSession: (row: Session) => void;
   removeSessionLocal: (key: string) => void;
-  setConnected: (connected: boolean) => void;
   setAuthState: (authState: AppState["authState"]) => void;
 }
 
@@ -185,7 +187,6 @@ let activeES: EventSource | null = null;
 let activeClientId = "";
 let subscribedKeys: string[] = [];
 let updatingSubscription: EventSource | null = null;
-let reconnectTimer: number | null = null;
 let hasReceivedSnapshot = false;
 
 function generateStreamClientId(): string {
@@ -199,6 +200,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   authState: "checking",
   bootstrapError: "",
   connected: false,
+  stream: { status: "idle", attempt: 0, retryAt: 0 },
   generation: "",
   projects: [],
   providers: [],
@@ -206,7 +208,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   sessionsByKey: {},
   attention: [],
 
-  setConnected: (connected) => set({ connected }),
   setAuthState: (authState) => set({ authState }),
 
   applySnapshot: (snap) => {
@@ -219,7 +220,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
       sessions,
       sessionsByKey: indexSessions(sessions),
-      connected: true,
     });
   },
 
@@ -267,7 +267,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         disconnectEventStream();
-        set({ authState: "unauthenticated", connected: false });
+        set({ authState: "unauthenticated" });
       }
     }
   },
@@ -290,10 +290,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().refreshAttention();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        set({ authState: "unauthenticated", connected: false, bootstrapError: "" });
+        set({ authState: "unauthenticated", bootstrapError: "" });
       } else {
         set({
-          connected: false,
           bootstrapError: err instanceof ApiError ? err.message : "서버에 연결할 수 없습니다. Daemon·Gateway 상태를 확인하세요.",
         });
       }
@@ -305,9 +304,38 @@ function notifyResyncListeners() {
   for (const fn of listeners.resync) fn();
 }
 
+const supervisor = createStreamSupervisor({
+  now: () => Date.now(),
+  random: () => Math.random(),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+  connect: () => openStream(),
+  close: () => closeStream(),
+  probe: async () => {
+    try {
+      await api<StateSnapshot>("/api/state");
+      return "ok";
+    } catch (err) {
+      return err instanceof ApiError && err.status === 401 ? "unauthorized" : "down";
+    }
+  },
+  onStatus: (stream) => useAppStore.setState({ stream, connected: stream.status === "open" }),
+  onUnauthorized: () => useAppStore.getState().setAuthState("unauthenticated"),
+});
+
+/** Skips the remaining reconnect backoff. */
+export function reconnectEventStreamNow() {
+  supervisor.retryNow();
+}
+
 export function connectEventStream(sessionKeys: string[]) {
   const unique = Array.from(new Set(sessionKeys.filter(Boolean))).slice(0, 2);
   const sig = unique.join("|");
+  // Waiting out a backoff: the next attempt uses the latest keys.
+  if (!activeES && supervisor.status === "reconnecting") {
+    subscribedKeys = unique;
+    return;
+  }
   if (activeES && sig === subscribedKeys.join("|")) {
     return;
   }
@@ -324,8 +352,9 @@ export function connectEventStream(sessionKeys: string[]) {
     }).catch(() => {
       // Fallback to clean reconnect if daemon restarted or stream wasn't registered.
       if (activeES === stream) {
-        disconnectEventStream();
-        connectEventStream(unique);
+        closeStream();
+        subscribedKeys = unique;
+        supervisor.start();
       }
     }).finally(() => {
       if (updatingSubscription === stream) updatingSubscription = null;
@@ -333,10 +362,27 @@ export function connectEventStream(sessionKeys: string[]) {
     return;
   }
 
-  disconnectEventStream();
   subscribedKeys = unique;
-  activeClientId = generateStreamClientId();
+  supervisor.start();
+}
+
+function closeStream() {
+  if (activeES) {
+    activeES.close();
+    activeES = null;
+  }
+  activeClientId = "";
+  updatingSubscription = null;
   hasReceivedSnapshot = false;
+}
+
+// Creates the EventSource for `subscribedKeys`. Only the supervisor calls
+// this, so there is never more than one stream.
+function openStream() {
+  closeStream();
+  const unique = subscribedKeys;
+  const sig = unique.join("|");
+  activeClientId = generateStreamClientId();
 
   const params = new URLSearchParams({
     multiplex: "1",
@@ -350,22 +396,33 @@ export function connectEventStream(sessionKeys: string[]) {
   const es = new EventSource(url);
   activeES = es;
 
+  // Every frame proves the stream is alive; the first one after a loss
+  // (applied first) makes open panes refetch what they missed.
+  const on = (name: string, handle: (ev: MessageEvent) => void) => {
+    es.addEventListener(name, (ev) => {
+      if (activeES !== es) return;
+      const resync = supervisor.received(name);
+      handle(ev as MessageEvent);
+      if (resync) notifyResyncListeners();
+    });
+  };
+
   es.onopen = () => {
     if (activeES !== es) return;
     // Native EventSource reconnects to its original URL after a Gateway outage.
     if (subscribedKeys.join("|") !== sig) {
-      const latest = subscribedKeys;
-      disconnectEventStream();
-      connectEventStream(latest);
+      supervisor.start();
       notifyResyncListeners();
       return;
     }
-    useAppStore.getState().setConnected(true);
+    supervisor.opened();
   };
 
-  es.addEventListener("snapshot", (ev) => {
+  on("heartbeat", () => {});
+
+  on("snapshot", (ev) => {
     try {
-      const snap = JSON.parse((ev as MessageEvent).data) as StateSnapshot | null;
+      const snap = JSON.parse(ev.data) as StateSnapshot | null;
       if (snap && typeof snap === "object" && Array.isArray(snap.projects)) {
         useAppStore.getState().applySnapshot(snap);
         void useAppStore.getState().refreshAttention();
@@ -378,9 +435,9 @@ export function connectEventStream(sessionKeys: string[]) {
     } catch { /* ignore malformed frame */ }
   });
 
-  es.addEventListener("resync", (ev) => {
+  on("resync", (ev) => {
     try {
-      const payload = JSON.parse((ev as MessageEvent).data) as StateSnapshot | { key?: string; revision?: number } | null;
+      const payload = JSON.parse(ev.data) as StateSnapshot | { key?: string; revision?: number } | null;
       // Backend emits `resync` with `data: null` (global resync) or `{ key, revision }`.
       if (payload && typeof payload === "object" && Array.isArray((payload as StateSnapshot).projects)) {
         useAppStore.getState().applySnapshot(payload as StateSnapshot);
@@ -396,93 +453,93 @@ export function connectEventStream(sessionKeys: string[]) {
     }
   });
 
-  es.addEventListener("providers", (ev) => {
+  on("providers", (ev) => {
     try {
-      const providers = JSON.parse((ev as MessageEvent).data) as Provider[];
+      const providers = JSON.parse(ev.data) as Provider[];
       if (Array.isArray(providers)) {
         useAppStore.setState({ providers });
       }
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("projects", (ev) => {
+  on("projects", (ev) => {
     try {
-      const projects = JSON.parse((ev as MessageEvent).data) as Project[];
+      const projects = JSON.parse(ev.data) as Project[];
       if (Array.isArray(projects)) {
         useAppStore.setState({ projects });
       }
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("session", (ev) => {
+  on("session", (ev) => {
     try {
-      const row = JSON.parse((ev as MessageEvent).data) as Session;
+      const row = JSON.parse(ev.data) as Session;
       if (row && row.key) {
         useAppStore.getState().upsertSession(row);
       }
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("remove", (ev) => {
+  on("remove", (ev) => {
     try {
-      const key = JSON.parse((ev as MessageEvent).data) as string;
+      const key = JSON.parse(ev.data) as string;
       if (typeof key === "string") {
         useAppStore.getState().removeSessionLocal(key);
       }
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("attention", () => {
+  on("attention", () => {
     void useAppStore.getState().refreshAttention();
   });
 
-  es.addEventListener("text", (ev) => {
+  on("text", (ev) => {
     try {
-      const data = JSON.parse((ev as MessageEvent).data) as StreamSnapshotPayload;
+      const data = JSON.parse(ev.data) as StreamSnapshotPayload;
       if (data && data.key && data.id) {
         for (const fn of listeners.textSnapshot) fn(data);
       }
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("text-delta", (ev) => {
+  on("text-delta", (ev) => {
     try {
-      const data = JSON.parse((ev as MessageEvent).data) as StreamDeltaPayload;
+      const data = JSON.parse(ev.data) as StreamDeltaPayload;
       for (const fn of listeners.textDelta) fn(data);
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("reasoning-delta", (ev) => {
+  on("reasoning-delta", (ev) => {
     try {
-      const data = JSON.parse((ev as MessageEvent).data) as StreamDeltaPayload;
+      const data = JSON.parse(ev.data) as StreamDeltaPayload;
       for (const fn of listeners.reasoningDelta) fn(data);
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("tool-update", (ev) => {
+  on("tool-update", (ev) => {
     try {
-      const data = JSON.parse((ev as MessageEvent).data) as LiveToolUpdate;
+      const data = JSON.parse(ev.data) as LiveToolUpdate;
       for (const fn of listeners.toolUpdate) fn(data);
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("detail", (ev) => {
+  on("detail", (ev) => {
     try {
-      const data = JSON.parse((ev as MessageEvent).data) as SessionDetailNotice;
+      const data = JSON.parse(ev.data) as SessionDetailNotice;
       for (const fn of listeners.detail) fn(data);
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("surface", (ev) => {
+  on("surface", (ev) => {
     try {
-      const data = JSON.parse((ev as MessageEvent).data) as { session: string; id: string };
+      const data = JSON.parse(ev.data) as { session: string; id: string };
       for (const fn of listeners.surface) fn(data);
     } catch { /* ignore */ }
   });
 
-  es.addEventListener("workspace-changed", (ev) => {
+  on("workspace-changed", (ev) => {
     try {
-      const data = JSON.parse((ev as MessageEvent).data) as WorkspaceChangedEvent;
+      const data = JSON.parse(ev.data) as WorkspaceChangedEvent;
       if (data && data.workspace) {
         for (const fn of listeners.workspaceChanged) fn(data);
       }
@@ -490,20 +547,10 @@ export function connectEventStream(sessionKeys: string[]) {
   });
 
   es.onerror = () => {
-    useAppStore.getState().setConnected(false);
-    if (reconnectTimer !== null) return;
-    reconnectTimer = window.setTimeout(async () => {
-      reconnectTimer = null;
-      try {
-        const snap = await api<StateSnapshot>("/api/state");
-        useAppStore.getState().applySnapshot(snap);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          disconnectEventStream();
-          useAppStore.getState().setAuthState("unauthenticated");
-        }
-      }
-    }, 3000);
+    if (activeES !== es) return;
+    // A Gateway 502 closes a native EventSource for good, and native retries
+    // reuse the original URL: close it and let the supervisor retry.
+    supervisor.fail();
   };
 }
 
@@ -530,16 +577,6 @@ export function requestStreamSnapshot(): boolean {
 }
 
 export function disconnectEventStream() {
-  if (reconnectTimer !== null) {
-    window.clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
-  if (activeES) {
-    activeES.close();
-    activeES = null;
-  }
-  activeClientId = "";
+  supervisor.stop();
   subscribedKeys = [];
-  updatingSubscription = null;
-  hasReceivedSnapshot = false;
 }
