@@ -22,6 +22,7 @@ import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/
 import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
+import { CopyDialogs } from "./CopyDialogs";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
@@ -548,6 +549,7 @@ export function AppShell() {
         {collaborateSessionKey !== null && <CollaborateModal />}
       </Suspense>
       <ToastHost />
+      <CopyDialogs />
     </div>
   );
 }

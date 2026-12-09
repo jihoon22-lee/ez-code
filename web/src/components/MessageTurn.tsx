@@ -11,17 +11,21 @@ import {
   FileSearch,
   History,
   Layers,
+  MoreHorizontal,
   RotateCcw,
   Terminal,
   Wrench,
   X,
 } from "lucide-react";
+import { copyTurn, turnMenuEntries, writeClipboard, type CopyFormat } from "../lib/conversation-actions";
+import type { SurfaceSummary } from "../lib/conversation-format";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { ActionMenu } from "../ui/action-menu";
 import { EzMark } from "../ui/brand";
 import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
@@ -114,11 +118,11 @@ const MarkdownChunk = memo(function MarkdownChunk({
       const block = copyBtn.closest(".ez-code-block");
       const code = block?.querySelector("pre")?.textContent ?? "";
       if (!code) return;
-      navigator.clipboard?.writeText(code).then(() => {
-        const prev = copyBtn.textContent;
+      void writeClipboard(code, "코드 복사").then((ok) => {
+        if (!ok) return;
         copyBtn.textContent = "복사됨";
-        window.setTimeout(() => { copyBtn.textContent = prev || "복사"; }, 1400);
-      }).catch(() => toast("클립보드 복사 실패", "error"));
+        window.setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+      });
     }
   }, [workspaceId, jumpToFile, runInTerminal]);
 
@@ -248,6 +252,79 @@ function PendingStatus({
   );
 }
 
+const STEP_KINDS = new Set(["tool", "shell", "patch", "subtask", "file", "compaction"]);
+
+/**
+ * Always-visible copy control of a turn: one click copies plain text, the
+ * menu beside it offers Markdown, tool steps and range actions.
+ */
+function TurnCopyControl({
+  turn,
+  workspaceDir,
+  surfaces,
+  onCopyFromHere,
+  onStartSelect,
+}: {
+  turn: GroupedTurn;
+  workspaceDir?: string;
+  surfaces: GeneratedSurfaceEntry[];
+  onCopyFromHere?: (key: string) => void;
+  onStartSelect?: (key: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timer = useMemo(() => ({ id: 0 }), []);
+  useEffect(() => () => window.clearTimeout(timer.id), [timer]);
+  const summaries = useMemo<SurfaceSummary[]>(
+    () => surfaces.map((s) => ({ message: s.message, title: s.title, kind: s.kind })),
+    [surfaces],
+  );
+  const copy = useCallback(
+    (format: CopyFormat) => {
+      void copyTurn(turn, format, { workspaceDir, surfaces: summaries }).then((ok) => {
+        if (!ok) return;
+        setCopied(true);
+        window.clearTimeout(timer.id);
+        timer.id = window.setTimeout(() => setCopied(false), 1400);
+      });
+    },
+    [turn, workspaceDir, summaries, timer],
+  );
+  const hasSteps = turn.kind === "assistant" && turn.parts.some((p) => STEP_KINDS.has(p.kind));
+  const who = turn.kind === "user" ? "내 메시지" : "응답";
+  return (
+    <div data-turn-copy className="inline-flex items-center rounded-md select-none text-faint group-hover:text-dim focus-within:text-dim transition-colors">
+      <button
+        type="button"
+        onClick={() => copy("text")}
+        title={`${who}를 텍스트로 복사`}
+        aria-label={copied ? "복사됨" : `${who} 복사`}
+        className="inline-flex items-center gap-1 h-6 pl-1.5 pr-1 rounded-l-md text-[11px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
+      >
+        {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+        <span aria-live="polite">{copied ? "복사됨" : "복사"}</span>
+      </button>
+      <ActionMenu
+        align="end"
+        trigger={
+          <button
+            type="button"
+            aria-label={`${who} 복사 옵션`}
+            title="복사 옵션"
+            className="inline-flex items-center justify-center h-6 w-5.5 rounded-r-md hover:text-text hover:bg-panel2 data-[state=open]:bg-panel2 data-[state=open]:text-text cursor-pointer"
+          >
+            <MoreHorizontal size={13} />
+          </button>
+        }
+        items={turnMenuEntries(copy, {
+          hasSteps,
+          onCopyFromHere: onCopyFromHere ? () => onCopyFromHere(turn.key) : undefined,
+          onSelect: onStartSelect ? () => onStartSelect(turn.key) : undefined,
+        })}
+      />
+    </div>
+  );
+}
+
 export const MessageTurn = memo(function MessageTurn({
   turn,
   assistantLabel,
@@ -265,6 +342,8 @@ export const MessageTurn = memo(function MessageTurn({
   onPendingResend,
   onRestoreCheckpoint,
   onSurfaceUpdated,
+  onCopyFromHere,
+  onStartSelect,
 }: {
   turn: GroupedTurn;
   assistantLabel: string;
@@ -282,23 +361,16 @@ export const MessageTurn = memo(function MessageTurn({
   onPendingResend?: (key: string) => void;
   onRestoreCheckpoint?: (checkpointId: string, label: string) => void;
   onSurfaceUpdated: () => void;
+  /** Copies this turn and every later one. */
+  onCopyFromHere?: (key: string) => void;
+  /** Starts selection mode with this turn selected. */
+  onStartSelect?: (key: string) => void;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const skipHighlight = Boolean(streaming && reducedMotion);
-  const [copied, setCopied] = useState(false);
   const [stepsExpanded, setStepsExpanded] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-
-  const turnText = turn.kind === "user" ? turn.message.text : turn.text;
-
-  function copyMessage() {
-    if (!turnText) return;
-    navigator.clipboard?.writeText(turnText).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    }).catch(() => {});
-  }
 
   // Build assistant body blocks: intermediate step timeline + final prose + inline surfaces/attention.
   const assistantLayout = useMemo(() => {
@@ -538,19 +610,8 @@ export const MessageTurn = memo(function MessageTurn({
               onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}
             />
           ) : (
-            <div className="flex items-center justify-end gap-2 pt-0.5">
+            <div className="flex items-center justify-end gap-1 -mr-1.5 select-none">
               <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                {message.text && (
-                  <button
-                    type="button"
-                    onClick={copyMessage}
-                    title="메시지 복사"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
-                  >
-                    {copied ? <Check size={11} className="text-success" /> : <Copy size={11} />}
-                    <span>{copied ? "복사됨" : "복사"}</span>
-                  </button>
-                )}
                 {onRetry && message.text && (
                   <button
                     type="button"
@@ -576,8 +637,17 @@ export const MessageTurn = memo(function MessageTurn({
                 )}
               </div>
               {message.created ? (
-                <span className="text-[10.5px] text-faint tabular-nums">{formatClockTime(message.created)}</span>
+                <span className="text-[10.5px] text-faint tabular-nums px-1">{formatClockTime(message.created)}</span>
               ) : null}
+              {(message.text || chipParts.length > 0) && (
+                <TurnCopyControl
+                  turn={turn}
+                  workspaceDir={workspaceDir}
+                  surfaces={surfaces}
+                  onCopyFromHere={onCopyFromHere}
+                  onStartSelect={onStartSelect}
+                />
+              )}
             </div>
           )}
         </div>
@@ -624,7 +694,7 @@ export const MessageTurn = memo(function MessageTurn({
         highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 select-none">
         <EzMark size={18} />
         <span className="text-[12.5px] font-semibold text-text whitespace-nowrap shrink-0">{assistantLabel}</span>
         {turn.model && (
@@ -639,28 +709,26 @@ export const MessageTurn = memo(function MessageTurn({
           </span>
         ) : null}
         <LiveElapsedBadge active={Boolean(streaming)} />
-        <div className="ml-auto flex items-center gap-1 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          {turn.text && (
-            <button
-              type="button"
-              onClick={copyMessage}
-              title="메시지 복사"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
-              <span>{copied ? "복사됨" : "복사"}</span>
-            </button>
-          )}
+        <div className="ml-auto flex items-center gap-1 shrink-0 -mr-1">
           {onRetry && (
             <button
               type="button"
               onClick={() => onRetry(turn.id, "")}
               title="직전 질문 다시 시도"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 h-6 px-1.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
             >
               <RotateCcw size={11} />
               <span>재시도</span>
             </button>
+          )}
+          {(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0) && (
+            <TurnCopyControl
+              turn={turn}
+              workspaceDir={workspaceDir}
+              surfaces={surfaces}
+              onCopyFromHere={onCopyFromHere}
+              onStartSelect={onStartSelect}
+            />
           )}
         </div>
       </div>

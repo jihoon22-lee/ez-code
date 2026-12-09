@@ -405,6 +405,8 @@
   background: var(--color-code-bg);
 }
 .prose-ez .ez-code-header {
+  /* Chrome: a mouse selection across a block copies only the code. */
+  user-select: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
