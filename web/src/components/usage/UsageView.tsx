@@ -129,7 +129,7 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
         deltaLabel={deltaLabel}
         className="col-span-2"
       >
-        {summary.buckets.length > 1 && (
+        {summary.buckets.length > 1 && t.total > 0 && (
           <div className="shrink-0">
             <Sparkline values={summary.buckets.map((b) => b.total)} width={120} height={34} label={`${BUCKET_NAME[summary.range.bucket]} 총 토큰 추이`} />
           </div>
@@ -191,6 +191,7 @@ function Coverage({ summary }: { summary: UsageSummary }) {
       <span className="tabular-nums">
         세션 {c.sessionsTotal.toLocaleString("ko-KR")}개 중 {c.sessionsIngested.toLocaleString("ko-KR")}개 집계됨
         {c.inProgress && <span className="text-faint"> · 집계 중…</span>}
+        {(c.sessionsOffline ?? 0) > 0 && <span className="text-faint"> · 오프라인 {c.sessionsOffline}개 제외</span>}
       </span>
     </div>
   );
@@ -313,7 +314,7 @@ export function UsageView() {
             <h1 className="text-[22px] font-bold tracking-tight text-text">사용량</h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-dim">
               <span className="tabular-nums">{rangeText(range.from, range.to)}</span>
-              {summary && <Coverage summary={summary} />}
+              {summary && summary.coverage.sessionsTotal > 0 && <Coverage summary={summary} />}
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -390,7 +391,7 @@ export function UsageView() {
                 </Button>
               </div>
             )}
-            <Kpis summary={summary} showCost={costAvailable} />
+            {!empty && <Kpis summary={summary} showCost={costAvailable} />}
             {!costAvailable && !empty && <p className="-mt-1 text-[11.5px] text-faint">이 Provider는 비용 정보를 제공하지 않습니다.</p>}
 
             <Card

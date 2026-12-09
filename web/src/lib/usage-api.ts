@@ -32,6 +32,8 @@ export interface UsageBucket extends UsageTotals {
 export interface UsageCoverage {
   sessionsTotal: number;
   sessionsIngested: number;
+  /** Not walked because their provider is offline (excluded, not pending). */
+  sessionsOffline?: number;
   oldestIngested?: number;
   updatedAt?: number;
   inProgress: boolean;

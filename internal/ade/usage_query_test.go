@@ -301,7 +301,13 @@ func TestUsageCoverageCountsCompleteOwnedWalks(t *testing.T) {
 		t.Fatal(err)
 	}
 	usageGET(t, mux, "/api/usage/summary?from=2026-03-01&to=2026-03-03", 200, &out)
-	if out.Coverage.SessionsIngested != 1 {
+	if out.Coverage.SessionsIngested != 1 || !out.Coverage.InProgress || out.Coverage.SessionsOffline != 0 {
+		t.Fatalf("%+v", out.Coverage)
+	}
+	// Sessions that only an offline provider could walk are excluded, not "in progress".
+	s.health["provider"] = Health{}
+	usageGET(t, mux, "/api/usage/summary?from=2026-03-01&to=2026-03-03", 200, &out)
+	if out.Coverage.InProgress || out.Coverage.SessionsOffline != 2 || out.Coverage.SessionsIngested != 1 {
 		t.Fatalf("%+v", out.Coverage)
 	}
 }

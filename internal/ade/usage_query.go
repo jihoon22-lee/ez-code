@@ -97,7 +97,8 @@ type usageView struct {
 	sessions   map[string]usageSessionView
 	liveTotal  int
 	liveDone   int
-	anyOnline  bool
+	offline    int // live sessions whose provider is offline and not yet walked
+	pending    int // live sessions on an online provider not yet walked
 	updatedAt  int64
 	selectedID []string
 }
@@ -159,9 +160,6 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 			v.providers[id] = id
 		}
 		v.contexts[id] = p.choices().contexts
-		if s.health[id].API {
-			v.anyOnline = true
-		}
 	}
 	inScope := func(project, workspace string) (Workspace, bool) {
 		if v.selected != nil && !v.selected[project] {
@@ -179,6 +177,7 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 		v.liveTotal++
 		owners[key] = searchOwner(row, ws.Directory, p.Profile)
 	}
+	walked := map[string]bool{}
 	for _, m := range meta {
 		ws, ok := inScope(m.Project, m.Workspace)
 		if !ok || !s.importAllows(ws.ID, m.Provider, m.Native) {
@@ -192,6 +191,7 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 			view.state, view.title, view.archived = usageStateLive, row.Title, row.Archived
 			if m.Complete && owners[m.Key] == m.Owner {
 				v.liveDone++
+				walked[m.Key] = true
 			}
 		} else if s.providers[m.Provider] != nil && s.health[m.Provider].API {
 			view.state = usageStateDeleted
@@ -200,6 +200,16 @@ func (s *State) usageView(meta []usageSessionMeta, selected []string) (*usageVie
 		}
 		v.updatedAt = max(v.updatedAt, m.Ingested)
 		v.sessions[m.Key] = view
+	}
+	for key, row := range s.sessions {
+		if _, counted := owners[key]; !counted || walked[key] {
+			continue
+		}
+		if s.health[row.Provider].API {
+			v.pending++
+		} else {
+			v.offline++
+		}
 	}
 	// Nest a sub-agent under its parent only where the sidebar does: same
 	// project, workspace and archive state (web/src/lib/session-forest.ts).
@@ -466,16 +476,18 @@ type usageBucket struct {
 }
 
 type usageCoverage struct {
-	SessionsTotal    int   `json:"sessionsTotal"`
-	SessionsIngested int   `json:"sessionsIngested"`
-	OldestIngested   int64 `json:"oldestIngested,omitempty"`
-	UpdatedAt        int64 `json:"updatedAt,omitempty"`
-	InProgress       bool  `json:"inProgress"`
+	SessionsTotal    int `json:"sessionsTotal"`
+	SessionsIngested int `json:"sessionsIngested"`
+	// SessionsOffline are not walked because their provider is offline.
+	SessionsOffline int   `json:"sessionsOffline"`
+	OldestIngested  int64 `json:"oldestIngested,omitempty"`
+	UpdatedAt       int64 `json:"updatedAt,omitempty"`
+	InProgress      bool  `json:"inProgress"`
 }
 
 func (s *State) usageCoverage(ctx context.Context, v *usageView) (usageCoverage, error) {
-	c := usageCoverage{SessionsTotal: v.liveTotal, SessionsIngested: v.liveDone, UpdatedAt: v.updatedAt}
-	c.InProgress = c.SessionsIngested < c.SessionsTotal && v.anyOnline
+	c := usageCoverage{SessionsTotal: v.liveTotal, SessionsIngested: v.liveDone, SessionsOffline: v.offline, UpdatedAt: v.updatedAt}
+	c.InProgress = v.pending > 0
 	oldest, err := s.usage.oldest(ctx)
 	if err != nil {
 		return c, err
