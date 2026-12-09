@@ -157,8 +157,34 @@ export function stableOrderFor(dimension: UsageDimension, summary: UsageSummary,
   return summary.breakdowns[dimension].map((g) => g.key).sort();
 }
 
+/** Cost is shown only when the provider reported a price for some turn. */
 export function hasCost(summary: UsageSummary | null): boolean {
-  return Boolean(summary && (summary.totals.cost > 0 || summary.previous.cost > 0));
+  return Boolean(summary && ((summary.totals.pricedTurns ?? 0) > 0 || (summary.previous.pricedTurns ?? 0) > 0));
+}
+
+/** Some turns in range carried no price, so the cost total covers only part. */
+export function costPartial(m: UsageMetrics): boolean {
+  return (m.pricedTurns ?? 0) > 0 && (m.pricedTurns ?? 0) < m.turns;
+}
+
+/**
+ * One model naming rule for the table, legend and breakdowns: the provider
+ * prefix is dropped ("anthropic/claude-sonnet-4-5" → "claude-sonnet-4-5").
+ */
+export function modelLabel(id: string): string {
+  return id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
+}
+
+/**
+ * Shortens a model name from the middle so the distinguishing tail (version,
+ * date) stays: "claude-3-7-sonnet-20250219" → "claude-3-7…20250219".
+ */
+export function shortModel(id: string, max = 20): string {
+  const name = modelLabel(id);
+  if (name.length <= max) return name;
+  const tail = Math.ceil((max - 1) / 2);
+  const head = max - 1 - tail;
+  return `${name.slice(0, head)}…${name.slice(name.length - tail)}`;
 }
 
 // ── Session table ──────────────────────────────────────────────────────────
@@ -173,6 +199,8 @@ export type SortKey =
   | "reasoning"
   | "cacheRead"
   | "cacheWrite"
+  /** cache read + cache write (the merged column of the compact table) */
+  | "cache"
   | "total"
   | "cost"
   | "context"
@@ -194,9 +222,11 @@ export function sortValue(row: UsageSessionRow, key: SortKey, rollup: boolean): 
     case "model":
       return (row.models[0] ?? "").toLocaleLowerCase();
     case "context":
-      return row.context?.ratio ?? -1;
+      return row.context?.limit && row.context.ratio !== undefined ? row.context.ratio : Number.NaN;
     case "last":
       return row.last ?? 0;
+    case "cache":
+      return m.cacheRead + m.cacheWrite;
     default:
       return m[key];
   }
@@ -206,6 +236,11 @@ export function compareRows(sort: SortState, rollup: boolean) {
   return (a: UsageSessionRow, b: UsageSessionRow): number => {
     const va = sortValue(a, sort.key, rollup);
     const vb = sortValue(b, sort.key, rollup);
+    // Rows without a value (context with an unknown limit) go last either way.
+    const missingA = typeof va === "number" && Number.isNaN(va);
+    const missingB = typeof vb === "number" && Number.isNaN(vb);
+    if (missingA !== missingB) return missingA ? 1 : -1;
+    if (missingA && missingB) return a.key.localeCompare(b.key);
     let n = typeof va === "string" && typeof vb === "string" ? va.localeCompare(vb, "ko") : (va as number) - (vb as number);
     if (sort.desc) n = -n;
     return n || a.key.localeCompare(b.key);
@@ -293,8 +328,12 @@ const CSV_COLUMNS: { header: string; value: (r: UsageSessionRow) => string | num
   { header: "캐시 읽기", value: (r) => r.cacheRead },
   { header: "캐시 쓰기", value: (r) => r.cacheWrite },
   { header: "합계", value: (r) => r.total },
-  { header: "비용(USD)", value: (r) => r.cost },
-  { header: "컨텍스트 사용률", value: (r) => (r.context?.ratio !== undefined ? r.context.ratio.toFixed(4) : "") },
+  // Empty when the provider reported no price (not the same as $0).
+  { header: "비용(USD)", value: (r) => ((r.pricedTurns ?? 0) > 0 ? r.cost : "") },
+  { header: "가격 보고 턴", value: (r) => r.pricedTurns ?? 0 },
+  { header: "컨텍스트 토큰(마지막 턴)", value: (r) => r.context?.used ?? "" },
+  { header: "컨텍스트 한도", value: (r) => r.context?.limit ?? "" },
+  { header: "컨텍스트 사용률", value: (r) => (r.context?.limit && r.context.ratio !== undefined ? r.context.ratio.toFixed(4) : "") },
   { header: "첫 활동", value: (r) => (r.first ? new Date(r.first).toISOString() : "") },
   { header: "최근 활동", value: (r) => (r.last ? new Date(r.last).toISOString() : "") },
 ];
@@ -306,7 +345,11 @@ function csvCell(value: string | number): string {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** CSV of the given lines (each session's own usage; sub-agents are their own rows). */
+/**
+ * CSV of the given rows in the given order (each session's own usage;
+ * sub-agents are their own rows). Numbers are exact, text is never shortened,
+ * text cells that a spreadsheet would run as a formula get a leading quote.
+ */
 export function toCSV(rows: UsageSessionRow[]): string {
   const lines = [CSV_COLUMNS.map((c) => csvCell(c.header)).join(",")];
   for (const r of rows) lines.push(CSV_COLUMNS.map((c) => csvCell(c.value(r))).join(","));

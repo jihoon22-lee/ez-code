@@ -4,7 +4,11 @@ import {
   autoBucket,
   cacheHitRate,
   change,
+  costPartial,
   formatCost,
+  hasCost,
+  modelLabel,
+  shortModel,
   formatPercent,
   metricValue,
   OTHER_KEY,
@@ -15,7 +19,7 @@ import {
   toCSV,
 } from "./usage-model";
 
-const zero: UsageMetrics = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0, turns: 0 };
+const zero: UsageMetrics = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0, turns: 0, pricedTurns: 0 };
 
 function metrics(total: number, extra: Partial<UsageMetrics> = {}): UsageMetrics {
   return { ...zero, input: total, total, turns: 1, ...extra };
@@ -69,7 +73,7 @@ describe("ranges", () => {
 });
 
 describe("metrics and KPIs", () => {
-  const m: UsageMetrics = { input: 100, output: 40, reasoning: 5, cacheRead: 300, cacheWrite: 20, total: 465, cost: 0.2, turns: 3 };
+  const m: UsageMetrics = { input: 100, output: 40, reasoning: 5, cacheRead: 300, cacheWrite: 20, total: 465, cost: 0.2, turns: 3, pricedTurns: 3 };
   it("picks the metric", () => {
     expect(metricValue(m, "total")).toBe(465);
     expect(metricValue(m, "cache")).toBe(320);
@@ -156,8 +160,56 @@ describe("session table", () => {
   it("exports CSV with escaping and a formula guard", () => {
     const csv = toCSV([row("p~a", 5, { title: '=cmd, "x"', models: ["m1", "m2"] }), row("p~b", 1, { state: "deleted" })]);
     const lines = csv.replace("﻿", "").trim().split("\r\n");
-    expect(lines[0]).toBe("세션,세션 키,상위 세션 키,상태,프로젝트,Provider,모델,턴,입력,출력,추론,캐시 읽기,캐시 쓰기,합계,비용(USD),컨텍스트 사용률,첫 활동,최근 활동");
-    expect(lines[1].startsWith(`"'=cmd, ""x""",p~a,,,Project,OpenCode,m1 m2,1,5,0,0,0,0,5,0,`)).toBe(true);
+    expect(lines[0]).toBe(
+      "세션,세션 키,상위 세션 키,상태,프로젝트,Provider,모델,턴,입력,출력,추론,캐시 읽기,캐시 쓰기,합계,비용(USD),가격 보고 턴,컨텍스트 토큰(마지막 턴),컨텍스트 한도,컨텍스트 사용률,첫 활동,최근 활동",
+    );
+    // No price reported: the cost cell is empty, not 0.
+    expect(lines[1].startsWith(`"'=cmd, ""x""",p~a,,,Project,OpenCode,m1 m2,1,5,0,0,0,0,5,,0,`)).toBe(true);
     expect(lines[2]).toContain(",삭제됨,");
+  });
+  it("starts with a BOM and ends lines with CRLF", () => {
+    const csv = toCSV([row("p~a", 1)]);
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    expect(csv.endsWith("\r\n")).toBe(true);
+    expect(csv.slice(1).split("\r\n")).toHaveLength(3);
+  });
+  it("guards every formula prefix and quotes embedded newlines", () => {
+    const cells = (title: string) => toCSV([row("p~a", 1, { title })]).slice(1).split("\r\n")[1];
+    expect(cells("-2+3").startsWith("'-2+3,")).toBe(true);
+    expect(cells("+SUM(A1)").startsWith("'+SUM(A1),")).toBe(true);
+    expect(cells("@cmd").startsWith("'@cmd,")).toBe(true);
+    expect(cells("\tx").startsWith("'\tx,")).toBe(true);
+    expect(toCSV([row("p~a", 1, { title: "line\nbreak" })]).slice(1).split("\r\n")[1].startsWith('"line\nbreak",')).toBe(true);
+    // Numbers are never prefixed, even when negative.
+    expect(toCSV([row("p~a", -5)]).slice(1).split("\r\n")[1]).toContain(",-5,");
+  });
+  it("writes the price and context columns exactly", () => {
+    const priced = row("p~a", 10, { cost: 0.125, pricedTurns: 1, context: { used: 1234, limit: 200000, ratio: 0.00617 } });
+    const line = toCSV([priced]).slice(1).split("\r\n")[1].split(",");
+    expect(line.slice(14, 19)).toEqual(["0.125", "1", "1234", "200000", "0.0062"]);
+  });
+  it("puts rows without a known context limit last in both directions", () => {
+    const ctx = [
+      row("p~a", 1, { context: { used: 10 } }),
+      row("p~b", 1, { context: { used: 10, limit: 100, ratio: 0.1 } }),
+      row("p~c", 1, { context: { used: 50, limit: 100, ratio: 0.5 } }),
+    ];
+    expect(tableLines(ctx, { key: "context", desc: true }, "", new Set()).map((l) => l.row.key)).toEqual(["p~c", "p~b", "p~a"]);
+    expect(tableLines(ctx, { key: "context", desc: false }, "", new Set()).map((l) => l.row.key)).toEqual(["p~b", "p~c", "p~a"]);
+  });
+});
+
+describe("model names and cost", () => {
+  it("uses one naming rule and keeps the distinguishing tail", () => {
+    expect(modelLabel("anthropic/claude-sonnet-4-5")).toBe("claude-sonnet-4-5");
+    expect(shortModel("anthropic/claude-sonnet-4-5")).toBe("claude-sonnet-4-5");
+    expect(shortModel("anthropic/claude-3-7-sonnet-20250219")).toBe("claude-3-…t-20250219");
+    expect(shortModel("anthropic/claude-3-7-sonnet-20250219").length).toBe(20);
+  });
+  it("shows cost only when a price was reported", () => {
+    expect(hasCost(summary([]))).toBe(false);
+    expect(hasCost(summary([], { totals: { ...metrics(5), sessions: 1, pricedTurns: 1, cost: 0.5 } }))).toBe(true);
+    expect(costPartial({ ...metrics(5), turns: 3, pricedTurns: 1 })).toBe(true);
+    expect(costPartial({ ...metrics(5), turns: 3, pricedTurns: 3 })).toBe(false);
   });
 });
