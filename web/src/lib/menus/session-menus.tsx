@@ -95,7 +95,7 @@ export interface SessionMenuActions {
 }
 
 /** "열기" and where to open it beside: the pane entries shared by every session menu. */
-function paneEntries(s: SessionMenuState, a: SessionMenuActions): MenuNode[] {
+function paneEntries(s: SessionMenuState, a: Pick<SessionMenuActions, "open" | "openBeside" | "moveToOtherPane">): MenuNode[] {
   const out: MenuNode[] = [{ id: "open", label: "열기", icon: <MessageSquare size={ICON} />, onSelect: a.open }];
   if (!s.splitAvailable) return out;
   const { openIn, split, tabsInPane } = s.placement;
@@ -151,12 +151,35 @@ function collabMenu(s: SessionMenuState, a: SessionMenuActions): MenuNode {
   };
 }
 
-/** Sidebar session row (root or sub-agent) and dashboard session card. */
-export function buildSessionMenu(
+function pinEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "togglePin">): MenuNode {
+  return {
+    id: "pin",
+    label: s.pinned ? "고정 해제" : "상단 고정",
+    icon: s.pinned ? <PinOff size={ICON} /> : <Pin size={ICON} />,
+    disabled: Boolean(s.session.archived),
+    reason: "보관된 세션은 고정할 수 없습니다",
+    onSelect: a.togglePin,
+  };
+}
+
+/** Dashboard session card and "응답 필요" row: open, beside, pin, archive. */
+export function buildDashboardSessionMenu(
   s: SessionMenuState,
-  a: SessionMenuActions,
-  surface: "sidebar" | "dashboard" = "sidebar",
+  a: Pick<SessionMenuActions, "open" | "openBeside" | "moveToOtherPane" | "openParent" | "togglePin" | "setArchived">,
 ): MenuNode[] {
+  const running = isLiveRunning(s.session) || s.subtreeRunning;
+  const items: MenuNode[] = paneEntries(s, a);
+  if (s.isChild && s.parent) {
+    items.push({ id: "open-parent", label: "부모 세션으로 이동", icon: <CornerLeftUp size={ICON} />, onSelect: a.openParent });
+  }
+  items.push("separator");
+  // A sub-agent is pinned and archived with its parent, not on its own.
+  if (!s.isChild) items.push(pinEntry(s, a), archiveEntry(s, a, manageBlock(s.session, s.provider), running));
+  return items;
+}
+
+/** Sidebar session row, root or sub-agent. */
+export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): MenuNode[] {
   const { session } = s;
   const allowed = new Set(allowedSessionActions(s.isChild));
   const block = manageBlock(session, s.provider);
@@ -165,33 +188,9 @@ export function buildSessionMenu(
   if (s.isChild && s.parent) {
     items.push({ id: "open-parent", label: "부모 세션으로 이동", icon: <CornerLeftUp size={ICON} />, onSelect: a.openParent });
   }
-  if (surface === "dashboard") {
-    items.push("separator");
-    if (allowed.has("pin")) {
-      items.push({
-        id: "pin",
-        label: s.pinned ? "고정 해제" : "상단 고정",
-        icon: s.pinned ? <PinOff size={ICON} /> : <Pin size={ICON} />,
-        disabled: Boolean(session.archived),
-        reason: "보관된 세션은 고정할 수 없습니다",
-        onSelect: a.togglePin,
-      });
-    }
-    if (allowed.has("archive")) items.push(archiveEntry(s, a, block, running));
-    return items;
-  }
 
   items.push("separator");
-  if (allowed.has("pin")) {
-    items.push({
-      id: "pin",
-      label: s.pinned ? "고정 해제" : "상단 고정",
-      icon: s.pinned ? <PinOff size={ICON} /> : <Pin size={ICON} />,
-      disabled: Boolean(session.archived),
-      reason: "보관된 세션은 고정할 수 없습니다",
-      onSelect: a.togglePin,
-    });
-  }
+  if (allowed.has("pin")) items.push(pinEntry(s, a));
   if (allowed.has("rename")) {
     items.push({ id: "rename", label: "이름 변경", icon: <Pencil size={ICON} />, disabled: Boolean(block), reason: block, onSelect: a.rename });
   }
@@ -226,7 +225,7 @@ export function buildSessionMenu(
   return items;
 }
 
-function archiveEntry(s: SessionMenuState, a: SessionMenuActions, block: string | undefined, running: boolean): MenuNode {
+function archiveEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "setArchived">, block: string | undefined, running: boolean): MenuNode {
   const archived = Boolean(s.session.archived);
   const reason = block ?? (!archived && running ? "실행 중에는 보관할 수 없습니다. 먼저 중단하세요" : undefined);
   return {

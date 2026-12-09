@@ -232,7 +232,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             )}
             {visitedTabs.git && (
               <div className={activeTab === "git" ? "h-full" : "hidden"}>
-                <GitPanel workspaceId={workspace.id} mobile={mobile} />
+                <GitPanel workspaceId={workspace.id} mobile={mobile}
+                  quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
               </div>
             )}
             {visitedTabs.github && (

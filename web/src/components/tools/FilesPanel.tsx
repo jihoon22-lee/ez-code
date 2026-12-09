@@ -10,6 +10,7 @@ import {
   Folder,
   FolderPlus,
   MessageSquareQuote,
+  MoreHorizontal,
   Pencil,
   Save,
   Search,
@@ -17,11 +18,14 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { copyText } from "../../lib/clipboard";
+import { absolutePath, buildFileMenu, cdCommand, quoteText, type FileMenuState } from "../../lib/menus/file-menus";
 import { cn } from "../../lib/utils";
-import { streamBus } from "../../store/app-store";
+import { streamBus, useAppStore } from "../../store/app-store";
 import { editorBuffers, type EditorFile } from "../../store/editor-buffers";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
+import { ActionMenu, ContextMenuArea } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, Input } from "../../ui/primitives";
 
@@ -44,7 +48,14 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   const fileTarget = useUI((s) => s.fileTarget);
   const clearFileTarget = useUI((s) => s.clearFileTarget);
   const insertQuote = useUI((s) => s.insertQuote);
+  const jumpToFile = useUI((s) => s.jumpToFile);
+  const runInTerminal = useUI((s) => s.runInTerminal);
   const theme = useUI((s) => s.theme);
+  const workspaceDirectory = useAppStore(
+    (s) => s.projects.flatMap((p) => p.workspaces).find((w) => w.id === workspaceId)?.directory ?? "",
+  );
+  // Paths Git reports as changed, for the row menu's "Diff 보기".
+  const [changedPaths, setChangedPaths] = useState<Set<string>>(() => new Set());
 
   const [entriesByDir, setEntriesByDir] = useState<Record<string, TreeEntry[]>>({});
   const [cursorByDir, setCursorByDir] = useState<Record<string, string>>({});
@@ -134,6 +145,34 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     if (workspaceId) void loadDir("");
     return () => { fileRequest.current++; };
   }, [workspaceId, loadDir]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    let alive = true;
+    let timer: number | undefined;
+    const load = () => {
+      void api<{ changes?: { path: string }[]; staged?: { path: string }[]; unstaged?: { path: string }[] }>(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/git`,
+      )
+        .then((res) => {
+          if (!alive) return;
+          const list = res.changes ?? [...(res.staged ?? []), ...(res.unstaged ?? [])];
+          setChangedPaths(new Set(list.map((c) => c.path)));
+        })
+        .catch(() => alive && setChangedPaths(new Set()));
+    };
+    load();
+    const off = streamBus.onWorkspaceChanged((ev) => {
+      if (ev.workspace !== workspaceId) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(load, 400);
+    });
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      off();
+    };
+  }, [workspaceId]);
 
   // Real-time fsnotify refresh for workspace file tree
   useEffect(() => {
@@ -540,6 +579,49 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     }
   }
 
+  const toggleDir = (entry: TreeEntry) => {
+    const next = !expanded[entry.path];
+    setExpanded((p) => ({ ...p, [entry.path]: next }));
+    if (next && !entriesByDir[entry.path]) void loadDir(entry.path);
+  };
+
+  const fileMenu = (entry: TreeEntry) => () => {
+    const state: FileMenuState = {
+      path: entry.path,
+      kind: entry.kind,
+      open: Boolean(expanded[entry.path]),
+      workspaceDirectory,
+      changed: changedPaths.has(entry.path),
+      canQuote: Boolean(quoteSessionKey),
+    };
+    return buildFileMenu(state, {
+      open: () => void openFile(entry.path),
+      toggleFolder: () => toggleDir(entry),
+      quote: () => {
+        if (!quoteSessionKey) return;
+        insertQuote(quoteSessionKey, quoteText(entry.path, entry.kind));
+        toast(`@${entry.path} 인용을 삽입했습니다`, "info");
+      },
+      copyRelative: () => void copyText(entry.path, "상대 경로를"),
+      copyAbsolute: () => void copyText(absolutePath(workspaceDirectory, entry.path), "절대 경로를"),
+      openTerminal: () => runInTerminal(workspaceId, cdCommand(workspaceDirectory, entry.path, entry.kind)),
+      showDiff: () => jumpToFile(workspaceId, entry.path, { diff: true }),
+      newFile: () => {
+        setCreateMode("file");
+        setCreatePath(`${entry.path}/`);
+      },
+      newFolder: () => {
+        setCreateMode("directory");
+        setCreatePath(`${entry.path}/`);
+      },
+      rename: () => {
+        setRenameTarget(entry);
+        setRenameTo(entry.path);
+      },
+      remove: () => setDeleteTarget(entry),
+    });
+  };
+
   // Flatten visible directory tree into a single array for @tanstack/react-virtual (with Load More pagination rows!)
   const flatTree = useMemo(() => {
     type FlatRow =
@@ -692,10 +774,11 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                         ref={searchVirtualizer.measureElement}
                         style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                       >
+                        <ContextMenuArea items={fileMenu({ path: m.path, name: m.path.split("/").pop() ?? m.path, kind: "file" })} header={m.path}>
                         <button
                           type="button"
                           onClick={() => void openFile(m.path, m.line)}
-                          className="w-full text-left px-2 py-1.5 rounded hover:bg-panel2 cursor-pointer space-y-0.5"
+                          className="w-full text-left px-2 py-1.5 rounded hover:bg-panel2 data-[state=open]:bg-panel2 cursor-pointer space-y-0.5"
                         >
                           <div className="flex items-center gap-1.5 text-[12px] font-mono text-text truncate">
                             <span className="truncate">{m.path}</span>
@@ -703,6 +786,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                           </div>
                           {m.text && <div className="text-[11px] font-mono text-dim truncate">{m.text}</div>}
                         </button>
+                        </ContextMenuArea>
                       </div>
                     );
                   })}
@@ -736,26 +820,22 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                   const isDir = entry.kind === "directory";
                   const isSelected = selectedPath === entry.path;
                   return (
+                    <ContextMenuArea key={entry.path} items={fileMenu(entry)} header={entry.path}>
                     <div
-                      key={entry.path}
                       data-index={vRow.index}
+                      data-tree-path={entry.path}
                       ref={treeVirtualizer.measureElement}
                       style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                       className={cn(
-                        "group/item flex items-center rounded transition-colors",
+                        "group/item flex items-center rounded transition-colors data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:bg-panel2",
                         isSelected ? "bg-accent/15 text-text font-medium" : "text-dim hover:text-text hover:bg-panel2",
                       )}
                     >
                       <button
                         type="button"
                         onClick={() => {
-                          if (isDir) {
-                            const next = !isOpen;
-                            setExpanded((p) => ({ ...p, [entry.path]: next }));
-                            if (next && !entriesByDir[entry.path]) void loadDir(entry.path);
-                          } else {
-                            void openFile(entry.path);
-                          }
+                          if (isDir) toggleDir(entry);
+                          else void openFile(entry.path);
                         }}
                         style={{ paddingLeft: `${depth * 14 + 8}px` }}
                         className="flex-1 min-w-0 flex items-center gap-1.5 pr-1 py-1.5 text-[12px] text-left cursor-pointer touch-target"
@@ -773,7 +853,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                         )}
                         <span className="truncate font-mono">{entry.name}</span>
                       </button>
-                      <div className="flex items-center gap-0.5 pr-1 sm:opacity-0 sm:group-hover/item:opacity-100 focus-within:opacity-100 shrink-0">
+                      <div className="flex items-center gap-0.5 pr-1 sm:opacity-0 sm:group-hover/item:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 shrink-0">
                         <button
                           type="button"
                           title="이름 변경"
@@ -792,8 +872,23 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                         >
                           <Trash2 size={11} />
                         </button>
+                        <ActionMenu
+                          items={fileMenu(entry)}
+                          header={entry.path}
+                          trigger={
+                            <button
+                              type="button"
+                              title="더 보기"
+                              aria-label={`${entry.name} 메뉴`}
+                              className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer data-[state=open]:opacity-100"
+                            >
+                              <MoreHorizontal size={12} />
+                            </button>
+                          }
+                        />
                       </div>
                     </div>
+                    </ContextMenuArea>
                   );
                 })}
               </div>

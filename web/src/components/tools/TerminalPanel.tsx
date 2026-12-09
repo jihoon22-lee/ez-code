@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquareQuote, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
+import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
 import { cn } from "../../lib/utils";
 import { toast } from "../../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { Button } from "../../ui/primitives";
+import { useIsDesktop } from "../../ui/use-is-desktop";
 import {
   autoDismissTargets,
   canRunInTerminal,
@@ -318,6 +321,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const reducedMotion = useUI((s) => s.reducedMotion);
   const focusedKey = useUI(getFocusedSessionKey);
   const insertQuote = useUI((s) => s.insertQuote);
+  const isDesktop = useIsDesktop();
   const pendingTerminalCommand = useUI((s) => s.pendingTerminalCommand);
   const clearTerminalCommand = useUI((s) => s.clearTerminalCommand);
 
@@ -488,9 +492,9 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     [workspaceId, creating, dismissTerminal, loadList],
   );
 
-  function quoteOutputToChat() {
-    if (!focusedKey || !activeId) return;
-    const handle = handlesRef.current.get(activeId);
+  function quoteOutputToChat(id = activeId) {
+    if (!focusedKey || !id) return;
+    const handle = handlesRef.current.get(id);
     const recent = handle?.readRecentOutput(35) ?? "";
     if (!recent) {
       toast("인용할 터미널 출력이 없습니다", "info");
@@ -500,6 +504,36 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     toast("최근 터미널 출력을 대화 입력창에 인용했습니다", "success");
   }
 
+  const terminalMenu = (t: TerminalRecord): MenuSource => () => {
+    const phase = terminalPhase(t);
+    return buildTerminalMenu(
+      {
+        position: terminals.indexOf(t) + 1,
+        terminalCount: terminals.length,
+        ended: isEnded(t),
+        failed: phase === "failed",
+        closing: phase === "closing",
+        creating,
+        canQuote: Boolean(focusedKey),
+        dockedBottom: Boolean(dockedBottom),
+        dockAvailable: isDesktop,
+      },
+      {
+        close: () => void dismissTerminal(t.id),
+        closeOthers: () => {
+          for (const other of terminals) if (other.id !== t.id) void dismissTerminal(other.id);
+        },
+        restart: () => void restartTerminal(t.id),
+        quoteOutput: () => {
+          setActiveId(t.id);
+          quoteOutputToChat(t.id);
+        },
+        create: () => void createTerminal(),
+        toggleDock: toggleTerminalDockedBottom,
+      },
+    );
+  };
+
   return (
     <div ref={rootRef} className="flex flex-col h-full min-h-0 bg-term">
       {/* Persistent Terminal Tab Strip */}
@@ -508,8 +542,9 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
           {terminals.map((t, idx) => {
             const phase = terminalPhase(t);
             return (
+              <ContextMenuArea key={t.id} items={terminalMenu(t)} header={`터미널 ${idx + 1}`}>
               <div
-                key={t.id}
+                data-terminal-id={t.id}
                 onMouseDown={(e) => {
                   if (e.button === 1) e.preventDefault();
                 }}
@@ -521,6 +556,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                   activeId === t.id
                     ? "bg-panel2 border-accent/45 text-text font-medium"
                     : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
+                  "data-[state=open]:bg-panel2 data-[state=open]:border-accent/45",
                 )}
               >
                 <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", terminalDotClass(t))} title={terminalStatusLabel(t)} />
@@ -536,7 +572,19 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                 >
                   <X size={11} />
                 </button>
+                <span className="pointer-fine:hidden">
+                  <ActionMenu
+                    items={terminalMenu(t)}
+                    header={`터미널 ${idx + 1}`}
+                    trigger={
+                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="h-8 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
+                        <MoreHorizontal size={12} />
+                      </button>
+                    }
+                  />
+                </span>
               </div>
+              </ContextMenuArea>
             );
           })}
           <Button size="xs" variant="ghost" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
@@ -549,7 +597,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
             <Button
               size="xs"
               variant="ghost"
-              onClick={quoteOutputToChat}
+              onClick={() => quoteOutputToChat()}
               title="최근 터미널 출력을 대화 입력창에 인용"
             >
               <MessageSquareQuote size={12} />

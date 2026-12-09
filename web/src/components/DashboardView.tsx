@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   Activity,
   Bell,
+  MoreHorizontal,
   Folder,
   FolderPlus,
   GitBranch,
@@ -12,12 +13,16 @@ import {
   Settings2,
   Workflow,
 } from "lucide-react";
+import { buildDashboardSessionMenu, placementOf } from "../lib/menus/session-menus";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { getSessionForest, isLiveRunning, pendingOf, runningRoots, type SessionForest } from "../lib/session-forest";
 import type { Session } from "../lib/types";
 import { cn, formatRelativeTime, shortPath, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { setSessionArchived } from "../store/session-actions";
 import { useUI } from "../store/ui-store";
+import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
+import { useIsDesktop } from "../ui/use-is-desktop";
 import { Badge, Button, EmptyState } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 
@@ -37,6 +42,10 @@ export function DashboardView() {
   const openProviders = useUI((s) => s.openProviders);
   const openCollection = useUI((s) => s.openCollection);
   const attentionOpen = useUI((s) => s.attentionOpen);
+  const layout = useUI((s) => s.layout);
+  const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
+  const togglePinSession = useUI((s) => s.togglePinSession);
+  const isDesktop = useIsDesktop();
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
@@ -53,6 +62,35 @@ export function DashboardView() {
   );
   const pinnedList = useMemo(() => activeSessions.filter((s) => pinnedSessions[s.key]), [activeSessions, pinnedSessions]);
   const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running"), [providers]);
+
+  // The same short menu for a session card and an "응답 필요" row.
+  const sessionMenu = (s: Session): MenuSource => () => {
+    const parentKey = forest.parentOf.get(s.key);
+    return buildDashboardSessionMenu(
+      {
+        session: s,
+        provider: providerMap.get(s.provider),
+        providers,
+        isChild: Boolean(parentKey),
+        parent: parentKey ? forest.byKey.get(parentKey) : undefined,
+        pinned: Boolean(pinnedSessions[s.key]),
+        childCount: 0,
+        childrenExpanded: false,
+        subtreeRunning: forest.stats(s.key).running > 0,
+        placement: placementOf(layout, forest.rootOf(s.key)),
+        splitAvailable: isDesktop,
+      },
+      {
+        open: () => openSession(s.key),
+        openBeside: () => openSession(s.key, "other"),
+        moveToOtherPane: () => moveTabToOtherPane(forest.rootOf(s.key)),
+        openParent: () => parentKey && openSession(parentKey),
+        togglePin: () => togglePinSession(s.key),
+        setArchived: (archived) => void setSessionArchived(s, archived),
+      },
+    );
+  };
+  const sessionOf = (key: string) => forest.byKey.get(key);
 
   // Collection mode (Running / Attention / Pinned)
   if (mainView === "collection") {
@@ -87,12 +125,13 @@ export function DashboardView() {
           ) : (
             <div className="space-y-3">
               {attention.map((item) => (
-                <AttentionCard
-                  key={`${item.session}:${item.kind}:${item.id}`}
-                  item={item}
-                  hotkeyEnabled={!attentionOpen && item.kind === "permission" && item.id === firstPermissionId}
-                  onOpenSession={() => openSession(item.session)}
-                />
+                <AttentionRow key={`${item.session}:${item.kind}:${item.id}`} session={sessionOf(item.session)} menu={sessionMenu}>
+                  <AttentionCard
+                    item={item}
+                    hotkeyEnabled={!attentionOpen && item.kind === "permission" && item.id === firstPermissionId}
+                    onOpenSession={() => openSession(item.session)}
+                  />
+                </AttentionRow>
               ))}
             </div>
           )
@@ -116,6 +155,7 @@ export function DashboardView() {
                 projectName={projectMap.get(s.project)?.name ?? s.project}
                 providerName={providerMap.get(s.provider)?.name ?? s.provider}
                 forest={forest}
+                menu={sessionMenu(s)}
                 onOpen={(target) => openSession(s.key, target)}
               />
             ))}
@@ -180,11 +220,9 @@ export function DashboardView() {
             </div>
             <div className="space-y-2">
               {attention.slice(0, 3).map((item) => (
-                <AttentionCard
-                  key={`${item.session}:${item.kind}:${item.id}`}
-                  item={item}
-                  onOpenSession={() => openSession(item.session)}
-                />
+                <AttentionRow key={`${item.session}:${item.kind}:${item.id}`} session={sessionOf(item.session)} menu={sessionMenu}>
+                  <AttentionCard item={item} onOpenSession={() => openSession(item.session)} />
+                </AttentionRow>
               ))}
               {attention.length > 3 && (
                 <button
@@ -213,6 +251,7 @@ export function DashboardView() {
                   projectName={projectMap.get(s.project)?.name ?? s.project}
                   providerName={providerMap.get(s.provider)?.name ?? s.provider}
                   forest={forest}
+                  menu={sessionMenu(s)}
                   onOpen={(target) => openSession(s.key, target)}
                 />
               ))}
@@ -338,6 +377,7 @@ export function DashboardView() {
                     projectName={projectMap.get(s.project)?.name ?? s.project}
                     providerName={providerMap.get(s.provider)?.name ?? s.provider}
                     forest={forest}
+                    menu={sessionMenu(s)}
                     onOpen={(target) => openSession(s.key, target)}
                   />
                 ))}
@@ -355,12 +395,14 @@ function SessionRowCard({
   projectName,
   providerName,
   forest,
+  menu,
   onOpen,
 }: {
   session: Session;
   projectName: string;
   providerName: string;
   forest: SessionForest;
+  menu: MenuSource;
   onOpen: (target?: OpenTarget) => void;
 }) {
   const meta = statusMeta(session.status, session.offline);
@@ -376,6 +418,8 @@ function SessionRowCard({
     : meta;
 
   return (
+    <ContextMenuArea items={menu} header={session.title || "제목 없는 세션"}>
+    <div className="group/card w-full flex items-center rounded-lg bg-panel border border-border hover:border-border2 hover:bg-panel2/60 data-[state=open]:border-accent/55 data-[state=open]:bg-panel2 has-[[data-state=open]]:border-accent/55 transition-colors">
     <button
       type="button"
       onClick={(e) => onOpen(targetFromPointer(e))}
@@ -383,7 +427,7 @@ function SessionRowCard({
         if (e.button === 1) onOpen("other");
       }}
       title="⌘/Ctrl 클릭: 다른 패널에 열기"
-      className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-panel border border-border hover:border-border2 hover:bg-panel2/60 transition-colors text-left cursor-pointer"
+      className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-2 py-2.5 text-left cursor-pointer rounded-lg"
     >
       <span className={cn("h-2 w-2 rounded-full shrink-0", running ? "bg-status-running ez-living-dot" : meta.dotClass)} />
       <div className="min-w-0 flex-1">
@@ -424,5 +468,30 @@ function SessionRowCard({
         )}
       </div>
     </button>
+    <ActionMenu
+      items={menu}
+      header={session.title || "제목 없는 세션"}
+      trigger={
+        <button
+          type="button"
+          aria-label={`${session.title || "제목 없는 세션"} 메뉴`}
+          className="mr-1.5 h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 pointer-fine:opacity-0 pointer-fine:group-hover/card:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+        >
+          <MoreHorizontal size={14} />
+        </button>
+      }
+    />
+    </div>
+    </ContextMenuArea>
+  );
+}
+
+/** Wraps an "응답 필요" card so the session it belongs to has its menu. */
+function AttentionRow({ session, menu, children }: { session?: Session; menu: (s: Session) => MenuSource; children: React.ReactNode }) {
+  if (!session) return <>{children}</>;
+  return (
+    <ContextMenuArea items={menu(session)} header={session.title || "제목 없는 세션"}>
+      <div className="rounded-lg data-[state=open]:ring-1 data-[state=open]:ring-accent/55">{children}</div>
+    </ContextMenuArea>
   );
 }

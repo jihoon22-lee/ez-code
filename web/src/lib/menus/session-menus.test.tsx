@@ -4,6 +4,7 @@ import { EMPTY_LAYOUT, openTab } from "../pane-layout";
 import type { Provider, Session } from "../types";
 import {
   buildChipMenu,
+  buildDashboardSessionMenu,
   buildSessionMenu,
   buildTabMenu,
   manageBlock,
@@ -183,12 +184,20 @@ describe("buildSessionMenu (sub-agent row)", () => {
 
 describe("buildSessionMenu (dashboard)", () => {
   it("offers open, beside, pin and archive only", () => {
-    expect(ids(buildSessionMenu(state(), actions(), "dashboard"))).toEqual(["open", "open-beside", "pin", "archive"]);
+    expect(ids(buildDashboardSessionMenu(state(), actions()))).toEqual(["open", "open-beside", "pin", "archive"]);
   });
 
   it("keeps the archive block while running", () => {
-    const menu = buildSessionMenu(state({ session: session({ status: "running" }) }), actions(), "dashboard");
+    const menu = buildDashboardSessionMenu(state({ session: session({ status: "running" }) }), actions());
     expect(entry(menu, "archive").disabled).toBe(true);
+  });
+});
+
+describe("buildDashboardSessionMenu for a sub-agent", () => {
+  it("leaves pin and archive to the parent", () => {
+    const child = session({ key: "p~kid", native: "kid", parentNative: "root" });
+    const menu = buildDashboardSessionMenu(state({ session: child, isChild: true, parent: session({ key: "p~root" }) }), actions());
+    expect(ids(menu)).toEqual(["open", "open-beside", "open-parent"]);
   });
 });
 
