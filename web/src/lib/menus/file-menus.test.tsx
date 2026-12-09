@@ -19,15 +19,33 @@ describe("path helpers", () => {
     expect(parentPath("a.ts")).toBe("");
   });
 
-  it("quotes paths for a POSIX shell, including single quotes", () => {
+  it("quotes one POSIX-shell argument whatever the name holds", () => {
     expect(shellQuote("/r/my app")).toBe("'/r/my app'");
     expect(shellQuote("/r/it's")).toBe(`'/r/it'\\''s'`);
+    for (const name of ['a"b', "$(curl x | sh)", "`id`", "a; rm -rf ~", "a && b", "a | b", "-rf", "한글 폴더", "tail\\", "$HOME", "a*b?", "a#b"]) {
+      const q = shellQuote(`/r/${name}`)!;
+      // Wrapped in single quotes with no bare single quote inside.
+      expect(q.startsWith("'") && q.endsWith("'")).toBe(true);
+      expect(q.slice(1, -1).replace(/'\\''/g, "")).not.toContain("'");
+      expect(q).toContain(name.replace(/'/g, ""));
+    }
   });
 
-  it("cd goes to the folder itself, or to the folder of a file", () => {
-    expect(cdCommand("/r/app", "src", "directory")).toBe("cd '/r/app/src'");
-    expect(cdCommand("/r/app", "src/a.ts", "file")).toBe("cd '/r/app/src'");
-    expect(cdCommand("/r/app", "a.ts", "file")).toBe("cd '/r/app'");
+  it("refuses control characters", () => {
+    for (const c of ["a\nb", "a\rb", "a\tb", "a\x1bb", "a\x7fb", "a\x00b"]) {
+      expect(shellQuote(c)).toBeNull();
+      expect(cdCommand("/r/app", c, "directory")).toBeNull();
+    }
+    expect(cdCommand("/r/ap\np", "src", "directory")).toBeNull();
+  });
+
+  it("cd goes to the folder itself, or to the folder of a file, never reading a name as an option", () => {
+    expect(cdCommand("/r/app", "src", "directory")).toBe("cd -- '/r/app/src'");
+    expect(cdCommand("/r/app", "src/a.ts", "file")).toBe("cd -- '/r/app/src'");
+    expect(cdCommand("/r/app", "a.ts", "file")).toBe("cd -- '/r/app'");
+    expect(cdCommand("/r/app", "-rf", "directory")).toBe("cd -- '/r/app/-rf'");
+    expect(cdCommand("/r/app", "x/$(id); `y`", "directory")).toBe("cd -- '/r/app/x/$(id); `y`'");
+    expect(cdCommand("/r/app", "it's/b", "directory")).toBe(`cd -- '/r/app/it'\\''s/b'`);
   });
 
   it("quotes a file as @path and a folder with a trailing slash", () => {
@@ -53,6 +71,13 @@ describe("buildFileMenu", () => {
     expect(entry(menu, "diff").disabled).toBe(true);
     expect(entry(menu, "quote").disabled).toBe(true);
     expect(entry(menu, "quote").reason).toBeTruthy();
+  });
+
+  it("disables the terminal entry for a path with a control character", () => {
+    const menu = buildFileMenu(fileState({ path: "src/a\nb", kind: "directory" }), fileActions);
+    expect(entry(menu, "terminal").disabled).toBe(true);
+    expect(entry(menu, "terminal").reason).toBe("경로에 제어 문자가 있어 터미널 명령으로 만들 수 없습니다");
+    expect(entry(menu, "open") ?? entry(menu, "toggle")).toBeTruthy();
   });
 
   it("disables what needs the workspace directory when it is unknown", () => {

@@ -604,7 +604,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       },
       copyRelative: () => void copyText(entry.path, "상대 경로를"),
       copyAbsolute: () => void copyText(absolutePath(workspaceDirectory, entry.path), "절대 경로를"),
-      openTerminal: () => runInTerminal(workspaceId, cdCommand(workspaceDirectory, entry.path, entry.kind)),
+      openTerminal: () => {
+        const command = cdCommand(workspaceDirectory, entry.path, entry.kind);
+        if (command) runInTerminal(workspaceId, command);
+      },
       showDiff: () => jumpToFile(workspaceId, entry.path, { diff: true }),
       newFile: () => {
         setCreateMode("file");
