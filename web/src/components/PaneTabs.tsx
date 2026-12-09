@@ -7,6 +7,7 @@ import type { Session } from "../lib/types";
 import { cn, statusMeta } from "../lib/utils";
 import { ActionMenu, ContextMenuArea, type MenuEntry, type MenuSource } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
+import { useScrollEdges } from "../lib/use-scroll-edges";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
 
@@ -32,37 +33,6 @@ function StatusDot({ session, subtreeRunning = 0 }: { session: Session; subtreeR
   );
 }
 
-/**
- * Tracks whether a horizontal scroller overflows and which edges have hidden
- * content, so the edge fade appears only where there is more to scroll to.
- */
-function useScrollEdges(ref: RefObject<HTMLDivElement | null>, deps: unknown[]) {
-  const [edges, setEdges] = useState({ overflowing: false, start: false, end: false });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const overflowing = el.scrollWidth > el.clientWidth + 1;
-      const start = overflowing && el.scrollLeft > 1;
-      const end = overflowing && el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-      setEdges((p) => (p.overflowing === overflowing && p.start === start && p.end === end ? p : { overflowing, start, end }));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    el.addEventListener("scroll", measure, { passive: true });
-    return () => {
-      ro.disconnect();
-      el.removeEventListener("scroll", measure);
-    };
-  }, deps);
-  return edges;
-}
-
-/**
- * Roving focus inside a tablist: ←/→ (wrapping), Home and End move focus to
- * another tab and activate it. Returns true when the key was handled.
- */
 function rovingKey(e: KeyboardEvent<HTMLElement>): boolean {
   const list = e.currentTarget.closest('[role="tablist"]');
   if (!list) return false;

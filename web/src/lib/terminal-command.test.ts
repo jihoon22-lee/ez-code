@@ -23,6 +23,8 @@ describe("commandRefusal", () => {
     ["left-to-right mark", "echo \u200e"],
     ["right-to-left mark", "echo \u200f"],
     ["Arabic letter mark", "echo \u061c"],
+    ["word joiner", "ls\u2060-la"],
+    ["soft hyphen", "ls\u00ad-la"],
     ["BOM", "\ufeffls"],
     ["bidi override", "echo \u202etxt.sh"],
     ["bidi isolate", "echo \u2066x\u2069"],

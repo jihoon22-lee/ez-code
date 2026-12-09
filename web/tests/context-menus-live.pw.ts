@@ -489,24 +489,27 @@ test.describe("touch", () => {
     // The collaboration entries sit in the same list: no submenu to cover its parent.
     await expect(s.menu().getByRole("menuitem", { name: /같은 질문 비교/ })).toBeVisible();
     expect(await s.menu().getByRole("menuitem", { name: /^협업$/ }).count()).toBe(0);
-    // The menu stays inside the screen and the destructive entry is reachable by scrolling it.
+    // As opened, before anything is scrolled: the menu is inside the screen and its title is whole.
     const box = (await s.menu().boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(844);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
+    const title = s.menu().getByText("라우트 검토", { exact: true }).first();
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await s.shot("mobile-touch-session-menu");
+    // The destructive entry is reachable by scrolling the menu.
     const del = s.menu().getByRole("menuitem", { name: "세션 영구 삭제" });
     await del.scrollIntoViewIfNeeded();
     await expect(del).toBeInViewport();
-    await s.shot("mobile-touch-session-menu");
     await page.keyboard.press("Escape");
 
     // The project menu is the tallest: the last entry is reachable too.
     const projectMore = s.sidebar.getByRole("button", { name: "Atlas API 메뉴" }).first();
     await projectMore.tap();
     const unregister = s.menu().getByRole("menuitem", { name: /등록 해제/ });
+    await s.shot("mobile-touch-project-menu");
     await unregister.scrollIntoViewIfNeeded();
     await expect(unregister).toBeInViewport();
-    await s.shot("mobile-touch-project-menu");
     await page.keyboard.press("Escape");
   });
 
@@ -702,7 +705,18 @@ for (const scheme of schemes)
       // The long Korean folder's prompt exercises double-width cells too.
       await longTab.locator("button").first().click();
       await expectTerminalGridMatchesFont(panel);
+      // More tabs than fit: the strip shows a fade where it goes on...
+      await expect(panel.locator("[data-terminal-id]").first().locator("xpath=ancestor::*[contains(@class,'ez-tab-scroller')][1]")).toHaveAttribute("data-fade-end", "true");
       await s.shot("terminal-strip-sidebar");
+      // ...and a terminal opened last is scrolled into view, whatever the width.
+      await panel.getByRole("button", { name: "터미널 1 닫기" }).click();
+      await expect(panel.locator("[data-terminal-id]")).toHaveCount(3);
+      // The Daemon counts the closing shell until it is gone: try again until the new one opens.
+      await expect(async () => {
+        if ((await panel.locator("[data-terminal-id]").count()) < 4) await panel.getByRole("button", { name: "새 터미널", exact: true }).click();
+        await expect(panel.locator("[data-terminal-id]")).toHaveCount(4, { timeout: 3000 });
+      }).toPass({ timeout: 30000 });
+      await expect(panel.locator('[data-terminal-id][data-active="true"]')).toBeInViewport({ ratio: 0.9 });
 
       await panel.getByRole("button", { name: dockTerm(false) }).click();
       const dock = page.locator("[data-terminal-id]").first().locator("xpath=ancestor::*[contains(@class,'@container/term')][1]");

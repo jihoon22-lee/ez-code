@@ -30,6 +30,7 @@ import {
   type TerminalView,
 } from "./terminal-state";
 import { ensureTerminalFont, TERMINAL_FONT_SIZE, terminalFontFamily } from "./terminal-font";
+import { useScrollEdges } from "../../lib/use-scroll-edges";
 import { dockTerm } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
 
@@ -374,6 +375,15 @@ export function TerminalPanel({
 
   const [view, setView] = useState<TerminalView>({ terminals: [], activeId: "" });
   const { terminals, activeId } = view;
+  const stripRef = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(stripRef, [terminals.length]);
+  // The tab that was just opened or chosen must be in view, however many sit in the strip.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      stripRef.current?.querySelector<HTMLElement>(`[data-terminal-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeId, terminals.length, edges.overflowing]);
   const setActiveId = useCallback((id: string) => setView((prev) => ({ ...prev, activeId: id })), []);
   const [epoch, setEpoch] = useState("");
   const [creating, setCreating] = useState(false);
@@ -650,13 +660,19 @@ export function TerminalPanel({
       <div className="h-9 px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
         {/* Only the tabs scroll: "새 터미널" stays pinned at the end of the strip. */}
         <div className="flex items-center gap-1 min-w-0 flex-1">
-        <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+        <div
+          ref={stripRef}
+          data-fade-start={edges.start ? "true" : undefined}
+          data-fade-end={edges.end ? "true" : undefined}
+          className="ez-tab-scroller flex items-center gap-1 overflow-x-auto min-w-0"
+        >
           {terminals.map((t, idx) => {
             const phase = terminalPhase(t);
             return (
               <ContextMenuArea key={t.id} items={terminalMenu(t)} header={terminalHeader(t, idx)}>
               <div
                 data-terminal-id={t.id}
+                data-active={activeId === t.id ? "true" : undefined}
                 title={t.cwd ? `${terminalHeader(t, idx)} (오른쪽 클릭으로 메뉴)` : "오른쪽 클릭으로 메뉴"}
                 onMouseDown={(e) => {
                   if (e.button === 1) e.preventDefault();
