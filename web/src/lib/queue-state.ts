@@ -155,7 +155,10 @@ async function listIds(deps: QueueDeps, sessionKey: string): Promise<Set<string>
  */
 export async function resolveQueueAdd(deps: QueueDeps, sessionKey: string, id: string): Promise<QueueAddOutcome> {
   const before = await listIds(deps, sessionKey);
-  if (before?.has(id)) return "queued";
+  // Fence only once the row is known not to be there: fencing a stored,
+  // waiting row would make its drain fail (blocked).
+  if (!before) return "unknown";
+  if (before.has(id)) return "queued";
   let fence: ReturnType<typeof receiptOutcome>;
   try {
     fence = receiptOutcome(
@@ -167,11 +170,14 @@ export async function resolveQueueAdd(deps: QueueDeps, sessionKey: string, id: s
   } catch {
     return "unknown";
   }
-  if (fence.state === "accepted" || fence.state === "uncertain") return "delivered";
-  if (fence.state !== "failed" || fence.unseen) return "unknown";
+  if (fence.state === "accepted") return "delivered";
+  if (fence.state !== "uncertain" && (fence.state !== "failed" || fence.unseen)) return "unknown";
+  // Abandoned/rejected: an add still in flight shows up in the queue.
+  // Uncertain: a send is in progress, and its row stays listed until accepted.
   const after = await listIds(deps, sessionKey);
   if (!after) return "unknown";
-  return after.has(id) ? "queued" : "absent";
+  if (after.has(id)) return "queued";
+  return fence.state === "uncertain" ? "delivered" : "absent";
 }
 
 /**
@@ -196,11 +202,32 @@ export async function addToQueue(
 }
 
 /**
- * After 편집's remove: the text goes back into the composer when the row is
- * gone, including when the remove committed but its answer was lost. A row
- * still listed (or an unreadable queue) keeps the text in the queue only.
+ * After 편집's remove (`failure` null = it succeeded), whether its text goes
+ * back into the composer:
+ * - a definite answer (404/409: the Daemon claimed, sent or changed the row)
+ *   never restores it;
+ * - after a lost answer, only a row that is gone and has no receipt for its
+ *   ID was removed by us (a drained row has a receipt before it disappears);
+ *   an accepted or uncertain receipt means it was delivered.
  */
-export function editRemovedRow(removed: boolean, refreshed: readonly QueueItem[] | null, id: string): boolean {
-  if (removed) return true;
-  return refreshed !== null && !refreshed.some((q) => q.id === id);
+export async function settleEditRemove(
+  deps: QueueDeps,
+  sessionKey: string,
+  id: string,
+  failure: unknown | null,
+): Promise<"restore" | "keep" | "delivered"> {
+  if (failure === null) return "restore";
+  if (definiteRejection(failure)) return "keep";
+  const listed = await listIds(deps, sessionKey);
+  if (!listed || listed.has(id)) return "keep";
+  let receipt: ReturnType<typeof receiptOutcome>;
+  try {
+    receipt = receiptOutcome(
+      await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt-receipts/${encodeURIComponent(id)}`),
+    );
+  } catch {
+    return "keep";
+  }
+  if (receipt.state === "accepted" || receipt.state === "uncertain") return "delivered";
+  return "restore";
 }

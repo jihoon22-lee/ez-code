@@ -19,16 +19,17 @@ import { api, ApiError } from "../lib/api";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
 import {
   addToQueue,
-  editRemovedRow,
   queueNeedsPolling,
   queueViews as buildQueueViews,
   resolveQueueAdd,
+  settleEditRemove,
   type QueueDeps,
 } from "../lib/queue-state";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { streamBus, useAppStore } from "../store/app-store";
+import { unsettledAdds, useUnsettledAdds } from "../store/unsettled-queue";
 import {
   beginPrompt,
   checkFailed,
@@ -55,11 +56,6 @@ interface AttachedFile {
 }
 
 const queueDeps: QueueDeps = { request: (url, options) => api(url, options), newId: requestId };
-
-// Queue adds whose outcome could not be established (Daemon unreachable),
-// per session. Kept outside the component so a remount keeps them; their text
-// is neither in the composer nor known to be queued until they are settled.
-const unsettledAdds = new Map<string, { id: string; text: string }[]>();
 
 interface WorkspaceCatalog {
   commands: { id: string; name: string; description?: string }[];
@@ -227,40 +223,29 @@ export function Composer({
     return () => window.clearInterval(timer);
   }, [pollQueue, refreshQueue]);
 
-  const [unsettled, setUnsettled] = useState(() => unsettledAdds.get(session.key) ?? []);
-  useEffect(() => {
-    setUnsettled(unsettledAdds.get(session.key) ?? []);
-  }, [session.key]);
-  const updateUnsettled = useCallback((key: string, fn: (prev: { id: string; text: string }[]) => { id: string; text: string }[]) => {
-    const next = fn(unsettledAdds.get(key) ?? []);
-    if (next.length > 0) unsettledAdds.set(key, next);
-    else unsettledAdds.delete(key);
-    setUnsettled((prev) => (key === session.key ? next : prev));
-  }, [session.key]);
+  // Adds whose outcome is unknown (persisted, see unsettled-queue.ts).
+  const unsettled = useUnsettledAdds(session.key);
 
-  // Settles adds whose answer was lost: queued or delivered rows disappear
-  // from this list; a provably unstored one goes back into the composer.
+  // Settles them: queued or delivered rows disappear from this list; a
+  // provably unstored one goes back into the composer (once).
   const settleUnsettled = useCallback(async () => {
     const key = session.key;
-    for (const add of unsettledAdds.get(key) ?? []) {
-      const outcome = await resolveQueueAdd(queueDeps, key, add.id);
-      if (outcome === "unknown") continue;
-      updateUnsettled(key, (prev) => prev.filter((x) => x.id !== add.id));
-      if (outcome === "absent") {
+    await unsettledAdds.settle(key, (id) => resolveQueueAdd(queueDeps, key, id), (add, outcome) => {
+      if (outcome === "absent" || outcome === "rejected") {
         const current = useUI.getState().drafts[key] ?? "";
         useUI.getState().setDraft(key, current.trim() ? `${current}\n${add.text}` : add.text);
         toast("대기열에 추가되지 않았습니다", "info", "보낸 내용을 입력창으로 되돌렸습니다.");
       } else if (outcome === "delivered") {
         toast("이미 전달된 메시지입니다", "info");
       }
-    }
+    });
     await refreshQueue();
-  }, [session.key, updateUnsettled, refreshQueue]);
+  }, [session.key, refreshQueue]);
   useEffect(() => {
-    if ((unsettledAdds.get(session.key) ?? []).length > 0) void settleUnsettled();
+    if (unsettledAdds.list(session.key).length > 0) void settleUnsettled();
     return streamBus.onResync(() => {
       void refreshQueue();
-      if ((unsettledAdds.get(session.key) ?? []).length > 0) void settleUnsettled();
+      if (unsettledAdds.list(session.key).length > 0) void settleUnsettled();
     });
   }, [session.key, refreshQueue, settleUnsettled]);
 
@@ -519,7 +504,7 @@ export function Composer({
           discardPending(session.key, restored.key);
         }
         if (result.outcome === "unknown") {
-          updateUnsettled(session.key, (prev) => [...prev, { id: result.id, text: queuedText }]);
+          unsettledAdds.add(session.key, { id: result.id, text: queuedText, at: Date.now() });
           toast("대기열 추가 결과를 확인하지 못했습니다", "error", "연결이 돌아오면 자동으로 다시 확인합니다.");
         } else if (result.outcome === "delivered") {
           toast("이미 전달된 메시지입니다", "info");
@@ -580,8 +565,10 @@ export function Composer({
     }
   }
 
-  async function mutateQueueItem(item: QueueItem, action: "remove" | "up" | "down" | "resume"): Promise<boolean> {
-    if (!provider) return false;
+  // Returns the failure (null on success) so callers can tell a definite
+  // answer from a lost one.
+  async function mutateQueueItem(item: QueueItem, action: "remove" | "up" | "down" | "resume"): Promise<unknown | null> {
+    if (!provider) return new Error("Provider가 오프라인입니다.");
     try {
       await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
         method: "POST",
@@ -595,20 +582,22 @@ export function Composer({
         }),
       });
       await refreshQueue();
-      return true;
+      return null;
     } catch (err) {
       toast("대기열 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
       await refreshQueue();
-      return false;
+      return err;
     }
   }
 
   // Takes a queued prompt back into the composer: removed first, so the text
   // is never both queued and in the draft.
-  // A remove that committed although its answer was lost still counts.
+  // A remove that committed although its answer was lost still counts; a
+  // row the Daemon claimed or delivered never comes back (settleEditRemove).
   async function editQueueItem(item: QueueItem) {
-    const removed = await mutateQueueItem(item, "remove");
-    if (!editRemovedRow(removed, removed ? null : await refreshQueue(), item.id)) return;
+    const outcome = await settleEditRemove(queueDeps, session.key, item.id, await mutateQueueItem(item, "remove"));
+    if (outcome === "delivered") toast("이미 전달된 메시지입니다", "info");
+    if (outcome !== "restore") return;
     const current = useUI.getState().drafts[session.key] ?? "";
     setDraft(session.key, current.trim() ? `${current}\n${item.text}` : item.text);
     textareaRef.current?.focus();
@@ -633,9 +622,18 @@ export function Composer({
               <div className="mt-0.5 pl-0.5 text-[11px] text-dim">
                 대기열에 들어갔는지 아직 확인하지 못했습니다. 다시 보내지 말고 확인을 기다리세요.
               </div>
-              <div className="mt-1">
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <Button size="xs" variant="ghost" className="h-6" onClick={() => void settleUnsettled()}>
                   <RotateCw size={11} /> 다시 확인
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="h-6 hover:text-danger"
+                  title="목록에서만 지웁니다. 이미 대기열에 들어갔다면 그대로 전송됩니다."
+                  onClick={() => unsettledAdds.remove(session.key, add.id)}
+                >
+                  <X size={11} /> 지우기
                 </Button>
               </div>
             </div>

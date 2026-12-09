@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
-import { addToQueue, editRemovedRow, queueItemView, queueNeedsPolling, queueViews, resolveQueueAdd, type QueueDeps } from "./queue-state";
+import { addToQueue, queueItemView, queueNeedsPolling, queueViews, resolveQueueAdd, settleEditRemove, type QueueDeps } from "./queue-state";
 import type { QueueItem } from "./types";
 
 function item(patch: Partial<QueueItem> = {}): QueueItem {
@@ -131,8 +131,19 @@ describe("queue add outcome", () => {
     expect(await resolveQueueAdd(raced.d, "p~s", "q1")).toBe("queued");
   });
 
+  it("never fences while the first queue read failed (a stored row would be blocked)", async () => {
+    const { d, calls } = deps([fail(lost), fail(lost)]);
+    expect((await addToQueue(d, "p~s", "계속", body)).outcome).toBe("unknown");
+    expect(calls.some((c) => c.url.endsWith("/abandon"))).toBe(false);
+  });
+
+  it("is queued, not delivered, for an uncertain receipt while the row is still listed", async () => {
+    const { d } = deps([fail(lost), () => [], () => ({ requestID: "q1", status: "uncertain" }), () => [item({ id: "q1" })]]);
+    expect((await addToQueue(d, "p~s", "계속", body)).outcome).toBe("queued");
+  });
+
   it("is unknown when nothing can be established", async () => {
-    const down = deps([fail(lost), fail(lost), fail(lost)]);
+    const down = deps([fail(lost), fail(lost)]);
     expect((await addToQueue(down.d, "p~s", "계속", body)).outcome).toBe("unknown");
     const old = deps([fail(lost), () => [], fail(new ApiError(404, "not found"))]);
     expect((await addToQueue(old.d, "p~s", "계속", body)).outcome).toBe("unknown");
@@ -158,10 +169,35 @@ describe("queue add outcome", () => {
 });
 
 describe("편집 after a remove", () => {
-  it("puts the text back when the row is gone, even if the remove answer was lost", () => {
-    expect(editRemovedRow(true, null, "q1")).toBe(true);
-    expect(editRemovedRow(false, [], "q1")).toBe(true);
-    expect(editRemovedRow(false, [item({ id: "q1" })], "q1")).toBe(false);
-    expect(editRemovedRow(false, null, "q1")).toBe(false);
+  const rec = (status: string) => () => ({ requestID: "q1", status });
+  it("puts the text back after a successful remove", async () => {
+    const { d, calls } = deps([]);
+    expect(await settleEditRemove(d, "p~s", "q1", null)).toBe("restore");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("never puts it back after a definite 409 or 404 (the Daemon claimed or delivered the row)", async () => {
+    for (const status of [409, 404]) {
+      const { d, calls } = deps([]);
+      expect(await settleEditRemove(d, "p~s", "q1", new ApiError(status, "대기 항목이 변경되었습니다."))).toBe("keep");
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("after a lost answer, checks the receipt of a row that is gone", async () => {
+    const accepted = deps([() => [], rec("accepted")]);
+    expect(await settleEditRemove(accepted.d, "p~s", "q1", lost)).toBe("delivered");
+    expect(accepted.calls[1].url).toBe("/api/sessions/p~s/prompt-receipts/q1");
+    const uncertain = deps([() => [], rec("uncertain")]);
+    expect(await settleEditRemove(uncertain.d, "p~s", "q1", lost)).toBe("delivered");
+    // No receipt: the remove committed before any send.
+    const none = deps([() => [], rec("unseen")]);
+    expect(await settleEditRemove(none.d, "p~s", "q1", lost)).toBe("restore");
+  });
+
+  it("keeps the text queued while the row is listed or nothing can be read", async () => {
+    expect(await settleEditRemove(deps([() => [item({ id: "q1" })]]).d, "p~s", "q1", lost)).toBe("keep");
+    expect(await settleEditRemove(deps([fail(lost)]).d, "p~s", "q1", lost)).toBe("keep");
+    expect(await settleEditRemove(deps([() => [], fail(lost)]).d, "p~s", "q1", lost)).toBe("keep");
   });
 });
