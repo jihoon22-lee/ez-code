@@ -130,6 +130,26 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
   };
 
   await page.setViewportSize(DESKTOP);
+  // Drops exactly one text-delta event when armed, producing a real stream gap.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __ezDropDelta?: boolean; __ezDropped?: number };
+    const add = EventSource.prototype.addEventListener;
+    EventSource.prototype.addEventListener = function (this: EventSource, type: string, listener: unknown, options?: unknown) {
+      if (type === "text-delta" && typeof listener === "function") {
+        const inner = listener as (ev: Event) => void;
+        const wrapped = (ev: Event) => {
+          if (w.__ezDropDelta) {
+            w.__ezDropDelta = false;
+            w.__ezDropped = (w.__ezDropped ?? 0) + 1;
+            return;
+          }
+          inner(ev);
+        };
+        return add.call(this, type, wrapped as EventListener, options as AddEventListenerOptions);
+      }
+      return add.call(this, type, listener as EventListener, options as AddEventListenerOptions);
+    } as typeof EventSource.prototype.addEventListener;
+  });
   const { root, base, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/rendering-"));
   const project: Project = await post("/api/projects", { directory: dir });
@@ -183,6 +203,18 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
         await composer.press("Enter");
         await expect(pane.locator('[data-pending="accepted"]')).toContainText("현재 응답이 끝나면 반영됩니다");
         await shot(`${tag}-steer-accepted.png`);
+      } else {
+        // Stream gap: drop the next delta. The pane must re-anchor (snapshot
+        // via a subscription update) and keep streaming before the run ends.
+        await expect(pane.locator("article .prose-ez").last()).toContainText("데모 작업을 시작했습니다.");
+        await page.evaluate(() => { (window as unknown as { __ezDropDelta: boolean }).__ezDropDelta = true; });
+        controlModel("release");
+        await expect.poll(async () => page.evaluate((k) => {
+          const pane = document.querySelector(`[data-session-key="${k}"]`)!;
+          const hist = pane.querySelector("[data-conversation-history]")!;
+          const text = [...hist.querySelectorAll("article .prose-ez")].map((el) => el.textContent ?? "").join("");
+          return { gap: (window as unknown as { __ezDropped?: number }).__ezDropped ?? 0, anchored: text.includes("두 Provider는"), live: hist.getAttribute("data-live") };
+        }, created.key), { timeout: 15000, intervals: [100] }).toEqual({ gap: 1, anchored: true, live: "running" });
       }
     } finally {
       releasePrompt();
@@ -191,7 +223,7 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
     if (viewport === DESKTOP) await expectBubbleSettled(page);
     await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 60000 });
     await expect(pane.locator("article .prose-ez").last()).toContainText("로컬 모델 응답을 완료했습니다.");
-    await page.waitForTimeout(1500);
+    await expect(pane.locator("[data-conversation-history]")).toHaveAttribute("data-live", "idle", { timeout: 30000 });
     let p = await probe(page);
     expect(p.shrinks).toEqual([]);
     expect(p.emptyFlash).toBe(false);
@@ -213,7 +245,7 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
     await expect(composer).toHaveValue("");
     await expectBubbleSettled(page);
     await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 60000 });
-    await page.waitForTimeout(1500);
+    await expect(pane.locator("[data-conversation-history]")).toHaveAttribute("data-live", "idle", { timeout: 30000 });
     p = await probe(page);
     expect(p.shrinks).toEqual([]);
     expect(p.emptyFlash).toBe(false);
@@ -250,31 +282,36 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
     await page.setViewportSize(viewport);
     const { key } = sessions[1];
     await openSession(page, key);
-    await page.route(`**/api/sessions/${encodeURIComponent(key)}/messages*`, (route) =>
-      route.fulfill({ status: 502, contentType: "text/plain", body: "Native 응답을 확인할 수 없습니다." }));
+    let reads = 0;
+    await page.route(`**/api/sessions/${encodeURIComponent(key)}/messages*`, (route) => {
+      reads++;
+      return route.fulfill({ status: 502, contentType: "text/plain", body: "Native 응답을 확인할 수 없습니다." });
+    });
     await page.reload();
     const pane = page.locator(`[data-session-key="${key}"]`);
-    await expect(pane.locator("[data-history-error]")).toContainText("대화를 불러오지 못했습니다");
-    // Let the automatic retry (provider is healthy) fail against the route too.
-    await page.waitForTimeout(2500);
-    await expect(pane.locator("[data-history-error]")).toBeVisible();
+    const errorBlock = pane.locator("[data-history-error]");
+    await expect(errorBlock).toContainText("대화를 불러오지 못했습니다");
     await expect(pane.getByText("대화를 시작하세요")).toHaveCount(0);
     await shot(`${tag}-history-error.png`);
+    // The button reads again (still failing); automatic retries continue with backoff.
+    const before = reads;
+    await errorBlock.getByRole("button", { name: "다시 시도" }).click();
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await expect(errorBlock).toBeVisible();
     await page.unroute(`**/api/sessions/${encodeURIComponent(key)}/messages*`);
-    await pane.locator("[data-history-error]").getByRole("button", { name: "다시 시도" }).click();
-    await expect(pane.getByText("첫 번째 렌더링 작업")).toBeVisible();
+    await expect(pane.getByText("첫 번째 렌더링 작업")).toBeVisible({ timeout: 15000 });
+    await expect(errorBlock).toHaveCount(0);
   }
 
   // (c) Draft → session: the first prompt shows at once, never the empty state.
   for (const [index, viewport] of [DESKTOP, MOBILE].entries()) {
     const tag = viewport === DESKTOP ? "desktop" : "mobile";
-    await page.setViewportSize(DESKTOP);
+    await page.setViewportSize(viewport);
     await page.getByRole("button", { name: "새 세션", exact: true }).click();
     const draft = page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
     await expect(draft).toBeVisible();
     const providerSelect = page.getByRole("combobox", { name: "Provider 선택" });
     if (await providerSelect.count()) await providerSelect.selectOption(providers[index].id);
-    await page.setViewportSize(viewport);
     const text = `새 세션 첫 요청 ${tag}`;
     await page.evaluate((watchText) => {
       const w = window as unknown as { __ezDraft?: { flash: boolean; bubbleAt: number; enterAt: number; stop(): void } };
