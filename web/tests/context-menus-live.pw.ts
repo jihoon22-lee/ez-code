@@ -20,8 +20,22 @@ test.afterEach(async ({ page }) => {
   for (const p of registered.splice(0)) await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } });
 });
 
+// The Daemon accepts 10 pairings per minute from one host; this spec pairs a
+// browser per test, so it spaces them out instead of tripping that limit.
+const pairedAt: number[] = [];
+async function pairSlot() {
+  for (;;) {
+    const now = Date.now();
+    while (pairedAt.length && now - pairedAt[0] > 60_000) pairedAt.shift();
+    if (pairedAt.length < 6) break;
+    await new Promise((r) => setTimeout(r, 60_000 - (now - pairedAt[0]) + 100));
+  }
+  pairedAt.push(Date.now());
+}
+
 async function setup(page: Page, scheme: "dark" | "light" = "dark", viewport: { width: number; height: number } = { width: 1440, height: 900 }) {
   await page.emulateMedia({ colorScheme: scheme });
+  await pairSlot();
   const { root, base, post } = await openPrivateBrowser(page);
   await page.setViewportSize(viewport);
   const dir = mkdtempSync(join(root, "test-workspaces/menus-"));
@@ -170,7 +184,7 @@ for (const scheme of schemes)
 
   // "모두 닫기" closes the pane (and the split).
   await tabsOf(right).first().click({ button: "right" });
-  await menu().getByRole("menuitem", { name: "모두 닫기", exact: true }).click();
+  await menu().getByRole("menuitem", { name: "이 패널의 탭 모두 닫기", exact: true }).click();
   await expect(right).toHaveCount(0);
   await expect(left).toHaveCount(0);
 
@@ -564,12 +578,12 @@ test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시
   await panel.getByRole("button", { name: "src", exact: true }).click();
 
   const where = async (expected: string) => {
-    const terminal = panel.locator(".xterm").last();
+    const terminal = panel.locator(".xterm:visible");
     await expect(terminal).toBeVisible();
     await terminal.click();
     await page.keyboard.type('echo "[$(basename "$PWD")][$(basename "$(dirname "$PWD")")]"');
     await page.keyboard.press("Enter");
-    await expect(panel.locator(".xterm-rows").last()).toContainText(expected, { timeout: 15000 });
+    await expect(panel.locator(".xterm:visible .xterm-rows")).toContainText(expected, { timeout: 15000 });
   };
 
   // A folder row: the shell starts in that folder.
