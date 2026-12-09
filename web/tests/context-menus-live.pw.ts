@@ -595,6 +595,12 @@ test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시
   await panel.getByRole("tab", { name: "파일", exact: true }).click();
   await panel.getByRole("button", { name: "src", exact: true }).click();
 
+  // The terminal a request opened is the active tab that was not there before it.
+  // Until it is active, the previous terminal is still the one on screen: a list
+  // reload can show the new tab a moment before the creation's answer selects it.
+  const tabIds = () => panel.locator("[data-terminal-id]").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("data-terminal-id")!));
+  const opened = (before: string[]) =>
+    expect(panel.locator(`[data-terminal-id][data-active="true"]${before.map((id) => `:not([data-terminal-id="${id}"])`).join("")}`)).toHaveCount(1);
   const where = async (expected: string) => {
     const terminal = panel.locator(".xterm:visible");
     await expect(terminal).toBeVisible();
@@ -605,9 +611,11 @@ test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시
   };
 
   // A folder row: the shell starts in that folder.
+  const first = await tabIds();
   await panel.locator(`[data-tree-path="${`src/${hostile}`}"]`).click({ button: "right", position: { x: 40, y: 8 } });
   await menu().getByRole("menuitem", { name: "이 폴더에서 터미널 열기" }).click();
   await expect(panel.getByRole("tab", { name: "터미널", exact: true })).toHaveAttribute("aria-selected", "true");
+  await opened(first);
   await where(`[${hostile}][src]`);
   await expectTerminalGridMatchesFont(panel);
   // The tab names the folder.
@@ -616,9 +624,11 @@ test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시
 
   // A file row: its parent folder, in yet another new terminal.
   await panel.getByRole("tab", { name: "파일", exact: true }).click();
+  const second = await tabIds();
   await panel.locator('[data-tree-path="src/app.ts"]').click({ button: "right", position: { x: 40, y: 8 } });
   await menu().getByRole("menuitem", { name: "이 폴더에서 터미널 열기" }).click();
   await expect(panel.locator("[data-terminal-id]")).toHaveCount(2);
+  await opened(second);
   await where("[src][Atlas API]");
 });
 
