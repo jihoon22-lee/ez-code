@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import { buildNativePromptBody } from "../lib/contracts";
 import type { Session } from "../lib/types";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
-import { newRequestID as requestId } from "../request-id";
 import { useAppStore } from "../store/app-store";
+import { beginPrompt, submitPrompt } from "../store/pending-prompts";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
@@ -183,24 +182,25 @@ export function DraftSessionPane() {
         }).catch(() => { /* ignore variant fallback */ });
       }
 
-      openSession(created.key);
-
       if (promptToSend) {
+        // Register the instant bubble before the session opens so its pane
+        // shows the prompt instead of an empty conversation.
+        const key = beginPrompt(created.key, {
+          text: promptToSend,
+          payload: { text: promptToSend, attachments: [], references: [] },
+          parts: [],
+          steer: false,
+          command: false,
+          baselineUserIds: [],
+        });
+        openSession(created.key);
         try {
-          const body = buildNativePromptBody({
-            text: promptToSend,
-            requestId: requestId(),
-            session: sessionObj,
-            epoch: provider.epoch,
-            generation: gen,
-          });
-          await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
-            method: "POST",
-            body,
-          });
+          await submitPrompt(key, { session: sessionObj, epoch: provider.epoch, generation: gen });
         } catch (err) {
           toast("프롬프트 전송 실패", "error", err instanceof ApiError ? err.message : undefined);
         }
+      } else {
+        openSession(created.key);
       }
       setText("");
     } catch (err) {

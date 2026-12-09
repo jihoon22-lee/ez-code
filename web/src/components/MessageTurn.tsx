@@ -179,6 +179,65 @@ function LiveElapsedBadge({ active }: { active: boolean }) {
   );
 }
 
+function PendingStatus({
+  state,
+  steer,
+  error,
+  onRetry,
+  onDiscard,
+}: {
+  state: "sending" | "accepted" | "uncertain" | "failed";
+  steer: boolean;
+  error?: string;
+  onRetry?: () => void;
+  onDiscard?: () => void;
+}) {
+  if (state === "failed") {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-[11px]">
+        <span className="inline-flex items-center gap-1 text-danger min-w-0">
+          <AlertTriangle size={11} className="shrink-0" />
+          <span className="truncate">전송 실패{error ? ` · ${error}` : ""}</span>
+        </span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-text hover:bg-panel2 cursor-pointer"
+          >
+            <RotateCcw size={11} />
+            <span>다시 시도</span>
+          </button>
+        )}
+        {onDiscard && (
+          <button
+            type="button"
+            onClick={onDiscard}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-faint hover:text-danger hover:bg-panel2 cursor-pointer"
+          >
+            <X size={11} />
+            <span>지우기</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+  const label =
+    state === "sending"
+      ? "보내는 중…"
+      : state === "uncertain"
+        ? "전달 확인 중…"
+        : steer
+          ? "전달됨 · 현재 응답이 끝나면 반영됩니다"
+          : "전달됨";
+  return (
+    <div role="status" className="flex items-center justify-end gap-1 pt-0.5 text-[11px] text-faint">
+      {state === "accepted" ? <Check size={11} /> : <span className="h-1.5 w-1.5 rounded-full bg-faint" />}
+      <span>{label}</span>
+    </div>
+  );
+}
+
 export const MessageTurn = memo(function MessageTurn({
   turn,
   assistantLabel,
@@ -191,6 +250,8 @@ export const MessageTurn = memo(function MessageTurn({
   checkpointId,
   checkpointUnavailable,
   onRetry,
+  onPendingRetry,
+  onPendingDiscard,
   onRestoreCheckpoint,
   onSurfaceUpdated,
 }: {
@@ -205,6 +266,8 @@ export const MessageTurn = memo(function MessageTurn({
   checkpointId?: string;
   checkpointUnavailable?: string;
   onRetry?: (messageId: string, text: string) => void;
+  onPendingRetry?: (key: string) => void;
+  onPendingDiscard?: (key: string) => void;
   onRestoreCheckpoint?: (checkpointId: string, label: string) => void;
   onSurfaceUpdated: () => void;
 }) {
@@ -399,15 +462,26 @@ export const MessageTurn = memo(function MessageTurn({
     );
     const chipParts = (message.parts ?? []).filter((p) => !imageParts.includes(p));
 
+    const pending = message.pending;
+    const failed = pending === "failed";
+
     return (
       <div
         data-message-id={message.id}
+        data-turn-key={turn.key}
+        data-pending={pending}
         className={cn(
           "group flex justify-end py-2.5 rounded-lg transition-colors",
           highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
         )}
       >
-        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-accent/14 border border-accent/30 px-3.5 py-2.5 text-[14px] text-text space-y-2">
+        <div
+          className={cn(
+            "max-w-[85%] rounded-2xl rounded-tr-sm border px-3.5 py-2.5 text-[14px] text-text space-y-2",
+            failed ? "bg-danger/8 border-danger/45" : "bg-accent/14 border-accent/30",
+            pending === "sending" && "opacity-75",
+          )}
+        >
           {imageParts.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {imageParts.map((p) =>
@@ -440,47 +514,57 @@ export const MessageTurn = memo(function MessageTurn({
             </div>
           )}
           {message.text && <div className="whitespace-pre-wrap break-words leading-relaxed">{message.text}</div>}
-          <div className="flex items-center justify-end gap-2 pt-0.5">
-            <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-              {message.text && (
-                <button
-                  type="button"
-                  onClick={copyMessage}
-                  title="메시지 복사"
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
-                >
-                  {copied ? <Check size={11} className="text-success" /> : <Copy size={11} />}
-                  <span>{copied ? "복사됨" : "복사"}</span>
-                </button>
-              )}
-              {onRetry && message.text && (
-                <button
-                  type="button"
-                  onClick={() => onRetry(message.id, message.text)}
-                  title="다시 보내기 (입력창에 불러오기)"
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
-                >
-                  <RotateCcw size={11} />
-                  <span>다시 시도</span>
-                </button>
-              )}
-              {checkpointId && onRestoreCheckpoint && (
-                <button
-                  type="button"
-                  onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
-                  disabled={Boolean(checkpointUnavailable)}
-                  title={checkpointUnavailable || "이 턴 이전 워크스페이스 상태로 복원"}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
-                >
-                  <History size={11} />
-                  <span>{checkpointUnavailable || "이전으로 복원"}</span>
-                </button>
-              )}
+          {pending ? (
+            <PendingStatus
+              state={pending}
+              steer={Boolean(message.pendingSteer)}
+              error={message.pendingError}
+              onRetry={onPendingRetry ? () => onPendingRetry(turn.key) : undefined}
+              onDiscard={onPendingDiscard ? () => onPendingDiscard(turn.key) : undefined}
+            />
+          ) : (
+            <div className="flex items-center justify-end gap-2 pt-0.5">
+              <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                {message.text && (
+                  <button
+                    type="button"
+                    onClick={copyMessage}
+                    title="메시지 복사"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-text hover:bg-panel2 cursor-pointer"
+                  >
+                    {copied ? <Check size={11} className="text-success" /> : <Copy size={11} />}
+                    <span>{copied ? "복사됨" : "복사"}</span>
+                  </button>
+                )}
+                {onRetry && message.text && (
+                  <button
+                    type="button"
+                    onClick={() => onRetry(message.id, message.text)}
+                    title="다시 보내기 (입력창에 불러오기)"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+                  >
+                    <RotateCcw size={11} />
+                    <span>다시 시도</span>
+                  </button>
+                )}
+                {checkpointId && onRestoreCheckpoint && (
+                  <button
+                    type="button"
+                    onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
+                    disabled={Boolean(checkpointUnavailable)}
+                    title={checkpointUnavailable || "이 턴 이전 워크스페이스 상태로 복원"}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
+                  >
+                    <History size={11} />
+                    <span>{checkpointUnavailable || "이전으로 복원"}</span>
+                  </button>
+                )}
+              </div>
+              {message.created ? (
+                <span className="text-[10.5px] text-faint tabular-nums">{formatClockTime(message.created)}</span>
+              ) : null}
             </div>
-            {message.created ? (
-              <span className="text-[10.5px] text-faint tabular-nums">{formatClockTime(message.created)}</span>
-            ) : null}
-          </div>
+          )}
         </div>
 
         {/* Image Lightbox */}

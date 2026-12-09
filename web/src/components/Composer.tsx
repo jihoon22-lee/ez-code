@@ -14,11 +14,19 @@ import {
   Zap,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import { buildNativePromptBody, buildQueueMutation, parseQueueResponse } from "../lib/contracts";
+import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { useAppStore } from "../store/app-store";
+import {
+  beginPrompt,
+  getPendingPrompts,
+  onPendingChange,
+  promptParts,
+  submitPrompt,
+  type PromptPayload,
+} from "../store/pending-prompts";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
@@ -42,10 +50,16 @@ interface WorkspaceCatalog {
 export function Composer({
   session,
   provider,
+  transcriptUserIds,
+  onSending,
   onSent,
 }: {
   session: Session;
   provider?: Provider;
+  /** Canonical user message IDs shown when a prompt is sent. */
+  transcriptUserIds?: () => string[];
+  /** Called synchronously when the instant bubble is added. */
+  onSending?: () => void;
   onSent?: () => void;
 }) {
   const generation = useAppStore((s) => s.generation);
@@ -176,6 +190,29 @@ export function Composer({
   useEffect(() => {
     void refreshQueue();
   }, [refreshQueue, session.status]);
+
+  // A failed bubble restores the draft; once it is re-sent from the bubble,
+  // clear what was restored if the user has not changed it.
+  const restoredRef = useRef<{
+    key: string;
+    draft: string;
+    attachments: AttachedFile[];
+    references: typeof references;
+  } | null>(null);
+  useEffect(() => {
+    restoredRef.current = null;
+    return onPendingChange(session.key, () => {
+      const restored = restoredRef.current;
+      if (!restored) return;
+      const entry = getPendingPrompts(session.key).pending.find((p) => p.key === restored.key);
+      if (entry?.state === "failed") return;
+      restoredRef.current = null;
+      if (!entry) return;
+      if (useUI.getState().drafts[session.key] === restored.draft) clearDraft(session.key);
+      setAttachments((prev) => (prev === restored.attachments ? [] : prev));
+      setReferences((prev) => (prev === restored.references ? [] : prev));
+    });
+  }, [session.key, clearDraft]);
 
   // Compute autocomplete suggestions (with smart server file hits + @git-diff / @terminal context chips)
   const acItems = useMemo(() => {
@@ -381,24 +418,30 @@ export function Composer({
       setAttachments([]);
       setReferences([]);
 
-      // Standard prompt or Steer while running
-      const body = buildNativePromptBody({
+      // Standard prompt or Steer while running: the bubble shows before the POST.
+      const payload: PromptPayload = {
         text: promptText,
-        requestId: requestId(),
-        session,
-        epoch: provider.epoch,
-        generation,
         attachments: pendingAttachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
         references: refsToSend,
         delivery: running && runningSendMode === "steer" ? "steer" : undefined,
+      };
+      const key = beginPrompt(session.key, {
+        text,
+        payload,
+        parts: promptParts(payload, (i) => pendingAttachments[i]?.previewUrl),
+        steer: running,
+        command: refsToSend.some((r) => r.kind === "command"),
+        baselineUserIds: transcriptUserIds?.() ?? [],
       });
+      onSending?.();
       try {
-        await api(`/api/sessions/${encodeURIComponent(session.key)}/prompt`, { method: "POST", body });
+        await submitPrompt(key, { session, epoch: provider.epoch, generation });
       } catch (err) {
         // Restore draft/attachments only if the user hasn't started typing a new message
         if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
         setAttachments((prev) => (prev.length === 0 ? pendingAttachments : prev));
         setReferences((prev) => (prev.length === 0 ? pendingRefs : prev));
+        restoredRef.current = { key, draft: sentDraft, attachments: pendingAttachments, references: pendingRefs };
         throw err;
       }
       onSent?.();
