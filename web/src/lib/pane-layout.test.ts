@@ -248,3 +248,46 @@ describe("normalize, prune and rehome", () => {
     expect(l.views).toEqual({});
   });
 });
+
+describe("the per-pane tab bound", () => {
+  const keys = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+  const split = () =>
+    normalizeLayout({
+      left: { tabs: keys("l", 20), active: "l0" },
+      right: { tabs: keys("r", 20), active: "r19" },
+      focused: "right",
+      mru: ["r19", "l0", "l3"],
+      views: {},
+    });
+
+  it("holds after a merge and keeps the active and recently used tabs", () => {
+    const merged = closePane(split(), "left");
+    expect(merged.left.tabs).toHaveLength(MAX_TABS_PER_PANE);
+    expect(merged.left.active).toBe("r19");
+    expect(merged.left.tabs).toEqual(expect.arrayContaining(["r19", "l0", "l3"]));
+  });
+
+  it("survives a reload round trip without losing the active tab (reviewer's case)", () => {
+    // 40 tabs, active r19, as a pre-fix layout could have stored it.
+    const stored = JSON.parse(
+      JSON.stringify({ left: { tabs: [...keys("l", 20), ...keys("r", 20)], active: "r19" }, right: null, focused: "left", mru: ["r19"], views: {} }),
+    );
+    const loaded = sanitizeLayout(stored);
+    expect(loaded.left.tabs).toHaveLength(MAX_TABS_PER_PANE);
+    expect(loaded.left.active).toBe("r19");
+  });
+
+  it("holds after moving tabs into a full pane", () => {
+    let l = normalizeLayout({
+      left: { tabs: keys("l", 24), active: "l5" },
+      right: { tabs: keys("r", 3), active: "r0" },
+      focused: "right",
+      mru: [],
+      views: {},
+    });
+    l = moveTabToOtherPane(l, "r0");
+    expect(l.left.tabs).toHaveLength(MAX_TABS_PER_PANE);
+    expect(l.left.active).toBe("r0");
+    expect(l.left.tabs).toContain("r0");
+  });
+});

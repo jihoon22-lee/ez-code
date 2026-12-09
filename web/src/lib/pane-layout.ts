@@ -99,10 +99,14 @@ function normalizePane(p: PaneState | null | undefined, exclude?: Set<string>): 
   return { tabs, active };
 }
 
-/** Enforces the invariants; every command ends here. */
+/**
+ * Enforces the invariants; every command and every load ends here. That
+ * includes the per-pane tab bound, which always keeps the active tab.
+ */
 export function normalizeLayout(l: PaneLayout): PaneLayout {
-  let left = normalizePane(l.left);
-  let right: PaneState | null = l.right ? normalizePane(l.right, new Set(left.tabs)) : null;
+  const mru = uniqueStrings(l.mru).slice(0, MRU_LIMIT);
+  let left = boundPane(normalizePane(l.left), mru);
+  let right: PaneState | null = l.right ? boundPane(normalizePane(l.right, new Set(left.tabs)), mru) : null;
   let focused: PaneId = l.focused === "right" ? "right" : "left";
   if (right && right.tabs.length === 0) {
     right = null;
@@ -119,7 +123,6 @@ export function normalizeLayout(l: PaneLayout): PaneLayout {
   for (const [root, child] of Object.entries(l.views ?? {})) {
     if (open.has(root) && typeof child === "string" && child && child !== root) views[root] = child;
   }
-  const mru = uniqueStrings(l.mru).slice(0, MRU_LIMIT);
   return { left, right, focused, mru, views };
 }
 
@@ -376,7 +379,13 @@ export function sanitizeLayout(raw: unknown): PaneLayout {
   const pane = (v: unknown): PaneState | null => {
     if (!v || typeof v !== "object") return null;
     const p = v as { tabs?: unknown; active?: unknown };
-    return { tabs: uniqueStrings(p.tabs).slice(0, MAX_TABS_PER_PANE), active: typeof p.active === "string" ? p.active : "" };
+    // normalizeLayout applies the bound and keeps the active tab; this only
+    // caps what an untrusted value can make it sort (also keeping the active).
+    const active = typeof p.active === "string" ? p.active : "";
+    let tabs = uniqueStrings(p.tabs);
+    const cap = MAX_TABS_PER_PANE * 8;
+    if (tabs.length > cap) tabs = [...tabs.filter((k) => k !== active).slice(0, cap - 1), ...(tabs.includes(active) ? [active] : [])];
+    return { tabs, active };
   };
   const views: Record<string, string> = {};
   if (r.views && typeof r.views === "object" && !Array.isArray(r.views)) {
