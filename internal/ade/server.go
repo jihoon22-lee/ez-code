@@ -192,6 +192,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	mux.HandleFunc("DELETE /api/projects/{project}/workspaces/{workspace}", s.unregister)
 	s.executionRoutes(mux)
 	s.historyRoutes(mux)
+	s.exportRoutes(mux)
 	mux.HandleFunc("GET /ipc/update/admission", admission.status)
 	mux.HandleFunc("POST /ipc/update/admission", admission.change)
 	s.managedTrees.routes(mux)
