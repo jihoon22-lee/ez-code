@@ -7,6 +7,7 @@ import {
   CheckSquare,
   CloudOff,
   ChevronDown,
+  ClipboardCopy,
   ChevronUp,
   FileDiff,
   GitCompareArrows,
@@ -22,6 +23,14 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
+import {
+  copyRange,
+  exportCapability,
+  exportTurns,
+  sessionMenuEntries,
+  type CopyFormat,
+  type TurnContext,
+} from "../lib/conversation-actions";
 import {
   applyHistoryHead,
   buildDisplayMessages,
@@ -39,6 +48,16 @@ import {
   type LiveOverlay,
 } from "../lib/conversation-state";
 import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
+import {
+  EMPTY_SELECTION,
+  pruneSelection,
+  selectableKeys,
+  selectAll,
+  selectedTurns,
+  toggleTurn,
+  turnsFrom,
+  type TurnSelection,
+} from "../lib/turn-selection";
 import type { AttentionItem, GeneratedSurfaceEntry, Message, Session } from "../lib/types";
 import { cn, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
 import { StreamText } from "../stream-text";
@@ -59,6 +78,7 @@ import {
 import { renameSession } from "../store/session-actions";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
@@ -66,6 +86,7 @@ import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
 import { MessageTurn, pendingStatusLabel } from "./MessageTurn";
 import { shortcutLabel } from "../lib/shortcuts";
+import { SelectableTurn, SelectionBar } from "./TurnSelection";
 
 interface PlanState {
   revision: number;
@@ -114,6 +135,7 @@ export function ChatPane({
   leading?: ReactNode;
 }) {
   const projects = useAppStore((s) => s.projects);
+  const features = useAppStore((s) => s.features);
   const providers = useAppStore((s) => s.providers);
   const attention = useAppStore((s) => s.attention);
   const generation = useAppStore((s) => s.generation);
@@ -178,6 +200,10 @@ export function ChatPane({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchCursor, setSearchCursor] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Selection mode: turns picked by key for copying or exporting together.
+  const [selecting, setSelecting] = useState(false);
+  const [selection, setSelection] = useState<TurnSelection>(EMPTY_SELECTION);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -690,6 +716,61 @@ export function ChatPane({
   }, [sessionAttention]);
 
   const groupedTurns = useMemo<GroupedTurn[]>(() => groupMessagesIntoTurns(displayMessages), [displayMessages]);
+  const groupedTurnsRef = useRef(groupedTurns);
+  groupedTurnsRef.current = groupedTurns;
+
+  const selectableSig = selectableKeys(groupedTurns).join("\n");
+  const orderedKeys = useMemo(() => (selectableSig ? selectableSig.split("\n") : []), [selectableSig]);
+  const selectableSet = useMemo(() => new Set(orderedKeys), [orderedKeys]);
+  const orderedKeysRef = useRef(orderedKeys);
+  orderedKeysRef.current = orderedKeys;
+  useEffect(() => {
+    setSelecting(false);
+    setSelection(EMPTY_SELECTION);
+  }, [session.key]);
+  useEffect(() => {
+    setSelection((current) => pruneSelection(current, orderedKeys));
+  }, [orderedKeys]);
+
+  const copyContextRef = useRef<TurnContext>({});
+  copyContextRef.current = {
+    workspaceDir: workspace?.directory,
+    surfaces: surfaces.map((s) => ({ message: s.message, title: s.title, kind: s.kind })),
+  };
+  const handleToggleTurn = useCallback((key: string, range: boolean) => {
+    setSelection((current) => toggleTurn(current, orderedKeysRef.current, key, range));
+  }, []);
+  const handleStartSelect = useCallback((key?: string) => {
+    setSelecting(true);
+    setSelection(key ? toggleTurn(EMPTY_SELECTION, orderedKeysRef.current, key) : EMPTY_SELECTION);
+  }, []);
+  const handleCopyFromHere = useCallback((key: string) => {
+    void copyRange(turnsFrom(groupedTurnsRef.current, key), "markdown", copyContextRef.current);
+  }, []);
+  const endSelection = useCallback(() => {
+    setSelecting(false);
+    setSelection(EMPTY_SELECTION);
+  }, []);
+  const copySelection = (format: CopyFormat) => {
+    void copyRange(selectedTurns(groupedTurns, selection), format, copyContextRef.current).then((ok) => {
+      if (ok) endSelection();
+    });
+  };
+  const exportSelection = () => {
+    exportTurns(session, selectedTurns(groupedTurns, selection), copyContextRef.current);
+    endSelection();
+  };
+  useEffect(() => {
+    if (!selecting || !focused) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if ((document.activeElement as HTMLElement | null)?.closest("[role='dialog'], [role='menu']")) return;
+      endSelection();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting, focused, endSelection]);
+  const exportReady = exportCapability(features, Boolean(provider?.health.api) && !session.offline);
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
   const checkpointByUserTurn = useMemo(() => {
@@ -977,6 +1058,23 @@ export function ChatPane({
             <GitCompareArrows size={13} />
             <span className="hidden @lg/pane:inline">협업</span>
           </Button>
+          <ActionMenu
+            align="end"
+            header={exportReady.available ? undefined : exportReady.reason}
+            items={sessionMenuEntries(session.key, exportReady, { onSelect: () => handleStartSelect() })}
+            trigger={
+              <Button
+                size="xs"
+                variant={selecting ? "secondary" : "ghost"}
+                title="대화 복사·내보내기"
+                aria-label="대화 복사·내보내기"
+                data-conversation-actions
+              >
+                <ClipboardCopy size={13} />
+                <span className="hidden @lg/pane:inline">복사</span>
+              </Button>
+            }
+          />
           <Button
             size="xs"
             variant="ghost"
@@ -1213,6 +1311,28 @@ export function ChatPane({
                   running &&
                   turn.kind === "assistant" &&
                   Boolean(liveTargetId && turn.messageIds.includes(liveTargetId));
+                const content = (
+                  <MessageTurn
+                    turn={turn}
+                    assistantLabel={provider?.name ?? session.provider}
+                    workspaceId={session.workspace}
+                    workspaceDir={workspace?.directory}
+                    surfaces={turnSurfaces.length > 0 ? turnSurfaces : EMPTY_SURFACES}
+                    attentionItems={turnAttention.length > 0 ? turnAttention : EMPTY_ATTENTION}
+                    streaming={isTurnStreaming}
+                    highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
+                    checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
+                    checkpointUnavailable={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.unavailable : undefined}
+                    onRetry={handleRetryMessage}
+                    onPendingRetry={handlePendingRetry}
+                    onPendingDiscard={handlePendingDiscard}
+                    onPendingResend={handlePendingResend}
+                    onRestoreCheckpoint={running ? undefined : handleRequestRestore}
+                    onSurfaceUpdated={handleSurfaceUpdated}
+                    onCopyFromHere={handleCopyFromHere}
+                    onStartSelect={handleStartSelect}
+                  />
+                );
                 return (
                   <div
                     key={turn.key}
@@ -1226,24 +1346,18 @@ export function ChatPane({
                       transform: `translateY(${vRow.start}px)`,
                     }}
                   >
-                    <MessageTurn
-                      turn={turn}
-                      assistantLabel={provider?.name ?? session.provider}
-                      workspaceId={session.workspace}
-                      workspaceDir={workspace?.directory}
-                      surfaces={turnSurfaces.length > 0 ? turnSurfaces : EMPTY_SURFACES}
-                      attentionItems={turnAttention.length > 0 ? turnAttention : EMPTY_ATTENTION}
-                      streaming={isTurnStreaming}
-                      highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
-                      checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
-                      checkpointUnavailable={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.unavailable : undefined}
-                      onRetry={handleRetryMessage}
-                      onPendingRetry={handlePendingRetry}
-                      onPendingDiscard={handlePendingDiscard}
-                      onPendingResend={handlePendingResend}
-                      onRestoreCheckpoint={running ? undefined : handleRequestRestore}
-                      onSurfaceUpdated={handleSurfaceUpdated}
-                    />
+                    {selecting ? (
+                      <SelectableTurn
+                        turnKey={turn.key}
+                        selected={selection.keys.has(turn.key)}
+                        selectable={selectableSet.has(turn.key)}
+                        onToggle={handleToggleTurn}
+                      >
+                        {content}
+                      </SelectableTurn>
+                    ) : (
+                      content
+                    )}
                   </div>
                 );
               })}
@@ -1279,6 +1393,18 @@ export function ChatPane({
         >
           <ArrowDown size={13} /> 맨 아래로
         </button>
+      )}
+
+      {selecting && (
+        <SelectionBar
+          count={selection.keys.size}
+          total={orderedKeys.length}
+          onCopy={() => copySelection("text")}
+          onCopyMarkdown={() => copySelection("markdown")}
+          onExport={exportSelection}
+          onSelectAll={() => setSelection(selectAll(orderedKeys))}
+          onCancel={endSelection}
+        />
       )}
 
       {/* Agent Change Set Bar (1-click Center Diff Review Overlay!) */}
