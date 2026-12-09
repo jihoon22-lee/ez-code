@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -123,7 +124,12 @@ func TestOpenTerminalDirectoryStaysBeneathWorkspace(t *testing.T) {
 // terminalShellPID finds the shell the private helper started.
 func terminalShellPID(t *testing.T, f *terminalProcessFixture) int {
 	t.Helper()
-	helper := f.terminalProcess.(*workspacePTY).helper.Process.Pid
+	return shellPIDOf(t, f.terminalProcess)
+}
+
+func shellPIDOf(t *testing.T, process terminalProcess) int {
+	t.Helper()
+	helper := process.(*workspacePTY).helper.Process.Pid
 	shell := 0
 	terminalFixtureWait(t, func() bool {
 		table, ok := terminalProcessTable()
@@ -229,8 +235,16 @@ func TestTerminalRouteCwd(t *testing.T) {
 	workspace, _ := terminalCwdWorkspace(t)
 	s := newState()
 	s.projects["project-a"] = Project{ID: "project-a", Workspaces: []Workspace{{ID: "a", Directory: workspace}}}
+	var spawnedMu sync.Mutex
+	spawned := map[string]terminalProcess{} // requested cwd -> the process the route started
 	s.terminals = newTerminalRegistry("daemon-epoch", func(ws Workspace, cwd string, cols, rows uint16) (terminalProcess, error) {
-		return startWorkspacePTYCommand(ws, cwd, cols, rows, terminalHelperCommand(ws.Directory))
+		process, err := startWorkspacePTYCommand(ws, cwd, cols, rows, terminalHelperCommand(ws.Directory))
+		if err == nil {
+			spawnedMu.Lock()
+			spawned[cwd] = process
+			spawnedMu.Unlock()
+		}
+		return process, err
 	})
 	t.Cleanup(s.terminals.closeAll)
 	mux := http.NewServeMux()
@@ -253,6 +267,19 @@ func TestTerminalRouteCwd(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw["id"], &id)
 		created[id] = cwd
+	}
+	// The folder in the response is only a label: the kernel says where each shell really runs.
+	for _, cwd := range created {
+		spawnedMu.Lock()
+		process := spawned[cwd]
+		spawnedMu.Unlock()
+		if process == nil {
+			t.Fatalf("no process recorded for cwd %q", cwd)
+		}
+		want := filepath.Join(workspace, cwd)
+		if got, err := os.Readlink("/proc/" + strconv.Itoa(shellPIDOf(t, process)) + "/cwd"); err != nil || got != want {
+			t.Fatalf("terminal created with cwd %q runs in %q (%v), want %q", cwd, got, err, want)
+		}
 	}
 	for _, body := range []string{
 		`{"cwd":"../outside"}`, `{"cwd":"/tmp"}`, `{"cwd":"escape"}`, `{"cwd":"inside"}`, `{"cwd":"file.txt"}`,
