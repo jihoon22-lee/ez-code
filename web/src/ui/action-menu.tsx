@@ -195,13 +195,19 @@ function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
 
 /**
  * Radix returns focus to the trigger when a menu closes. An entry that moved
- * focus on purpose (selection mode focuses its checkbox) can finish before the
- * menu has closed; that focus is kept rather than taken back.
+ * focus on purpose (selection mode focuses its checkbox, a rename its input)
+ * can finish before the menu has closed; that focus is kept rather than taken
+ * back. Focus still on the page body or inside a menu goes back as usual.
  */
+export function keepsMovedFocus(active: Element | null, body: Element | null, content: Node | null): boolean {
+  if (!active || active === body) return false;
+  if (active.closest("[role='menu']")) return false;
+  return !(content && content.contains(active));
+}
+
 function keepMovedFocus(e: Event) {
-  const active = document.activeElement;
   const content = e.currentTarget instanceof Node ? e.currentTarget : null;
-  if (active && active !== document.body && !active.closest("[role='menu']") && !(content && content.contains(active))) e.preventDefault();
+  if (keepsMovedFocus(document.activeElement, document.body, content)) e.preventDefault();
 }
 
 const menuLabel = (header: ReactNode) => (typeof header === "string" ? header : undefined);
