@@ -67,6 +67,8 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     // The transcript shows both StructuredError messages.
     const toolCard = rich.locator("[data-tool-card]").filter({ hasText: record.toolError }).first();
     await expect(toolCard).toBeVisible();
+    // V2 repeats the message in the call's content; it shows once, as the error.
+    await expect(toolCard.getByText(record.toolError, { exact: true })).toHaveCount(1);
     await expect(pane.getByText(record.replyError).first()).toBeVisible();
 
     // The copy control is visible at rest (no hover), through every ancestor.
@@ -289,49 +291,65 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
   await expect(dialog).toBeHidden();
 });
 
-test.describe("390 px touch", () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+for (const colorScheme of ["dark", "light"] as const) {
+  test.describe(`390 px touch, ${colorScheme}`, () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme });
 
-  test("복사 컨트롤과 선택 막대는 터치로 누르기 충분히 크고 화면 안에 있다", async ({ page }) => {
-    test.skip(process.env.EZ_CODE_TEST_HISTORY !== "1", "Use ./scripts/test-stack history for real seeded history");
-    test.setTimeout(90_000);
-    const { root } = await openPrivateBrowser(page);
-    const [record] = records(root);
-    const { pane, rich } = await openSession(page, record.key);
-    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    test("복사 컨트롤과 선택 막대는 터치로 누르기 충분히 크고, 응답 머리글은 한 줄이다", async ({ page }) => {
+      test.skip(process.env.EZ_CODE_TEST_HISTORY !== "1", "Use ./scripts/test-stack history for real seeded history");
+      test.setTimeout(90_000);
+      const { root } = await openPrivateBrowser(page);
+      const [record] = records(root);
+      const { pane, rich } = await openSession(page, record.key);
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
 
-    const big = async (target: Locator) => {
-      const box = (await target.boundingBox())!;
-      expect(box, await target.evaluate((el) => el.outerHTML.slice(0, 120))).toBeTruthy();
-      expect(box.height).toBeGreaterThanOrEqual(36);
-      expect(box.width).toBeGreaterThanOrEqual(36);
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(390);
-    };
-    const copy = rich.getByRole("button", { name: "응답 복사 (Markdown)", exact: true });
-    const menu = rich.getByRole("button", { name: "응답 복사 옵션" });
-    expect(await effectiveOpacity(copy)).toBe(1);
-    await big(copy);
-    await big(menu);
+      const big = async (target: Locator) => {
+        const box = (await target.boundingBox())!;
+        expect(box, await target.evaluate((el) => el.outerHTML.slice(0, 120))).toBeTruthy();
+        expect(box.height).toBeGreaterThanOrEqual(36);
+        expect(box.width).toBeGreaterThanOrEqual(36);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(390);
+      };
+      const copy = rich.getByRole("button", { name: "응답 복사 (Markdown)", exact: true });
+      const menu = rich.getByRole("button", { name: "응답 복사 옵션" });
+      expect(await effectiveOpacity(copy)).toBe(1);
+      await big(copy);
+      await big(menu);
 
-    await clearClipboard(page);
-    await copy.tap();
-    await expect.poll(() => clipboard(page)).toContain(RICH_FENCE);
+      // Every rendered answer keeps its name, time, 재시도, 복사 and "…" on one row.
+      const headers = pane.locator("article[data-turn-key] > div:first-child");
+      const count = await headers.count();
+      expect(count).toBeGreaterThan(1);
+      for (let i = 0; i < count; i++) {
+        const header = headers.nth(i);
+        if (!(await header.isVisible())) continue;
+        expect((await header.boundingBox())!.height, await header.innerText()).toBeLessThan(44);
+      }
+      const retry = rich.getByRole("button", { name: "재시도" });
+      if (await retry.count()) await big(retry);
 
-    await pane.getByRole("button", { name: "선택", exact: true }).tap();
-    const bar = pane.locator("[data-selection-bar]");
-    await expect(bar).toBeVisible();
-    const box = pane.getByRole("checkbox").last();
-    await big(box);
-    await box.tap();
-    await expect(bar).toContainText("1개 선택");
-    for (const name of ["불러온 메시지 모두 선택", "복사", "텍스트로 복사", "파일로 저장", "완료"]) {
-      const button = bar.getByRole("button", { name, exact: true });
-      await expect(button).toBeVisible();
-      await big(button);
-    }
-    await expect(bar.getByRole("button", { name: "텍스트로 복사", exact: true })).toHaveText("텍스트로 복사");
-    await bar.getByRole("button", { name: "완료" }).tap();
-    await expect(bar).toBeHidden();
+      await clearClipboard(page);
+      await copy.tap();
+      await expect.poll(() => clipboard(page)).toContain(RICH_FENCE);
+
+      await pane.getByRole("button", { name: "선택", exact: true }).tap();
+      const bar = pane.locator("[data-selection-bar]");
+      await expect(bar).toBeVisible();
+      const box = pane.getByRole("checkbox").last();
+      await big(box);
+      await box.tap();
+      await expect(bar).toContainText("1개 선택");
+      for (const name of ["불러온 메시지 모두 선택", "복사", "텍스트로 복사", "파일로 저장", "완료"]) {
+        const button = bar.getByRole("button", { name, exact: true });
+        await expect(button).toBeVisible();
+        await big(button);
+      }
+      // The session has older pages, so the bar says only loaded messages are included.
+      await expect(bar.locator("[data-selection-partial]")).toContainText("이전 메시지는 불러온 만큼만 포함됩니다");
+      await big(bar.getByRole("button", { name: "대화 전체 복사" }));
+      await bar.getByRole("button", { name: "완료" }).tap();
+      await expect(bar).toBeHidden();
+    });
   });
-});
+}
