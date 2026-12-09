@@ -92,4 +92,21 @@ describe("editor buffers", () => {
     expect(b.get("ws0")).toBeUndefined();
     expect(b.get(`ws${EDITOR_ENTRY_LIMIT + 9}`)).toBeDefined();
   });
+
+  it("forgets workspaces that are no longer registered", () => {
+    const b = createEditorBuffers();
+    for (const ws of ["kept", "gone"]) {
+      b.select(ws, "a.txt");
+      b.loaded(ws, file("a.txt", "x"));
+      b.edit(ws, "a.txt", "y");
+    }
+    let calls = 0;
+    b.subscribe(() => { calls++; });
+    b.retain(["kept", "other"]);
+    expect(b.dirty()).toEqual([{ workspace: "kept", path: "a.txt" }]);
+    expect(b.get("gone")).toBeUndefined();
+    expect(calls).toBe(1);
+    b.retain(["kept"]);
+    expect(calls).toBe(1);
+  });
 });

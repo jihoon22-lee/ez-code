@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
+import { editorBuffers } from "./editor-buffers";
 import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
@@ -144,6 +145,10 @@ export const streamBus = {
   },
 };
 
+function retainEditorWorkspaces(projects: Project[]) {
+  editorBuffers.retain(projects.flatMap((p) => (p.workspaces ?? []).map((w) => w.id)));
+}
+
 function normalizeSession(row: Session, prev?: Session): Session {
   return {
     ...prev,
@@ -165,8 +170,7 @@ function compareSessions(a: Session, b: Session): number {
 interface AppState {
   authState: "checking" | "unauthenticated" | "authenticated";
   bootstrapError: string;
-  /** The live stream is open and delivering (see `stream`). */
-  connected: boolean;
+  /** The live stream's real state; "open" means open and delivering. */
   stream: StreamView;
   generation: string;
   projects: Project[];
@@ -199,7 +203,6 @@ function generateStreamClientId(): string {
 export const useAppStore = create<AppState>((set, get) => ({
   authState: "checking",
   bootstrapError: "",
-  connected: false,
   stream: { status: "idle", attempt: 0, retryAt: 0 },
   generation: "",
   projects: [],
@@ -214,6 +217,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!snap || typeof snap !== "object") return;
     const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
     if (Array.isArray(snap.sessions)) prunePendingPrompts(sessions.map((s) => s.key));
+    if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
     set({
       generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
       projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
@@ -313,13 +317,14 @@ const supervisor = createStreamSupervisor({
   close: () => closeStream(),
   probe: async () => {
     try {
-      await api<StateSnapshot>("/api/state");
+      // A hung probe (half-open connection) would leave the retry dead.
+      await api<StateSnapshot>("/api/state", { signal: AbortSignal.timeout(10_000) });
       return "ok";
     } catch (err) {
       return err instanceof ApiError && err.status === 401 ? "unauthorized" : "down";
     }
   },
-  onStatus: (stream) => useAppStore.setState({ stream, connected: stream.status === "open" }),
+  onStatus: (stream) => useAppStore.setState({ stream }),
   onUnauthorized: () => useAppStore.getState().setAuthState("unauthenticated"),
 });
 
@@ -467,6 +472,7 @@ function openStream() {
       const projects = JSON.parse(ev.data) as Project[];
       if (Array.isArray(projects)) {
         useAppStore.setState({ projects });
+        retainEditorWorkspaces(projects);
       }
     } catch { /* ignore */ }
   });

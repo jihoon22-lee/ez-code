@@ -67,7 +67,9 @@ export function DiffReviewModal({
   const [diffLoading, setDiffLoading] = useState(false);
   const [viewMode, setViewMode] = useState<"split" | "unified">("split");
   const [busyKey, setBusyKey] = useState("");
+  // The hunk outlives the open flag so the text does not blank while closing.
   const [discardHunk, setDiscardHunk] = useState<DiffHunk | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const [commitMsg, setCommitMsg] = useState("");
   const [generatingMsg, setGeneratingMsg] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -454,7 +456,7 @@ export function DiffReviewModal({
                                 variant="ghost"
                                 className="text-danger hover:text-danger"
                                 disabled={busyKey !== ""}
-                                onClick={() => setDiscardHunk(hunk)}
+                                onClick={() => { setDiscardHunk(hunk); setDiscardOpen(true); }}
                               >
                                 <RotateCcw size={11} /> 되돌리기
                               </Button>
@@ -562,8 +564,8 @@ export function DiffReviewModal({
             </Button>
           </form>
           <ConfirmDialog
-            open={Boolean(discardHunk)}
-            onOpenChange={(o) => { if (!o) setDiscardHunk(null); }}
+            open={discardOpen}
+            onOpenChange={setDiscardOpen}
             title="Hunk 변경 되돌리기"
             description={discardHunk
               ? `${selected?.path ?? ""}의 ${discardHunk.header} 구간에서 스테이징되지 않은 변경(+${discardHunk.added} −${discardHunk.deleted})을 버립니다. 이 작업은 취소할 수 없습니다.`

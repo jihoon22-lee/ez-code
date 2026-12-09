@@ -218,6 +218,14 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     [workspaceId, dirty, saving, selectedPath, file],
   );
 
+  // A save that finished after a remount can make the kept buffer clean.
+  useEffect(() => editorBuffers.subscribe(() => {
+    const kept = editorBuffers.get(workspaceId);
+    if (!kept?.saved || kept.buffer !== null || kept.path !== savedFile.current?.path) return;
+    savedFile.current = kept.saved;
+    setDirty(false);
+  }), [workspaceId]);
+
   // Reload a clean restored selection once (a dirty one was restored above).
   useEffect(() => {
     if (!restored.dirty && restored.entry?.path) void openFile(restored.entry.path, undefined, true);
@@ -414,6 +422,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
 
   const saveEditedFile = useCallback(async () => {
     const editor = cmApiRef.current;
+    // A save of an earlier mount of this panel may have completed since this
+    // one restored the buffer: the kept baseline is the current one.
+    const kept = editorBuffers.get(workspaceId);
+    if (kept?.saved && savedFile.current && kept.saved.path === savedFile.current.path) savedFile.current = kept.saved;
     const baseline = savedFile.current;
     if (!editor || !baseline || saving) return;
     const request = fileRequest.current;
@@ -490,7 +502,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     e.preventDefault();
     if (!renameTarget || !renameTo.trim()) return;
     const to = renameTo.trim().replace(/^\/+/, "");
-    if (dirty && renameTarget.path === selectedPath) {
+    if (dirty && (renameTarget.path === selectedPath || selectedPath.startsWith(renameTarget.path + "/"))) {
       toast("저장하지 않은 변경이 있습니다", "error", "먼저 저장하거나 되돌린 뒤 이름을 바꾸세요.");
       return;
     }
@@ -519,7 +531,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
         method: "DELETE",
       });
       toast(`삭제 완료: ${path}`, "info");
-      if (selectedPath === path) {
+      if (selectedPath === path || selectedPath.startsWith(path + "/")) {
         void openFile("", undefined, true);
       }
       await loadDir(parentDirOf(path));

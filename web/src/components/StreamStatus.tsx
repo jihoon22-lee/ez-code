@@ -52,7 +52,9 @@ export function StreamBanner() {
     >
       <WifiOff size={13} className="shrink-0" />
       <span>Daemon 연결이 끊겼습니다.</span>
-      <span className="text-dim">
+      <span className="sr-only">다시 연결하고 있습니다.</span>
+      {/* The countdown changes every second: kept out of the live region. */}
+      <span className="text-dim" aria-hidden="true">
         {waiting ? `${seconds}초 후 다시 연결합니다 (${stream.attempt}번째 시도)` : "다시 연결하는 중…"}
       </span>
       {waiting && (

@@ -104,6 +104,20 @@ export function createEditorBuffers(now: () => number = () => Date.now()) {
       if (!entries.has(workspace)) return;
       patch(workspace, { path: "", saved: null, buffer: null });
     },
+    /**
+     * Drops the state of workspaces that are no longer registered: their
+     * files cannot be reached or saved from here any more.
+     */
+    retain(workspaces: Iterable<string>) {
+      const keep = new Set(workspaces);
+      let changed = false;
+      for (const workspace of [...entries.keys()]) {
+        if (keep.has(workspace)) continue;
+        entries.delete(workspace);
+        changed = true;
+      }
+      if (changed) refreshDirty();
+    },
     dirty(): DirtyEditor[] {
       return dirtyList;
     },

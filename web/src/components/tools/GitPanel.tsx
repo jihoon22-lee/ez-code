@@ -62,7 +62,9 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
   const [stashItems, setStashItems] = useState<{ ref: string; message: string; date: string }[]>([]);
   const [stashOpen, setStashOpen] = useState(false);
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
+  // The target outlives the open flag so the text does not blank while closing.
   const [dropTarget, setDropTarget] = useState<{ ref: string; message: string } | null>(null);
+  const [dropOpen, setDropOpen] = useState(false);
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
 
   const statusAbortRef = useRef<AbortController | null>(null);
@@ -375,7 +377,7 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
                   <span className="font-mono text-accent shrink-0">{st.ref}</span>
                   <span className="truncate flex-1 text-text">{st.message}</span>
                   <button type="button" onClick={() => void runStash("pop", st.ref)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
-                  <button type="button" onClick={() => setDropTarget(st)} className="text-faint hover:text-danger cursor-pointer shrink-0">삭제</button>
+                  <button type="button" onClick={() => { setDropTarget(st); setDropOpen(true); }} className="text-faint hover:text-danger cursor-pointer shrink-0">삭제</button>
                 </div>
               ))}
             </div>
@@ -595,8 +597,8 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
       />
 
       <ConfirmDialog
-        open={Boolean(dropTarget)}
-        onOpenChange={(o) => { if (!o) setDropTarget(null); }}
+        open={dropOpen}
+        onOpenChange={setDropOpen}
         title="스태시 삭제"
         description={`${dropTarget?.ref ?? ""} "${dropTarget?.message ?? ""}" 스태시에 저장된 변경을 삭제합니다. 복원하지 않은 변경은 되찾을 수 없습니다.`}
         confirmLabel="스태시 삭제"

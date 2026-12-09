@@ -33,6 +33,17 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   const setProjectWorkspace = useUI((s) => s.setProjectWorkspace);
   const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
   const unsaved = useDirtyEditors();
+  const unsavedTitle = useMemo(() => {
+    if (unsaved.length === 0) return undefined;
+    const label = (workspaceId: string) => {
+      for (const p of projects) {
+        const w = p.workspaces.find((x) => x.id === workspaceId);
+        if (w) return workspaceLabel(w, p.name);
+      }
+      return workspaceId;
+    };
+    return `저장 안 됨: ${unsaved.map((u) => `${u.path} (${label(u.workspace)})`).join(", ")}`;
+  }, [unsaved, projects]);
 
   const focusedSession = useMemo(
     () => sessions.find((s) => s.key === focusedKey),
@@ -142,7 +153,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
               role="tab"
               aria-label={tab.label}
               aria-describedby={dirtyFiles ? "files-tab-unsaved" : undefined}
-              title={dirtyFiles ? `저장 안 됨: ${unsaved.map((u) => u.path).join(", ")}` : undefined}
+              title={dirtyFiles ? unsavedTitle : undefined}
               aria-selected={activeTab === tab.id}
               onClick={() => setRightTab(tab.id)}
               className={cn(

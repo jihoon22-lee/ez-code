@@ -8,7 +8,7 @@ import {
   type StreamView,
 } from "./stream-supervisor";
 
-function harness(probes: ProbeResult[] = []) {
+function harness(probes: ProbeResult[] = [], probe?: () => Promise<ProbeResult>) {
   let now = 0;
   let nextId = 1;
   const timers = new Map<number, { at: number; fn: () => void }>();
@@ -28,7 +28,7 @@ function harness(probes: ProbeResult[] = []) {
     close: () => { log.push("close"); },
     probe: async () => {
       log.push("probe");
-      return probes.shift() ?? "ok";
+      return probe ? probe() : probes.shift() ?? "ok";
     },
     onStatus: (v) => { views.push(v); },
     onUnauthorized: () => { unauthorized++; },
@@ -143,26 +143,25 @@ describe("stream supervisor", () => {
 
   it("drops a probe that finishes after stop or a restart", async () => {
     let finish!: (r: ProbeResult) => void;
-    const h = harness();
-    const sup = createStreamSupervisor({
-      now: () => 0,
-      random: () => 0,
-      setTimer: (fn) => { fn(); return 1; },
-      clearTimer: () => {},
-      connect: () => { h.log.push("connect"); },
-      close: () => {},
-      probe: () => new Promise<ProbeResult>((resolve) => { finish = resolve; }),
-      onStatus: () => {},
-      onUnauthorized: () => {},
-    });
-    sup.start();
-    sup.fail();
-    sup.stop();
+    const h = harness([], () => new Promise<ProbeResult>((resolve) => { finish = resolve; }));
+    h.sup.start();
+    h.sup.fail();
+    await h.advance(1000);
+    expect(h.log).toEqual(["connect", "close", "probe"]);
+    h.sup.stop();
     finish("ok");
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(h.log).toEqual(["connect"]);
-    expect(sup.status).toBe("idle");
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(h.log.filter((x) => x === "connect")).toHaveLength(1);
+    expect(h.sup.status).toBe("idle");
+
+    // Same after a restart: the late probe must not open a second stream.
+    h.sup.start();
+    h.sup.fail();
+    await h.advance(1000);
+    h.sup.start();
+    finish("ok");
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(h.log.filter((x) => x === "connect")).toHaveLength(3);
   });
 
   it("treats a silent stream as dead only after the Daemon proved it sends heartbeats", async () => {
