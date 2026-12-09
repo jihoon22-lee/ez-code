@@ -107,6 +107,13 @@ func (p *Provider) historyItemID(item obj, session string) string {
 }
 
 func (p *Provider) historyPage(ctx context.Context, session string, cursor historyCursor, limit int, timeline bool) ([]historyMessage, historyCursor, error) {
+	messages, _, older, err := p.historyPageItems(ctx, session, cursor, limit, timeline)
+	return messages, older, err
+}
+
+// historyPageItems also returns the validated Native rows of the page, oldest
+// first, so callers can read fields the projection drops (token usage).
+func (p *Provider) historyPageItems(ctx context.Context, session string, cursor historyCursor, limit int, timeline bool) ([]historyMessage, []obj, historyCursor, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	path := p.sessionPath(session) + "/message"
@@ -119,29 +126,29 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 	response, err := p.request(ctx, http.MethodGet, path+"?"+query.Encode(), nil)
 	if err != nil {
 		if cursor.Native != "" && nativeStatus(err) == http.StatusBadRequest {
-			return nil, historyCursor{}, errHistoryCursor
+			return nil, nil, historyCursor{}, errHistoryCursor
 		}
-		return nil, historyCursor{}, err
+		return nil, nil, historyCursor{}, err
 	}
 	defer response.Body.Close()
 	var value any
 	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&value); err != nil {
-		return nil, historyCursor{}, errors.New("invalid native history response")
+		return nil, nil, historyCursor{}, errors.New("invalid native history response")
 	}
 	items, ok := p.unwrap(value).([]any)
 	if !ok || len(items) > limit {
-		return nil, historyCursor{}, errors.New("invalid native history page")
+		return nil, nil, historyCursor{}, errors.New("invalid native history page")
 	}
 
 	var older historyCursor
 	cursorFields := object(object(value)["cursor"])
 	if cursorFields == nil {
-		return nil, historyCursor{}, errors.New("invalid native history continuation")
+		return nil, nil, historyCursor{}, errors.New("invalid native history continuation")
 	}
 	if candidate := cursorFields["next"]; candidate != nil {
 		next, ok := candidate.(string)
 		if !ok || !historyNativeCursor(next) {
-			return nil, historyCursor{}, errors.New("invalid native history continuation")
+			return nil, nil, historyCursor{}, errors.New("invalid native history continuation")
 		}
 		if len(items) == limit {
 			older.Native = next
@@ -152,26 +159,28 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 		// deleted. Only the latter invalidates an otherwise valid cursor.
 		if _, err := p.nativeMessage(ctx, session, cursor.Anchor); err != nil {
 			if nativeStatus(err) == http.StatusNotFound {
-				return nil, historyCursor{}, errHistoryCursor
+				return nil, nil, historyCursor{}, errHistoryCursor
 			}
-			return nil, historyCursor{}, err
+			return nil, nil, historyCursor{}, err
 		}
 	}
 	slices.Reverse(items)
 	if older.Native != "" {
 		if len(items) == 0 || older.Native == cursor.Native {
-			return nil, historyCursor{}, errors.New("invalid native history continuation")
+			return nil, nil, historyCursor{}, errors.New("invalid native history continuation")
 		}
 		older.Anchor = p.historyItemID(object(items[0]), session)
 	}
 	messages := []historyMessage{}
 	positions := map[string]int{}
+	raw := make([]obj, 0, len(items))
 	for _, value := range items {
 		item := object(value)
 		id := p.historyItemID(item, session)
 		if !historyMessageID(id) {
-			return nil, historyCursor{}, errors.New("invalid native history message ownership")
+			return nil, nil, historyCursor{}, errors.New("invalid native history message ownership")
 		}
+		raw = append(raw, item)
 		if message, visible := p.conversationMessage(item, timeline); visible {
 			if i, found := positions[id]; found {
 				messages[i] = message
@@ -181,7 +190,7 @@ func (p *Provider) historyPage(ctx context.Context, session string, cursor histo
 			}
 		}
 	}
-	return messages, older, nil
+	return messages, raw, older, nil
 }
 
 func (s *State) historyReady(key string) (historyContext, *Provider, cipher.AEAD, uint64, bool) {
@@ -251,7 +260,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			return
 		}
 		provider := p.inWorkspace(scope.Project, Workspace{ID: scope.Workspace, Directory: scope.Directory})
-		messages, older, err := provider.historyPage(r.Context(), scope.Session, cursor, limit, r.URL.Query().Get("timeline") == "1")
+		messages, items, older, err := provider.historyPageItems(r.Context(), scope.Session, cursor, limit, r.URL.Query().Get("timeline") == "1")
 		if !s.historyCurrent(scope, p) || errors.Is(err, errHistoryCursor) {
 			stale(w)
 			return
@@ -264,6 +273,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			}
 			return
 		}
+		s.recordUsagePage(scope.Key, items)
 		result := obj{"messages": messages, "revision": revision, "epoch": scope.Epoch}
 		if older.Native != "" {
 			sealed, err := scope.sealCursor(aead, older)

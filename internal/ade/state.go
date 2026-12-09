@@ -66,6 +66,7 @@ type State struct {
 	terminals       *terminalRegistry
 	watcher         *workspaceWatcher
 	searchIndex     *messageSearchIndex
+	usage           *usageLedger
 	wakeQueue       chan struct{}
 	imports         importState
 	attentionSecret []byte
@@ -364,6 +365,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	} else if executing(old.Status) {
 		// A missed Native completion can arrive through REST before its SSE
 		// notice. Subsequent subscribers should read the canonical history.
+		s.usage.markDirty(key)
 		delete(s.live, key)
 		delete(s.liveReasoning, key)
 		delete(s.textParts, key)
@@ -902,6 +904,9 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 		s.notifyQueue()
 	}
 	if status != "" && status != row.Status {
+		if executing(row.Status) && !executing(status) {
+			s.usage.markDirty(key)
+		}
 		row.Status = status
 		s.sessions[key] = row
 		s.emit("", "session", row)
