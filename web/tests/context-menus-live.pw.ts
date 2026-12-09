@@ -609,6 +609,7 @@ test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시
   await menu().getByRole("menuitem", { name: "이 폴더에서 터미널 열기" }).click();
   await expect(panel.getByRole("tab", { name: "터미널", exact: true })).toHaveAttribute("aria-selected", "true");
   await where(`[${hostile}][src]`);
+  await expectTerminalGridMatchesFont(panel);
   // The tab names the folder.
   await expect(panel.locator("[data-terminal-id]").first()).toContainText(hostile);
   await s.shot("terminal-in-folder");
@@ -717,13 +718,14 @@ for (const scheme of schemes)
         await expect(panel.locator("[data-terminal-id]")).toHaveCount(4, { timeout: 3000 });
       }).toPass({ timeout: 30000 });
       await expect(panel.locator('[data-terminal-id][data-active="true"]')).toBeInViewport({ ratio: 0.9 });
-
+      // A refused attempt above leaves a toast; the dock shot waits until it is gone.
+      await expect(page.getByText("터미널 생성 실패")).toHaveCount(0, { timeout: 15000 });
       await panel.getByRole("button", { name: dockTerm(false) }).click();
       const dock = page.locator("[data-terminal-id]").first().locator("xpath=ancestor::*[contains(@class,'@container/term')][1]");
       await expect(dock.locator("[data-terminal-id]")).toHaveCount(4);
       await expect(dock.getByRole("button", { name: "새 터미널", exact: true })).toBeInViewport({ ratio: 1 });
       await expectTerminalGridMatchesFont(dock);
-    await s.shot("terminal-strip-dock");
+      await s.shot("terminal-strip-dock");
     } finally {
       await closeTerminals(page, s.base, workspace);
     }
