@@ -6,15 +6,20 @@ import { toast } from "../../store/toast-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
 import { Button } from "../../ui/primitives";
 import {
+  autoDismissTargets,
+  canRunInTerminal,
   dismissedTerminals,
-  exitedCleanly,
+  dismissFailureAction,
   isEnded,
-  nextActiveId,
+  removeTerminal,
+  replaceTerminals,
+  resurfaceFailed,
   terminalDotClass,
   terminalPhase,
   terminalStatusLabel,
-  visibleTerminals,
+  type DismissMode,
   type TerminalRecord,
+  type TerminalView,
 } from "./terminal-state";
 
 interface TerminalHandle {
@@ -316,15 +321,14 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const pendingTerminalCommand = useUI((s) => s.pendingTerminalCommand);
   const clearTerminalCommand = useUI((s) => s.clearTerminalCommand);
 
-  const [terminals, setTerminals] = useState<TerminalRecord[]>([]);
+  const [view, setView] = useState<TerminalView>({ terminals: [], activeId: "" });
+  const { terminals, activeId } = view;
+  const setActiveId = useCallback((id: string) => setView((prev) => ({ ...prev, activeId: id })), []);
   const [epoch, setEpoch] = useState("");
-  const [activeId, setActiveId] = useState("");
   const [creating, setCreating] = useState(false);
   const [closeErrors, setCloseErrors] = useState<Record<string, string>>({});
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const terminalsRef = useRef<TerminalRecord[]>([]);
-  terminalsRef.current = terminals;
   const epochRef = useRef("");
   epochRef.current = epoch;
   const handlesRef = useRef(new Map<string, TerminalHandle>());
@@ -356,20 +360,15 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         epochRef.current = res.epoch;
         setEpoch(res.epoch);
       }
-      const all = res.terminals ?? res.items ?? [];
-      // A terminal whose cleanup failed still blocks project removal and updates on the
-      // Daemon, so it is always shown again even if the user closed it earlier.
-      for (const t of all) if (terminalPhase(t) === "failed") dismissedTerminals.delete(t.id);
-      const list = visibleTerminals(all);
-      setTerminals(list);
-      setActiveId((prev) => (list.some((t) => t.id === prev) ? prev : list[0]?.id ?? ""));
+      const list = resurfaceFailed(res.terminals ?? res.items ?? []);
+      setView((prev) => replaceTerminals(prev, list));
     } catch {
-      setTerminals([]);
+      setView((prev) => replaceTerminals(prev, []));
     }
   }, [workspaceId]);
 
   useEffect(() => {
-    setActiveId("");
+    setView({ terminals: [], activeId: "" });
     void loadList();
   }, [loadList]);
 
@@ -396,12 +395,9 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   // if DELETE fails, so a failing Daemon is never hit in a loop. A user's close rolls back
   // and explains the failure.
   const dismissTerminal = useCallback(
-    async (id: string, mode: "user" | "auto" = "user") => {
+    async (id: string, mode: DismissMode = "user") => {
       dismissedTerminals.add(id);
-      const before = terminalsRef.current;
-      terminalsRef.current = before.filter((t) => t.id !== id);
-      setActiveId((active) => nextActiveId(before, id, active));
-      setTerminals((prev) => prev.filter((t) => t.id !== id));
+      setView((prev) => removeTerminal(prev, id));
       setCloseErrors((prev) => {
         if (!(id in prev)) return prev;
         const { [id]: _removed, ...rest } = prev;
@@ -415,8 +411,10 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       } catch (err) {
         const status = err instanceof ApiError ? err.status : 0;
         const message = err instanceof ApiError ? err.message : undefined;
-        if (status === 404 || (mode === "auto" && status !== 409)) {
-          if (status === 404) await loadList();
+        const action = dismissFailureAction(mode, status);
+        if (action === "keep") return;
+        if (action === "refetch") {
+          await loadList();
           return;
         }
         dismissedTerminals.delete(id);
@@ -432,9 +430,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
 
   // A shell that ended with exit code 0 (`exit`, Ctrl+D) closes its own tab.
   useEffect(() => {
-    for (const t of terminals) {
-      if (exitedCleanly(t) && !dismissedTerminals.has(t.id)) void dismissTerminal(t.id, "auto");
-    }
+    for (const id of autoDismissTargets(terminals)) void dismissTerminal(id, "auto");
   }, [terminals, dismissTerminal]);
 
   const createTerminal = useCallback(async () => {
@@ -460,7 +456,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     const cmd = pendingTerminalCommand.command;
     clearTerminalCommand();
     // An ended, closing or failed tab cannot take input: queue the command for a new terminal.
-    const usable = terminals.some((t) => t.id === activeId && terminalPhase(t) === "running");
+    const usable = canRunInTerminal(terminals, activeId);
     const activeHandle = usable && activeId ? handlesRef.current.get(activeId) : undefined;
     if (activeHandle) {
       activeHandle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
