@@ -59,7 +59,7 @@ async function installProbe(page: Page, key: string) {
       const p = prose();
       if (p < state.maxProse) state.shrinks.push([state.maxProse, p]);
       state.maxProse = Math.max(state.maxProse, p);
-      if (hist.textContent?.includes("대화를 시작하세요")) state.emptyFlash = true;
+      if (state.enterAt && hist.textContent?.includes("대화를 시작하세요")) state.emptyFlash = true;
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Enter" && !e.shiftKey) state.enterAt = performance.now();
@@ -149,6 +149,8 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
     sessions.push({ key: created.key, title });
     const pane = await openSession(page, created.key);
     const composer = pane.locator("textarea");
+    // A new session legitimately shows the empty state before anything is sent.
+    await expect(pane.getByText("대화를 시작하세요")).toBeVisible();
     await installProbe(page, created.key);
 
     // (a) instant bubble even when the POST is slow; (b) monotonic text.
