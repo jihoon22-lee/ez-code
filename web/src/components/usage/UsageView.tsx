@@ -91,14 +91,14 @@ function Tile({ label, value, title, sub, delta, deltaLabel, className, children
   children?: ReactNode;
 }) {
   return (
-    <div className={cn("min-w-0 rounded-xl border border-border bg-panel px-4 py-3.5", className)}>
+    <div className={cn("min-w-0 rounded-xl border border-border bg-panel px-3 py-2.5 sm:px-4 sm:py-3.5", className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] text-dim">{label}</span>
         <Delta value={delta ?? null} label={deltaLabel} />
       </div>
       <div className="mt-1 flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate text-[22px] font-semibold leading-tight tracking-tight text-text" title={title}>
+          <div className="truncate text-[19px] font-semibold leading-tight tracking-tight text-text sm:text-[22px]" title={title}>
             {value}
           </div>
           {sub && <div className="mt-1 truncate text-[11.5px] text-faint">{sub}</div>}
@@ -119,7 +119,7 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
   const prevHit = cacheHitRate(p);
   const avg = perTurn(t);
   return (
-    <div className={cn("grid grid-cols-2 gap-3 md:grid-cols-3", showCost ? "xl:grid-cols-7" : "xl:grid-cols-6")}>
+    <div className={cn("grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-3", showCost ? "xl:grid-cols-7" : "xl:grid-cols-6")}>
       <Tile
         label="총 토큰"
         value={formatCompact(t.total)}
@@ -130,8 +130,8 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
         className="col-span-2"
       >
         {summary.buckets.length > 1 && (
-          <div className="hidden shrink-0 sm:block">
-            <Sparkline values={summary.buckets.map((b) => b.total)} width={132} height={36} label={`${BUCKET_NAME[summary.range.bucket]} 총 토큰 추이`} />
+          <div className="shrink-0">
+            <Sparkline values={summary.buckets.map((b) => b.total)} width={120} height={34} label={`${BUCKET_NAME[summary.range.bucket]} 총 토큰 추이`} />
           </div>
         )}
       </Tile>
@@ -167,7 +167,14 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
         deltaLabel={deltaLabel}
       />
       {showCost && (
-        <Tile label="비용" value={formatCost(t.cost)} sub="Provider가 보고한 값" delta={change(t.cost, p.cost, comparable)} deltaLabel={deltaLabel} />
+        <Tile
+          label="비용"
+          value={formatCost(t.cost)}
+          sub="Provider가 보고한 값"
+          delta={change(t.cost, p.cost, comparable)}
+          deltaLabel={deltaLabel}
+          className="col-span-2 md:col-span-1"
+        />
       )}
     </div>
   );
@@ -189,9 +196,9 @@ function Coverage({ summary }: { summary: UsageSummary }) {
   );
 }
 
-function Card({ title, sub, actions, children, className }: { title: string; sub?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
+function Card({ title, sub, actions, footer, children, className }: { title: string; sub?: string; actions?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn("rounded-xl border border-border bg-panel p-4", className)} aria-label={title}>
+    <section className={cn("rounded-xl border border-border bg-panel p-3 sm:p-4", className)} aria-label={title}>
       <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div>
           <h2 className="text-[14px] font-semibold text-text">{title}</h2>
@@ -200,6 +207,7 @@ function Card({ title, sub, actions, children, className }: { title: string; sub
         {actions}
       </div>
       {children}
+      {footer && <div className="mt-3 border-t border-border pt-2">{footer}</div>}
     </section>
   );
 }
@@ -290,13 +298,17 @@ export function UsageView() {
       .sort((a, b) => b.value - a.value);
 
   const legendTotals = useMemo(() => new Map(plan?.series.map((s) => [s.key, s.total]) ?? []), [plan]);
+  const legend =
+    plan && plan.series.length > 1 ? (
+      <ChartLegend series={plan.series} hidden={hidden} onToggle={toggleSeries} totals={legendTotals} format={(v) => formatMetric(activeMetric, v)} />
+    ) : undefined;
   const empty = summary !== null && summary.totals.turns === 0;
   const noLedgerYet = empty && !summary.coverage.oldestIngested;
 
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1280px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
-        <header className="flex flex-wrap items-end justify-between gap-3">
+        <header className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-[22px] font-bold tracking-tight text-text">사용량</h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-dim">
@@ -306,7 +318,7 @@ export function UsageView() {
           </div>
           <div className="flex items-center gap-1.5">
             <Button size="sm" variant="secondary" onClick={exportCSV} disabled={sessions.length === 0}>
-              <Download size={13} /> CSV 내보내기
+              <Download size={13} /> CSV<span className="hidden sm:inline"> 내보내기</span>
             </Button>
             <IconButton aria-label="새로고침" title="새로고침" onClick={reload}>
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
@@ -384,7 +396,8 @@ export function UsageView() {
             <Card
               title={`${BUCKET_NAME[summary.range.bucket]} ${METRIC_LABEL[activeMetric]}`}
               sub={`${GROUPS.find((g) => g.id === group)?.label}별 누적${summary.range.bucket === "week" ? " · 주는 월요일 시작" : ""}`}
-              actions={plan && plan.series.length > 1 ? <ChartLegend series={plan.series} hidden={hidden} onToggle={toggleSeries} totals={legendTotals} format={(v) => formatMetric(activeMetric, v)} /> : undefined}
+              actions={isDesktop ? legend : undefined}
+              footer={isDesktop ? undefined : legend}
             >
               {empty ? (
                 <EmptyState
@@ -405,6 +418,7 @@ export function UsageView() {
                     hidden={hidden}
                     plotHeight={isDesktop ? 240 : 180}
                     format={(v) => formatMetricExact(activeMetric, v)}
+                    formatPart={(v) => (activeMetric === "cost" ? formatCost(v) : formatExact(v))}
                     formatAxis={(v) => (activeMetric === "cost" ? `$${v}` : formatCompact(v))}
                     totalLabel={METRIC_LABEL[activeMetric]}
                     ariaLabel={`${BUCKET_NAME[summary.range.bucket]} ${METRIC_LABEL[activeMetric]} 차트`}
@@ -436,7 +450,7 @@ export function UsageView() {
               />
             )}
 
-            <p className="pb-2 text-[11.5px] leading-relaxed text-faint">
+            <p className="max-w-3xl pb-2 text-[11.5px] leading-relaxed text-faint">
               집계 범위: 등록된 프로젝트의 세션 기록에서 읽은 응답별 토큰입니다. 오프라인 Provider의 세션과 아직 읽지 않은 기록은 빠지며,
               삭제된 세션의 사용량은 남습니다. 합계는 입력·출력·추론·캐시 읽기·캐시 쓰기의 합입니다.
               {truncated && " 세션이 많아 표에는 일부만 표시됩니다."}

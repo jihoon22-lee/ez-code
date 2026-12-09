@@ -20,6 +20,8 @@ interface Props {
   hidden?: Set<string>;
   plotHeight?: number;
   format: (v: number) => string;
+  /** Per-series values in the tooltip (defaults to `format`). */
+  formatPart?: (v: number) => string;
   formatAxis: (v: number) => string;
   totalLabel: string;
   ariaLabel: string;
@@ -42,7 +44,7 @@ function roundedTop(x: number, y: number, w: number, h: number, r: number): stri
  * hover and focus target; arrow keys move between buckets. A visually
  * hidden table carries every value for screen readers.
  */
-export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 220, format, formatAxis, totalLabel, ariaLabel, stale }: Props) {
+export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 220, format, formatPart = format, formatAxis, totalLabel, ariaLabel, stale }: Props) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const tableId = useId();
@@ -140,7 +142,7 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
       {active !== null && buckets[active] && (
         <div
           role="presentation"
-          className="pointer-events-none absolute top-0 z-10 min-w-[180px] max-w-[260px] rounded-lg border border-border2 bg-panel/95 px-3 py-2 shadow-lg backdrop-blur-sm"
+          className="pointer-events-none absolute top-0 z-10 min-w-[180px] max-w-[260px] rounded-lg border border-border2 bg-panel px-3 py-2 shadow-lg"
           style={{
             left: Math.min(Math.max(0, tipLeft + 14 + 240 > width ? tipLeft - 14 - 240 : tipLeft + 14), Math.max(0, width - 240)),
           }}
@@ -150,15 +152,16 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
             <span className="text-[15px] font-semibold text-text">{format(activeTotal)}</span>
             <span className="text-[11px] text-faint">{totalLabel}</span>
           </div>
-          {shown.length > 1 && (
+          {shown.length > 1 && activeTotal > 0 && (
             <ul className="mt-1.5 space-y-0.5 border-t border-border pt-1.5">
               {[...shown].reverse().map((s) => {
                 const v = values[active]?.[s.key] ?? 0;
+                if (!(v > 0)) return null;
                 return (
-                  <li key={s.key} className={`flex items-center gap-2 text-[11.5px] ${v > 0 ? "" : "opacity-50"}`}>
+                  <li key={s.key} className="flex items-center gap-2 text-[11.5px]">
                     <span aria-hidden className="h-[3px] w-2.5 shrink-0 rounded-full" style={{ background: seriesColor(s.slot) }} />
                     <span className="min-w-0 flex-1 truncate text-dim">{s.label}</span>
-                    <span className="font-medium tabular-nums text-text">{format(v)}</span>
+                    <span className="font-medium tabular-nums text-text">{formatPart(v)}</span>
                   </li>
                 );
               })}

@@ -14,23 +14,24 @@ interface Column {
   label: string;
   numeric?: boolean;
   cost?: boolean;
-  width?: string;
+  /** Fixed width in px; the session column takes the rest. */
+  width?: number;
 }
 
 const COLUMNS: Column[] = [
   { key: "title", label: "세션" },
-  { key: "project", label: "프로젝트" },
-  { key: "model", label: "모델" },
-  { key: "turns", label: "턴", numeric: true },
-  { key: "input", label: "입력", numeric: true },
-  { key: "output", label: "출력", numeric: true },
-  { key: "reasoning", label: "추론", numeric: true },
-  { key: "cacheRead", label: "캐시 읽기", numeric: true },
-  { key: "cacheWrite", label: "캐시 쓰기", numeric: true },
-  { key: "total", label: "합계", numeric: true },
-  { key: "cost", label: "비용", numeric: true, cost: true },
-  { key: "context", label: "컨텍스트" },
-  { key: "last", label: "최근 활동" },
+  { key: "project", label: "프로젝트", width: 92 },
+  { key: "model", label: "모델", width: 108 },
+  { key: "turns", label: "턴", numeric: true, width: 40 },
+  { key: "input", label: "입력", numeric: true, width: 56 },
+  { key: "output", label: "출력", numeric: true, width: 56 },
+  { key: "reasoning", label: "추론", numeric: true, width: 56 },
+  { key: "cacheRead", label: "캐시 읽기", numeric: true, width: 64 },
+  { key: "cacheWrite", label: "캐시 쓰기", numeric: true, width: 64 },
+  { key: "total", label: "합계", numeric: true, width: 62 },
+  { key: "cost", label: "비용", numeric: true, cost: true, width: 56 },
+  { key: "context", label: "컨텍스트", width: 74 },
+  { key: "last", label: "최근 활동", width: 66 },
 ];
 
 /** What a row shows: a root's roll-up (it plus its sub-agents), else its own usage. */
@@ -72,10 +73,10 @@ function ContextCell({ row }: { row: UsageSessionRow }) {
   }
   return (
     <span className="flex items-center gap-2" title={`마지막 턴 ${formatExact(ctx.used)} / ${formatExact(ctx.limit)} 토큰`}>
-      <span className="w-12">
+      <span className="w-8">
         <Meter ratio={ctx.ratio} label={`컨텍스트 사용률 ${formatPercent(ctx.ratio)}`} />
       </span>
-      <span className="w-9 text-right tabular-nums text-dim">{formatPercent(ctx.ratio)}</span>
+      <span className="w-8 text-right tabular-nums text-dim">{formatPercent(ctx.ratio)}</span>
     </span>
   );
 }
@@ -216,7 +217,7 @@ export function UsageSessionTable({
                         onOpen(r.key);
                       }
                     }}
-                    className={cn("rounded-lg border border-border bg-panel2/50 p-3", r.state === "live" && "cursor-pointer active:bg-panel2")}
+                    className={cn("rounded-lg border border-border bg-panel2/50 px-3 py-2.5", r.state === "live" && "cursor-pointer active:bg-panel2")}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -224,9 +225,9 @@ export function UsageSessionTable({
                           {line.depth > 0 && <CornerDownRight size={12} className="shrink-0 text-faint" />}
                           <span className="truncate text-[13px] font-medium text-text">{r.title || "제목 없는 세션"}</span>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
-                          <span>{r.projectName}</span>
-                          {r.models[0] && <span className="truncate">{modelName(r.models[0])}</span>}
+                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-faint">
+                          <span className="max-w-full truncate">{r.projectName}</span>
+                          {r.models[0] && <span className="max-w-full truncate">· {modelName(r.models[0])}</span>}
                           <StateTag row={r} />
                         </div>
                       </div>
@@ -281,7 +282,12 @@ export function UsageSessionTable({
         empty
       ) : (
         <div className="max-h-[640px] overflow-auto border-t border-border">
-          <table className="w-full min-w-[1080px] border-separate border-spacing-0 text-[12px]">
+          <table className="w-full min-w-[960px] table-fixed border-separate border-spacing-0 text-[12px]">
+            <colgroup>
+              {columns.map((c) => (
+                <col key={c.key} style={c.width ? { width: c.width } : undefined} />
+              ))}
+            </colgroup>
             <thead>
               <tr>
                 {columns.map((c, i) => {
@@ -292,7 +298,7 @@ export function UsageSessionTable({
                       scope="col"
                       aria-sort={active ? (sort.desc ? "descending" : "ascending") : "none"}
                       className={cn(
-                        "sticky top-0 z-10 border-b border-border bg-panel px-2.5 py-0 font-medium text-faint whitespace-nowrap",
+                        "sticky top-0 z-10 border-b border-border bg-panel px-1.5 py-0 font-medium text-faint whitespace-nowrap",
                         c.numeric ? "text-right" : "text-left",
                         i === 0 && "left-0 z-20 pl-4",
                       )}
@@ -315,7 +321,7 @@ export function UsageSessionTable({
                 const r = line.row;
                 const m = shownMetrics(line);
                 const live = r.state === "live";
-                const cell = "border-b border-border px-2.5 py-2 whitespace-nowrap";
+                const cell = "border-b border-border px-1.5 py-2 whitespace-nowrap";
                 const num = (v: number) => (
                   <td className={cn(cell, "text-right tabular-nums", v ? "text-dim" : "text-faint/70")} title={formatExact(v)}>
                     {formatCompact(v)}
@@ -331,7 +337,7 @@ export function UsageSessionTable({
                     }}
                     className={cn("group", live ? "cursor-pointer hover:bg-panel2/70" : "", line.depth > 0 && "bg-panel2/25")}
                   >
-                    <td className={cn(cell, "sticky left-0 z-[1] max-w-[300px] bg-panel pl-4 group-hover:bg-panel2", line.depth > 0 && "bg-[color-mix(in_srgb,var(--panel2)_25%,var(--panel))]")}>
+                    <td className={cn(cell, "sticky left-0 z-[1] bg-panel pl-4 group-hover:bg-panel2", line.depth > 0 && "bg-[color-mix(in_srgb,var(--panel2)_25%,var(--panel))]")}>
                       <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: line.depth * 16 }}>
                         {line.depth > 0 && <CornerDownRight size={12} className="shrink-0 text-faint" />}
                         {live ? (
@@ -353,8 +359,8 @@ export function UsageSessionTable({
                         <StateTag row={r} />
                       </div>
                     </td>
-                    <td className={cn(cell, "max-w-[140px] truncate text-dim")}>{r.projectName}</td>
-                    <td className={cn(cell, "max-w-[170px] truncate text-dim")} title={r.models.join(", ")}>
+                    <td className={cn(cell, "truncate text-dim")}>{r.projectName}</td>
+                    <td className={cn(cell, "truncate text-dim")} title={r.models.join(", ")}>
                       {r.models.length ? modelName(r.models[0]) : "—"}
                       {r.models.length > 1 && <span className="ml-1 text-faint">+{r.models.length - 1}</span>}
                     </td>
