@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Project, Provider, QueueItem, StateSnapshot } from "../src/lib/types";
@@ -134,10 +135,10 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   // says it waits on the stopped one (and the queue is not polled).
   const live: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
   const added = await page.request.post(queueURL, { headers, data: {
-    id: "held-" + Date.now().toString(36), project: project.id, workspace: project.workspaces[0].id,
-    epoch: live.providers.find((p) => p.id === provider.id)!.epoch, generation: live.generation, action: "add", text: "뒤에 기다리는 요청",
+    id: randomBytes(16).toString("hex"), project: project.id, workspace: project.workspaces[0].id,
+    epoch: live.providers.find((p) => p.id === provider.id)!.epoch, generation: (live as StateSnapshot & { epoch?: string }).epoch ?? live.generation, action: "add", text: "뒤에 기다리는 요청",
   } });
-  expect(added.ok()).toBeTruthy();
+  expect(added.ok(), await added.text()).toBeTruthy();
   // Added behind the UI's back: reload so the pane reads the queue again.
   await page.reload();
   await expect(pane).toBeVisible();
