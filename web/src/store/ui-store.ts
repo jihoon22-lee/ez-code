@@ -293,7 +293,10 @@ export const useUI = create<UIState>()(
           const known = new Set(existing);
           const exists = (k: string) => known.has(k);
           const forest = getSessionForest(useAppStore.getState().sessions);
-          const layout = rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k));
+          const pruned = rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k));
+          // Runs on every session update: keep the same object when nothing
+          // changed so subscribers and the persisted copy stay untouched.
+          const layout = JSON.stringify(pruned) === JSON.stringify(s.layout) ? s.layout : pruned;
           const keep = (flags: Record<string, boolean>) => {
             const next: Record<string, boolean> = {};
             let changed = false;
