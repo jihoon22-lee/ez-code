@@ -303,7 +303,7 @@ function errorText(err: unknown) {
   return err instanceof Error ? err.message : undefined;
 }
 
-export const ABORTED_EXPORT = "내보내기 도중 연결이 끊겼습니다. 다시 시도하세요.";
+export const ABORTED_EXPORT = "내보내기 도중 연결이 끊겼거나 대화가 바뀌었습니다. 다시 시도하세요.";
 
 /** Reads the body; a connection cut mid-stream (the Daemon aborts on errors) reads as a Korean sentence. */
 async function readBody<T>(read: () => Promise<T>): Promise<T> {

@@ -272,6 +272,10 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 			for _, v := range rows(state["content"]) {
 				if c := object(v); c["type"] == "text" {
 					text := clippedText(str(c["text"]), 8192)
+					if errText != "" && strings.TrimSpace(text) == strings.TrimSpace(errText) {
+						// V2 repeats a failed call's message in content; show it once, as the error.
+						continue
+					}
 					detail = append(detail, text)
 					if next.Output == "" {
 						next.Output = text
@@ -280,6 +284,9 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 						break
 					}
 				}
+			}
+			if next.Error != "" && strings.TrimSpace(next.Output) == strings.TrimSpace(next.Error) {
+				next.Output = ""
 			}
 			next.Detail = strings.Join(detail, "\n")
 		case "retry", "compaction", "subtask", "patch", "file":

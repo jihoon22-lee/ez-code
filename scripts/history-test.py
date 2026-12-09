@@ -220,11 +220,15 @@ def check_export(provider, config, tag):
     assert positions == sorted(positions), "Markdown export is out of order"
     assert f"> **도구** `webfetch` · 오류\n> 입력: `https://example.com/slow`\n> 오류: {TOOL_ERROR}" in markdown
     assert f"> **오류** provider_error: {REPLY_ERROR}" in markdown
+    # Every reply on the real binaries is finished, so no "unfinished" marker,
+    # and a failed call's message shows once (as the error, not again as output).
+    assert "응답이 끝나지 않았습니다" not in markdown
+    assert markdown.count(TOOL_ERROR) == 1, markdown.count(TOOL_ERROR)
 
     timeline = gateway(message_route(session) + "?" + urlencode({"limit": 10, "timeline": 1}))["messages"]
     tool = next(p for m in timeline for p in m.get("parts", []) if p["kind"] == "tool")
     reply = next(p for m in timeline for p in m.get("parts", []) if p["kind"] == "error")
-    assert tool["error"] == TOOL_ERROR and tool["status"] == "error", tool
+    assert tool["error"] == TOOL_ERROR and tool["status"] == "error" and not tool.get("output"), tool
     assert reply["name"] == "provider_error" and reply["error"] == REPLY_ERROR, reply
     print(
         f"V2 export ({tag}): {len(rows)} Native rows over 4 Native pages, {len(exported)} messages match the paged API in order; "
