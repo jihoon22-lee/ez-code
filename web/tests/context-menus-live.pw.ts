@@ -21,7 +21,10 @@ test.afterEach(async ({ page }) => {
     // A running terminal keeps its project registered, and the Daemon caps live terminals.
     const state = (await (await page.request.get(`${p.base}/api/state`)).json()) as StateSnapshot;
     for (const workspace of state.projects.find((x) => x.id === p.id)?.workspaces ?? []) await closeTerminals(page, p.base, workspace.id);
-    await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } });
+    // A run that just ended (or a terminal still closing) can hold the unregistration back for a moment.
+    await expect
+      .poll(async () => (await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } })).status(), { timeout: 20000 })
+      .toBeLessThan(300);
   }
 });
 
@@ -733,5 +736,7 @@ for (const scheme of schemes)
       await page.keyboard.press("Escape");
     } finally {
       controlModel("release");
+      // The project can only be unregistered once its run has ended.
+      await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === a)?.status, { timeout: 30000 }).not.toBe("running");
     }
   });
