@@ -49,6 +49,14 @@ function roundedTop(x: number, y: number, w: number, h: number, r: number): stri
  */
 type Source = "hover" | "pin" | "keyboard";
 
+/** An axis label centred on its bar, kept inside the plot at either edge. */
+function edgeLabel(center: number, text: string, plotWidth: number): { x: number; textAnchor: "start" | "middle" | "end" } {
+  const half = text.length * 3.3;
+  if (center + half > plotWidth + 2) return { x: plotWidth + 2, textAnchor: "end" };
+  if (center - half < -2) return { x: -2, textAnchor: "start" };
+  return { x: center, textAnchor: "middle" };
+}
+
 /** Wide bars for short ranges, so seven days do not look like a sparse comb. */
 export function maxBarFor(count: number): number {
   return count <= 15 ? 56 : 24;
@@ -192,9 +200,8 @@ export function StackedBarChart({ buckets, series, values, hidden, plotHeight = 
                 )}
                 {i % stride === 0 || buckets[i].current ? (
                   <text
-                    x={band.slot + step / 2}
+                    {...edgeLabel(band.slot + step / 2, buckets[i].label, plotWidth)}
                     y={TOP + plotHeight + 17}
-                    textAnchor="middle"
                     className={`text-[10.5px] tabular-nums ${buckets[i].current ? "fill-text font-semibold" : "fill-faint"}`}
                   >
                     {buckets[i].label}

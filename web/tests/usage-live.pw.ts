@@ -10,6 +10,7 @@ interface Seeded {
   parent: string;
   child: string;
   deleted: string;
+  fork: string;
 }
 
 function seeded(root: string): Seeded[] {
@@ -52,6 +53,7 @@ test("사용량 보기: 타일·차트·표, 정렬, 기간 전환, 행 클릭 (
     await parent.getByRole("button", { name: /서브에이전트 1개 펼치기/ }).click();
     await expect(page.locator(`tr[data-session="${r.child}"]`)).toBeVisible();
     await expect(page.locator(`tr[data-session="${r.deleted}"]`)).toContainText("삭제된 세션");
+    await expect(page.locator(`tr[data-session="${r.fork}"]`)).toContainText("분기");
   }
 
   // Sorting by 합계 flips the order.
@@ -72,7 +74,7 @@ test("사용량 보기: 타일·차트·표, 정렬, 기간 전환, 행 클릭 (
 
   // Grouping by model relabels the legend with the imported model ids.
   await page.getByRole("radio", { name: "모델" }).click();
-  await expect(page.getByRole("button", { name: /anthropic\/claude-sonnet-4-5/ }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /claude-sonnet-4-5/ }).first()).toBeVisible();
 
   // A row opens its session; Ctrl+click opens another in the other pane.
   await page.locator(`tr[data-session="${records[0].fixture}"]`).getByRole("button", { name: "Usage fixture run" }).click();
@@ -97,7 +99,25 @@ test("사용량 보기: 모바일 390×844에서 카드로 표시된다", async 
   const cards = page.getByRole("region", { name: "세션별 사용량" });
   await expect(cards.getByText("Usage import parent").first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await cards.getByRole("button", { name: /Usage fixture run/ }).first().click();
+
+  // Every filter control is on screen (the bar wraps instead of scrolling).
+  for (const name of ["30일", "모델", "Provider", "출력", "캐시"]) {
+    const box = await page.getByRole("radio", { name, exact: true }).boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= 390, name).toBe(true);
+  }
+  await expect(page.getByLabel("정렬 기준")).toBeVisible();
+
+  // A tap pins a bar's details; they stay after the finger lifts until closed.
+  const bar = page.locator("svg[role=group] rect[data-bucket]").last();
+  await bar.tap();
+  const tip = page.locator('[data-chart-tooltip="pin"]');
+  await expect(tip).toBeVisible();
+  await page.waitForTimeout(600);
+  await expect(tip).toBeVisible();
+  await tip.getByRole("button", { name: "닫기" }).tap();
+  await expect(tip).toHaveCount(0);
+
+  await cards.getByRole("button", { name: /^Usage fixture run 열기$/ }).first().click();
   await expect(page.locator(`[data-session-key="${records[0].fixture}"], [data-session-key="${records[1].fixture}"]`).first()).toBeVisible();
   await context.close();
 });
