@@ -256,12 +256,23 @@ function PendingStatus({
 const STEP_KINDS = new Set(["tool", "shell", "patch", "subtask", "file", "compaction"]);
 
 const COARSE_QUERY = "(pointer: coarse)";
+// One query and one listener for every turn, however many are mounted.
+const coarseQuery = typeof window !== "undefined" ? window.matchMedia?.(COARSE_QUERY) : undefined;
+let coarse = Boolean(coarseQuery?.matches);
+const coarseListeners = new Set<() => void>();
+coarseQuery?.addEventListener("change", (e) => {
+  coarse = e.matches;
+  for (const fn of coarseListeners) fn();
+});
 function subscribeCoarse(onChange: () => void) {
-  const mq = window.matchMedia?.(COARSE_QUERY);
-  mq?.addEventListener("change", onChange);
-  return () => mq?.removeEventListener("change", onChange);
+  coarseListeners.add(onChange);
+  return () => coarseListeners.delete(onChange);
 }
-const coarseNow = () => typeof window !== "undefined" && Boolean(window.matchMedia?.(COARSE_QUERY).matches);
+const coarseNow = () => coarse;
+
+/** The turn that owns an open menu is marked like rows, tabs and cards (the menu sets data-state on it). */
+const TURN_MENU_OPEN =
+  "data-[state=open]:bg-panel2/60 data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:-mx-2 data-[state=open]:px-2";
 
 /** True on a touch-first device. */
 function useCoarsePointer(): boolean {
@@ -611,6 +622,7 @@ export const MessageTurn = memo(function MessageTurn({
           data-pending-stale={message.pendingStale || undefined}
           className={cn(
             "group flex justify-end py-2.5 rounded-lg transition-colors",
+            TURN_MENU_OPEN,
             highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
           )}
         >
@@ -631,7 +643,7 @@ export const MessageTurn = memo(function MessageTurn({
                       onClick={() => setLightboxSrc(p.detail!)}
                       className="rounded-lg overflow-hidden border border-border hover:border-accent cursor-pointer"
                     >
-                      <img src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
+                      <img data-native-menu="" src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
                     </button>
                   ) : (
                     <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
@@ -717,6 +729,7 @@ export const MessageTurn = memo(function MessageTurn({
                 <X size={16} />
               </button>
               <img
+                data-native-menu=""
                 src={lightboxSrc}
                 alt="확대 미리보기"
                 className="max-w-full max-h-[88dvh] rounded-xl border border-border2 shadow-2xl object-contain"
@@ -745,6 +758,7 @@ export const MessageTurn = memo(function MessageTurn({
         data-turn-key={turn.key}
         className={cn(
           "group py-3.5 border-b border-border/50 last:border-b-0 rounded-lg transition-colors",
+          TURN_MENU_OPEN,
           highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
         )}
       >
