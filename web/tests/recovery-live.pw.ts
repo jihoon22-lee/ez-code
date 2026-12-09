@@ -98,7 +98,7 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   await page.waitForTimeout(4000);
   const stuck = await queued();
   expect(stuck.map((q) => [q.text, q.state])).toEqual([["재시작 뒤 후속 요청", "waiting"]]);
-  await expect(pane.locator("article").filter({ hasText: "재시작 뒤 후속 요청" })).toHaveCount(0);
+  await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" })).toHaveCount(0);
   await shot("desktop-queue-stopped.png");
   await page.setViewportSize(MOBILE);
   await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible();
@@ -133,7 +133,7 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   await stopped.getByRole("button", { name: /다시 보내기/ }).click();
   await expect.poll(async () => (await queued()).length, { timeout: 30000 }).toBe(0);
   await expect(queue).toBeHidden({ timeout: 15000 });
-  await expect(pane.locator("article").filter({ hasText: "재시작 뒤 후속 요청" }).first()).toBeVisible({ timeout: 30000 });
+  await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" }).first()).toBeVisible({ timeout: 30000 });
   await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 60000 });
 
   // 2. Daemon outage behind the running Gateway.
@@ -175,5 +175,5 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   await page.waitForTimeout(5000);
   expect(streams.length).toBe(settled);
   // The resumed pane still works on the new Daemon.
-  await expect(pane.locator("article").filter({ hasText: "재시작 뒤 후속 요청" }).first()).toBeVisible();
+  await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" }).first()).toBeVisible();
 });
