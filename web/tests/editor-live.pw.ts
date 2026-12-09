@@ -105,7 +105,7 @@ test("저장하지 않은 편집은 작업 경로·세션 전환 뒤에도 남�
   await expect(editor).toHaveText("original first");
   await editor.fill("unsaved first edit");
   await expect(panel.getByText("저장 안 됨", { exact: true })).toBeVisible();
-  await expect(filesTab).toHaveAttribute("title", "저장 안 됨: first.txt");
+  await expect(filesTab).toHaveAttribute("title", /^저장 안 됨: first\.txt \(unsaved-first-/);
 
   // Replacing the dirty file asks first.
   await panel.getByRole("button", { name: "first-other.txt", exact: true }).click();
@@ -118,7 +118,7 @@ test("저장하지 않은 편집은 작업 경로·세션 전환 뒤에도 남�
   // Focus another session: the panel follows its workspace and unmounts the editor.
   await page.getByText(sessions[1].title, { exact: true }).first().click();
   await expect(panel.getByRole("button", { name: "second.txt", exact: true })).toBeVisible();
-  await expect(filesTab).toHaveAttribute("title", "저장 안 됨: first.txt");
+  await expect(filesTab).toHaveAttribute("title", /^저장 안 됨: first\.txt \(unsaved-first-/);
   await panel.getByRole("button", { name: "second.txt", exact: true }).click();
   await expect(editor).toHaveText("original second");
   if (shots) await page.screenshot({ path: join(shots, "desktop-unsaved-other-workspace.png") });

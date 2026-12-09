@@ -130,27 +130,63 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   await healthyProviders(page, base);
   await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible({ timeout: 30000 });
   await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 30000 });
+  // A row queued now is bound, but the Daemon only drains the first row: it
+  // says it waits on the stopped one (and the queue is not polled).
+  const live: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
+  const added = await page.request.post(queueURL, { headers, data: {
+    id: "held-" + Date.now().toString(36), project: project.id, workspace: project.workspaces[0].id,
+    epoch: live.providers.find((p) => p.id === provider.id)!.epoch, generation: live.generation, action: "add", text: "뒤에 기다리는 요청",
+  } });
+  expect(added.ok()).toBeTruthy();
+  // Added behind the UI's back: reload so the pane reads the queue again.
+  await page.reload();
+  await expect(pane).toBeVisible();
+  const held = queue.locator("[data-queue-held]");
+  await expect(held).toContainText("앞 항목이 중단되어 기다리고 있습니다", { timeout: 15000 });
+  let queueReads = 0;
+  const countQueue = (req: { url(): string }) => { if (new URL(req.url()).pathname.endsWith("/queue")) queueReads++; };
+  page.on("request", countQueue);
+  await page.waitForTimeout(6000);
+  page.off("request", countQueue);
+  expect(queueReads).toBe(0);
+  expect((await queued()).map((q) => q.text)).toEqual(["재시작 뒤 후속 요청", "뒤에 기다리는 요청"]);
+  await shot("desktop-queue-held.png");
+  await page.setViewportSize(MOBILE);
+  await expect(held).toBeVisible();
+  await shot("mobile-queue-held.png");
+  await page.setViewportSize(DESKTOP);
   await stopped.getByRole("button", { name: /다시 보내기/ }).click();
-  await expect.poll(async () => (await queued()).length, { timeout: 30000 }).toBe(0);
+  await expect.poll(async () => (await queued()).length, { timeout: 90000 }).toBe(0);
   await expect(queue).toBeHidden({ timeout: 15000 });
   await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" }).first()).toBeVisible({ timeout: 30000 });
+  await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "뒤에 기다리는 요청" }).first()).toBeVisible({ timeout: 60000 });
   await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 60000 });
 
   // 2. Daemon outage behind the running Gateway.
   const indicator = page.locator("[data-stream-status]");
   await expect(indicator).toHaveAttribute("data-stream-status", "open");
   const streams: string[] = [];
+  const probes: number[] = [];
   page.on("request", (req) => {
-    if (new URL(req.url()).pathname === "/api/events") streams.push(req.url());
+    const path = new URL(req.url()).pathname;
+    if (path === "/api/events") streams.push(req.url());
+    if (path === "/api/state" && req.resourceType() === "fetch") probes.push(Date.now());
   });
   dev("stop-daemon");
   try {
     const banner = page.getByRole("status").filter({ hasText: "Daemon 연결이 끊겼습니다." });
     await expect(banner).toBeVisible({ timeout: 20000 });
     await expect(indicator).toHaveAttribute("data-stream-status", "reconnecting");
-    // Backing off: retries are spaced, not a tight loop.
-    await page.waitForTimeout(5000);
-    expect(streams.length).toBeLessThanOrEqual(3);
+    // Backing off: during the outage only probes go out (no stream), and
+    // they are spaced 0.5–1 s, 1–2 s, 2–4 s …, not a tight loop.
+    const from = probes.length;
+    const streamsFrom = streams.length;
+    await page.waitForTimeout(6000);
+    const during = probes.slice(from);
+    expect(during.length).toBeGreaterThanOrEqual(1);
+    expect(during.length).toBeLessThanOrEqual(4);
+    for (let i = 1; i < during.length; i++) expect(during[i] - during[i - 1]).toBeGreaterThanOrEqual(400);
+    expect(streams.length).toBe(streamsFrom);
     await shot("desktop-reconnecting.png");
     await page.setViewportSize(MOBILE);
     await expect(banner).toBeVisible();
