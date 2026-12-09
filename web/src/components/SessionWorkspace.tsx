@@ -65,7 +65,8 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
 
   const forest = useMemo(() => getSessionForest(sessions), [sessions]);
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-  const split = Boolean(layout.right);
+  // Mobile never shows two panes, so it has no focus frame either.
+  const split = Boolean(layout.right) && !mobile;
   const focused = !split || layout.focused === pane;
   const state = getPane(layout, pane) ?? layout.left;
 
@@ -102,7 +103,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
       onFocusCapture={focusThis}
       className={cn(
         "relative flex flex-col h-full min-w-0 bg-bg",
-        split && focused && "after:pointer-events-none after:absolute after:inset-0 after:ring-1 after:ring-inset after:ring-accent/30 after:z-10",
+        split && focused && "after:pointer-events-none after:absolute after:inset-0 after:ring-1 after:ring-inset after:ring-accent/45 after:z-10",
       )}
     >
       <PaneTabStrip

@@ -49,6 +49,8 @@ import { Button, CountBadge, Input } from "../ui/primitives";
 
 /** Deeper sub-agent levels stop indenting after this many steps. */
 const MAX_INDENT_DEPTH = 3;
+/** One indent step puts a child's guide line under its parent's chevron. */
+const INDENT_STEP = 16;
 
 type SidebarRow =
   | { kind: "project"; key: string; project: Project; rootCount: number; running: number; pending: number; collapsed: boolean }
@@ -564,7 +566,7 @@ function SessionItemRow({
   // A collapsed parent still surfaces its subtree's requests and runs.
   const pending = pendingOf(s) + (expanded ? 0 : stats.pending);
   const hiddenRunning = expanded ? 0 : stats.running;
-  const indent = Math.min(depth, MAX_INDENT_DEPTH) * 14;
+  const indent = Math.min(depth, MAX_INDENT_DEPTH) * INDENT_STEP;
 
   return (
     <div
@@ -580,7 +582,7 @@ function SessionItemRow({
             : "text-dim hover:text-text hover:bg-panel2/80 border border-transparent",
       )}
     >
-      {child && <span aria-hidden className="absolute -left-[8px] top-0 bottom-0 w-px bg-border2" />}
+      {child && <span aria-hidden className="absolute -left-[2px] -top-0.5 bottom-0 w-px bg-border2" />}
       {childCount > 0 ? (
         <button
           type="button"

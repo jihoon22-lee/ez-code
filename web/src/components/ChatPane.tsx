@@ -120,6 +120,13 @@ export function ChatPane({
     [project, session.workspace],
   );
   const provider = useMemo(() => providers.find((p) => p.id === session.provider), [providers, session.provider]);
+  // The project name is already shown: a checkout in the project's own folder
+  // reads as its branch (or nothing), other worktrees by their label.
+  const workspaceText = workspace
+    ? workspace.directory.replace(/\/+$/, "").endsWith(`/${project?.name ?? ""}`)
+      ? workspace.branch ?? ""
+      : workspaceLabel(workspace, project?.name)
+    : "";
 
   const cachedInit = useMemo(() => getCachedSessionDetail(session.key), [session.key]);
   const [history, setHistory] = useState<HistoryPage>(() => ({
@@ -904,7 +911,7 @@ export function ChatPane({
                 )}
                 {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
                 {project?.name}
-                {workspace ? ` · ${workspaceLabel(workspace, project?.name)}` : ""}
+                {workspaceText ? ` · ${workspaceText}` : ""}
                 {provider ? ` · ${provider.name}` : ""}
               </div>
             </>

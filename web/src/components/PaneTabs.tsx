@@ -82,9 +82,12 @@ export function PaneTabStrip({
 
   // Keep the active tab in view.
   useEffect(() => {
-    const el = scrollerRef.current?.querySelector<HTMLElement>(`[data-tab-key="${CSS.escape(activeKey)}"]`);
-    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeKey, entries.length]);
+    const frame = requestAnimationFrame(() => {
+      const el = scrollerRef.current?.querySelector<HTMLElement>(`[data-tab-key="${CSS.escape(activeKey)}"]`);
+      el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeKey, entries.length, overflowing]);
 
   const paneLabel = pane === "left" ? "왼쪽" : "오른쪽";
   const menu: (MenuEntry | "separator")[] = active
@@ -106,8 +109,8 @@ export function PaneTabStrip({
   return (
     <div
       className={cn(
-        "h-9 flex items-stretch border-b border-border bg-panel shrink-0 min-w-0",
-        split && !focused && "bg-panel/70",
+        "h-9 flex items-stretch border-b border-border shrink-0 min-w-0 transition-colors",
+        split && !focused ? "bg-bg" : "bg-panel",
       )}
     >
       <div
@@ -121,7 +124,7 @@ export function PaneTabStrip({
           const isActive = entry.key === activeKey;
           const sub = forest.stats(entry.key);
           const pending = pendingOf(s) + sub.pending;
-          const otherPane = mobile && split && entry.pane !== pane;
+          const otherPane = mobile && entry.pane !== pane;
           return (
             <div
               key={entry.key}
@@ -129,7 +132,7 @@ export function PaneTabStrip({
               className={cn(
                 "group/tab relative flex items-center gap-1.5 pl-3 pr-1 min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
                 isActive
-                  ? "bg-bg text-text -mb-px border-b border-b-bg"
+                  ? cn("-mb-px border-b border-b-bg", split && !focused ? "bg-panel2/50 text-dim" : "bg-bg text-text")
                   : cn("text-dim hover:text-text hover:bg-panel2/60", split && !focused && "text-faint"),
               )}
               onAuxClick={(e) => {
@@ -142,15 +145,7 @@ export function PaneTabStrip({
                 if (e.button === 1) e.preventDefault();
               }}
             >
-              {isActive && (
-                <span
-                  aria-hidden
-                  className={cn(
-                    "absolute inset-x-0 top-0 h-[2px]",
-                    focused || !split ? "bg-accent" : "bg-border2",
-                  )}
-                />
-              )}
+              {isActive && (focused || !split) && <span aria-hidden className="absolute inset-x-0 top-0 h-[2px] bg-accent" />}
               <button
                 type="button"
                 role="tab"
@@ -162,7 +157,7 @@ export function PaneTabStrip({
               >
                 <StatusDot session={s} subtreeRunning={sub.running} />
                 <span className={cn("truncate", isActive && "font-medium")}>{s.title || "제목 없는 세션"}</span>
-                {multiProject && (
+                {multiProject && !mobile && (
                   <span className="text-[10.5px] text-faint truncate max-w-[84px] shrink-[2]">{projectNames.get(s.project)}</span>
                 )}
               </button>
