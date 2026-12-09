@@ -21,8 +21,8 @@ export const CONVERSATION_TERMS = {
   selectMode: "메시지 선택",
   copyWhole: "대화 전체 복사 (Markdown)",
   copyWholeTools: "도구 단계 포함해 전체 복사",
-  saveMarkdown: "Markdown 파일로 저장",
-  saveJson: "JSON 파일로 저장 (도구 단계 포함)",
+  saveMarkdown: "Markdown 파일로 내보내기",
+  saveJson: "JSON 파일로 내보내기 (도구 단계 포함)",
   busy: "대화를 불러오는 중입니다",
 } as const;
 
