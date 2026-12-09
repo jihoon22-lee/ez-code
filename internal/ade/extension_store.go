@@ -786,12 +786,19 @@ func splitSkillDocument(doc string) (description, body string) {
 // resolved from {env:NAME} references and the provider's AllowEnv values.
 func effectiveSecrets(c Config, entry map[string]any) []string {
 	out := definitionSecrets(entry)
-	// Provider credentials only: proxies, certificate paths and project IDs
-	// are ordinary values and stay readable in error text.
 	allowed, _ := externalEnvironment(c)
 	for _, kv := range allowed {
-		if key, value, ok := strings.Cut(kv, "="); ok && len(value) >= 3 && credentialEnv.MatchString(key) && !strings.HasSuffix(key, "_URL") && !strings.HasSuffix(key, "_ENDPOINT") {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok || len(value) < 3 {
+			continue
+		}
+		if allowEnvIsSecret(key) {
 			out = append(out, value)
+		} else if u, err := url.Parse(value); err == nil && u.User != nil {
+			// A readable proxy URL can still carry a password.
+			if password, set := u.User.Password(); set && len(password) >= 3 {
+				out = append(out, password)
+			}
 		}
 	}
 	base, _ := mcpProbeEnvironment(c)
@@ -813,6 +820,39 @@ func effectiveSecrets(c Config, entry map[string]any) []string {
 		}
 	}
 	return out
+}
+
+// allowEnvIsSecret decides by name whether a provider variable handed to the
+// probe child is a secret, leaning to "secret". A name with a secret word
+// (KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL(S), AUTH) is a secret
+// unless it names a file, directory or socket (GOOGLE_APPLICATION_CREDENTIALS,
+// *_FILE, *_PATH, *_DIR, SSH_AUTH_SOCK): those hold paths. Otherwise only
+// clearly non-secret kinds stay readable: URLs and endpoints (proxies
+// included), region, project, location, profile, IDs of an organisation or
+// project, and certificate settings. Anything else is scrubbed.
+func allowEnvIsSecret(key string) bool {
+	parts := strings.Split(key, "_")
+	last := parts[len(parts)-1]
+	if key == "GOOGLE_APPLICATION_CREDENTIALS" || slices.Contains([]string{"FILE", "PATH", "DIR", "SOCK"}, last) {
+		return false
+	}
+	for _, part := range parts {
+		switch part {
+		case "KEY", "KEYS", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS", "AUTH":
+			return true
+		}
+	}
+	switch key {
+	case "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS":
+		return false
+	}
+	for _, part := range parts {
+		switch part {
+		case "URL", "ENDPOINT", "REGION", "PROJECT", "LOCATION", "PROFILE", "CERT":
+			return false
+		}
+	}
+	return true
 }
 
 // secretTokens returns a value and each word in it long enough to be a

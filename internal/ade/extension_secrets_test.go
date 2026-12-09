@@ -254,3 +254,37 @@ func TestScrubKeepsOrdinaryWords(t *testing.T) {
 		t.Fatalf("scrub: %q", text)
 	}
 }
+
+// Allow-listed provider variables are secrets by name unless they are a
+// clearly ordinary kind (URL, region, project, path).
+func TestAllowEnvSecretsByName(t *testing.T) {
+	cases := []struct {
+		key, value string
+		secret     bool
+	}{
+		{"AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMIK7MDENGbPxRfiCY", true},
+		{"AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE", true},
+		{"AWS_SESSION_TOKEN", "FwoGZXIvYXdzEBYaDsessiontok", true},
+		{"AZURE_CLIENT_SECRET", "azure-client-secret-value", true},
+		{"OPENAI_API_KEY", "openai-api-key-value-123", true},
+		{"AWS_REGION", "eu-central-1", false},
+		{"HTTPS_PROXY", "http://proxy.internal:8080", false},
+		{"VERTEX_PROJECT", "my-vertex-project", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.key, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			cfg := Config{ID: "p", Profile: t.TempDir(), AllowEnv: []string{tc.key}}
+			text := scrubSecrets("server said: "+tc.value, effectiveSecrets(cfg, map[string]any{"type": "local", "command": []any{"x"}}))
+			if scrubbed := !strings.Contains(text, tc.value); scrubbed != tc.secret {
+				t.Fatalf("%s scrubbed=%v, want %v (%q)", tc.key, scrubbed, tc.secret, text)
+			}
+		})
+	}
+	// A readable proxy URL still has its password scrubbed.
+	t.Setenv("HTTPS_PROXY", "http://user:proxy-pass-123@proxy.internal:8080")
+	cfg := Config{ID: "p", Profile: t.TempDir(), AllowEnv: []string{"HTTPS_PROXY"}}
+	if text := scrubSecrets("proxy-pass-123 via proxy.internal", effectiveSecrets(cfg, map[string]any{"type": "local", "command": []any{"x"}})); strings.Contains(text, "proxy-pass-123") || !strings.Contains(text, "proxy.internal") {
+		t.Fatalf("proxy: %q", text)
+	}
+}
