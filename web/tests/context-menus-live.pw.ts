@@ -624,9 +624,35 @@ test("이 폴더에서 터미널 열기는 새 터미널을 그 폴더에서 시
 
   // A file row: its parent folder, in yet another new terminal.
   await panel.getByRole("tab", { name: "파일", exact: true }).click();
+  // The panel reloads its list as it is shown again. That answer is taken before
+  // the Daemon creates the terminal and delivered only after the creation's own
+  // reload: a late, older list must not take the new terminal away.
   const second = await tabIds();
+  const list = "**/api/workspaces/*/terminals";
+  let staleTaken!: () => void;
+  const taken = new Promise<void>((done) => (staleTaken = done));
+  let releaseStale!: () => void;
+  const released = new Promise<void>((done) => (releaseStale = done));
+  let held = false;
+  await page.route(list, async (route) => {
+    if (route.request().method() === "POST") {
+      await taken;
+      return route.continue();
+    }
+    if (held) return route.continue();
+    held = true;
+    const response = await route.fetch();
+    staleTaken();
+    await released;
+    await route.fulfill({ response });
+  });
   await panel.locator('[data-tree-path="src/app.ts"]').click({ button: "right", position: { x: 40, y: 8 } });
   await menu().getByRole("menuitem", { name: "이 폴더에서 터미널 열기" }).click();
+  await opened(second);
+  const staleDelivered = page.waitForEvent("requestfinished", (request) => request.method() === "GET" && request.url().endsWith("/terminals"));
+  releaseStale();
+  await staleDelivered;
+  await page.unroute(list);
   await expect(panel.locator("[data-terminal-id]")).toHaveCount(2);
   await opened(second);
   await where("[src][Atlas API]");

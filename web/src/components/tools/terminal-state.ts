@@ -119,6 +119,13 @@ export function removeTerminal(view: TerminalView, id: string): TerminalView {
   };
 }
 
+// List answers can arrive out of order (the reload when the panel is shown can land
+// after the one that followed a creation). Only the latest request may replace the view.
+export function latestRequests(): { begin: () => number; isLatest: (request: number) => boolean } {
+  let latest = 0;
+  return { begin: () => ++latest, isLatest: (request) => request === latest };
+}
+
 export function replaceTerminals(view: TerminalView, list: TerminalRecord[]): TerminalView {
   return { terminals: list, activeId: list.some((terminal) => terminal.id === view.activeId) ? view.activeId : list[0]?.id ?? "" };
 }

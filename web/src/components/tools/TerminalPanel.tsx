@@ -18,6 +18,7 @@ import {
   dismissedTerminals,
   dismissFailureAction,
   isEnded,
+  latestRequests,
   removeTerminal,
   replaceTerminals,
   resurfaceFailed,
@@ -415,12 +416,16 @@ export function TerminalPanel({
     }
   }, []);
 
+  // Shared by every workspace this panel shows, so an older workspace's answer is dropped too.
+  const [listRequests] = useState(latestRequests);
   const loadList = useCallback(async () => {
+    const request = listRequests.begin();
     if (!workspaceId) return;
     try {
       const res = await api<{ epoch?: string; terminals?: TerminalRecord[]; items?: TerminalRecord[] }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`,
       );
+      if (!listRequests.isLatest(request)) return;
       if (res.epoch) {
         epochRef.current = res.epoch;
         setEpoch(res.epoch);
@@ -428,9 +433,9 @@ export function TerminalPanel({
       const list = resurfaceFailed(res.terminals ?? res.items ?? []);
       setView((prev) => replaceTerminals(prev, list));
     } catch {
-      setView((prev) => replaceTerminals(prev, []));
+      if (listRequests.isLatest(request)) setView((prev) => replaceTerminals(prev, []));
     }
-  }, [workspaceId]);
+  }, [workspaceId, listRequests]);
 
   useEffect(() => {
     setView({ terminals: [], activeId: "" });

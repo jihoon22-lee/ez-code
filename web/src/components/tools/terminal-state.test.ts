@@ -7,6 +7,7 @@ import {
   dismissFailureAction,
   exitedCleanly,
   isEnded,
+  latestRequests,
   nextActiveId,
   removeTerminal,
   replaceTerminals,
@@ -131,5 +132,34 @@ describe("closeOthersDescription", () => {
   it("mentions ended terminals only when running ones are closed too", () => {
     expect(closeOthersDescription(all, [all[1], all[2]])).toMatch(/종료된 터미널 1개도 함께/);
     expect(closeOthersDescription(all, [all[2]])).toBe("종료된 터미널 1개를 닫습니다.");
+  });
+});
+
+describe("latestRequests", () => {
+  // Observed order: the panel is shown and reloads its list (answered before the
+  // Daemon created the terminal), the creation reloads again and selects the new
+  // terminal, then the first, older answer arrives.
+  it("drops a list answer that arrives after a newer request was made", () => {
+    const lists = latestRequests();
+    const shown = lists.begin();
+    const afterCreate = lists.begin();
+    let view = { terminals: [make("old", "running")], activeId: "old" };
+    expect(lists.isLatest(afterCreate)).toBe(true);
+    view = { ...replaceTerminals(view, [make("new", "running"), make("old", "running")]), activeId: "new" };
+    expect(lists.isLatest(shown)).toBe(false);
+    if (lists.isLatest(shown)) view = replaceTerminals(view, [make("old", "running")]);
+    expect(view.terminals.map((t) => t.id)).toEqual(["new", "old"]);
+    expect(view.activeId).toBe("new");
+  });
+
+  it("keeps each answer when requests do not overlap, and counts per panel", () => {
+    const a = latestRequests();
+    const b = latestRequests();
+    const one = a.begin();
+    expect(a.isLatest(one)).toBe(true);
+    const two = a.begin();
+    expect(a.isLatest(two)).toBe(true);
+    expect(b.isLatest(b.begin())).toBe(true);
+    expect(a.isLatest(two)).toBe(true);
   });
 });
