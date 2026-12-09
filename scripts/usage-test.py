@@ -207,6 +207,67 @@ def imported_history(provider, project, native, workspace, template):
     return keys
 
 
+def manage(key, action):
+    state = daemon_json("/api/state")
+    row = next(s for s in state["sessions"] if s["key"] == key)
+    epoch = next(p for p in state["providers"] if p["id"] == row["provider"])["epoch"]
+    body = {"action": action, "project": row["project"], "workspace": row["workspace"], "epoch": epoch, "generation": state["epoch"]}
+    return daemon_json("/api/sessions/" + quote(key, safe="") + "/manage", body)
+
+
+def project_total(project, tz="UTC"):
+    today = datetime.now(timezone.utc).date()
+    return usage_summary(project["id"], (today - timedelta(days=6)).isoformat(), today.isoformat(), tz)["totals"]
+
+
+def forked_history(provider, project, native, key, expected):
+    """A fork repeats its source's messages with their tokens; they were spent
+    once, so totals stay unchanged until the fork runs a turn of its own."""
+    before = project_total(project)
+    fork = manage(key, "fork")["key"]
+    fid = fork.split("~", 1)[1]
+    copied = [i for i in native.request("GET", native.messages(fid) + "?limit=100&order=desc") if i.get("type") == "assistant"]
+    assert copied and all(native_tokens(i)["input"] > 0 for i in copied), ("Native fork no longer copies usage", copied)
+    wait_until(lambda: coverage_complete(project), timeout=40, message="Fork was not walked")
+    after = project_total(project)
+    assert after["total"] == before["total"] and after["turns"] == before["turns"], (before, after)
+    today = datetime.now(timezone.utc).date()
+    start, end = (today - timedelta(days=6)).isoformat(), today.isoformat()
+    assert fork not in usage_sessions(project["id"], start, end), "Fork shows copied usage as its own"
+    daemon_json("/api/sessions/" + quote(fork, safe="") + "/prompt", {"text": "Fork turn."})
+
+    def own_turn():
+        row = usage_sessions(project["id"], start, end).get(fork)
+        return row and row["turns"] == 1 and row
+    row = wait_until(own_turn, timeout=60, message="Fork's own turn did not reach the ledger")
+    assert same(row, expected) and row["fork"] == key, row
+    after = project_total(project)
+    assert after["total"] == before["total"] + expected["total"] and after["turns"] == before["turns"] + 1, (before, after)
+    print(
+        f"{provider['version']}: fork copied {len(copied)} assistant message(s) with usage; totals unchanged until its own turn "
+        f"(+{expected['total']})",
+        flush=True,
+    )
+    return fork
+
+
+def zones_agree(project):
+    """A window that holds every row in any zone: totals match across zones and
+    equal the sum of the day buckets (no row dropped or counted twice)."""
+    today = datetime.now(timezone.utc).date()
+    start, end = (today - timedelta(days=9)).isoformat(), (today + timedelta(days=1)).isoformat()
+    seen = {}
+    for tz in ("UTC", "Asia/Seoul", "540", "-480", "America/Santiago"):
+        summary = usage_summary(project["id"], start, end, tz)
+        totals = summary["totals"]
+        assert sum(b["total"] for b in summary["buckets"]) == totals["total"], (tz, summary["buckets"])
+        assert len(summary["buckets"]) == 11, (tz, len(summary["buckets"]))
+        seen[tz] = (totals["total"], totals["turns"])
+    assert len(set(seen.values())) == 1, seen
+    seoul = usage_summary(project["id"], start, end, "Asia/Seoul")["buckets"]
+    assert seoul == usage_summary(project["id"], start, end, "540")["buckets"], "IANA and offset zones disagree"
+
+
 def coverage_complete(project):
     today = datetime.now(timezone.utc).date().isoformat()
     c = usage_summary(project["id"], today, today)["coverage"]
@@ -231,6 +292,8 @@ def main():
         keys = imported_history(provider, project, native, workspace, template)
         c = wait_until(lambda: coverage_complete(project), timeout=40, message="Coverage did not reach the total")
         print(f"{provider['version']}: coverage {c['sessionsIngested']}/{c['sessionsTotal']}", flush=True)
+        forked_history(provider, project, native, key, expected)
+        zones_agree(project)
         projects.append(project)
         browser.append({"project": project["id"], "fixture": key, "parent": keys["parent"], "child": keys["child"], "deleted": keys["deleted"]})
         # A browser reads the fixture session's history before the restart.
@@ -252,6 +315,25 @@ def main():
         for key, row in before[project["id"]].items():
             assert same(after.get(key), row), (key, row, after.get(key))
     print("Daemon restart: every session's ledger totals unchanged (no double counting)", flush=True)
+    # A new turn after the restart makes the sweep re-walk the session from its
+    # newest page down to the previously newest message: exactly one turn more.
+    for project, entry in zip(projects, browser):
+        key = entry["fixture"]
+        old = before[project["id"]][key]
+        daemon_json("/api/sessions/" + quote(key, safe="") + "/prompt", {"text": "After restart."})
+
+        def one_more():
+            row = usage_sessions(project["id"], start, end).get(key)
+            return row and row["turns"] == old["turns"] + 1 and row
+        row = wait_until(one_more, timeout=60, message="Turn after restart did not reach the ledger")
+        assert row["total"] == old["total"] * 2 and row["input"] == old["input"] * 2, (old, row)
+        wait_until(lambda: coverage_complete(project), timeout=40, message="Re-walk did not complete")
+        rows = usage_sessions(project["id"], start, end)
+        assert same(rows[key], row), (row, rows[key])
+        for other, kept in before[project["id"]].items():
+            if other != key:
+                assert same(rows.get(other), kept), (other, kept, rows.get(other))
+    print("Re-walk after restart: one new turn added once, every other session unchanged", flush=True)
     fd = os.open(ROOT / "usage-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as output:
         json.dump(browser, output)
