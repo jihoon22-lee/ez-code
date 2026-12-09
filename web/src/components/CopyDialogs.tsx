@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy, FileDown } from "lucide-react";
-import { copyLargeAnyway, formatBytes, saveLargeAsFile, useCopyDialogs } from "../lib/conversation-actions";
+import { copyLargeAnyway, formatBytes, saveLargeAsFile, useCopyDialogs, useCopyStatus } from "../lib/conversation-actions";
 import { Modal } from "../ui/dialog";
 import { Button } from "../ui/primitives";
 
-/** The clipboard fallback and the large-conversation question, shared by every copy action. */
+/**
+ * The clipboard fallback, the large-conversation question, and the live
+ * regions that announce every copy and export result. The regions stay
+ * mounted so screen readers announce text put into them.
+ */
 export function CopyDialogs() {
+  const status = useCopyStatus((s) => s.status);
+  const alert = useCopyStatus((s) => s.alert);
   const fallback = useCopyDialogs((s) => s.fallback);
   const large = useCopyDialogs((s) => s.large);
   const setFallback = useCopyDialogs((s) => s.setFallback);
   const setLarge = useCopyDialogs((s) => s.setLarge);
   const areaRef = useRef<HTMLTextAreaElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"" | "ok" | "failed">("");
 
   useEffect(() => {
-    setCopied(false);
+    setCopied("");
     if (!fallback) return;
     const id = window.setTimeout(() => {
       areaRef.current?.focus();
@@ -34,11 +40,17 @@ export function CopyDialogs() {
     } catch {
       ok = false;
     }
-    setCopied(ok);
+    setCopied(ok ? "ok" : "failed");
   }
 
   return (
     <>
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-copy-status>
+        {status}
+      </div>
+      <div role="alert" aria-atomic="true" className="sr-only" data-copy-alert>
+        {alert}
+      </div>
       <Modal
         open={Boolean(fallback)}
         onOpenChange={(open) => { if (!open) setFallback(null); }}
@@ -57,14 +69,20 @@ export function CopyDialogs() {
           className="w-full max-h-[52dvh] resize-none rounded-lg bg-code-bg border border-border px-3 py-2.5 font-mono text-[12px] leading-relaxed text-text outline-none focus:border-accent"
         />
         <div className="flex items-center justify-between gap-2 mt-3">
-          <span className="text-[11.5px] text-faint tabular-nums">
-            {fallback ? `${fallback.text.length.toLocaleString("ko-KR")}자` : ""}
-          </span>
+          {copied === "failed" ? (
+            <span role="alert" className="text-[11.5px] text-danger">
+              복사하지 못했습니다 · ⌘C 또는 Ctrl+C를 누르세요
+            </span>
+          ) : (
+            <span className="text-[11.5px] text-faint tabular-nums">
+              {fallback ? `${fallback.text.length.toLocaleString("ko-KR")}자` : ""}
+            </span>
+          )}
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => setFallback(null)}>닫기</Button>
             <Button variant="primary" onClick={copySelected}>
-              {copied ? <Check size={13} /> : <ClipboardCopy size={13} />}
-              {copied ? "복사됨" : "다시 복사"}
+              {copied === "ok" ? <Check size={13} /> : <ClipboardCopy size={13} />}
+              {copied === "ok" ? "복사됨" : "다시 복사"}
             </Button>
           </div>
         </div>

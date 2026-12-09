@@ -3,11 +3,13 @@ import { groupMessagesIntoTurns } from "./turn-grouping";
 import {
   EMPTY_SELECTION,
   pruneSelection,
+  rekeySelection,
   selectableKeys,
   selectAll,
   selectedTurns,
   toggleTurn,
   turnsFrom,
+  turnWithQuestion,
 } from "./turn-selection";
 import type { Message } from "./types";
 
@@ -75,5 +77,23 @@ describe("turn selection", () => {
   test("from a turn to the end skips undelivered prompts", () => {
     expect(turnsFrom(turns, "u2").map((t) => t.key)).toEqual(["u2", "a2"]);
     expect(turnsFrom(turns, "missing")).toEqual([]);
+  });
+
+  test("a selected turn whose start arrives with an older page stays selected", () => {
+    // Page 2 begins at a1b; loading page 1 brings a1 in, and the turn's key becomes a1.
+    const before = groupMessagesIntoTurns(messages.slice(2));
+    const sel = toggleTurn(EMPTY_SELECTION, selectableKeys(before), "a1b");
+    const moved = rekeySelection(sel, turns);
+    expect(keys(moved)).toEqual(["a1"]);
+    expect(moved.anchor).toBe("a1");
+    expect(keys(pruneSelection(moved, ordered))).toEqual(["a1"]);
+    expect(rekeySelection(moved, turns)).toBe(moved);
+  });
+
+  test("question and answer: the user turn before the answer, through the answer", () => {
+    expect(turnWithQuestion(turns, "a2").map((t) => t.key)).toEqual(["u2", "a2"]);
+    expect(turnWithQuestion(turns, "a1").map((t) => t.key)).toEqual(["u1", "a1"]);
+    expect(turnWithQuestion(turns.slice(1), "a1").map((t) => t.key)).toEqual(["a1"]);
+    expect(turnWithQuestion(turns, "missing")).toEqual([]);
   });
 });

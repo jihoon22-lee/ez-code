@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -255,68 +255,76 @@ function PendingStatus({
 const STEP_KINDS = new Set(["tool", "shell", "patch", "subtask", "file", "compaction"]);
 
 /**
- * Always-visible copy control of a turn: one click copies plain text, the
- * menu beside it offers Markdown, tool steps and range actions.
+ * Always-visible copy control of a turn: one click copies Markdown, the menu
+ * beside it offers plain text, tool steps and range actions. The result is
+ * announced through the shared status region (CopyDialogs).
  */
 function TurnCopyControl({
   turn,
   workspaceDir,
   surfaces,
   onCopyFromHere,
+  onCopyWithQuestion,
   onStartSelect,
 }: {
   turn: GroupedTurn;
   workspaceDir?: string;
   surfaces: GeneratedSurfaceEntry[];
   onCopyFromHere?: (key: string) => void;
+  onCopyWithQuestion?: (key: string) => void;
   onStartSelect?: (key: string) => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useMemo(() => ({ id: 0 }), []);
-  useEffect(() => () => window.clearTimeout(timer.id), [timer]);
+  const [copied, setCopied] = useState("");
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   const summaries = useMemo<SurfaceSummary[]>(
     () => surfaces.map((s) => ({ message: s.message, title: s.title, kind: s.kind })),
     [surfaces],
   );
   const copy = useCallback(
     (format: CopyFormat) => {
-      void copyTurn(turn, format, { workspaceDir, surfaces: summaries }).then((ok) => {
-        if (!ok) return;
-        setCopied(true);
-        window.clearTimeout(timer.id);
-        timer.id = window.setTimeout(() => setCopied(false), 1400);
+      void copyTurn(turn, format, { workspaceDir, surfaces: summaries }).then((message) => {
+        if (!message) return;
+        setCopied(message);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setCopied(""), 1600);
       });
     },
-    [turn, workspaceDir, summaries, timer],
+    [turn, workspaceDir, summaries],
   );
   const hasSteps = turn.kind === "assistant" && turn.parts.some((p) => STEP_KINDS.has(p.kind));
   const who = turn.kind === "user" ? "내 메시지" : "응답";
   return (
-    <div data-turn-copy className="inline-flex items-center rounded-md select-none text-faint group-hover:text-dim focus-within:text-dim transition-colors">
+    <div
+      data-turn-copy
+      className="inline-flex items-center rounded-md select-none text-faint group-hover:text-dim focus-within:text-dim transition-colors"
+    >
       <button
         type="button"
-        onClick={() => copy("text")}
-        title={`${who}를 텍스트로 복사`}
-        aria-label={copied ? "복사됨" : `${who} 복사`}
-        className="inline-flex items-center gap-1 h-6 pl-1.5 pr-1 rounded-l-md text-[11px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
+        onClick={() => copy("markdown")}
+        title={copied || `${who}를 Markdown으로 복사`}
+        aria-label={`${who} 복사 (Markdown)`}
+        className="inline-flex items-center gap-1 h-6 pointer-coarse:h-[38px] pl-1.5 pr-1 pointer-coarse:pl-2.5 pointer-coarse:pr-2 rounded-l-md text-[11px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
       >
         {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
-        <span aria-live="polite">{copied ? "복사됨" : "복사"}</span>
+        <span className="min-w-[3.6em] text-left">{copied ? "복사됨" : "복사"}</span>
       </button>
       <ActionMenu
         align="end"
         trigger={
           <button
             type="button"
+            data-turn-menu
             aria-label={`${who} 복사 옵션`}
             title="복사 옵션"
-            className="inline-flex items-center justify-center h-6 w-5.5 rounded-r-md hover:text-text hover:bg-panel2 data-[state=open]:bg-panel2 data-[state=open]:text-text cursor-pointer"
+            className="inline-flex items-center justify-center h-6 w-5.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] rounded-r-md hover:text-text hover:bg-panel2 data-[state=open]:bg-panel2 data-[state=open]:text-text cursor-pointer"
           >
             <MoreHorizontal size={13} />
           </button>
         }
         items={turnMenuEntries(copy, {
           hasSteps,
+          onCopyWithQuestion: onCopyWithQuestion && turn.kind === "assistant" ? () => onCopyWithQuestion(turn.key) : undefined,
           onCopyFromHere: onCopyFromHere ? () => onCopyFromHere(turn.key) : undefined,
           onSelect: onStartSelect ? () => onStartSelect(turn.key) : undefined,
         })}
@@ -343,6 +351,7 @@ export const MessageTurn = memo(function MessageTurn({
   onRestoreCheckpoint,
   onSurfaceUpdated,
   onCopyFromHere,
+  onCopyWithQuestion,
   onStartSelect,
 }: {
   turn: GroupedTurn;
@@ -363,6 +372,8 @@ export const MessageTurn = memo(function MessageTurn({
   onSurfaceUpdated: () => void;
   /** Copies this turn and every later one. */
   onCopyFromHere?: (key: string) => void;
+  /** Copies the question this answer replies to with the answer. */
+  onCopyWithQuestion?: (key: string) => void;
   /** Starts selection mode with this turn selected. */
   onStartSelect?: (key: string) => void;
 }) {
@@ -610,7 +621,7 @@ export const MessageTurn = memo(function MessageTurn({
               onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}
             />
           ) : (
-            <div className="flex items-center justify-end gap-1 -mr-1.5 select-none">
+            <div className="flex items-center justify-end gap-1 pointer-coarse:gap-3 -mr-1.5 select-none">
               <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                 {onRetry && message.text && (
                   <button
@@ -709,7 +720,7 @@ export const MessageTurn = memo(function MessageTurn({
           </span>
         ) : null}
         <LiveElapsedBadge active={Boolean(streaming)} />
-        <div className="ml-auto flex items-center gap-1 shrink-0 -mr-1">
+        <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-3 shrink-0 -mr-1">
           {onRetry && (
             <button
               type="button"
@@ -727,6 +738,7 @@ export const MessageTurn = memo(function MessageTurn({
               workspaceDir={workspaceDir}
               surfaces={surfaces}
               onCopyFromHere={onCopyFromHere}
+              onCopyWithQuestion={onCopyWithQuestion}
               onStartSelect={onStartSelect}
             />
           )}
@@ -894,6 +906,7 @@ function ToolOperationCard({
 
   return (
     <div
+      data-tool-card
       className={cn(
         "rounded-lg border overflow-hidden",
         isError ? "bg-danger/8 border-danger/35" : "bg-panel2/45 border-border",

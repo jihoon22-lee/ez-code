@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ClipboardCopy,
   ChevronUp,
+  ListChecks,
   FileDiff,
   GitCompareArrows,
   MessageSquare,
@@ -24,10 +25,14 @@ import {
 import { api, ApiError } from "../lib/api";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
 import {
+  announce,
+  copyConversation,
   copyRange,
   exportCapability,
   exportTurns,
+  SELECT_MODE,
   sessionMenuEntries,
+  useConversationBusy,
   type CopyFormat,
   type TurnContext,
 } from "../lib/conversation-actions";
@@ -51,15 +56,17 @@ import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
 import {
   EMPTY_SELECTION,
   pruneSelection,
+  rekeySelection,
   selectableKeys,
   selectAll,
   selectedTurns,
   toggleTurn,
   turnsFrom,
+  turnWithQuestion,
   type TurnSelection,
 } from "../lib/turn-selection";
 import type { AttentionItem, GeneratedSurfaceEntry, Message, Session } from "../lib/types";
-import { cn, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
+import { cn, formatClockTime, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
 import { StreamText } from "../stream-text";
 import {
   getCachedSessionDetail,
@@ -719,7 +726,7 @@ export function ChatPane({
   const groupedTurnsRef = useRef(groupedTurns);
   groupedTurnsRef.current = groupedTurns;
 
-  const selectableSig = selectableKeys(groupedTurns).join("\n");
+  const selectableSig = selecting ? selectableKeys(groupedTurns).join("\n") : "";
   const orderedKeys = useMemo(() => (selectableSig ? selectableSig.split("\n") : []), [selectableSig]);
   const selectableSet = useMemo(() => new Set(orderedKeys), [orderedKeys]);
   const orderedKeysRef = useRef(orderedKeys);
@@ -729,7 +736,9 @@ export function ChatPane({
     setSelection(EMPTY_SELECTION);
   }, [session.key]);
   useEffect(() => {
-    setSelection((current) => pruneSelection(current, orderedKeys));
+    // A turn's key can move to an earlier message when an older page loads;
+    // follow it before dropping keys that are really gone.
+    setSelection((current) => pruneSelection(rekeySelection(current, groupedTurnsRef.current), orderedKeys));
   }, [orderedKeys]);
 
   const copyContextRef = useRef<TurnContext>({});
@@ -737,19 +746,59 @@ export function ChatPane({
     workspaceDir: workspace?.directory,
     surfaces: surfaces.map((s) => ({ message: s.message, title: s.title, kind: s.kind })),
   };
+  const selectingRef = useRef(selecting);
+  selectingRef.current = selecting;
+  const selectionBarRef = useRef<HTMLDivElement>(null);
+  const selectButtonRef = useRef<HTMLSpanElement>(null);
+  /** Turn whose menu started selection mode; focus returns to its menu button. */
+  const selectOriginRef = useRef("");
+  const focusSoon = (find: () => HTMLElement | null | undefined) => {
+    // After Radix has returned focus to the menu trigger.
+    window.requestAnimationFrame(() => window.setTimeout(() => find()?.focus({ preventScroll: true }), 0));
+  };
   const handleToggleTurn = useCallback((key: string, range: boolean) => {
     setSelection((current) => toggleTurn(current, orderedKeysRef.current, key, range));
   }, []);
   const handleStartSelect = useCallback((key?: string) => {
+    if (selectingRef.current) {
+      // Already selecting: add the turn, keep what was picked.
+      if (key) setSelection((current) => (current.keys.has(key) ? current : toggleTurn(current, selectableKeys(groupedTurnsRef.current), key)));
+      return;
+    }
+    selectOriginRef.current = key ?? "";
     setSelecting(true);
-    setSelection(key ? toggleTurn(EMPTY_SELECTION, orderedKeysRef.current, key) : EMPTY_SELECTION);
+    setSelection(key ? toggleTurn(EMPTY_SELECTION, selectableKeys(groupedTurnsRef.current), key) : EMPTY_SELECTION);
+    announce(`${SELECT_MODE}: 복사할 메시지를 고르세요. Shift를 누르고 고르면 범위가 선택됩니다. Esc로 끝냅니다.`);
+    const scroller = scrollRef.current;
+    focusSoon(() => {
+      const row = key ? scroller?.querySelector<HTMLElement>(`[data-selectable-turn="${CSS.escape(key)}"] [data-selection-checkbox]`) : null;
+      return row ?? scroller?.querySelector<HTMLElement>("[data-selection-checkbox]:not(:disabled)") ?? selectionBarRef.current;
+    });
   }, []);
   const handleCopyFromHere = useCallback((key: string) => {
     void copyRange(turnsFrom(groupedTurnsRef.current, key), "markdown", copyContextRef.current);
   }, []);
+  const handleCopyWithQuestion = useCallback((key: string) => {
+    void copyRange(turnWithQuestion(groupedTurnsRef.current, key), "markdown", copyContextRef.current);
+  }, []);
   const endSelection = useCallback(() => {
+    const active = document.activeElement as HTMLElement | null;
+    // Focus inside the bar or on a checkbox is about to disappear with them.
+    const restore =
+      !active ||
+      active === document.body ||
+      Boolean(selectionBarRef.current?.contains(active)) ||
+      Boolean(active.closest("[data-selection-checkbox]"));
     setSelecting(false);
     setSelection(EMPTY_SELECTION);
+    announce(`${SELECT_MODE}를 끝냈습니다.`);
+    if (!restore) return;
+    const origin = selectOriginRef.current;
+    const scroller = scrollRef.current;
+    focusSoon(() =>
+      (origin ? scroller?.querySelector<HTMLElement>(`[data-turn-key="${CSS.escape(origin)}"] [data-turn-menu]`) : null) ??
+      selectButtonRef.current?.querySelector<HTMLElement>("button"),
+    );
   }, []);
   const copySelection = (format: CopyFormat) => {
     void copyRange(selectedTurns(groupedTurns, selection), format, copyContextRef.current).then((ok) => {
@@ -771,6 +820,7 @@ export function ChatPane({
     return () => window.removeEventListener("keydown", onKey);
   }, [selecting, focused, endSelection]);
   const exportReady = exportCapability(features, Boolean(provider?.health.api) && !session.offline);
+  const exportBusy = useConversationBusy((s) => Boolean(s.busy[session.key]));
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
   const checkpointByUserTurn = useMemo(() => {
@@ -1058,14 +1108,27 @@ export function ChatPane({
             <GitCompareArrows size={13} />
             <span className="hidden @lg/pane:inline">협업</span>
           </Button>
+          <span ref={selectButtonRef} className="contents">
+          <Button
+            size="xs"
+            variant={selecting ? "secondary" : "ghost"}
+            aria-pressed={selecting}
+            onClick={() => (selecting ? endSelection() : handleStartSelect())}
+            title={selecting ? `${SELECT_MODE} 끝내기` : "복사할 메시지를 골라서 복사"}
+            data-select-mode
+          >
+            <ListChecks size={13} />
+            <span>선택</span>
+          </Button>
+          </span>
           <ActionMenu
             align="end"
-            header={exportReady.available ? undefined : exportReady.reason}
-            items={sessionMenuEntries(session.key, exportReady, { onSelect: () => handleStartSelect() })}
+            header={!exportReady.available ? exportReady.reason : exportBusy ? "대화를 불러오는 중입니다…" : undefined}
+            items={sessionMenuEntries(session.key, exportReady, { busy: exportBusy })}
             trigger={
               <Button
                 size="xs"
-                variant={selecting ? "secondary" : "ghost"}
+                variant="ghost"
                 title="대화 복사·내보내기"
                 aria-label="대화 복사·내보내기"
                 data-conversation-actions
@@ -1100,6 +1163,9 @@ export function ChatPane({
                 e.preventDefault();
                 jumpToSearchMatch(e.shiftKey ? searchCursor - 1 : searchCursor + 1);
               } else if (e.key === "Escape") {
+                // One Esc closes the search only, not selection mode as well.
+                e.preventDefault();
+                e.stopPropagation();
                 setSearchOpen(false);
                 setSearchQuery("");
               }
@@ -1330,6 +1396,7 @@ export function ChatPane({
                     onRestoreCheckpoint={running ? undefined : handleRequestRestore}
                     onSurfaceUpdated={handleSurfaceUpdated}
                     onCopyFromHere={handleCopyFromHere}
+                    onCopyWithQuestion={handleCopyWithQuestion}
                     onStartSelect={handleStartSelect}
                   />
                 );
@@ -1346,18 +1413,16 @@ export function ChatPane({
                       transform: `translateY(${vRow.start}px)`,
                     }}
                   >
-                    {selecting ? (
-                      <SelectableTurn
-                        turnKey={turn.key}
-                        selected={selection.keys.has(turn.key)}
-                        selectable={selectableSet.has(turn.key)}
-                        onToggle={handleToggleTurn}
-                      >
-                        {content}
-                      </SelectableTurn>
-                    ) : (
-                      content
-                    )}
+                    <SelectableTurn
+                      turnKey={turn.key}
+                      selecting={selecting}
+                      selected={selecting && selection.keys.has(turn.key)}
+                      selectable={selecting && selectableSet.has(turn.key)}
+                      label={selecting ? checkboxLabel(turn) : ""}
+                      onToggle={handleToggleTurn}
+                    >
+                      {content}
+                    </SelectableTurn>
                   </div>
                 );
               })}
@@ -1397,13 +1462,16 @@ export function ChatPane({
 
       {selecting && (
         <SelectionBar
+          ref={selectionBarRef}
           count={selection.keys.size}
           total={orderedKeys.length}
-          onCopy={() => copySelection("text")}
-          onCopyMarkdown={() => copySelection("markdown")}
+          partial={Boolean(olderCursor)}
+          onCopyWhole={exportReady.available && !exportBusy ? () => void copyConversation(session.key) : undefined}
+          onCopy={() => copySelection("markdown")}
+          onCopyText={() => copySelection("text")}
           onExport={exportSelection}
           onSelectAll={() => setSelection(selectAll(orderedKeys))}
-          onCancel={endSelection}
+          onDone={endSelection}
         />
       )}
 
@@ -1468,4 +1536,15 @@ export function ChatPane({
       />
     </div>
   );
+}
+
+/** Distinct accessible name of a turn's selection checkbox. */
+function checkboxLabel(turn: GroupedTurn): string {
+  const lead = (text: string) => {
+    const line = text.replace(/\s+/g, " ").trim();
+    return line.length > 20 ? `${line.slice(0, 20)}…` : line;
+  };
+  if (turn.kind === "user") return `내 메시지 선택: ${lead(turn.message.text) || "첨부"}`;
+  const time = turn.created ? ` · ${formatClockTime(turn.created)}` : "";
+  return `응답 선택${time}: ${lead(turn.text) || "작업 단계"}`;
 }

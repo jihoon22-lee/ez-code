@@ -46,6 +46,30 @@ export function selectAll(ordered: string[]): TurnSelection {
   return { keys: new Set(ordered), anchor: ordered[ordered.length - 1] ?? "" };
 }
 
+/**
+ * Moves keys that vanished to the turn that now holds that message. An
+ * assistant turn's key is its first message's ID, so it changes when an older
+ * page brings the turn's start into view; the turn stays selected.
+ */
+export function rekeySelection(selection: TurnSelection, turns: GroupedTurn[]): TurnSelection {
+  if (selection.keys.size === 0 && !selection.anchor) return selection;
+  const present = new Set(turns.map((t) => t.key));
+  const owner = (key: string) => {
+    if (!key || present.has(key)) return key;
+    const turn = turns.find((t) => (t.kind === "user" ? t.id === key : t.messageIds.includes(key)));
+    return turn ? turn.key : key;
+  };
+  let changed = false;
+  const keys = new Set<string>();
+  for (const key of selection.keys) {
+    const next = owner(key);
+    if (next !== key) changed = true;
+    keys.add(next);
+  }
+  const anchor = owner(selection.anchor);
+  return changed || anchor !== selection.anchor ? { keys, anchor } : selection;
+}
+
 /** Drops keys of turns that are gone or no longer selectable. */
 export function pruneSelection(selection: TurnSelection, ordered: string[]): TurnSelection {
   const present = new Set(ordered);
@@ -62,6 +86,23 @@ export function pruneSelection(selection: TurnSelection, ordered: string[]): Tur
 /** The selected turns in transcript order. */
 export function selectedTurns(turns: GroupedTurn[], selection: TurnSelection): GroupedTurn[] {
   return turns.filter((t) => selection.keys.has(t.key) && isExportableTurn(t));
+}
+
+/**
+ * "질문과 함께 복사": the user turn this answer replies to, through this turn.
+ * Without an earlier question in the loaded turns it is just this turn.
+ */
+export function turnWithQuestion(turns: GroupedTurn[], key: string): GroupedTurn[] {
+  const index = turns.findIndex((t) => t.key === key);
+  if (index < 0) return [];
+  let start = index;
+  for (let i = index - 1; i >= 0; i--) {
+    if (turns[i].kind === "user") {
+      start = i;
+      break;
+    }
+  }
+  return turns.slice(start, index + 1).filter(isExportableTurn);
 }
 
 /** "여기부터 끝까지": this turn and every later exportable turn. */
