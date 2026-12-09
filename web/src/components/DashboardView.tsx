@@ -10,9 +10,12 @@ import {
   Plus,
   Server,
   Settings2,
+  Workflow,
 } from "lucide-react";
+import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
+import { getSessionForest, isLiveRunning, pendingOf, runningRoots, type SessionForest } from "../lib/session-forest";
 import type { Session } from "../lib/types";
-import { cn, formatRelativeTime, isRunningStatus, shortPath, statusMeta, workspaceLabel } from "../lib/utils";
+import { cn, formatRelativeTime, shortPath, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useUI } from "../store/ui-store";
 import { Badge, Button, EmptyState } from "../ui/primitives";
@@ -38,8 +41,12 @@ export function DashboardView() {
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
 
+  // Counts and lists are about root sessions; a root runs when it or one of
+  // its sub-agents runs. Request counts stay the real number of requests.
+  const forest = useMemo(() => getSessionForest(sessions), [sessions]);
   const activeSessions = useMemo(() => sessions.filter((s) => !s.archived), [sessions]);
-  const runningSessions = useMemo(() => activeSessions.filter((s) => isRunningStatus(s.status)), [activeSessions]);
+  const activeRoots = useMemo(() => forest.roots.filter((s) => !s.archived), [forest]);
+  const runningSessions = useMemo(() => runningRoots(forest).filter((s) => !s.archived), [forest]);
   const attentionSessions = useMemo(
     () => activeSessions.filter((s) => s.attention.permissions + s.attention.questions > 0),
     [activeSessions],
@@ -108,7 +115,8 @@ export function DashboardView() {
                 session={s}
                 projectName={projectMap.get(s.project)?.name ?? s.project}
                 providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                onOpen={() => openSession(s.key)}
+                forest={forest}
+                onOpen={(target) => openSession(s.key, target)}
               />
             ))}
           </div>
@@ -127,7 +135,7 @@ export function DashboardView() {
             <div className="flex flex-wrap items-center gap-2 mt-1 text-[12px] text-dim tabular-nums">
               <span>프로젝트 {projects.length}</span>
               <span>·</span>
-              <span>세션 {activeSessions.length}</span>
+              <span>세션 {activeRoots.length}</span>
               <span>·</span>
               <button
                 type="button"
@@ -207,7 +215,8 @@ export function DashboardView() {
                   session={s}
                   projectName={projectMap.get(s.project)?.name ?? s.project}
                   providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                  onOpen={() => openSession(s.key)}
+                  forest={forest}
+                  onOpen={(target) => openSession(s.key, target)}
                 />
               ))}
             </div>
@@ -231,9 +240,11 @@ export function DashboardView() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {projects.map((p) => {
-                const pSessions = activeSessions.filter((s) => s.project === p.id);
-                const pRunning = pSessions.filter((s) => isRunningStatus(s.status)).length;
-                const pPending = pSessions.reduce((a, s) => a + s.attention.permissions + s.attention.questions, 0);
+                const pSessions = activeRoots.filter((s) => s.project === p.id);
+                const pRunning = runningSessions.filter((s) => s.project === p.id).length;
+                const pPending = activeSessions
+                  .filter((s) => s.project === p.id)
+                  .reduce((a, s) => a + s.attention.permissions + s.attention.questions, 0);
                 const pErrors = pSessions.filter((s) => s.status === "failed").length;
                 const lastUpdated = pSessions[0]?.updated;
 
@@ -310,7 +321,7 @@ export function DashboardView() {
         {projects.length > 0 && (
           <section className="space-y-2.5">
             <h2 className="text-[12px] font-semibold uppercase tracking-wider text-faint">최근 세션</h2>
-            {activeSessions.length === 0 ? (
+            {activeRoots.length === 0 ? (
               <EmptyState
                 icon={<MessageSquarePlus size={18} />}
                 title="첫 세션을 시작해 보세요"
@@ -323,13 +334,14 @@ export function DashboardView() {
               />
             ) : (
               <div className="space-y-1.5">
-                {activeSessions.slice(0, 10).map((s) => (
+                {activeRoots.slice(0, 10).map((s) => (
                   <SessionRowCard
                     key={s.key}
                     session={s}
                     projectName={projectMap.get(s.project)?.name ?? s.project}
                     providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                    onOpen={() => openSession(s.key)}
+                    forest={forest}
+                    onOpen={(target) => openSession(s.key, target)}
                   />
                 ))}
               </div>
@@ -345,31 +357,38 @@ function SessionRowCard({
   session,
   projectName,
   providerName,
+  forest,
   onOpen,
 }: {
   session: Session;
   projectName: string;
   providerName: string;
-  onOpen: () => void;
+  forest: SessionForest;
+  onOpen: (target?: OpenTarget) => void;
 }) {
   const meta = statusMeta(session.status, session.offline);
-  const pending = session.attention.permissions + session.attention.questions;
+  const sub = forest.stats(session.key);
+  const pending = pendingOf(session) + sub.pending;
+  const parentKey = forest.parentOf.get(session.key);
+  const parent = parentKey ? forest.byKey.get(parentKey) : undefined;
+  const running = isLiveRunning(session) || sub.running > 0;
 
   return (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={(e) => onOpen(targetFromPointer(e))}
+      onAuxClick={(e) => {
+        if (e.button === 1) onOpen("other");
+      }}
+      title="⌘/Ctrl 클릭: 다른 패널에 열기"
       className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg bg-panel border border-border hover:border-border2 hover:bg-panel2/60 transition-colors text-left cursor-pointer"
     >
-      <span
-        className={cn(
-          "h-2 w-2 rounded-full shrink-0",
-          meta.dotClass,
-          isRunningStatus(session.status) && !session.offline && "ez-living-dot",
-        )}
-      />
+      <span className={cn("h-2 w-2 rounded-full shrink-0", running ? "bg-status-running ez-living-dot" : meta.dotClass)} />
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-text truncate">{session.title || "제목 없는 세션"}</div>
+        <div className="text-[13px] font-medium text-text truncate">
+          {parent && <span className="text-dim font-normal">{parent.title || "제목 없는 세션"} › 서브에이전트 · </span>}
+          {session.title || "제목 없는 세션"}
+        </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-faint mt-0.5">
           <span className="text-dim">{projectName}</span>
           <span>·</span>
@@ -378,6 +397,15 @@ function SessionRowCard({
             <>
               <span>·</span>
               <span className="font-mono truncate max-w-[200px]">{session.model}</span>
+            </>
+          )}
+          {sub.count > 0 && (
+            <>
+              <span>·</span>
+              <span className={cn("inline-flex items-center gap-1", sub.running > 0 && "text-status-running")}>
+                <Workflow size={11} />
+                {sub.running > 0 ? `서브에이전트 ${sub.running}/${sub.count} 실행 중` : `서브에이전트 ${sub.count}`}
+              </span>
             </>
           )}
         </div>

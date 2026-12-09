@@ -402,3 +402,8 @@ export function layoutFromV4(state: Record<string, unknown>): PaneLayout {
     views: {},
   });
 }
+
+/** ⌘/Ctrl-click or middle-click opens in the other pane. */
+export function targetFromPointer(e: { ctrlKey?: boolean; metaKey?: boolean; button?: number }): OpenTarget | undefined {
+  return e.ctrlKey || e.metaKey || e.button === 1 ? "other" : undefined;
+}

@@ -56,6 +56,7 @@ import {
   retryPrompt,
   usePendingPrompts,
 } from "../store/pending-prompts";
+import { renameSession } from "../store/session-actions";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -97,12 +98,13 @@ const EMPTY_ATTENTION: AttentionItem[] = [];
 
 export function ChatPane({
   session,
+  parent,
   focused,
-  onFocus,
 }: {
   session: Session;
+  /** Set when this pane shows a sub-agent session of `parent`. */
+  parent?: Session;
   focused: boolean;
-  onFocus: () => void;
 }) {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
@@ -152,7 +154,9 @@ export function ChatPane({
   const [diffReviewOpen, setDiffReviewOpen] = useState(false);
 
   // Inline title rename state
-  const [editingTitle, setEditingTitle] = useState(false);
+  const editingTitle = useUI((s) => s.renamingKey === session.key);
+  const stopRename = useUI((s) => s.stopRename);
+  const startRename = useUI((s) => s.startRename);
   const [titleDraft, setTitleDraft] = useState(session.title);
 
   // In-chat search state (Cmd/Ctrl+F)
@@ -739,36 +743,14 @@ export function ChatPane({
     }
   }
 
-  // Inline session rename
+  // Inline session rename (started from the context bar, a tab or a menu)
   useEffect(() => {
-    setEditingTitle(false);
     setTitleDraft(session.title);
-  }, [session.key, session.title]);
+  }, [session.key, session.title, editingTitle]);
 
   async function saveSessionTitle(e: React.FormEvent) {
     e.preventDefault();
-    const next = titleDraft.trim();
-    if (!next || next === session.title || !provider) {
-      setEditingTitle(false);
-      return;
-    }
-    try {
-      await api(`/api/sessions/${encodeURIComponent(session.key)}/manage`, {
-        method: "POST",
-        body: {
-          action: "rename",
-          title: next,
-          project: session.project,
-          workspace: session.workspace,
-          epoch: provider.epoch,
-          generation,
-        },
-      });
-      setEditingTitle(false);
-      toast("세션 이름을 변경했습니다", "success");
-    } catch (err) {
-      toast("이름 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
-    }
+    if (await renameSession(session, titleDraft)) stopRename();
   }
 
   // In-chat search matches & Cmd/Ctrl+F shortcut
@@ -880,73 +862,61 @@ export function ChatPane({
   const pendingPlanCount = plan.items.filter((i) => !i.done).length;
 
   return (
-    <div
-      data-session-key={session.key}
-      onMouseDown={onFocus}
-      className={cn(
-        "flex flex-col h-full min-w-0 bg-bg relative",
-        focused && "ring-1 ring-inset ring-accent/25",
-      )}
-    >
-      {/* Compact Single-Row Session Header (44px) */}
-      <div className="h-11 px-3 border-b border-border bg-panel/70 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={cn(
-              "h-2 w-2 rounded-full shrink-0",
-              meta.dotClass,
-              running && !session.offline && "ez-living-dot",
-            )}
-            title={meta.label}
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {editingTitle ? (
-                <form onSubmit={saveSessionTitle} className="flex items-center gap-1 min-w-0">
-                  <input
-                    value={titleDraft}
-                    onChange={(e) => setTitleDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Escape") setEditingTitle(false); }}
-                    onBlur={(e) => {
-                      if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) {
-                        setEditingTitle(false);
-                      }
-                    }}
-                    autoFocus
-                    className="h-6 px-1.5 rounded bg-bg border border-accent text-[12.5px] font-semibold text-text outline-none w-40 sm:w-56"
-                  />
-                  <button
-                    type="submit"
-                    onMouseDown={(e) => e.preventDefault()}
-                    aria-label="제목 저장"
-                    className="h-6 w-6 inline-flex items-center justify-center rounded bg-accent/15 text-accent cursor-pointer"
-                  >
-                    <Check size={12} />
-                  </button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => { setTitleDraft(session.title); setEditingTitle(true); }}
-                  title="클릭하여 세션 이름 편집"
-                  className="group/title inline-flex items-center gap-1 min-w-0 text-left cursor-pointer"
-                >
-                  <span className="text-[13px] font-semibold text-text truncate">{session.title || "제목 없는 세션"}</span>
-                  <Pencil size={11} className="text-faint sm:opacity-0 sm:group-hover/title:opacity-100 shrink-0" />
-                </button>
-              )}
-              <Badge className={cn("hidden sm:inline-flex text-[10.5px]", meta.badgeClass)}>{meta.label}</Badge>
-            </div>
-            <div className="text-[10px] sm:text-[10.5px] text-faint truncate">
-              {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
-              {project?.name}
-              {workspace ? ` · ${workspaceLabel(workspace, project?.name)}` : ""}
-              {provider ? ` · ${provider.name}` : ""}
-            </div>
-          </div>
+    <div data-session-key={session.key} className="flex flex-col h-full min-w-0 bg-bg relative">
+      {/* Slim context bar: the title lives in the tab; this bar holds the
+          session's status, where it runs and the session-scoped actions. */}
+      <div className="h-9 px-3 border-b border-border bg-panel/40 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {editingTitle ? (
+            <form onSubmit={saveSessionTitle} className="flex items-center gap-1 min-w-0 flex-1">
+              <input
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Escape") stopRename(); }}
+                onBlur={(e) => {
+                  if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) stopRename();
+                }}
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="세션 이름"
+                className="h-6.5 px-2 rounded-md bg-bg border border-accent text-[12.5px] font-medium text-text outline-none w-full max-w-[320px] min-w-0"
+              />
+              <button
+                type="submit"
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="제목 저장"
+                className="h-6.5 w-6.5 inline-flex items-center justify-center rounded-md bg-accent/15 text-accent cursor-pointer shrink-0"
+              >
+                <Check size={12} />
+              </button>
+            </form>
+          ) : (
+            <>
+              <Badge className={cn("text-[10.5px]", meta.badgeClass)}>
+                <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && !session.offline && "ez-living-dot")} />
+                {meta.label}
+              </Badge>
+              <div className="text-[11px] text-faint truncate min-w-0" title={workspace?.directory}>
+                {parent && (
+                  <span className="text-dim">
+                    서브에이전트 · <span className="text-text/80">{session.title || "제목 없는 세션"}</span> ·{" "}
+                  </span>
+                )}
+                {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
+                {project?.name}
+                {workspace ? ` · ${workspaceLabel(workspace, project?.name)}` : ""}
+                {provider ? ` · ${provider.name}` : ""}
+              </div>
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
+          {!editingTitle && (
+            <Button size="xs" variant="ghost" onClick={() => startRename(session.key)} title="세션 이름 변경" aria-label="세션 이름 변경">
+              <Pencil size={12} />
+            </Button>
+          )}
           <Button
             size="xs"
             variant={searchOpen ? "secondary" : "ghost"}

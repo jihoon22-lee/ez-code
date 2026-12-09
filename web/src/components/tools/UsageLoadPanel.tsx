@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, Cpu, RefreshCw, Server } from "lucide-react";
 import { api } from "../../lib/api";
+import { targetFromPointer } from "../../lib/pane-layout";
 import type { ProjectUsageResponse } from "../../lib/types";
 import { cn, formatKiB, formatTokens, statusMeta } from "../../lib/utils";
 import { useUI } from "../../store/ui-store";
@@ -64,7 +65,8 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
                     <button
                       key={s.key}
                       type="button"
-                      onClick={() => openSession(s.key)}
+                      onClick={(e) => openSession(s.key, targetFromPointer(e))}
+                      onAuxClick={(e) => { if (e.button === 1) openSession(s.key, "other"); }}
                       className="w-full text-left rounded-lg bg-panel2/60 border border-border hover:border-border2 p-2.5 space-y-1 cursor-pointer transition-colors"
                     >
                       <div className="flex items-center justify-between gap-2">

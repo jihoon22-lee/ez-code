@@ -1,12 +1,36 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import {
+  activateTab as activateTabIn,
+  canSplit as canSplitLayout,
+  closeOtherTabs as closeOtherTabsIn,
+  closePane as closePaneIn,
+  closeTab as closeTabIn,
+  EMPTY_LAYOUT,
+  focusedView,
+  focusPane,
+  moveTabToOtherPane as moveTabIn,
+  openTab,
+  pickSplitCandidate,
+  pruneLayout,
+  rehomeTabs,
+  selectView,
+  splitPane as splitPaneIn,
+  toggleSplit,
+  type OpenTarget,
+  type PaneId,
+  type PaneLayout,
+} from "../lib/pane-layout";
+import { getSessionForest } from "../lib/session-forest";
+import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
+import { useAppStore } from "./app-store";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection";
 export type CollectionFilter = "running" | "attention" | "pinned";
 export type SidebarFilter = "all" | "archived";
-export type FocusedPane = "left" | "right";
+export type FocusedPane = PaneId;
 
 export interface FileFocusTarget {
   workspaceId: string;
@@ -43,33 +67,51 @@ interface UIState {
   setTerminalDockedBottom: (docked: boolean) => void;
   toggleTerminalDockedBottom: () => void;
 
-  // Navigation & split-pane sessions
+  // Navigation & per-pane session tabs (see lib/pane-layout.ts)
   mainView: MainView;
   collection: CollectionFilter;
   draftProjectId: string;
-  openTabs: string[];
-  splitMode: boolean;
-  focusedPane: FocusedPane;
-  activeSessionLeft: string;
-  activeSessionRight: string;
+  layout: PaneLayout;
+  /** Session whose title is being edited inline (tab double-click, rename action). */
+  renamingKey: string;
   openOverview: () => void;
   openCollection: (kind: CollectionFilter) => void;
   openDraftSession: (projectId?: string) => void;
   openProviders: () => void;
-  openSession: (key: string, pane?: FocusedPane) => void;
+  /**
+   * Opens a session. Sub-agent sessions open inside their root's tab. A
+   * session already shown in a pane is focused there, never duplicated.
+   */
+  openSession: (key: string, target?: OpenTarget) => void;
+  /** Mobile "대화": back to the open tabs, or the draft when none. */
+  showConversation: () => void;
+  activateTab: (pane: PaneId, key: string) => void;
   closeTab: (key: string) => void;
-  setFocusedPane: (pane: FocusedPane) => void;
+  closeOtherTabs: (pane: PaneId, key: string) => void;
+  moveTabToOtherPane: (key: string) => void;
+  splitPane: () => void;
+  closePane: (pane: PaneId) => void;
+  setFocusedPane: (pane: PaneId) => void;
   toggleSplitMode: () => void;
+  /** Shows a sub-agent session inside the root's tab (null = 메인). */
+  selectSubAgent: (rootKey: string, childKey: string | null) => void;
+  startRename: (key: string) => void;
+  stopRename: () => void;
+  /** Drops persisted keys of sessions missing from an authoritative snapshot. */
+  pruneSessions: (existing: string[]) => void;
 
   // Sidebar search, filters, pins & collapse
   sidebarQuery: string;
   sidebarFilter: SidebarFilter;
   collapsedProjects: Record<string, boolean>;
   pinnedSessions: Record<string, boolean>;
+  /** Parent sessions whose sub-agent rows are expanded in the sidebar. */
+  expandedSessions: Record<string, boolean>;
   setSidebarQuery: (q: string) => void;
   setSidebarFilter: (f: SidebarFilter) => void;
   toggleProjectCollapsed: (projectId: string) => void;
   togglePinSession: (key: string) => void;
+  toggleSessionExpanded: (key: string) => void;
 
   // Right sidebar workspace override & file/diff jump
   workspaceByProject: Record<string, string>;
@@ -192,11 +234,8 @@ export const useUI = create<UIState>()(
       mainView: "overview",
       collection: "running",
       draftProjectId: "",
-      openTabs: [],
-      splitMode: false,
-      focusedPane: "left",
-      activeSessionLeft: "",
-      activeSessionRight: "",
+      layout: EMPTY_LAYOUT,
+      renamingKey: "",
 
       openOverview: () => set({ mainView: "overview", mobileNavOpen: false, mobileToolsOpen: false }),
       openCollection: (collection) => set({ mainView: "collection", collection, mobileNavOpen: false, mobileToolsOpen: false }),
@@ -209,66 +248,80 @@ export const useUI = create<UIState>()(
         })),
       openProviders: () => set({ mainView: "providers", settingsOpen: false, mobileNavOpen: false, mobileToolsOpen: false }),
 
-      openSession: (key, pane) =>
+      openSession: (key, target) =>
         set((s) => {
-          const tabs = s.openTabs.includes(key) ? s.openTabs : [...s.openTabs, key];
-          const wantsRightSplit = pane === "right" && Boolean(s.activeSessionLeft) && s.activeSessionLeft !== key;
-          const targetPane: FocusedPane = pane ?? (s.splitMode ? s.focusedPane : "left");
-          if (targetPane === "right" && (s.splitMode || wantsRightSplit)) {
-            return {
-              mainView: "session",
-              openTabs: tabs,
-              splitMode: true,
-              activeSessionRight: key,
-              focusedPane: "right",
-              mobileNavOpen: false,
-            };
-          }
-          return {
-            mainView: "session",
-            openTabs: tabs,
-            activeSessionLeft: key,
-            focusedPane: "left",
-            mobileNavOpen: false,
-          };
+          if (!key) return s;
+          const forest = getSessionForest(useAppStore.getState().sessions);
+          const root = forest.rootOf(key);
+          const layout = openTab(s.layout, root, { target, child: root === key ? null : key });
+          return { mainView: "session", layout, mobileNavOpen: false };
         }),
-
+      showConversation: () =>
+        set((s) =>
+          s.layout.left.tabs.length > 0
+            ? { mainView: "session", mobileNavOpen: false, mobileToolsOpen: false }
+            : { mainView: "draft", mobileNavOpen: false, mobileToolsOpen: false },
+        ),
+      activateTab: (pane, key) => set((s) => ({ layout: activateTabIn(s.layout, pane, key), mainView: "session" })),
       closeTab: (key) =>
         set((s) => {
-          const openTabs = s.openTabs.filter((t) => t !== key);
-          let activeSessionLeft = s.activeSessionLeft;
-          let activeSessionRight = s.activeSessionRight;
-          if (activeSessionLeft === key) {
-            activeSessionLeft = openTabs.find((t) => t !== activeSessionRight) ?? openTabs[0] ?? "";
-          }
-          if (activeSessionRight === key) {
-            activeSessionRight = openTabs.find((t) => t !== activeSessionLeft) ?? "";
-          }
-          const splitMode = s.splitMode && Boolean(activeSessionLeft && activeSessionRight && activeSessionLeft !== activeSessionRight);
-          const mainView = openTabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
-          return { openTabs, activeSessionLeft, activeSessionRight, splitMode, mainView, focusedPane: splitMode ? s.focusedPane : "left" };
+          const layout = closeTabIn(s.layout, key);
+          if (layout === s.layout) return s;
+          const empty = layout.left.tabs.length === 0;
+          return { layout, mainView: empty && s.mainView === "session" ? "overview" : s.mainView };
         }),
-
-      setFocusedPane: (focusedPane) => set({ focusedPane }),
-
+      closeOtherTabs: (pane, key) => set((s) => ({ layout: closeOtherTabsIn(s.layout, pane, key) })),
+      moveTabToOtherPane: (key) => set((s) => ({ layout: moveTabIn(s.layout, key), mainView: "session" })),
+      splitPane: () => set((s) => ({ layout: splitPaneIn(s.layout, splitCandidate(s.layout)), mainView: "session" })),
+      closePane: (pane) => set((s) => ({ layout: closePaneIn(s.layout, pane) })),
+      setFocusedPane: (pane) =>
+        set((s) => {
+          const layout = focusPane(s.layout, pane);
+          return layout === s.layout ? s : { layout };
+        }),
       toggleSplitMode: () =>
         set((s) => {
-          if (s.splitMode) {
-            const kept = s.focusedPane === "right" && s.activeSessionRight ? s.activeSessionRight : s.activeSessionLeft;
-            return { splitMode: false, activeSessionLeft: kept, focusedPane: "left" };
-          }
-          const second = s.openTabs.find((t) => t !== s.activeSessionLeft) ?? "";
-          return {
-            splitMode: true,
-            activeSessionRight: second || s.activeSessionRight,
-            focusedPane: second ? "right" : "left",
+          if (s.mainView !== "session") return s;
+          return { layout: toggleSplit(s.layout, splitCandidate(s.layout)) };
+        }),
+      selectSubAgent: (rootKey, childKey) => set((s) => ({ layout: selectView(s.layout, rootKey, childKey) })),
+      startRename: (key) => set({ renamingKey: key }),
+      stopRename: () => set({ renamingKey: "" }),
+      pruneSessions: (existing) =>
+        set((s) => {
+          if (existing.length === 0) return s;
+          const known = new Set(existing);
+          const exists = (k: string) => known.has(k);
+          const forest = getSessionForest(useAppStore.getState().sessions);
+          const layout = rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k));
+          const keep = (flags: Record<string, boolean>) => {
+            const next: Record<string, boolean> = {};
+            let changed = false;
+            for (const k of Object.keys(flags)) {
+              if (known.has(k)) next[k] = true;
+              else changed = true;
+            }
+            return changed ? next : flags;
           };
+          const pinnedSessions = keep(s.pinnedSessions);
+          const expandedSessions = keep(s.expandedSessions);
+          const mainView = layout.left.tabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
+          if (
+            layout === s.layout &&
+            pinnedSessions === s.pinnedSessions &&
+            expandedSessions === s.expandedSessions &&
+            mainView === s.mainView
+          ) {
+            return s;
+          }
+          return { layout, pinnedSessions, expandedSessions, mainView };
         }),
 
       sidebarQuery: "",
       sidebarFilter: "all",
       collapsedProjects: {},
       pinnedSessions: {},
+      expandedSessions: {},
       setSidebarQuery: (sidebarQuery) => set({ sidebarQuery }),
       setSidebarFilter: (sidebarFilter) => set({ sidebarFilter }),
       toggleProjectCollapsed: (projectId) =>
@@ -281,6 +334,13 @@ export const useUI = create<UIState>()(
           if (next[key]) delete next[key];
           else next[key] = true;
           return { pinnedSessions: next };
+        }),
+      toggleSessionExpanded: (key) =>
+        set((s) => {
+          const next = { ...s.expandedSessions };
+          if (next[key]) delete next[key];
+          else next[key] = true;
+          return { expandedSessions: next };
         }),
 
       workspaceByProject: {},
@@ -358,8 +418,16 @@ export const useUI = create<UIState>()(
       setCollaborateSessionKey: (collaborateSessionKey) => set({ collaborateSessionKey }),
     }),
     {
-      name: "ez-code-ui-v4",
-      partialize: (s) => ({
+      name: UI_STORAGE_KEY,
+      version: UI_STORAGE_VERSION,
+      storage: createJSONStorage(() => ({
+        getItem: (name) => (name === UI_STORAGE_KEY ? readPersistedUI(window.localStorage) : window.localStorage.getItem(name)),
+        setItem: (name, value) => window.localStorage.setItem(name, value),
+        removeItem: (name) => window.localStorage.removeItem(name),
+      })),
+      migrate: (persisted, version) => migratePersistedUI(persisted, version) as unknown as UIState,
+      merge: (persisted, current) => ({ ...current, ...(migratePersistedUI(persisted, UI_STORAGE_VERSION) as Partial<UIState>) }),
+      partialize: (s): PersistedUI => ({
         theme: s.theme,
         reducedMotion: s.reducedMotion,
         desktopNotifications: s.desktopNotifications,
@@ -368,13 +436,10 @@ export const useUI = create<UIState>()(
         rightTab: s.rightTab,
         terminalDockedBottom: s.terminalDockedBottom,
         mainView: s.mainView === "session" ? "session" : "overview",
-        openTabs: s.openTabs.slice(-12),
-        splitMode: s.splitMode,
-        focusedPane: s.focusedPane,
-        activeSessionLeft: s.activeSessionLeft,
-        activeSessionRight: s.activeSessionRight,
+        layout: s.layout,
         collapsedProjects: s.collapsedProjects,
         pinnedSessions: s.pinnedSessions,
+        expandedSessions: s.expandedSessions,
         workspaceByProject: s.workspaceByProject,
         runningSendMode: s.runningSendMode,
       }),
@@ -382,12 +447,22 @@ export const useUI = create<UIState>()(
   ),
 );
 
-export function getFocusedSessionKey(s: Pick<UIState, "mainView" | "splitMode" | "focusedPane" | "activeSessionLeft" | "activeSessionRight">): string {
+/** The session to put beside a single tab: recent first, then newest root. */
+function splitCandidate(layout: PaneLayout): string {
+  const { sessions, sessionsByKey } = useAppStore.getState();
+  const forest = getSessionForest(sessions);
+  const ordered = forest.roots.filter((r) => !r.archived).map((r) => r.key);
+  return pickSplitCandidate(layout, ordered, (k) => Boolean(sessionsByKey[k]) && forest.rootOf(k) === k && !sessionsByKey[k].archived);
+}
+
+export function canSplitFocused(layout: PaneLayout): boolean {
+  return canSplitLayout(layout, splitCandidate(layout));
+}
+
+/** The session shown in the focused pane (a sub-agent when one is selected). */
+export function getFocusedSessionKey(s: Pick<UIState, "mainView" | "layout">): string {
   if (s.mainView !== "session") return "";
-  if (s.splitMode && s.focusedPane === "right" && s.activeSessionRight) {
-    return s.activeSessionRight;
-  }
-  return s.activeSessionLeft;
+  return focusedView(s.layout);
 }
 
 export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolean) {

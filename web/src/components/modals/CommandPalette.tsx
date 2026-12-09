@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import {
+  ArrowLeftRight,
   BarChart3,
   Bell,
   Columns2,
@@ -16,6 +17,7 @@ import {
   PanelBottom,
   PanelLeft,
   PanelRight,
+  PanelRightClose,
   Plus,
   Puzzle,
   Search,
@@ -24,8 +26,10 @@ import {
   Sun,
   Terminal,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { focusedTab } from "../../lib/pane-layout";
+import { getSessionForest } from "../../lib/session-forest";
 import { useAppStore } from "../../store/app-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
 
@@ -59,6 +63,9 @@ export function CommandPalette() {
   const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
   const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
   const toggleSplitMode = useUI((s) => s.toggleSplitMode);
+  const layout = useUI((s) => s.layout);
+  const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
+  const closePane = useUI((s) => s.closePane);
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const setRightTab = useUI((s) => s.setRightTab);
   const jumpToFile = useUI((s) => s.jumpToFile);
@@ -130,6 +137,30 @@ export function CommandPalette() {
     setOpen(false);
     fn();
   };
+  // ⌘/Ctrl held while choosing a session opens it in the other pane.
+  const modifierRef = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    const track = (e: KeyboardEvent | MouseEvent) => {
+      modifierRef.current = e.ctrlKey || e.metaKey;
+    };
+    window.addEventListener("keydown", track, true);
+    window.addEventListener("keyup", track, true);
+    window.addEventListener("pointerdown", track, true);
+    return () => {
+      window.removeEventListener("keydown", track, true);
+      window.removeEventListener("keyup", track, true);
+      window.removeEventListener("pointerdown", track, true);
+    };
+  }, [open]);
+  const openFromPalette = (key: string) => run(() => openSession(key, modifierRef.current ? "other" : undefined));
+  const forest = useMemo(() => getSessionForest(sessions), [sessions]);
+  const sessionContext = (key: string, project: string) => {
+    const parentKey = forest.parentOf.get(key);
+    const parent = parentKey ? forest.byKey.get(parentKey) : undefined;
+    const name = projectMap.get(project);
+    return parent ? `${parent.title || "제목 없는 세션"} › 서브에이전트` : name;
+  };
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
@@ -191,7 +222,7 @@ export function CommandPalette() {
                       icon={<MessageSquare size={14} />}
                       label={hit.snippet}
                       meta={hit.title || projectMap.get(hit.project) || hit.session}
-                      onSelect={() => run(() => openSession(hit.session))}
+                      onSelect={() => openFromPalette(hit.session)}
                     />
                   ))}
                 </Command.Group>
@@ -223,7 +254,17 @@ export function CommandPalette() {
               <Command.Group heading="레이아웃 · 도구 · 테마" className={GROUP_HEADING_CLS}>
                 <CmdItem icon={<PanelLeft size={14} />} label="좌측 사이드바 접기/펼치기" shortcut="⌘B" onSelect={() => run(toggleLeftSidebar)} />
                 <CmdItem icon={<PanelRight size={14} />} label="우측 도구 드로어 접기/펼치기" shortcut="⌘J" onSelect={() => run(toggleRightSidebar)} />
-                <CmdItem icon={<Columns2 size={14} />} label="2분할 세션 보기 전환" shortcut="⌘\\" onSelect={() => run(toggleSplitMode)} />
+                <CmdItem icon={<Columns2 size={14} />} label="분할 보기 전환" shortcut="⌘\\" onSelect={() => run(toggleSplitMode)} />
+                {layout.left.tabs.length > 0 && (
+                  <CmdItem
+                    icon={<ArrowLeftRight size={14} />}
+                    label="현재 탭을 다른 패널로 이동"
+                    onSelect={() => run(() => moveTabToOtherPane(focusedTab(layout)))}
+                  />
+                )}
+                {layout.right && (
+                  <CmdItem icon={<PanelRightClose size={14} />} label="현재 패널 닫기 (탭 합치기)" onSelect={() => run(() => closePane(layout.focused))} />
+                )}
                 <CmdItem icon={<PanelBottom size={14} />} label="터미널 하단 도킹 전환" onSelect={() => run(toggleTerminalDockedBottom)} />
                 <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => setRightTab("files"))} />
                 <CmdItem icon={<GitBranch size={14} />} label="도구: Git 변경 / Diff 열기" onSelect={() => run(() => setRightTab("git"))} />
@@ -250,9 +291,9 @@ export function CommandPalette() {
                       key={s.key}
                       icon={<MessageSquare size={14} />}
                       label={s.title || "제목 없는 세션"}
-                      meta={projectMap.get(s.project)}
+                      meta={sessionContext(s.key, s.project)}
                       searchValue={s.key}
-                      onSelect={() => run(() => openSession(s.key))}
+                      onSelect={() => openFromPalette(s.key)}
                     />
                   ))}
                 </Command.Group>

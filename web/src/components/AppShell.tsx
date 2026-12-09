@@ -16,10 +16,12 @@ import {
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
+import { shownKey, visibleKeys } from "../lib/pane-layout";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
+import { useIsDesktop } from "../ui/use-is-desktop";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
@@ -45,20 +47,6 @@ function LazyFallback({ label = "불러오는 중…" }: { label?: string }) {
   return <div className="h-full w-full flex items-center justify-center text-[12px] text-faint">{label}</div>;
 }
 
-function useIsDesktop() {
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    setIsDesktop(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return isDesktop;
-}
-
 export function AppShell() {
   const isDesktop = useIsDesktop();
   const authState = useAppStore((s) => s.authState);
@@ -78,9 +66,7 @@ export function AppShell() {
   const mobileToolsOpen = useUI((s) => s.mobileToolsOpen);
   const rightTab = useUI((s) => s.rightTab);
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
-  const activeSessionLeft = useUI((s) => s.activeSessionLeft);
-  const activeSessionRight = useUI((s) => s.activeSessionRight);
-  const splitMode = useUI((s) => s.splitMode);
+  const layout = useUI((s) => s.layout);
   const focusedKey = useUI(getFocusedSessionKey);
 
   const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
@@ -92,7 +78,8 @@ export function AppShell() {
   const openMobileTool = useUI((s) => s.openMobileTool);
   const openOverview = useUI((s) => s.openOverview);
   const openDraftSession = useUI((s) => s.openDraftSession);
-  const openSession = useUI((s) => s.openSession);
+  const showConversation = useUI((s) => s.showConversation);
+  const pruneSessions = useUI((s) => s.pruneSessions);
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
@@ -160,31 +147,32 @@ export function AppShell() {
     prevRunningKeysRef.current = runningNow;
   }, [sessions, desktopNotifications]);
 
-  // Fallback to Overview if persisted session no longer exists after auth/snapshot loads
+  // Drop tabs, sub-agent views, pins and expansion of sessions that are gone,
+  // and fold tabs of sessions that turned out to be sub-agents into their root.
+  // Only an authenticated snapshot is authoritative.
   useEffect(() => {
-    if (authState !== "authenticated" || mainView !== "session") return;
+    if (authState !== "authenticated") return;
     if (sessions.length === 0) {
-      openOverview();
+      if (mainView === "session") openOverview();
       return;
     }
-    const leftExists = sessions.some((s) => s.key === activeSessionLeft);
-    const rightExists = splitMode && sessions.some((s) => s.key === activeSessionRight);
-    if (!leftExists && !rightExists) {
-      openOverview();
-    }
-  }, [authState, mainView, sessions, activeSessionLeft, activeSessionRight, splitMode, openOverview]);
+    pruneSessions(sessions.map((s) => s.key));
+  }, [authState, sessions, mainView, openOverview, pruneSessions]);
 
-  // Maintain single multiplexed SSE stream scoped to visible session(s)
+  // One multiplexed SSE stream scoped to the conversations on screen: the shown
+  // session (root or selected sub-agent) of each visible pane.
+  const streamKeys = useMemo(() => {
+    if (mainView !== "session") return "";
+    const keys = isDesktop ? visibleKeys(layout) : [shownKey(layout, layout.right ? layout.focused : "left")];
+    return keys.filter(Boolean).join("\n");
+  }, [mainView, layout, isDesktop]);
   useEffect(() => {
     if (authState !== "authenticated") {
       disconnectEventStream();
       return;
     }
-    const visible = mainView === "session"
-      ? [activeSessionLeft, ...(splitMode ? [activeSessionRight] : [])].filter(Boolean)
-      : [];
-    connectEventStream(visible);
-  }, [authState, mainView, activeSessionLeft, activeSessionRight, splitMode]);
+    connectEventStream(streamKeys ? streamKeys.split("\n") : []);
+  }, [authState, streamKeys]);
 
   // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \, `)
   // Never hijack Ctrl+B (tmux), Ctrl+K, Ctrl+J, Ctrl+\ when typing inside xterm!
@@ -456,13 +444,7 @@ export function AppShell() {
               label="대화"
               active={!mobileNavOpen && !mobileToolsOpen && (mainView === "session" || mainView === "draft")}
               onClick={() => {
-                setMobileNavOpen(false);
-                setMobileToolsOpen(false);
-                if (activeSessionLeft) {
-                  openSession(activeSessionLeft);
-                } else {
-                  openDraftSession();
-                }
+                showConversation();
               }}
             />
             <MobileNavTab
