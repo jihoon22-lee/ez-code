@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"sync"
 	"time"
 )
@@ -30,8 +31,10 @@ type usageLedger struct {
 	// failed tracks sessions whose reads fail, for a per-session back-off.
 	// Memory only: a restart tries every session again.
 	failed map[string]usageFailure
-	wake   chan struct{}
-	reads  chan struct{}
+	// forks caches each session's fork state as stored in usage_sessions.
+	forks map[string]usageFork
+	wake  chan struct{}
+	reads chan struct{}
 }
 
 type usageProgress struct {
@@ -41,6 +44,23 @@ type usageProgress struct {
 	Newest, StopAt string
 	Complete       bool
 	Ingested       int64
+	Fork           usageFork
+}
+
+// usageFork is what Native says about a session's origin. A fork repeats its
+// source's history under new message IDs with the source's tokens, cost and
+// time.created (checked on 2.2.5 and 2.4.3), so only messages created at or
+// after the fork itself are the fork's own spending.
+type usageFork struct {
+	Known bool   // the session info was read
+	Of    string // source session's native ID; empty when not a fork
+	At    int64  // the fork session's time.created
+}
+
+// keep reports whether a message belongs to the session rather than being a
+// copy of its fork source's history.
+func (f usageFork) keep(r usageRecord) bool {
+	return f.Of == "" || r.Created >= f.At
 }
 
 func initUsageLedger(db *sql.DB) (*usageLedger, error) {
@@ -69,13 +89,27 @@ func initUsageLedger(db *sql.DB) (*usageLedger, error) {
 			owner TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0,
 			cursor TEXT NOT NULL DEFAULT '', anchor TEXT NOT NULL DEFAULT '',
 			newest TEXT NOT NULL DEFAULT '', stop_at TEXT NOT NULL DEFAULT '',
-			complete INTEGER NOT NULL DEFAULT 0, ingested INTEGER NOT NULL DEFAULT 0
+			complete INTEGER NOT NULL DEFAULT 0, ingested INTEGER NOT NULL DEFAULT 0,
+			fork_known INTEGER NOT NULL DEFAULT 0, fork_of TEXT NOT NULL DEFAULT '', fork_at INTEGER NOT NULL DEFAULT 0
 		);
 	`)
 	if err != nil {
 		return nil, err
 	}
-	return &usageLedger{db: db, ctx: context.Background(), dirty: map[string]bool{}, failed: map[string]usageFailure{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
+	// Development databases created before the fork columns existed.
+	for _, column := range []string{"fork_known INTEGER NOT NULL DEFAULT 0", "fork_of TEXT NOT NULL DEFAULT ''", "fork_at INTEGER NOT NULL DEFAULT 0"} {
+		var n int
+		name := column[:strings.IndexByte(column, ' ')]
+		if err := db.QueryRow("SELECT count(*) FROM pragma_table_info('usage_sessions') WHERE name=?", name).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			if _, err := db.Exec("ALTER TABLE usage_sessions ADD COLUMN " + column); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &usageLedger{db: db, ctx: context.Background(), dirty: map[string]bool{}, failed: map[string]usageFailure{}, forks: map[string]usageFork{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
 }
 
 // markDirty asks the sweep to re-read a session's newest page soon. It never
@@ -192,7 +226,7 @@ func nativeUsageRecords(items []obj) []usageRecord {
 }
 
 func (l *usageLedger) loadProgress(ctx context.Context) (map[string]usageProgress, error) {
-	rows, err := l.db.QueryContext(ctx, "SELECT session,owner,updated,cursor,anchor,newest,stop_at,complete,ingested FROM usage_sessions")
+	rows, err := l.db.QueryContext(ctx, "SELECT session,owner,updated,cursor,anchor,newest,stop_at,complete,ingested,fork_known,fork_of,fork_at FROM usage_sessions")
 	if err != nil {
 		return nil, err
 	}
@@ -201,12 +235,23 @@ func (l *usageLedger) loadProgress(ctx context.Context) (map[string]usageProgres
 	for rows.Next() {
 		var key string
 		var p usageProgress
-		if err := rows.Scan(&key, &p.Owner, &p.Updated, &p.Cursor.Native, &p.Cursor.Anchor, &p.Newest, &p.StopAt, &p.Complete, &p.Ingested); err != nil {
+		if err := rows.Scan(&key, &p.Owner, &p.Updated, &p.Cursor.Native, &p.Cursor.Anchor, &p.Newest, &p.StopAt, &p.Complete, &p.Ingested,
+			&p.Fork.Known, &p.Fork.Of, &p.Fork.At); err != nil {
 			return nil, err
 		}
 		progress[key] = p
 	}
-	return progress, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	for key, p := range progress {
+		if p.Fork.Known {
+			l.forks[key] = p.Fork
+		}
+	}
+	l.mu.Unlock()
+	return progress, nil
 }
 
 // save upserts records by (session, message id), so a page read twice, or a
@@ -220,7 +265,20 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 		return err
 	}
 	defer tx.Rollback()
+	fork := l.forkState(row.Key)
+	if progress != nil {
+		fork = progress.Fork
+	}
+	if fork.Of != "" {
+		// Copies stored before the session was known to be a fork.
+		if _, err = tx.Exec("DELETE FROM usage_ledger WHERE session=? AND created<?", row.Key, fork.At); err != nil {
+			return err
+		}
+	}
 	for _, r := range records {
+		if !fork.keep(r) {
+			continue
+		}
 		_, err = tx.Exec(`INSERT INTO usage_ledger(session,message_id,project,workspace,provider,native,parent_native,
 			model,variant,agent,created,completed,input,output,reasoning,cache_read,cache_write,cost)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
@@ -244,12 +302,53 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 	} else {
 		progress.Ingested = now
 		_, err = tx.Exec(`INSERT OR REPLACE INTO usage_sessions(session,project,workspace,provider,native,parent_native,title,
-			owner,updated,cursor,anchor,newest,stop_at,complete,ingested) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			owner,updated,cursor,anchor,newest,stop_at,complete,ingested,fork_known,fork_of,fork_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			row.Key, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title,
-			progress.Owner, progress.Updated, progress.Cursor.Native, progress.Cursor.Anchor, progress.Newest, progress.StopAt, progress.Complete, now)
+			progress.Owner, progress.Updated, progress.Cursor.Native, progress.Cursor.Anchor, progress.Newest, progress.StopAt, progress.Complete, now,
+			progress.Fork.Known, progress.Fork.Of, progress.Fork.At)
 	}
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if progress != nil && progress.Fork.Known {
+		l.mu.Lock()
+		l.forks[row.Key] = progress.Fork
+		l.mu.Unlock()
+	}
+	return nil
+}
+
+// forkState is the session's fork state as last read from Native; Known is
+// false until the sweep or a head re-read has read the session info.
+func (l *usageLedger) forkState(key string) usageFork {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.forks[key]
+}
+
+// setFork stores a session's fork state outside a walk (head re-reads).
+func (l *usageLedger) setFork(ctx context.Context, row Session, fork usageFork) error {
+	tx, err := l.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO usage_sessions(session,project,workspace,provider,native,parent_native,title,fork_known,fork_of,fork_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session) DO UPDATE SET fork_known=excluded.fork_known,fork_of=excluded.fork_of,fork_at=excluded.fork_at`,
+		row.Key, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative, row.Title, fork.Known, fork.Of, fork.At)
+	if err == nil && fork.Of != "" {
+		_, err = tx.Exec("DELETE FROM usage_ledger WHERE session=? AND created<?", row.Key, fork.At)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err == nil {
+		l.mu.Lock()
+		l.forks[row.Key] = fork
+		l.mu.Unlock()
+	}
+	return err
 }

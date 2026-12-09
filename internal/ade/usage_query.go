@@ -100,6 +100,7 @@ type ledgerRow struct {
 // session deleted later stay reportable.
 type usageSessionMeta struct {
 	Key, Project, Workspace, Provider, Native, Parent, Title, Owner string
+	ForkOf                                                          string // source native ID when the session is a fork
 	Complete                                                        bool
 	Ingested                                                        int64
 }
@@ -136,7 +137,7 @@ const (
 )
 
 func (l *usageLedger) sessionsMeta(ctx context.Context) ([]usageSessionMeta, error) {
-	rows, err := l.db.QueryContext(ctx, "SELECT session,project,workspace,provider,native,parent_native,title,owner,complete,ingested FROM usage_sessions")
+	rows, err := l.db.QueryContext(ctx, "SELECT session,project,workspace,provider,native,parent_native,title,owner,complete,ingested,fork_of FROM usage_sessions")
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +145,7 @@ func (l *usageLedger) sessionsMeta(ctx context.Context) ([]usageSessionMeta, err
 	var out []usageSessionMeta
 	for rows.Next() {
 		var m usageSessionMeta
-		if err := rows.Scan(&m.Key, &m.Project, &m.Workspace, &m.Provider, &m.Native, &m.Parent, &m.Title, &m.Owner, &m.Complete, &m.Ingested); err != nil {
+		if err := rows.Scan(&m.Key, &m.Project, &m.Workspace, &m.Provider, &m.Native, &m.Parent, &m.Title, &m.Owner, &m.Complete, &m.Ingested, &m.ForkOf); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -791,6 +792,9 @@ type usageSessionRow struct {
 	Context      *usageContext `json:"context,omitempty"`
 	Rollup       *usageMetrics `json:"rollup,omitempty"`
 	Descendants  int           `json:"descendants,omitempty"`
+	// Fork is the source session's key when this session is a fork; its
+	// copied history counts only in the source.
+	Fork string `json:"fork,omitempty"`
 	usageMetrics
 	models map[string]bool
 }
@@ -814,6 +818,9 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 		row := &usageSessionRow{Key: key, Title: sv.title, Project: sv.meta.Project, ProjectName: name, Workspace: sv.meta.Workspace,
 			Provider: sv.meta.Provider, ProviderName: view.providers[sv.meta.Provider], State: sv.state, Archived: sv.archived,
 			Parent: sv.parent, Models: []string{}, models: map[string]bool{}}
+		if sv.meta.ForkOf != "" {
+			row.Fork = sv.meta.Provider + "~" + sv.meta.ForkOf
+		}
 		if row.ProviderName == "" {
 			row.ProviderName = sv.meta.Provider
 		}

@@ -456,3 +456,86 @@ func TestUsageMarksDirtyWhenSSEStatusLeavesRunning(t *testing.T) {
 		t.Fatalf("finished run not marked: %v", dirty)
 	}
 }
+
+// forkNative mirrors what both pinned binaries returned for a fork (recorded
+// live, see the Phase 7 report): the fork's info carries
+// fork{sessionID, boundary{type:"through", messageID}} and its own later
+// time.created; its history repeats the source's messages under new IDs with
+// the source's tokens, cost and time.created unchanged.
+func forkNative(created int64, copied []obj, own []obj) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/ses_fork/message"):
+			page := append(append([]obj{}, own...), copied...)
+			json.NewEncoder(w).Encode(obj{"data": page, "cursor": obj{}})
+		case strings.HasSuffix(r.URL.Path, "/ses_fork"):
+			json.NewEncoder(w).Encode(obj{"data": obj{"id": "ses_fork", "time": obj{"created": float64(created)},
+				"fork": obj{"sessionID": "ses_one", "boundary": obj{"type": "through", "messageID": "msg_src_idle"}}}})
+		case strings.HasSuffix(r.URL.Path, "/ses_one/message"):
+			json.NewEncoder(w).Encode(obj{"data": []obj{usageItem("msg_src_2", 2000, 20), usageItem("msg_src_1", 1000, 10)}, "cursor": obj{}})
+		case strings.HasSuffix(r.URL.Path, "/ses_one") || strings.HasSuffix(r.URL.Path, "/ses_other"):
+			json.NewEncoder(w).Encode(obj{"data": obj{"id": "x", "time": obj{"created": 1.0}}})
+		default:
+			json.NewEncoder(w).Encode(obj{"data": []obj{}, "cursor": obj{}})
+		}
+	}
+}
+
+// A fork's copied history was spent once, in the source session: it must not
+// count again in the fork, whichever path reads the fork first.
+func TestUsageForkCountsOnlyItsOwnTurns(t *testing.T) {
+	copied := []obj{usageItem("msg_copy_5", 2000, 20), usageItem("msg_copy_4", 1000, 10)}
+	own := []obj{usageItem("msg_new", 9000, 500)}
+	s, _ := historyTestState(t, "v2", forkNative(5000, copied, nil))
+	db, ledger := openUsageTestDB(t, filepath.Join(t.TempDir(), "projects.sqlite"))
+	defer db.Close()
+	s.usage = ledger
+	fork := Session{Key: "provider~ses_fork", Provider: "provider", Native: "ses_fork", Project: "one", Workspace: "ws-one", Title: "Fork"}
+	s.sessions[fork.Key] = fork
+	ctx := context.Background()
+
+	// A browser reads the fork before the sweep knows it is a fork.
+	s.recordUsagePage(fork.Key, copied)
+	waitFor(t, func() bool { return len(s.usage.reads) == 0 })
+	if got := sumLedger(t, db, fork.Key); got.rows != 0 {
+		t.Fatalf("copied history stored before the fork was known: %+v", got)
+	}
+	for _, key := range []string{"provider~ses_one", fork.Key} {
+		if ok, err := s.ingestUsagePage(ctx, key, usageProgress{}); !ok || err != nil {
+			t.Fatal(key, ok, err)
+		}
+	}
+	if got := sumLedger(t, db, fork.Key); got.rows != 0 {
+		t.Fatalf("fork counted copied history: %+v", got)
+	}
+	if got := sumLedger(t, db, "provider~ses_one"); got.rows != 2 || got.input != 30 {
+		t.Fatalf("source: %+v", got)
+	}
+	// The fork's own turn counts; a head re-read and a browser read of the
+	// whole page add nothing copied.
+	s2, _ := historyTestState(t, "v2", forkNative(5000, copied, own))
+	s.providers["provider"].address = s2.providers["provider"].address
+	s.providers["provider"].client = s2.providers["provider"].client
+	if ok, err := s.ingestUsageHead(ctx, fork.Key); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	s.recordUsagePage(fork.Key, append(append([]obj{}, own...), copied...))
+	waitFor(t, func() bool { return len(s.usage.reads) == 0 })
+	if got := sumLedger(t, db, fork.Key); got.rows != 1 || got.input != 500 {
+		t.Fatalf("fork's own turn: %+v", got)
+	}
+	// The session row says it is a fork of the source.
+	mux := http.NewServeMux()
+	s.usageRoutes(mux)
+	var out usageTestSessions
+	usageGET(t, mux, "/api/usage/sessions?from=1970-01-01&to=1970-01-02", 200, &out)
+	found := false
+	for _, r := range out.Rows {
+		if r.Key == fork.Key {
+			found = r.Fork == "provider~ses_one"
+		}
+	}
+	if !found {
+		t.Fatalf("fork not marked: %+v", out.Rows)
+	}
+}

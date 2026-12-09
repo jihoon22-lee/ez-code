@@ -107,6 +107,24 @@ func (s *State) usageTarget(key string) (Session, historyContext, *Provider, boo
 	return row, scope, provider, true
 }
 
+// readUsageFork reads whether Native created the session as a fork, and when.
+func readUsageFork(ctx context.Context, p *Provider, native string) (usageFork, error) {
+	raw, err := p.call(ctx, "GET", p.sessionPath(native), nil)
+	if err != nil {
+		return usageFork{}, err
+	}
+	info := object(p.unwrap(raw))
+	fork := usageFork{Known: true}
+	if source := str(object(info["fork"])["sessionID"]); source != "" {
+		created, _ := object(info["time"])["created"].(float64)
+		if created <= 0 {
+			return usageFork{}, errors.New("native fork without a creation time")
+		}
+		fork.Of, fork.At = source, int64(created)
+	}
+	return fork, nil
+}
+
 // ingestUsageHead re-reads the newest page after a run finished; upserts make
 // it safe to repeat.
 func (s *State) ingestUsageHead(ctx context.Context, key string) (bool, error) {
@@ -115,6 +133,15 @@ func (s *State) ingestUsageHead(ctx context.Context, key string) (bool, error) {
 		return false, nil
 	}
 	p := provider.inWorkspace(row.Project, Workspace{ID: row.Workspace, Directory: scope.Directory})
+	if !s.usage.forkState(key).Known {
+		fork, err := readUsageFork(ctx, p, row.Native)
+		if err != nil {
+			return false, err
+		}
+		if err := s.usage.setFork(ctx, row, fork); err != nil {
+			return false, err
+		}
+	}
 	_, items, _, err := p.historyPageItems(ctx, row.Native, historyCursor{}, maxHistoryLimit, false)
 	if err != nil {
 		return false, err
@@ -136,7 +163,7 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 	}
 	next := prev
 	if prev.Owner != owner {
-		next = usageProgress{Owner: owner}
+		next = usageProgress{Owner: owner, Fork: prev.Fork}
 	}
 	if next.Complete {
 		// Something changed since the last complete walk: read newest pages
@@ -150,6 +177,13 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 		next.Updated = row.Updated
 	}
 	p := provider.inWorkspace(row.Project, Workspace{ID: row.Workspace, Directory: scope.Directory})
+	if !next.Fork.Known {
+		fork, err := readUsageFork(ctx, p, row.Native)
+		if err != nil {
+			return false, err
+		}
+		next.Fork = fork
+	}
 	_, items, older, err := p.historyPageItems(ctx, row.Native, next.Cursor, maxHistoryLimit, false)
 	if errors.Is(err, errHistoryCursor) {
 		if !s.historyCurrent(scope, provider) {
@@ -157,7 +191,7 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 		}
 		// The saved continuation is gone; walk again from the newest page.
 		// Rows already recorded stay and are upserted again.
-		return true, s.usage.save(ctx, row, &usageProgress{Owner: owner}, nil)
+		return true, s.usage.save(ctx, row, &usageProgress{Owner: owner, Fork: next.Fork}, nil)
 	}
 	if err != nil {
 		return false, err
@@ -193,7 +227,9 @@ func (s *State) recordUsagePage(key string, items []obj) {
 		return
 	}
 	records := nativeUsageRecords(items)
-	if len(records) == 0 {
+	// Until the session info was read, the rows may be a fork's copies of its
+	// source's history; the sweep reads them later.
+	if len(records) == 0 || !s.usage.forkState(key).Known {
 		return
 	}
 	select {
