@@ -44,7 +44,7 @@ export function CopyDialogs() {
         onOpenChange={(open) => { if (!open) setFallback(null); }}
         title={fallback?.title ?? "복사할 내용"}
         description={fallback ? `${fallback.reason} 아래 내용이 모두 선택되어 있으니 ⌘C 또는 Ctrl+C로 복사하세요.` : undefined}
-        className="max-w-2xl"
+        className="sm:max-w-xl"
       >
         <textarea
           ref={areaRef}
@@ -53,7 +53,8 @@ export function CopyDialogs() {
           data-copy-fallback
           value={fallback?.text ?? ""}
           spellCheck={false}
-          className="w-full h-[min(52dvh,420px)] resize-none rounded-lg bg-code-bg border border-border px-3 py-2.5 font-mono text-[12px] leading-relaxed text-text outline-none focus:border-accent"
+          rows={Math.min(16, Math.max(4, (fallback?.text ?? "").split("\n").length + 1))}
+          className="w-full max-h-[52dvh] resize-none rounded-lg bg-code-bg border border-border px-3 py-2.5 font-mono text-[12px] leading-relaxed text-text outline-none focus:border-accent"
         />
         <div className="flex items-center justify-between gap-2 mt-3">
           <span className="text-[11.5px] text-faint tabular-nums">

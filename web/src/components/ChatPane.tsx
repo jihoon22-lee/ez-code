@@ -1071,7 +1071,7 @@ export function ChatPane({
                 data-conversation-actions
               >
                 <ClipboardCopy size={13} />
-                <span className="hidden @lg/pane:inline">복사</span>
+                <span className="hidden @lg/pane:inline">대화 복사</span>
               </Button>
             }
           />
@@ -1384,7 +1384,7 @@ export function ChatPane({
       </div>
 
       {/* Floating Scroll-to-Bottom Button */}
-      {showScrollBtn && (
+      {showScrollBtn && !selecting && (
         <button
           type="button"
           onClick={scrollToBottom}

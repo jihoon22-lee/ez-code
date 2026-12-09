@@ -109,7 +109,7 @@ export function SelectionBar({
           className={cn(barButton, "px-2 text-dim hover:text-text hover:bg-panel2")}
         >
           <ListChecks size={14} />
-          <span className="hidden @md/pane:inline">모두</span>
+          <span className="hidden @lg/pane:inline">모두</span>
         </button>
         <span className="w-px h-4 bg-border mx-0.5" aria-hidden />
         <button type="button" onClick={onCopy} disabled={none} className={cn(barButton, "text-text hover:bg-panel2")}>
@@ -118,12 +118,12 @@ export function SelectionBar({
         </button>
         <button type="button" onClick={onCopyMarkdown} disabled={none} aria-label="Markdown으로 복사" title="Markdown으로 복사" className={cn(barButton, "text-text hover:bg-panel2")}>
           <FileCode2 size={13} />
-          <span className="hidden @sm/pane:inline">Markdown</span>
-          <span className="@sm/pane:hidden">MD</span>
+          <span className="hidden @md/pane:inline">Markdown</span>
+          <span className="@md/pane:hidden">MD</span>
         </button>
         <button type="button" onClick={onExport} disabled={none} aria-label="Markdown 파일로 내보내기" title="Markdown 파일로 내보내기" className={cn(barButton, "text-text hover:bg-panel2")}>
           <FileDown size={13} />
-          <span className="hidden @sm/pane:inline">내보내기</span>
+          <span className="hidden @md/pane:inline">내보내기</span>
         </button>
         <button
           type="button"
