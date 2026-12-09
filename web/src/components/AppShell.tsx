@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { activeToolsScope } from "../lib/tools-scope";
 import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
@@ -213,11 +214,13 @@ export function AppShell() {
   }, [isDesktop, setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
   // Sync focused workspace for bottom-docked terminal
+  const toolsScope = useUI((s) => activeToolsScope(s.toolsScope, getFocusedSessionKey(s)));
   const focusedWorkspaceId = useMemo(() => {
+    if (toolsScope) return toolsScope.workspaceId;
     const sess = sessions.find((s) => s.key === focusedKey);
     if (sess) return sess.workspace;
     return projects[0]?.workspaces[0]?.id ?? "";
-  }, [sessions, focusedKey, projects]);
+  }, [sessions, focusedKey, projects, toolsScope]);
 
   // Preserve mobile RightSidebar state once opened instead of unmounting terminals/files on close
   const [mobileToolsVisited, setMobileToolsVisited] = useState(false);

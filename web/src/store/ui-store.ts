@@ -3,9 +3,11 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import {
   activateTab as activateTabIn,
   canSplit as canSplitLayout,
+  closeAllTabs as closeAllTabsIn,
   closeOtherTabs as closeOtherTabsIn,
   closePane as closePaneIn,
   closeTab as closeTabIn,
+  closeTabsToRight as closeTabsToRightIn,
   EMPTY_LAYOUT,
   focusedView,
   focusPane,
@@ -24,6 +26,7 @@ import {
   type PaneLayout,
 } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
+import type { ToolsScope } from "../lib/tools-scope";
 import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { useAppStore } from "./app-store";
 import { setOpenSessionCheck } from "./composer-memory";
@@ -33,6 +36,7 @@ export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage";
 export type CollectionFilter = "running" | "attention" | "pinned";
+export type CollabAction = "review" | "compare" | "handoff" | "worktree";
 export type SidebarFilter = "all" | "archived";
 
 export interface FileFocusTarget {
@@ -59,6 +63,13 @@ interface UIState {
   mobileToolsOpen: boolean;
   rightTab: RightTab;
   terminalDockedBottom: boolean;
+  /**
+   * Project or workspace the tools were pointed at from a sidebar menu. It
+   * holds only while the same session stays focused (see lib/tools-scope.ts).
+   */
+  toolsScope: ToolsScope | null;
+  /** Opens a tool for a project/workspace instead of the focused session's. */
+  openToolFor: (projectId: string, workspaceId: string, tab: RightTab) => void;
   setLeftSidebarOpen: (open: boolean) => void;
   toggleLeftSidebar: () => void;
   setRightSidebarOpen: (open: boolean) => void;
@@ -74,12 +85,14 @@ interface UIState {
   mainView: MainView;
   collection: CollectionFilter;
   draftProjectId: string;
+  draftWorkspaceId: string;
   layout: PaneLayout;
   /** Session whose title is being edited inline (tab double-click, rename action). */
   renamingKey: string;
   openOverview: () => void;
   openCollection: (kind: CollectionFilter) => void;
-  openDraftSession: (projectId?: string) => void;
+  /** Opens the new-session screen; `workspaceId` preselects one of the project's workspaces. */
+  openDraftSession: (projectId?: string, workspaceId?: string) => void;
   openProviders: () => void;
   openUsage: () => void;
   /**
@@ -92,6 +105,9 @@ interface UIState {
   activateTab: (pane: PaneId, key: string) => void;
   closeTab: (key: string) => void;
   closeOtherTabs: (pane: PaneId, key: string) => void;
+  closeTabsToRight: (key: string) => void;
+  /** Closes every tab of a pane, or of both panes when none is given. */
+  closeAllTabs: (pane?: PaneId) => void;
   moveTabToOtherPane: (key: string) => void;
   splitPane: () => void;
   closePane: (pane: PaneId) => void;
@@ -111,7 +127,13 @@ interface UIState {
   pinnedSessions: Record<string, boolean>;
   /** Parent sessions whose sub-agent rows are expanded in the sidebar. */
   expandedSessions: Record<string, boolean>;
+  /** Last "사이드바에서 보기" request; the sidebar scrolls to and flashes the row. */
+  sidebarReveal: { key: string; seq: number } | null;
+  /** Unfolds the project and parents of a session and asks the sidebar to show it. */
+  revealInSidebar: (key: string) => void;
   setSidebarQuery: (q: string) => void;
+  /** Folds or unfolds the given projects in the sidebar. */
+  setProjectsCollapsed: (projectIds: string[], collapsed: boolean) => void;
   setSidebarFilter: (f: SidebarFilter) => void;
   toggleProjectCollapsed: (projectId: string) => void;
   togglePinSession: (key: string) => void;
@@ -151,13 +173,15 @@ interface UIState {
   addProjectOpen: boolean;
   projectSettingsId: string | null;
   collaborateSessionKey: string | null;
+  /** Which collaboration the dialog starts on. */
+  collaborateAction: CollabAction;
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setAttentionOpen: (open: boolean) => void;
   setDiffReviewOpen: (open: boolean) => void;
   setAddProjectOpen: (open: boolean) => void;
   setProjectSettingsId: (projectId: string | null) => void;
-  setCollaborateSessionKey: (sessionKey: string | null) => void;
+  setCollaborateSessionKey: (sessionKey: string | null, action?: CollabAction) => void;
 }
 
 let jumpSeq = 0;
@@ -217,6 +241,15 @@ export const useUI = create<UIState>()(
       mobileToolsOpen: false,
       rightTab: "files",
       terminalDockedBottom: false,
+      toolsScope: null,
+      openToolFor: (projectId, workspaceId, tab) =>
+        set((s) => ({
+          toolsScope: { projectId, workspaceId, forKey: getFocusedSessionKey(s) },
+          rightTab: s.terminalDockedBottom && tab === "terminal" ? s.rightTab : tab,
+          rightSidebarOpen: s.terminalDockedBottom && tab === "terminal" ? s.rightSidebarOpen : true,
+          mobileToolsOpen: true,
+          mobileNavOpen: false,
+        })),
       setLeftSidebarOpen: (leftSidebarOpen) => set({ leftSidebarOpen }),
       toggleLeftSidebar: () => set((s) => ({ leftSidebarOpen: !s.leftSidebarOpen })),
       setRightSidebarOpen: (rightSidebarOpen) => set({ rightSidebarOpen }),
@@ -238,15 +271,17 @@ export const useUI = create<UIState>()(
       mainView: "overview",
       collection: "running",
       draftProjectId: "",
+      draftWorkspaceId: "",
       layout: EMPTY_LAYOUT,
       renamingKey: "",
 
       openOverview: () => set({ mainView: "overview", mobileNavOpen: false, mobileToolsOpen: false }),
       openCollection: (collection) => set({ mainView: "collection", collection, mobileNavOpen: false, mobileToolsOpen: false }),
-      openDraftSession: (projectId) =>
+      openDraftSession: (projectId, workspaceId) =>
         set((s) => ({
           mainView: "draft",
           draftProjectId: projectId !== undefined ? projectId : s.draftProjectId,
+          draftWorkspaceId: workspaceId ?? "",
           mobileNavOpen: false,
           mobileToolsOpen: false,
         })),
@@ -276,6 +311,13 @@ export const useUI = create<UIState>()(
           return { layout, mainView: empty && s.mainView === "session" ? "overview" : s.mainView };
         }),
       closeOtherTabs: (pane, key) => set((s) => ({ layout: closeOtherTabsIn(s.layout, pane, key) })),
+      closeTabsToRight: (key) => set((s) => ({ layout: closeTabsToRightIn(s.layout, key) })),
+      closeAllTabs: (pane) =>
+        set((s) => {
+          const layout = closeAllTabsIn(s.layout, pane);
+          const empty = layout.left.tabs.length === 0;
+          return { layout, mainView: empty && s.mainView === "session" ? "overview" : s.mainView };
+        }),
       moveTabToOtherPane: (key) => set((s) => ({ layout: moveTabIn(s.layout, key), mainView: "session" })),
       splitPane: () => set((s) => ({ layout: splitPaneIn(s.layout, splitCandidate(s.layout)), mainView: "session" })),
       closePane: (pane) => set((s) => ({ layout: closePaneIn(s.layout, pane) })),
@@ -343,7 +385,34 @@ export const useUI = create<UIState>()(
       collapsedProjects: {},
       pinnedSessions: {},
       expandedSessions: {},
+      sidebarReveal: null,
+      revealInSidebar: (key) =>
+        set((s) => {
+          const { sessions, sessionsByKey } = useAppStore.getState();
+          const session = sessionsByKey[key];
+          if (!session) return s;
+          const expandedSessions = { ...s.expandedSessions };
+          for (const a of getSessionForest(sessions).ancestors(key)) expandedSessions[a] = true;
+          return {
+            sidebarQuery: "",
+            sidebarFilter: session.archived ? "archived" : "all",
+            collapsedProjects: { ...s.collapsedProjects, [session.project]: false },
+            expandedSessions,
+            leftSidebarOpen: true,
+            mobileNavOpen: true,
+            sidebarReveal: { key, seq: ++jumpSeq },
+          };
+        }),
       setSidebarQuery: (sidebarQuery) => set({ sidebarQuery }),
+      setProjectsCollapsed: (projectIds, collapsed) =>
+        set((s) => {
+          const next = { ...s.collapsedProjects };
+          for (const id of projectIds) {
+            if (collapsed) next[id] = true;
+            else delete next[id];
+          }
+          return { collapsedProjects: next };
+        }),
       setSidebarFilter: (sidebarFilter) => set({ sidebarFilter }),
       toggleProjectCollapsed: (projectId) =>
         set((s) => ({
@@ -430,13 +499,14 @@ export const useUI = create<UIState>()(
       addProjectOpen: false,
       projectSettingsId: null,
       collaborateSessionKey: null,
+      collaborateAction: "review",
       setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
       setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
       setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
       setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
       setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
-      setCollaborateSessionKey: (collaborateSessionKey) => set({ collaborateSessionKey }),
+      setCollaborateSessionKey: (collaborateSessionKey, action) => set({ collaborateSessionKey, collaborateAction: action ?? "review" }),
     }),
     {
       name: UI_STORAGE_KEY,

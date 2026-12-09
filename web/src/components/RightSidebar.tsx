@@ -8,6 +8,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { activeToolsScope } from "../lib/tools-scope";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useDirtyEditors } from "../store/editor-buffers";
@@ -30,6 +31,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   const setRightTab = useUI((s) => s.setRightTab);
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
   const workspaceByProject = useUI((s) => s.workspaceByProject);
+  const toolsScope = useUI((s) => activeToolsScope(s.toolsScope, getFocusedSessionKey(s)));
   const setProjectWorkspace = useUI((s) => s.setProjectWorkspace);
   const unsaved = useDirtyEditors();
   const unsavedTitle = useMemo(() => {
@@ -51,11 +53,13 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
 
   // Sync project & workspace automatically with whichever session pane is focused!
   const project = useMemo(() => {
+    const scoped = toolsScope && projects.find((p) => p.id === toolsScope.projectId);
+    if (scoped) return scoped;
     if (focusedSession) {
       return projects.find((p) => p.id === focusedSession.project);
     }
     return projects[0];
-  }, [projects, focusedSession]);
+  }, [projects, focusedSession, toolsScope]);
 
   // Scope manual worktree overrides per focused session so switching to a session
   // on a different worktree never gets stuck showing the previous session's worktree.
@@ -64,6 +68,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
 
   const workspace = useMemo(() => {
     if (!project) return undefined;
+    const scopedWs = toolsScope && project.workspaces.find((w) => w.id === toolsScope.workspaceId);
+    if (scopedWs) return scopedWs;
     const sessionManual = manualOverride[scopeKey];
     if (sessionManual) {
       const matched = project.workspaces.find((w) => w.id === sessionManual);
@@ -78,7 +84,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
       if (matched) return matched;
     }
     return project.workspaces[0];
-  }, [project, focusedSession, workspaceByProject, manualOverride, scopeKey]);
+  }, [project, focusedSession, workspaceByProject, manualOverride, scopeKey, toolsScope]);
 
   const tabs: { id: RightTab; label: string; icon: React.ReactNode }[] = [
     { id: "files", label: "파일", icon: <FileCode2 size={13} /> },
@@ -141,6 +147,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             <Select
               value={workspace.id}
               onChange={(e) => {
+                const picked = e.target.value;
+                useUI.setState((st) => (st.toolsScope ? { toolsScope: { ...st.toolsScope, workspaceId: picked } } : st));
                 setManualOverride((prev) => ({ ...prev, [scopeKey]: e.target.value }));
                 setProjectWorkspace(project.id, e.target.value);
               }}
