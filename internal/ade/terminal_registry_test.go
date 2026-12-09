@@ -18,13 +18,14 @@ import (
 )
 
 type fakeTerminalProcess struct {
-	pipe   *io.PipeReader
-	output *io.PipeWriter
-	wait   chan int
-	err    error
-	mu     sync.Mutex
-	input  []byte
-	size   terminalSize
+	pipe    *io.PipeReader
+	output  *io.PipeWriter
+	wait    chan int
+	err     error
+	cleanup func() error
+	mu      sync.Mutex
+	input   []byte
+	size    terminalSize
 }
 
 func fakeTerminal(cols, rows uint16) *fakeTerminalProcess {
@@ -49,6 +50,12 @@ func (p *fakeTerminalProcess) Resize(cols, rows uint16) error {
 }
 func (p *fakeTerminalProcess) Close() error {
 	return p.output.Close()
+}
+func (p *fakeTerminalProcess) Cleanup() error {
+	if p.cleanup != nil {
+		return p.cleanup()
+	}
+	return nil
 }
 func (p *fakeTerminalProcess) Wait() (int, error) {
 	code := <-p.wait
@@ -286,6 +293,20 @@ func TestTerminalCloseRunningRemovesEntryAfterReap(t *testing.T) {
 	}
 }
 
+func failTerminal(t *testing.T, s *State, view terminalView, process *fakeTerminalProcess, cleanup func() error) *terminalSession {
+	t.Helper()
+	process.err = errors.New("cleanup unconfirmed")
+	process.cleanup = cleanup
+	_ = process.Close()
+	process.wait <- -1
+	terminal := s.terminals.lookup("a", view.ID)
+	waitForTerminal(t, terminal)
+	if terminal.snapshot().Status != "failed" {
+		t.Fatalf("terminal did not fail: %+v", terminal.snapshot())
+	}
+	return terminal
+}
+
 func TestTerminalDismissFreesWorkspaceLimitAndFailedIsDismissable(t *testing.T) {
 	s, mux, processes := setupTerminalRoutes(t)
 	views := make([]terminalView, terminalWorkspaceLimit)
@@ -295,13 +316,9 @@ func TestTerminalDismissFreesWorkspaceLimitAndFailedIsDismissable(t *testing.T) 
 	}
 	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
 
-	runners[0].err = errors.New("cleanup unconfirmed")
-	_ = runners[0].Close()
-	runners[0].wait <- -1
-	failed := s.terminals.lookup("a", views[0].ID)
-	waitForTerminal(t, failed)
-	if view := failed.snapshot(); view.Status != "failed" || len(s.terminals.active("a")) != terminalWorkspaceLimit {
-		t.Fatalf("failed terminal must keep counting against the limit: %+v", view)
+	failTerminal(t, s, views[0], runners[0], nil)
+	if len(s.terminals.active("a")) != terminalWorkspaceLimit {
+		t.Fatal("failed terminal must keep counting against the limit")
 	}
 	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
 	terminalRequest(t, mux, "DELETE", "/api/workspaces/a/terminals/"+views[0].ID, "", 204)
@@ -313,6 +330,45 @@ func TestTerminalDismissFreesWorkspaceLimitAndFailedIsDismissable(t *testing.T) 
 		_ = runner.Close()
 		runner.wait <- 0
 		waitForTerminal(t, s.terminals.lookup("a", views[i].ID))
+	}
+}
+
+func TestTerminalFailedDismissRetriesCleanupAndKeepsEntryWhileSurvivorsRemain(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	attempts := 0
+	terminal := failTerminal(t, s, view, process, func() error {
+		attempts++
+		if attempts < 3 {
+			return errors.New("프로세스 1개가 종료되지 않았습니다")
+		}
+		return nil
+	})
+	target := "/api/workspaces/a/terminals/" + view.ID
+	for range 2 {
+		response := terminalRequest(t, mux, "DELETE", target, "", 409)
+		if !strings.Contains(response.Body.String(), "프로세스 1개가 종료되지 않았습니다") {
+			t.Fatalf("409 must explain the survivor: %q", response.Body)
+		}
+		if s.terminals.lookup("a", view.ID) != terminal || len(s.terminals.active("a")) != 1 || terminal.snapshot().Status != "failed" {
+			t.Fatal("terminal with survivors must stay listed, failed and active")
+		}
+	}
+	terminalRequest(t, mux, "DELETE", target, "", 204)
+	if attempts != 3 || s.terminals.lookup("a", view.ID) != nil || len(s.terminals.active()) != 0 {
+		t.Fatalf("survivor killed on retry must dismiss the terminal (attempts %d)", attempts)
+	}
+}
+
+func TestTerminalFailedWithUnknownLivenessIsNotDismissed(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	failTerminal(t, s, view, process, func() error { return errors.New("남은 프로세스를 확인할 수 없습니다") })
+	terminalRequest(t, mux, "DELETE", "/api/workspaces/a/terminals/"+view.ID, "", 409)
+	if len(s.terminals.active("a")) != 1 {
+		t.Fatal("unconfirmed cleanup must keep blocking")
 	}
 }
 
@@ -336,5 +392,26 @@ func TestTerminalWebSocketClosesNormallyOnExit(t *testing.T) {
 	_, _, err = conn.Read(ctx)
 	if status := websocket.CloseStatus(err); status != websocket.StatusNormalClosure {
 		t.Fatalf("close status %v (%v), want normal closure", status, err)
+	}
+}
+
+func TestTerminalWebSocketClosesNormallyWhenCleanupFailed(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/workspaces/a/terminals/" + view.ID + "/ws?epoch=daemon-epoch"
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	failTerminal(t, s, view, process, nil)
+	_, _, err = conn.Read(ctx)
+	if status := websocket.CloseStatus(err); status != websocket.StatusNormalClosure {
+		t.Fatalf("close status %v (%v), want normal closure for a failed terminal", status, err)
 	}
 }

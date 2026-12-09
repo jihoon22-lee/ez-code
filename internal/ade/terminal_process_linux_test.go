@@ -249,3 +249,32 @@ func TestWorkspacePTYBoundsBlockedInput(t *testing.T) {
 	}
 	f.finish(t)
 }
+
+func TestKillTerminalSurvivorRequiresMatchingStartTime(t *testing.T) {
+	spawn := func() (*exec.Cmd, string) {
+		command := exec.Command("sleep", "60")
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+		identity, err := terminalChild(command.Process.Pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return command, identity.start
+	}
+	unrelated, start := spawn()
+	// A reused PID has a different start time and must never be signalled.
+	if !killTerminalSurvivor(terminalSurvivor{PID: unrelated.Process.Pid, Start: start + "0"}) {
+		t.Fatal("a PID whose start time changed is a different process and counts as gone")
+	}
+	if !terminalSurvivorAlive(terminalSurvivor{PID: unrelated.Process.Pid, Start: start}) {
+		t.Fatal("killTerminalSurvivor signalled a process with a mismatched start time")
+	}
+	reaped := make(chan struct{})
+	go func() { _ = unrelated.Wait(); close(reaped) }()
+	if !killTerminalSurvivor(terminalSurvivor{PID: unrelated.Process.Pid, Start: start}) {
+		t.Fatal("matching survivor was not killed")
+	}
+	<-reaped
+}

@@ -3,6 +3,7 @@ package ade
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -201,13 +202,16 @@ func (r *terminalRegistry) forget(terminal *terminalSession) {
 
 // dismiss closes a terminal and removes it from the registry. A running
 // terminal is stopped first and removed once its process is reaped. An ended
-// terminal is removed immediately. A failed terminal's helper has already been
-// reaped, so nothing is left for the Daemon to signal; dropping the entry only
-// frees its slot.
+// terminal is removed immediately. A failed terminal is removed only once the
+// processes it left behind are confirmed gone; otherwise it stays listed and
+// counted as active so project removal and updates keep waiting for it.
 func (r *terminalRegistry) dismiss(terminal *terminalSession) error {
 	err := terminal.stop(true)
 	if errors.Is(err, errTerminalCleanup) {
 		_ = terminal.process.Close()
+		if cleanup := terminal.process.Cleanup(); cleanup != nil {
+			return fmt.Errorf("%w: %s", errTerminalCleanup, cleanup)
+		}
 		err = nil
 	} else if err == nil && terminal.snapshot().Status != "exited" {
 		return nil
