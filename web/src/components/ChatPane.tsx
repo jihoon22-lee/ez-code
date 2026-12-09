@@ -780,7 +780,7 @@ export function ChatPane({
   }, []);
   const handleCopyWithQuestion = useCallback((key: string) => {
     const turns = turnWithQuestion(groupedTurnsRef.current, key);
-    const note = turns.some((t) => t.kind === "user") ? undefined : "불러온 메시지에 이 응답의 질문이 없어 응답만 복사했습니다.";
+    const note = turns.some((t) => t.kind === "user") ? undefined : "이 응답 바로 앞에 불러온 질문이 없어 응답만 복사했습니다.";
     void copyRange(turns, "markdown", { ...copyContextRef.current, note });
   }, []);
   const endSelection = useCallback(() => {

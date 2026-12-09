@@ -705,17 +705,20 @@ export const MessageTurn = memo(function MessageTurn({
         highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-2 pointer-coarse:gap-x-1.5 gap-y-1 mb-2 pointer-coarse:mb-1 select-none">
-        <EzMark size={18} />
-        <span className="text-[12.5px] font-semibold text-text whitespace-nowrap shrink-0">{assistantLabel}</span>
+      {/* On touch the header is one row by construction: it does not wrap, the
+          name and model give way (truncate) and the controls keep their size. */}
+      <div className="flex flex-wrap pointer-coarse:flex-nowrap items-center gap-x-2 pointer-coarse:gap-x-1.5 gap-y-1 mb-2 pointer-coarse:mb-1 select-none">
+        <EzMark size={18} className="shrink-0" />
+        <span className="text-[12.5px] font-semibold text-text whitespace-nowrap min-w-0 truncate" title={assistantLabel}>{assistantLabel}</span>
         {turn.model && (
-          <span className="hidden sm:inline text-[11px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
+          <span className="hidden sm:inline min-w-0 text-[11px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
         )}
         {turn.created ? (
           <span className="text-[11px] text-faint tabular-nums whitespace-nowrap shrink-0">{formatClockTime(turn.created)}</span>
         ) : null}
         {turn.totalTokens > 0 ? (
-          <span className="text-[10.5px] font-mono tabular-nums text-faint whitespace-nowrap shrink-0">
+          // On a phone the token count gives way to the touch-sized controls.
+          <span className="pointer-coarse:max-sm:hidden text-[10.5px] font-mono tabular-nums text-faint whitespace-nowrap shrink-0">
             {formatTokens(turn.totalTokens)} tok
           </span>
         ) : null}

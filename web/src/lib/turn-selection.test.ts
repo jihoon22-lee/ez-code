@@ -106,5 +106,14 @@ describe("turn selection", () => {
     ]);
     expect(turnWithQuestion(burst, "a1").map((t) => t.key)).toEqual(["q1", "q2", "q3", "a1"]);
     expect(turnWithQuestion(burst, "a0").map((t) => t.key)).toEqual(["a0"]);
+    // An answer that directly follows another answer does not pull the earlier one in.
+    const runs = groupMessagesIntoTurns([
+      { id: "u1", role: "user", text: "question" },
+      { id: "r1", role: "assistant", text: "first run" },
+      { id: "r2", role: "assistant", text: "second run", turnStart: true },
+    ]);
+    expect(runs.map((t) => t.key)).toEqual(["u1", "r1", "r2"]);
+    expect(turnWithQuestion(runs, "r2").map((t) => t.key)).toEqual(["r2"]);
+    expect(turnWithQuestion(runs, "r1").map((t) => t.key)).toEqual(["u1", "r1"]);
   });
 });

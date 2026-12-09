@@ -296,8 +296,9 @@ export function dispositionFilename(header: string | null): string {
   return plain ? plain[1].trim() : "";
 }
 
-export const EXPORT_TIMEOUT_MS = 120_000;
-export const EXPORT_TIMED_OUT = "대화를 불러오는 데 너무 오래 걸려 멈췄습니다. 다시 시도하세요.";
+/** A whole-conversation job gives up after this long without progress (no headers, then no new bytes). */
+export const EXPORT_IDLE_MS = 120_000;
+export const EXPORT_TIMED_OUT = "대화를 불러오는 동안 2분 넘게 진행이 없어 멈췄습니다. 다시 시도하세요.";
 
 async function fetchExport(sessionKey: string, opts: ConversationOptions, signal?: AbortSignal): Promise<Response> {
   let res: Response;
@@ -320,6 +321,21 @@ function errorText(err: unknown) {
 export const ABORTED_EXPORT = "내보내기 도중 연결이 끊겼거나 대화가 바뀌었습니다. 다시 시도하세요.";
 
 /** Reads the body; a connection cut mid-stream (the Daemon aborts on errors) reads as a Korean sentence. */
+/** Reads the body chunk by chunk, reporting progress so a slow but moving download is not cut off. */
+async function readChunks(res: Response, progress: () => void): Promise<Blob> {
+  const type = res.headers.get("Content-Type") ?? "";
+  if (!res.body) return res.blob();
+  const reader = res.body.getReader();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(new Uint8Array(value));
+    progress();
+  }
+  return new Blob(parts, { type });
+}
+
 async function readBody<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   try {
     return await read();
@@ -351,6 +367,7 @@ async function guarded(
   run: (
     finish: (title: string, kind: "success" | "error" | "info", detail?: string) => void,
     signal: AbortSignal,
+    progress: () => void,
   ) => Promise<boolean>,
 ): Promise<boolean> {
   if (conversationBusy(sessionKey)) {
@@ -367,11 +384,16 @@ async function guarded(
     useToasts.getState().update(id, { kind, title, detail });
     announce(detail ? `${title} · ${detail}` : title, kind === "error" ? "alert" : "status");
   };
-  // A Daemon that never answers must not leave the session busy for good.
+  // A Daemon that stops answering must not leave the session busy for good.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), EXPORT_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), EXPORT_IDLE_MS);
+  };
+  tick();
   try {
-    return await run(finish, controller.signal);
+    return await run(finish, controller.signal, tick);
   } finally {
     clearTimeout(timer);
     if (!settled) useToasts.getState().dismiss(id);
@@ -386,10 +408,11 @@ async function guarded(
 /** Downloads the whole conversation (or `from`–`to`), assembled by the Daemon across all history pages. */
 export function exportConversation(sessionKey: string, opts: ConversationOptions = {}): Promise<boolean> {
   const kind = opts.format === "json" ? "JSON" : "Markdown";
-  return guarded(sessionKey, `대화를 ${kind} 파일로 내보내는 중…`, async (finish, signal) => {
+  return guarded(sessionKey, `대화를 ${kind} 파일로 내보내는 중…`, async (finish, signal, progress) => {
     try {
       const res = await fetchExport(sessionKey, opts, signal);
-      const blob = await readBody(() => res.blob(), signal);
+      progress();
+      const blob = await readBody(() => readChunks(res, progress), signal);
       const ext = opts.format === "json" ? "json" : "md";
       const session = useAppStore.getState().sessionsByKey[sessionKey];
       const name = dispositionFilename(res.headers.get("Content-Disposition")) || exportFilename(session?.title ?? "", Date.now(), ext);
@@ -417,11 +440,12 @@ class TooLarge extends Error {
 export function copyConversation(sessionKey: string, opts: ConversationOptions = {}): Promise<boolean> {
   const title = useAppStore.getState().sessionsByKey[sessionKey]?.title ?? "";
   const format: CopyFormat = opts.tools ? "tools" : "markdown";
-  return guarded(sessionKey, "대화 전체를 불러오는 중…", async (finish, signal) => {
+  return guarded(sessionKey, "대화 전체를 불러오는 중…", async (finish, signal, progress) => {
     let size = 0;
     const load = async () => {
       const res = await fetchExport(sessionKey, { ...opts, format: "markdown" }, signal);
-      const text = await readBody(() => res.text(), signal);
+      progress();
+      const text = await readBody(async () => (await readChunks(res, progress)).text(), signal);
       size = byteSize(text);
       if (size > LARGE_COPY_BYTES) throw new TooLarge(text);
       return text;
