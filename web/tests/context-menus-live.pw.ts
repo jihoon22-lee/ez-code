@@ -75,6 +75,11 @@ async function setup(page: Page, scheme: "dark" | "light" = "dark", viewport: { 
   await page.reload();
   await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
 
+  // A new session's request state is unknown for a moment; the menus (rightly) hold
+  // rename, branch, archive and delete back until it is known.
+  await expect
+    .poll(async () => (await state()).sessions.filter((x) => [a, b, c, d].includes(x.key)).every((x) => x.attention.known), { timeout: 30000 })
+    .toBe(true);
   const sidebar = page.getByRole("navigation", { name: "핵심 보기" }).locator("xpath=..");
   const row = (key: string) => sidebar.locator(`[data-sidebar-session="${key}"]`);
   const menu = () => page.getByRole("menu");

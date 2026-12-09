@@ -139,6 +139,8 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
 }
 
 function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
+  // Key hints mean nothing on a touch screen; a status such as "보는 중" stays.
+  const hint = entry.shortcut && (entry.current || !coarsePointer()) ? entry.shortcut : undefined;
   const toggle = entry.checked !== undefined;
   const Row = toggle ? parts.CheckboxItem : parts.Item;
   const props = toggle ? { checked: entry.checked, onCheckedChange: () => entry.onSelect() } : { onSelect: entry.onSelect };
@@ -157,7 +159,7 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
         <span className={cn("block truncate", entry.disabled && "opacity-50")}>{entry.label}</span>
         {entry.disabled && entry.reason && <span className="block text-[11px] text-dim whitespace-normal">{entry.reason}</span>}
       </span>
-      {entry.shortcut && <span className={cn("text-[11px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{entry.shortcut}</span>}
+      {hint && <span className={cn("text-[11px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
       {entry.checked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}
     </Row>
   );
