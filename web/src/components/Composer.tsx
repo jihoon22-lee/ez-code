@@ -21,6 +21,7 @@ import { newRequestID as requestId } from "../request-id";
 import { useAppStore } from "../store/app-store";
 import {
   beginPrompt,
+  checkFailed,
   discardPending,
   getPendingPrompts,
   onPendingChange,
@@ -401,6 +402,27 @@ export function Composer({
       }
       // Queue mode while running
       if (running && runningSendMode === "queue") {
+        // Queueing the text of a prompt that may already have reached the
+        // Daemon would run it twice: check the stored receipt first.
+        if (resend) {
+          const check = await checkFailed(session.key, restored.key);
+          if (check !== "absent") {
+            if (check === "stored") {
+              restoredRef.current = null;
+              clearDraft(session.key);
+              setAttachments([]);
+              setReferences([]);
+              toast("이미 전달된 메시지입니다", "info");
+            } else {
+              toast(
+                "전송 상태를 확인할 수 없습니다",
+                "error",
+                "대기열에 넣지 않았습니다. 대화의 실패한 메시지에서 '다시 시도'를 사용하세요.",
+              );
+            }
+            return;
+          }
+        }
         if (pendingAttachments.length > 0) {
           toast("실행 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
           return;

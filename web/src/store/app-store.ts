@@ -212,7 +212,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   applySnapshot: (snap) => {
     if (!snap || typeof snap !== "object") return;
     const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
-    if (Array.isArray(snap.sessions)) prunePendingPrompts(sessions.filter((s) => !s.archived).map((s) => s.key));
+    if (Array.isArray(snap.sessions)) prunePendingPrompts(sessions.map((s) => s.key));
     set({
       generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
       projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
@@ -227,7 +227,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => {
       const prev = s.sessionsByKey[rawRow.key];
       const row = normalizeSession(rawRow, prev);
-      if (row.archived) dropPendingPrompts(row.key);
       const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
       const idx = s.sessions.findIndex((x) => x.key === row.key);
       if (idx >= 0) {

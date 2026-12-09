@@ -299,7 +299,9 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
     await expect.poll(() => reads).toBeGreaterThan(before);
     await expect(errorBlock).toBeVisible();
     await page.unroute(`**/api/sessions/${encodeURIComponent(key)}/messages*`);
-    await expect(pane.getByText("첫 번째 렌더링 작업")).toBeVisible({ timeout: 15000 });
+    // Trigger the read deterministically; an automatic retry may win the race.
+    await errorBlock.getByRole("button", { name: "다시 시도" }).click({ timeout: 2000 }).catch(() => undefined);
+    await expect(pane.getByText("첫 번째 렌더링 작업")).toBeVisible({ timeout: 10000 });
     await expect(errorBlock).toHaveCount(0);
   }
 

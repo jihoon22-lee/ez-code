@@ -82,25 +82,86 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
   });
 
-  it("fails retryably when the Daemon never saw the request, and retries with the same ID", async () => {
+  it("mints a new ID only after the lookup positively answers unseen", async () => {
     const { store, calls } = harness([
       throwing(new ApiError(502, "Bad Gateway")),
       () => ({ requestID: "req1", status: "unseen" }),
       () => ({ requestID: "req1", status: "unseen" }),
-      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
     ]);
     const key = begin(store);
     await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
     expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate" });
-    await store.retryPrompt(key, target, false);
+    await store.retryPrompt(key, { ...target, generation: "g2" }, false);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       "POST /api/sessions/s1/prompt",
       "GET /api/sessions/s1/prompt-receipts/req1",
       "GET /api/sessions/s1/prompt-receipts/req1",
       "POST /api/sessions/s1/prompt",
     ]);
-    expect(calls[3].body).toEqual(calls[0].body);
-    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req1", seq: 102 });
+    // A genuinely new request ID carries the current epoch/generation.
+    expect(calls[3].body).toMatchObject({ requestId: "req2", generation: "g2" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102 });
+  });
+
+  it("resends the identical first body with the same ID while the receipt cannot be read", async () => {
+    const down = new ApiError(0, "서버와 연결할 수 없습니다.");
+    const { store, calls } = harness([
+      throwing(down), // first POST: stored on the Daemon, response lost
+      throwing(down), // receipt lookup fails (Daemon restarting)
+      throwing(down), // retry: lookup fails again
+      throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")), // same-ID resend rejected by pre-checks
+      throwing(down), // lookup after the failed resend fails too
+      throwing(down), // retry: lookup still fails
+      throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")),
+      throwing(down),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // retry: lookup answers
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    const restarted = { ...target, epoch: "e2", generation: "g2" };
+    await expect(store.retryPrompt(key, restarted, false)).rejects.toBeInstanceOf(ApiError);
+    // A 4xx on a repeated POST says nothing about the first attempt.
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "req1" });
+    await expect(store.retryPrompt(key, restarted, false)).rejects.toBeInstanceOf(ApiError);
+    expect(entry(store, key)).toMatchObject({ failure: "indeterminate", requestId: "req1" });
+    await store.retryPrompt(key, restarted, false);
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req1", "req1"]);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect(posts[2].body).toEqual(posts[0].body);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "req1" });
+  });
+
+  it("checks a failed prompt before it may be queued", async () => {
+    const down = new ApiError(0, "offline");
+    const { store } = harness([
+      throwing(down),
+      throwing(down), // submit: lookup fails → indeterminate
+      throwing(down), // check: lookup fails → unknown, keep the bubble
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // check: stored → adopt
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await store.checkFailed("s1", key)).toBe("unknown");
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate" });
+    expect(await store.checkFailed("s1", key)).toBe("stored");
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+
+    const second = harness([
+      throwing(down),
+      throwing(down),
+      () => ({ requestID: "req1", status: "unseen" }),
+    ]);
+    const k2 = begin(second.store);
+    await expect(second.store.submitPrompt(k2, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await second.store.checkFailed("s1", k2)).toBe("absent");
+
+    const definite = harness([throwing(new ApiError(409, "conflict"))]);
+    const k3 = begin(definite.store);
+    await expect(definite.store.submitPrompt(k3, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await definite.store.checkFailed("s1", k3)).toBe("absent");
+    expect(definite.calls).toHaveLength(1);
   });
 
   it("does not POST again on retry when the lost request was stored after all", async () => {

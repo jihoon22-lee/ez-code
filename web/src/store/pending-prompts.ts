@@ -30,6 +30,10 @@ export interface PromptPayload {
 
 export interface PendingEntry extends PendingPrompt {
   payload: PromptPayload;
+  /** Body of the first POST of the current request ID; resends reuse it verbatim. */
+  sentBody?: Record<string, unknown>;
+  /** POSTs made with the current request ID. */
+  posts?: number;
 }
 
 export interface SessionPending {
@@ -63,7 +67,12 @@ const EMPTY: SessionPending = { pending: [], aliases: new Map() };
 const ALIAS_LIMIT = 500;
 const RECEIPT_POLL_MS = [800, 1600, 3200, 6400, 12800];
 
-/** A Daemon answer that proves nothing was stored (except timeouts/limits). */
+/**
+ * A Daemon answer that proves nothing was stored — but only for the first
+ * POST of a request ID: the Daemon checks epoch/generation/owner/model before
+ * it looks up a stored receipt, so a 4xx on a resend says nothing about the
+ * earlier attempt. Timeouts and rate limits never prove anything.
+ */
 function definiteFailure(err: unknown) {
   return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
 }
@@ -239,23 +248,30 @@ export function createPendingStore(deps: PendingDeps) {
     const entry = find(sessionKey, key);
     if (!entry) return;
     const requestId = entry.requestId;
-    const body = buildNativePromptBody({
-      text: entry.payload.text,
-      requestId,
-      session: target.session,
-      epoch: target.epoch,
-      generation: target.generation,
-      attachments: entry.payload.attachments,
-      references: entry.payload.references,
-      delivery: entry.payload.delivery,
-    });
+    // A resend of the same request ID repeats the first body exactly (the
+    // Daemon replays the stored receipt); only a new ID takes the current
+    // epoch/generation.
+    const body =
+      entry.sentBody ??
+      buildNativePromptBody({
+        text: entry.payload.text,
+        requestId,
+        session: target.session,
+        epoch: target.epoch,
+        generation: target.generation,
+        attachments: entry.payload.attachments,
+        references: entry.payload.references,
+        delivery: entry.payload.delivery,
+      });
+    const posts = (entry.posts ?? 0) + 1;
+    update(sessionKey, key, { sentBody: body, posts });
     let outcome: ReturnType<typeof receiptOutcome>;
     try {
       outcome = receiptOutcome(
         await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body }),
       );
     } catch (err) {
-      if (definiteFailure(err)) {
+      if (posts === 1 && definiteFailure(err)) {
         update(sessionKey, key, { state: "failed", failure: "definite", error: errorMessage(err) });
         throw err;
       }
@@ -276,6 +292,24 @@ export function createPendingStore(deps: PendingDeps) {
   }
 
   /**
+   * Before a failed prompt's text may be sent another way (queue): `stored`
+   * = it reached the Daemon (bubble adopts the receipt), `absent` = provably
+   * not stored, `unknown` = the receipt could not be read.
+   */
+  async function checkFailed(sessionKey: string, key: string): Promise<"stored" | "absent" | "unknown"> {
+    const entry = find(sessionKey, key);
+    if (!entry || entry.state !== "failed") return "absent";
+    if (entry.failure !== "indeterminate") return "absent";
+    const stored = await lookupReceipt(sessionKey, entry.requestId);
+    if (!stored) return "unknown";
+    if (stored.state === "accepted" || stored.state === "uncertain") {
+      adopt(sessionKey, key, entry.requestId, stored);
+      return "stored";
+    }
+    return "absent";
+  }
+
+  /**
    * Re-sends a failed bubble in place (same render key). The same request ID
    * and body are reused unless the Daemon definitely rejected the request or
    * never stored it (then a steer that can no longer be delivered as a steer
@@ -285,6 +319,9 @@ export function createPendingStore(deps: PendingDeps) {
     const sessionKey = target.session.key;
     const entry = find(sessionKey, key);
     if (!entry || entry.state !== "failed") return;
+    // A new request ID only when nothing can be stored under the old one: a
+    // definite failure, or a receipt lookup that positively answered
+    // unseen/rejected. A failed lookup resends the same ID and body.
     let fresh = entry.failure !== "indeterminate";
     if (!fresh) {
       const stored = await lookupReceipt(sessionKey, entry.requestId);
@@ -293,12 +330,13 @@ export function createPendingStore(deps: PendingDeps) {
         adopt(sessionKey, key, entry.requestId, stored);
         return;
       }
-      if (stored?.state === "failed" && !stored.unseen) fresh = true;
-      else if (stored?.unseen && entry.payload.delivery === "steer" && !running) fresh = true;
+      fresh = stored?.state === "failed";
     }
     const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
     update(sessionKey, key, {
       requestId: fresh ? deps.newId() : entry.requestId,
+      sentBody: fresh ? undefined : entry.sentBody,
+      posts: fresh ? 0 : entry.posts,
       state: "sending",
       failure: undefined,
       error: undefined,
@@ -323,6 +361,7 @@ export function createPendingStore(deps: PendingDeps) {
     beginPrompt,
     submitPrompt,
     retryPrompt,
+    checkFailed,
     discardPending,
     wasResolved,
     dropSession,
@@ -343,6 +382,7 @@ export const {
   beginPrompt,
   submitPrompt,
   retryPrompt,
+  checkFailed,
   discardPending,
   wasResolved,
   dropSession,
