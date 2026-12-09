@@ -11,7 +11,15 @@ import { openPrivateBrowser } from "./private-browser";
 
 const shots = process.env.EZ_PHASE5_SHOTS;
 
-async function setup(page: Page) {
+// Projects a test registered; they are unregistered afterwards so the sidebar
+// of the shared instance only lists the current test's rows.
+const registered: { base: string; id: string }[] = [];
+test.afterEach(async ({ page }) => {
+  for (const p of registered.splice(0)) await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } });
+});
+
+async function setup(page: Page, scheme: "dark" | "light" = "dark") {
+  await page.emulateMedia({ colorScheme: scheme });
   const { root, base, post } = await openPrivateBrowser(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const dir = mkdtempSync(join(root, "test-workspaces/menus-"));
@@ -32,6 +40,7 @@ async function setup(page: Page) {
   mkdirSync(plain);
   const projects: Project[] = [await post("/api/projects", { directory: atlas }), await post("/api/projects", { directory: plain })];
 
+  for (const p of projects) registered.push({ base, id: p.id });
   const state = async (): Promise<StateSnapshot> => (await page.request.get(base + "/api/state")).json();
   const providers = (await state()).providers.sort((x, y) => x.version.localeCompare(y.version, undefined, { numeric: true }));
   const create = async (project: number, provider: number, title: string): Promise<string> =>
@@ -118,41 +127,47 @@ test("사이드바 세션 행과 탭의 메뉴는 오른쪽 클릭, … 버튼, 
   await expect(menu().getByRole("menuitem", { name: "고정 해제" })).toBeVisible();
   await menu().getByRole("menuitem", { name: "고정 해제" }).click();
 
-  // Tabs: open a third one, then the tab's menu.
+  // Tabs: a new session opens in the focused (right) pane, then the tab's menu.
   await row(c).getByRole("button").filter({ hasText: "탐색 개선" }).click();
-  await expect(tabsOf(left)).toHaveCount(2);
-  const tab = tabsOf(left).filter({ hasText: "탐색 개선" });
+  await expect(tabsOf(right)).toHaveCount(2);
+  const tab = tabsOf(right).filter({ hasText: "탐색 개선" });
   await tab.click({ button: "right" });
-  await expect(menu().getByRole("menuitem", { name: "탭 닫기" })).toBeVisible();
+  await expect(menu().getByRole("menuitem", { name: "탭 닫기", exact: true })).toBeVisible();
   expect((await labels()).slice(0, 4)).toEqual(["탭 닫기", "다른 탭 닫기", "오른쪽 탭 닫기", "모두 닫기"]);
   await expect(menu().getByRole("menuitem", { name: /오른쪽 탭 닫기/ })).toHaveAttribute("aria-disabled", "true");
   await s.shot("tab-menu-dark");
   await page.keyboard.press("Escape");
 
   // The pane's "⋯" shows the active tab's menu.
-  await left.getByRole("button", { name: "탭 작업" }).click();
+  await right.getByRole("button", { name: "탭 작업" }).click();
   expect(await labels()).toEqual(expect.arrayContaining(["탭 닫기", "다른 탭 닫기", "이름 변경", "사이드바에서 보기"]));
   await page.keyboard.press("Escape");
 
   // Keyboard: the menu key (Shift+F10) on a focused tab opens it, and the
   // arrow keys still move between tabs.
-  await tabsOf(left).first().focus();
+  await tabsOf(right).first().focus();
   await page.keyboard.press("Shift+F10");
   await expect(menu()).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(tabsOf(left).first()).toBeFocused();
+  await expect(tabsOf(right).first()).toBeFocused();
   await page.keyboard.press("ArrowRight");
-  await expect(tabsOf(left).nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(tabsOf(right).nth(1)).toHaveAttribute("aria-selected", "true");
 
-  // "다른 탭 닫기" leaves only the tab it was opened on.
-  await tabsOf(left).first().click({ button: "right" });
-  await menu().getByRole("menuitem", { name: "다른 탭 닫기" }).click();
-  await expect(tabsOf(left)).toHaveCount(1);
-
-  // "모두 닫기" closes the pane (and the split) and returns to the overview.
+  // "오른쪽 탭 닫기" closes what follows; "다른 탭 닫기" leaves only the tab it was opened on.
   await tabsOf(right).first().click({ button: "right" });
-  await menu().getByRole("menuitem", { name: "모두 닫기" }).click();
+  await menu().getByRole("menuitem", { name: /^오른쪽 탭 닫기/ }).click();
+  await expect(tabsOf(right)).toHaveCount(1);
+  await row(c).getByRole("button").filter({ hasText: "탐색 개선" }).click();
+  await expect(tabsOf(right)).toHaveCount(2);
+  await tabsOf(right).first().click({ button: "right" });
+  await menu().getByRole("menuitem", { name: "다른 탭 닫기", exact: true }).click();
+  await expect(tabsOf(right)).toHaveCount(1);
+
+  // "모두 닫기" closes the pane (and the split).
+  await tabsOf(right).first().click({ button: "right" });
+  await menu().getByRole("menuitem", { name: "모두 닫기", exact: true }).click();
   await expect(right).toHaveCount(0);
+  await expect(left).toHaveCount(0);
 
   // The browser's own menu stays where text is edited or Shift is held.
   await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click();
@@ -170,7 +185,7 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
   test.setTimeout(180000);
   const s = await setup(page);
-  const { a, row, menu, labels, atlas, projects } = s;
+  const { a, row, menu, labels } = s;
   await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click();
   const panel = page.locator("#right-sidebar");
   if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
@@ -222,7 +237,7 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   await menu().getByRole("menuitem", { name: "다른 터미널 닫기" }).click();
   await expect(closers).toHaveCount(1);
   await panel.locator("[data-terminal-id]").first().click({ button: "right" });
-  await menu().getByRole("menuitem", { name: "닫기" }).click();
+  await menu().getByRole("menuitem", { name: "닫기", exact: true }).click();
   await expect(closers).toHaveCount(0);
 
   // Project row: files of a project other than the focused session's.
@@ -236,10 +251,6 @@ test("파일·Git·터미널·프로젝트 메뉴", async ({ page }) => {
   await menu().getByRole("menuitem", { name: "파일 보기" }).click();
   await expect(panel.getByRole("tab", { name: "파일", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByText("Mobile Client", { exact: true }).first()).toBeVisible();
-
-  // Unregistering a project with a running work is blocked with its reason.
-  expect(projects.length).toBe(2);
-  expect(atlas).toContain("Atlas API");
 });
 
 test("모바일에서는 … 버튼이 같은 항목을 연다", async ({ page }) => {
@@ -247,10 +258,8 @@ test("모바일에서는 … 버튼이 같은 항목을 연다", async ({ page }
   test.setTimeout(120000);
   const s = await setup(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: /프로젝트/ }).first().click().catch(() => {});
-  const nav = page.getByRole("button", { name: "프로젝트", exact: true });
-  if (await nav.count()) await nav.first().click();
-  const moreButton = page.getByRole("button", { name: /라우트 검토 메뉴/ });
+  await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "세션" }).click();
+  const moreButton = s.row(s.a).getByRole("button", { name: /라우트 검토 메뉴/ });
   await expect(moreButton).toBeVisible();
   await moreButton.click();
   const items = await s.labels();
@@ -264,7 +273,7 @@ test("대시보드 카드와 응답 필요 행의 메뉴", async ({ page }) => {
   test.setTimeout(120000);
   const s = await setup(page);
   const { menu, labels } = s;
-  const card = page.getByRole("button", { name: /오류 응답 정리/ }).first();
+  const card = page.getByTitle("⌘/Ctrl 클릭: 다른 패널에 열기").filter({ hasText: "오류 응답 정리" }).first();
   await expect(card).toBeVisible();
   await card.click({ button: "right" });
   expect(await labels()).toEqual(["열기", "옆 분할에서 열기", "상단 고정", "보관함으로 이동"]);
@@ -279,8 +288,7 @@ test("대시보드 카드와 응답 필요 행의 메뉴", async ({ page }) => {
 test("메뉴 스크린샷 (밝은 테마)", async ({ page }) => {
   test.skip(!shots || process.env.EZ_CODE_TEST_SHELL !== "1", "Set EZ_PHASE5_SHOTS to capture");
   test.setTimeout(180000);
-  await page.emulateMedia({ colorScheme: "light" });
-  const s = await setup(page);
+  const s = await setup(page, "light");
   const { a, b, row, menu } = s;
   await row(b).getByRole("button").filter({ hasText: "오류 응답 정리" }).click();
   await row(a).click({ button: "right", position: { x: 60, y: 10 } });
@@ -315,6 +323,6 @@ test("서브에이전트 행과 칩의 메뉴", async ({ page }) => {
   expect(await labels()).toEqual(["열기", "이름 변경", "세션 ID 복사"]);
   await s.shot("chip-menu-dark");
   await page.keyboard.press("Escape");
-  await page.getByRole("tab", { name: "메인", exact: true }).click({ button: "right" });
+  await page.getByRole("tab", { name: /메인/ }).click({ button: "right" });
   expect(await labels()).toEqual(["메인 대화 열기", "세션 ID 복사"]);
 });
