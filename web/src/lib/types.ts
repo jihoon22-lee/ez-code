@@ -104,6 +104,8 @@ export interface Session {
   updated: number;
   archived?: boolean;
   offline?: boolean;
+  /** Native ID of the parent session when this is a sub-agent session. */
+  parentNative?: string;
   attention: SessionAttention;
 }
 
