@@ -30,8 +30,9 @@ import {
   copyRange,
   exportCapability,
   exportTurns,
+  conversationExportActions,
+  conversationExportState,
   SELECT_MODE,
-  sessionMenuEntries,
   useConversationBusy,
   type CopyFormat,
   type TurnContext,
@@ -52,6 +53,7 @@ import {
   type HistoryResponse,
   type LiveOverlay,
 } from "../lib/conversation-state";
+import { buildConversationEntries, CONVERSATION_TERMS } from "../lib/menus/conversation-menus";
 import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
 import {
   EMPTY_SELECTION,
@@ -1125,8 +1127,9 @@ export function ChatPane({
           </span>
           <ActionMenu
             align="end"
-            header={!exportReady.available ? exportReady.reason : exportBusy ? "대화를 불러오는 중입니다…" : undefined}
-            items={sessionMenuEntries(session.key, exportReady, { busy: exportBusy })}
+            header={!exportReady.available ? exportReady.reason : exportBusy ? CONVERSATION_TERMS.busy : undefined}
+            // The reason is said once, in the header.
+            items={() => buildConversationEntries(conversationExportState(session.key), conversationExportActions(session.key), { reasonOnEach: false })}
             trigger={
               <Button
                 size="xs"

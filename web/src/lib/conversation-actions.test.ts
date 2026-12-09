@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   dispositionFilename,
   EXPORT_FEATURE,
@@ -6,12 +6,8 @@ import {
   exportUrl,
   copiedMessage,
   formatBytes,
-  sessionMenuEntries,
-  turnMenuEntries,
 } from "./conversation-actions";
-import type { MenuEntry } from "../ui/action-menu";
 
-const labels = (entries: (MenuEntry | "separator")[]) => entries.map((e) => (e === "separator" ? "—" : e.label));
 
 describe("export requests", () => {
   test("builds the export URL with only the options given", () => {
@@ -48,47 +44,5 @@ describe("capabilities", () => {
     expect(exportCapability([EXPORT_FEATURE], true)).toEqual({ available: true });
     expect(exportCapability([], true).reason).toContain("Daemon을 업데이트");
     expect(exportCapability([EXPORT_FEATURE], false).reason).toContain("오프라인");
-  });
-
-  test("session entries are disabled together when export is unavailable or already running", () => {
-    const entries = sessionMenuEntries("k", { available: false, reason: "x" });
-    expect(labels(entries)).toEqual([
-      "대화 전체 복사 (Markdown)",
-      "도구 단계 포함해 전체 복사",
-      "—",
-      "Markdown 파일로 저장",
-      "JSON 파일로 저장 (도구 단계 포함)",
-    ]);
-    const disabled = (e: (MenuEntry | "separator")[]) =>
-      e.filter((x): x is MenuEntry => x !== "separator" && Boolean(x.disabled)).length;
-    expect(disabled(entries)).toBe(4);
-    expect(disabled(sessionMenuEntries("k", { available: true }, { busy: true }))).toBe(4);
-    expect(disabled(sessionMenuEntries("k", { available: true }))).toBe(0);
-  });
-});
-
-describe("turn menu", () => {
-  test("Markdown first, every entry names its format, tool steps only with steps, then range actions", () => {
-    const copy = vi.fn();
-    const plain = turnMenuEntries(copy, { hasSteps: false });
-    expect(labels(plain)).toEqual(["Markdown으로 복사 (제목·코드 서식 유지)", "텍스트로 복사 (서식 없이)"]);
-    const full = turnMenuEntries(copy, {
-      hasSteps: true,
-      onCopyWithQuestion: () => {},
-      onCopyFromHere: () => {},
-      onSelect: () => {},
-    });
-    expect(labels(full)).toEqual([
-      "Markdown으로 복사 (제목·코드 서식 유지)",
-      "텍스트로 복사 (서식 없이)",
-      "도구 단계 포함해 복사",
-      "—",
-      "질문과 함께 복사",
-      "여기부터 끝까지 복사 (Markdown)",
-      "메시지 선택…",
-    ]);
-    (full[2] as MenuEntry).onSelect();
-    expect(copy).toHaveBeenCalledWith("tools");
-    expect(labels(full).join(" ")).not.toContain("턴");
   });
 });

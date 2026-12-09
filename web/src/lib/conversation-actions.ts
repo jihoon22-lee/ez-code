@@ -1,7 +1,10 @@
-import { createElement } from "react";
-import { ArrowDownToLine, ClipboardCopy, Copy, FileCode2, FileDown, FileJson, ListChecks, MessagesSquare, Wrench } from "lucide-react";
 import { create } from "zustand";
-import type { MenuEntry } from "../ui/action-menu";
+import {
+  CONVERSATION_TERMS,
+  type ConversationExportActions,
+  type ConversationExportState,
+  type CopyFormat,
+} from "./menus/conversation-menus";
 import { useAppStore } from "../store/app-store";
 import { toast, useToasts } from "../store/toast-store";
 import {
@@ -25,7 +28,7 @@ export const EXPORT_FEATURE = "conversation-export";
 /** Above this size "대화 전체 복사" asks before filling the clipboard. */
 export const LARGE_COPY_BYTES = 1 << 20;
 
-export type CopyFormat = "text" | "markdown" | "tools";
+export type { CopyFormat };
 
 // --- dialogs -----------------------------------------------------------------
 
@@ -533,52 +536,27 @@ export function exportCapability(features: readonly string[], providerOnline: bo
   return { available: true };
 }
 
-const icon = (component: typeof Copy) => createElement(component, { size: 13 });
-
-export interface TurnMenuCapabilities {
-  /** The turn has tool calls or other steps. */
-  hasSteps: boolean;
-  /** Copies the question this answer replies to together with it (assistant turns). */
-  onCopyWithQuestion?: () => void;
-  /** Starts selection mode with this turn selected (omit where selection is unavailable). */
-  onSelect?: () => void;
-  /** Copies from this turn to the end of the loaded conversation. */
-  onCopyFromHere?: () => void;
-}
-
 /** Names of the selection mode and its entry, the same everywhere. */
-export const SELECT_MODE = "메시지 선택";
+export const SELECT_MODE = CONVERSATION_TERMS.selectMode;
 
-/** Menu entries for one turn: copy formats, then range actions. The button beside the menu copies Markdown. */
-export function turnMenuEntries(
-  copy: (format: CopyFormat) => void,
-  caps: TurnMenuCapabilities,
-): (MenuEntry | "separator")[] {
-  const entries: (MenuEntry | "separator")[] = [
-    { label: "Markdown으로 복사 (제목·코드 서식 유지)", icon: icon(FileCode2), onSelect: () => copy("markdown") },
-    { label: "텍스트로 복사 (서식 없이)", icon: icon(Copy), onSelect: () => copy("text") },
-  ];
-  if (caps.hasSteps) entries.push({ label: "도구 단계 포함해 복사", icon: icon(Wrench), onSelect: () => copy("tools") });
-  const range: MenuEntry[] = [];
-  if (caps.onCopyWithQuestion) range.push({ label: "질문과 함께 복사", icon: icon(MessagesSquare), onSelect: caps.onCopyWithQuestion });
-  if (caps.onCopyFromHere) range.push({ label: "여기부터 끝까지 복사 (Markdown)", icon: icon(ArrowDownToLine), onSelect: caps.onCopyFromHere });
-  if (caps.onSelect) range.push({ label: `${SELECT_MODE}…`, icon: icon(ListChecks), onSelect: caps.onSelect });
-  if (range.length > 0) entries.push("separator", ...range);
-  return entries;
+/**
+ * State of the whole-conversation entries for a session, read from the store
+ * when a menu opens. Works for any session the Daemon knows, open or not: the
+ * export is assembled by the Daemon alone.
+ */
+export function conversationExportState(sessionKey: string): ConversationExportState {
+  const { features, providers, sessionsByKey } = useAppStore.getState();
+  const session = sessionsByKey[sessionKey];
+  const provider = session ? providers.find((p) => p.id === session.provider) : undefined;
+  const capability = exportCapability(features, Boolean(provider?.health?.api) && !session?.offline);
+  return { ...capability, busy: conversationBusy(sessionKey) };
 }
 
-/** Menu entries for a whole session (context bar, sidebar session menu, tab menu). */
-export function sessionMenuEntries(
-  sessionKey: string,
-  capability: ExportCapability,
-  extra: { busy?: boolean } = {},
-): (MenuEntry | "separator")[] {
-  const disabled = !capability.available || Boolean(extra.busy);
-  return [
-    { label: "대화 전체 복사 (Markdown)", icon: icon(ClipboardCopy), disabled, onSelect: () => void copyConversation(sessionKey) },
-    { label: "도구 단계 포함해 전체 복사", icon: icon(Wrench), disabled, onSelect: () => void copyConversation(sessionKey, { tools: true }) },
-    "separator",
-    { label: "Markdown 파일로 저장", icon: icon(FileDown), disabled, onSelect: () => void exportConversation(sessionKey) },
-    { label: "JSON 파일로 저장 (도구 단계 포함)", icon: icon(FileJson), disabled, onSelect: () => void exportConversation(sessionKey, { format: "json", tools: true }) },
-  ];
+export function conversationExportActions(sessionKey: string): ConversationExportActions {
+  return {
+    copy: () => void copyConversation(sessionKey),
+    copyWithTools: () => void copyConversation(sessionKey, { tools: true }),
+    saveMarkdown: () => void exportConversation(sessionKey),
+    saveJson: () => void exportConversation(sessionKey, { format: "json", tools: true }),
+  };
 }

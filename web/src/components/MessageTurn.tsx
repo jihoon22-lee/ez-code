@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -17,7 +17,8 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { copyTurn, turnMenuEntries, writeClipboard, type CopyFormat } from "../lib/conversation-actions";
+import { copyTurn, writeClipboard, type CopyFormat } from "../lib/conversation-actions";
+import { buildTurnMenu } from "../lib/menus/conversation-menus";
 import type { SurfaceSummary } from "../lib/conversation-format";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { GroupedTurn } from "../lib/turn-grouping";
@@ -25,7 +26,7 @@ import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
-import { ActionMenu } from "../ui/action-menu";
+import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
 import { EzMark } from "../ui/brand";
 import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
@@ -254,26 +255,33 @@ function PendingStatus({
 
 const STEP_KINDS = new Set(["tool", "shell", "patch", "subtask", "file", "compaction"]);
 
-/**
- * Always-visible copy control of a turn: one click copies Markdown, the menu
- * beside it offers plain text, tool steps and range actions. The result is
- * announced through the shared status region (CopyDialogs).
- */
-function TurnCopyControl({
-  turn,
-  workspaceDir,
-  surfaces,
-  onCopyFromHere,
-  onCopyWithQuestion,
-  onStartSelect,
-}: {
-  turn: GroupedTurn;
-  workspaceDir?: string;
-  surfaces: GeneratedSurfaceEntry[];
-  onCopyFromHere?: (key: string) => void;
-  onCopyWithQuestion?: (key: string) => void;
-  onStartSelect?: (key: string) => void;
-}) {
+const COARSE_QUERY = "(pointer: coarse)";
+function subscribeCoarse(onChange: () => void) {
+  const mq = window.matchMedia?.(COARSE_QUERY);
+  mq?.addEventListener("change", onChange);
+  return () => mq?.removeEventListener("change", onChange);
+}
+const coarseNow = () => typeof window !== "undefined" && Boolean(window.matchMedia?.(COARSE_QUERY).matches);
+
+/** True on a touch-first device. */
+function useCoarsePointer(): boolean {
+  return useSyncExternalStore(subscribeCoarse, coarseNow, () => false);
+}
+
+interface TurnCopy {
+  copy: (format: CopyFormat) => void;
+  /** Feedback sentence of the last copy, for a short while. */
+  copied: string;
+  /** One menu for the "…" button and the turn's right-click / long-press / Shift+F10 menu. */
+  items: MenuSource;
+}
+
+function useTurnCopy(
+  turn: GroupedTurn,
+  workspaceDir: string | undefined,
+  surfaces: GeneratedSurfaceEntry[],
+  ranges: { onCopyFromHere?: (key: string) => void; onCopyWithQuestion?: (key: string) => void; onStartSelect?: (key: string) => void },
+): TurnCopy {
   const [copied, setCopied] = useState("");
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -292,7 +300,34 @@ function TurnCopyControl({
     },
     [turn, workspaceDir, summaries],
   );
-  const hasSteps = turn.kind === "assistant" && turn.parts.some((p) => STEP_KINDS.has(p.kind));
+  const { onCopyFromHere, onCopyWithQuestion, onStartSelect } = ranges;
+  const items = useMemo<MenuSource>(
+    () => () =>
+      buildTurnMenu(
+        {
+          kind: turn.kind,
+          hasSteps: turn.kind === "assistant" && turn.parts.some((p) => STEP_KINDS.has(p.kind)),
+          ranges: Boolean(onCopyFromHere && onCopyWithQuestion && onStartSelect),
+        },
+        {
+          copy,
+          copyWithQuestion: () => onCopyWithQuestion?.(turn.key),
+          copyFromHere: () => onCopyFromHere?.(turn.key),
+          select: () => onStartSelect?.(turn.key),
+        },
+      ),
+    [turn, copy, onCopyFromHere, onCopyWithQuestion, onStartSelect],
+  );
+  return { copy, copied, items };
+}
+
+/**
+ * Always-visible copy control of a turn: one click copies Markdown, the menu
+ * beside it offers plain text, tool steps and range actions. The result is
+ * announced through the shared status region (CopyDialogs).
+ */
+function TurnCopyControl({ turn, control }: { turn: GroupedTurn; control: TurnCopy }) {
+  const { copy, copied, items } = control;
   const who = turn.kind === "user" ? "내 메시지" : "응답";
   return (
     <div
@@ -311,6 +346,7 @@ function TurnCopyControl({
       </button>
       <ActionMenu
         align="end"
+        header={turnMenuHeader(turn)}
         trigger={
           <button
             type="button"
@@ -322,15 +358,17 @@ function TurnCopyControl({
             <MoreHorizontal size={13} />
           </button>
         }
-        items={turnMenuEntries(copy, {
-          hasSteps,
-          onCopyWithQuestion: onCopyWithQuestion && turn.kind === "assistant" ? () => onCopyWithQuestion(turn.key) : undefined,
-          onCopyFromHere: onCopyFromHere ? () => onCopyFromHere(turn.key) : undefined,
-          onSelect: onStartSelect ? () => onStartSelect(turn.key) : undefined,
-        })}
+        items={items}
       />
     </div>
   );
+}
+
+/** "응답 · 오후 03:21" / "내 메시지 · …": the header both menus of a turn show. */
+function turnMenuHeader(turn: GroupedTurn): string {
+  const created = turn.kind === "user" ? turn.message.created : turn.created;
+  const who = turn.kind === "user" ? "내 메시지" : "응답";
+  return created ? `${who} · ${formatClockTime(created)}` : who;
 }
 
 export const MessageTurn = memo(function MessageTurn({
@@ -382,6 +420,10 @@ export const MessageTurn = memo(function MessageTurn({
   const skipHighlight = Boolean(streaming && reducedMotion);
   const [stepsExpanded, setStepsExpanded] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const turnCopy = useTurnCopy(turn, workspaceDir, surfaces, { onCopyFromHere, onCopyWithQuestion, onStartSelect });
+  // On touch a long-press on text is the platform's text selection: the
+  // turn's menu then opens from its header (or its "…"), not from the text.
+  const textKeepsNativeMenu = useCoarsePointer() ? "" : undefined;
 
   // Build assistant body blocks: intermediate step timeline + final prose + inline surfaces/attention.
   const assistantLayout = useMemo(() => {
@@ -561,133 +603,129 @@ export const MessageTurn = memo(function MessageTurn({
     const failed = pending === "failed";
 
     return (
-      <div
-        data-message-id={message.id}
-        data-turn-key={turn.key}
-        data-pending={pending}
-        data-pending-stale={message.pendingStale || undefined}
-        className={cn(
-          "group flex justify-end py-2.5 rounded-lg transition-colors",
-          highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
-        )}
-      >
+      <ContextMenuArea items={turnCopy.items} header={turnMenuHeader(turn)} disabled={Boolean(pending) || !(message.text || chipParts.length > 0)}>
         <div
+          data-message-id={message.id}
+          data-turn-key={turn.key}
+          data-pending={pending}
+          data-pending-stale={message.pendingStale || undefined}
           className={cn(
-            "max-w-[85%] rounded-2xl rounded-tr-sm border px-3.5 py-2.5 text-[14px] text-text space-y-2",
-            failed ? "bg-danger/8 border-danger/45" : "bg-accent/14 border-accent/30",
-            pending === "sending" && "opacity-75",
+            "group flex justify-end py-2.5 rounded-lg transition-colors",
+            highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
           )}
         >
-          {imageParts.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {imageParts.map((p) =>
-                p.detail && p.detail.startsWith("data:image/") ? (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setLightboxSrc(p.detail!)}
-                    className="rounded-lg overflow-hidden border border-border hover:border-accent cursor-pointer"
-                  >
-                    <img src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
-                  </button>
-                ) : (
-                  <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
-                    <FileCode2 size={11} className="text-accent" />
-                    {p.name || "image"}
-                  </span>
-                ),
-              )}
-            </div>
-          )}
-          {chipParts.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {chipParts.map((p) => (
-                <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
-                  <FileCode2 size={11} className="text-accent" />
-                  {toRelativePath(p.name || p.path || p.kind, workspaceDir)}
-                </span>
-              ))}
-            </div>
-          )}
-          {message.text && <div className="whitespace-pre-wrap break-words leading-relaxed">{message.text}</div>}
-          {pending ? (
-            <PendingStatus
-              state={pending}
-              steer={Boolean(message.pendingSteer)}
-              stale={Boolean(message.pendingStale)}
-              error={message.pendingError}
-              onRetry={onPendingRetry ? () => onPendingRetry(turn.key) : undefined}
-              onDiscard={onPendingDiscard ? () => onPendingDiscard(turn.key) : undefined}
-              onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}
-            />
-          ) : (
-            <div className="flex items-center justify-end gap-1 pointer-coarse:gap-1.5 -mr-1.5 select-none">
-              <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                {onRetry && message.text && (
-                  <button
-                    type="button"
-                    onClick={() => onRetry(message.id, message.text)}
-                    title="다시 보내기 (입력창에 불러오기)"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
-                  >
-                    <RotateCcw size={11} />
-                    <span>다시 시도</span>
-                  </button>
-                )}
-                {checkpointId && onRestoreCheckpoint && (
-                  <button
-                    type="button"
-                    onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
-                    disabled={Boolean(checkpointUnavailable)}
-                    title={checkpointUnavailable || "이 턴 이전 워크스페이스 상태로 복원"}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
-                  >
-                    <History size={11} />
-                    <span>{checkpointUnavailable || "이전으로 복원"}</span>
-                  </button>
+          <div
+            className={cn(
+              "max-w-[85%] rounded-2xl rounded-tr-sm border px-3.5 py-2.5 text-[14px] text-text space-y-2",
+              failed ? "bg-danger/8 border-danger/45" : "bg-accent/14 border-accent/30",
+              pending === "sending" && "opacity-75",
+            )}
+          >
+            {imageParts.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {imageParts.map((p) =>
+                  p.detail && p.detail.startsWith("data:image/") ? (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setLightboxSrc(p.detail!)}
+                      className="rounded-lg overflow-hidden border border-border hover:border-accent cursor-pointer"
+                    >
+                      <img src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
+                    </button>
+                  ) : (
+                    <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
+                      <FileCode2 size={11} className="text-accent" />
+                      {p.name || "image"}
+                    </span>
+                  ),
                 )}
               </div>
-              {message.created ? (
-                <span className="text-[10.5px] text-faint tabular-nums px-1">{formatClockTime(message.created)}</span>
-              ) : null}
-              {(message.text || chipParts.length > 0) && (
-                <TurnCopyControl
-                  turn={turn}
-                  workspaceDir={workspaceDir}
-                  surfaces={surfaces}
-                  onCopyFromHere={onCopyFromHere}
-                  onStartSelect={onStartSelect}
-                />
-              )}
+            )}
+            {chipParts.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {chipParts.map((p) => (
+                  <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
+                    <FileCode2 size={11} className="text-accent" />
+                    {toRelativePath(p.name || p.path || p.kind, workspaceDir)}
+                  </span>
+                ))}
+              </div>
+            )}
+            {message.text && <div data-native-menu={textKeepsNativeMenu} className="whitespace-pre-wrap break-words leading-relaxed">{message.text}</div>}
+            {pending ? (
+              <PendingStatus
+                state={pending}
+                steer={Boolean(message.pendingSteer)}
+                stale={Boolean(message.pendingStale)}
+                error={message.pendingError}
+                onRetry={onPendingRetry ? () => onPendingRetry(turn.key) : undefined}
+                onDiscard={onPendingDiscard ? () => onPendingDiscard(turn.key) : undefined}
+                onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}
+              />
+            ) : (
+              <div className="flex items-center justify-end gap-1 pointer-coarse:gap-1.5 -mr-1.5 select-none">
+                <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                  {onRetry && message.text && (
+                    <button
+                      type="button"
+                      onClick={() => onRetry(message.id, message.text)}
+                      title="다시 보내기 (입력창에 불러오기)"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+                    >
+                      <RotateCcw size={11} />
+                      <span>다시 시도</span>
+                    </button>
+                  )}
+                  {checkpointId && onRestoreCheckpoint && (
+                    <button
+                      type="button"
+                      onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
+                      disabled={Boolean(checkpointUnavailable)}
+                      title={checkpointUnavailable || "이 턴 이전 워크스페이스 상태로 복원"}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
+                    >
+                      <History size={11} />
+                      <span>{checkpointUnavailable || "이전으로 복원"}</span>
+                    </button>
+                  )}
+                </div>
+                {message.created ? (
+                  <span className="text-[10.5px] text-faint tabular-nums px-1">{formatClockTime(message.created)}</span>
+                ) : null}
+                {(message.text || chipParts.length > 0) && (
+                  <TurnCopyControl turn={turn} control={turnCopy} />
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Image Lightbox */}
+          {lightboxSrc && (
+            <div
+              role="dialog"
+              aria-label="첨부 이미지 미리보기"
+              onClick={() => setLightboxSrc(null)}
+              className="fixed inset-0 z-50 bg-scrim flex items-center justify-center p-6"
+            >
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setLightboxSrc(null)}
+                className="fixed top-4 right-4 h-9 w-9 rounded-full bg-panel border border-border2 text-text flex items-center justify-center cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+              <img
+                src={lightboxSrc}
+                alt="확대 미리보기"
+                className="max-w-full max-h-[88dvh] rounded-xl border border-border2 shadow-2xl object-contain"
+                onClick={(e) => e.stopPropagation()}
+              />
             </div>
           )}
         </div>
-
-        {/* Image Lightbox */}
-        {lightboxSrc && (
-          <div
-            role="dialog"
-            aria-label="첨부 이미지 미리보기"
-            onClick={() => setLightboxSrc(null)}
-            className="fixed inset-0 z-50 bg-scrim flex items-center justify-center p-6"
-          >
-            <button
-              type="button"
-              aria-label="닫기"
-              onClick={() => setLightboxSrc(null)}
-              className="fixed top-4 right-4 h-9 w-9 rounded-full bg-panel border border-border2 text-text flex items-center justify-center cursor-pointer"
-            >
-              <X size={16} />
-            </button>
-            <img
-              src={lightboxSrc}
-              alt="확대 미리보기"
-              className="max-w-full max-h-[88dvh] rounded-xl border border-border2 shadow-2xl object-contain"
-              onClick={(e) => e.stopPropagation()}
-            />
-          </div>
-        )}
-      </div>
+      </ContextMenuArea>
     );
   }
 
@@ -697,92 +735,91 @@ export const MessageTurn = memo(function MessageTurn({
   if (assistantLayout.cmdCount > 0) summaryBits.push(`명령 ${assistantLayout.cmdCount}`);
 
   return (
-    <article
-      data-message-id={turn.id}
-      data-turn-key={turn.key}
-      className={cn(
-        "group py-3.5 border-b border-border/50 last:border-b-0 rounded-lg transition-colors",
-        highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
-      )}
+    <ContextMenuArea
+      items={turnCopy.items}
+      header={turnMenuHeader(turn)}
+      disabled={!(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0)}
     >
-      {/* On touch the header is one row by construction: it does not wrap, the
-          name and model give way (truncate) and the controls keep their size. */}
-      <div className="flex flex-wrap pointer-coarse:flex-nowrap items-center gap-x-2 pointer-coarse:gap-x-1.5 gap-y-1 mb-2 pointer-coarse:mb-1 select-none">
-        <EzMark size={18} className="shrink-0" />
-        <span className="text-[12.5px] font-semibold text-text whitespace-nowrap min-w-0 truncate" title={assistantLabel}>{assistantLabel}</span>
-        {turn.model && (
-          <span className="hidden sm:inline min-w-0 text-[11px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
+      <article
+        data-message-id={turn.id}
+        data-turn-key={turn.key}
+        className={cn(
+          "group py-3.5 border-b border-border/50 last:border-b-0 rounded-lg transition-colors",
+          highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
         )}
-        {turn.created ? (
-          <span className="text-[11px] text-faint tabular-nums whitespace-nowrap shrink-0">{formatClockTime(turn.created)}</span>
-        ) : null}
-        {turn.totalTokens > 0 ? (
-          // On a phone the token count gives way to the touch-sized controls.
-          <span className="pointer-coarse:max-sm:hidden text-[10.5px] font-mono tabular-nums text-faint whitespace-nowrap shrink-0">
-            {formatTokens(turn.totalTokens)} tok
-          </span>
-        ) : null}
-        <LiveElapsedBadge active={Boolean(streaming)} />
-        <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-0.5 shrink-0 -mr-1">
-          {onRetry && (
-            // On touch the label is for screen readers only, so the 38 px
-            // targets still fit beside the name and time on one row.
-            <button
-              type="button"
-              onClick={() => onRetry(turn.id, "")}
-              title="직전 질문 다시 시도"
-              className="inline-flex items-center justify-center gap-1 h-6 px-1.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] pointer-coarse:px-0 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-            >
-              <RotateCcw size={12} />
-              <span className="pointer-coarse:sr-only">재시도</span>
-            </button>
+      >
+        {/* On touch the header is one row by construction: it does not wrap, the
+            name and model give way (truncate) and the controls keep their size. */}
+        <div className="flex flex-wrap pointer-coarse:flex-nowrap items-center gap-x-2 pointer-coarse:gap-x-1.5 gap-y-1 mb-2 pointer-coarse:mb-1 select-none">
+          <EzMark size={18} className="shrink-0" />
+          <span className="text-[12.5px] font-semibold text-text whitespace-nowrap min-w-0 truncate" title={assistantLabel}>{assistantLabel}</span>
+          {turn.model && (
+            <span className="hidden sm:inline min-w-0 text-[11px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
           )}
-          {(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0) && (
-            <TurnCopyControl
-              turn={turn}
-              workspaceDir={workspaceDir}
-              surfaces={surfaces}
-              onCopyFromHere={onCopyFromHere}
-              onCopyWithQuestion={onCopyWithQuestion}
-              onStartSelect={onStartSelect}
-            />
-          )}
-        </div>
-      </div>
-
-      {turn.truncated && (
-        <div className="mb-2 text-[11.5px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5">
-          긴 응답의 실시간 미리보기 한도에 도달했습니다. 완료 후 전체 내용이 자동 동기화됩니다.
-        </div>
-      )}
-
-      <div className="pl-6.5 space-y-2.5">
-        {assistantLayout.stepNodes.length > 0 && (
-          <div className="rounded-lg bg-panel2/35 border border-border overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setStepsExpanded((o) => !o)}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
-            >
-              <Layers size={13} className="text-accent shrink-0" />
-              <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
-              {summaryBits.length > 0 && (
-                <span className="text-[11px] text-faint truncate">· {summaryBits.join(" · ")}</span>
-              )}
-              <span className="ml-auto text-faint shrink-0">
-                {stepsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              </span>
-            </button>
-            {stepsExpanded && (
-              <div className="px-2.5 pb-2.5 pt-1.5 space-y-1.5 border-t border-border/60">
-                {assistantLayout.stepNodes}
-              </div>
+          {turn.created ? (
+            <span className="text-[11px] text-faint tabular-nums whitespace-nowrap shrink-0">{formatClockTime(turn.created)}</span>
+          ) : null}
+          {turn.totalTokens > 0 ? (
+            // On a phone the token count gives way to the touch-sized controls.
+            <span className="pointer-coarse:max-sm:hidden text-[10.5px] font-mono tabular-nums text-faint whitespace-nowrap shrink-0">
+              {formatTokens(turn.totalTokens)} tok
+            </span>
+          ) : null}
+          <LiveElapsedBadge active={Boolean(streaming)} />
+          <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-0.5 shrink-0 -mr-1">
+            {onRetry && (
+              // On touch the label is for screen readers only, so the 38 px
+              // targets still fit beside the name and time on one row.
+              <button
+                type="button"
+                onClick={() => onRetry(turn.id, "")}
+                title="직전 질문 다시 시도"
+                className="inline-flex items-center justify-center gap-1 h-6 px-1.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] pointer-coarse:px-0 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+              >
+                <RotateCcw size={12} />
+                <span className="pointer-coarse:sr-only">재시도</span>
+              </button>
+            )}
+            {(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0) && (
+              <TurnCopyControl turn={turn} control={turnCopy} />
             )}
           </div>
+        </div>
+
+        {turn.truncated && (
+          <div className="mb-2 text-[11.5px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5">
+            긴 응답의 실시간 미리보기 한도에 도달했습니다. 완료 후 전체 내용이 자동 동기화됩니다.
+          </div>
         )}
-        {assistantLayout.bodyNodes}
-      </div>
-    </article>
+
+        <div data-native-menu={textKeepsNativeMenu} className="pl-6.5 space-y-2.5">
+          {assistantLayout.stepNodes.length > 0 && (
+            <div className="rounded-lg bg-panel2/35 border border-border overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setStepsExpanded((o) => !o)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
+              >
+                <Layers size={13} className="text-accent shrink-0" />
+                <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
+                {summaryBits.length > 0 && (
+                  <span className="text-[11px] text-faint truncate">· {summaryBits.join(" · ")}</span>
+                )}
+                <span className="ml-auto text-faint shrink-0">
+                  {stepsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </span>
+              </button>
+              {stepsExpanded && (
+                <div className="px-2.5 pb-2.5 pt-1.5 space-y-1.5 border-t border-border/60">
+                  {assistantLayout.stepNodes}
+                </div>
+              )}
+            </div>
+          )}
+          {assistantLayout.bodyNodes}
+        </div>
+      </article>
+    </ContextMenuArea>
   );
 });
 
