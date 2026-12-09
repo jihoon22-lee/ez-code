@@ -430,3 +430,6 @@
 .ez-tab-scroller::-webkit-scrollbar {
   display: none;
 }
+.ez-tab-scroller[data-overflowing="true"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+}

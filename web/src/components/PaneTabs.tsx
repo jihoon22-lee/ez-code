@@ -117,6 +117,7 @@ export function PaneTabStrip({
         ref={scrollerRef}
         role="tablist"
         aria-label={split ? `${paneLabel} 패널 세션 탭` : "세션 탭"}
+        data-overflowing={overflowing ? "true" : undefined}
         className="ez-tab-scroller flex items-stretch flex-1 min-w-0 overflow-x-auto overflow-y-hidden"
       >
         {entries.map((entry) => {
