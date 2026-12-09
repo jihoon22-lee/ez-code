@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { queueAddId, queueItemView, queueNeedsPolling } from "./queue-state";
+import { ApiError } from "./api";
+import { addToQueue, editRemovedRow, queueItemView, queueNeedsPolling, queueViews, resolveQueueAdd, type QueueDeps } from "./queue-state";
 import type { QueueItem } from "./types";
 
 function item(patch: Partial<QueueItem> = {}): QueueItem {
@@ -69,23 +70,98 @@ describe("queued prompt state", () => {
     });
   });
 
-  it("polls only while the Daemon may change the queue on its own", () => {
-    const waiting = queueItemView(item(), live);
-    const stuck = queueItemView(item({ epoch: "ep0" }), live);
-    const sending = queueItemView(item({ state: "sending" }), live);
-    expect(queueNeedsPolling([waiting], false)).toBe(true);
-    expect(queueNeedsPolling([waiting], true)).toBe(false);
-    expect(queueNeedsPolling([stuck], false)).toBe(false);
-    expect(queueNeedsPolling([sending], true)).toBe(true);
+  it("says why rows behind a stopped first row wait", () => {
+    const views = queueViews([item({ id: "a", epoch: "ep0" }), item({ id: "b" }), item({ id: "c", state: "sending" })], live);
+    expect(views[0].phase).toBe("stopped");
+    expect(views[1]).toMatchObject({ phase: "waiting", heldBack: true });
+    expect(views[1].reason).toContain("앞 항목이 중단");
+    expect(views[2].heldBack).toBeUndefined();
+    expect(queueViews([item({ id: "a" }), item({ id: "b" })], live)[1].heldBack).toBeUndefined();
+  });
+
+  it("polls only while polling can change something", () => {
+    const idle = { running: false, providerOnline: true };
+    const bound = queueViews([item()], live);
+    expect(queueNeedsPolling(bound, idle)).toBe(true);
+    expect(queueNeedsPolling(bound, { ...idle, running: true })).toBe(false);
+    expect(queueNeedsPolling(bound, { ...idle, providerOnline: false })).toBe(false);
+    // A stuck first row holds every row back: nothing changes on its own.
+    expect(queueNeedsPolling(queueViews([item({ id: "a", epoch: "ep0" }), item({ id: "b" })], live), idle)).toBe(false);
+    expect(queueNeedsPolling(queueViews([item({ state: "sending" })], live), { running: true, providerOnline: true })).toBe(true);
   });
 });
 
-describe("queue add request ID", () => {
-  it("reuses the ID of an ambiguous add of the same text", () => {
-    let n = 0;
-    const mint = () => `new-${++n}`;
-    expect(queueAddId(null, "a", mint)).toBe("new-1");
-    expect(queueAddId({ text: "a", id: "old" }, "a", mint)).toBe("old");
-    expect(queueAddId({ text: "a", id: "old" }, "b", mint)).toBe("new-2");
+type Call = { url: string; method: string };
+function deps(responders: ((c: Call) => unknown)[]) {
+  const calls: Call[] = [];
+  let n = 0;
+  const d: QueueDeps = {
+    async request<T>(url: string, options?: { method?: string }) {
+      const call = { url, method: options?.method ?? "GET" };
+      calls.push(call);
+      const next = responders.shift();
+      if (!next) throw new Error(`unexpected ${call.method} ${url}`);
+      return next(call) as T;
+    },
+    newId: () => `q${++n}`,
+  };
+  return { d, calls };
+}
+const fail = (err: unknown) => () => { throw err; };
+const lost = new ApiError(502, "Daemon에 연결할 수 없습니다.");
+const body = (id: string) => ({ id });
+
+describe("queue add outcome", () => {
+  it("is queued when the row is there after a lost answer", async () => {
+    const { d, calls } = deps([fail(lost), () => [item({ id: "q1" })]]);
+    expect(await addToQueue(d, "p~s", "계속", body)).toMatchObject({ outcome: "queued", id: "q1" });
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("is delivered when the fence finds the receipt of the drained row", async () => {
+    const { d } = deps([fail(lost), () => [], () => ({ requestID: "q1", status: "accepted", messageID: "msg_1" })]);
+    expect((await addToQueue(d, "p~s", "계속", body)).outcome).toBe("delivered");
+  });
+
+  it("is absent only after the fence and a second read, and an in-flight add shows up as queued", async () => {
+    const absent = deps([fail(lost), () => [], () => ({ requestID: "q1", status: "abandoned" }), () => []]);
+    expect((await addToQueue(absent.d, "p~s", "계속", body)).outcome).toBe("absent");
+    expect(absent.calls[2].url).toBe("/api/sessions/p~s/prompt-receipts/q1/abandon");
+    const raced = deps([() => [], () => ({ requestID: "q1", status: "abandoned" }), () => [item({ id: "q1" })]]);
+    expect(await resolveQueueAdd(raced.d, "p~s", "q1")).toBe("queued");
+  });
+
+  it("is unknown when nothing can be established", async () => {
+    const down = deps([fail(lost), fail(lost), fail(lost)]);
+    expect((await addToQueue(down.d, "p~s", "계속", body)).outcome).toBe("unknown");
+    const old = deps([fail(lost), () => [], fail(new ApiError(404, "not found"))]);
+    expect((await addToQueue(old.d, "p~s", "계속", body)).outcome).toBe("unknown");
+  });
+
+  it("is rejected without any lookup on a definite 4xx", async () => {
+    const { d, calls } = deps([fail(new ApiError(409, "대기열 한도에 도달했습니다."))]);
+    expect((await addToQueue(d, "p~s", "계속", body)).outcome).toBe("rejected");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("never reuses an ID: a later identical follow-up is a new row", async () => {
+    // The first add's answer is lost, it was stored and then delivered; the
+    // same text queued again later must not be swallowed by that receipt.
+    const { d, calls } = deps([
+      fail(lost), () => [], () => ({ requestID: "q1", status: "accepted" }),
+      () => ({ id: "q2", state: "waiting" }),
+    ]);
+    expect(await addToQueue(d, "p~s", "계속", body)).toMatchObject({ outcome: "delivered", id: "q1" });
+    expect(await addToQueue(d, "p~s", "계속", body)).toMatchObject({ outcome: "queued", id: "q2" });
+    expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/queue"))).toHaveLength(2);
+  });
+});
+
+describe("편집 after a remove", () => {
+  it("puts the text back when the row is gone, even if the remove answer was lost", () => {
+    expect(editRemovedRow(true, null, "q1")).toBe(true);
+    expect(editRemovedRow(false, [], "q1")).toBe(true);
+    expect(editRemovedRow(false, [item({ id: "q1" })], "q1")).toBe(false);
+    expect(editRemovedRow(false, null, "q1")).toBe(false);
   });
 });

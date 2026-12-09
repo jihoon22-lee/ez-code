@@ -1,3 +1,5 @@
+import { ApiError } from "./api";
+import { receiptOutcome } from "./conversation-state";
 import type { QueueItem } from "./types";
 
 // What a queued follow-up prompt is doing, derived from the row the Daemon
@@ -18,6 +20,8 @@ export interface QueueItemView {
   canEdit: boolean;
   canRemove: boolean;
   canMove: boolean;
+  /** Waiting, but held back by a stopped row ahead of it. */
+  heldBack?: boolean;
 }
 
 export interface QueueContext {
@@ -78,16 +82,125 @@ export function queueItemView(item: QueueItem, ctx: QueueContext): QueueItemView
   };
 }
 
-/** True while the Daemon may change the queue without a session status change. */
-export function queueNeedsPolling(views: QueueItemView[], running: boolean): boolean {
-  return views.some((v) => v.phase === "sending" || (v.phase === "waiting" && !running));
+/**
+ * Views for a session's queue in Daemon order. The Daemon only ever drains
+ * the first row, so a stopped first row holds back every row behind it:
+ * those say so instead of a plain "대기 중".
+ */
+export function queueViews(items: readonly QueueItem[], ctx: QueueContext): QueueItemView[] {
+  const views = items.map((item) => queueItemView(item, ctx));
+  if (views.length > 1 && views[0].phase === "stopped") {
+    for (let i = 1; i < views.length; i++) {
+      if (views[i].phase !== "waiting") continue;
+      views[i] = {
+        ...views[i],
+        heldBack: true,
+        reason: "앞 항목이 중단되어 기다리고 있습니다. 앞 항목을 다시 보내거나 편집·삭제하세요.",
+      };
+    }
+  }
+  return views;
 }
 
 /**
- * Request ID for adding `text` to the queue. The Daemon dedupes an add per
- * ID (and answers a lost add that was already delivered from its receipt), so
- * resending the same text after an ambiguous failure must reuse the ID.
+ * True only while the Daemon can change the queue without a session status
+ * change: a row is being sent, or the first row is bound, waiting and can be
+ * drained now (idle session, Provider online). A stuck first row, a held-back
+ * row or an offline Provider never changes on its own.
  */
-export function queueAddId(previous: { text: string; id: string } | null, text: string, mint: () => string): string {
-  return previous && previous.text === text ? previous.id : mint();
+export function queueNeedsPolling(
+  views: readonly QueueItemView[],
+  { running, providerOnline }: { running: boolean; providerOnline: boolean },
+): boolean {
+  if (views.some((v) => v.phase === "sending")) return true;
+  const head = views[0];
+  return Boolean(head && head.phase === "waiting" && !running && providerOnline);
+}
+
+export interface QueueDeps {
+  request<T>(url: string, options?: { method?: string; body?: unknown }): Promise<T>;
+  newId(): string;
+}
+
+/**
+ * Outcome of adding a prompt to the queue:
+ * - queued: the row is in the queue (it will be sent from there);
+ * - delivered: the row was already drained and sent;
+ * - absent: provably never stored, and its ID is fenced so it never can be;
+ * - rejected: the Daemon refused it (definite 4xx);
+ * - unknown: could not be established (Daemon unreachable or too old).
+ * Only absent and rejected may put the text back into the composer.
+ */
+export type QueueAddOutcome = "queued" | "delivered" | "absent" | "rejected" | "unknown";
+
+function definiteRejection(err: unknown) {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+}
+
+async function listIds(deps: QueueDeps, sessionKey: string): Promise<Set<string> | null> {
+  try {
+    const raw = await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/queue`);
+    const rows = Array.isArray(raw) ? (raw as QueueItem[]) : [];
+    return new Set(rows.map((r) => r.id));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Establishes what became of an add whose answer was lost. Reads the queue
+ * first; if the row is not there, fences the ID on the Daemon (after which no
+ * add or send can use it) and reads the receipt and the queue once more, so
+ * an add still in flight is either visible in the queue or refused.
+ */
+export async function resolveQueueAdd(deps: QueueDeps, sessionKey: string, id: string): Promise<QueueAddOutcome> {
+  const before = await listIds(deps, sessionKey);
+  if (before?.has(id)) return "queued";
+  let fence: ReturnType<typeof receiptOutcome>;
+  try {
+    fence = receiptOutcome(
+      await deps.request<unknown>(
+        `/api/sessions/${encodeURIComponent(sessionKey)}/prompt-receipts/${encodeURIComponent(id)}/abandon`,
+        { method: "POST", body: {} },
+      ),
+    );
+  } catch {
+    return "unknown";
+  }
+  if (fence.state === "accepted" || fence.state === "uncertain") return "delivered";
+  if (fence.state !== "failed" || fence.unseen) return "unknown";
+  const after = await listIds(deps, sessionKey);
+  if (!after) return "unknown";
+  return after.has(id) ? "queued" : "absent";
+}
+
+/**
+ * Adds `text` to the queue under a fresh request ID (never reused: the
+ * outcome of every attempt is settled before the text can be added again)
+ * and settles an ambiguous failure through resolveQueueAdd.
+ */
+export async function addToQueue(
+  deps: QueueDeps,
+  sessionKey: string,
+  text: string,
+  body: (id: string) => unknown,
+): Promise<{ outcome: QueueAddOutcome; id: string; error?: unknown }> {
+  const id = deps.newId();
+  try {
+    await deps.request(`/api/sessions/${encodeURIComponent(sessionKey)}/queue`, { method: "POST", body: body(id) });
+    return { outcome: "queued", id };
+  } catch (error) {
+    if (definiteRejection(error)) return { outcome: "rejected", id, error };
+    return { outcome: await resolveQueueAdd(deps, sessionKey, id), id, error };
+  }
+}
+
+/**
+ * After 편집's remove: the text goes back into the composer when the row is
+ * gone, including when the remove committed but its answer was lost. A row
+ * still listed (or an unreadable queue) keeps the text in the queue only.
+ */
+export function editRemovedRow(removed: boolean, refreshed: readonly QueueItem[] | null, id: string): boolean {
+  if (removed) return true;
+  return refreshed !== null && !refreshed.some((q) => q.id === id);
 }

@@ -17,7 +17,14 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
-import { queueAddId, queueItemView, queueNeedsPolling } from "../lib/queue-state";
+import {
+  addToQueue,
+  editRemovedRow,
+  queueNeedsPolling,
+  queueViews as buildQueueViews,
+  resolveQueueAdd,
+  type QueueDeps,
+} from "../lib/queue-state";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
@@ -46,6 +53,13 @@ interface AttachedFile {
   data: string; // base64
   previewUrl?: string;
 }
+
+const queueDeps: QueueDeps = { request: (url, options) => api(url, options), newId: requestId };
+
+// Queue adds whose outcome could not be established (Daemon unreachable),
+// per session. Kept outside the component so a remount keeps them; their text
+// is neither in the composer nor known to be queued until they are settled.
+const unsettledAdds = new Map<string, { id: string; text: string }[]>();
 
 interface WorkspaceCatalog {
   commands: { id: string; name: string; description?: string }[];
@@ -185,38 +199,70 @@ export function Composer({
 
   // Fetch queue on session change / status change / mutation
   const queueSeqRef = useRef(0);
-  const refreshQueue = useCallback(async () => {
+  // Returns the queue it read (null when the read failed).
+  const refreshQueue = useCallback(async (): Promise<QueueItem[] | null> => {
     const seq = ++queueSeqRef.current;
     try {
-      const raw = await api<unknown>(`/api/sessions/${encodeURIComponent(session.key)}/queue`);
-      if (seq !== queueSeqRef.current) return;
-      setQueue(parseQueueResponse(raw));
-    } catch { /* ignore */ }
+      const rows = parseQueueResponse(await api<unknown>(`/api/sessions/${encodeURIComponent(session.key)}/queue`));
+      if (seq === queueSeqRef.current) setQueue(rows);
+      return rows;
+    } catch {
+      return null;
+    }
   }, [session.key]);
 
   useEffect(() => {
     void refreshQueue();
   }, [refreshQueue, session.status, generation, provider?.epoch]);
-  useEffect(() => streamBus.onResync(() => void refreshQueue()), [refreshQueue]);
 
   const queueViews = useMemo(
-    () => queue.map((q) => queueItemView(q, { generation, providerEpoch: provider?.epoch, providerOnline: !offline })),
+    () => buildQueueViews(queue, { generation, providerEpoch: provider?.epoch, providerOnline: !offline }),
     [queue, generation, provider?.epoch, offline],
   );
-  // Nothing pushes queue changes: poll while the Daemon may be sending.
-  const pollQueue = queueNeedsPolling(queueViews, running);
+  // Nothing pushes queue changes: poll only while the Daemon can change them.
+  const pollQueue = queueNeedsPolling(queueViews, { running, providerOnline: !offline });
   useEffect(() => {
     if (!pollQueue) return;
     const timer = window.setInterval(() => void refreshQueue(), 2500);
     return () => window.clearInterval(timer);
   }, [pollQueue, refreshQueue]);
 
-  // The last queue add that failed ambiguously: re-adding the same text
-  // reuses its ID so the Daemon dedupes it.
-  const queueRetryRef = useRef<{ text: string; id: string } | null>(null);
+  const [unsettled, setUnsettled] = useState(() => unsettledAdds.get(session.key) ?? []);
   useEffect(() => {
-    queueRetryRef.current = null;
+    setUnsettled(unsettledAdds.get(session.key) ?? []);
   }, [session.key]);
+  const updateUnsettled = useCallback((key: string, fn: (prev: { id: string; text: string }[]) => { id: string; text: string }[]) => {
+    const next = fn(unsettledAdds.get(key) ?? []);
+    if (next.length > 0) unsettledAdds.set(key, next);
+    else unsettledAdds.delete(key);
+    setUnsettled((prev) => (key === session.key ? next : prev));
+  }, [session.key]);
+
+  // Settles adds whose answer was lost: queued or delivered rows disappear
+  // from this list; a provably unstored one goes back into the composer.
+  const settleUnsettled = useCallback(async () => {
+    const key = session.key;
+    for (const add of unsettledAdds.get(key) ?? []) {
+      const outcome = await resolveQueueAdd(queueDeps, key, add.id);
+      if (outcome === "unknown") continue;
+      updateUnsettled(key, (prev) => prev.filter((x) => x.id !== add.id));
+      if (outcome === "absent") {
+        const current = useUI.getState().drafts[key] ?? "";
+        useUI.getState().setDraft(key, current.trim() ? `${current}\n${add.text}` : add.text);
+        toast("대기열에 추가되지 않았습니다", "info", "보낸 내용을 입력창으로 되돌렸습니다.");
+      } else if (outcome === "delivered") {
+        toast("이미 전달된 메시지입니다", "info");
+      }
+    }
+    await refreshQueue();
+  }, [session.key, updateUnsettled, refreshQueue]);
+  useEffect(() => {
+    if ((unsettledAdds.get(session.key) ?? []).length > 0) void settleUnsettled();
+    return streamBus.onResync(() => {
+      void refreshQueue();
+      if ((unsettledAdds.get(session.key) ?? []).length > 0) void settleUnsettled();
+    });
+  }, [session.key, refreshQueue, settleUnsettled]);
 
   // A failed bubble restores the draft; once it is re-sent from the bubble,
   // clear what was restored if the user has not changed it.
@@ -456,35 +502,30 @@ export function Composer({
         const sentDraft = draft;
         clearDraft(session.key);
         setReferences([]);
-        const queueId = queueAddId(queueRetryRef.current, queuedText, requestId);
-        try {
-          await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
-            method: "POST",
-            body: buildQueueMutation({
-              id: queueId,
-              session,
-              epoch: provider.epoch,
-              generation,
-              action: "add",
-              text: queuedText,
-            }),
-          });
-          queueRetryRef.current = null;
-        } catch (err) {
-          // A definite rejection stored nothing; anything else may have.
-          const definite = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
-          queueRetryRef.current = definite ? null : { text: queuedText, id: queueId };
+        // The text goes back into the composer only when it provably was not
+        // stored; an add whose fate is unknown stays listed until settled.
+        const result = await addToQueue(queueDeps, session.key, queuedText, (id) =>
+          buildQueueMutation({ id, session, epoch: provider.epoch, generation, action: "add", text: queuedText }),
+        );
+        await refreshQueue();
+        if (result.outcome === "rejected" || result.outcome === "absent") {
           if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
           setReferences(pendingRefs);
-          throw err;
+          throw result.error;
         }
-        await refreshQueue();
         // Queued instead of re-sent: the failed bubble would be a duplicate.
         if (resend) {
           restoredRef.current = null;
           discardPending(session.key, restored.key);
         }
-        toast("대기열에 추가했습니다", "info");
+        if (result.outcome === "unknown") {
+          updateUnsettled(session.key, (prev) => [...prev, { id: result.id, text: queuedText }]);
+          toast("대기열 추가 결과를 확인하지 못했습니다", "error", "연결이 돌아오면 자동으로 다시 확인합니다.");
+        } else if (result.outcome === "delivered") {
+          toast("이미 전달된 메시지입니다", "info");
+        } else {
+          toast("대기열에 추가했습니다", "info");
+        }
         return;
       }
 
@@ -564,8 +605,10 @@ export function Composer({
 
   // Takes a queued prompt back into the composer: removed first, so the text
   // is never both queued and in the draft.
+  // A remove that committed although its answer was lost still counts.
   async function editQueueItem(item: QueueItem) {
-    if (!(await mutateQueueItem(item, "remove"))) return;
+    const removed = await mutateQueueItem(item, "remove");
+    if (!editRemovedRow(removed, removed ? null : await refreshQueue(), item.id)) return;
     const current = useUI.getState().drafts[session.key] ?? "";
     setDraft(session.key, current.trim() ? `${current}\n${item.text}` : item.text);
     textareaRef.current?.focus();
@@ -576,11 +619,27 @@ export function Composer({
   return (
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
       {/* Queued follow-up messages */}
-      {queue.length > 0 && (
+      {(queue.length > 0 || unsettled.length > 0) && (
         <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">
           <div className="text-[11px] font-semibold text-dim flex items-center gap-1.5">
-            <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length})
+            <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length + unsettled.length})
           </div>
+          {unsettled.map((add) => (
+            <div key={add.id} data-queue-phase="unsettled" className="rounded px-2 py-1 text-[12px] bg-warning/8 border border-warning/30">
+              <div className="flex items-center gap-1.5">
+                <span className="shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium bg-warning/15 text-warning">확인 중</span>
+                <span className="flex-1 truncate text-text" title={add.text}>{add.text}</span>
+              </div>
+              <div className="mt-0.5 pl-0.5 text-[11px] text-dim">
+                대기열에 들어갔는지 아직 확인하지 못했습니다. 다시 보내지 말고 확인을 기다리세요.
+              </div>
+              <div className="mt-1">
+                <Button size="xs" variant="ghost" className="h-6" onClick={() => void settleUnsettled()}>
+                  <RotateCw size={11} /> 다시 확인
+                </Button>
+              </div>
+            </div>
+          ))}
           {queue.map((q, idx) => {
             const view = queueViews[idx];
             const movable = (other: number) => queueViews[other]?.canMove;
@@ -588,6 +647,7 @@ export function Composer({
               <div
                 key={q.id}
                 data-queue-phase={view.phase}
+                data-queue-held={view.heldBack || undefined}
                 className={cn(
                   "rounded px-2 py-1 text-[12px]",
                   view.phase === "stopped" ? "bg-warning/8 border border-warning/30" : "bg-panel2/60",
