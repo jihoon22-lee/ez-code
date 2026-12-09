@@ -35,6 +35,7 @@ import type { CollabAction } from "../../store/ui-store";
 import type { AttentionItem } from "../types";
 import { PANE_TERMS } from "../pane-terms";
 import { clickShortcutLabel, shortcutLabel } from "../shortcuts";
+import { conversationSubmenu, type ConversationExportActions, type ConversationExportState } from "./conversation-menus";
 
 const ICON = 13;
 
@@ -118,6 +119,8 @@ export interface SessionMenuState {
   splitAvailable: boolean;
   /** Input forms of the session that wait for an answer. */
   forms?: number;
+  /** Whole-conversation copy and export of this session (its own conversation for a sub-agent). */
+  conversation?: ConversationExportState;
 }
 
 export interface SessionMenuActions {
@@ -133,6 +136,12 @@ export interface SessionMenuActions {
   copyId: () => void;
   setArchived: (archived: boolean) => void;
   remove: () => void;
+  conversation?: ConversationExportActions;
+}
+
+/** The "대화 복사·내보내기" submenu when the caller supplied its state and actions. */
+function conversationGroup(state: ConversationExportState | undefined, actions: ConversationExportActions | undefined): MenuNode[] {
+  return state && actions ? [conversationSubmenu(state, actions)] : [];
 }
 
 /** "열기" and where to open it beside: the pane entries shared by every session menu. */
@@ -207,13 +216,13 @@ function pinEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "togglePin">)
 /** Dashboard session card and "응답 필요" row: open, beside, pin, archive. */
 export function buildDashboardSessionMenu(
   s: SessionMenuState,
-  a: Pick<SessionMenuActions, "open" | "openBeside" | "moveToOtherPane" | "openParent" | "togglePin" | "setArchived">,
+  a: Pick<SessionMenuActions, "open" | "openBeside" | "moveToOtherPane" | "openParent" | "togglePin" | "setArchived" | "conversation">,
 ): MenuNode[] {
   const items: MenuNode[] = paneEntries(s, a);
   if (s.isChild && s.parent) {
     items.push({ id: "open-parent", label: "부모 세션으로 이동", icon: <CornerLeftUp size={ICON} />, onSelect: a.openParent });
   }
-  items.push("separator");
+  items.push("separator", ...conversationGroup(s.conversation, a.conversation), "separator");
   // A sub-agent is pinned and archived with its parent, not on its own.
   if (!s.isChild) items.push(pinEntry(s, a), archiveEntry(s, a, manageBlock(s.session, s.provider)));
   return items;
@@ -248,6 +257,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
       onSelect: a.toggleChildren,
     });
   }
+  items.push(...conversationGroup(s.conversation, a.conversation));
   items.push({ id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId });
   if (allowed.has("archive")) items.push(archiveEntry(s, a, block));
   if (allowed.has("delete")) {
@@ -296,6 +306,7 @@ export interface TabMenuState {
   /** A session could open beside this single tab. */
   canSplitCandidate: boolean;
   forms?: number;
+  conversation?: ConversationExportState;
 }
 
 export interface TabMenuActions {
@@ -309,6 +320,7 @@ export interface TabMenuActions {
   togglePin: () => void;
   rename: () => void;
   reveal: () => void;
+  conversation?: ConversationExportActions;
 }
 
 export function buildTabMenu(t: TabMenuState, a: TabMenuActions): MenuNode[] {
@@ -345,6 +357,8 @@ export function buildTabMenu(t: TabMenuState, a: TabMenuActions): MenuNode[] {
     { id: "pin", label: t.pinned ? "고정 해제" : "상단 고정", icon: t.pinned ? <PinOff size={ICON} /> : <Pin size={ICON} />, disabled: Boolean(t.session.archived), reason: "보관된 세션은 고정할 수 없습니다", onSelect: a.togglePin },
     renameEntry(t, a.rename),
     { id: "reveal", label: "사이드바에서 보기", icon: <Locate size={ICON} />, onSelect: a.reveal },
+    "separator",
+    ...conversationGroup(t.conversation, a.conversation),
   );
   return items;
 }
@@ -356,12 +370,14 @@ export interface ChipMenuState {
   isMain: boolean;
   selected: boolean;
   forms?: number;
+  conversation?: ConversationExportState;
 }
 
 export interface ChipMenuActions {
   open: () => void;
   rename: () => void;
   copyId: () => void;
+  conversation?: ConversationExportActions;
 }
 
 /** Sub-agent chip in a pane. It cannot open beside: the root already is in a pane. */
@@ -371,6 +387,7 @@ export function buildChipMenu(c: ChipMenuState, a: ChipMenuActions): MenuNode[] 
     { id: "open", label: c.isMain ? "메인 대화 열기" : "열기", icon: <MessageSquare size={ICON} />, current: c.selected, shortcut: c.selected ? "보는 중" : undefined, onSelect: a.open },
     ...(c.isMain ? [] : [renameEntry(c, a.rename)]),
     "separator" as const,
+    ...conversationGroup(c.conversation, a.conversation),
     { id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId },
   ];
 }

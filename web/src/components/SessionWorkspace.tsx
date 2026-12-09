@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { copyText } from "../lib/clipboard";
 import { buildChipMenu, buildTabMenu, pendingFormCount } from "../lib/menus/session-menus";
+import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
 import { getPane, type PaneId } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
 import { cn, sessionPlace } from "../lib/utils";
@@ -121,6 +122,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         splitAvailable: !mobile,
         canSplitCandidate: canSplitHere,
         forms: pendingFormCount(useAppStore.getState().attention, entry.key),
+        conversation: conversationExportState(entry.key),
       },
       {
         close: () => closeTab(entry.key),
@@ -139,6 +141,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         togglePin: () => togglePinSession(entry.key),
         rename: () => renameTab(entry),
         reveal: () => revealInSidebar(entry.key),
+        conversation: conversationExportActions(entry.key),
       },
     );
 
@@ -185,7 +188,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const chipMenu = (childKey: string): MenuSource => () => {
     const target = childKey ? sessionsByKey[childKey] : root;
     return buildChipMenu(
-      { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, forms: pendingFormCount(useAppStore.getState().attention, (target ?? root).key) },
+      { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, forms: pendingFormCount(useAppStore.getState().attention, (target ?? root).key), conversation: conversationExportState((target ?? root).key) },
       {
         open: () => selectSubAgent(root.key, childKey || null),
         rename: () => {
@@ -193,6 +196,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
           startRename(childKey);
         },
         copyId: () => void copyText((target ?? root).native, "세션 ID를"),
+        conversation: conversationExportActions((target ?? root).key),
       },
     );
   };

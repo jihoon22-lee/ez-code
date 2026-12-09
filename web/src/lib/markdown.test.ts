@@ -49,3 +49,11 @@ describe("utils", () => {
     expect(formatTokens(1_250_000)).toBe("1.25M");
   });
 });
+
+describe("native menu areas in rendered Markdown", () => {
+  it("links and a code block's own buttons keep the browser's menu", () => {
+    const html = renderMarkdownHtml("[문서](https://example.com)\n\n```bash\nls\n```");
+    expect(html).toMatch(/<a [^>]*data-native-menu=""/);
+    expect(html).toContain('<span class="ez-code-actions" data-native-menu>');
+  });
+});

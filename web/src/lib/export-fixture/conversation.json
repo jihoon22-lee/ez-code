@@ -1,0 +1,329 @@
+{
+ "comment": "Shared by conversation-format.test.ts and internal/ade/conversation_export_test.go. Times render in UTC.",
+ "workspaceDir": "/work/demo",
+ "meta": {
+  "title": "설치 절차 정리",
+  "project": "demo",
+  "workspace": "demo",
+  "provider": "OpenCode 2.4.3",
+  "model": "demo/demo",
+  "exportedAt": 1765260120000
+ },
+ "surfaces": [
+  {
+   "message": "msg_006",
+   "title": "설치 요약",
+   "kind": "table"
+  }
+ ],
+ "messages": [
+  {
+   "id": "msg_001",
+   "role": "user",
+   "created": 1765260000000,
+   "text": "README의 설치 절차를 정리해 줘 🙏\n`make install` 대신 쓸 방법도 알려 줘.",
+   "parts": [
+    {
+     "id": "prt_file",
+     "kind": "file",
+     "name": "README.md",
+     "path": "/work/demo/README.md",
+     "detail": "text/markdown"
+    }
+   ]
+  },
+  {
+   "id": "msg_002",
+   "role": "assistant",
+   "created": 1765260005000,
+   "model": "demo/demo",
+   "finish": "tool-calls",
+   "text": "먼저 README를 읽어 볼게요 🔍## 설치 절차\n\n1. 의존성 설치\n   ```bash\n   pnpm install\n   ```\n2. 빌드\n   - `make build`\n   - 결과: `bin/ez-code`\n\n| 단계 | 명령 |\n| --- | --- |\n| 설치 | `pnpm install` |\n| 빌드 | `make build` |\n\n> 참고: **관리자 권한**이 필요 없습니다. 자세한 내용은 [문서](https://example.com/docs)를 보세요.",
+   "parts": [
+    {
+     "id": "prt_r",
+     "kind": "reasoning",
+     "detail": "사용자는 설치 절차를 원한다."
+    },
+    {
+     "id": "prt_t1",
+     "kind": "text",
+     "end": 20
+    },
+    {
+     "id": "prt_read",
+     "kind": "tool",
+     "call": "call_read",
+     "name": "read",
+     "status": "completed",
+     "path": "/work/demo/README.md",
+     "input": {
+      "filePath": "/work/demo/README.md"
+     },
+     "output": "# Demo\n\n설치: pnpm install",
+     "durationMs": 42
+    },
+    {
+     "id": "prt_bash",
+     "kind": "tool",
+     "call": "call_bash",
+     "name": "bash",
+     "status": "completed",
+     "title": "ls",
+     "input": {
+      "command": "ls -la `pwd`"
+     },
+     "output": "total 3\n```\nREADME.md\n```\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25",
+     "durationMs": 1234
+    },
+    {
+     "id": "prt_t2",
+     "kind": "text",
+     "end": 266
+    }
+   ]
+  },
+  {
+   "id": "msg_003",
+   "role": "event",
+   "created": 1765260007000,
+   "parts": [
+    {
+     "id": "msg_003",
+     "kind": "shell",
+     "name": "git status --short",
+     "status": "completed",
+     "detail": " M config/app.json",
+     "output": " M config/app.json"
+    }
+   ],
+   "text": ""
+  },
+  {
+   "id": "msg_004",
+   "role": "assistant",
+   "created": 1765260009000,
+   "model": "demo/demo",
+   "finish": "stop",
+   "text": "설정 파일도 고쳤습니다 ✅ `config/app.json`을 확인하세요.",
+   "parts": [
+    {
+     "id": "prt_edit",
+     "kind": "tool",
+     "call": "call_edit",
+     "name": "edit",
+     "status": "completed",
+     "path": "/work/demo/config/app.json",
+     "input": {
+      "filePath": "/work/demo/config/app.json"
+     },
+     "diff": "--- a/config/app.json\n+++ b/config/app.json\n@@ -1 +1 @@\n-{\"debug\": true}\n+{\"debug\": false}"
+    },
+    {
+     "id": "prt_fetch",
+     "kind": "tool",
+     "call": "call_fetch",
+     "name": "webfetch",
+     "status": "error",
+     "input": {
+      "url": "https://example.com/slow"
+     },
+     "error": "timeout after 30s",
+     "detail": "https://example.com/slow\ntimeout after 30s"
+    },
+    {
+     "id": "prt_bash2",
+     "kind": "tool",
+     "call": "call_bash2",
+     "name": "bash",
+     "status": "completed",
+     "input": {
+      "command": "echo a　\nb"
+     },
+     "output": "10%\r20%\r\n100%",
+     "durationMs": 1250
+    },
+    {
+     "id": "prt_json",
+     "kind": "tool",
+     "call": "call_json",
+     "name": "read",
+     "status": "completed",
+     "path": "/work/demo/data.json",
+     "input": {
+      "filePath": "/work/demo/data.json"
+     },
+     "output": "{\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"k\":1,\"end\":true}"
+    },
+    {
+     "id": "prt_t3",
+     "kind": "text",
+     "end": 40
+    }
+   ]
+  },
+  {
+   "id": "msg_005",
+   "role": "user",
+   "created": 1765260060000,
+   "text": "고마워요 & <감사> 합니다",
+   "parts": []
+  },
+  {
+   "id": "msg_006",
+   "role": "assistant",
+   "created": 1765260065000,
+   "model": "demo/demo",
+   "finish": "stop",
+   "text": "천만에요! 😀",
+   "parts": [
+    {
+     "id": "body",
+     "kind": "text",
+     "end": 8
+    },
+    {
+     "id": "error",
+     "kind": "error",
+     "name": "provider_error",
+     "detail": "rate limited",
+     "error": "rate limited"
+    }
+   ]
+  },
+  {
+   "id": "msg_0065",
+   "role": "user",
+   "created": 1765260068000,
+   "text": "전각　공백과 NBSP가 있는 질문 　",
+   "parts": []
+  },
+  {
+   "id": "msg_007",
+   "role": "assistant",
+   "created": 1765260070000,
+   "model": "demo/demo",
+   "finish": "stop",
+   "text": "코드 예시입니다.\n\n<!-- 주석 시작\n\n```python\nprint('unfinished')",
+   "parts": [
+    {
+     "id": "prt_t7",
+     "kind": "text",
+     "end": 52
+    }
+   ]
+  },
+  {
+   "id": "msg_0071",
+   "role": "user",
+   "created": 1765260072000,
+   "text": "목록으로 보여 줘"
+  },
+  {
+   "id": "msg_0072",
+   "role": "assistant",
+   "created": 1765260073000,
+   "model": "demo/demo",
+   "finish": "stop",
+   "text": "목록 안에서 끝난 코드 예시:\n\n1. 의존성 설치\n   ```bash\n   pnpm install",
+   "parts": [
+    {
+     "id": "prt_t71",
+     "kind": "text",
+     "end": 54
+    }
+   ]
+  },
+  {
+   "id": "msg_0073",
+   "role": "user",
+   "created": 1765260074000,
+   "text": "인용으로도"
+  },
+  {
+   "id": "msg_0074",
+   "role": "assistant",
+   "created": 1765260075000,
+   "model": "demo/demo",
+   "finish": "stop",
+   "text": "인용 안에서 끝난 코드:\n\n> 예시\n> ```py\n> x = 1",
+   "parts": [
+    {
+     "id": "prt_t72",
+     "kind": "text",
+     "end": 35
+    }
+   ]
+  },
+  {
+   "id": "msg_008",
+   "role": "assistant",
+   "created": 1765260075000,
+   "model": "demo/demo",
+   "text": "",
+   "parts": [
+    {
+     "id": "prt_sub",
+     "kind": "subtask",
+     "name": "",
+     "detail": "테스트 실행을 하위 에이전트에 위임\n세부 지시"
+    },
+    {
+     "id": "prt_out",
+     "kind": "file",
+     "name": "/work/demo/report.txt"
+    }
+   ]
+  }
+ ],
+ "native": {
+  "comment": "Raw V2 items (Session.StructuredError) whose projection must give the error fields used above.",
+  "msg_004": {
+   "id": "msg_004",
+   "type": "assistant",
+   "finish": "stop",
+   "content": [
+    {
+     "type": "tool",
+     "id": "call_fetch",
+     "name": "webfetch",
+     "time": {
+      "created": 1
+     },
+     "state": {
+      "status": "error",
+      "input": {
+       "url": "https://example.com/slow"
+      },
+      "error": {
+       "type": "tool_error",
+       "message": "timeout after 30s"
+      },
+      "content": [
+       {
+        "type": "text",
+        "text": "timeout after 30s"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "msg_006": {
+   "id": "msg_006",
+   "type": "assistant",
+   "finish": "error",
+   "content": [
+    {
+     "type": "text",
+     "text": "천만에요! 😀"
+    }
+   ],
+   "error": {
+    "type": "provider_error",
+    "message": "rate limited",
+    "status": 429
+   }
+  }
+ }
+}

@@ -140,7 +140,7 @@ run_stack() (
       ;;
     history)
       python3 scripts/history-test.py
-      EZ_CODE_TEST_HISTORY=1 pnpm -C web exec playwright test history-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_CODE_TEST_HISTORY=1 pnpm -C web exec playwright test history-live.pw.ts conversation-copy-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     usage)
       python3 scripts/usage-test.py

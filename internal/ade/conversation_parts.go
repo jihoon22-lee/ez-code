@@ -254,7 +254,8 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 			if out := str(state["output"]); out != "" {
 				next.Output = clippedText(out, 32768)
 			}
-			if errText := str(state["error"]); errText != "" {
+			errText := structuredErrorMessage(state["error"])
+			if errText != "" {
 				next.Error = clippedText(errText, 8192)
 			}
 			var detail []string
@@ -263,14 +264,18 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 					detail = append(detail, clippedText(v, 1024))
 				}
 			}
-			for _, key := range []string{"title", "output", "error"} {
-				if v := str(state[key]); v != "" {
+			for _, v := range []string{str(state["title"]), str(state["output"]), errText} {
+				if v != "" {
 					detail = append(detail, clippedText(v, 16384))
 				}
 			}
 			for _, v := range rows(state["content"]) {
 				if c := object(v); c["type"] == "text" {
 					text := clippedText(str(c["text"]), 8192)
+					if errText != "" && strings.TrimSpace(text) == strings.TrimSpace(errText) {
+						// V2 repeats a failed call's message in content; show it once, as the error.
+						continue
+					}
 					detail = append(detail, text)
 					if next.Output == "" {
 						next.Output = text
@@ -279,6 +284,9 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 						break
 					}
 				}
+			}
+			if next.Error != "" && strings.TrimSpace(next.Output) == strings.TrimSpace(next.Error) {
+				next.Output = ""
 			}
 			next.Detail = strings.Join(detail, "\n")
 		case "retry", "compaction", "subtask", "patch", "file":
@@ -307,7 +315,21 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 		if errMsg == "" {
 			errMsg = str(e["message"])
 		}
-		message.Parts = append(message.Parts, conversationPart{ID: "error", Kind: "error", Name: clippedText(str(e["name"]), 240), Detail: clippedText(errMsg, 4096), Error: clippedText(errMsg, 4096)})
+		// V1 names the error class; V2's Session.StructuredError has a type.
+		label := str(e["name"])
+		if label == "" {
+			label = str(e["type"])
+		}
+		message.Parts = append(message.Parts, conversationPart{ID: "error", Kind: "error", Name: clippedText(label, 240), Detail: clippedText(errMsg, 4096), Error: clippedText(errMsg, 4096)})
 	}
 	return message, true
+}
+
+// The text of a tool error: V2 sends Session.StructuredError {type, message},
+// V1 a plain string.
+func structuredErrorMessage(value any) string {
+	if e := object(value); e != nil {
+		return str(e["message"])
+	}
+	return str(value)
 }

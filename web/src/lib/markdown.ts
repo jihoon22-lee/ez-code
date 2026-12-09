@@ -4,7 +4,7 @@ import MarkdownIt from "markdown-it";
 // follows closing punctuation inside **...**, e.g. "**방법 3 (반복문)**이 가장..."
 const KOREAN_BOLD_INLINE_RE = /^\*\*([^*\n]+?[)\]}'"”’`%])\*\*(?=[가-힣])/;
 
-function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
+export function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
   md.inline.ruler.before("emphasis", "korean_bold", (state, silent) => {
     // Fast-path guard: skip immediately unless current char is '*' (0x2A),
     // preventing O(N^2) substring allocations on every character.
@@ -67,6 +67,8 @@ function createParser() {
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
     tokens[idx].attrSet("target", "_blank");
     tokens[idx].attrSet("rel", "noopener noreferrer");
+    // A link keeps the browser's own menu (open in a new tab, copy the address).
+    tokens[idx].attrSet("data-native-menu", "");
     return defaultLinkOpen(tokens, idx, options, env, self);
   };
 
@@ -97,7 +99,7 @@ function createParser() {
     const runBtn = isShell
       ? `<button type="button" class="ez-code-run" data-run-code="1" title="터미널에서 실행">실행</button>`
       : "";
-    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><span class="ez-code-actions">${runBtn}<button type="button" class="ez-code-copy" data-copy-code="1">복사</button></span></div>${body}</div>`;
+    return `<div class="ez-code-block" data-lang="${escapeHtml(lang)}"><div class="ez-code-header"><span>${escapeHtml(lang)}</span><span class="ez-code-actions" data-native-menu>${runBtn}<button type="button" class="ez-code-copy" data-copy-code="1">복사</button></span></div>${body}</div>`;
   };
 
   return md;

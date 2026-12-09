@@ -85,6 +85,15 @@ const itemBase =
 
 const highlight = "data-[highlighted]:bg-panel3";
 
+/**
+ * Builds a function source here, in a component that mounts with the open
+ * menu, so the entries reflect the moment it opens (a job that started since
+ * the row last rendered, say) rather than the row's last render.
+ */
+function SourceBody({ parts, items }: { parts: MenuParts; items: MenuSource }) {
+  return <MenuBody parts={parts} nodes={normalizeMenu(resolveMenu(items))} />;
+}
+
 function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
   const flat = coarsePointer();
   return (
@@ -184,6 +193,23 @@ function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
   );
 }
 
+/**
+ * Radix returns focus to the trigger when a menu closes. An entry that moved
+ * focus on purpose (selection mode focuses its checkbox, a rename its input)
+ * can finish before the menu has closed; that focus is kept rather than taken
+ * back. Focus still on the page body or inside a menu goes back as usual.
+ */
+export function keepsMovedFocus(active: Element | null, body: Element | null, content: Node | null): boolean {
+  if (!active || active === body) return false;
+  if (active.closest("[role='menu']")) return false;
+  return !(content && content.contains(active));
+}
+
+function keepMovedFocus(e: Event) {
+  const content = e.currentTarget instanceof Node ? e.currentTarget : null;
+  if (keepsMovedFocus(document.activeElement, document.body, content)) e.preventDefault();
+}
+
 const menuLabel = (header: ReactNode) => (typeof header === "string" ? header : undefined);
 
 /** The "…" menu: the trigger is the button the caller supplies. */
@@ -208,6 +234,7 @@ export function ActionMenu({
           sideOffset={4}
           collisionPadding={8}
           aria-label={menuLabel(header)}
+          onCloseAutoFocus={keepMovedFocus}
           className={cn(surface, "max-h-[min(var(--radix-dropdown-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-dropdown-menu-content-available-height)]")}
           // The menu is portalled, but React events still bubble to the row it
           // belongs to: keep a right-click or touch inside it from opening that row's own menu.
@@ -222,7 +249,7 @@ export function ActionMenu({
           }}
         >
           {header && <Header parts={dropdownParts} header={header} />}
-          <MenuBody parts={dropdownParts} nodes={normalizeMenu(resolveMenu(items))} />
+          <SourceBody parts={dropdownParts} items={items} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
@@ -302,10 +329,11 @@ export function ContextMenuArea({
         <ContextMenu.Content
           collisionPadding={8}
           aria-label={menuLabel(header)}
+          onCloseAutoFocus={keepMovedFocus}
           className={cn(surface, "max-h-[min(var(--radix-context-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-context-menu-content-available-height)]")}
         >
           {header && <Header parts={contextParts} header={header} />}
-          <MenuBody parts={contextParts} nodes={normalizeMenu(resolveMenu(items))} />
+          <SourceBody parts={contextParts} items={items} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>

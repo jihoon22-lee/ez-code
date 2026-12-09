@@ -20,6 +20,7 @@ import {
 import { copyText } from "../lib/clipboard";
 import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock } from "../lib/menus/project-menus";
 import { buildSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
+import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
 import { focusedView, targetFromPointer, visibleKeys, type OpenTarget } from "../lib/pane-layout";
 import {
   buildSessionForest,
@@ -259,6 +260,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           placement: placementOf(layout, forest.rootOf(s.key)),
           splitAvailable: !mobile,
           forms: pendingFormCount(useAppStore.getState().attention, s.key),
+          conversation: conversationExportState(s.key),
         },
         {
           open: () => openSession(s.key),
@@ -276,6 +278,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           copyId: () => void copyText(s.native, "세션 ID를"),
           setArchived: (archived) => void setSessionArchived(s, archived),
           remove: () => setDeleteTarget(s),
+          conversation: conversationExportActions(s.key),
         },
       );
     };

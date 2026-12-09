@@ -107,6 +107,147 @@ def gateway(path, status=200):
         connection.close()
 
 
+def export(session, query):
+    access = json.loads((ROOT / "access.json").read_text())
+    connection = http.client.HTTPConnection("127.0.0.1", access["Local"], timeout=60)
+    try:
+        connection.request(
+            "GET",
+            "/api/sessions/" + quote(session, safe="") + "/export?" + urlencode(query),
+            headers={"Cookie": gateway_cookie()},
+        )
+        with connection.getresponse() as response:
+            content = response.read()
+            assert response.status == 200, (query, response.status, content[:200])
+            return content.decode(), dict(response.getheaders())
+    finally:
+        connection.close()
+
+
+NATIVE_PAGE = 100  # rows per Native history page the Daemon reads
+RICH_PROMPT = "README 설치 절차를 정리해 줘"
+RICH_REPLY = (
+    "## 설치 절차\n\n1. 의존성 설치\n\n```bash\npnpm install\n```\n\n"
+    "| 단계 | 명령 |\n| --- | --- |\n| 빌드 | `make build` |\n\n"
+    "자세한 내용은 [설치 안내](https://example.com/install)를 보세요."
+)
+TOOL_ERROR = "fetch timed out after 30s"
+REPLY_ERROR = "rate limited by the fixture provider"
+
+
+LONG_MODEL = "demo-extended-reasoning-preview-2026-12-09"
+
+
+def export_tokens(index):
+    """Usage as Native reports it (TokenUsage.Info), so answer headers carry a token badge."""
+    return {"input": 12000 + index, "output": 345, "reasoning": 0, "cache": {"read": 98000, "write": 0}}
+
+
+def export_rows(tag):
+    """330 Native rows (4 Native pages): every 10th hidden, a failing tool step
+    and an errored reply in Session.StructuredError shape, a rich last turn."""
+    rows = []
+    for index in range(330):
+        row = {"id": f"msg_export_{tag}_{index:04d}", "time": {"created": 10000 + index}}
+        if index % 10 == 9:
+            row.update({"type": "idle", "outcome": "succeeded"})
+        elif index % 2 == 0:
+            row.update({"type": "user", "text": f"export {tag} question {index:04d}"})
+        else:
+            row.update({"type": "assistant", "agent": "build", "finish": "stop",
+                        "time": {"created": 10000 + index, "completed": 10000 + index},
+                        "model": {"id": "demo", "providerID": "demo"}, "tokens": export_tokens(index),
+                        "content": [{"type": "text", "text": f"export {tag} answer {index:04d}"}]})
+        rows.append(row)
+    failing = rows[323]
+    failing["finish"] = "error"
+    failing["error"] = {"type": "provider_error", "message": REPLY_ERROR}
+    rows[328]["text"] = RICH_PROMPT
+    rows[329] = {
+        "id": f"msg_export_{tag}_0329", "type": "assistant", "agent": "build", "finish": "stop",
+        "time": {"created": 10329, "completed": 10330}, "model": {"id": LONG_MODEL, "providerID": "demo"},
+        "tokens": export_tokens(329),
+        "content": [
+            {"type": "text", "text": "먼저 확인해 볼게요."},
+            {"type": "tool", "id": "prt_fetch", "name": "webfetch", "time": {"created": 10329, "ran": 10329, "completed": 10330},
+             "state": {"status": "error", "input": {"url": "https://example.com/slow"},
+                       "error": {"type": "tool_error", "message": TOOL_ERROR},
+                       "content": [{"type": "text", "text": TOOL_ERROR}]}},
+            {"type": "text", "text": RICH_REPLY},
+        ],
+    }
+    return rows
+
+
+def import_session(native, provider, project, workspace, rows, title):
+    template = create(provider, project).split("~", 1)[1]
+    info = native.request("GET", native.prefix + "/" + template)
+    info["id"] = "ses_" + uuid.uuid4().hex
+    info["title"] = title
+    imported = native.request("POST", "/api/experimental/session/import",
+                              {"info": info, "messages": rows, "location": {"directory": str(workspace)}})
+    session = provider["id"] + "~" + imported["id"]
+    wait_until(lambda: any(row["key"] == session for row in daemon_json("/api/state")["sessions"]),
+               message="Imported export fixture did not appear")
+    return session
+
+
+def check_export(provider, config, tag):
+    """The Daemon's export walks four Native pages (two re-read in the second
+    pass) and agrees with the paged API; from/to straddle a Native page
+    boundary; StructuredError tool and reply errors reach transcript and export."""
+    workspace, project = registered_workspace(tag + "-export")
+    native = Native(provider, config, workspace)
+    rows = export_rows(tag)
+    session = import_session(native, provider, project, workspace, rows, "Export fixture")
+    sid = session.split("~", 1)[1]
+    raw = native.request("GET", native.messages(sid) + "?" + urlencode({"limit": NATIVE_PAGE, "order": "desc"}))
+    assert [r["id"] for r in raw] == [r["id"] for r in reversed(rows[-NATIVE_PAGE:])], "Native page 1 is not the newest 100 rows"
+
+    paged, pages = flatten(session, page(session))
+    visible = [r["id"] for r in rows if r["type"] != "idle"]
+    assert [m["id"] for m in paged] == visible and len(rows) > 3 * NATIVE_PAGE
+    body, headers = export(session, {"format": "json"})
+    document = json.loads(body)
+    assert document["omittedOlder"] == 0 and not document["truncated"]
+    exported = [(m["id"], m["role"], m["text"]) for m in document["messages"]]
+    assert exported == [(m["id"], m["role"], m["text"]) for m in paged], (len(exported), len(paged))
+    assert headers["Content-Type"].startswith("application/json")
+
+    # from/to on either side of the boundary between Native pages 2 and 1.
+    boundary = len(rows) - NATIVE_PAGE
+    older = [r["id"] for r in rows[boundary - 8:boundary] if r["type"] != "idle"]
+    newer = [r["id"] for r in rows[boundary:boundary + 8] if r["type"] != "idle"]
+    ranged = json.loads(export(session, {"format": "json", "from": older[0], "to": newer[-1]})[0])
+    assert [m["id"] for m in ranged["messages"]] == older + newer
+
+    markdown, headers = export(session, {"format": "markdown", "tools": "1"})
+    disposition = headers["Content-Disposition"]
+    assert disposition.startswith('attachment; filename="conversation-') and "filename*=UTF-8''Export%20fixture-" in disposition, disposition
+    users = [m for m in paged if m["role"] == "user"]
+    assert markdown.startswith("# Export fixture\n") and markdown.count("\n## 사용자") == len(users)
+    positions = [markdown.index(m["text"] + "\n") for m in users]
+    assert positions == sorted(positions), "Markdown export is out of order"
+    assert f"> **도구** `webfetch` · 오류\n> 입력: `https://example.com/slow`\n> 오류: {TOOL_ERROR}" in markdown
+    assert f"> **오류** provider_error: {REPLY_ERROR}" in markdown
+    # Every reply on the real binaries is finished, so no "unfinished" marker,
+    # and a failed call's message shows once (as the error, not again as output).
+    assert "응답이 끝나지 않았습니다" not in markdown
+    assert markdown.count(TOOL_ERROR) == 1, markdown.count(TOOL_ERROR)
+
+    timeline = gateway(message_route(session) + "?" + urlencode({"limit": 10, "timeline": 1}))["messages"]
+    tool = next(p for m in timeline for p in m.get("parts", []) if p["kind"] == "tool")
+    reply = next(p for m in timeline for p in m.get("parts", []) if p["kind"] == "error")
+    assert tool["error"] == TOOL_ERROR and tool["status"] == "error" and not tool.get("output"), tool
+    assert reply["name"] == "provider_error" and reply["error"] == REPLY_ERROR, reply
+    print(
+        f"V2 export ({tag}): {len(rows)} Native rows over 4 Native pages, {len(exported)} messages match the paged API in order; "
+        f"from/to across the Native page boundary; StructuredError tool and reply errors in transcript and export",
+        flush=True,
+    )
+    return {"key": session, "prompt": RICH_PROMPT, "toolError": TOOL_ERROR, "replyError": REPLY_ERROR}
+
+
 def message_route(session):
     return "/api/sessions/" + quote(session, safe="") + "/messages"
 
@@ -342,6 +483,10 @@ def main():
     else:
         foreign, first_fixture = v2_history(values[0], raw_configs[0])
     _, second_fixture = v2_history(values[1], raw_configs[1], foreign)
+    rich = [check_export(provider, config, config["id"]) for provider, config in zip(values, raw_configs)]
+    fd = os.open(ROOT / "copy-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as output:
+        json.dump(rich, output)
     fd = os.open(
         ROOT / "history-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
     )
