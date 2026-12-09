@@ -21,3 +21,40 @@ func TestConversationPartsPreserveNativeOrderAndSeparateToolCalls(t *testing.T) 
 		t.Fatal("legacy projection changed")
 	}
 }
+
+// V2 (2.2.5 and 2.4.3) sends tool and reply errors as Session.StructuredError
+// objects {type, message}; V1 sends strings.
+func TestConversationPartsReadStructuredErrors(t *testing.T) {
+	var raw obj
+	err := json.Unmarshal([]byte(`{"id":"msg_err","type":"assistant","finish":"error","content":[
+	  {"type":"tool","id":"call_fetch","name":"webfetch","time":{"created":1},"state":{"status":"error","input":{"url":"https://example.com/slow"},
+	   "error":{"type":"tool_error","message":"timeout after 30s"},"content":[{"type":"text","text":"partial"}]}}],
+	  "error":{"type":"provider_error","message":"rate limited","status":429}}`), &raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{Config: Config{Protocol: "v2"}}
+	got, _ := p.conversationMessage(raw, true)
+	var tool, reply conversationPart
+	for _, part := range got.Parts {
+		switch part.Kind {
+		case "tool":
+			tool = part
+		case "error":
+			reply = part
+		}
+	}
+	if tool.Error != "timeout after 30s" || tool.Status != "error" {
+		t.Fatalf("tool error = %#v", tool)
+	}
+	if reply.Name != "provider_error" || reply.Error != "rate limited" || reply.Detail != "rate limited" {
+		t.Fatalf("reply error = %#v", reply)
+	}
+	var legacy obj
+	_ = json.Unmarshal([]byte(`{"id":"msg_v1","type":"assistant","content":[{"type":"tool","id":"c","name":"bash","state":{"status":"error","error":"exit 1"}}],
+	  "error":{"name":"APIError","data":{"message":"bad key"}}}`), &legacy)
+	got, _ = p.conversationMessage(legacy, true)
+	if got.Parts[0].Error != "exit 1" || got.Parts[1].Name != "APIError" || got.Parts[1].Error != "bad key" {
+		t.Fatalf("string errors = %#v", got.Parts)
+	}
+}
