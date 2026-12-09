@@ -19,7 +19,15 @@ type queueItem struct {
 	Text       string `json:"text"`
 	State      string `json:"state"`
 	Revision   int64  `json:"revision"`
+	// Why a blocked item cannot be sent, when the Daemon can tell:
+	// "choices" means the session's model or agent mode is no longer offered.
+	Reason string `json:"reason,omitempty"`
 }
+
+// queueBlockGrace is how long a session's model or agent must stay missing
+// from a freshly read catalog before its queued item is blocked. A catalog
+// right after a Provider restart can be briefly incomplete.
+var queueBlockGrace = 15 * time.Second
 
 const queueColumns = "id,session,project,workspace,epoch,generation,text,state,revision"
 
@@ -55,6 +63,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				http.Error(w, "대기열 조회 실패", 500)
 				return
 			}
+			q.Reason = queueBlockReason(p, row, q)
 			out = append(out, q)
 		}
 		if rows.Err() != nil {
@@ -276,15 +285,10 @@ func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 			return
 		}
 		if !sessionChoicesAvailable(p, row) {
-			// A loaded catalog that no longer offers the session's model or
-			// agent would hold the item forever; report it as blocked instead.
-			// An empty catalog is still loading, so the item keeps waiting.
-			if choices := p.choices(); len(choices.agents) > 0 && len(choices.models) > 0 {
-				_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
-				s.notifyQueue()
-			}
+			s.holdOrBlockQueueItem(ctx, db, p, row, q)
 			return
 		}
+		s.queueUnavailable.Delete(q.ID)
 		res, e := db.ExecContext(ctx, "UPDATE prompt_queue SET state='sending', revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
 		if e != nil {
 			return
@@ -335,4 +339,44 @@ func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 	} else if rec.Status == "rejected" || rec.Status == "unseen" {
 		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
 	}
+}
+
+// holdOrBlockQueueItem handles a waiting item whose session's model or agent
+// the current catalog does not offer. Waiting forever would hide the problem,
+// but a catalog can be briefly incomplete (still loading, or a Provider that
+// restarted). So the item is blocked only on a definite answer: a fresh,
+// complete catalog read that still lacks the choice, after the grace period.
+// Otherwise it keeps waiting and is checked again.
+func (s *State) holdOrBlockQueueItem(ctx context.Context, db *sql.DB, p *Provider, row Session, q queueItem) {
+	recheck := func() { time.AfterFunc(queueBlockGrace/3+time.Second, s.notifyQueue) }
+	now := time.Now()
+	first, _ := s.queueUnavailable.LoadOrStore(q.ID, now)
+	if now.Sub(first.(time.Time)) < queueBlockGrace {
+		recheck()
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// refreshCatalog stores what it reads; a full minute until the next
+	// refresh means the read succeeded and found models and agents.
+	if s.refreshCatalog(callCtx, p) != time.Minute {
+		recheck()
+		return
+	}
+	if catalogAllows(p.choices(), row) {
+		s.queueUnavailable.Delete(q.ID)
+		s.notifyQueue()
+		return
+	}
+	s.queueUnavailable.Delete(q.ID)
+	_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
+	s.notifyQueue()
+}
+
+// queueBlockReason says why a blocked item cannot be sent, when known.
+func queueBlockReason(p *Provider, row Session, q queueItem) string {
+	if q.State == "blocked" && catalogLoaded(p.choices()) && !catalogAllows(p.choices(), row) {
+		return "choices"
+	}
+	return ""
 }

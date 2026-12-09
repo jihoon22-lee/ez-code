@@ -53,6 +53,9 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	// Queue item ID -> when its session's model or agent was first seen
+	// missing from the catalog (see drainQueueItem).
+	queueUnavailable sync.Map
 	checkpointMu    sync.Mutex
 	archives        map[archiveKey]bool
 	reviews         map[archiveKey]bool

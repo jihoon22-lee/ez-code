@@ -491,8 +491,13 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 		if id == "" {
 			continue
 		}
+		// Hidden agents are Native's own (title, summary, compaction): never
+		// usable for a prompt. Sub-agent modes are, for their own sessions.
+		if m["hidden"] == true {
+			continue
+		}
 		options.listedAgents = append(options.listedAgents, id)
-		if m["hidden"] == true || m["mode"] == "subagent" {
+		if m["mode"] == "subagent" {
 			continue
 		}
 		options.agents = append(options.agents, id)

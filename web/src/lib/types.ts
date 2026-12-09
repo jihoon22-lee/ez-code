@@ -221,6 +221,8 @@ export interface QueueItem {
   text: string;
   state: string;
   revision: number;
+  /** Why a blocked item cannot be sent: "choices" = model or agent mode no longer offered. */
+  reason?: string;
 }
 
 export interface SurfaceDocument {

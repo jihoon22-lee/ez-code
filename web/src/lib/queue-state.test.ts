@@ -70,6 +70,11 @@ describe("queued prompt state", () => {
     });
   });
 
+  it("names the reason when the Daemon knows why an item is blocked", () => {
+    expect(queueItemView(item({ state: "blocked", reason: "choices" }), live).reason).toMatch(/Agent 모드를 더 이상 사용할 수 없어/);
+    expect(queueItemView(item({ state: "blocked" }), live).reason).toMatch(/전달하지 못했습니다/);
+  });
+
   it("says why rows behind a stopped first row wait", () => {
     const views = queueViews([item({ id: "a", epoch: "ep0" }), item({ id: "b" }), item({ id: "c", state: "sending" })], live);
     expect(views[0].phase).toBe("stopped");

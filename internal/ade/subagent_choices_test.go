@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A sub-agent session keeps its sub-agent mode (for example "general"), which
@@ -38,8 +39,16 @@ func TestDiscoverChoicesListsSubAgentModesSeparately(t *testing.T) {
 	if !slices.Equal(options.agents, []string{"build", "plan"}) {
 		t.Fatalf("pickers must offer only primary agents: %v", options.agents)
 	}
-	if !slices.Equal(options.listedAgents, []string{"build", "general", "plan", "title"}) {
-		t.Fatalf("every listed agent must be known: %v", options.listedAgents)
+	if !slices.Equal(options.listedAgents, []string{"build", "general", "plan"}) {
+		t.Fatalf("every visible agent must be known, hidden ones never: %v", options.listedAgents)
+	}
+	p.catalog = new(atomic.Pointer[nativeCatalog])
+	p.catalog.Store(options)
+	if !sessionChoicesAvailable(p, Session{Agent: "general", Model: "demo/demo"}) {
+		t.Fatal("a sub-agent mode Native lists must stay usable for its session")
+	}
+	if sessionChoicesAvailable(p, Session{Agent: "title", Model: "demo/demo"}) {
+		t.Fatal("Native's hidden agents must never be usable for a prompt")
 	}
 }
 
@@ -57,8 +66,28 @@ func TestSessionMayUseItsOwnListedSubAgentMode(t *testing.T) {
 	}
 }
 
-// A queued prompt whose session choices are gone must not wait forever.
-func TestQueueBlocksItemWhoseChoicesAreUnavailable(t *testing.T) {
+// A queued prompt whose session choices are gone must not wait forever, but
+// a briefly incomplete catalog must not block it either.
+func TestQueueBlocksOnlyOnAConfirmedMissingChoice(t *testing.T) {
+	defer func(g time.Duration) { queueBlockGrace = g }(queueBlockGrace)
+	queueBlockGrace = 0
+	var agents atomic.Value // []obj, or nil for a failing read
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/model":
+			_ = json.NewEncoder(w).Encode(obj{"data": []obj{{"id": "demo", "providerID": "demo", "enabled": true}}})
+		case "/api/agent":
+			list, _ := agents.Load().([]obj)
+			if list == nil {
+				http.Error(w, "starting", 503)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(obj{"data": list})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "queue.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +98,7 @@ func TestQueueBlocksItemWhoseChoicesAreUnavailable(t *testing.T) {
 	}
 	s := newState()
 	s.generation = "gen"
-	p := &Provider{Config: Config{ID: "native", Protocol: "v2"}, catalog: new(atomic.Pointer[nativeCatalog]), epoch: "ep"}
+	p := &Provider{Config: Config{ID: "native", Protocol: "v2"}, address: srv.URL, client: srv.Client(), catalog: new(atomic.Pointer[nativeCatalog]), epoch: "ep"}
 	s.providers[p.ID] = p
 	s.health[p.ID] = Health{API: true, Stream: true}
 	s.projects["proj"] = Project{ID: "proj", Directory: "/w", Workspaces: []Workspace{{ID: "ws", Directory: "/w"}}}
@@ -90,16 +119,41 @@ func TestQueueBlocksItemWhoseChoicesAreUnavailable(t *testing.T) {
 		return st
 	}
 
-	// Catalog still loading: keep waiting.
-	s.drainQueueItem(t.Context(), db, insert("loading"))
-	if got := state("loading"); got != "waiting" {
-		t.Fatalf("an empty catalog must not block the item, got %s", got)
+	// Catalog still loading and Native not answering yet: keep waiting.
+	item := insert("q1")
+	s.drainQueueItem(t.Context(), db, item)
+	if got := state("q1"); got != "waiting" {
+		t.Fatalf("an unconfirmed catalog must not block the item, got %s", got)
 	}
 
-	// Loaded catalog without the session's agent: blocked, not waiting forever.
+	// The stored catalog lacks the agent, but a fresh read fails (a restart in
+	// progress): still waiting.
 	p.catalog.Store(&nativeCatalog{agents: []string{"build"}, listedAgents: []string{"build"}, models: []string{"demo/demo"}})
-	s.drainQueueItem(t.Context(), db, insert("gone"))
-	if got := state("gone"); got != "blocked" {
-		t.Fatalf("an unavailable agent must block the item, got %s", got)
+	s.drainQueueItem(t.Context(), db, item)
+	if got := state("q1"); got != "waiting" {
+		t.Fatalf("a failed catalog read must not block the item, got %s", got)
+	}
+
+	// A fresh complete read that offers the agent again: not blocked.
+	agents.Store([]obj{{"id": "build", "mode": "primary"}, {"id": "removed", "mode": "primary"}})
+	s.drainQueueItem(t.Context(), db, item)
+	if got := state("q1"); got == "blocked" {
+		t.Fatal("an agent the fresh catalog offers must not block the item")
+	}
+	if !sessionChoicesAvailable(p, row) {
+		t.Fatal("the fresh read must update the stored catalog")
+	}
+
+	// A fresh complete read that confirms the agent is gone: blocked, with a reason.
+	agents.Store([]obj{{"id": "build", "mode": "primary"}})
+	p.catalog.Store(&nativeCatalog{agents: []string{"build"}, listedAgents: []string{"build"}, models: []string{"demo/demo"}})
+	gone := insert("q2")
+	s.drainQueueItem(t.Context(), db, gone)
+	if got := state("q2"); got != "blocked" {
+		t.Fatalf("a confirmed missing agent must block the item, got %s", got)
+	}
+	gone.State = "blocked"
+	if got := queueBlockReason(p, row, gone); got != "choices" {
+		t.Fatalf("a blocked item must say why, got %q", got)
 	}
 }
