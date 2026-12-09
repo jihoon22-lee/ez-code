@@ -17,6 +17,7 @@ import {
   pickSplitCandidate,
   pruneLayout,
   rehomeTabs,
+  retainViews,
   sanitizeLayout,
   selectView,
   splitPane,
@@ -227,6 +228,14 @@ describe("normalize, prune and rehome", () => {
     m = rehomeTabs(m, (k) => (k === "kid" ? "root" : k));
     expect(m.right).toEqual({ tabs: ["root"], active: "root" });
     expect(focusedView(m)).toBe("kid");
+  });
+
+  it("drops a sub-agent view whose child left the root's tree", () => {
+    const l = openTab(open("x"), "root", { child: "kid" });
+    expect(retainViews(l, () => true)).toBe(l);
+    const m = retainViews(l, (child, root) => !(child === "kid" && root === "root"));
+    expect(m.views).toEqual({});
+    expect(focusedView(m)).toBe("root");
   });
 
   it("sanitizes malformed persisted layouts", () => {

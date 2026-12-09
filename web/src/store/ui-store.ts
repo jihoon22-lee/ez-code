@@ -14,6 +14,7 @@ import {
   pickSplitCandidate,
   pruneLayout,
   rehomeTabs,
+  retainViews,
   selectView,
   splitPane as splitPaneIn,
   toggleSplit,
@@ -286,38 +287,47 @@ export const useUI = create<UIState>()(
       selectSubAgent: (rootKey, childKey) => set((s) => ({ layout: selectView(s.layout, rootKey, childKey) })),
       startRename: (key) => set({ renamingKey: key }),
       stopRename: () => set({ renamingKey: "" }),
-      pruneSessions: (existing) =>
-        set((s) => {
-          if (existing.length === 0) return s;
-          const known = new Set(existing);
-          const exists = (k: string) => known.has(k);
-          const forest = getSessionForest(useAppStore.getState().sessions);
-          const pruned = rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k));
-          // Runs on every session update: keep the same object when nothing
-          // changed so subscribers and the persisted copy stay untouched.
-          const layout = JSON.stringify(pruned) === JSON.stringify(s.layout) ? s.layout : pruned;
-          const keep = (flags: Record<string, boolean>) => {
-            const next: Record<string, boolean> = {};
-            let changed = false;
-            for (const k of Object.keys(flags)) {
-              if (known.has(k)) next[k] = true;
-              else changed = true;
-            }
-            return changed ? next : flags;
-          };
-          const pinnedSessions = keep(s.pinnedSessions);
-          const expandedSessions = keep(s.expandedSessions);
-          const mainView = layout.left.tabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
-          if (
-            layout === s.layout &&
-            pinnedSessions === s.pinnedSessions &&
-            expandedSessions === s.expandedSessions &&
-            mainView === s.mainView
-          ) {
-            return s;
+      pruneSessions: (existing) => {
+        // Runs on every session update. persist writes localStorage on every
+        // set() call, so compute first and only set when something changed.
+        const s = get();
+        if (existing.length === 0) return;
+        const known = new Set(existing);
+        const { sessions, providers } = useAppStore.getState();
+        // A provider whose rows have not arrived yet (for example an invalid
+        // cached summary right after a Daemon restart) keeps its keys until it
+        // has listed; keys of unregistered providers are dropped.
+        const registered = new Set(providers.map((p) => p.id));
+        const listed = new Set(existing.map(providerOf));
+        const exists = (k: string) => known.has(k) || (registered.has(providerOf(k)) && !listed.has(providerOf(k)));
+        const forest = getSessionForest(sessions);
+        const pruned = retainViews(
+          rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k)),
+          (child, root) => !known.has(child) || forest.rootOf(child) === root,
+        );
+        const layout = JSON.stringify(pruned) === JSON.stringify(s.layout) ? s.layout : pruned;
+        const keep = (flags: Record<string, boolean>) => {
+          const next: Record<string, boolean> = {};
+          let changed = false;
+          for (const k of Object.keys(flags)) {
+            if (exists(k)) next[k] = true;
+            else changed = true;
           }
-          return { layout, pinnedSessions, expandedSessions, mainView };
-        }),
+          return changed ? next : flags;
+        };
+        const pinnedSessions = keep(s.pinnedSessions);
+        const expandedSessions = keep(s.expandedSessions);
+        const mainView = layout.left.tabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
+        if (
+          layout === s.layout &&
+          pinnedSessions === s.pinnedSessions &&
+          expandedSessions === s.expandedSessions &&
+          mainView === s.mainView
+        ) {
+          return;
+        }
+        set({ layout, pinnedSessions, expandedSessions, mainView });
+      },
 
       sidebarQuery: "",
       sidebarFilter: "all",
@@ -450,6 +460,16 @@ export const useUI = create<UIState>()(
 );
 
 /** The session to put beside a single tab: recent first, then newest root. */
+function providerOf(key: string): string {
+  const at = key.indexOf("~");
+  return at < 0 ? "" : key.slice(0, at);
+}
+
+/** The session "옆으로 분할" would open beside a single tab ("" when none). */
+export function splitCandidateKey(layout: PaneLayout): string {
+  return layout.left.tabs.length === 1 && !layout.right ? splitCandidate(layout) : "";
+}
+
 function splitCandidate(layout: PaneLayout): string {
   const { sessions, sessionsByKey } = useAppStore.getState();
   const forest = getSessionForest(sessions);

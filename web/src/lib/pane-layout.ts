@@ -355,6 +355,20 @@ export function pruneLayout(l: PaneLayout, exists: (key: string) => boolean): Pa
   return normalizeLayout({ ...l, left, right, views, mru: l.mru.filter(exists) });
 }
 
+/**
+ * Keeps only sub-agent views whose child still belongs to the root's tree, so
+ * the stream, the focused key and the pane always show the same session.
+ */
+export function retainViews(l: PaneLayout, belongsTo: (child: string, root: string) => boolean): PaneLayout {
+  let changed = false;
+  const views: Record<string, string> = {};
+  for (const [root, child] of Object.entries(l.views)) {
+    if (belongsTo(child, root)) views[root] = child;
+    else changed = true;
+  }
+  return changed ? { ...l, views } : l;
+}
+
 /** Parses an untrusted persisted layout. */
 export function sanitizeLayout(raw: unknown): PaneLayout {
   if (!raw || typeof raw !== "object") return EMPTY_LAYOUT;
@@ -391,7 +405,8 @@ export function layoutFromV4(state: Record<string, unknown>): PaneLayout {
   const leftTabs = split ? tabs.filter((k) => k !== rightActive) : tabs;
   const mru = uniqueStrings([state.focusedPane === "right" && split ? rightActive : leftActive, split ? (state.focusedPane === "right" ? leftActive : rightActive) : ""]);
   return normalizeLayout({
-    left: { tabs: leftTabs.slice(-MAX_TABS_PER_PANE), active: leftActive },
+    // Bound without ever dropping the active tab.
+    left: boundPane({ tabs: leftTabs, active: leftActive || leftTabs[leftTabs.length - 1] || "" }, uniqueStrings([leftActive])),
     right: split ? { tabs: [rightActive], active: rightActive } : null,
     focused: split && state.focusedPane === "right" ? "right" : "left",
     mru,

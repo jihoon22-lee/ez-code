@@ -66,6 +66,14 @@ describe("importLegacyUI", () => {
     expect(s.layout?.left).toEqual({ tabs: ["p~z"], active: "p~z" });
   });
 
+  it("never drops the active tab when bounding a large v4 tab list", () => {
+    const openTabs = Array.from({ length: 100 }, (_, i) => `p~k${i}`);
+    const s = importLegacyUI({ state: { openTabs, activeSessionLeft: "p~k0", mainView: "session" } });
+    expect(s.layout?.left.active).toBe("p~k0");
+    expect(s.layout?.left.tabs).toContain("p~k0");
+    expect(s.layout?.left.tabs.length).toBe(24);
+  });
+
   it("tolerates malformed payloads", () => {
     expect(importLegacyUI(null)).toEqual({});
     expect(importLegacyUI({ state: [] })).toEqual({});
