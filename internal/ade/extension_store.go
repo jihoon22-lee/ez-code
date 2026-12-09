@@ -45,6 +45,10 @@ var (
 // extensionManagement is the single predicate deciding whether ez-code may
 // write a provider's MCP servers and skills. Only profiles whose Native config
 // is owned by ez-code qualify; a user's own opencode.json is never written.
+//
+// The check is lexical: NativeConfig inside <profile>/config counts as
+// managed even if that file is a symlink. Writes never follow it, because
+// managedStore opens every path with RESOLVE_NO_SYMLINKS.
 func extensionManagement(c Config) (bool, string) {
 	if c.Management == "external" {
 		return false, "외부에서 관리하는 Provider입니다. 확장은 사용자의 OpenCode 설정에서 변경하세요."
@@ -138,7 +142,9 @@ func managedPathError(err error) error {
 
 // read returns the file content, or os.ErrNotExist when it is absent.
 func (m *managedStore) read(rel string, limit int64) ([]byte, error) {
-	fd, err := workspaceOpenAt(m.root, rel, unix.O_RDONLY|unix.O_NOFOLLOW)
+	// O_NONBLOCK: opening a FIFO planted at the path must not hang; the
+	// regular-file check below then refuses it.
+	fd, err := workspaceOpenAt(m.root, rel, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK)
 	if err != nil {
 		if errors.Is(err, unix.ENOENT) {
 			return nil, os.ErrNotExist
@@ -259,7 +265,8 @@ func (m *managedStore) readSkill(name string) ([]byte, error) {
 	if !skillNamePattern.MatchString(name) || len(name) > 64 {
 		return nil, os.ErrNotExist
 	}
-	return m.read(skillFile(name), maxSkillBytes+maxSkillDescription+512)
+	// skillDocument JSON-quotes the description, which at worst doubles it.
+	return m.read(skillFile(name), maxSkillBytes+2*maxSkillDescription+512)
 }
 
 func (m *managedStore) writeSkill(name string, data []byte) error {
@@ -300,11 +307,18 @@ func (m *managedStore) deleteSkill(name string) error {
 		return managedPathError(err)
 	}
 	defer unix.Close(parent)
+	// Walk once without deleting so a too-large tree is refused whole
+	// instead of being left half deleted.
 	budget := 2048
-	return removeTreeAt(parent, name, 0, &budget)
+	if err := removeTreeAt(parent, name, 0, &budget, true); err != nil {
+		return err
+	}
+	return removeTreeAt(parent, name, 0, nil, false)
 }
 
-func removeTreeAt(parent int, name string, depth int, budget *int) error {
+// removeTreeAt deletes name under parent without following links. With dry
+// set it only checks the size and depth limits against budget.
+func removeTreeAt(parent int, name string, depth int, budget *int, dry bool) error {
 	var st unix.Stat_t
 	if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		if errors.Is(err, unix.ENOENT) {
@@ -312,11 +326,16 @@ func removeTreeAt(parent int, name string, depth int, budget *int) error {
 		}
 		return err
 	}
-	*budget--
-	if *budget < 0 || depth > 8 {
-		return errors.New("스킬 디렉터리에 파일이 너무 많아 삭제하지 않았습니다.")
+	if dry {
+		*budget--
+		if *budget < 0 || depth > 8 {
+			return errors.New("스킬 디렉터리에 파일이 너무 많아 삭제하지 않았습니다.")
+		}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		if dry {
+			return nil
+		}
 		return unix.Unlinkat(parent, name, 0)
 	}
 	fd, err := unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: workspacePathResolution | unix.RESOLVE_NO_XDEV})
@@ -330,12 +349,15 @@ func removeTreeAt(parent int, name string, depth int, budget *int) error {
 		return err
 	}
 	for _, entry := range entries {
-		if err := removeTreeAt(fd, entry.Name(), depth+1, budget); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := removeTreeAt(fd, entry.Name(), depth+1, budget, dry); err != nil && !errors.Is(err, os.ErrNotExist) {
 			dir.Close()
 			return err
 		}
 	}
 	dir.Close()
+	if dry {
+		return nil
+	}
 	return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR)
 }
 

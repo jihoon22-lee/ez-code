@@ -647,3 +647,73 @@ func TestMCPRuntimeApplyTreatsSlowStartAsStarting(t *testing.T) {
 		t.Fatalf("failed apply: %d %s", code, body)
 	}
 }
+
+// Replacing, toggling or removing a server while sessions run asks first and
+// writes nothing until confirmed; adding a new server does not ask.
+func TestMCPChangesDuringActiveWorkAskFirst(t *testing.T) {
+	f := newExtensionFixture(t, true)
+	if code, body := f.do(t, http.MethodPut, "/api/providers/prov/mcp/docs", map[string]any{"type": "local", "command": []string{"a"}, "create": true}); code != http.StatusOK {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	f.mu.Lock()
+	f.active = map[string]any{"ses_running": map[string]any{"type": "busy"}}
+	f.mu.Unlock()
+	if code, body := f.do(t, http.MethodPut, "/api/providers/prov/mcp/other", map[string]any{"type": "local", "command": []string{"a"}, "create": true}); code != http.StatusOK {
+		t.Fatalf("adding a new server must not ask: %d %s", code, body)
+	}
+	type conflict struct {
+		Confirmation string   `json:"confirmation"`
+		Affected     []impact `json:"affected"`
+	}
+	ask := func(method, path string, body map[string]any) conflict {
+		t.Helper()
+		before := mustJSON(f.managedFile(t))
+		code, raw := f.do(t, method, path, body)
+		var out conflict
+		_ = json.Unmarshal([]byte(raw), &out)
+		if code != http.StatusConflict || out.Confirmation == "" || len(out.Affected) == 0 {
+			t.Fatalf("%s %s did not ask: %d %s", method, path, code, raw)
+		}
+		if mustJSON(f.managedFile(t)) != before {
+			t.Fatalf("%s %s wrote before confirmation", method, path)
+		}
+		return out
+	}
+	c := ask(http.MethodPut, "/api/providers/prov/mcp/docs", map[string]any{"type": "local", "command": []string{"b"}})
+	if code, body := f.do(t, http.MethodPut, "/api/providers/prov/mcp/docs", map[string]any{"type": "local", "command": []string{"b"}, "confirmation": c.Confirmation}); code != http.StatusOK {
+		t.Fatalf("confirmed edit: %d %s", code, body)
+	}
+	c = ask(http.MethodPatch, "/api/providers/prov/mcp/docs", map[string]any{"enabled": false})
+	if code, body := f.do(t, http.MethodPatch, "/api/providers/prov/mcp/docs", map[string]any{"enabled": false, "confirmation": "wrong"}); code != http.StatusConflict {
+		t.Fatalf("wrong token: %d %s", code, body)
+	}
+	c = ask(http.MethodPatch, "/api/providers/prov/mcp/docs", map[string]any{"enabled": false})
+	if code, body := f.do(t, http.MethodPatch, "/api/providers/prov/mcp/docs", map[string]any{"enabled": false, "confirmation": c.Confirmation}); code != http.StatusOK {
+		t.Fatalf("confirmed toggle: %d %s", code, body)
+	}
+	c = ask(http.MethodDelete, "/api/providers/prov/mcp/docs", nil)
+	if code, body := f.do(t, http.MethodDelete, "/api/providers/prov/mcp/docs?confirmation="+c.Confirmation, nil); code != http.StatusOK {
+		t.Fatalf("confirmed delete: %d %s", code, body)
+	}
+}
+
+// Native finishes a delete or disable after the client gives up while the
+// server is still connecting (verified live), so a timeout is not a failure.
+func TestMCPRuntimeRemovalTimeoutIsInProgress(t *testing.T) {
+	f := newExtensionFixture(t, true)
+	f.do(t, http.MethodPut, "/api/providers/prov/mcp/docs", map[string]any{"type": "local", "command": []string{"a"}, "create": true})
+	previous := mcpRuntimeWait
+	mcpRuntimeWait = 50 * time.Millisecond
+	defer func() { mcpRuntimeWait = previous }()
+	f.mu.Lock()
+	f.mcpDelay = time.Second
+	f.mu.Unlock()
+	_, body := f.do(t, http.MethodPatch, "/api/providers/prov/mcp/docs", map[string]any{"enabled": false})
+	if !strings.Contains(body, `"state":"live"`) || !strings.Contains(body, "껐습니다") {
+		t.Fatalf("disable timeout: %s", body)
+	}
+	_, body = f.do(t, http.MethodDelete, "/api/providers/prov/mcp/docs", nil)
+	if !strings.Contains(body, `"state":"live"`) || !strings.Contains(body, "삭제했습니다") {
+		t.Fatalf("delete timeout: %s", body)
+	}
+}

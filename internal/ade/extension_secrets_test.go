@@ -2,6 +2,12 @@ package ade
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"golang.org/x/sys/unix"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -159,5 +165,68 @@ func TestMaskedURLThroughRoutes(t *testing.T) {
 	defer mu.Unlock()
 	if len(seen) == 0 || slices.ContainsFunc(seen, func(v string) bool { return v != "REAL-KEY-123" }) {
 		t.Fatalf("server saw %q", seen)
+	}
+}
+
+func TestMCPDefaultProtocolFollowsBinary(t *testing.T) {
+	for version, want := range map[string]string{"2.2.5": "legacy", "2.3.0": "legacy", "2.4.3": "auto", "3.0.0": "auto", "": "auto"} {
+		if got := mcpDefaultProtocol(version); got != want {
+			t.Errorf("%s: %s, want %s", version, got, want)
+		}
+	}
+}
+
+func TestManagedStoreEdgeCases(t *testing.T) {
+	f := newExtensionFixture(t, false)
+	// A FIFO at the managed config path is refused, not waited on.
+	path := filepath.Join(f.profile, managedExtensionConfig)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		code, _ := f.do(t, http.MethodPut, "/api/providers/prov/mcp/x", map[string]any{"type": "local", "command": []string{"y"}, "create": true})
+		done <- code
+	}()
+	select {
+	case code := <-done:
+		if code == http.StatusOK {
+			t.Fatal("wrote through a FIFO")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("FIFO at the managed path hung the write")
+	}
+	_ = os.Remove(path)
+
+	// A description of quotes doubles when quoted; it still reads back.
+	description := strings.Repeat(`"`, maxSkillDescription)
+	if code, body := f.do(t, http.MethodPut, "/api/providers/prov/skills/quoted", map[string]any{"description": description, "content": strings.Repeat("x", maxSkillBytes), "create": true}); code != http.StatusOK {
+		t.Fatalf("write: %d %s", code, body)
+	}
+	if code, body := f.do(t, http.MethodGet, "/api/providers/prov/skills/quoted", nil); code != http.StatusOK || !strings.Contains(body, `\"\"\"`) {
+		t.Fatalf("read back: %d %.200s", code, body)
+	}
+	if code, _ := f.do(t, http.MethodPut, "/api/providers/prov/skills/quoted", map[string]any{"description": "d", "content": "b", "create": true}); code != http.StatusConflict {
+		t.Fatal("create overwrote an existing skill")
+	}
+
+	// A tree over the delete budget is refused whole, not half deleted.
+	dir := filepath.Join(f.profile, managedSkillDir, "crowded")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: crowded\n---\n"), 0o600)
+	for i := range 2100 {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d", i)), nil, 0o600)
+	}
+	if code, _ := f.do(t, http.MethodDelete, "/api/providers/prov/skills/crowded", nil); code == http.StatusOK {
+		t.Fatal("over-budget delete reported success")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 2101 {
+		t.Fatalf("partial delete left %d of 2101 entries", len(entries))
 	}
 }

@@ -141,6 +141,11 @@ func (s *State) providerConfigRoutes(mux *http.ServeMux) {
 
 		s.providerFileMu.Lock()
 		defer s.providerFileMu.Unlock()
+		// The same file can be the managed extension config; share its writer
+		// lock so an extension save and a raw save cannot lose each other.
+		extensionWriter := s.extensions.writer(id)
+		extensionWriter.Lock()
+		defer extensionWriter.Unlock()
 		s.mu.Lock()
 		cfg := ctrl.config
 		s.mu.Unlock()

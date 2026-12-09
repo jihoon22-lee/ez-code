@@ -44,7 +44,10 @@ func (x *extensionRuntime) writer(id string) *sync.Mutex {
 }
 
 // beginProbe allows one probe per server and two overall.
-func (x *extensionRuntime) beginProbe(key string) bool {
+// beginProbe reserves a probe for key. It returns "" when reserved, or the
+// reason it is refused: this server is already being probed, or every slot
+// is busy with other servers.
+func (x *extensionRuntime) beginProbe(key string) string {
 	x.mu.Lock()
 	if x.probes == nil {
 		x.probes = map[string]bool{}
@@ -52,19 +55,19 @@ func (x *extensionRuntime) beginProbe(key string) bool {
 	}
 	if x.probes[key] {
 		x.mu.Unlock()
-		return false
+		return "이미 이 서버의 도구 목록을 불러오는 중입니다. 잠시 후 다시 시도하세요."
 	}
 	x.probes[key] = true
 	slots := x.probeSlots
 	x.mu.Unlock()
 	select {
 	case slots <- struct{}{}:
-		return true
+		return ""
 	default:
 		x.mu.Lock()
 		delete(x.probes, key)
 		x.mu.Unlock()
-		return false
+		return "다른 서버의 도구 목록을 불러오는 중입니다. 잠시 후 다시 시도하세요."
 	}
 }
 
@@ -242,10 +245,20 @@ func (s *State) runtimeLocations(ctx context.Context, p *Provider) []string {
 		}
 		return out
 	}
+	// Without Native's list, use only workspaces this provider has sessions
+	// in: a runtime call would make the serve load any other location.
 	s.mu.Lock()
+	used := map[string]bool{}
+	for _, row := range s.sessions {
+		if row.Provider == p.ID {
+			used[row.Project+"\x00"+row.Workspace] = true
+		}
+	}
 	for _, project := range s.projects {
 		for _, ws := range project.Workspaces {
-			out = append(out, ws.Directory)
+			if used[project.ID+"\x00"+ws.ID] {
+				out = append(out, ws.Directory)
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -289,7 +302,10 @@ func (s *State) applyMCPRuntime(ctx context.Context, id, name string, entry map[
 			}
 			switch {
 			case err == nil:
-			case entry != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
+			case errors.Is(callCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
+				// Native finishes the call after we stop waiting: a PUT keeps
+				// connecting, and a DELETE waits for a pending connect and then
+				// removes the server (verified on 2.2.5 and 2.4.3).
 				starting.Add(1)
 			default:
 				failed.Add(1)
@@ -301,6 +317,12 @@ func (s *State) applyMCPRuntime(ctx context.Context, id, name string, entry map[
 		return applyResult{State: "failed", Message: "저장했지만 일부 작업 경로에 바로 적용하지 못했습니다. Provider를 다시 시작하면 적용됩니다."}
 	}
 	if starting.Load() > 0 {
+		switch {
+		case entry == nil:
+			return applyResult{State: "live", Message: "삭제했습니다. 연결 중이던 서버를 정리하는 중입니다."}
+		case entry["disabled"] == true:
+			return applyResult{State: "live", Message: "껐습니다. 연결 중이던 서버를 정리하는 중입니다."}
+		}
 		return applyResult{State: "live", Message: "적용했습니다. 서버가 아직 시작 중입니다."}
 	}
 	return applyResult{State: "live", Message: "적용했습니다."}
@@ -369,7 +391,36 @@ func (s *State) reloadExtensions(ctx context.Context, c *providerControl, id, co
 
 type mcpPutInput struct {
 	mcpInput
-	Create bool `json:"create,omitempty"`
+	Create       bool   `json:"create,omitempty"`
+	Confirmation string `json:"confirmation,omitempty"`
+}
+
+// confirmMCPChange asks before a runtime change can disturb running work:
+// replacing, disabling or removing a server that sessions may be calling.
+// Nothing is written until the same affected set is confirmed with the
+// token, the flow a provider restart uses. Adding a new name never asks.
+func (s *State) confirmMCPChange(w http.ResponseWriter, r *http.Request, c *providerControl, id, name, submitted string) bool {
+	p := s.onlineProvider(id)
+	if p == nil {
+		return true
+	}
+	if !c.op.TryLock() {
+		http.Error(w, "다른 Provider 작업이 진행 중입니다. 잠시 후 다시 시도하세요.", http.StatusConflict)
+		return false
+	}
+	defer c.op.Unlock()
+	affected := s.impact(r.Context(), p)
+	if len(affected) == 0 {
+		return true
+	}
+	if !c.confirmImpact("mcp:"+name, p.epoch, submitted, affected, time.Now()) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, obj{"message": "실행 중인 작업이 이 서버를 쓰고 있을 수 있습니다. 확인 후 적용하세요.", "confirmation": c.confirm.token, "affected": affected})
+		return false
+	}
+	c.confirm = confirmation{}
+	return true
 }
 
 func validNameOr400(w http.ResponseWriter, name string) bool {
@@ -398,7 +449,7 @@ func (s *State) refuseExternalMCP(w http.ResponseWriter, r *http.Request, cfg Co
 }
 
 func (s *State) putMCPServer(w http.ResponseWriter, r *http.Request) {
-	_, cfg, ok := s.extensionTarget(w, r)
+	c, cfg, ok := s.extensionTarget(w, r)
 	if !ok {
 		return
 	}
@@ -408,6 +459,9 @@ func (s *State) putMCPServer(w http.ResponseWriter, r *http.Request) {
 	}
 	var in mcpPutInput
 	if !input(w, r, &in) {
+		return
+	}
+	if !in.Create && !s.confirmMCPChange(w, r, c, cfg.ID, name, in.Confirmation) {
 		return
 	}
 	lock := s.extensions.writer(cfg.ID)
@@ -448,7 +502,7 @@ func (s *State) putMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *State) toggleMCPServer(w http.ResponseWriter, r *http.Request) {
-	_, cfg, ok := s.extensionTarget(w, r)
+	c, cfg, ok := s.extensionTarget(w, r)
 	if !ok {
 		return
 	}
@@ -457,9 +511,14 @@ func (s *State) toggleMCPServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Enabled bool `json:"enabled"`
+		Enabled      bool   `json:"enabled"`
+		Confirmation string `json:"confirmation,omitempty"`
 	}
 	if !input(w, r, &in) {
+		return
+	}
+	// Turning a server on disturbs nothing; turning it off may.
+	if !in.Enabled && !s.confirmMCPChange(w, r, c, cfg.ID, name, in.Confirmation) {
 		return
 	}
 	lock := s.extensions.writer(cfg.ID)
@@ -495,12 +554,15 @@ func (s *State) toggleMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *State) deleteMCPServer(w http.ResponseWriter, r *http.Request) {
-	_, cfg, ok := s.extensionTarget(w, r)
+	c, cfg, ok := s.extensionTarget(w, r)
 	if !ok {
 		return
 	}
 	name := r.PathValue("name")
 	if !validNameOr400(w, name) {
+		return
+	}
+	if !s.confirmMCPChange(w, r, c, cfg.ID, name, r.URL.Query().Get("confirmation")) {
 		return
 	}
 	lock := s.extensions.writer(cfg.ID)
@@ -540,8 +602,8 @@ func (s *State) runToolProbe(w http.ResponseWriter, r *http.Request, cfg Config,
 		return
 	}
 	probeKey := cfg.ID + "\x00" + name
-	if !s.extensions.beginProbe(probeKey) {
-		http.Error(w, "이미 도구 목록을 불러오는 중입니다. 잠시 후 다시 시도하세요.", http.StatusConflict)
+	if busy := s.extensions.beginProbe(probeKey); busy != "" {
+		http.Error(w, busy, http.StatusConflict)
 		return
 	}
 	defer s.extensions.endProbe(probeKey)
@@ -711,7 +773,10 @@ func (s *State) getSkill(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	}
-	// A location that is rebuilding after a reload lists only some skills; retry briefly.
+	// A location that is rebuilding after a reload lists only some skills;
+	// retry briefly, within one overall bound, and stop if Native errors.
+	lookup, cancelLookup := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancelLookup()
 	for attempt := 0; attempt < 4 && s.onlineProvider(cfg.ID) != nil; attempt++ {
 		if attempt > 0 {
 			time.Sleep(300 * time.Millisecond)
@@ -720,7 +785,11 @@ func (s *State) getSkill(w http.ResponseWriter, r *http.Request) {
 		if p == nil {
 			break
 		}
-		if list, err := nativeSkills(r.Context(), p, directory); err == nil {
+		list, err := nativeSkills(lookup, p, directory)
+		if err != nil {
+			break
+		}
+		{
 			for _, entry := range list {
 				if str(entry["id"]) != name && str(entry["name"]) != name {
 					continue
@@ -777,6 +846,13 @@ func (s *State) putSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, readErr := store.readSkill(name)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		// Unreadable is not absent: never overwrite it as if it were new.
+		store.Close()
+		lock.Unlock()
+		writeStoreError(w, readErr)
+		return
+	}
 	exists := readErr == nil
 	if in.Create && exists {
 		store.Close()

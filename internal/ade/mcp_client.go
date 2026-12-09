@@ -874,9 +874,16 @@ func probeMCPTools(ctx context.Context, c Config, entry map[string]any) (*mcpToo
 		for _, arg := range rows(entry["command"]) {
 			command = append(command, expandEnvReferences(str(arg), base))
 		}
-		dir := filepath.Join(c.Profile, "state", "ez-code-mcp-probe")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
+		// Native starts the server in its configured cwd. Otherwise use a
+		// fresh private directory, created without following any link.
+		dir := str(entry["cwd"])
+		if info, err := os.Stat(dir); dir == "" || !filepath.IsAbs(dir) || err != nil || !info.IsDir() {
+			temp, err := os.MkdirTemp("", "ez-code-mcp-probe-")
+			if err != nil {
+				return nil, err
+			}
+			defer os.RemoveAll(temp)
+			dir = temp
 		}
 		stdio, err := startMCPStdio(ctx, command, env, dir)
 		if err != nil {
@@ -900,11 +907,25 @@ func probeMCPTools(ctx context.Context, c Config, entry map[string]any) (*mcpToo
 		return nil, &mcpUserError{"서버 종류를 확인할 수 없습니다."}
 	}
 	defer conn.close()
-	result, err := listMCPToolsOver(ctx, conn, str(entry["protocol"]))
+	protocol := str(entry["protocol"])
+	if protocol == "" {
+		protocol = mcpDefaultProtocol(c.Version)
+	}
+	result, err := listMCPToolsOver(ctx, conn, protocol)
 	if err != nil && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil) {
 		return nil, errMCPTimeout
 	}
 	return result, err
+}
+
+// mcpDefaultProtocol is the binary's default for an unset protocol: the
+// pinned 2.2.5 schema documents "legacy" as default, 2.4.3 documents "auto".
+func mcpDefaultProtocol(version string) string {
+	var major, minor int
+	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err == nil && major == 2 && minor < 4 {
+		return "legacy"
+	}
+	return "auto"
 }
 
 // mcpErrorText returns a displayable error with every secret removed.
