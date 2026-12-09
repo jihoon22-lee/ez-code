@@ -86,10 +86,12 @@ function OverflowList({
   label,
   count,
   items,
+  className,
 }: {
   label: string;
   count: number;
   items: MenuEntry[];
+  className?: string;
 }) {
   return (
     <ActionMenu
@@ -98,7 +100,10 @@ function OverflowList({
           type="button"
           aria-label={`${label} (${count})`}
           title={label}
-          className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11px] font-mono tabular-nums shrink-0"
+          className={cn(
+            "h-7 pointer-coarse:h-10 px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11px] font-mono tabular-nums shrink-0",
+            className,
+          )}
         >
           <List size={13} />
           {count}
@@ -386,7 +391,7 @@ export function SubAgentStrip({
         aria-label="서브에이전트 세션"
         data-fade-start={edges.start ? "true" : undefined}
         data-fade-end={edges.end ? "true" : undefined}
-        className="ez-tab-scroller flex items-center gap-1.5 flex-1 min-w-0 h-full px-1 overflow-x-auto overflow-y-hidden"
+        className="ez-tab-scroller hidden @md/pane:flex items-center gap-1.5 flex-1 min-w-0 h-full px-1 overflow-x-auto overflow-y-hidden"
       >
         <button
           type="button"
@@ -425,23 +430,26 @@ export function SubAgentStrip({
           );
         })}
       </div>
-      {edges.overflowing && (
-        <OverflowList
-          label="서브에이전트 목록"
-          count={items.length}
-          items={[
-            { label: "메인", icon: <StatusDot session={root} />, onSelect: () => onSelect(null) },
-            ...items.map(({ session, depth }) => {
-              const pending = pendingOf(session);
-              return {
-                label: `${depth > 1 ? "↳ " : ""}${session.title || "서브에이전트"}${pending ? ` · 응답 대기 ${pending}` : ""}`,
-                icon: <StatusDot session={session} />,
-                onSelect: () => onSelect(session.key),
-              };
-            }),
-          ]}
-        />
-      )}
+      {/* A narrow pane names the shown conversation and lists the rest. */}
+      <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[11.5px] text-text" aria-hidden>
+        {selected ? items.find((i) => i.session.key === selected)?.session.title || "서브에이전트" : "메인"}
+      </span>
+      <OverflowList
+        label="서브에이전트 목록"
+        count={items.length}
+        className={edges.overflowing ? undefined : "@md/pane:hidden"}
+        items={[
+          { label: "메인", icon: <StatusDot session={root} />, onSelect: () => onSelect(null) },
+          ...items.map(({ session, depth }) => {
+            const pending = pendingOf(session);
+            return {
+              label: `${depth > 1 ? "↳ " : ""}${session.title || "서브에이전트"}${pending ? ` · 응답 대기 ${pending}` : ""}`,
+              icon: <StatusDot session={session} />,
+              onSelect: () => onSelect(session.key),
+            };
+          }),
+        ]}
+      />
     </div>
   );
 }
