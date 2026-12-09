@@ -63,7 +63,11 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
         const save = confirm.getByRole("button", { name: /항상 허용 저장/ });
         await page.keyboard.press("a");
         await expect(save).toBeFocused();
-        if (shots) await page.screenshot({ path: join(shots, "desktop-always-confirm.png") });
+        if (shots) {
+          // Let the inbox finish its opening animation before the shot.
+          await page.waitForTimeout(400);
+          await page.screenshot({ path: join(shots, "desktop-always-confirm.png") });
+        }
         // A second A never grants it; Esc cancels only the confirmation and
         // gives focus back to the arm button.
         await page.keyboard.press("a");
