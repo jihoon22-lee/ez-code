@@ -2,6 +2,8 @@
 
 import { MessageSquareQuote, PanelBottom, PanelRight, Plus, RotateCcw, X, XSquare } from "lucide-react";
 import type { MenuNode } from "../../ui/menu-model";
+import { dockTerm } from "../pane-terms";
+import { shortcutLabel } from "../shortcuts";
 
 const ICON = 13;
 
@@ -46,9 +48,9 @@ export function buildTerminalMenu(s: TerminalMenuState, a: TerminalMenuActions):
   if (s.dockAvailable) {
     items.push({
       id: "dock",
-      label: s.dockedBottom ? "우측 패널로 이동" : "하단에 도킹",
+      label: dockTerm(s.dockedBottom),
       icon: s.dockedBottom ? <PanelRight size={ICON} /> : <PanelBottom size={ICON} />,
-      shortcut: "⌘`",
+      shortcut: shortcutLabel("`"),
       onSelect: a.toggleDock,
     });
   }

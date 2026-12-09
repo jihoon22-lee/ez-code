@@ -30,6 +30,8 @@ import {
   type TerminalView,
 } from "./terminal-state";
 import { ensureTerminalFont, TERMINAL_FONT_SIZE, terminalFontFamily } from "./terminal-font";
+import { dockTerm } from "../../lib/pane-terms";
+import { shortcutLabel } from "../../lib/shortcuts";
 
 interface TerminalHandle {
   sendInput: (data: string) => void;
@@ -722,12 +724,12 @@ export function TerminalPanel({
             size="xs"
             variant="ghost"
             className="hidden md:inline-flex shrink-0"
-            aria-label={dockedBottom ? "우측으로 이동" : "하단 도킹"}
+            aria-label={dockTerm(Boolean(dockedBottom))}
             onClick={toggleTerminalDockedBottom}
-            title={dockedBottom ? "우측 사이드바로 이동 (Ctrl+`)" : "하단 패널로 도킹 (Ctrl+`)"}
+            title={`${dockTerm(Boolean(dockedBottom))} (${shortcutLabel("`")})`}
           >
             {dockedBottom ? <PanelRight size={13} /> : <PanelBottom size={13} />}
-            <span className="hidden @md/term:inline">{dockedBottom ? "우측으로" : "하단 도킹"}</span>
+            <span className="hidden @md/term:inline">{dockTerm(Boolean(dockedBottom))}</span>
           </Button>
         </div>
       </div>

@@ -25,6 +25,8 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu"
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { Badge, Button, EmptyState } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { PANE_TERMS } from "../lib/pane-terms";
+import { clickShortcutLabel } from "../lib/shortcuts";
 
 export function DashboardView() {
   const projects = useAppStore((s) => s.projects);
@@ -427,7 +429,7 @@ function SessionRowCard({
       onAuxClick={(e) => {
         if (e.button === 1) onOpen("other");
       }}
-      title="⌘/Ctrl 클릭: 다른 패널에 열기"
+      title={`${clickShortcutLabel()}: ${PANE_TERMS.openBeside}`}
       className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-2 py-2.5 text-left cursor-pointer rounded-lg"
     >
       <span className={cn("h-2 w-2 rounded-full shrink-0", running ? "bg-status-running ez-living-dot" : meta.dotClass)} />

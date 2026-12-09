@@ -3,6 +3,8 @@ import { findEntry, flattenEntries, type MenuNode } from "../../ui/menu-model";
 import { buildFileMenu, absolutePath, parentPath, quoteText, terminalFolder, type FileMenuActions, type FileMenuState } from "./file-menus";
 import { buildGitChangeMenu, type GitChangeMenuActions } from "./git-menus";
 import { buildTerminalMenu, type TerminalMenuActions, type TerminalMenuState } from "./terminal-menus";
+import { PANE_TERMS } from "../pane-terms";
+import { shortcutLabel } from "../shortcuts";
 
 const noop = () => {};
 const entry = (nodes: MenuNode[], id: string) => findEntry(nodes, id)!;
@@ -136,12 +138,12 @@ describe("buildTerminalMenu", () => {
   });
 
   it("shows the dock shortcut only where it does exactly that", () => {
-    expect(entry(buildTerminalMenu(term(), termActions), "dock").shortcut).toBe("⌘`");
+    expect(entry(buildTerminalMenu(term(), termActions), "dock").shortcut).toBe(shortcutLabel("`"));
   });
 
   it("labels the dock by where the terminal is and hides it where there is no dock", () => {
-    expect(entry(buildTerminalMenu(term({ dockedBottom: true }), termActions), "dock").label).toBe("우측 패널로 이동");
-    expect(entry(buildTerminalMenu(term(), termActions), "dock").label).toBe("하단에 도킹");
+    expect(entry(buildTerminalMenu(term({ dockedBottom: true }), termActions), "dock").label).toBe(PANE_TERMS.dockRight);
+    expect(entry(buildTerminalMenu(term(), termActions), "dock").label).toBe(PANE_TERMS.dockBottom);
     expect(ids(buildTerminalMenu(term({ dockAvailable: false }), termActions))).not.toContain("dock");
   });
 

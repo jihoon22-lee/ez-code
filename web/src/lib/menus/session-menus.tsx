@@ -33,6 +33,8 @@ import type { Provider, Session } from "../types";
 import { allowedSessionActions } from "../../store/session-actions";
 import type { CollabAction } from "../../store/ui-store";
 import type { AttentionItem } from "../types";
+import { PANE_TERMS } from "../pane-terms";
+import { clickShortcutLabel, shortcutLabel } from "../shortcuts";
 
 const ICON = 13;
 
@@ -142,13 +144,13 @@ function paneEntries(s: SessionMenuState, a: Pick<SessionMenuActions, "open" | "
   // the root is not open yet.
   if (s.isChild && openIn !== null) return out;
   if (openIn === null) {
-    out.push({ id: "open-beside", label: "옆 분할에서 열기", icon: <Columns2 size={ICON} />, shortcut: "⌘클릭", onSelect: a.openBeside });
+    out.push({ id: "open-beside", label: PANE_TERMS.openBeside, icon: <Columns2 size={ICON} />, shortcut: clickShortcutLabel(), onSelect: a.openBeside });
   } else if (split) {
-    out.push({ id: "move-pane", label: "반대 패널로 이동", icon: <ArrowLeftRight size={ICON} />, onSelect: a.moveToOtherPane });
+    out.push({ id: "move-pane", label: PANE_TERMS.moveToOtherPane, icon: <ArrowLeftRight size={ICON} />, onSelect: a.moveToOtherPane });
   } else {
     out.push({
       id: "move-pane",
-      label: "옆으로 분할",
+      label: PANE_TERMS.splitBeside,
       icon: <Columns2 size={ICON} />,
       disabled: tabsInPane < 2,
       reason: "열려 있는 탭이 하나뿐입니다",
@@ -315,23 +317,23 @@ export function buildTabMenu(t: TabMenuState, a: TabMenuActions): MenuNode[] {
     { id: "close", label: "탭 닫기", icon: <X size={ICON} />, onSelect: a.close },
     { id: "close-others", label: "다른 탭 닫기", icon: <XSquare size={ICON} />, disabled: t.tabKeys.length < 2, reason: "열려 있는 탭이 하나뿐입니다", onSelect: a.closeOthers },
     { id: "close-right", label: "오른쪽 탭 닫기", icon: <ChevronsRight size={ICON} />, disabled: at < 0 || at >= t.tabKeys.length - 1, reason: "오른쪽에 탭이 없습니다", onSelect: a.closeRight },
-    { id: "close-all", label: t.split ? "이 패널의 탭 모두 닫기" : "모두 닫기", icon: <CircleX size={ICON} />, onSelect: a.closeAll },
+    { id: "close-all", label: t.split ? PANE_TERMS.closePaneTabs : PANE_TERMS.closeAllTabs, icon: <CircleX size={ICON} />, onSelect: a.closeAll },
   ];
   if (t.splitAvailable) {
     items.push("separator");
     if (t.split) {
       items.push(
-        { id: "move-pane", label: "반대 패널로 이동", icon: <ArrowLeftRight size={ICON} />, onSelect: a.moveToOtherPane },
-        { id: "close-pane", label: "분할 해제 (탭 유지)", icon: <PanelRightClose size={ICON} />, onSelect: a.closePane },
+        { id: "move-pane", label: PANE_TERMS.moveToOtherPane, icon: <ArrowLeftRight size={ICON} />, onSelect: a.moveToOtherPane },
+        { id: "close-pane", label: PANE_TERMS.closeSplit, icon: <PanelRightClose size={ICON} />, onSelect: a.closePane },
       );
     } else {
       const only = t.tabKeys.length < 2;
       items.push({
         id: "split",
-        label: "옆으로 분할",
+        label: PANE_TERMS.splitBeside,
         icon: <SquareSplitHorizontal size={ICON} />,
         // ⌘\ opens the split candidate, which is what this does with a single tab.
-        shortcut: only ? "⌘\\" : undefined,
+        shortcut: only ? shortcutLabel("\\") : undefined,
         disabled: only && !t.canSplitCandidate,
         reason: "옆에 열 다른 세션이 없습니다",
         onSelect: only ? a.splitBeside : a.moveToOtherPane,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findEntry, flattenEntries, type MenuNode } from "../../ui/menu-model";
 import { EMPTY_LAYOUT, openTab } from "../pane-layout";
+import { shortcutLabel } from "../shortcuts";
 import type { AttentionItem, Provider, Session } from "../types";
 import {
   buildChipMenu,
@@ -317,7 +318,7 @@ describe("buildTabMenu", () => {
 
   it("shows the split shortcut only where it does exactly that", () => {
     // ⌘\ opens the split candidate; with several tabs the entry moves this tab instead.
-    expect(entry(buildTabMenu(tabState({ tabKeys: ["p~s1"] }), tabActions()), "split").shortcut).toBe("⌘\\");
+    expect(entry(buildTabMenu(tabState({ tabKeys: ["p~s1"] }), tabActions()), "split").shortcut).toBe(shortcutLabel("\\"));
     expect(entry(buildTabMenu(tabState(), tabActions()), "split").shortcut).toBeUndefined();
     expect(entry(buildTabMenu(tabState(), tabActions()), "split").label).toBe("옆으로 분할");
   });

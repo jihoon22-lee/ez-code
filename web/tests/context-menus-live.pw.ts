@@ -2,6 +2,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { clickShortcutLabel } from "../src/lib/shortcuts";
+import { dockTerm, PANE_TERMS } from "../src/lib/pane-terms";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
@@ -118,7 +120,7 @@ for (const scheme of schemes)
   await row(a).click({ button: "right", position: { x: 60, y: 10 } });
   await expect(menu()).toBeVisible();
   const viaContext = await labels();
-  expect(viaContext).toEqual(expect.arrayContaining(["열기", "옆 분할에서 열기", "상단 고정", "이름 변경", "세션 분기", "세션 ID 복사", "보관함으로 이동", "세션 영구 삭제"]));
+  expect(viaContext).toEqual(expect.arrayContaining(["열기", PANE_TERMS.openBeside, "상단 고정", "이름 변경", "세션 분기", "세션 ID 복사", "보관함으로 이동", "세션 영구 삭제"]));
   await expect(menu().getByRole("menuitem", { name: /협업/ })).toBeVisible();
   await s.shot("sidebar-session-menu");
   await page.keyboard.press("Escape");
@@ -128,7 +130,7 @@ for (const scheme of schemes)
   expect(await labels()).toEqual(viaContext);
   await page.keyboard.press("Escape");
 
-  // "옆 분할에서 열기" creates the split with that session on the right.
+  // PANE_TERMS.openBeside creates the split with that session on the right.
   await row(a).click({ button: "right", position: { x: 60, y: 10 } });
   await menu().getByRole("menuitem", { name: /옆 분할에서 열기/ }).click();
   const left = page.getByRole("group", { name: "왼쪽 세션 패널" });
@@ -138,7 +140,7 @@ for (const scheme of schemes)
 
   // Already open: the entry becomes a move to the other pane.
   await row(a).click({ button: "right", position: { x: 60, y: 10 } });
-  await expect(menu().getByRole("menuitem", { name: "반대 패널로 이동" })).toBeVisible();
+  await expect(menu().getByRole("menuitem", { name: PANE_TERMS.moveToOtherPane })).toBeVisible();
   await expect(menu().getByRole("menuitem", { name: /옆 분할에서 열기/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
@@ -163,7 +165,7 @@ for (const scheme of schemes)
   const tab = tabsOf(right).filter({ hasText: "탐색 개선" });
   await tab.click({ button: "right" });
   await expect(menu().getByRole("menuitem", { name: "탭 닫기", exact: true })).toBeVisible();
-  expect((await labels()).slice(0, 4)).toEqual(["탭 닫기", "다른 탭 닫기", "오른쪽 탭 닫기", "이 패널의 탭 모두 닫기"]);
+  expect((await labels()).slice(0, 4)).toEqual(["탭 닫기", "다른 탭 닫기", "오른쪽 탭 닫기", PANE_TERMS.closePaneTabs]);
   await expect(menu().getByRole("menuitem", { name: /오른쪽 탭 닫기/ })).toHaveAttribute("aria-disabled", "true");
   await s.shot("tab-menu");
   await page.keyboard.press("Escape");
@@ -197,7 +199,7 @@ for (const scheme of schemes)
 
   // "모두 닫기" closes the pane (and the split).
   await tabsOf(right).first().click({ button: "right" });
-  await menu().getByRole("menuitem", { name: "이 패널의 탭 모두 닫기", exact: true }).click();
+  await menu().getByRole("menuitem", { name: PANE_TERMS.closePaneTabs, exact: true }).click();
   await expect(right).toHaveCount(0);
   await expect(left).toHaveCount(0);
 
@@ -265,7 +267,7 @@ for (const scheme of schemes)
   await expect(closers).toHaveCount(2);
   const tab = panel.locator("[data-terminal-id]").first();
   await tab.click({ button: "right" });
-  expect(await labels()).toEqual(["닫기", "다른 터미널 닫기", "다시 시작", "출력을 대화에 인용", "새 터미널", "하단에 도킹"]);
+  expect(await labels()).toEqual(["닫기", "다른 터미널 닫기", "다시 시작", "출력을 대화에 인용", "새 터미널", PANE_TERMS.dockBottom]);
   await expect(menu().getByRole("menuitem", { name: "다시 시작" })).toHaveAttribute("aria-disabled", "true");
   await s.shot("terminal-menu");
   await menu().getByRole("menuitem", { name: "다른 터미널 닫기" }).click();
@@ -302,10 +304,10 @@ for (const scheme of schemes)
   test.setTimeout(120000);
   const s = await setup(page, scheme);
   const { menu, labels } = s;
-  const card = page.getByTitle("⌘/Ctrl 클릭: 다른 패널에 열기").filter({ hasText: "오류 응답 정리" }).first();
+  const card = page.getByTitle(`${clickShortcutLabel()}: ${PANE_TERMS.openBeside}`).filter({ hasText: "오류 응답 정리" }).first();
   await expect(card).toBeVisible();
   await card.click({ button: "right" });
-  expect(await labels()).toEqual(["열기", "옆 분할에서 열기", "상단 고정", "보관함으로 이동"]);
+  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "상단 고정", "보관함으로 이동"]);
   await s.shot("dashboard-card-menu");
   await menu().getByRole("menuitem", { name: "상단 고정" }).click();
   await card.click({ button: "right" });
@@ -328,7 +330,7 @@ for (const scheme of schemes)
   await row(a).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
   await expect(row(kid)).toBeVisible();
   await row(kid).click({ button: "right", position: { x: 60, y: 8 } });
-  expect(await labels()).toEqual(["열기", "옆 분할에서 열기", "부모 세션으로 이동", "이름 변경", "세션 분기", "세션 ID 복사", "세션 영구 삭제"]);
+  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "부모 세션으로 이동", "이름 변경", "세션 분기", "세션 ID 복사", "세션 영구 삭제"]);
   await s.shot("sidebar-subagent-menu");
   await menu().getByRole("menuitem", { name: "열기", exact: true }).click();
   const chip = page.getByRole("tab", { name: /라우트 테스트 작성/ });
@@ -702,7 +704,7 @@ for (const scheme of schemes)
       await expectTerminalGridMatchesFont(panel);
       await s.shot("terminal-strip-sidebar");
 
-      await panel.getByRole("button", { name: "하단 도킹" }).click();
+      await panel.getByRole("button", { name: dockTerm(false) }).click();
       const dock = page.locator("[data-terminal-id]").first().locator("xpath=ancestor::*[contains(@class,'@container/term')][1]");
       await expect(dock.locator("[data-terminal-id]")).toHaveCount(4);
       await expect(dock.getByRole("button", { name: "새 터미널", exact: true })).toBeInViewport({ ratio: 1 });

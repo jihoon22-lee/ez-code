@@ -14,6 +14,7 @@ import { ChatPane } from "./ChatPane";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { PaneTabStrip, SubAgentStrip, type TabEntry } from "./PaneTabs";
 import type { MenuSource } from "../ui/action-menu";
+import { PANE_TERMS } from "../lib/pane-terms";
 
 export function SessionWorkspace() {
   const isDesktop = useIsDesktop();
@@ -179,7 +180,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const shown = child ?? root;
   const canSplit = canSplitHere;
   const candidate = canSplit ? sessionsByKey[splitCandidateKey(layout)] : undefined;
-  const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ 옆에 열기` : "현재 탭을 옆으로 분할";
+  const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ ${PANE_TERMS.openBeside}` : PANE_TERMS.splitBeside;
   const place = sessionPlace(root, projects, providers);
   const chipMenu = (childKey: string): MenuSource => () => {
     const target = childKey ? sessionsByKey[childKey] : root;

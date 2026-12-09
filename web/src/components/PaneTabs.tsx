@@ -7,6 +7,8 @@ import type { Session } from "../lib/types";
 import { cn, statusMeta } from "../lib/utils";
 import { ActionMenu, ContextMenuArea, type MenuEntry, type MenuSource } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
+import { PANE_TERMS } from "../lib/pane-terms";
+import { shortcutLabel } from "../lib/shortcuts";
 
 export interface TabEntry {
   key: string;
@@ -312,14 +314,14 @@ export function PaneTabStrip({
         {!mobile && !split && (
           <button
             type="button"
-            aria-label="옆으로 분할"
-            title={canSplit ? `${splitHint || "옆으로 분할"} (⌘\\)` : "옆에 열 다른 세션이 없습니다"}
+            aria-label={PANE_TERMS.splitBeside}
+            title={canSplit ? `${splitHint || PANE_TERMS.splitBeside} (${shortcutLabel("\\")})` : "옆에 열 다른 세션이 없습니다"}
             disabled={!canSplit}
             onClick={onSplit}
             className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11.5px] disabled:opacity-35 disabled:cursor-not-allowed"
           >
             <SquareSplitHorizontal size={14} />
-            <span className="hidden @lg/pane:inline">분할</span>
+            <span className="hidden @lg/pane:inline">{PANE_TERMS.splitBeside}</span>
           </button>
         )}
         {active && (

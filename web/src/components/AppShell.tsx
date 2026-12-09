@@ -28,6 +28,8 @@ import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
 import { PairingGate } from "./PairingGate";
 import { StreamBanner, StreamIndicator } from "./StreamStatus";
+import { PANE_TERMS } from "../lib/pane-terms";
+import { shortcutLabel } from "../lib/shortcuts";
 
 const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
 const SessionWorkspace = lazy(() => import("./SessionWorkspace").then((m) => ({ default: m.SessionWorkspace })));
@@ -291,7 +293,7 @@ export function AppShell() {
             <IconButton
               aria-label="좌측 사이드바 전환"
               aria-pressed={leftSidebarOpen}
-              title="좌측 사이드바 (⌘B)"
+              title={`좌측 사이드바 (${shortcutLabel("B")})`}
               active={leftSidebarOpen}
               onClick={toggleLeftSidebar}
             >
@@ -332,7 +334,7 @@ export function AppShell() {
         >
           <Search size={12} />
           <span className="flex-1 text-left truncate">세션·프로젝트·파일·명령 검색…</span>
-          <Kbd>⌘K</Kbd>
+          <Kbd>{shortcutLabel("K")}</Kbd>
         </button>
 
         {/* Right Controls */}
@@ -381,7 +383,7 @@ export function AppShell() {
             <IconButton
               aria-label="우측 도구"
               aria-pressed={rightSidebarOpen}
-              title="우측 도구 열기·닫기 (⌘J)"
+              title={`${PANE_TERMS.toggleRightTools} (${shortcutLabel("J")})`}
               active={rightSidebarOpen}
               onClick={toggleRightSidebar}
             >

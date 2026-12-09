@@ -65,6 +65,7 @@ import { AttentionCard } from "./AttentionCard";
 import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
 import { MessageTurn, pendingStatusLabel } from "./MessageTurn";
+import { shortcutLabel } from "../lib/shortcuts";
 
 interface PlanState {
   revision: number;
@@ -952,7 +953,7 @@ export function ChatPane({
                 return next;
               });
             }}
-            title="대화 내 검색 (⌘F)"
+            title={`대화 내 검색 (${shortcutLabel("F")})`}
             aria-label="대화 내 검색"
           >
             <Search size={13} />
