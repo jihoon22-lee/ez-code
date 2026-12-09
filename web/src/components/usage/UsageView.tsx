@@ -91,14 +91,14 @@ function Tile({ label, value, title, sub, delta, deltaLabel, className, children
   children?: ReactNode;
 }) {
   return (
-    <div className={cn("min-w-0 rounded-xl border border-border bg-panel px-3 py-2.5 sm:px-4 sm:py-3.5", className)}>
+    <div data-kpi={label} className={cn("min-w-0 rounded-xl border border-border bg-panel px-3 py-2.5 sm:px-4 sm:py-3.5", className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] text-dim">{label}</span>
         <Delta value={delta ?? null} label={deltaLabel} />
       </div>
       <div className="mt-1 flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate text-[19px] font-semibold leading-tight tracking-tight text-text sm:text-[22px]" title={title}>
+          <div data-kpi-value className="truncate text-[19px] font-semibold leading-tight tracking-tight text-text sm:text-[22px]" title={title}>
             {value}
           </div>
           {sub && <div className="mt-1 truncate text-[11.5px] text-faint">{sub}</div>}
