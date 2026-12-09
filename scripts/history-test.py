@@ -128,7 +128,8 @@ NATIVE_PAGE = 100  # rows per Native history page the Daemon reads
 RICH_PROMPT = "README 설치 절차를 정리해 줘"
 RICH_REPLY = (
     "## 설치 절차\n\n1. 의존성 설치\n\n```bash\npnpm install\n```\n\n"
-    "| 단계 | 명령 |\n| --- | --- |\n| 빌드 | `make build` |"
+    "| 단계 | 명령 |\n| --- | --- |\n| 빌드 | `make build` |\n\n"
+    "자세한 내용은 [설치 안내](https://example.com/install)를 보세요."
 )
 TOOL_ERROR = "fetch timed out after 30s"
 REPLY_ERROR = "rate limited by the fixture provider"

@@ -97,6 +97,25 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(copy).toContainText("복사됨");
     await expect(status).toContainText("응답을 Markdown으로 복사했습니다 ·");
 
+    // Shift+F10 on the focused turn opens its menu, marked on the turn; Esc gives focus back.
+    await page.keyboard.press("Shift+F10");
+    const turnMenu = page.getByRole("menu");
+    await expect(turnMenu.getByRole("menuitem", { name: "질문과 함께 복사" })).toBeVisible();
+    await expect(rich).toHaveAttribute("data-state", "open");
+    await page.keyboard.press("Escape");
+    await expect(turnMenu).toHaveCount(0);
+    await expect(copy).toBeFocused();
+    await expect(rich).not.toHaveAttribute("data-state", "open");
+
+    // A link and a code block's own controls keep the browser's menu: ours does not open.
+    const link = rich.getByRole("link", { name: "설치 안내" });
+    await expect(link).toHaveAttribute("data-native-menu", "");
+    await link.click({ button: "right" });
+    await expect(turnMenu).toHaveCount(0);
+    await rich.locator(".ez-code-actions button").first().click({ button: "right" });
+    await expect(turnMenu).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
     // Plain text drops the Markdown syntax; tool steps add the failing call.
     await menu.click();
     await page.getByRole("menuitem", { name: "텍스트로 복사 (서식 없이)" }).click();
@@ -210,6 +229,11 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     const select = pane.getByRole("button", { name: "선택", exact: true });
     await select.click();
     await expect(select).toHaveAttribute("aria-pressed", "true");
+    // In selection mode a right-click on a turn opens the same menu; "메시지 선택…" adds that turn.
+    await expect(bar.locator("[data-selection-count]")).toHaveText("메시지를 선택하세요");
+    await rich.locator(":scope > div").first().click({ button: "right", position: { x: 200, y: 8 } });
+    await page.getByRole("menuitem", { name: "메시지 선택…" }).click();
+    await expect(bar.locator("[data-selection-count]")).toHaveText("1개 선택");
     await bar.getByRole("button", { name: "불러온 메시지 모두 선택" }).click();
     // Every loaded turn, including the ones the virtual list has not rendered.
     const rendered = await pane.locator("[data-selection-checkbox]:not([disabled])").count();
@@ -250,7 +274,7 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     await expect(page.getByText(/^대화 전체를 Markdown으로 복사했습니다 · /).first()).toBeVisible();
     await page.unroute("**/export?format=markdown*");
 
-    const [download] = await Promise.all([page.waitForEvent("download"), sessionMenu(page, pane, "Markdown 파일로 저장")]);
+    const [download] = await Promise.all([page.waitForEvent("download"), sessionMenu(page, pane, "Markdown 파일로 내보내기")]);
     expect(download.suggestedFilename()).toMatch(/^Export fixture-\d{8}-\d{4}\.md$/);
     const file = readFileSync((await download.path())!, "utf8");
     expect(file.match(/^## 사용자/gm)).toHaveLength(users);

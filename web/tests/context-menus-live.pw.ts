@@ -395,9 +395,16 @@ for (const scheme of schemes)
   const withoutTime = (text: string) => text.replace(/^- 내보낸 시각: .*$/m, "");
   expect(withoutTime(readFileSync((await fromBar.path())!, "utf8"))).toBe(withoutTime(sidebarFile));
 
+  // The two saves of the same session leave one toast, not a pile; it is closed for the frames below.
+  const toasts = page.getByRole("button", { name: "알림 닫기" });
+  await expect(toasts).toHaveCount(1);
+  for (const close of await toasts.all()) await close.click().catch(() => {});
+
   // A turn: right-click lists what its "…" lists, and 복사 puts Markdown on the clipboard.
+  // The turn that owns the menu is marked.
   await answer.locator(":scope > div").first().click({ button: "right", position: { x: 140, y: 8 } });
   await expect(menu()).toBeVisible();
+  await expect(answer).toHaveAttribute("data-state", "open");
   const viaContext = await labels();
   expect(viaContext).toEqual([
     CONVERSATION_TERMS.copyMarkdown,
@@ -436,6 +443,7 @@ for (const scheme of schemes)
     await route.continue();
   });
   const tab = page.getByRole("tab", { name: /라우트 검토/ });
+  for (const close of await toasts.all()) await close.click();
   await tab.click({ button: "right" });
   await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.group }).hover();
   await s.shot("conversation-tab-submenu");
