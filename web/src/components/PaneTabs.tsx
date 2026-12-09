@@ -22,7 +22,7 @@ function StatusDot({ session, subtreeRunning = 0 }: { session: Session; subtreeR
     <span
       title={subtreeRunning > 0 && !isLiveRunning(session) ? `서브에이전트 ${subtreeRunning}개 실행 중` : meta.label}
       className={cn(
-        "h-1.5 w-1.5 rounded-full shrink-0",
+        "inline-block h-1.5 w-1.5 rounded-full shrink-0",
         running ? "bg-status-running" : meta.dotClass,
         running && "ez-living-dot",
       )}
@@ -289,6 +289,7 @@ export function PaneTabStrip({
             items={entries.map((e) => ({
               label: e.session.title || "제목 없는 세션",
               icon: <StatusDot session={e.session} subtreeRunning={forest.stats(e.key).running} />,
+              shortcut: e.key === activeKey ? "보는 중" : undefined,
               onSelect: () => onActivate(e),
             }))}
           />
@@ -440,12 +441,13 @@ export function SubAgentStrip({
         count={items.length}
         className={edges.overflowing ? undefined : "@md/pane:hidden"}
         items={[
-          { label: "메인", icon: <StatusDot session={root} />, onSelect: () => onSelect(null) },
+          { label: "메인", icon: <StatusDot session={root} />, shortcut: !selected ? "보는 중" : undefined, onSelect: () => onSelect(null) },
           ...items.map(({ session, depth }) => {
             const pending = pendingOf(session);
             return {
               label: `${depth > 1 ? "↳ " : ""}${session.title || "서브에이전트"}${pending ? ` · 응답 대기 ${pending}` : ""}`,
               icon: <StatusDot session={session} />,
+              shortcut: selected === session.key ? "보는 중" : undefined,
               onSelect: () => onSelect(session.key),
             };
           }),
