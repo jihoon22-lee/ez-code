@@ -28,10 +28,10 @@ type usageTestSessions struct {
 	Rows []struct {
 		usageMetrics
 		Key, Title, Project, State, Parent, Fork string
-		Depth, Descendants                 int
-		Models                             []string
-		Rollup                             *usageMetrics
-		Context                            *usageContext
+		Depth, Descendants                       int
+		Models                                   []string
+		Rollup                                   *usageMetrics
+		Context                                  *usageContext
 	}
 	Roots int
 	Next  string
