@@ -2,6 +2,7 @@
 // bar (and later the context menus). Each command reports its own result.
 
 import { api, ApiError } from "../lib/api";
+import { getSessionForest } from "../lib/session-forest";
 import type { Session } from "../lib/types";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
@@ -46,7 +47,7 @@ export async function renameSession(s: Session, title: string): Promise<boolean>
   }
 }
 
-export async function forkSession(s: Session): Promise<void> {
+export async function forkSession(s: Session): Promise<boolean> {
   try {
     const res = await manage<Session & { key?: string }>(s, { action: "fork" });
     if (res?.key) {
@@ -54,31 +55,49 @@ export async function forkSession(s: Session): Promise<void> {
       useUI.getState().openSession(res.key);
     }
     toast("세션을 분기했습니다", "success");
+    return true;
   } catch (err) {
     fail("세션 작업 실패", err);
+    return false;
   }
 }
 
-export async function setSessionArchived(s: Session, archived: boolean): Promise<void> {
+/**
+ * Archives or restores a root together with its sub-agent sessions, so the
+ * children do not fall out of the tree into the other list. Children are
+ * archived before the root and restored after it.
+ */
+export async function setSessionArchived(s: Session, archived: boolean): Promise<boolean> {
+  const descendants = getSessionForest(useAppStore.getState().sessions)
+    .descendants(s.key)
+    .map((d) => d.session)
+    .filter((d) => Boolean(d.archived) !== archived);
+  const order = archived ? [...descendants].reverse() : descendants;
   try {
-    await manage(s, { action: archived ? "archive" : "restore" });
+    if (!archived) await manage(s, { action: "restore" });
+    for (const d of order) await manage(d, { action: archived ? "archive" : "restore" });
+    if (archived) await manage(s, { action: "archive" });
     if (archived) {
       useUI.getState().closeTab(s.key);
       toast("세션을 보관함으로 이동했습니다", "info");
     } else {
       toast("세션을 복원했습니다", "success");
     }
+    return true;
   } catch (err) {
     fail("세션 작업 실패", err);
+    return false;
   }
 }
 
-export async function deleteSession(s: Session): Promise<void> {
+export async function deleteSession(s: Session): Promise<boolean> {
   try {
     await manage(s, { action: "delete", title: s.title });
     useUI.getState().closeTab(s.key);
     toast("세션을 영구 삭제했습니다", "info");
+    return true;
   } catch (err) {
     fail("세션 삭제 실패", err);
+    return false;
   }
 }

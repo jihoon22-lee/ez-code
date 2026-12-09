@@ -42,18 +42,12 @@ import {
   wasResolved,
   type PromptPayload,
 } from "../store/pending-prompts";
+import { readMemory, writeMemory, type AttachedFile, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 
-interface AttachedFile {
-  id: string;
-  name: string;
-  mime: string;
-  data: string; // base64
-  previewUrl?: string;
-}
 
 const queueDeps: QueueDeps = { request: (url, options) => api(url, options), newId: requestId };
 
@@ -62,6 +56,21 @@ interface WorkspaceCatalog {
   skills: { id: string; name: string; description?: string }[];
   agents: { id: string; name: string; description?: string }[];
   files: string[];
+}
+
+function useRemembered<F extends "attachments" | "references">(key: string, field: F) {
+  const [value, setValue] = useState<ComposerMemory[F]>(() => readMemory(key)[field]);
+  useEffect(() => setValue(readMemory(key)[field]), [key, field]);
+  const set = useCallback(
+    (u: ComposerMemory[F] | ((prev: ComposerMemory[F]) => ComposerMemory[F])) => {
+      const prev = readMemory(key)[field];
+      const next = typeof u === "function" ? u(prev) : u;
+      writeMemory(key, { [field]: next } as Partial<ComposerMemory>);
+      setValue(next);
+    },
+    [key, field],
+  );
+  return [value, set] as const;
 }
 
 export function Composer({
@@ -88,8 +97,8 @@ export function Composer({
   const pendingQuote = useUI((s) => s.pendingQuote);
   const clearQuote = useUI((s) => s.clearQuote);
 
-  const [attachments, setAttachments] = useState<AttachedFile[]>([]);
-  const [references, setReferences] = useState<{ kind: "file" | "agent" | "skill"; value: string }[]>([]);
+  const [attachments, setAttachments] = useRemembered(session.key, "attachments");
+  const [references, setReferences] = useRemembered(session.key, "references");
   const [catalog, setCatalog] = useState<WorkspaceCatalog>({ commands: [], skills: [], agents: [], files: [] });
   const [searchedFiles, setSearchedFiles] = useState<string[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -123,10 +132,9 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [draft]);
 
-  // Reset per-session attachments & references when switching sessions
+  // Attachments and references are remembered per session (useRemembered);
+  // only the open autocomplete is reset when the session changes.
   useEffect(() => {
-    setAttachments([]);
-    setReferences([]);
     setAcQuery(null);
   }, [session.key]);
 
@@ -251,14 +259,18 @@ export function Composer({
 
   // A failed bubble restores the draft; once it is re-sent from the bubble,
   // clear what was restored if the user has not changed it.
-  const restoredRef = useRef<{
-    key: string;
-    draft: string;
-    attachments: AttachedFile[];
-    references: typeof references;
-  } | null>(null);
+  const restoredRef = useMemo(() => {
+    const key = session.key;
+    return {
+      get current(): RestoredPrompt | null {
+        return readMemory(key).restored;
+      },
+      set current(restored: RestoredPrompt | null) {
+        writeMemory(key, { restored });
+      },
+    };
+  }, [session.key]);
   useEffect(() => {
-    restoredRef.current = null;
     return onPendingChange(session.key, () => {
       const restored = restoredRef.current;
       if (!restored) return;
@@ -272,7 +284,7 @@ export function Composer({
       setAttachments((prev) => (prev === restored.attachments ? [] : prev));
       setReferences((prev) => (prev === restored.references ? [] : prev));
     });
-  }, [session.key, clearDraft]);
+  }, [session.key, clearDraft, restoredRef, setAttachments, setReferences]);
 
   // Compute autocomplete suggestions (with smart server file hits + @git-diff / @terminal context chips)
   const acItems = useMemo(() => {
@@ -917,9 +929,9 @@ export function Composer({
               ? "Provider가 오프라인입니다. 설정에서 Provider를 시작하세요."
               : running
                 ? runningSendMode === "steer"
-                  ? "실행 중인 에이전트에 즉시 지시 보내기… (Shift+Enter 줄바꿈)"
-                  : "다음에 이어서 실행할 메시지 입력… (Shift+Enter 줄바꿈)"
-                : "메시지 입력… (@ 파일·에이전트 참조, / 명령, 이미지 붙여넣기)"
+                  ? "실행 중인 에이전트에 즉시 지시…"
+                  : "이어서 실행할 메시지…"
+                : "메시지 입력… (@ 참조, / 명령)"
           }
           className="w-full resize-none bg-transparent px-3.5 pt-2.5 pb-2 text-[13.5px] text-text placeholder:text-faint outline-none leading-relaxed max-h-[220px]"
         />

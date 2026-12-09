@@ -9,6 +9,7 @@ export function AttentionModal() {
   const open = useUI((s) => s.attentionOpen);
   const setOpen = useUI((s) => s.setAttentionOpen);
   const openSession = useUI((s) => s.openSession);
+  const openCollection = useUI((s) => s.openCollection);
   const attention = useAppStore((s) => s.attention);
 
   const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
@@ -17,7 +18,7 @@ export function AttentionModal() {
     <Modal
       open={open}
       onOpenChange={setOpen}
-      title={`요청함 (${attention.length})`}
+      title={`응답 필요 (${attention.length})`}
       description="모든 프로젝트에서 승인이나 답변을 기다리는 요청입니다. 권한 요청은 Y(이번만) · A(항상) · N(거절) 키로 빠르게 응답할 수 있습니다."
       className="max-w-xl"
     >
@@ -42,6 +43,18 @@ export function AttentionModal() {
           ))}
         </div>
       )}
+      <div className="mt-3 flex justify-end">
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            openCollection("attention");
+          }}
+          className="text-[12px] text-accent hover:underline cursor-pointer"
+        >
+          전체 목록으로 보기
+        </button>
+      </div>
     </Modal>
   );
 }

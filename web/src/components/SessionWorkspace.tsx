@@ -5,7 +5,7 @@ import { getPane, type PaneId } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
-import { canSplitFocused, useUI } from "../store/ui-store";
+import { canSplitFocused, splitCandidateKey, useUI } from "../store/ui-store";
 import { Button } from "../ui/primitives";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { ChatPane } from "./ChatPane";
@@ -88,6 +88,11 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const child = viewKey && forest.rootOf(viewKey) === root.key ? sessionsByKey[viewKey] : undefined;
   const shown = child ?? root;
   const canSplit = !split && canSplitFocused(layout);
+  const candidate = canSplit ? sessionsByKey[splitCandidateKey(layout)] : undefined;
+  const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ 옆에 열기` : "현재 탭을 옆 패널로 분할";
+  const chips = forest.descendants(root.key).length > 0 && (
+    <SubAgentStrip root={root} forest={forest} selected={child?.key ?? ""} onSelect={(k) => selectSubAgent(root.key, k)} />
+  );
 
   const focusThis = () => {
     if (split && layout.focused !== pane) setFocusedPane(pane);
@@ -102,8 +107,8 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
       onMouseDownCapture={focusThis}
       onFocusCapture={focusThis}
       className={cn(
-        "relative flex flex-col h-full min-w-0 bg-bg",
-        split && focused && "after:pointer-events-none after:absolute after:inset-0 after:ring-1 after:ring-inset after:ring-accent/45 after:z-10",
+        "@container/pane relative flex flex-col h-full min-w-0 bg-bg",
+        split && focused && "after:pointer-events-none after:absolute after:inset-0 after:ring-1 after:ring-inset after:ring-accent/70 after:z-10",
       )}
     >
       <PaneTabStrip
@@ -116,9 +121,18 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         forest={forest}
         projectNames={projectNames}
         canSplit={canSplit}
+        splitHint={splitHint}
         onActivate={(e) => activateTab(e.pane, e.key)}
         onClose={closeTab}
-        onCloseOthers={(e) => closeOtherTabs(e.pane, e.key)}
+        onCloseOthers={(e) => {
+          // The mobile strip lists both panes' tabs: fold them into one first.
+          if (mobile && layout.right) {
+            // Closing the other pane keeps this pane's active tab, so a
+            // bounded merge cannot drop it.
+            closePane(e.pane === "left" ? "right" : "left");
+            closeOtherTabs("left", e.key);
+          } else closeOtherTabs(e.pane, e.key);
+        }}
         onRename={(e) => {
           activateTab(e.pane, e.key);
           selectSubAgent(e.key, null);
@@ -128,13 +142,13 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         onMove={moveTabToOtherPane}
         onClosePane={() => closePane(pane)}
       />
-      <SubAgentStrip root={root} forest={forest} selected={child?.key ?? ""} onSelect={(k) => selectSubAgent(root.key, k)} />
       <div className="flex-1 min-h-0">
         <ErrorBoundary scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
           <ChatPane
             key={shown.key}
             session={shown}
             parent={child ? sessionsByKey[forest.parentOf.get(child.key) ?? ""] : undefined}
+            leading={chips || undefined}
             focused={focused}
           />
         </ErrorBoundary>

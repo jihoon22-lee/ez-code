@@ -390,7 +390,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                       <SessionItemRow
                         row={item}
                         active={highlight.focused === item.session.key}
-                        visibleElsewhere={highlight.others.has(item.session.key)}
+                        visibleElsewhere={!mobile && highlight.others.has(item.session.key)}
                         pinned={Boolean(pinnedSessions[item.session.key])}
                         providerName={providerMap.get(item.session.provider)?.name ?? item.session.provider}
                         menu={sessionMenu(item.session, item.depth > 0)}
@@ -590,9 +590,9 @@ function SessionItemRow({
           disabled={filtering}
           aria-expanded={expanded}
           aria-label={`서브에이전트 ${childCount}개 ${expanded ? "접기" : "펼치기"}`}
-          title={`서브에이전트 ${childCount}개`}
+          title={filtering ? "검색 중에는 일치하는 서브에이전트가 자동으로 펼쳐집니다" : `서브에이전트 ${childCount}개 ${expanded ? "접기" : "펼치기"}`}
           className={cn(
-            "h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 disabled:cursor-default disabled:hover:bg-transparent",
+            "h-5 w-5 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-dim hover:text-text hover:bg-panel3 cursor-pointer shrink-0 disabled:cursor-default disabled:hover:bg-transparent",
             !child && "self-start mt-0.5",
           )}
         >

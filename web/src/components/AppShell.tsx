@@ -17,9 +17,10 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
+import { getSessionForest } from "../lib/session-forest";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
-import { Button, IconButton, Kbd } from "../ui/primitives";
+import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { DashboardView } from "./DashboardView";
@@ -130,7 +131,9 @@ export function AppShell() {
   }, [attention, desktopNotifications]);
 
   useEffect(() => {
-    const runningNow = new Set(sessions.filter((s) => isRunningStatus(s.status)).map((s) => s.key));
+    // A sub-agent finishing is part of its root's run: notify for roots only.
+    const forest = getSessionForest(sessions);
+    const runningNow = new Set(sessions.filter((s) => isRunningStatus(s.status) && forest.rootOf(s.key) === s.key).map((s) => s.key));
     if (prevRunningKeysRef.current && desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       for (const key of prevRunningKeysRef.current) {
         if (!runningNow.has(key)) {
@@ -198,13 +201,15 @@ export function AppShell() {
         e.preventDefault();
         toggleRightSidebar();
       } else if (key === "\\") {
+        // Mobile never shows two panes, so it does not split.
+        if (!isDesktop) return;
         e.preventDefault();
         toggleSplitMode();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
+  }, [isDesktop, setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
   // Sync focused workspace for bottom-docked terminal
   const focusedWorkspaceId = useMemo(() => {
@@ -266,6 +271,7 @@ export function AppShell() {
           {isDesktop && (
             <IconButton
               aria-label="좌측 사이드바 전환"
+              aria-pressed={leftSidebarOpen}
               title="좌측 사이드바 (⌘B)"
               active={leftSidebarOpen}
               onClick={toggleLeftSidebar}
@@ -278,6 +284,8 @@ export function AppShell() {
           <button
             type="button"
             onClick={openOverview}
+            aria-label="전체 프로젝트로 이동"
+            title="전체 프로젝트"
             className="inline-flex items-center gap-2 px-1.5 h-7.5 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
             <EzMark size={20} />
@@ -335,24 +343,26 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setAttentionOpen(true)}
-            aria-label={`요청함 (${attention.length}건)`}
+            aria-label={`응답 필요 (${attention.length}건)`}
+            title="응답 필요 — 빠른 보기"
             className={cn(
               "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
               attention.length > 0
-                ? "bg-status-input/18 border-status-input/45 text-status-input"
-                : "bg-transparent border-transparent text-dim hover:text-text hover:bg-panel2",
+                ? "border-status-input/45 text-text hover:bg-panel2"
+                : "border-transparent text-dim hover:text-text hover:bg-panel2",
             )}
           >
-            <Bell size={14} />
-            <span className="hidden sm:inline">요청함</span>
-            {attention.length > 0 && <span className="font-mono text-[11px] tabular-nums">{attention.length}</span>}
+            <Bell size={14} className={attention.length > 0 ? "text-status-input" : undefined} />
+            <span className="hidden sm:inline">응답 필요</span>
+            <CountBadge count={attention.length} tone="input" />
           </button>
           )}
 
           {isDesktop && showRightSidebarAvailable && (
             <IconButton
-              aria-label="우측 컨텍스트 사이드바 전환"
-              title="우측 도구 드로어 (⌘J)"
+              aria-label="우측 도구"
+              aria-pressed={rightSidebarOpen}
+              title="우측 도구 열기·닫기 (⌘J)"
               active={rightSidebarOpen}
               onClick={toggleRightSidebar}
             >
@@ -463,7 +473,7 @@ export function AppShell() {
             />
             <MobileNavTab
               icon={<Bell size={18} />}
-              label="요청함"
+              label="응답 필요"
               badge={attention.length}
               active={attentionOpen}
               onClick={() => {
@@ -480,7 +490,7 @@ export function AppShell() {
               <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavOpen(false)} />
               <div className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col">
                 <div className="h-10 px-3 border-b border-border flex items-center justify-between shrink-0">
-                  <span className="font-mono font-bold text-[13.5px] text-text">프로젝트 · 세션</span>
+                  <span className="font-semibold text-[13.5px] text-text">프로젝트와 세션</span>
                   <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
                     <X size={16} />
                   </IconButton>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
@@ -100,11 +100,17 @@ export function ChatPane({
   session,
   parent,
   focused,
+  leading,
 }: {
   session: Session;
   /** Set when this pane shows a sub-agent session of `parent`. */
   parent?: Session;
   focused: boolean;
+  /**
+   * Shown in the context bar after the status badge (the sub-agent chips).
+   * Where the session runs then moves into the badge's tooltip.
+   */
+  leading?: ReactNode;
 }) {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
@@ -899,21 +905,32 @@ export function ChatPane({
             </form>
           ) : (
             <>
-              <Badge className={cn("text-[10.5px]", meta.badgeClass)}>
-                <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && !session.offline && "ez-living-dot")} />
-                {meta.label}
-              </Badge>
-              <div className="text-[11px] text-faint truncate min-w-0" title={workspace?.directory}>
-                {parent && (
-                  <span className="text-dim">
-                    서브에이전트 · <span className="text-text/80">{session.title || "제목 없는 세션"}</span> ·{" "}
-                  </span>
-                )}
-                {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
-                {project?.name}
-                {workspaceText ? ` · ${workspaceText}` : ""}
-                {provider ? ` · ${provider.name}` : ""}
-              </div>
+              <span
+                className="inline-flex shrink-0"
+                title={[
+                  parent ? `서브에이전트 · ${session.title || "제목 없는 세션"}` : "",
+                  session.readOnlyReview ? "읽기 전용 리뷰" : "",
+                  project?.name,
+                  workspaceText,
+                  provider?.name,
+                  workspace?.directory,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              >
+                <Badge className={cn("text-[10.5px]", meta.badgeClass)}>
+                  <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && !session.offline && "ez-living-dot")} />
+                  {meta.label}
+                </Badge>
+              </span>
+              {leading ?? (
+                <div className="text-[11px] text-faint truncate min-w-0" title={workspace?.directory}>
+                  {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
+                  {project?.name}
+                  {workspaceText ? ` · ${workspaceText}` : ""}
+                  {provider ? ` · ${provider.name}` : ""}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -947,7 +964,7 @@ export function ChatPane({
             title="작업 계획"
           >
             <CheckSquare size={13} />
-            <span className="hidden sm:inline">계획</span>
+            <span className="hidden @lg/pane:inline">계획</span>
             {pendingPlanCount > 0 && <span className="font-mono text-accent">{pendingPlanCount}</span>}
           </Button>
           <Button
@@ -957,7 +974,7 @@ export function ChatPane({
             title="다른 OpenCode와 협업 (리뷰·비교·이어가기)"
           >
             <GitCompareArrows size={13} />
-            <span className="hidden sm:inline">협업</span>
+            <span className="hidden @lg/pane:inline">협업</span>
           </Button>
           <Button
             size="xs"

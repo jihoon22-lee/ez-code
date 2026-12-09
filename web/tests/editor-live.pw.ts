@@ -19,7 +19,7 @@ test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰
   await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
   await page.getByText(title, { exact: true }).first().click();
   const panel = page.locator("#right-sidebar");
-  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
   await panel.getByRole("tab", { name: "파일", exact: true }).click();
 
   // Fetch the real response first so only delivery order is controlled.
@@ -99,7 +99,7 @@ test("저장하지 않은 편집은 작업 경로·세션 전환 뒤에도 남�
   const filesTab = panel.getByRole("tab", { name: "파일", exact: true });
   const editor = panel.locator(".cm-content");
   await page.getByText(sessions[0].title, { exact: true }).first().click();
-  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
   await filesTab.click();
   await panel.getByRole("button", { name: "first.txt", exact: true }).click();
   await expect(editor).toHaveText("original first");

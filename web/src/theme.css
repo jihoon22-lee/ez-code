@@ -430,6 +430,13 @@
 .ez-tab-scroller::-webkit-scrollbar {
   display: none;
 }
-.ez-tab-scroller[data-overflowing="true"] {
+/* Fade only the edge that has more to scroll to. */
+.ez-tab-scroller[data-fade-start="true"] {
+  mask-image: linear-gradient(to right, transparent 0, #000 14px);
+}
+.ez-tab-scroller[data-fade-end="true"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent 100%);
+}
+.ez-tab-scroller[data-fade-start="true"][data-fade-end="true"] {
   mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
 }

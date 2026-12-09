@@ -84,7 +84,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   // Open Git diff in Right Sidebar (v0.6.0 starts collapsed on desktop until toggled)
   const rightPane = page.locator('[id="right-sidebar"]');
   if (!(await rightPane.isVisible())) {
-    await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+    await page.getByRole("button", { name: "우측 도구", exact: true }).click();
   }
   await rightPane.getByRole("tab", { name: "Git", exact: true }).click();
   await expect(rightPane.getByText("routes.ts")).toBeVisible();

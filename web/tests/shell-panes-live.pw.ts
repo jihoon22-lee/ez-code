@@ -159,6 +159,28 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await strip.getByRole("tab", { name: /메인/ }).click();
   await expect(left.locator(`[data-session-key="${a}"]`)).toBeVisible();
 
+  // Keyboard: one Tab stop per tablist, arrows move and activate, and the
+  // focused tab shows a visible ring.
+  const outline = () => page.evaluate(() => getComputedStyle(document.activeElement as Element).outlineStyle);
+  await strip.getByRole("tab", { name: /메인/ }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(strip.getByRole("tab", { name: /라우트 테스트 작성/ })).toBeFocused();
+  await expect(strip.getByRole("tab", { name: /라우트 테스트 작성/ })).toHaveAttribute("aria-selected", "true");
+  await expect(left.locator(`[data-session-key="${kid1}"]`)).toBeVisible();
+  await page.keyboard.press("Home");
+  await expect(strip.getByRole("tab", { name: /메인/ })).toHaveAttribute("aria-selected", "true");
+  await expect(strip.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+  const leftTabs = tabs(left);
+  await expect(left.getByRole("tablist", { name: /세션 탭/ }).locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+  await leftTabs.first().focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(leftTabs.nth(1)).toBeFocused();
+  await expect(leftTabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  expect(await outline()).toBe("solid");
+  await shot("desktop-tab-keyboard-focus-dark");
+  await page.keyboard.press("ArrowLeft");
+  await expect(leftTabs.first()).toHaveAttribute("aria-selected", "true");
+
   // The composer of a sub-agent session sends like any other session, also
   // when the session keeps its sub-agent mode ("general", as the task tool
   // creates them): Native runs it and the reply arrives (2.4.3).
@@ -210,8 +232,10 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(right.locator(`[data-session-key="${c}"]`)).toBeVisible();
   await expect(tabs(left)).toHaveCount(2);
 
-  // Closing the last tab of the right pane ends the split.
-  await right.getByRole("button", { name: "탐색 개선 탭 닫기" }).click();
+  // Closing the last tab of the right pane ends the split (Delete on a
+  // focused tab closes it).
+  await tabs(right).filter({ hasText: "탐색 개선" }).focus();
+  await page.keyboard.press("Delete");
   await expect(right).toHaveCount(0);
   await expect(page.getByRole("group", { name: "세션 패널" })).toBeVisible();
 
@@ -223,7 +247,10 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   // "패널 닫기" merges the pane's tabs into the other one; an unsent draft
   // (kept per session key) survives the move.
   await right.locator(`[data-session-key="${d}"] textarea`).fill("패널을 닫아도 남는 초안");
-  await right.getByRole("button", { name: "오른쪽 패널 닫기" }).click();
+  // It lives in the ⋯ menu (no look-alike icon next to the tools toggle).
+  await expect(right.getByRole("button", { name: /패널 닫기/ })).toHaveCount(0);
+  await right.getByRole("button", { name: "탭 작업" }).click();
+  await page.getByRole("menuitem", { name: /패널 닫기/ }).click();
   await expect(right).toHaveCount(0);
   const single = page.getByRole("group", { name: "세션 패널" });
   await expect(tabs(single)).toHaveCount(3);

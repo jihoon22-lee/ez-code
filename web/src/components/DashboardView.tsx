@@ -151,9 +151,6 @@ export function DashboardView() {
             <Button variant="secondary" onClick={() => setAddProjectOpen(true)}>
               <FolderPlus size={14} /> 프로젝트 등록
             </Button>
-            <Button variant="primary" onClick={() => openDraftSession()} disabled={projects.length === 0 || onlineProviders.length === 0}>
-              <MessageSquarePlus size={14} /> 새 세션
-            </Button>
           </div>
         </div>
 
