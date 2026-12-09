@@ -4,7 +4,6 @@ import {
   Cpu,
   FolderKanban,
   GitCompareArrows,
-  Menu,
   MessageSquare,
   PanelLeft,
   PanelRight,
@@ -37,7 +36,6 @@ const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) =
 const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
 const CollaborateModal = lazy(() => import("./modals/CollaborateModal").then((m) => ({ default: m.CollaborateModal })));
 const CommandPalette = lazy(() => import("./modals/CommandPalette").then((m) => ({ default: m.CommandPalette })));
-const NewSessionModal = lazy(() => import("./modals/NewSessionModal").then((m) => ({ default: m.NewSessionModal })));
 const ProjectSettingsModal = lazy(() =>
   import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
 );
@@ -101,7 +99,6 @@ export function AppShell() {
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
   const settingsOpen = useUI((s) => s.settingsOpen);
   const attentionOpen = useUI((s) => s.attentionOpen);
-  const newSessionProjectId = useUI((s) => s.newSessionProjectId);
   const addProjectOpen = useUI((s) => s.addProjectOpen);
   const projectSettingsId = useUI((s) => s.projectSettingsId);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
@@ -278,15 +275,7 @@ export function AppShell() {
       {/* Slim Paseo Top Header (40px) */}
       <header className="h-10 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          {!isDesktop ? (
-            <IconButton
-              aria-label="세션 목록 열기"
-              className="touch-target"
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Menu size={16} />
-            </IconButton>
-          ) : (
+          {isDesktop && (
             <IconButton
               aria-label="좌측 사이드바 전환"
               title="좌측 사이드바 (⌘B)"
@@ -354,6 +343,7 @@ export function AppShell() {
             <span className="hidden sm:inline">새 세션</span>
           </Button>
 
+          {isDesktop && (
           <button
             type="button"
             onClick={() => setAttentionOpen(true)}
@@ -369,6 +359,7 @@ export function AppShell() {
             <span className="hidden sm:inline">요청함</span>
             {attention.length > 0 && <span className="font-mono text-[11px] tabular-nums">{attention.length}</span>}
           </button>
+          )}
 
           {isDesktop && showRightSidebarAvailable && (
             <IconButton
@@ -535,7 +526,6 @@ export function AppShell() {
         {commandPaletteOpen && <CommandPalette />}
         {settingsOpen && <SettingsModal />}
         {attentionOpen && <AttentionModal />}
-        {newSessionProjectId !== null && <NewSessionModal />}
         {addProjectOpen && <AddProjectModal />}
         {projectSettingsId !== null && <ProjectSettingsModal />}
         {collaborateSessionKey !== null && <CollaborateModal />}

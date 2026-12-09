@@ -29,7 +29,7 @@ import { getFocusedSessionKey, useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Modal } from "../ui/dialog";
-import { Button, Input } from "../ui/primitives";
+import { Button, CountBadge, Input } from "../ui/primitives";
 
 export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projects = useAppStore((s) => s.projects);
@@ -156,9 +156,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     return out;
   }, [visibleProjects, filteredSessionsByProject, collapsedProjects]);
 
-  const useVirtual = flatRows.length > 40;
   const sidebarVirtualizer = useVirtualizer({
-    count: useVirtual ? flatRows.length : 0,
+    count: flatRows.length,
     getScrollElement: () => treeScrollRef.current,
     estimateSize: (i) => (flatRows[i]?.kind === "session" ? 46 : flatRows[i]?.kind === "project" ? 34 : 26),
     overscan: 8,
@@ -251,7 +250,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           icon={<Activity size={14} />}
           label="실행 중"
           count={counts.running}
-          countAccent="bg-status-running/20 text-status-running"
+          tone="running"
           onClick={() => openCollection("running")}
         />
         <NavButton
@@ -259,7 +258,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           icon={<Bell size={14} />}
           label="응답 필요"
           count={counts.attention}
-          countAccent="bg-status-input/20 text-status-input"
+          tone="input"
           onClick={() => openCollection("attention")}
         />
         <NavButton
@@ -335,12 +334,12 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       </div>
 
       {/* Multi-Project Tree (virtualized via @tanstack/react-virtual when >40 rows) */}
-      <div ref={treeScrollRef} className="flex-1 overflow-y-auto px-1.5 py-2 space-y-1">
+      <div ref={treeScrollRef} className="flex-1 overflow-y-auto px-1.5 py-2">
         {visibleProjects.length === 0 ? (
           <div className="px-3 py-8 text-center text-[12px] text-faint">
             {projects.length === 0 ? "등록된 프로젝트가 없습니다." : "일치하는 항목이 없습니다."}
           </div>
-        ) : useVirtual ? (
+        ) : (
           <div style={{ height: `${sidebarVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
             {sidebarVirtualizer.getVirtualItems().map((vRow) => {
               const item = flatRows[vRow.index];
@@ -372,7 +371,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                   ) : item.kind === "empty" ? (
                     <div className="pl-5 pr-2 py-1 text-[11.5px] text-faint">세션 없음</div>
                   ) : (
-                    <div className="pl-3">
+                    <div className="pl-3 pb-0.5">
                       <SessionItemRow
                         s={item.session}
                         active={focusedKey === item.session.key}
@@ -391,27 +390,6 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
               );
             })}
           </div>
-        ) : (
-          visibleProjects.map((project) => (
-            <ProjectBranch
-              key={project.id}
-              project={project}
-              sessions={filteredSessionsByProject.get(project.id) ?? []}
-              collapsed={Boolean(collapsedProjects[project.id])}
-              focusedKey={focusedKey}
-              pinnedSessions={pinnedSessions}
-              providerMap={providerMap}
-              onToggleCollapse={() => toggleProjectCollapsed(project.id)}
-              onNewSession={() => openDraftSession(project.id)}
-              onProjectSettings={() => setProjectSettingsId(project.id)}
-              onSelectSession={(key) => openSession(key)}
-              onPin={(key) => togglePinSession(key)}
-              onRename={(s) => { setRenameTarget(s); setRenameText(s.title); }}
-              onFork={(s) => void sessionAction(s, "fork")}
-              onArchive={(s) => void sessionAction(s, s.archived ? "restore" : "archive")}
-              onDelete={(s) => setDeleteTarget(s)}
-            />
-          ))
         )}
       </div>
 
@@ -455,14 +433,14 @@ function NavButton({
   icon,
   label,
   count,
-  countAccent,
+  tone,
   onClick,
 }: {
   active: boolean;
   icon: React.ReactNode;
   label: string;
   count?: number;
-  countAccent?: string;
+  tone?: "input" | "running" | "neutral";
   onClick: () => void;
 }) {
   return (
@@ -476,11 +454,7 @@ function NavButton({
     >
       <span className={cn("shrink-0", active ? "text-accent" : "text-faint")}>{icon}</span>
       <span className="flex-1 text-left truncate">{label}</span>
-      {count !== undefined && count > 0 && (
-        <span className={cn("px-1.5 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums leading-none", countAccent ?? "bg-panel3 text-dim")}>
-          {count}
-        </span>
-      )}
+      {count !== undefined && <CountBadge count={count} tone={tone} />}
     </button>
   );
 }
@@ -517,14 +491,7 @@ function ProjectHeaderRow({
         <span className="text-[12.5px] font-semibold text-text truncate">{project.name}</span>
       </button>
 
-      {collapsed && pendingCount > 0 && (
-        <span
-          title={`응답 대기 ${pendingCount}건`}
-          className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-status-input/20 text-status-input"
-        >
-          {pendingCount}
-        </span>
-      )}
+      {collapsed && <CountBadge count={pendingCount} tone="input" title={`응답 대기 ${pendingCount}건`} />}
       {collapsed && runningCount > 0 && (
         <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot shrink-0" title={`실행 중 ${runningCount}건`} />
       )}
@@ -614,11 +581,7 @@ function SessionItemRow({
         </span>
       </button>
 
-      {pending > 0 && (
-        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-status-input/20 text-status-input shrink-0">
-          {pending}
-        </span>
-      )}
+      <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
 
       <ActionMenu
         trigger={
@@ -660,107 +623,6 @@ function SessionItemRow({
           },
         ]}
       />
-    </div>
-  );
-}
-
-function ProjectBranch({
-  project,
-  sessions,
-  collapsed,
-  focusedKey,
-  pinnedSessions,
-  providerMap,
-  onToggleCollapse,
-  onNewSession,
-  onProjectSettings,
-  onSelectSession,
-  onPin,
-  onRename,
-  onFork,
-  onArchive,
-  onDelete,
-}: {
-  project: Project;
-  sessions: Session[];
-  collapsed: boolean;
-  focusedKey: string;
-  pinnedSessions: Record<string, boolean>;
-  providerMap: Map<string, { name: string; version: string }>;
-  onToggleCollapse: () => void;
-  onNewSession: () => void;
-  onProjectSettings: () => void;
-  onSelectSession: (key: string) => void;
-  onPin: (key: string) => void;
-  onRename: (s: Session) => void;
-  onFork: (s: Session) => void;
-  onArchive: (s: Session) => void;
-  onDelete: (s: Session) => void;
-}) {
-  const multiWorkspace = project.workspaces.length > 1;
-
-  const groupedByWorkspace = useMemo(() => {
-    const groups = new Map<string, Session[]>();
-    for (const ws of project.workspaces) {
-      groups.set(ws.id, []);
-    }
-    for (const s of sessions) {
-      const list = groups.get(s.workspace) ?? [];
-      list.push(s);
-      groups.set(s.workspace, list);
-    }
-    return groups;
-  }, [project.workspaces, sessions]);
-
-  return (
-    <div className="space-y-0.5">
-      <ProjectHeaderRow
-        project={project}
-        sessions={sessions}
-        collapsed={collapsed}
-        onToggleCollapse={onToggleCollapse}
-        onNewSession={onNewSession}
-        onProjectSettings={onProjectSettings}
-      />
-
-      {!collapsed && (
-        <div className="pl-3 space-y-1">
-          {project.workspaces.map((ws) => {
-            const wsSessions = groupedByWorkspace.get(ws.id) ?? [];
-            return (
-              <div key={ws.id} className="space-y-0.5">
-                {multiWorkspace && (
-                  <div
-                    title={ws.directory}
-                    className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-mono text-faint truncate"
-                  >
-                    <GitBranch size={11} className="shrink-0 text-dim" />
-                    <span className="truncate">{workspaceLabel(ws, project.name)}</span>
-                  </div>
-                )}
-                {wsSessions.map((s) => (
-                  <SessionItemRow
-                    key={s.key}
-                    s={s}
-                    active={focusedKey === s.key}
-                    pinned={Boolean(pinnedSessions[s.key])}
-                    providerName={providerMap.get(s.provider)?.name ?? s.provider}
-                    onSelect={() => onSelectSession(s.key)}
-                    onPin={() => onPin(s.key)}
-                    onRename={() => onRename(s)}
-                    onFork={() => onFork(s)}
-                    onArchive={() => onArchive(s)}
-                    onDelete={() => onDelete(s)}
-                  />
-                ))}
-              </div>
-            );
-          })}
-          {sessions.length === 0 && (
-            <div className="px-2 py-1 text-[11.5px] text-faint">세션 없음</div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

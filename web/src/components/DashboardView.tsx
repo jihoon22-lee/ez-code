@@ -32,7 +32,7 @@ export function DashboardView() {
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
   const openProviders = useUI((s) => s.openProviders);
-  const setAttentionOpen = useUI((s) => s.setAttentionOpen);
+  const openCollection = useUI((s) => s.openCollection);
   const attentionOpen = useUI((s) => s.attentionOpen);
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -50,7 +50,7 @@ export function DashboardView() {
   // Collection mode (Running / Attention / Pinned)
   if (mainView === "collection") {
     const title =
-      collection === "running" ? "실행 중인 세션" : collection === "attention" ? "응답이 필요한 요청" : "고정된 세션";
+      collection === "running" ? "실행 중인 세션" : collection === "attention" ? "응답 필요" : "고정된 세션";
     const items =
       collection === "running" ? runningSessions : collection === "attention" ? attentionSessions : pinnedList;
     const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
@@ -64,11 +64,6 @@ export function DashboardView() {
               {collection === "attention" ? `${attention.length}건 대기 중` : `${items.length}개 세션`}
             </p>
           </div>
-          {collection === "attention" && attention.length > 0 && (
-            <Button variant="secondary" size="sm" onClick={() => setAttentionOpen(true)}>
-              <Bell size={14} /> 요청함 모달 ({attention.length})
-            </Button>
-          )}
         </div>
         {collection === "attention" ? (
           attention.length === 0 ? (
@@ -174,8 +169,8 @@ export function DashboardView() {
               <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-input flex items-center gap-1.5 tabular-nums">
                 <Bell size={13} /> 응답 필요 ({attention.length})
               </h2>
-              <Button size="xs" variant="ghost" onClick={() => setAttentionOpen(true)}>
-                요청함 모두 보기
+              <Button size="xs" variant="ghost" onClick={() => openCollection("attention")}>
+                모두 보기
               </Button>
             </div>
             <div className="space-y-2">
@@ -189,7 +184,7 @@ export function DashboardView() {
               {attention.length > 3 && (
                 <button
                   type="button"
-                  onClick={() => setAttentionOpen(true)}
+                  onClick={() => openCollection("attention")}
                   className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
                 >
                   + {attention.length - 3}건 더 보기

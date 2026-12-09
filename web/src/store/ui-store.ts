@@ -102,7 +102,6 @@ interface UIState {
   settingsOpen: boolean;
   attentionOpen: boolean;
   diffReviewOpen: boolean;
-  newSessionProjectId: string | null;
   addProjectOpen: boolean;
   projectSettingsId: string | null;
   collaborateSessionKey: string | null;
@@ -110,8 +109,6 @@ interface UIState {
   setSettingsOpen: (open: boolean) => void;
   setAttentionOpen: (open: boolean) => void;
   setDiffReviewOpen: (open: boolean) => void;
-  openNewSessionModal: (projectId?: string) => void;
-  closeNewSessionModal: () => void;
   setAddProjectOpen: (open: boolean) => void;
   setProjectSettingsId: (projectId: string | null) => void;
   setCollaborateSessionKey: (sessionKey: string | null) => void;
@@ -349,7 +346,6 @@ export const useUI = create<UIState>()(
       settingsOpen: false,
       attentionOpen: false,
       diffReviewOpen: false,
-      newSessionProjectId: null,
       addProjectOpen: false,
       projectSettingsId: null,
       collaborateSessionKey: null,
@@ -357,8 +353,6 @@ export const useUI = create<UIState>()(
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
       setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
       setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
-      openNewSessionModal: (projectId) => set({ newSessionProjectId: projectId ?? "" }),
-      closeNewSessionModal: () => set({ newSessionProjectId: null }),
       setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
       setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
       setCollaborateSessionKey: (collaborateSessionKey) => set({ collaborateSessionKey }),

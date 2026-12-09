@@ -31,7 +31,6 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
   const workspaceByProject = useUI((s) => s.workspaceByProject);
   const setProjectWorkspace = useUI((s) => s.setProjectWorkspace);
-  const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
   const unsaved = useDirtyEditors();
   const unsavedTitle = useMemo(() => {
     if (unsaved.length === 0) return undefined;
@@ -128,14 +127,16 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             </Select>
           )}
         </div>
-        <button
-          type="button"
-          aria-label="우측 도구 닫기"
-          onClick={onClose ?? toggleRightSidebar}
-          className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
-        >
-          <X size={14} />
-        </button>
+        {mobile && onClose && (
+          <button
+            type="button"
+            aria-label="우측 도구 닫기"
+            onClick={onClose}
+            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
       {/* Compact 6-Tab Strip (fits cleanly without clipping!) */}

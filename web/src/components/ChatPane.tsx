@@ -3,7 +3,6 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   ArrowDown,
-  ArrowLeft,
   Check,
   CheckSquare,
   CloudOff,
@@ -110,8 +109,6 @@ export function ChatPane({
   const attention = useAppStore((s) => s.attention);
   const generation = useAppStore((s) => s.generation);
 
-  const openOverview = useUI((s) => s.openOverview);
-  const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
   const setMobileToolsOpen = useUI((s) => s.setMobileToolsOpen);
   const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
 
@@ -894,15 +891,6 @@ export function ChatPane({
       {/* Compact Single-Row Session Header (44px) */}
       <div className="h-11 px-3 border-b border-border bg-panel/70 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={openOverview}
-            title="전체 개요로"
-            aria-label="전체 개요"
-            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0 md:hidden"
-          >
-            <ArrowLeft size={15} />
-          </button>
           <span
             className={cn(
               "h-2 w-2 rounded-full shrink-0",
@@ -1002,15 +990,6 @@ export function ChatPane({
             title="도구 열기"
           >
             <PanelRight size={14} /> 도구
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            className="hidden md:inline-flex"
-            onClick={toggleRightSidebar}
-            title="우측 컨텍스트 사이드바 (⌘J)"
-          >
-            <PanelRight size={14} />
           </Button>
         </div>
       </div>

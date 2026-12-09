@@ -19,7 +19,7 @@ function candidateKey(item: ImportCandidate): string {
 export function AddProjectModal() {
   const open = useUI((s) => s.addProjectOpen);
   const setOpen = useUI((s) => s.setAddProjectOpen);
-  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
+  const openDraftSession = useUI((s) => s.openDraftSession);
   const providers = useAppStore((s) => s.providers);
 
   const [tab, setTab] = useState<Tab>("local");
@@ -55,7 +55,7 @@ export function AddProjectModal() {
       setDirectory("");
       setRepository("");
       setOpen(false);
-      openNewSessionModal(project.id);
+      openDraftSession(project.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "프로젝트를 등록하지 못했습니다.");
     } finally {

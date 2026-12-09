@@ -21,7 +21,7 @@ export function SessionWorkspace() {
   const closeTab = useUI((s) => s.closeTab);
   const setFocusedPane = useUI((s) => s.setFocusedPane);
   const toggleSplitMode = useUI((s) => s.toggleSplitMode);
-  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
+  const openDraftSession = useUI((s) => s.openDraftSession);
 
   const sessionMap = useMemo(() => new Map(sessions.map((s) => [s.key, s])), [sessions]);
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
@@ -34,7 +34,7 @@ export function SessionWorkspace() {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 text-dim p-6">
         <p className="text-[13.5px]">열려 있는 세션이 없습니다.</p>
-        <Button variant="primary" onClick={() => openNewSessionModal()}>
+        <Button variant="primary" onClick={() => openDraftSession()}>
           <Plus size={14} /> 새 세션 만들기
         </Button>
       </div>
