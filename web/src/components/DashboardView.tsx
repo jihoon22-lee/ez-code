@@ -372,6 +372,11 @@ function SessionRowCard({
   const parentKey = forest.parentOf.get(session.key);
   const parent = parentKey ? forest.byKey.get(parentKey) : undefined;
   const running = isLiveRunning(session) || sub.running > 0;
+  // A root listed as running because of its sub-agents says so instead of
+  // showing its own idle/done state.
+  const badge = !isLiveRunning(session) && sub.running > 0
+    ? { label: "서브에이전트 실행 중", badgeClass: statusMeta("running").badgeClass }
+    : meta;
 
   return (
     <button
@@ -404,7 +409,7 @@ function SessionRowCard({
               <span>·</span>
               <span className={cn("inline-flex items-center gap-1", sub.running > 0 && "text-status-running")}>
                 <Workflow size={11} />
-                {sub.running > 0 ? `서브에이전트 ${sub.running}/${sub.count} 실행 중` : `서브에이전트 ${sub.count}`}
+                {sub.running > 0 ? `서브에이전트 ${sub.count}개 중 ${sub.running}개 실행` : `서브에이전트 ${sub.count}`}
               </span>
             </>
           )}
@@ -416,7 +421,7 @@ function SessionRowCard({
             응답 {pending}
           </Badge>
         )}
-        <Badge className={meta.badgeClass}>{meta.label}</Badge>
+        <Badge className={badge.badgeClass}>{badge.label}</Badge>
         {session.updated > 0 && (
           <span className="text-[11px] text-faint hidden sm:inline">{formatRelativeTime(session.updated)}</span>
         )}
