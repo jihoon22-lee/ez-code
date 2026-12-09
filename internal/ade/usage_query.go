@@ -350,8 +350,11 @@ func (v *usageView) visible(r ledgerRow) (usageSessionView, bool) {
 
 var usageZonePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$`)
 
-// parseUsageZone accepts a UTC offset in minutes (e.g. 540, -480) or an IANA
-// zone name, so "day" means the browser's local day.
+// parseUsageZone accepts an IANA zone name (what the web sends, from
+// Intl.DateTimeFormat) or, as a fallback, a UTC offset in minutes east of UTC
+// (540 = +09:00, -480 = -08:00; the opposite sign to JavaScript's
+// getTimezoneOffset, which the web negates), so "day" means the browser's
+// local day.
 func parseUsageZone(value string) (*time.Location, bool) {
 	if value == "" || value == "UTC" {
 		return time.UTC, true
