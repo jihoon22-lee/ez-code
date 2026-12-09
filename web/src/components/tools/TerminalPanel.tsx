@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquareQuote, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
+import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
+import { commandRefusal, normalizeCommand } from "../../lib/terminal-command";
 import { cn } from "../../lib/utils";
+import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
-import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { useUI } from "../../store/ui-store";
+import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
+import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button } from "../../ui/primitives";
+import { useIsDesktop } from "../../ui/use-is-desktop";
 import {
   autoDismissTargets,
+  closeOthersDescription,
   canRunInTerminal,
   dismissedTerminals,
   dismissFailureAction,
   isEnded,
+  latestRequests,
   removeTerminal,
   replaceTerminals,
   resurfaceFailed,
+  shouldRetryAtRoot,
   terminalDotClass,
   terminalPhase,
   terminalStatusLabel,
@@ -21,6 +30,10 @@ import {
   type TerminalRecord,
   type TerminalView,
 } from "./terminal-state";
+import { ensureTerminalFont, TERMINAL_FONT_SIZE, terminalFontFamily } from "./terminal-font";
+import { useScrollEdges } from "../../lib/use-scroll-edges";
+import { dockTerm } from "../../lib/pane-terms";
+import { shortcutLabel } from "../../lib/shortcuts";
 
 interface TerminalHandle {
   sendInput: (data: string) => void;
@@ -94,6 +107,7 @@ function TerminalInstance({
     let es: EventSource | null = null;
     let observer: ResizeObserver | null = null;
     let cleanupTerm: (() => void) | null = null;
+    let removeFontListener: (() => void) | null = null;
     let reconnectTimer: number | null = null;
     let reconnectAttempt = 0;
     let byteOffset = 0;
@@ -104,14 +118,16 @@ function TerminalInstance({
         import("@xterm/addon-fit"),
         import("@xterm/xterm/css/xterm.css"),
       ]);
+      const family = terminalFontFamily();
+      await ensureTerminalFont(family);
       if (disposed) return;
 
       const resolveLight = (t: string) =>
         t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
 
       const term = new Terminal({
-        fontFamily: 'var(--font-mono), "JetBrains Mono Variable", ui-monospace, monospace',
-        fontSize: 12.5,
+        fontFamily: family,
+        fontSize: TERMINAL_FONT_SIZE,
         scrollback: 5000,
         cursorBlink: !reducedMotionRef.current,
         theme: makeXtermTheme(resolveLight(themeRef.current)),
@@ -124,6 +140,19 @@ function TerminalInstance({
       fitRef.current = () => {
         try { fit.fit(); } catch { /* ignore */ }
       };
+
+      // A face that finishes loading after the cell was measured (the Korean or
+      // another subset, a slow network): xterm only measures again when the font
+      // option changes, so alter it and back, then refit.
+      let alternate = false;
+      const remeasure = () => {
+        if (disposed) return;
+        alternate = !alternate;
+        term.options.fontFamily = alternate ? `${family}, monospace` : family;
+        try { fit.fit(); } catch { /* hidden */ }
+      };
+      document.fonts?.addEventListener?.("loadingdone", remeasure);
+      removeFontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure);
 
       const buildQuery = (after?: number) => {
         const params = new URLSearchParams();
@@ -255,10 +284,18 @@ function TerminalInstance({
         }
       });
 
+      // A terminal created while its tab is hidden could not measure a cell (a
+      // hidden box has no size): measure again the moment it is shown.
+      let shown = container.offsetWidth > 0 && container.offsetHeight > 0;
       observer = new ResizeObserver(() => {
-        if (container.offsetWidth > 0 && container.offsetHeight > 0) {
-          try { fit.fit(); } catch { /* ignore */ }
+        const visible = container.offsetWidth > 0 && container.offsetHeight > 0;
+        if (visible) {
+          if (!shown) remeasure();
+          else {
+            try { fit.fit(); } catch { /* ignore */ }
+          }
         }
+        shown = visible;
       });
       observer.observe(container);
 
@@ -277,6 +314,7 @@ function TerminalInstance({
       disposed = true;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       observer?.disconnect();
+      removeFontListener?.();
       ws?.close();
       es?.close();
       cleanupTerm?.();
@@ -312,17 +350,41 @@ function TerminalInstance({
   );
 }
 
-export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: string; dockedBottom?: boolean }) {
+// A queued "실행" command or "terminal here" request that no terminal picked up
+// within this time is dropped, so it can never fire in a later, different context.
+const REQUEST_TTL_MS = 8000;
+
+export function TerminalPanel({
+  workspaceId,
+  dockedBottom,
+  quoteSessionKey,
+}: {
+  workspaceId: string;
+  dockedBottom?: boolean;
+  /** The focused session when it belongs to this workspace: the only conversation output may be quoted into. */
+  quoteSessionKey?: string;
+}) {
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const theme = useUI((s) => s.theme);
   const reducedMotion = useUI((s) => s.reducedMotion);
-  const focusedKey = useUI(getFocusedSessionKey);
   const insertQuote = useUI((s) => s.insertQuote);
+  const isDesktop = useIsDesktop();
   const pendingTerminalCommand = useUI((s) => s.pendingTerminalCommand);
   const clearTerminalCommand = useUI((s) => s.clearTerminalCommand);
+  const pendingTerminalOpen = useUI((s) => s.pendingTerminalOpen);
+  const clearTerminalOpen = useUI((s) => s.clearTerminalOpen);
 
   const [view, setView] = useState<TerminalView>({ terminals: [], activeId: "" });
   const { terminals, activeId } = view;
+  const stripRef = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(stripRef, [terminals.length]);
+  // The tab that was just opened or chosen must be in view, however many sit in the strip.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      stripRef.current?.querySelector<HTMLElement>(`[data-terminal-id="${CSS.escape(activeId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeId, terminals.length, edges.overflowing]);
   const setActiveId = useCallback((id: string) => setView((prev) => ({ ...prev, activeId: id })), []);
   const [epoch, setEpoch] = useState("");
   const [creating, setCreating] = useState(false);
@@ -332,30 +394,38 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const epochRef = useRef("");
   epochRef.current = epoch;
   const handlesRef = useRef(new Map<string, TerminalHandle>());
-  const pendingRunQueueRef = useRef<string | null>(null);
+  // A command waiting for the terminal created for it (and only that one).
+  const pendingRunRef = useRef<{ id: string; command: string; at: number } | null>(null);
+  const [closeOthersFor, setCloseOthersFor] = useState<string | null>(null);
 
   const registerHandle = useCallback((id: string, handle: TerminalHandle | null) => {
     if (handle) {
       handlesRef.current.set(id, handle);
-      if (pendingRunQueueRef.current) {
-        const cmd = pendingRunQueueRef.current;
-        pendingRunQueueRef.current = null;
-        window.setTimeout(() => {
-          handle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
-          handle.focus();
-        }, 120);
+      const queued = pendingRunRef.current;
+      if (queued && queued.id === id) {
+        pendingRunRef.current = null;
+        if (Date.now() - queued.at < REQUEST_TTL_MS) {
+          window.setTimeout(() => {
+            handle.sendInput(queued.command.endsWith("\n") ? queued.command : `${queued.command}\n`);
+            handle.focus();
+          }, 120);
+        }
       }
     } else {
       handlesRef.current.delete(id);
     }
   }, []);
 
+  // Shared by every workspace this panel shows, so an older workspace's answer is dropped too.
+  const [listRequests] = useState(latestRequests);
   const loadList = useCallback(async () => {
+    const request = listRequests.begin();
     if (!workspaceId) return;
     try {
       const res = await api<{ epoch?: string; terminals?: TerminalRecord[]; items?: TerminalRecord[] }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`,
       );
+      if (!listRequests.isLatest(request)) return;
       if (res.epoch) {
         epochRef.current = res.epoch;
         setEpoch(res.epoch);
@@ -363,9 +433,9 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       const list = resurfaceFailed(res.terminals ?? res.items ?? []);
       setView((prev) => replaceTerminals(prev, list));
     } catch {
-      setView((prev) => replaceTerminals(prev, []));
+      if (listRequests.isLatest(request)) setView((prev) => replaceTerminals(prev, []));
     }
-  }, [workspaceId]);
+  }, [workspaceId, listRequests]);
 
   useEffect(() => {
     setView({ terminals: [], activeId: "" });
@@ -433,37 +503,84 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     for (const id of autoDismissTargets(terminals)) void dismissTerminal(id, "auto");
   }, [terminals, dismissTerminal]);
 
-  const createTerminal = useCallback(async () => {
-    if (!workspaceId || creating) return;
-    setCreating(true);
-    try {
-      const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
+  // POST of a new terminal. `cwd` is sent only to a Daemon that announced
+  // "terminal-cwd": an older one refuses unknown fields outright.
+  const postTerminal = useCallback(
+    (cwd: string) =>
+      api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
         method: "POST",
-        body: { cols: 100, rows: 28 },
-      });
-      await loadList();
-      if (res?.id) setActiveId(res.id);
-    } catch (err) {
-      toast("터미널 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
-    } finally {
-      setCreating(false);
+        body: { cols: 100, rows: 28, ...(cwd ? { cwd } : {}) },
+      }),
+    [workspaceId],
+  );
+  const supportsCwd = useAppStore((s) => s.features.includes("terminal-cwd"));
+
+  // Starts a new shell, optionally in a workspace-relative folder. The Daemon
+  // resolves the folder beneath the workspace; no path is ever typed into a shell.
+  const createTerminal = useCallback(
+    async (opts: { cwd?: string; command?: string } = {}) => {
+      if (!workspaceId) return;
+      if (creating) {
+        // A request that asked for something specific must not vanish without a word.
+        if (opts.cwd || opts.command) toast("터미널을 만드는 중입니다", "info", "요청을 처리하지 못했습니다. 잠시 뒤에 다시 시도하세요.");
+        return;
+      }
+      setCreating(true);
+      try {
+        let cwd = opts.cwd ?? "";
+        if (cwd && !supportsCwd) {
+          cwd = "";
+          toast("작업 경로 루트에서 열었습니다", "info", "이 Daemon은 터미널을 열 폴더를 지정할 수 없습니다. Daemon을 업데이트하면 선택한 폴더에서 열립니다.");
+        }
+        const res = await postTerminal(cwd);
+        if (res?.id && opts.command) pendingRunRef.current = { id: res.id, command: opts.command, at: Date.now() };
+        await loadList();
+        if (res?.id) setActiveId(res.id);
+      } catch (err) {
+        pendingRunRef.current = null;
+        toast("터미널 생성 실패", "error", err instanceof ApiError ? err.message : undefined);
+      } finally {
+        setCreating(false);
+      }
+    },
+    [workspaceId, creating, loadList, supportsCwd, postTerminal],
+  );
+
+  // "이 폴더에서 터미널 열기": always a new terminal that starts in the folder.
+  useEffect(() => {
+    if (!pendingTerminalOpen || pendingTerminalOpen.workspaceId !== workspaceId) return;
+    const { cwd, at } = pendingTerminalOpen;
+    clearTerminalOpen();
+    if (Date.now() - at > REQUEST_TTL_MS) {
+      toast("터미널을 열지 못했습니다", "info", "요청이 오래되어 취소되었습니다. 다시 시도하세요.");
+      return;
     }
-  }, [workspaceId, creating, loadList]);
+    void createTerminal({ cwd });
+  }, [pendingTerminalOpen, workspaceId, clearTerminalOpen, createTerminal]);
 
   // Execute shell snippet sent from Markdown code fence ("실행" button)
   useEffect(() => {
     if (!pendingTerminalCommand || pendingTerminalCommand.workspaceId !== workspaceId) return;
-    const cmd = pendingTerminalCommand.command;
+    const { command: queued, at } = pendingTerminalCommand;
+    const cmd = normalizeCommand(queued);
     clearTerminalCommand();
-    // An ended, closing or failed tab cannot take input: queue the command for a new terminal.
+    if (Date.now() - at > REQUEST_TTL_MS) {
+      toast("명령을 실행하지 않았습니다", "info", "요청이 오래되어 취소되었습니다. 다시 시도하세요.");
+      return;
+    }
+    const refusal = commandRefusal(cmd);
+    if (refusal) {
+      toast("터미널에서 실행하지 않았습니다", "error", refusal);
+      return;
+    }
+    // An ended, closing or failed tab cannot take input: run it in a new terminal.
     const usable = canRunInTerminal(terminals, activeId);
     const activeHandle = usable && activeId ? handlesRef.current.get(activeId) : undefined;
     if (activeHandle) {
       activeHandle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
       activeHandle.focus();
     } else {
-      pendingRunQueueRef.current = cmd;
-      if (!usable) void createTerminal();
+      void createTerminal({ command: cmd });
     }
   }, [pendingTerminalCommand, workspaceId, activeId, terminals, clearTerminalCommand, createTerminal]);
 
@@ -472,10 +589,19 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
       if (!workspaceId || creating) return;
       setCreating(true);
       try {
-        const res = await api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
-          method: "POST",
-          body: { cols: 100, rows: 28 },
-        });
+        // The new shell starts where the ended one did. When that folder is
+        // gone the Daemon says so (404 with its own message) and the restart
+        // goes on at the workspace root, which the user is told. Any other
+        // refusal, including a bare 404 for an unknown workspace, is not retried.
+        const cwd = supportsCwd ? (terminals.find((t) => t.id === id)?.cwd ?? "") : "";
+        let res: TerminalRecord;
+        try {
+          res = await postTerminal(cwd);
+        } catch (err) {
+          if (!shouldRetryAtRoot(cwd, err)) throw err;
+          res = await postTerminal("");
+          toast("작업 경로 루트에서 다시 시작했습니다", "info", `이전 폴더(${cwd})를 열 수 없어 작업 경로의 최상위에서 시작했습니다.`);
+        }
         await dismissTerminal(id, "auto");
         await loadList();
         if (res?.id) setActiveId(res.id);
@@ -485,31 +611,74 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         setCreating(false);
       }
     },
-    [workspaceId, creating, dismissTerminal, loadList],
+    [workspaceId, creating, terminals, supportsCwd, postTerminal, dismissTerminal, loadList],
   );
 
-  function quoteOutputToChat() {
-    if (!focusedKey || !activeId) return;
-    const handle = handlesRef.current.get(activeId);
+  function quoteOutputToChat(id = activeId) {
+    if (!quoteSessionKey || !id) return;
+    const handle = handlesRef.current.get(id);
     const recent = handle?.readRecentOutput(35) ?? "";
     if (!recent) {
       toast("인용할 터미널 출력이 없습니다", "info");
       return;
     }
-    insertQuote(focusedKey, `\`\`\`text\n${recent}\n\`\`\`\n`);
+    insertQuote(quoteSessionKey, `\`\`\`text\n${recent}\n\`\`\`\n`);
     toast("최근 터미널 출력을 대화 입력창에 인용했습니다", "success");
   }
 
+  const terminalHeader = (t: TerminalRecord, idx: number) => (t.cwd ? `터미널 ${idx + 1} · ${t.cwd}` : `터미널 ${idx + 1}`);
+
+  const others = closeOthersFor ? terminals.filter((t) => t.id !== closeOthersFor) : [];
+  const runningOthers = others.filter((t) => !isEnded(t));
+
+  const terminalMenu = (t: TerminalRecord): MenuSource => () => {
+    const phase = terminalPhase(t);
+    return buildTerminalMenu(
+      {
+        position: terminals.indexOf(t) + 1,
+        terminalCount: terminals.length,
+        ended: isEnded(t),
+        failed: phase === "failed",
+        closing: phase === "closing",
+        creating,
+        canQuote: Boolean(quoteSessionKey),
+        dockedBottom: Boolean(dockedBottom),
+        dockAvailable: isDesktop,
+      },
+      {
+        close: () => void dismissTerminal(t.id),
+        closeOthers: () => setCloseOthersFor(t.id),
+        restart: () => void restartTerminal(t.id),
+        quoteOutput: () => {
+          setActiveId(t.id);
+          quoteOutputToChat(t.id);
+        },
+        create: () => void createTerminal(),
+        toggleDock: toggleTerminalDockedBottom,
+      },
+    );
+  };
+
   return (
-    <div ref={rootRef} className="flex flex-col h-full min-h-0 bg-term">
+    <div ref={rootRef} className="@container/term flex flex-col h-full min-h-0 bg-term">
       {/* Persistent Terminal Tab Strip */}
       <div className="h-9 px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+        {/* Only the tabs scroll: "새 터미널" stays pinned at the end of the strip. */}
+        <div className="flex items-center gap-1 min-w-0 flex-1">
+        <div
+          ref={stripRef}
+          data-fade-start={edges.start ? "true" : undefined}
+          data-fade-end={edges.end ? "true" : undefined}
+          className="ez-tab-scroller flex items-center gap-1 overflow-x-auto min-w-0"
+        >
           {terminals.map((t, idx) => {
             const phase = terminalPhase(t);
             return (
+              <ContextMenuArea key={t.id} items={terminalMenu(t)} header={terminalHeader(t, idx)}>
               <div
-                key={t.id}
+                data-terminal-id={t.id}
+                data-active={activeId === t.id ? "true" : undefined}
+                title={t.cwd ? `${terminalHeader(t, idx)} (오른쪽 클릭으로 메뉴)` : "오른쪽 클릭으로 메뉴"}
                 onMouseDown={(e) => {
                   if (e.button === 1) e.preventDefault();
                 }}
@@ -521,11 +690,13 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                   activeId === t.id
                     ? "bg-panel2 border-accent/45 text-text font-medium"
                     : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
+                  "data-[state=open]:bg-panel2 data-[state=open]:border-accent/45",
                 )}
               >
                 <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", terminalDotClass(t))} title={terminalStatusLabel(t)} />
                 <button type="button" onClick={() => setActiveId(t.id)} className="cursor-pointer tabular-nums">
                   터미널 {idx + 1}
+                  {t.cwd && <span className="ml-1.5 font-mono text-[10.5px] text-faint font-normal max-w-[96px] truncate inline-block align-bottom">{t.cwd.split("/").pop()}</span>}
                   {phase === "closing" && <span className="ml-1 text-faint font-normal">닫는 중</span>}
                 </button>
                 <button
@@ -536,35 +707,50 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                 >
                   <X size={11} />
                 </button>
+                <span className="pointer-fine:hidden">
+                  <ActionMenu
+                    items={terminalMenu(t)}
+                    header={terminalHeader(t, idx)}
+                    trigger={
+                      <button type="button" aria-label={`터미널 ${idx + 1} 메뉴`} className="h-8 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer">
+                        <MoreHorizontal size={12} />
+                      </button>
+                    }
+                  />
+                </span>
               </div>
+              </ContextMenuArea>
             );
           })}
-          <Button size="xs" variant="ghost" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
+        </div>
+          <Button size="xs" variant="ghost" className="shrink-0 whitespace-nowrap" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
             <Plus size={12} /> 새 터미널
           </Button>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {focusedKey && activeId && (
+          {quoteSessionKey && activeId && (
             <Button
               size="xs"
               variant="ghost"
-              onClick={quoteOutputToChat}
+              onClick={() => quoteOutputToChat()}
+              aria-label="출력 인용"
               title="최근 터미널 출력을 대화 입력창에 인용"
             >
               <MessageSquareQuote size={12} />
-              <span className="hidden sm:inline">출력 인용</span>
+              <span className="hidden @md/term:inline">출력 인용</span>
             </Button>
           )}
           <Button
             size="xs"
             variant="ghost"
             className="hidden md:inline-flex shrink-0"
+            aria-label={dockTerm(Boolean(dockedBottom))}
             onClick={toggleTerminalDockedBottom}
-            title={dockedBottom ? "우측 사이드바로 이동 (Ctrl+`)" : "하단 패널로 도킹 (Ctrl+`)"}
+            title={`${dockTerm(Boolean(dockedBottom))} (${shortcutLabel("`")})`}
           >
             {dockedBottom ? <PanelRight size={13} /> : <PanelBottom size={13} />}
-            <span>{dockedBottom ? "우측으로" : "하단 도킹"}</span>
+            <span className="hidden @md/term:inline">{dockTerm(Boolean(dockedBottom))}</span>
           </Button>
         </div>
       </div>
@@ -647,6 +833,17 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
           </div>
         </>
       )}
+      <ConfirmDialog
+        open={closeOthersFor !== null}
+        onOpenChange={(o) => { if (!o) setCloseOthersFor(null); }}
+        title="다른 터미널 닫기"
+        description={closeOthersDescription(terminals, others)}
+        confirmLabel={`${others.length}개 닫기`}
+        danger={runningOthers.length > 0}
+        onConfirm={() => {
+          for (const other of others) void dismissTerminal(other.id);
+        }}
+      />
     </div>
   );
 }

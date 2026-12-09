@@ -226,6 +226,45 @@ export function closeOtherTabs(l: PaneLayout, pane: PaneId, key: string): PaneLa
   return normalizeLayout({ ...withPane(l, pane, { tabs: [key], active: key }), focused: pane, mru: touch(l.mru, key) });
 }
 
+/**
+ * "오른쪽 탭 닫기": closes the tabs after `key` in its pane. The pane keeps
+ * `key` (and its active tab when that one stays), so no pane ends up empty.
+ */
+export function closeTabsToRight(l: PaneLayout, key: string): PaneLayout {
+  const pane = paneOf(l, key);
+  if (!pane) return l;
+  const p = getPane(l, pane)!;
+  const at = p.tabs.indexOf(key);
+  const dropped = p.tabs.slice(at + 1);
+  if (dropped.length === 0) return l;
+  const tabs = p.tabs.slice(0, at + 1);
+  const views = { ...l.views };
+  for (const k of dropped) delete views[k];
+  return normalizeLayout({
+    ...withPane(l, pane, { tabs, active: dropped.includes(p.active) ? key : p.active }),
+    focused: pane,
+    mru: dropped.includes(p.active) ? touch(l.mru, key) : l.mru,
+    views,
+  });
+}
+
+/**
+ * "모두 닫기": closes every tab of a pane, or of both panes when no pane is
+ * given. An emptied right pane disappears; an emptied left pane gives way to
+ * the right one.
+ */
+export function closeAllTabs(l: PaneLayout, pane?: PaneId): PaneLayout {
+  if (!pane || !l.right) return EMPTY_LAYOUT;
+  const gone = new Set(getPane(l, pane)?.tabs ?? []);
+  const views = Object.fromEntries(Object.entries(l.views).filter(([root]) => !gone.has(root)));
+  return normalizeLayout({
+    ...withPane(l, pane, pane === "right" ? null : { tabs: [], active: "" }),
+    focused: otherPane(pane),
+    mru: l.mru.filter((k) => !gone.has(k)),
+    views,
+  });
+}
+
 /** Moves a tab to the other pane, creating the split when needed. */
 export function moveTabToOtherPane(l: PaneLayout, key: string): PaneLayout {
   const from = paneOf(l, key);

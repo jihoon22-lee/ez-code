@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   activateTab,
   canSplit,
+  closeAllTabs,
   closeOtherTabs,
   closePane,
   closeTab,
+  closeTabsToRight,
   EMPTY_LAYOUT,
   focusedTab,
   focusedView,
@@ -277,6 +279,18 @@ describe("the per-pane tab bound", () => {
     expect(loaded.left.active).toBe("r19");
   });
 
+  it("a tab menu acts on a tab that is not active: activating it first keeps it through the merge", () => {
+    // Mobile folds both panes into one before "다른 탭 닫기" / "오른쪽 탭 닫기".
+    const target = "r3";
+    // Every other tab was used more recently than the target.
+    const withMru = (l: PaneLayout): PaneLayout => ({ ...l, mru: [...l.left.tabs, ...(l.right?.tabs ?? [])].filter((k) => k !== target) });
+    const bare = closePane(withMru(split()), "left");
+    expect(bare.left.tabs).not.toContain(target); // an inactive, long unused tab is the bound's victim
+    const activated = closePane(activateTab(withMru(split()), "right", target), "left");
+    expect(activated.left.tabs).toContain(target);
+    expect(closeOtherTabs(activated, "left", target).left.tabs).toEqual([target]);
+  });
+
   it("holds after moving tabs into a full pane", () => {
     let l = normalizeLayout({
       left: { tabs: keys("l", 24), active: "l5" },
@@ -289,5 +303,70 @@ describe("the per-pane tab bound", () => {
     expect(l.left.tabs).toHaveLength(MAX_TABS_PER_PANE);
     expect(l.left.active).toBe("r0");
     expect(l.left.tabs).toContain("r0");
+  });
+});
+
+describe("closeTabsToRight", () => {
+  it("closes only the tabs after the key in its pane", () => {
+    const l = closeTabsToRight(split(["a", "b", "c"], ["x", "y"]), "b");
+    expect(l.left.tabs).toEqual(["a", "b"]);
+    expect(l.right?.tabs).toEqual(["x", "y"]);
+  });
+
+  it("moves the active tab to the key when the active tab was closed", () => {
+    let l = activateTab(open("a", "b", "c"), "left", "c");
+    l = closeTabsToRight(l, "a");
+    expect(l.left).toEqual({ tabs: ["a"], active: "a" });
+  });
+
+  it("keeps an active tab that stays and drops views of closed tabs", () => {
+    let l = open("a", "b", "c");
+    l = selectView(l, "c", "kid");
+    l = activateTab(l, "left", "a");
+    l = closeTabsToRight(l, "b");
+    expect(l.left).toEqual({ tabs: ["a", "b"], active: "a" });
+    expect(l.views).toEqual({});
+  });
+
+  it("does nothing for the last tab or an unknown key", () => {
+    const l = open("a", "b");
+    expect(closeTabsToRight(l, "b")).toBe(l);
+    expect(closeTabsToRight(l, "zzz")).toBe(l);
+  });
+
+  it("keeps the key in at most one pane and the active tab among the tabs", () => {
+    const l = closeTabsToRight(split(["a", "b"], ["c", "d", "e"], "left"), "c");
+    expect(l.right).toEqual({ tabs: ["c"], active: "c" });
+    expect(l.focused).toBe("right");
+    const all = [...l.left.tabs, ...(l.right?.tabs ?? [])];
+    expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe("closeAllTabs", () => {
+  it("empties a single layout", () => {
+    expect(closeAllTabs(open("a", "b"), "left")).toEqual(EMPTY_LAYOUT);
+    expect(closeAllTabs(open("a", "b"))).toEqual(EMPTY_LAYOUT);
+  });
+
+  it("closing the right pane ends the split and keeps the left tabs", () => {
+    const l = closeAllTabs(split(["a", "b"], ["c"], "right"), "right");
+    expect(l.right).toBeNull();
+    expect(l.left.tabs).toEqual(["a", "b"]);
+    expect(l.focused).toBe("left");
+  });
+
+  it("closing the left pane lets the right pane take its place", () => {
+    let l = selectView(split(["a", "b"], ["c", "d"], "left"), "d", "kid");
+    l = selectView(l, "a", "old");
+    l = closeAllTabs(l, "left");
+    expect(l.right).toBeNull();
+    expect(l.left).toEqual({ tabs: ["c", "d"], active: "d" });
+    expect(l.views).toEqual({ d: "kid" });
+    expect(l.mru.some((k) => k === "a" || k === "b")).toBe(false);
+  });
+
+  it("closes both panes when no pane is given", () => {
+    expect(closeAllTabs(split(["a"], ["b"]))).toEqual(EMPTY_LAYOUT);
   });
 });

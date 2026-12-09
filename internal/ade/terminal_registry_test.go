@@ -69,7 +69,7 @@ func setupTerminalRoutes(t *testing.T) (*State, *http.ServeMux, chan *fakeTermin
 	s.projects["project-b"] = Project{ID: "project-b", Workspaces: []Workspace{{ID: "b", Directory: "/safe/b"}}}
 	s.sessions["provider~linked"] = Session{Key: "provider~linked", Project: "project-a", Workspace: "a"}
 	processes := make(chan *fakeTerminalProcess, terminalActiveLimit)
-	s.terminals = newTerminalRegistry("daemon-epoch", func(workspace Workspace, cols, rows uint16) (terminalProcess, error) {
+	s.terminals = newTerminalRegistry("daemon-epoch", func(workspace Workspace, _ string, cols, rows uint16) (terminalProcess, error) {
 		if workspace.Directory != "/safe/a" {
 			t.Errorf("unexpected workspace %+v", workspace)
 		}

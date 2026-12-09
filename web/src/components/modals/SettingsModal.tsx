@@ -7,6 +7,8 @@ import { toast } from "../../store/toast-store";
 import { useUI, type ThemeMode } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { Button, Kbd, Switch } from "../../ui/primitives";
+import { PANE_TERMS } from "../../lib/pane-terms";
+import { shortcutLabel } from "../../lib/shortcuts";
 
 interface BrowserEntry {
   id: string;
@@ -176,12 +178,12 @@ export function SettingsModal() {
           </div>
           <div className="rounded-lg bg-panel2/60 border border-border divide-y divide-border text-[12px]">
             {[
-              ["명령 팔레트 열기", "Ctrl / ⌘ + K"],
-              ["좌측 사이드바 접기/펼치기", "Ctrl / ⌘ + B"],
-              ["우측 도구 패널 접기/펼치기", "Ctrl / ⌘ + J"],
-              ["2분할 보기 전환", "Ctrl / ⌘ + \\"],
-              ["대화 내 검색", "Ctrl / ⌘ + F"],
-              ["편집 중인 파일 저장", "Ctrl / ⌘ + S"],
+              ["명령 팔레트 열기", shortcutLabel("K")],
+              [PANE_TERMS.toggleLeftSidebar, shortcutLabel("B")],
+              [PANE_TERMS.toggleRightTools, shortcutLabel("J")],
+              [PANE_TERMS.toggleSplit, shortcutLabel("\\")],
+              ["대화 내 검색", shortcutLabel("F")],
+              ["편집 중인 파일 저장", shortcutLabel("S")],
             ].map(([label, keys]) => (
               <div key={label} className="flex items-center justify-between px-3 py-1.5">
                 <span className="text-dim">{label}</span>

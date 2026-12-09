@@ -178,6 +178,8 @@ interface AppState {
   generation: string;
   projects: Project[];
   providers: Provider[];
+  /** Capability names the Daemon announced ("terminal-cwd", ...); empty until the first state. */
+  features: string[];
   sessions: Session[];
   sessionsByKey: Record<string, Session>;
   attention: AttentionItem[];
@@ -210,6 +212,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   generation: "",
   projects: [],
   providers: [],
+  features: [],
   sessions: [],
   sessionsByKey: {},
   attention: [],
@@ -228,6 +231,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
       projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
       providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
+      features: Array.isArray(snap.features) ? snap.features : get().features,
       sessions,
       sessionsByKey: indexSessions(sessions),
     });

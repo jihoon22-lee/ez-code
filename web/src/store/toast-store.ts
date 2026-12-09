@@ -5,6 +5,8 @@ export interface ToastItem {
   kind: "info" | "success" | "error";
   title: string;
   detail?: string;
+  /** One follow-up the toast offers (it closes the toast). */
+  action?: { label: string; run: () => void };
 }
 
 interface ToastState {
@@ -27,6 +29,6 @@ export const useToasts = create<ToastState>((set) => ({
   dismiss: (id) => set((s) => ({ items: s.items.filter((t) => t.id !== id) })),
 }));
 
-export function toast(title: string, kind: ToastItem["kind"] = "info", detail?: string) {
-  useToasts.getState().push({ title, kind, detail });
+export function toast(title: string, kind: ToastItem["kind"] = "info", detail?: string, action?: ToastItem["action"]) {
+  useToasts.getState().push({ title, kind, detail, action });
 }

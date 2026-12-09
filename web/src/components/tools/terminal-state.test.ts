@@ -1,10 +1,13 @@
+import { shouldRetryAtRoot } from "./terminal-state";
 import { describe, expect, it } from "vitest";
 import {
   autoDismissTargets,
+  closeOthersDescription,
   canRunInTerminal,
   dismissFailureAction,
   exitedCleanly,
   isEnded,
+  latestRequests,
   nextActiveId,
   removeTerminal,
   replaceTerminals,
@@ -97,5 +100,66 @@ describe("terminal state", () => {
     const list = [make("run", "running"), make("end", "exited", 3), make("close", "closing"), make("fail", "failed")];
     expect(canRunInTerminal(list, "run")).toBe(true);
     for (const id of ["end", "close", "fail", "missing", ""]) expect(canRunInTerminal(list, id)).toBe(false);
+  });
+});
+
+describe("shouldRetryAtRoot", () => {
+  const gone = { status: 404, message: "터미널을 열 폴더를 찾을 수 없습니다." };
+  it("retries only when the Daemon says the folder is gone", () => {
+    expect(shouldRetryAtRoot("src/a", gone)).toBe(true);
+  });
+  it("retries when the Daemon no longer accepts the folder (400, e.g. it became a symlink)", () => {
+    expect(shouldRetryAtRoot("src/a", { status: 400, message: "터미널을 열 폴더를 확인하세요." })).toBe(true);
+  });
+  it("never retries a bare 404 (unknown workspace or session) or other refusals", () => {
+    expect(shouldRetryAtRoot("src/a", { status: 404, message: "404 page not found" })).toBe(false);
+    expect(shouldRetryAtRoot("src/a", { status: 400, message: "요청 형식을 확인하세요." })).toBe(false);
+    expect(shouldRetryAtRoot("src/a", { status: 409, message: "터미널을 열 폴더를 찾을 수 없습니다." })).toBe(false);
+    expect(shouldRetryAtRoot("src/a", new Error("network"))).toBe(false);
+    expect(shouldRetryAtRoot("src/a", undefined)).toBe(false);
+  });
+  it("has nothing to retry without a folder", () => {
+    expect(shouldRetryAtRoot("", gone)).toBe(false);
+  });
+});
+
+describe("closeOthersDescription", () => {
+  const t = (id: string, status: string): TerminalRecord => ({ id, workspace: "w", status });
+  const all = [t("a", "running"), t("b", "running"), t("c", "exited"), t("d", "running")];
+  it("names the running terminals and what ends", () => {
+    expect(closeOthersDescription(all, [all[1], all[3]])).toBe("터미널 2, 4에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+  });
+  it("mentions ended terminals only when running ones are closed too", () => {
+    expect(closeOthersDescription(all, [all[1], all[2]])).toMatch(/종료된 터미널 1개도 함께/);
+    expect(closeOthersDescription(all, [all[2]])).toBe("종료된 터미널 1개를 닫습니다.");
+  });
+});
+
+describe("latestRequests", () => {
+  // Observed order: the panel is shown and reloads its list (answered before the
+  // Daemon created the terminal), the creation reloads again and selects the new
+  // terminal, then the first, older answer arrives.
+  it("drops a list answer that arrives after a newer request was made", () => {
+    const lists = latestRequests();
+    const shown = lists.begin();
+    const afterCreate = lists.begin();
+    let view = { terminals: [make("old", "running")], activeId: "old" };
+    expect(lists.isLatest(afterCreate)).toBe(true);
+    view = { ...replaceTerminals(view, [make("new", "running"), make("old", "running")]), activeId: "new" };
+    expect(lists.isLatest(shown)).toBe(false);
+    if (lists.isLatest(shown)) view = replaceTerminals(view, [make("old", "running")]);
+    expect(view.terminals.map((t) => t.id)).toEqual(["new", "old"]);
+    expect(view.activeId).toBe("new");
+  });
+
+  it("keeps each answer when requests do not overlap, and counts per panel", () => {
+    const a = latestRequests();
+    const b = latestRequests();
+    const one = a.begin();
+    expect(a.isLatest(one)).toBe(true);
+    const two = a.begin();
+    expect(a.isLatest(two)).toBe(true);
+    expect(b.isLatest(b.begin())).toBe(true);
+    expect(a.isLatest(two)).toBe(true);
   });
 });

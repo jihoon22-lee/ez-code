@@ -33,6 +33,8 @@ import { getSessionForest } from "../../lib/session-forest";
 import { useAppStore } from "../../store/app-store";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
 import { useIsDesktop } from "../../ui/use-is-desktop";
+import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
+import { shortcutLabel } from "../../lib/shortcuts";
 
 interface QuickFileHit {
   path: string;
@@ -73,6 +75,7 @@ export function CommandPalette() {
   const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
   const closePane = useUI((s) => s.closePane);
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
+  const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
   const setRightTab = useUI((s) => s.setRightTab);
   const jumpToFile = useUI((s) => s.jumpToFile);
   const theme = useUI((s) => s.theme);
@@ -259,22 +262,22 @@ export function CommandPalette() {
               )}
 
               <Command.Group heading="레이아웃 · 도구 · 테마" className={GROUP_HEADING_CLS}>
-                <CmdItem icon={<PanelLeft size={14} />} label="좌측 사이드바 접기/펼치기" shortcut="⌘B" onSelect={() => run(toggleLeftSidebar)} />
-                <CmdItem icon={<PanelRight size={14} />} label="우측 도구 열기·닫기" shortcut="⌘J" onSelect={() => run(toggleRightSidebar)} />
+                <CmdItem icon={<PanelLeft size={14} />} label={PANE_TERMS.toggleLeftSidebar} shortcut={shortcutLabel("B")} onSelect={() => run(toggleLeftSidebar)} />
+                <CmdItem icon={<PanelRight size={14} />} label={PANE_TERMS.toggleRightTools} shortcut={shortcutLabel("J")} onSelect={() => run(toggleRightSidebar)} />
                 {paneCommands && (
-                  <CmdItem icon={<Columns2 size={14} />} label="분할 보기 전환" shortcut="⌘\\" onSelect={() => run(toggleSplitMode)} />
+                  <CmdItem icon={<Columns2 size={14} />} label={PANE_TERMS.toggleSplit} shortcut={shortcutLabel("\\")} onSelect={() => run(toggleSplitMode)} />
                 )}
                 {paneCommands && (layout.right || layout.left.tabs.length > 1) && (
                   <CmdItem
                     icon={<ArrowLeftRight size={14} />}
-                    label="현재 탭을 다른 패널로 이동"
+                    label={PANE_TERMS.moveToOtherPane}
                     onSelect={() => run(() => moveTabToOtherPane(focusedTab(layout)))}
                   />
                 )}
                 {paneCommands && layout.right && (
-                  <CmdItem icon={<PanelRightClose size={14} />} label="현재 패널 닫기 (탭 합치기)" onSelect={() => run(() => closePane(layout.focused))} />
+                  <CmdItem icon={<PanelRightClose size={14} />} label={PANE_TERMS.closeSplit} onSelect={() => run(() => closePane(layout.focused))} />
                 )}
-                <CmdItem icon={<PanelBottom size={14} />} label="터미널 하단 도킹 전환" onSelect={() => run(toggleTerminalDockedBottom)} />
+                <CmdItem icon={<PanelBottom size={14} />} label={dockTerm(terminalDockedBottom)} shortcut={shortcutLabel("`")} onSelect={() => run(toggleTerminalDockedBottom)} />
                 <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => setRightTab("files"))} />
                 <CmdItem icon={<GitBranch size={14} />} label="도구: Git 변경 / Diff 열기" onSelect={() => run(() => setRightTab("git"))} />
                 <CmdItem icon={<GitPullRequest size={14} />} label="도구: GitHub 이슈 / PR 열기" onSelect={() => run(() => setRightTab("github"))} />

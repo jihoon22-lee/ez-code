@@ -1,6 +1,8 @@
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CornerDownRight, GitFork, Search, Trash2, WifiOff } from "lucide-react";
 import { useMemo, useState, type MouseEvent } from "react";
 import { targetFromPointer, type OpenTarget } from "../../lib/pane-layout";
+import { PANE_TERMS } from "../../lib/pane-terms";
+import { clickShortcutLabel } from "../../lib/shortcuts";
 import type { UsageMetrics, UsageSessionRow } from "../../lib/usage-api";
 import { formatCost, formatPercent, modelLabel, shortModel, tableLines, type SortKey, type SortState, type TableLine } from "../../lib/usage-model";
 import { cn, formatRelativeTime } from "../../lib/utils";
@@ -448,7 +450,7 @@ export function UsageSessionTable({
                               e.stopPropagation();
                               open(r, e);
                             }}
-                            title={`${r.title || "제목 없는 세션"} — 세션 열기 (Ctrl/⌘ 클릭: 다른 창)`}
+                            title={`${r.title || "제목 없는 세션"} — 세션 열기 (${clickShortcutLabel()}: ${PANE_TERMS.openBeside})`}
                             className="min-w-0 truncate text-left font-medium text-text hover:underline underline-offset-2 cursor-pointer"
                           >
                             {r.title || "제목 없는 세션"}

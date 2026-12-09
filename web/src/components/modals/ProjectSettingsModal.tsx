@@ -3,6 +3,7 @@ import { GitBranch, Star, Trash2, Unlink } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
+import { unregisterProject as unregister } from "../../store/project-actions";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -92,13 +93,9 @@ export function ProjectSettingsModal() {
 
   async function unregisterProject() {
     if (!project) return;
-    try {
-      await api(`/api/projects/${encodeURIComponent(project.id)}`, { method: "DELETE" });
-      toast(`"${project.name}" 등록을 해제했습니다. 로컬 파일과 대화 기록은 보존됩니다.`, "info");
+    if (await unregister(project)) {
       setProjectId(null);
       openOverview();
-    } catch (err) {
-      toast("등록 해제 차단됨", "error", err instanceof ApiError ? err.message : undefined);
     }
   }
 

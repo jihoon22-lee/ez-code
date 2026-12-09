@@ -388,5 +388,6 @@ export interface StateSnapshot {
   projects: Project[];
   providers: Provider[];
   sessions: Session[];
-  features?: Record<string, boolean>;
+  /** Capabilities of the Daemon, e.g. "terminal-cwd" (an array of names on the wire). */
+  features?: string[];
 }

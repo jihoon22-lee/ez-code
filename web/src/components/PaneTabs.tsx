@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from "react";
-import { ArrowLeftRight, CornerDownRight, List, MoreHorizontal, PanelRightClose, SquareSplitHorizontal, Workflow, X, XSquare } from "lucide-react";
+import { CornerDownRight, List, MoreHorizontal, SquareSplitHorizontal, Workflow, X } from "lucide-react";
 import type { PaneId } from "../lib/pane-layout";
 import type { SessionForest } from "../lib/session-forest";
 import { isLiveRunning, pendingOf } from "../lib/session-forest";
 import type { Session } from "../lib/types";
 import { cn, statusMeta } from "../lib/utils";
-import { ActionMenu, type MenuEntry } from "../ui/action-menu";
+import { ActionMenu, ContextMenuArea, type MenuEntry, type MenuSource } from "../ui/action-menu";
 import { CountBadge } from "../ui/primitives";
+import { useScrollEdges } from "../lib/use-scroll-edges";
+import { PANE_TERMS } from "../lib/pane-terms";
+import { shortcutLabel } from "../lib/shortcuts";
 
 export interface TabEntry {
   key: string;
@@ -30,37 +33,6 @@ function StatusDot({ session, subtreeRunning = 0 }: { session: Session; subtreeR
   );
 }
 
-/**
- * Tracks whether a horizontal scroller overflows and which edges have hidden
- * content, so the edge fade appears only where there is more to scroll to.
- */
-function useScrollEdges(ref: RefObject<HTMLDivElement | null>, deps: unknown[]) {
-  const [edges, setEdges] = useState({ overflowing: false, start: false, end: false });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const overflowing = el.scrollWidth > el.clientWidth + 1;
-      const start = overflowing && el.scrollLeft > 1;
-      const end = overflowing && el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-      setEdges((p) => (p.overflowing === overflowing && p.start === start && p.end === end ? p : { overflowing, start, end }));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    el.addEventListener("scroll", measure, { passive: true });
-    return () => {
-      ro.disconnect();
-      el.removeEventListener("scroll", measure);
-    };
-  }, deps);
-  return edges;
-}
-
-/**
- * Roving focus inside a tablist: ←/→ (wrapping), Home and End move focus to
- * another tab and activate it. Returns true when the key was handled.
- */
 function rovingKey(e: KeyboardEvent<HTMLElement>): boolean {
   const list = e.currentTarget.closest('[role="tablist"]');
   if (!list) return false;
@@ -134,13 +106,11 @@ export function PaneTabStrip({
   canSplit,
   splitHint,
   place,
+  tabMenu,
   onActivate,
   onClose,
-  onCloseOthers,
   onRename,
   onSplit,
-  onMove,
-  onClosePane,
 }: {
   entries: TabEntry[];
   activeKey: string;
@@ -155,13 +125,13 @@ export function PaneTabStrip({
   splitHint?: string;
   /** Where the active tab's session runs (project · workspace · provider). */
   place?: string;
+  /** Items of a tab's menu: right-click, long-press, Shift+F10 and the "⋯" button. */
+  tabMenu: (entry: TabEntry) => MenuSource;
   onActivate: (entry: TabEntry) => void;
   onClose: (key: string) => void;
-  onCloseOthers: (entry: TabEntry) => void;
+  /** Rename of a tab, also on double-click. */
   onRename: (entry: TabEntry) => void;
   onSplit: () => void;
-  onMove: (key: string) => void;
-  onClosePane: () => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(scrollerRef, [entries.length]);
@@ -184,22 +154,6 @@ export function PaneTabStrip({
   };
 
   const paneLabel = pane === "left" ? "왼쪽" : "오른쪽";
-  // Rename lives on the context bar and tab double-click, split on its own
-  // button; the menu holds what has no other control.
-  const menu: (MenuEntry | "separator")[] = active
-    ? [
-        ...(split
-          ? [
-              { label: "다른 패널로 이동", icon: <ArrowLeftRight size={13} />, onSelect: () => onMove(active.key) },
-              { label: "패널 닫기", icon: <PanelRightClose size={13} />, shortcut: "⌘\\", onSelect: onClosePane },
-              "separator" as const,
-            ]
-          : []),
-        { label: "다른 탭 닫기", icon: <XSquare size={13} />, disabled: entries.length < 2, onSelect: () => onCloseOthers(active) },
-        { label: "탭 닫기", icon: <X size={13} />, onSelect: () => onClose(active.key) },
-      ]
-    : [];
-
   return (
     <div
       className={cn(
@@ -224,12 +178,12 @@ export function PaneTabStrip({
           const title = s.title || "제목 없는 세션";
           const projectName = projectNames.get(s.project);
           return (
+            <ContextMenuArea key={entry.key} items={tabMenu(entry)} header={title}>
             <div
-              key={entry.key}
               role="presentation"
               data-tab-key={entry.key}
               className={cn(
-                "group/tab relative flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
+                "group/tab relative data-[state=open]:bg-panel2 data-[state=open]:text-text data-[state=open]:ring-1 data-[state=open]:ring-inset data-[state=open]:ring-accent/55 flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
                 isActive
                   ? cn("-mb-px border-b border-b-bg", split && !focused ? "bg-panel2/40 text-faint" : "bg-bg text-text")
                   : cn("text-dim hover:text-text hover:bg-panel2/60", split && !focused && "text-faint"),
@@ -250,7 +204,7 @@ export function PaneTabStrip({
                 role="tab"
                 aria-selected={isActive}
                 tabIndex={isActive ? 0 : -1}
-                title={`${title}${projectName ? ` · ${projectName}` : ""}${sub.count ? ` · 서브에이전트 ${sub.count}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기`}
+                title={`${title}${projectName ? ` · ${projectName}` : ""}${sub.count ? ` · 서브에이전트 ${sub.count}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기 · 오른쪽 클릭으로 메뉴`}
                 onClick={() => onActivate(entry)}
                 onDoubleClick={() => onRename(entry)}
                 onKeyDown={(e) => {
@@ -283,11 +237,32 @@ export function PaneTabStrip({
                   "mr-1 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
                   mobile ? "h-9 w-9" : "h-5 w-5",
                   isActive || mobile ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                  // Touch: a tab that is not active has its "…" menu (탭 닫기 is in it); two buttons would squeeze its name.
+                  !isActive && "pointer-coarse:hidden",
                 )}
               >
                 <X size={mobile ? 14 : 11} />
               </button>
+              {/* Touch cannot right-click: the strip's own button serves the active tab, this one the others. */}
+              {!isActive && (
+                <span className="pointer-fine:hidden shrink-0">
+                  <ActionMenu
+                    items={tabMenu(entry)}
+                    header={title}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label={`${title} 탭 작업`}
+                        className="h-9 w-7 inline-flex items-center justify-center rounded text-faint hover:text-text cursor-pointer"
+                      >
+                        <MoreHorizontal size={13} />
+                      </button>
+                    }
+                  />
+                </span>
+              )}
             </div>
+            </ContextMenuArea>
           );
         })}
       </div>
@@ -309,14 +284,14 @@ export function PaneTabStrip({
         {!mobile && !split && (
           <button
             type="button"
-            aria-label="옆으로 분할"
-            title={canSplit ? `${splitHint || "옆으로 분할"} (⌘\\)` : "옆에 열 다른 세션이 없습니다"}
+            aria-label={PANE_TERMS.splitBeside}
+            title={canSplit ? `${splitHint || PANE_TERMS.splitBeside} (${shortcutLabel("\\")})` : "옆에 열 다른 세션이 없습니다"}
             disabled={!canSplit}
             onClick={onSplit}
             className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11.5px] disabled:opacity-35 disabled:cursor-not-allowed"
           >
             <SquareSplitHorizontal size={14} />
-            <span className="hidden @lg/pane:inline">분할</span>
+            <span className="hidden @lg/pane:inline">{PANE_TERMS.splitBeside}</span>
           </button>
         )}
         {active && (
@@ -333,8 +308,8 @@ export function PaneTabStrip({
                 <MoreHorizontal size={14} />
               </button>
             }
-            items={menu}
-            header={place}
+            items={tabMenu(active)}
+            header={active.session.title || "제목 없는 세션"}
           />
         )}
       </div>
@@ -354,6 +329,7 @@ export function SubAgentStrip({
   onSelect,
   focusIntent,
   place,
+  chipMenu,
 }: {
   root: Session;
   forest: SessionForest;
@@ -368,6 +344,8 @@ export function SubAgentStrip({
   focusIntent?: MutableRefObject<string | null>;
   /** Where the session runs, shown above the sub-agent list. */
   place?: string;
+  /** Items of a chip's menu; "" is the 메인 chip. */
+  chipMenu: (childKey: string) => MenuSource;
 }) {
   const items = forest.descendants(root.key);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -392,7 +370,7 @@ export function SubAgentStrip({
   const running = items.filter((i) => isLiveRunning(i.session)).length;
   const chip = (isSelected: boolean) =>
     cn(
-      "inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[11.5px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
+      "data-[state=open]:border-accent/60 data-[state=open]:bg-panel2 inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[11.5px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
       focusRing,
       "focus-visible:outline-offset-1",
       isSelected
@@ -418,43 +396,58 @@ export function SubAgentStrip({
         data-fade-end={edges.end ? "true" : undefined}
         className="ez-tab-scroller hidden @md/pane:flex items-center gap-1.5 flex-1 min-w-0 h-full px-1 overflow-x-auto overflow-y-hidden"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!selected}
-          tabIndex={!selected ? 0 : -1}
-          onClick={() => onSelect(null)}
-          onKeyDown={onChipKey}
-          className={chip(!selected)}
-        >
-          <StatusDot session={root} />
-          메인
-        </button>
+        <ContextMenuArea items={chipMenu("")} header="메인 대화">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!selected}
+            tabIndex={!selected ? 0 : -1}
+            onClick={() => onSelect(null)}
+            onKeyDown={onChipKey}
+            className={chip(!selected)}
+          >
+            <StatusDot session={root} />
+            메인
+          </button>
+        </ContextMenuArea>
         <span aria-hidden className="h-4 w-px bg-border shrink-0" />
         {items.map(({ session, depth }) => {
           const pending = pendingOf(session);
           const isSelected = selected === session.key;
           return (
-            <button
-              key={session.key}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              tabIndex={isSelected ? 0 : -1}
-              data-subagent-key={session.key}
-              title={`${session.title || "서브에이전트"}${depth > 1 ? ` · ${depth}단계` : ""}`}
-              onClick={() => onSelect(session.key)}
-              onKeyDown={onChipKey}
-              className={chip(isSelected)}
-            >
-              {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}
-              <StatusDot session={session} />
-              <span className="truncate">{session.title || "서브에이전트"}</span>
-              <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
-            </button>
+            <ContextMenuArea key={session.key} items={chipMenu(session.key)} header={session.title || "서브에이전트"}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                tabIndex={isSelected ? 0 : -1}
+                data-subagent-key={session.key}
+                title={`${session.title || "서브에이전트"}${depth > 1 ? ` · ${depth}단계` : ""}`}
+                onClick={() => onSelect(session.key)}
+                onKeyDown={onChipKey}
+                className={chip(isSelected)}
+              >
+                {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}
+                <StatusDot session={session} />
+                <span className="truncate">{session.title || "서브에이전트"}</span>
+                <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
+              </button>
+            </ContextMenuArea>
           );
         })}
       </div>
+      {/* Touch cannot right-click a chip: a visible button opens the menu of the chip being shown. */}
+      <span className="hidden @md/pane:pointer-coarse:inline-flex shrink-0">
+        <ActionMenu
+          items={chipMenu(selected)}
+          header={selectedTitle}
+          trigger={
+            <button type="button" aria-label={`${selectedTitle} 대화 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded-full text-faint hover:text-text hover:bg-panel2 cursor-pointer">
+              <MoreHorizontal size={13} />
+            </button>
+          }
+        />
+      </span>
       {/* A narrow pane names the shown conversation and lists the rest. */}
       <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[11.5px] text-text" aria-hidden>
         {selectedTitle}

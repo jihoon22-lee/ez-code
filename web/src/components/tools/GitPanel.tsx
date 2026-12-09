@@ -10,16 +10,21 @@ import {
   GitCommitHorizontal,
   Minus,
   Plus,
+  MoreHorizontal,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Upload,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { copyText } from "../../lib/clipboard";
+import { absolutePath, quoteText } from "../../lib/menus/file-menus";
+import { buildGitChangeMenu } from "../../lib/menus/git-menus";
 import { cn } from "../../lib/utils";
-import { streamBus } from "../../store/app-store";
+import { streamBus, useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
+import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
 
@@ -48,9 +53,14 @@ interface GitDiffResponse {
   binary?: boolean;
 }
 
-export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?: boolean }) {
+export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId: string; mobile?: boolean; quoteSessionKey?: string }) {
   const fileTarget = useUI((s) => s.fileTarget);
   const clearFileTarget = useUI((s) => s.clearFileTarget);
+  const jumpToFile = useUI((s) => s.jumpToFile);
+  const insertQuote = useUI((s) => s.insertQuote);
+  const workspaceDirectory = useAppStore(
+    (s) => s.projects.flatMap((p) => p.workspaces).find((w) => w.id === workspaceId)?.directory ?? "",
+  );
 
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -297,6 +307,24 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
     }
   }
 
+  const changeMenu = (c: GitChange): MenuSource => () =>
+    buildGitChangeMenu(
+      { path: c.path, status: c.status, staged: c.staged, workspaceDirectory, canQuote: Boolean(quoteSessionKey) },
+      {
+        showDiff: () => void openDiff(c.path, c.staged),
+        toggleStage: () => void toggleStage(c.path, !c.staged),
+        discard: () => setDiscardTarget(c.path),
+        openFile: () => jumpToFile(workspaceId, c.path),
+        quote: () => {
+          if (!quoteSessionKey) return;
+          insertQuote(quoteSessionKey, quoteText(c.path, "file"));
+          toast(`@${c.path} 인용을 삽입했습니다`, "info");
+        },
+        copyRelative: () => void copyText(c.path, "상대 경로를"),
+        copyAbsolute: () => void copyText(absolutePath(workspaceDirectory, c.path), "절대 경로를"),
+      },
+    );
+
   // Strip raw git plumbing header lines and compute real old/new file line numbers (memoized!)
   const parsedLines = useMemo(() => parseUnifiedDiff(diff?.diff ?? ""), [diff?.diff]);
   const splitRows = useMemo(
@@ -419,6 +447,7 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
               <ChangeRow
                 key={`s:${c.path}`}
                 change={c}
+                menu={changeMenu(c)}
                 active={selected?.path === c.path && selected.staged}
                 onSelect={() => void openDiff(c.path, true)}
                 onToggle={() => void toggleStage(c.path, false)}
@@ -440,6 +469,7 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
               <ChangeRow
                 key={`u:${c.path}`}
                 change={c}
+                menu={changeMenu(c)}
                 active={selected?.path === c.path && !selected.staged}
                 onSelect={() => void openDiff(c.path, false)}
                 onToggle={() => void toggleStage(c.path, true)}
@@ -613,21 +643,25 @@ export function GitPanel({ workspaceId, mobile }: { workspaceId: string; mobile?
 
 function ChangeRow({
   change,
+  menu,
   active,
   onSelect,
   onToggle,
   onDiscard,
 }: {
   change: GitChange;
+  menu: MenuSource;
   active: boolean;
   onSelect: () => void;
   onToggle: () => void;
   onDiscard?: () => void;
 }) {
   return (
+    <ContextMenuArea items={menu} header={change.path}>
     <div
+      title="오른쪽 클릭으로 메뉴"
       className={cn(
-        "group flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] transition-colors",
+        "group flex items-center gap-1.5 px-2 py-1 rounded-md text-[12px] transition-colors data-[state=open]:ring-1 data-[state=open]:ring-accent/55 data-[state=open]:bg-panel2",
         active ? "bg-accent/15 text-text" : "text-dim hover:text-text hover:bg-panel2",
       )}
     >
@@ -653,7 +687,20 @@ function ChangeRow({
       >
         {change.staged ? <Minus size={12} /> : <Plus size={12} />}
       </button>
+      {/* Right-click and long-press open the same menu; touch screens get a visible button too. */}
+      <span className="pointer-fine:hidden">
+        <ActionMenu
+          items={menu}
+          header={change.path}
+          trigger={
+            <button type="button" aria-label={`${change.path} 메뉴`} className="h-8 w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer">
+              <MoreHorizontal size={13} />
+            </button>
+          }
+        />
+      </span>
     </div>
+    </ContextMenuArea>
   );
 }
 

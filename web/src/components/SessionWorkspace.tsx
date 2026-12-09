@@ -1,6 +1,8 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
+import { copyText } from "../lib/clipboard";
+import { buildChipMenu, buildTabMenu, pendingFormCount } from "../lib/menus/session-menus";
 import { getPane, type PaneId } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
 import { cn, sessionPlace } from "../lib/utils";
@@ -11,6 +13,8 @@ import { useIsDesktop } from "../ui/use-is-desktop";
 import { ChatPane } from "./ChatPane";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { PaneTabStrip, SubAgentStrip, type TabEntry } from "./PaneTabs";
+import type { MenuSource } from "../ui/action-menu";
+import { PANE_TERMS } from "../lib/pane-terms";
 
 export function SessionWorkspace() {
   const isDesktop = useIsDesktop();
@@ -65,6 +69,11 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const setFocusedPane = useUI((s) => s.setFocusedPane);
   const selectSubAgent = useUI((s) => s.selectSubAgent);
   const startRename = useUI((s) => s.startRename);
+  const closeTabsToRight = useUI((s) => s.closeTabsToRight);
+  const closeAllTabs = useUI((s) => s.closeAllTabs);
+  const pinnedSessions = useUI((s) => s.pinnedSessions);
+  const togglePinSession = useUI((s) => s.togglePinSession);
+  const revealInSidebar = useUI((s) => s.revealInSidebar);
 
   const forest = useMemo(() => getSessionForest(sessions), [sessions]);
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
@@ -84,6 +93,54 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
     }
     return out;
   }, [layout, pane, mobile, sessionsByKey]);
+
+  const providerOf = (provider: string) => providers.find((p) => p.id === provider);
+  const canSplitHere = !split && canSplitFocused(layout);
+  // On mobile the strip lists both panes: fold them into one pane first.
+  // A tab menu may belong to a tab that is not active, and the merge keeps only
+  // the active one of the pane that stays when it has to drop tabs: make the
+  // tab the menu belongs to the active one first.
+  const foldPanes = (from: PaneId, key: string) => {
+    if (!mobile || !layout.right) return;
+    activateTab(from, key);
+    closePane(from === "left" ? "right" : "left");
+  };
+  const renameTab = (e: TabEntry) => {
+    activateTab(e.pane, e.key);
+    selectSubAgent(e.key, null);
+    startRename(e.key);
+  };
+  const tabMenu = (entry: TabEntry): MenuSource => () =>
+    buildTabMenu(
+      {
+        session: entry.session,
+        provider: providerOf(entry.session.provider),
+        pinned: Boolean(pinnedSessions[entry.key]),
+        tabKeys: entries.map((e) => e.key),
+        split,
+        splitAvailable: !mobile,
+        canSplitCandidate: canSplitHere,
+        forms: pendingFormCount(useAppStore.getState().attention, entry.key),
+      },
+      {
+        close: () => closeTab(entry.key),
+        closeOthers: () => {
+          foldPanes(entry.pane, entry.key);
+          closeOtherTabs(mobile && layout.right ? "left" : entry.pane, entry.key);
+        },
+        closeRight: () => {
+          foldPanes(entry.pane, entry.key);
+          closeTabsToRight(entry.key);
+        },
+        closeAll: () => closeAllTabs(mobile ? undefined : entry.pane),
+        moveToOtherPane: () => moveTabToOtherPane(entry.key),
+        splitBeside: splitPane,
+        closePane: () => closePane(pane),
+        togglePin: () => togglePinSession(entry.key),
+        rename: () => renameTab(entry),
+        reveal: () => revealInSidebar(entry.key),
+      },
+    );
 
   // The pane shows its active tab and nothing else: SSE, the focused key and
   // the tools all follow the active key, so a stand-in would show one
@@ -107,13 +164,11 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
             forest={forest}
             projectNames={projectNames}
             canSplit={false}
+            tabMenu={tabMenu}
             onActivate={(e) => activateTab(e.pane, e.key)}
             onClose={closeTab}
-            onCloseOthers={(e) => closeOtherTabs(e.pane, e.key)}
             onRename={() => {}}
             onSplit={() => {}}
-            onMove={moveTabToOtherPane}
-            onClosePane={() => closePane(pane)}
           />
         }
         onClose={() => closeTab(state.active)}
@@ -123,10 +178,24 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const viewKey = layout.views[root.key] ?? "";
   const child = viewKey && forest.rootOf(viewKey) === root.key ? sessionsByKey[viewKey] : undefined;
   const shown = child ?? root;
-  const canSplit = !split && canSplitFocused(layout);
+  const canSplit = canSplitHere;
   const candidate = canSplit ? sessionsByKey[splitCandidateKey(layout)] : undefined;
-  const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ 옆에 열기` : "현재 탭을 옆 패널로 분할";
+  const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ ${PANE_TERMS.openBeside}` : PANE_TERMS.splitBeside;
   const place = sessionPlace(root, projects, providers);
+  const chipMenu = (childKey: string): MenuSource => () => {
+    const target = childKey ? sessionsByKey[childKey] : root;
+    return buildChipMenu(
+      { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, forms: pendingFormCount(useAppStore.getState().attention, (target ?? root).key) },
+      {
+        open: () => selectSubAgent(root.key, childKey || null),
+        rename: () => {
+          selectSubAgent(root.key, childKey);
+          startRename(childKey);
+        },
+        copyId: () => void copyText((target ?? root).native, "세션 ID를"),
+      },
+    );
+  };
   const chips = forest.descendants(root.key).length > 0 && (
     <SubAgentStrip
       root={root}
@@ -135,6 +204,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
       onSelect={(k) => selectSubAgent(root.key, k)}
       focusIntent={chipFocusIntent}
       place={place}
+      chipMenu={chipMenu}
     />
   );
 
@@ -167,25 +237,11 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         canSplit={canSplit}
         splitHint={splitHint}
         place={place}
+        tabMenu={tabMenu}
         onActivate={(e) => activateTab(e.pane, e.key)}
         onClose={closeTab}
-        onCloseOthers={(e) => {
-          // The mobile strip lists both panes' tabs: fold them into one first.
-          if (mobile && layout.right) {
-            // Closing the other pane keeps this pane's active tab, so a
-            // bounded merge cannot drop it.
-            closePane(e.pane === "left" ? "right" : "left");
-            closeOtherTabs("left", e.key);
-          } else closeOtherTabs(e.pane, e.key);
-        }}
-        onRename={(e) => {
-          activateTab(e.pane, e.key);
-          selectSubAgent(e.key, null);
-          startRename(e.key);
-        }}
+        onRename={renameTab}
         onSplit={splitPane}
-        onMove={moveTabToOtherPane}
-        onClosePane={() => closePane(pane)}
       />
       <div className="flex-1 min-h-0">
         <ErrorBoundary scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>

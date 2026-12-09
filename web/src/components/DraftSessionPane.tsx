@@ -21,6 +21,7 @@ export function DraftSessionPane() {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const draftProjectId = useUI((s) => s.draftProjectId);
+  const draftWorkspaceId = useUI((s) => s.draftWorkspaceId);
   const openSession = useUI((s) => s.openSession);
   const openProviders = useUI((s) => s.openProviders);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
@@ -63,7 +64,11 @@ export function DraftSessionPane() {
       remembered = JSON.parse(localStorage.getItem(`ez.create:${initialProject.id}`) ?? "{}");
     } catch { /* ignore */ }
 
-    const ws = initialProject.workspaces.find((w) => w.id === remembered.workspace) ?? initialProject.workspaces[0];
+    const wanted = useUI.getState().draftWorkspaceId;
+    const ws =
+      initialProject.workspaces.find((w) => w.id === wanted) ??
+      initialProject.workspaces.find((w) => w.id === remembered.workspace) ??
+      initialProject.workspaces[0];
     setWorkspaceId(ws?.id ?? "");
 
     const defProv =
@@ -89,7 +94,7 @@ export function DraftSessionPane() {
       setVariant(remembered.variant && modelVariants.includes(remembered.variant) ? remembered.variant : "");
     }
     textareaRef.current?.focus();
-  }, [draftProjectId, projects.length, onlineProviders.length]);
+  }, [draftProjectId, draftWorkspaceId, projects.length, onlineProviders.length]);
 
   // Keep workspace valid when user switches project
   useEffect(() => {

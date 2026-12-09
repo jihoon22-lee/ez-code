@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openPrivateBrowser } from "./private-browser";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
+import { dockTerm } from "../src/lib/pane-terms";
 
 const shots = process.env.EZ_TERMINAL_SCREENSHOTS;
 
@@ -92,12 +93,12 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
   await expect(tabs()).toHaveCount(1);
   await panel.getByRole("button", { name: "새 터미널", exact: true }).click();
   await expect(tabs()).toHaveCount(2);
-  await page.getByRole("button", { name: "하단 도킹" }).click();
+  await page.getByRole("button", { name: dockTerm(false) }).click();
   await expect(tabs()).toHaveCount(2);
   await tabs().first().click();
   await expect(tabs()).toHaveCount(1);
   await expect.poll(async () => (await list()).length).toBe(1);
-  await page.getByRole("button", { name: "우측으로" }).click();
+  await page.getByRole("button", { name: dockTerm(true) }).click();
   await openTerminalTab();
   await expect(tabs()).toHaveCount(1);
   await tabs().first().click();

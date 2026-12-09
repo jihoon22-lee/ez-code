@@ -1,18 +1,192 @@
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import type { ReactNode } from "react";
-import { cn } from "../lib/utils";
+// One menu system for the whole app.
+//
+// A component describes its menu once, as a list of `MenuNode`s (see
+// menu-model.ts; builders for the app's targets live in lib/menus). The same
+// list feeds a visible "…" button (ActionMenu) and the right-click / long-press
+// / Shift+F10 menu (ContextMenuArea). Both render through `MenuBody`, so the
+// two look and behave identically.
+//
+// Wiring a component to both:
+//
+//   const items = useMemo(() => () => buildThingMenu(thing, actions), [thing, actions]);
+//   return (
+//     <ContextMenuArea items={items} header="Thing name">
+//       <div tabIndex={0} className="group data-[state=open]:bg-panel2">
+//         ...row content...
+//         <ActionMenu
+//           items={items}
+//           header="Thing name"
+//           trigger={<button type="button" aria-label="Thing name 메뉴"><MoreHorizontal size={13} /></button>}
+//         />
+//       </div>
+//     </ContextMenuArea>
+//   );
+//
+// `items` may be a function: it then runs only while the menu is open. The
+// context area adds `data-state="open"` to its child while the menu is shown,
+// so the row under the menu can stay highlighted. The browser's own menu is
+// kept inside text fields, the code editor, the terminal, on selected text,
+// inside elements marked `data-native-menu`, and for Shift + right-click.
+// Long-press follows the same guard. On a coarse pointer (touch) submenus are
+// listed inline so that they never cover their parent.
 
-export interface MenuEntry {
-  label: string;
-  icon?: ReactNode;
-  danger?: boolean;
-  disabled?: boolean;
-  shortcut?: string;
-  /** The entry for what is on screen now (announced as current). */
-  current?: boolean;
-  onSelect: () => void;
+import * as ContextMenu from "@radix-ui/react-context-menu";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Check, ChevronRight } from "lucide-react";
+import type { ElementType, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { cn } from "../lib/utils";
+import { isGroupLabel, isSubmenu, normalizeMenu, resolveMenu, type MenuEntry, type MenuNode, type MenuSource } from "./menu-model";
+
+export type { MenuEntry, MenuNode, MenuSource, MenuSubmenu } from "./menu-model";
+
+interface MenuParts {
+  Item: ElementType;
+  CheckboxItem: ElementType;
+  Separator: ElementType;
+  Label: ElementType;
+  Sub: ElementType;
+  SubTrigger: ElementType;
+  SubContent: ElementType;
+  Portal: ElementType;
 }
 
+const dropdownParts: MenuParts = {
+  Item: DropdownMenu.Item,
+  CheckboxItem: DropdownMenu.CheckboxItem,
+  Separator: DropdownMenu.Separator,
+  Label: DropdownMenu.Label,
+  Sub: DropdownMenu.Sub,
+  SubTrigger: DropdownMenu.SubTrigger,
+  SubContent: DropdownMenu.SubContent,
+  Portal: DropdownMenu.Portal,
+};
+
+const contextParts: MenuParts = {
+  Item: ContextMenu.Item,
+  CheckboxItem: ContextMenu.CheckboxItem,
+  Separator: ContextMenu.Separator,
+  Label: ContextMenu.Label,
+  Sub: ContextMenu.Sub,
+  SubTrigger: ContextMenu.SubTrigger,
+  SubContent: ContextMenu.SubContent,
+  Portal: ContextMenu.Portal,
+};
+
+const surface =
+  "ez-menu z-50 min-w-[188px] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg bg-panel border border-border2 shadow-xl p-1 text-[12.5px] text-text outline-none";
+
+/** True on a touch-first device, where rows are larger and a submenu has no room beside its parent. */
+function coarsePointer(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+}
+
+const itemBase =
+  "flex items-center gap-2 px-2.5 py-1.5 pointer-coarse:py-2.5 rounded-md cursor-pointer outline-none select-none data-[disabled]:cursor-default";
+
+const highlight = "data-[highlighted]:bg-panel3";
+
+function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
+  const flat = coarsePointer();
+  return (
+    <>
+      {nodes.map((node, idx) => {
+        if (node === "separator") return <parts.Separator key={`sep-${idx}`} className="my-1 h-px bg-border" />;
+        if (isGroupLabel(node)) {
+          return (
+            <parts.Label key={`grp-${idx}`} className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-faint">
+              {node.groupLabel}
+            </parts.Label>
+          );
+        }
+        if (isSubmenu(node)) {
+          if (flat) {
+            // Touch: the entries follow under the submenu's name, one tap each.
+            // A rule above the name and an indent below it keep the group from reading as a stray heading.
+            return (
+              <div key={`sub-${node.label}-${idx}`}>
+                {idx > 0 && nodes[idx - 1] !== "separator" && <parts.Separator className="my-1 h-px bg-border" />}
+                <parts.Label className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-faint">{node.label}</parts.Label>
+                {node.disabled && node.reason && <div className="px-2.5 pb-1 text-[11px] text-dim">{node.reason}</div>}
+                <div className="pl-2">
+                  <MenuBody parts={parts} nodes={node.items} />
+                </div>
+              </div>
+            );
+          }
+          return (
+            <parts.Sub key={`sub-${node.label}-${idx}`}>
+              <parts.SubTrigger
+                disabled={node.disabled}
+                title={node.disabled ? node.reason : undefined}
+                data-menu-id={node.id}
+                className={cn(itemBase, "text-text", highlight, "data-[state=open]:bg-panel3")}
+              >
+                {node.icon && <span className={cn("shrink-0 opacity-80", node.disabled && "opacity-40")}>{node.icon}</span>}
+                <span className="flex-1 min-w-0">
+                  <span className={cn("block truncate", node.disabled && "opacity-50")}>{node.label}</span>
+                  {node.disabled && node.reason && <span className="block text-[11px] text-dim whitespace-normal">{node.reason}</span>}
+                </span>
+                <ChevronRight size={12} className="shrink-0 text-faint" />
+              </parts.SubTrigger>
+              <parts.Portal>
+                <parts.SubContent sideOffset={4} alignOffset={-5} collisionPadding={8} className={cn(surface, "max-h-[min(70vh,420px)]")}>
+                  <MenuBody parts={parts} nodes={node.items} />
+                </parts.SubContent>
+              </parts.Portal>
+            </parts.Sub>
+          );
+        }
+        return <EntryRow key={`${node.id ?? node.label}-${idx}`} parts={parts} entry={node} />;
+      })}
+    </>
+  );
+}
+
+function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
+  // Key hints mean nothing on a touch screen; a status such as "보는 중" stays.
+  const hint = entry.shortcut && (entry.current || !coarsePointer()) ? entry.shortcut : undefined;
+  const toggle = entry.checked !== undefined;
+  const Row = toggle ? parts.CheckboxItem : parts.Item;
+  const props = toggle ? { checked: entry.checked, onCheckedChange: () => entry.onSelect() } : { onSelect: entry.onSelect };
+  return (
+    <Row
+      {...props}
+      disabled={entry.disabled}
+      title={entry.disabled ? entry.reason : undefined}
+      aria-current={entry.current ? "true" : undefined}
+      data-menu-id={entry.id}
+      className={cn(itemBase, entry.danger ? "text-danger data-[highlighted]:bg-danger/15" : cn("text-text", highlight))}
+    >
+      {/* A disabled entry dims its icon and name only: the reason stays at full strength. */}
+      {entry.icon && <span className={cn("shrink-0", entry.disabled ? "opacity-40" : "opacity-80")}>{entry.icon}</span>}
+      <span className="flex-1 min-w-0">
+        <span className={cn("block truncate", entry.disabled && "opacity-50")}>{entry.label}</span>
+        {entry.disabled && entry.reason && <span className="block text-[11px] text-dim whitespace-normal">{entry.reason}</span>}
+      </span>
+      {hint && <span className={cn("text-[11px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
+      {entry.checked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}
+    </Row>
+  );
+}
+
+function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
+  return (
+    <>
+      <parts.Label
+        title={typeof header === "string" ? header : undefined}
+        className="px-2.5 pt-1 pb-1.5 text-[11px] text-dim max-w-[280px] break-words"
+      >
+        {/* The clamp sits on an inner box: on a padded one the next line peeks out below the second. */}
+        <span className="line-clamp-2">{header}</span>
+      </parts.Label>
+      <parts.Separator className="my-1 h-px bg-border" />
+    </>
+  );
+}
+
+const menuLabel = (header: ReactNode) => (typeof header === "string" ? header : undefined);
+
+/** The "…" menu: the trigger is the button the caller supplies. */
 export function ActionMenu({
   trigger,
   items,
@@ -20,7 +194,7 @@ export function ActionMenu({
   header,
 }: {
   trigger: ReactNode;
-  items: (MenuEntry | "separator")[];
+  items: MenuSource;
   align?: "start" | "center" | "end";
   /** Read-only context shown above the entries (reachable without hover). */
   header?: ReactNode;
@@ -32,38 +206,108 @@ export function ActionMenu({
         <DropdownMenu.Content
           align={align}
           sideOffset={4}
-          className="z-50 min-w-[176px] max-h-[min(60vh,360px)] overflow-y-auto rounded-lg bg-panel border border-border2 shadow-xl p-1 text-[12.5px] text-text outline-none"
+          collisionPadding={8}
+          aria-label={menuLabel(header)}
+          className={cn(surface, "max-h-[min(var(--radix-dropdown-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-dropdown-menu-content-available-height)]")}
+          // The menu is portalled, but React events still bubble to the row it
+          // belongs to: keep a right-click or touch inside it from opening that row's own menu.
+          // A mouse press is left to bubble: Radix's document-level listeners (submenu
+          // and outside-press handling) must still see it.
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onPointerDown={(e) => {
+            if (e.pointerType !== "mouse") e.stopPropagation();
+          }}
         >
-          {header && (
-            <>
-              <DropdownMenu.Label className="px-2.5 pt-1 pb-1.5 text-[11px] text-dim max-w-[280px] break-words">{header}</DropdownMenu.Label>
-              <DropdownMenu.Separator className="my-1 h-px bg-border" />
-            </>
-          )}
-          {items.map((item, idx) =>
-            item === "separator" ? (
-              <DropdownMenu.Separator key={`sep-${idx}`} className="my-1 h-px bg-border" />
-            ) : (
-              <DropdownMenu.Item
-                key={item.label + idx}
-                disabled={item.disabled}
-                aria-current={item.current ? "true" : undefined}
-                onSelect={item.onSelect}
-                className={cn(
-                  "flex items-center gap-2 px-2.5 py-1.5 rounded-md cursor-pointer outline-none select-none data-[disabled]:opacity-40 data-[disabled]:cursor-default",
-                  item.danger
-                    ? "text-danger data-[highlighted]:bg-danger/15"
-                    : "text-text data-[highlighted]:bg-panel2",
-                )}
-              >
-                {item.icon && <span className="shrink-0 opacity-80">{item.icon}</span>}
-                <span className="flex-1 truncate">{item.label}</span>
-                {item.shortcut && <span className="text-[11px] font-mono text-faint">{item.shortcut}</span>}
-              </DropdownMenu.Item>
-            ),
-          )}
+          {header && <Header parts={dropdownParts} header={header} />}
+          <MenuBody parts={dropdownParts} nodes={normalizeMenu(resolveMenu(items))} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  );
+}
+
+const NATIVE_SELECTOR =
+  'input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor, .xterm, [data-native-menu]';
+
+// The keyboard menu key (and Shift+F10) arrives as a `contextmenu` event whose
+// pointer fields differ between browsers (button 0 in Chromium, 2 with the
+// shift flag in Firefox). The key press itself is the reliable signal, so it is
+// recorded and a contextmenu right after it counts as keyboard-made.
+const KEYBOARD_MENU_WINDOW_MS = 400;
+let lastMenuKeyAt = -Infinity;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) lastMenuKeyAt = performance.now();
+    },
+    true,
+  );
+}
+const madeByKeyboard = () => performance.now() - lastMenuKeyAt < KEYBOARD_MENU_WINDOW_MS;
+
+/** True when the browser's own menu must stay (copy/paste, spell check, ...). */
+export function keepsNativeMenu(e: ReactMouseEvent): boolean {
+  // Shift + right-click is the user's way to the native menu; the keyboard
+  // menu key (even with Shift held, as in Shift+F10) is ours.
+  if (e.shiftKey && !madeByKeyboard()) return true;
+  return insideNativeMenuArea(e.target) || selectedTextAt(e.target);
+}
+
+function insideNativeMenuArea(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(NATIVE_SELECTOR));
+}
+
+function selectedTextAt(target: EventTarget | null): boolean {
+  const sel = window.getSelection();
+  return Boolean(sel && !sel.isCollapsed && target instanceof Node && sel.toString().trim() !== "" && sel.containsNode(target, true));
+}
+
+/**
+ * Makes its single child open `items` on right-click, long-press and the
+ * keyboard menu key. The child must be a DOM element that takes a ref.
+ */
+export function ContextMenuArea({
+  items,
+  header,
+  children,
+  disabled,
+}: {
+  items: MenuSource;
+  header?: ReactNode;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger
+        asChild
+        disabled={disabled}
+        // Stopping it here, before Radix's own handler, leaves the browser menu alone.
+        onContextMenuCapture={(e: ReactMouseEvent) => {
+          if (keepsNativeMenu(e)) e.stopPropagation();
+        }}
+        // Long-press opens the menu from a timer started on pointer down, which
+        // never passes through the guard above: apply the same rule to touch and pen.
+        onPointerDownCapture={(e: ReactPointerEvent) => {
+          if (e.pointerType !== "mouse" && insideNativeMenuArea(e.target)) e.stopPropagation();
+        }}
+      >
+        {children}
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content
+          collisionPadding={8}
+          aria-label={menuLabel(header)}
+          className={cn(surface, "max-h-[min(var(--radix-context-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-context-menu-content-available-height)]")}
+        >
+          {header && <Header parts={contextParts} header={header} />}
+          <MenuBody parts={contextParts} nodes={normalizeMenu(resolveMenu(items))} />
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   );
 }

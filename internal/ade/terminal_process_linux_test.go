@@ -35,18 +35,32 @@ type terminalProcessFixture struct {
 	err     error
 }
 
-func startTerminalFixture(t *testing.T, workspace string) *terminalProcessFixture {
-	t.Helper()
+func terminalHelperCommand(home string) *exec.Cmd {
 	command := exec.Command(os.Args[0], "-test.run=^TestTerminalPrivateHelper$")
 	command.Env = []string{
-		"EZ_TERMINAL_PRIVATE_HELPER_TEST=1", "HOME=" + workspace,
+		"EZ_TERMINAL_PRIVATE_HELPER_TEST=1", "HOME=" + home,
 		"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "GORACE=atexit_sleep_ms=0", "SHOULD_NOT_REACH_SHELL=fixture-secret",
 	}
 	command.Stderr = os.Stderr
-	process, err := startWorkspacePTYCommand(Workspace{Directory: workspace}, 100, 30, command)
+	return command
+}
+
+func startTerminalFixture(t *testing.T, workspace string) *terminalProcessFixture {
+	t.Helper()
+	return startTerminalFixtureIn(t, workspace, "")
+}
+
+func startTerminalFixtureIn(t *testing.T, workspace, cwd string) *terminalProcessFixture {
+	t.Helper()
+	process, err := startWorkspacePTYCommand(Workspace{Directory: workspace}, cwd, 100, 30, terminalHelperCommand(workspace))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return watchTerminalFixture(t, process)
+}
+
+func watchTerminalFixture(t *testing.T, process terminalProcess) *terminalProcessFixture {
+	t.Helper()
 	f := &terminalProcessFixture{terminalProcess: process, readEnd: make(chan struct{}), waitEnd: make(chan struct{})}
 	go func() {
 		defer close(f.readEnd)

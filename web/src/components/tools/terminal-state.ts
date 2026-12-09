@@ -4,6 +4,8 @@ export interface TerminalRecord {
   status: string;
   exitCode?: number;
   created?: number;
+  /** Folder the shell started in, relative to the workspace ("" = its root). Absent on an older Daemon. */
+  cwd?: string;
 }
 
 export type TerminalPhase = "running" | "closing" | "exited" | "failed";
@@ -117,6 +119,38 @@ export function removeTerminal(view: TerminalView, id: string): TerminalView {
   };
 }
 
+// List answers can arrive out of order (the reload when the panel is shown can land
+// after the one that followed a creation). Only the latest request may replace the view.
+export function latestRequests(): { begin: () => number; isLatest: (request: number) => boolean } {
+  let latest = 0;
+  return { begin: () => ++latest, isLatest: (request) => request === latest };
+}
+
 export function replaceTerminals(view: TerminalView, list: TerminalRecord[]): TerminalView {
   return { terminals: list, activeId: list.some((terminal) => terminal.id === view.activeId) ? view.activeId : list[0]?.id ?? "" };
+}
+
+/**
+ * A restart that asked for the old folder falls back to the workspace root
+ * only when the Daemon says that folder is gone (404 with its own message) or
+ * no longer acceptable (400 with its own message, e.g. it became a symlink).
+ * A bare 404 (unknown workspace or session), the older Daemon's 400 for an
+ * unknown field and every other refusal are final.
+ */
+export function shouldRetryAtRoot(cwd: string, error: { status?: number; message?: string } | unknown): boolean {
+  if (!cwd || typeof error !== "object" || error === null) return false;
+  const { status, message } = error as { status?: number; message?: string };
+  if (typeof message !== "string") return false;
+  if (status === 404) return message.includes("폴더를 찾을 수 없습니다");
+  return status === 400 && message.includes("터미널을 열 폴더를 확인하세요");
+}
+
+/** What "다른 터미널 닫기" tells the user before it closes `others` (positions come from `all`). */
+export function closeOthersDescription(all: TerminalRecord[], others: TerminalRecord[]): string {
+  const running = others.filter((t) => !isEnded(t));
+  const ended = others.length - running.length;
+  if (running.length === 0) return `종료된 터미널 ${others.length}개를 닫습니다.`;
+  const names = running.map((t) => all.indexOf(t) + 1).join(", ");
+  const base = `터미널 ${names}에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.`;
+  return ended > 0 ? `${base} 종료된 터미널 ${ended}개도 함께 닫습니다.` : base;
 }

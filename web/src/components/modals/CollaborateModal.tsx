@@ -6,11 +6,10 @@ import { cn } from "../../lib/utils";
 import { newRequestID } from "../../request-id";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
-import { useUI } from "../../store/ui-store";
+import { useUI, type CollabAction } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
 
-type CollabAction = "review" | "compare" | "handoff" | "worktree";
 
 export function CollaborateModal() {
   const sessionKey = useUI((s) => s.collaborateSessionKey);
@@ -46,7 +45,7 @@ export function CollaborateModal() {
     setTargetModel(def?.defaultModel || def?.models[0] || "");
     setBranchName(`feat/parallel-${Math.random().toString(36).slice(2, 6)}`);
     setPromptText("");
-    setAction("review");
+    setAction(useUI.getState().collaborateAction);
   }, [sessionKey]);
 
   const provider = available.find((p) => p.id === targetProvider) ?? available[0];

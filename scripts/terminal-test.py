@@ -157,10 +157,47 @@ def main():
         assert api(base)["items"] == []
         api("/api/projects/" + project, method="DELETE")
         assert (directory / "cwd").is_file()
+    terminal_cwd()
     assert before == identities()
     print(
-        "Two real project PTYs maintained identity, completed during SIGKILL outage and replayed separate bytes and exit codes."
+        "Two real project PTYs maintained identity, completed during SIGKILL outage and replayed separate bytes and exit codes;"
+        " a new PTY started in a hostile-named workspace folder and an escaping folder was refused."
     )
+
+
+def terminal_cwd():
+    """Start a PTY in a workspace folder by request field; the path is never typed."""
+    directory = ROOT / "test-workspaces" / "pty-cwd"
+    project = api("/api/projects/new", {"directory": str(directory)})
+    base = f"/api/workspaces/{project['workspaces'][0]['id']}/terminals"
+    name = "it's a\\back slash"
+    nested = directory / "nested" / name
+    nested.mkdir(parents=True)
+    (directory / "outside-link").symlink_to(ROOT)
+    cwd = "nested/" + name
+    term = api(base, {"cols": 80, "rows": 24, "cwd": cwd})
+    assert term["cwd"] == cwd
+    assert [t["cwd"] for t in gateway_json(base)["items"]] == [cwd]
+    path = base + "/" + term["id"]
+    api(
+        path + "/input",
+        {
+            "epoch": term["epoch"],
+            "data": base64.b64encode(b"pwd -P > here; exit 0\n").decode(),
+        },
+    )
+    output, code = terminal_output(path, term["epoch"])
+    assert code == 0, output
+    assert (nested / "here").read_text() == str(nested.resolve()) + "\n"
+    api(path + "?" + urlencode({"epoch": term["epoch"]}), method="DELETE")
+    for escape in ("../..", "/tmp", "outside-link", "nested/../.."):
+        status, reason = daemon_request(base, {"cwd": escape})
+        assert status == 400 and "터미널을 열 폴더" in reason.decode(), (
+            escape,
+            status,
+        )
+    assert api(base)["items"] == []
+    api("/api/projects/" + project["id"], method="DELETE")
 
 
 if __name__ == "__main__":

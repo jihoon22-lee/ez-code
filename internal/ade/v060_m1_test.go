@@ -98,7 +98,7 @@ func TestM1RemoveSessionClearsLiveReasoning(t *testing.T) {
 func TestM1TerminalRegistrySpawnDoesNotBlockList(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	reg := newTerminalRegistry("ep", func(ws Workspace, cols, rows uint16) (terminalProcess, error) {
+	reg := newTerminalRegistry("ep", func(ws Workspace, _ string, cols, rows uint16) (terminalProcess, error) {
 		close(entered)
 		<-release
 		return nil, errTerminalClosed
@@ -107,7 +107,7 @@ func TestM1TerminalRegistrySpawnDoesNotBlockList(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, _ = reg.start("prj", Workspace{ID: "ws1", Directory: t.TempDir()}, "", 80, 24)
+		_, _ = reg.start("prj", Workspace{ID: "ws1", Directory: t.TempDir()}, "", "", 80, 24)
 	}()
 	<-entered
 	// List must return immediately even while spawn is blocked.

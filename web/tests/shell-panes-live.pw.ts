@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
+import { PANE_TERMS } from "../src/lib/pane-terms";
 
 function controlModel(action: "hold" | "release") {
   execFileSync("python3", ["-c",
@@ -252,13 +253,13 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await expect(right.locator(`[data-session-key="${d}"]`)).toBeVisible();
   await expect(left.locator(`[data-session-key="${kid2}"]`)).toBeVisible();
 
-  // "패널 닫기" merges the pane's tabs into the other one; an unsent draft
+  // "분할 해제 (탭 유지)" merges the pane's tabs into the other one; an unsent draft
   // (kept per session key) survives the move.
   await right.locator(`[data-session-key="${d}"] textarea`).fill("패널을 닫아도 남는 초안");
   // It lives in the ⋯ menu (no look-alike icon next to the tools toggle).
-  await expect(right.getByRole("button", { name: /패널 닫기/ })).toHaveCount(0);
+  await expect(right.getByRole("button", { name: new RegExp(PANE_TERMS.closeSplit.split(" ")[0]) })).toHaveCount(0);
   await right.getByRole("button", { name: "탭 작업" }).click();
-  await page.getByRole("menuitem", { name: /패널 닫기/ }).click();
+  await page.getByRole("menuitem", { name: new RegExp(PANE_TERMS.closeSplit.split(" ")[0]) }).click();
   await expect(right).toHaveCount(0);
   const single = page.getByRole("group", { name: "세션 패널" });
   await expect(tabs(single)).toHaveCount(3);
@@ -267,7 +268,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   await tabs(single).filter({ hasText: "라우트 검토" }).click();
 
   // "옆으로 분할" moves the active tab into a new right pane.
-  await single.getByRole("button", { name: "옆으로 분할" }).click();
+  await single.getByRole("button", { name: PANE_TERMS.splitBeside }).click();
   await expect(right).toBeVisible();
   await expect(tabs(left)).toHaveCount(2);
   await expect(tabs(right)).toHaveCount(1);
