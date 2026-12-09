@@ -146,6 +146,15 @@ export interface Message {
   truncated?: boolean;
   unverified?: boolean;
   parts?: ConversationPart[];
+  /** Client only: render key kept from the optimistic bubble to the canonical message. */
+  clientKey?: string;
+  /** Client only: delivery state of a prompt that is not in canonical history yet. */
+  pending?: "sending" | "accepted" | "uncertain" | "failed";
+  pendingSteer?: boolean;
+  pendingError?: string;
+  pendingStale?: boolean;
+  /** Client only: a live assistant message that opens a new turn. */
+  turnStart?: boolean;
 }
 
 export interface AttentionCondition {

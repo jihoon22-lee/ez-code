@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -90,5 +91,165 @@ func TestPromptReceiptReservationSurvivesConcurrentLostResponses(t *testing.T) {
 	}
 	if writes.Load() != 1 {
 		t.Fatal("Native writes after reopen", writes.Load())
+	}
+}
+
+// fenceTestSetup is a provider whose Native records POSTs and answers 502
+// (the receipt stays uncertain) and 404 to reads.
+func fenceTestSetup(t *testing.T) (*State, *Provider, Session, *atomic.Int32) {
+	t.Helper()
+	var writes atomic.Int32
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			writes.Add(1)
+			w.WriteHeader(502)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(native.Close)
+	p := &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", epoch: "first", client: native.Client(), address: native.URL}
+	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err := initCheckpoints(s.registry.db); err != nil {
+		t.Fatal(err)
+	}
+	p.workspace = initTestGitRepo(t)
+	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
+	row := Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}
+	return s, p, row, &writes
+}
+
+func TestPromptReceiptFenceBlocksLateOriginal(t *testing.T) {
+	s, p, row, writes := fenceTestSetup(t)
+	ctx := context.Background()
+	id := token()[:32]
+	rec, err := s.abandonPromptReceipt(ctx, p, row, id)
+	if err != nil || rec.Status != "abandoned" || rec.Message != "" {
+		t.Fatalf("fence: %+v %v", rec, err)
+	}
+	// Idempotent: a repeated abandon reports the same fence.
+	if again, err := s.abandonPromptReceipt(ctx, p, row, id); err != nil || again.Status != "abandoned" {
+		t.Fatalf("repeat fence: %+v %v", again, err)
+	}
+	// The original POST arrives late: it must never reach Native.
+	if _, err := s.submitIdentifiedPrompt(ctx, p, row, id, "hello"); !errors.Is(err, errPromptConflict) {
+		t.Fatal("late original after fence", err)
+	}
+	if writes.Load() != 0 {
+		t.Fatal("Native writes after fence", writes.Load())
+	}
+	// The receipt reads as abandoned, never as a message ID.
+	got, err := findPromptReceipt(ctx, s.registry.db, id, mustBinding(t, p, row))
+	if err != nil || got.Status != "abandoned" || got.Message != "" {
+		t.Fatalf("fenced receipt: %+v %v", got, err)
+	}
+}
+
+func mustBinding(t *testing.T, p *Provider, row Session) string {
+	t.Helper()
+	binding, err := promptBinding(p, row.Native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return binding
+}
+
+func TestPromptReceiptFenceReturnsExistingReceipt(t *testing.T) {
+	s, p, row, writes := fenceTestSetup(t)
+	ctx := context.Background()
+	id := token()[:32]
+	sent, err := s.submitIdentifiedPrompt(ctx, p, row, id, "hello")
+	if err != nil || sent.Status != "uncertain" {
+		t.Fatalf("submit: %+v %v", sent, err)
+	}
+	rec, err := s.abandonPromptReceipt(ctx, p, row, id)
+	if err != nil || rec.Status != "uncertain" || rec.Message != sent.Message {
+		t.Fatalf("fence over uncertain receipt: %+v %v", rec, err)
+	}
+	if err := sent.settle(ctx, s.registry.db, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = s.abandonPromptReceipt(ctx, p, row, id)
+	if err != nil || rec.Status != "accepted" || rec.Message != sent.Message {
+		t.Fatalf("fence over accepted receipt: %+v %v", rec, err)
+	}
+	var hash, status string
+	if err := s.registry.db.QueryRow("SELECT body_hash,status FROM prompt_receipts WHERE request_id=?", id).Scan(&hash, &status); err != nil || hash != handoffDigest("hello") || status != "accepted" {
+		t.Fatalf("fence changed the receipt: %q %q %v", hash, status, err)
+	}
+	// Replaying the original still works and does not dispatch again.
+	if again, err := s.submitIdentifiedPrompt(ctx, p, row, id, "hello"); err != nil || again.Status != "accepted" {
+		t.Fatalf("replay: %+v %v", again, err)
+	}
+	if writes.Load() != 1 {
+		t.Fatal("Native writes", writes.Load())
+	}
+}
+
+func TestPromptReceiptFenceRacesOriginal(t *testing.T) {
+	s, p, row, writes := fenceTestSetup(t)
+	ctx := context.Background()
+	for i := range 24 {
+		id := token()[:32]
+		before := writes.Load()
+		var sent, fenced promptReceipt
+		var sendErr, fenceErr error
+		var race sync.WaitGroup
+		race.Go(func() { sent, sendErr = s.submitIdentifiedPrompt(ctx, p, row, id, "hello") })
+		race.Go(func() { fenced, fenceErr = s.abandonPromptReceipt(ctx, p, row, id) })
+		race.Wait()
+		if fenceErr != nil {
+			t.Fatal(i, fenceErr)
+		}
+		dispatched := writes.Load() - before
+		switch fenced.Status {
+		case "abandoned":
+			if !errors.Is(sendErr, errPromptConflict) || dispatched != 0 {
+				t.Fatalf("%d: fence won but original %+v %v dispatched %d", i, sent, sendErr, dispatched)
+			}
+		case "uncertain", "accepted":
+			if sendErr != nil || fenced.Message != sent.Message || dispatched != 1 {
+				t.Fatalf("%d: original won but %+v / %+v %v dispatched %d", i, fenced, sent, sendErr, dispatched)
+			}
+		default:
+			t.Fatalf("%d: unexpected fence result %+v", i, fenced)
+		}
+	}
+}
+
+func TestPromptReceiptAbandonRoute(t *testing.T) {
+	s, p, row, _ := fenceTestSetup(t)
+	other := Session{Key: "one~ses_2", Native: "ses_2", Project: p.projectID, Workspace: p.workspaceID}
+	lookup := func(w http.ResponseWriter, r *http.Request) (Session, *Provider) {
+		switch r.PathValue("key") {
+		case row.Key:
+			return row, p
+		case other.Key:
+			return other, p
+		}
+		http.NotFound(w, r)
+		return Session{}, nil
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/sessions/{key}/prompt-receipts/{id}/abandon", s.abandonPromptReceiptRoute(lookup))
+	call := func(key, id string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/sessions/"+key+"/prompt-receipts/"+id+"/abandon", nil))
+		return w
+	}
+	id := token()[:32]
+	if w := call(row.Key, "not-an-id"); w.Code != 400 {
+		t.Fatal("invalid id", w.Code)
+	}
+	if w := call("one~missing", id); w.Code != 404 {
+		t.Fatal("unknown session", w.Code)
+	}
+	w := call(row.Key, id)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"abandoned"`) {
+		t.Fatal("fence", w.Code, w.Body.String())
+	}
+	// The same request ID belongs to another session: no access to it.
+	if w := call(other.Key, id); w.Code != 409 {
+		t.Fatal("foreign session", w.Code, w.Body.String())
 	}
 }

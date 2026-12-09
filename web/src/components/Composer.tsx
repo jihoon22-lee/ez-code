@@ -14,11 +14,23 @@ import {
   Zap,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import { buildNativePromptBody, buildQueueMutation, parseQueueResponse } from "../lib/contracts";
+import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
 import { useAppStore } from "../store/app-store";
+import {
+  beginPrompt,
+  checkFailed,
+  discardPending,
+  getPendingPrompts,
+  onPendingChange,
+  promptParts,
+  retryPrompt,
+  submitPrompt,
+  wasResolved,
+  type PromptPayload,
+} from "../store/pending-prompts";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
@@ -42,10 +54,16 @@ interface WorkspaceCatalog {
 export function Composer({
   session,
   provider,
+  transcriptUserIds,
+  onSending,
   onSent,
 }: {
   session: Session;
   provider?: Provider;
+  /** Canonical user message IDs shown when a prompt is sent. */
+  transcriptUserIds?: () => string[];
+  /** Called synchronously when the instant bubble is added. */
+  onSending?: () => void;
   onSent?: () => void;
 }) {
   const generation = useAppStore((s) => s.generation);
@@ -176,6 +194,31 @@ export function Composer({
   useEffect(() => {
     void refreshQueue();
   }, [refreshQueue, session.status]);
+
+  // A failed bubble restores the draft; once it is re-sent from the bubble,
+  // clear what was restored if the user has not changed it.
+  const restoredRef = useRef<{
+    key: string;
+    draft: string;
+    attachments: AttachedFile[];
+    references: typeof references;
+  } | null>(null);
+  useEffect(() => {
+    restoredRef.current = null;
+    return onPendingChange(session.key, () => {
+      const restored = restoredRef.current;
+      if (!restored) return;
+      const entry = getPendingPrompts(session.key).pending.find((p) => p.key === restored.key);
+      if (entry?.state === "failed") return;
+      restoredRef.current = null;
+      // Discarded by the user: keep the restored draft for editing. Resolved
+      // (its message reached history) or re-sent: clear it if unchanged.
+      if (!entry && !wasResolved(session.key, restored.key)) return;
+      if (useUI.getState().drafts[session.key] === restored.draft) clearDraft(session.key);
+      setAttachments((prev) => (prev === restored.attachments ? [] : prev));
+      setReferences((prev) => (prev === restored.references ? [] : prev));
+    });
+  }, [session.key, clearDraft]);
 
   // Compute autocomplete suggestions (with smart server file hits + @git-diff / @terminal context chips)
   const acItems = useMemo(() => {
@@ -329,9 +372,57 @@ export function Composer({
     const pendingRefs = references;
     if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
     setSubmitting(true);
+    // The unchanged draft restored from a failed bubble is that bubble's
+    // prompt: send it again through the bubble (same request ID), never twice.
+    const restored = restoredRef.current;
+    const restoredEntry = restored
+      ? getPendingPrompts(session.key).pending.find((p) => p.key === restored.key)
+      : undefined;
+    const resend =
+      restored && restoredEntry?.state === "failed" && draft === restored.draft &&
+      pendingAttachments === restored.attachments && pendingRefs === restored.references;
     try {
+      if (resend && !(running && runningSendMode === "queue")) {
+        restoredRef.current = null;
+        clearDraft(session.key);
+        setAttachments([]);
+        setReferences([]);
+        onSending?.();
+        try {
+          await retryPrompt(restored.key, { session, epoch: provider.epoch, generation }, running);
+        } catch (err) {
+          if (!useUI.getState().drafts[session.key]) setDraft(session.key, restored.draft);
+          setAttachments((prev) => (prev.length === 0 ? restored.attachments : prev));
+          setReferences((prev) => (prev.length === 0 ? restored.references : prev));
+          restoredRef.current = restored;
+          throw err;
+        }
+        onSent?.();
+        return;
+      }
       // Queue mode while running
       if (running && runningSendMode === "queue") {
+        // Queueing the text of a prompt that may already have reached the
+        // Daemon would run it twice: check the stored receipt first.
+        if (resend) {
+          const check = await checkFailed(session.key, restored.key);
+          if (check !== "absent") {
+            if (check === "stored") {
+              restoredRef.current = null;
+              clearDraft(session.key);
+              setAttachments([]);
+              setReferences([]);
+              toast("이미 전달된 메시지입니다", "info");
+            } else {
+              toast(
+                "전송 상태를 확인할 수 없습니다",
+                "error",
+                "대기열에 넣지 않았습니다. 대화의 실패한 메시지에서 '다시 시도'를 사용하세요.",
+              );
+            }
+            return;
+          }
+        }
         if (pendingAttachments.length > 0) {
           toast("실행 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
           return;
@@ -360,6 +451,11 @@ export function Composer({
           throw err;
         }
         await refreshQueue();
+        // Queued instead of re-sent: the failed bubble would be a duplicate.
+        if (resend) {
+          restoredRef.current = null;
+          discardPending(session.key, restored.key);
+        }
         toast("대기열에 추가했습니다", "info");
         return;
       }
@@ -381,24 +477,30 @@ export function Composer({
       setAttachments([]);
       setReferences([]);
 
-      // Standard prompt or Steer while running
-      const body = buildNativePromptBody({
+      // Standard prompt or Steer while running: the bubble shows before the POST.
+      const payload: PromptPayload = {
         text: promptText,
-        requestId: requestId(),
-        session,
-        epoch: provider.epoch,
-        generation,
         attachments: pendingAttachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
         references: refsToSend,
         delivery: running && runningSendMode === "steer" ? "steer" : undefined,
+      };
+      const key = beginPrompt(session.key, {
+        text,
+        payload,
+        parts: promptParts(payload, (i) => pendingAttachments[i]?.previewUrl),
+        steer: running,
+        command: refsToSend.some((r) => r.kind === "command"),
+        baselineUserIds: transcriptUserIds?.() ?? [],
       });
+      onSending?.();
       try {
-        await api(`/api/sessions/${encodeURIComponent(session.key)}/prompt`, { method: "POST", body });
+        await submitPrompt(key, { session, epoch: provider.epoch, generation });
       } catch (err) {
         // Restore draft/attachments only if the user hasn't started typing a new message
         if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
         setAttachments((prev) => (prev.length === 0 ? pendingAttachments : prev));
         setReferences((prev) => (prev.length === 0 ? pendingRefs : prev));
+        restoredRef.current = { key, draft: sentDraft, attachments: pendingAttachments, references: pendingRefs };
         throw err;
       }
       onSent?.();

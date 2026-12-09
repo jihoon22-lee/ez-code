@@ -1,0 +1,339 @@
+import { describe, expect, it } from "vitest";
+import { ApiError } from "../lib/api";
+import type { Message } from "../lib/types";
+import { createPendingStore, type PendingDeps } from "./pending-prompts";
+
+type Call = { url: string; method: string; body?: Record<string, unknown> };
+type Responder = (call: Call) => unknown;
+
+function harness(responders: Responder[]) {
+  const calls: Call[] = [];
+  const sleeps: number[] = [];
+  let ids = 0;
+  let seq = 100;
+  const deps: PendingDeps = {
+    async request<T>(url: string, options?: { method?: string; body?: unknown }) {
+      const call = { url, method: options?.method ?? "GET", body: options?.body as Record<string, unknown> | undefined };
+      calls.push(call);
+      const next = responders.shift();
+      if (!next) throw new Error(`unexpected request ${call.method} ${url}`);
+      return next(call) as T;
+    },
+    async sleep(ms: number) {
+      sleeps.push(ms);
+    },
+    newId: () => `req${++ids}`,
+    nextSeq: () => ++seq,
+  };
+  const store = createPendingStore(deps);
+  return { store, calls, sleeps };
+}
+
+const target = { session: { key: "s1", project: "p", workspace: "w" }, epoch: "e", generation: "g" };
+const payload = { text: "안녕", attachments: [], references: [] };
+
+function begin(store: ReturnType<typeof createPendingStore>, extra: Partial<Parameters<ReturnType<typeof createPendingStore>["beginPrompt"]>[1]> = {}) {
+  return store.beginPrompt("s1", { text: "안녕", payload, parts: [], steer: false, command: false, baselineUserIds: [], ...extra });
+}
+
+const entry = (store: ReturnType<typeof createPendingStore>, key: string) => store.read("s1").pending.find((p) => p.key === key);
+const throwing = (err: unknown): Responder => () => { throw err; };
+
+describe("pending prompt store", () => {
+  it("records an accepted receipt", async () => {
+    const { store, calls } = harness([() => ({ requestID: "req1", messageID: "msg_1", status: "accepted" })]);
+    const key = begin(store);
+    expect(entry(store, key)).toMatchObject({ state: "sending", requestId: "req1", seq: 101 });
+    await store.submitPrompt(key, target);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+    expect(calls[0]).toMatchObject({ url: "/api/sessions/s1/prompt", method: "POST" });
+    expect(calls[0].body).toMatchObject({ requestId: "req1", text: "안녕" });
+  });
+
+  it("marks a rejected receipt as a definite failure and mints a new ID on retry", async () => {
+    const { store, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "rejected" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "definite" });
+    await store.retryPrompt(key, target, false);
+    expect(calls[1].body).toMatchObject({ requestId: "req2" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_2", requestId: "req2" });
+  });
+
+  it("treats a 4xx answer as definite without a receipt lookup", async () => {
+    const { store, calls } = harness([throwing(new ApiError(409, "Provider 상태가 변경되었습니다."))]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    expect(calls).toHaveLength(1);
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "definite", error: "Provider 상태가 변경되었습니다." });
+  });
+
+  it("adopts the stored receipt when the response was lost", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "서버와 연결할 수 없습니다.")),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    expect(calls[1]).toMatchObject({ url: "/api/sessions/s1/prompt-receipts/req1", method: "GET" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+  });
+
+  it("mints a new ID only after the fence answers abandoned", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(502, "Bad Gateway")),
+      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req1", status: "abandoned" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate" });
+    await store.retryPrompt(key, { ...target, generation: "g2" }, false);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/sessions/s1/prompt",
+      "GET /api/sessions/s1/prompt-receipts/req1",
+      "POST /api/sessions/s1/prompt-receipts/req1/abandon",
+      "POST /api/sessions/s1/prompt",
+    ]);
+    // A genuinely new request ID carries the current epoch/generation.
+    expect(calls[3].body).toMatchObject({ requestId: "req2", generation: "g2" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102 });
+  });
+
+  it("does not treat a plain unseen read as grounds for a new ID", async () => {
+    // The original POST may still be on its way to the receipt INSERT.
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", status: "unseen" }),
+      throwing(new ApiError(0, "offline")), // fence call fails: same ID
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req1"]);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req1" });
+  });
+
+  it("adopts the receipt the fence finds instead of sending again", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+    expect(calls.filter((c) => c.url.endsWith("/prompt"))).toHaveLength(1);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "req1" });
+  });
+
+  it("mints a new ID when the fence finds a rejected receipt", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "rejected" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+    expect(calls[3].body).toMatchObject({ requestId: "req2" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2" });
+  });
+
+  it("falls back to the receipt read on a Daemon without the fence", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(404, "404 page not found")), // old Daemon: no abandon route
+      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    expect(calls.map((c) => `${c.method} ${c.url}`).slice(2)).toEqual([
+      "POST /api/sessions/s1/prompt-receipts/req1/abandon",
+      "GET /api/sessions/s1/prompt-receipts/req1",
+      "POST /api/sessions/s1/prompt",
+    ]);
+    expect(calls[4].body).toMatchObject({ requestId: "req2" });
+  });
+
+  it("resends the identical first body with the same ID while the receipt cannot be read", async () => {
+    const down = new ApiError(0, "서버와 연결할 수 없습니다.");
+    const { store, calls } = harness([
+      throwing(down), // first POST: stored on the Daemon, response lost
+      throwing(down), // receipt lookup fails (Daemon restarting)
+      throwing(down), // retry: fence call fails
+      throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")), // same-ID resend rejected by pre-checks
+      throwing(down), // lookup after the failed resend fails too
+      throwing(down), // retry: fence call fails again
+      throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")),
+      throwing(down),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // retry: the fence finds the receipt
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    const restarted = { ...target, epoch: "e2", generation: "g2" };
+    await expect(store.retryPrompt(key, restarted, false)).rejects.toBeInstanceOf(ApiError);
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+    // A 4xx on a repeated POST says nothing about the first attempt.
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "req1" });
+    await expect(store.retryPrompt(key, restarted, false)).rejects.toBeInstanceOf(ApiError);
+    expect(entry(store, key)).toMatchObject({ failure: "indeterminate", requestId: "req1" });
+    await store.retryPrompt(key, restarted, false);
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req1", "req1"]);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect(posts[2].body).toEqual(posts[0].body);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "req1" });
+  });
+
+  it("fences a failed prompt before it may be queued", async () => {
+    const down = new ApiError(0, "offline");
+    const { store, calls } = harness([
+      throwing(down),
+      throwing(down), // submit: lookup fails → indeterminate
+      throwing(down), // check: fence call fails → unknown, keep the bubble
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // check: the fence finds it → adopt
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await store.checkFailed("s1", key)).toBe("unknown");
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate" });
+    expect(await store.checkFailed("s1", key)).toBe("stored");
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+    expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
+
+    // A plain unseen read is not enough; only the fence's answer is.
+    const second = harness([throwing(down), () => ({ requestID: "req1", status: "unseen" }), () => ({ requestID: "req1", status: "abandoned" })]);
+    const k2 = begin(second.store);
+    await expect(second.store.submitPrompt(k2, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await second.store.checkFailed("s1", k2)).toBe("absent");
+    expect(second.calls[2].url).toBe("/api/sessions/s1/prompt-receipts/req1/abandon");
+
+    // Old Daemon without the fence: the receipt read decides.
+    const old = harness([
+      throwing(down),
+      throwing(down),
+      throwing(new ApiError(405, "Method Not Allowed")),
+      () => ({ requestID: "req1", status: "unseen" }),
+    ]);
+    const k4 = begin(old.store);
+    await expect(old.store.submitPrompt(k4, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await old.store.checkFailed("s1", k4)).toBe("absent");
+
+    const definite = harness([throwing(new ApiError(409, "conflict"))]);
+    const k3 = begin(definite.store);
+    await expect(definite.store.submitPrompt(k3, target)).rejects.toBeInstanceOf(ApiError);
+    expect(await definite.store.checkFailed("s1", k3)).toBe("absent");
+    expect(definite.calls).toHaveLength(1);
+  });
+
+  it("does not POST again on retry when the lost request was stored after all", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate" });
+    await store.retryPrompt(key, target, false);
+    expect(calls.filter((c) => c.url.endsWith("/prompt"))).toHaveLength(1);
+    await store.settled();
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+  });
+
+  it("drops an idle steer delivery only after the old ID is fenced", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req1", status: "abandoned" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store, { steer: true, payload: { ...payload, delivery: "steer" } });
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await store.retryPrompt(key, target, false);
+    const native = (calls[3].body as { native?: unknown }).native;
+    expect(calls[3].body).toMatchObject({ requestId: "req2" });
+    expect(native).toBeUndefined();
+    expect(entry(store, key)).toMatchObject({ state: "accepted", steer: false });
+  });
+
+  it("polls an uncertain receipt with backoff and stops after the budget", async () => {
+    const { store, sleeps, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      ...Array.from({ length: 5 }, () => () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" })),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(sleeps).toEqual([800, 1600, 3200, 6400, 12800]);
+    expect(calls).toHaveLength(6);
+    expect(entry(store, key)).toMatchObject({ state: "uncertain" });
+  });
+
+  it("settles an uncertain receipt from polling", async () => {
+    const { store, sleeps } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(sleeps).toEqual([800, 1600]);
+    expect(entry(store, key)).toMatchObject({ state: "accepted" });
+  });
+
+  it("reconciles against history, remembers aliases (bounded) and marks stale prompts", async () => {
+    const { store } = harness([() => ({ requestID: "req1", messageID: "msg_1", status: "accepted" })]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    const history: Message[] = [{ id: "msg_1", role: "user", text: "안녕" }];
+    store.reconcileSessionPending("s1", history);
+    expect(store.read("s1").pending).toEqual([]);
+    expect(store.read("s1").aliases.get("msg_1")).toBe(key);
+    expect(store.wasResolved("s1", key)).toBe(true);
+
+    const steer = begin(store, { steer: true });
+    store.update("s1", steer, { state: "accepted", messageId: "msg_9" });
+    store.reconcileSessionPending("s1", history, { idleSeq: 1000 });
+    expect(entry(store, steer)).toMatchObject({ stale: true });
+
+    for (let i = 0; i < 600; i++) {
+      const k = begin(store);
+      store.update("s1", k, { state: "accepted", messageId: `msg_a${i}` });
+      store.reconcileSessionPending("s1", [{ id: `msg_a${i}`, role: "user", text: "안녕" }]);
+    }
+    expect(store.read("s1").aliases.size).toBeLessThanOrEqual(500);
+  });
+
+  it("drops sessions that no longer exist", () => {
+    const { store } = harness([]);
+    begin(store);
+    store.beginPrompt("s2", { text: "x", payload, parts: [], steer: false, command: false, baselineUserIds: [] });
+    let notified = 0;
+    const off = store.subscribe("s1", () => notified++);
+    store.pruneSessions(["s2"]);
+    expect(store.read("s1").pending).toEqual([]);
+    expect(store.read("s2").pending).toHaveLength(1);
+    expect(notified).toBe(1);
+    off();
+    store.dropSession("s2");
+    expect(store.read("s2").pending).toEqual([]);
+  });
+});

@@ -411,6 +411,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		}
 		writeJSON(w, obj{"messages": msgs, "session": row, "revision": rev})
 	})
+	mux.HandleFunc("POST /api/sessions/{key}/prompt-receipts/{id}/abandon", s.abandonPromptReceiptRoute(lookup))
 	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		id := r.PathValue("id")

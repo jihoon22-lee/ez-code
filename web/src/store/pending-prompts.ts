@@ -1,0 +1,455 @@
+import { useCallback, useSyncExternalStore } from "react";
+import { api, ApiError } from "../lib/api";
+import { buildNativePromptBody } from "../lib/contracts";
+import {
+  expireUnmatchedCommands,
+  markStalePending,
+  nextTailSeq,
+  reconcilePending,
+  receiptOutcome,
+  type PendingPrompt,
+} from "../lib/conversation-state";
+import type { ConversationPart, Message, Session } from "../lib/types";
+import { newRequestID } from "../request-id";
+
+// Prompts sent from this browser that are not in canonical history yet, per
+// session key. Kept outside React so the draft flow can register the first
+// prompt before the session's ChatPane mounts and a remount keeps the bubble.
+//
+// Delivery is idempotent per request ID on the Daemon (a repeated POST with
+// the same ID and body replays the stored receipt). So a lost response is
+// resolved by reading the receipt, and a retry reuses the request ID unless
+// the Daemon definitely rejected it or never stored it.
+
+export interface PromptPayload {
+  text: string;
+  attachments: { name: string; mime: string; data: string }[];
+  references: { kind: "file" | "agent" | "skill" | "command"; value: string }[];
+  delivery?: "steer";
+}
+
+export interface PendingEntry extends PendingPrompt {
+  payload: PromptPayload;
+  /** Body of the first POST of the current request ID; resends reuse it verbatim. */
+  sentBody?: Record<string, unknown>;
+  /** POSTs made with the current request ID. */
+  posts?: number;
+}
+
+export interface SessionPending {
+  pending: readonly PendingEntry[];
+  aliases: ReadonlyMap<string, string>;
+}
+
+export interface SubmitTarget {
+  session: Pick<Session, "key" | "project" | "workspace">;
+  epoch: string;
+  generation: string;
+}
+
+export interface PendingDeps {
+  request<T>(url: string, options?: { method?: string; body?: unknown }): Promise<T>;
+  sleep(ms: number): Promise<void>;
+  newId(): string;
+  nextSeq(): number;
+}
+
+export interface BeginInit {
+  text: string;
+  payload: PromptPayload;
+  parts: ConversationPart[];
+  steer: boolean;
+  command: boolean;
+  baselineUserIds: string[];
+}
+
+const EMPTY: SessionPending = { pending: [], aliases: new Map() };
+const ALIAS_LIMIT = 500;
+const RECEIPT_POLL_MS = [800, 1600, 3200, 6400, 12800];
+
+/**
+ * A Daemon answer that proves nothing was stored — but only for the first
+ * POST of a request ID: the Daemon checks epoch/generation/owner/model before
+ * it looks up a stored receipt, so a 4xx on a resend says nothing about the
+ * earlier attempt. Timeouts and rate limits never prove anything.
+ */
+function definiteFailure(err: unknown) {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+}
+
+function errorMessage(err: unknown) {
+  return err instanceof ApiError ? err.message : "전송하지 못했습니다.";
+}
+
+export function createPendingStore(deps: PendingDeps) {
+  const sessions = new Map<string, SessionPending>();
+  const listeners = new Map<string, Set<() => void>>();
+  const background = new Set<Promise<void>>();
+
+  function read(key: string): SessionPending {
+    return sessions.get(key) ?? EMPTY;
+  }
+
+  function write(key: string, next: SessionPending) {
+    if (next.pending.length === 0 && next.aliases.size === 0) sessions.delete(key);
+    else sessions.set(key, next);
+    for (const fn of listeners.get(key) ?? []) fn();
+  }
+
+  function subscribe(key: string, fn: () => void) {
+    let set = listeners.get(key);
+    if (!set) {
+      set = new Set();
+      listeners.set(key, set);
+    }
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+      if (set.size === 0) listeners.delete(key);
+    };
+  }
+
+  function find(sessionKey: string, key: string) {
+    return read(sessionKey).pending.find((p) => p.key === key);
+  }
+
+  function update(sessionKey: string, key: string, patch: Partial<PendingEntry>) {
+    const cur = read(sessionKey);
+    if (!cur.pending.some((p) => p.key === key)) return;
+    write(sessionKey, { ...cur, pending: cur.pending.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
+  }
+
+  function discardPending(sessionKey: string, key: string) {
+    const cur = read(sessionKey);
+    if (!cur.pending.some((p) => p.key === key)) return;
+    write(sessionKey, { ...cur, pending: cur.pending.filter((p) => p.key !== key) });
+  }
+
+  /** True when the bubble was replaced by its canonical message (not discarded). */
+  function wasResolved(sessionKey: string, key: string) {
+    for (const value of read(sessionKey).aliases.values()) if (value === key) return true;
+    return false;
+  }
+
+  function dropSession(sessionKey: string) {
+    if (!sessions.has(sessionKey)) return;
+    write(sessionKey, EMPTY);
+  }
+
+  /** Removes state of sessions that no longer exist. */
+  function pruneSessions(existing: Iterable<string>) {
+    const keep = new Set(existing);
+    for (const key of [...sessions.keys()]) if (!keep.has(key)) dropSession(key);
+  }
+
+  /**
+   * Resolves pending prompts against canonical history (head page). After a
+   * run, `commandsBeforeSeq` expires unmatched commands and `idleSeq` marks
+   * accepted prompts that are still missing as stale.
+   */
+  function reconcileSessionPending(
+    sessionKey: string,
+    canonical: Message[],
+    after?: { commandsBeforeSeq?: number; idleSeq?: number },
+  ) {
+    const cur = read(sessionKey);
+    if (cur.pending.length === 0) return;
+    const { remaining, aliases } = reconcilePending(cur.pending, canonical);
+    let pending = remaining;
+    if (after?.commandsBeforeSeq !== undefined) pending = expireUnmatchedCommands(pending, after.commandsBeforeSeq);
+    if (after?.idleSeq !== undefined) pending = markStalePending(pending, after.idleSeq);
+    if (aliases.length === 0 && pending === cur.pending) return;
+    let nextAliases = cur.aliases;
+    if (aliases.length > 0) {
+      const merged = new Map(cur.aliases);
+      for (const [id, key] of aliases) merged.set(id, key);
+      while (merged.size > ALIAS_LIMIT) merged.delete(merged.keys().next().value!);
+      nextAliases = merged;
+    }
+    write(sessionKey, { pending, aliases: nextAliases });
+  }
+
+  /** Registers an instant bubble. Returns its render key. */
+  function beginPrompt(sessionKey: string, init: BeginInit): string {
+    const requestId = deps.newId();
+    const key = `pending:${requestId}`;
+    const entry: PendingEntry = {
+      key,
+      requestId,
+      text: init.text,
+      parts: init.parts,
+      state: "sending",
+      matchById: !init.command,
+      baselineUserIds: init.baselineUserIds,
+      seq: deps.nextSeq(),
+      steer: init.steer,
+      payload: init.payload,
+    };
+    const cur = read(sessionKey);
+    write(sessionKey, { ...cur, pending: [...cur.pending, entry] });
+    return key;
+  }
+
+  async function lookupReceipt(sessionKey: string, requestId: string) {
+    try {
+      return receiptOutcome(
+        await deps.request<unknown>(
+          `/api/sessions/${encodeURIComponent(sessionKey)}/prompt-receipts/${encodeURIComponent(requestId)}`,
+        ),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fences a request ID on the Daemon before its prompt may go out under a
+   * new ID or into the queue. `fenced`: the ID can never be dispatched (fence
+   * created, or the receipt was rejected); `stored`: the original reached the
+   * Daemon first; `unsupported`: an older Daemon without the endpoint; null:
+   * the call failed, nothing may change.
+   */
+  async function fenceReceipt(sessionKey: string, requestId: string) {
+    try {
+      const outcome = receiptOutcome(
+        await deps.request<unknown>(
+          `/api/sessions/${encodeURIComponent(sessionKey)}/prompt-receipts/${encodeURIComponent(requestId)}/abandon`,
+          { method: "POST", body: {} },
+        ),
+      );
+      if (outcome.state === "accepted" || outcome.state === "uncertain") return { kind: "stored" as const, outcome };
+      if (outcome.state === "failed" && !outcome.unseen) return { kind: "fenced" as const };
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 405)) return { kind: "unsupported" as const };
+      return null;
+    }
+  }
+
+  /**
+   * Whether the failed request ID may be replaced: "stored" (adopt the
+   * receipt), "absent" (provably never dispatched) or "unknown". Uses the
+   * fence; an older Daemon falls back to reading the receipt.
+   */
+  async function resolveIndeterminate(sessionKey: string, requestId: string) {
+    const fence = await fenceReceipt(sessionKey, requestId);
+    if (fence?.kind === "stored") return { kind: "stored" as const, outcome: fence.outcome };
+    if (fence?.kind === "fenced") return { kind: "absent" as const };
+    if (fence?.kind !== "unsupported") return { kind: "unknown" as const };
+    const stored = await lookupReceipt(sessionKey, requestId);
+    if (!stored) return { kind: "unknown" as const };
+    if (stored.state === "accepted" || stored.state === "uncertain") return { kind: "stored" as const, outcome: stored };
+    return { kind: "absent" as const };
+  }
+
+  function adopt(sessionKey: string, key: string, requestId: string, outcome: { state: PendingPrompt["state"]; messageId?: string }) {
+    const entry = find(sessionKey, key);
+    if (!entry) return;
+    update(sessionKey, key, {
+      state: outcome.state,
+      messageId: outcome.messageId ?? entry.messageId,
+      matchById: entry.matchById && Boolean(outcome.messageId ?? entry.messageId),
+      failure: undefined,
+      error: undefined,
+    });
+    if (outcome.state === "uncertain") track(pollReceipt(sessionKey, key, requestId));
+  }
+
+  function track(task: Promise<void>) {
+    background.add(task);
+    void task.finally(() => background.delete(task));
+  }
+
+  async function pollReceipt(sessionKey: string, key: string, requestId: string) {
+    for (const delay of RECEIPT_POLL_MS) {
+      await deps.sleep(delay);
+      const entry = find(sessionKey, key);
+      if (!entry || entry.requestId !== requestId || entry.state !== "uncertain") return;
+      const outcome = await lookupReceipt(sessionKey, requestId);
+      // A failed read or an unchanged receipt keeps the bubble; history
+      // reconciliation or the stale marker decides later.
+      if (!outcome || outcome.state === "uncertain" || outcome.unseen) continue;
+      if (outcome.state === "failed") {
+        update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error });
+      } else {
+        update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId });
+      }
+      return;
+    }
+  }
+
+  /**
+   * POSTs the prompt of a registered bubble and records the receipt. A lost
+   * response is checked against the stored receipt before the bubble fails.
+   * Throws after marking the bubble failed, so callers can restore drafts.
+   */
+  async function submitPrompt(key: string, target: SubmitTarget): Promise<void> {
+    const sessionKey = target.session.key;
+    const entry = find(sessionKey, key);
+    if (!entry) return;
+    const requestId = entry.requestId;
+    // A resend of the same request ID repeats the first body exactly (the
+    // Daemon replays the stored receipt); only a new ID takes the current
+    // epoch/generation.
+    const body =
+      entry.sentBody ??
+      buildNativePromptBody({
+        text: entry.payload.text,
+        requestId,
+        session: target.session,
+        epoch: target.epoch,
+        generation: target.generation,
+        attachments: entry.payload.attachments,
+        references: entry.payload.references,
+        delivery: entry.payload.delivery,
+      });
+    const posts = (entry.posts ?? 0) + 1;
+    update(sessionKey, key, { sentBody: body, posts });
+    let outcome: ReturnType<typeof receiptOutcome>;
+    try {
+      outcome = receiptOutcome(
+        await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body }),
+      );
+    } catch (err) {
+      if (posts === 1 && definiteFailure(err)) {
+        update(sessionKey, key, { state: "failed", failure: "definite", error: errorMessage(err) });
+        throw err;
+      }
+      const stored = await lookupReceipt(sessionKey, requestId);
+      if (stored && (stored.state === "accepted" || stored.state === "uncertain")) {
+        adopt(sessionKey, key, requestId, stored);
+        return;
+      }
+      const definite = stored?.state === "failed" && !stored.unseen;
+      update(sessionKey, key, { state: "failed", failure: definite ? "definite" : "indeterminate", error: errorMessage(err) });
+      throw err;
+    }
+    if (outcome.state === "failed") {
+      update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error });
+      throw new ApiError(409, outcome.error ?? "전송하지 못했습니다.");
+    }
+    adopt(sessionKey, key, requestId, outcome);
+  }
+
+  /**
+   * Before a failed prompt's text may be sent another way (queue): `stored`
+   * = it reached the Daemon (bubble adopts the receipt), `absent` = provably
+   * not stored, `unknown` = the receipt could not be read.
+   */
+  async function checkFailed(sessionKey: string, key: string): Promise<"stored" | "absent" | "unknown"> {
+    const entry = find(sessionKey, key);
+    if (!entry || entry.state !== "failed") return "absent";
+    if (entry.failure !== "indeterminate") return "absent";
+    const result = await resolveIndeterminate(sessionKey, entry.requestId);
+    if (result.kind === "stored") adopt(sessionKey, key, entry.requestId, result.outcome);
+    return result.kind;
+  }
+
+  /**
+   * Re-sends a failed bubble in place (same render key). The same request ID
+   * and body are reused unless the Daemon definitely rejected the request or
+   * never stored it (then a steer that can no longer be delivered as a steer
+   * becomes a plain prompt).
+   */
+  async function retryPrompt(key: string, target: SubmitTarget, running: boolean) {
+    const sessionKey = target.session.key;
+    const entry = find(sessionKey, key);
+    if (!entry || entry.state !== "failed") return;
+    // A new request ID only when nothing can ever be dispatched under the old
+    // one: a definite failure, or the Daemon's fence (a plain "unseen" read
+    // is not enough: the original POST may still be on its way to the
+    // receipt INSERT). Otherwise the same ID and body are sent again.
+    let fresh = entry.failure !== "indeterminate";
+    if (!fresh) {
+      const result = await resolveIndeterminate(sessionKey, entry.requestId);
+      if (result.kind === "stored") {
+        update(sessionKey, key, { seq: deps.nextSeq(), steer: running });
+        adopt(sessionKey, key, entry.requestId, result.outcome);
+        return;
+      }
+      fresh = result.kind === "absent";
+    }
+    const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
+    update(sessionKey, key, {
+      requestId: fresh ? deps.newId() : entry.requestId,
+      sentBody: fresh ? undefined : entry.sentBody,
+      posts: fresh ? 0 : entry.posts,
+      state: "sending",
+      failure: undefined,
+      error: undefined,
+      stale: undefined,
+      messageId: fresh ? undefined : entry.messageId,
+      seq: deps.nextSeq(),
+      steer: running,
+      payload: { ...entry.payload, delivery },
+    });
+    await submitPrompt(key, target);
+  }
+
+  /** Resolves when background receipt polling has finished (tests). */
+  async function settled() {
+    while (background.size > 0) await Promise.all([...background]);
+  }
+
+  return {
+    read,
+    subscribe,
+    update,
+    beginPrompt,
+    submitPrompt,
+    retryPrompt,
+    checkFailed,
+    discardPending,
+    wasResolved,
+    dropSession,
+    pruneSessions,
+    reconcileSessionPending,
+    settled,
+  };
+}
+
+const store = createPendingStore({
+  request: (url, options) => api(url, options),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  newId: newRequestID,
+  nextSeq: nextTailSeq,
+});
+
+export const {
+  beginPrompt,
+  submitPrompt,
+  retryPrompt,
+  checkFailed,
+  discardPending,
+  wasResolved,
+  dropSession,
+  pruneSessions,
+  reconcileSessionPending,
+} = store;
+
+export function getPendingPrompts(sessionKey: string): SessionPending {
+  return store.read(sessionKey);
+}
+
+export function onPendingChange(sessionKey: string, fn: () => void) {
+  return store.subscribe(sessionKey, fn);
+}
+
+export function usePendingPrompts(sessionKey: string): SessionPending {
+  const sub = useCallback((fn: () => void) => store.subscribe(sessionKey, fn), [sessionKey]);
+  return useSyncExternalStore(sub, () => store.read(sessionKey));
+}
+
+export function promptParts(payload: PromptPayload, attachmentPreview?: (index: number) => string | undefined): ConversationPart[] {
+  const parts: ConversationPart[] = payload.attachments.map((a, i) => ({
+    id: `attachment-${i}`,
+    kind: "file",
+    name: a.name,
+    detail: attachmentPreview?.(i),
+  }));
+  for (const r of payload.references) {
+    if (r.kind === "command") continue;
+    parts.push({ id: `reference-${r.kind}-${r.value}`, kind: r.kind, name: r.value });
+  }
+  return parts;
+}

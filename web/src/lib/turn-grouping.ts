@@ -4,11 +4,14 @@ export type GroupedTurn =
   | {
       kind: "user";
       id: string;
+      /** Stable render key (survives optimistic → canonical reconciliation). */
+      key: string;
       message: Message;
     }
   | {
       kind: "assistant";
       id: string;
+      key: string;
       messageIds: string[];
       messages: Message[];
       text: string;
@@ -28,12 +31,12 @@ export function groupMessagesIntoTurns(messages: Message[]): GroupedTurn[] {
 
   for (const msg of messages) {
     if (msg.role === "user") {
-      turns.push({ kind: "user", id: msg.id, message: msg });
+      turns.push({ kind: "user", id: msg.id, key: msg.clientKey ?? msg.id, message: msg });
       continue;
     }
 
     const prev = turns[turns.length - 1];
-    if (prev && prev.kind === "assistant") {
+    if (prev && prev.kind === "assistant" && !msg.turnStart) {
       const baseOffset = prev.text.length;
       const needsSep = baseOffset > 0 && msg.text.length > 0 && !prev.text.endsWith("\n") && !msg.text.startsWith("\n");
       const sep = needsSep ? "\n\n" : "";
@@ -51,6 +54,7 @@ export function groupMessagesIntoTurns(messages: Message[]): GroupedTurn[] {
       turns.push({
         kind: "assistant",
         id: msg.id,
+        key: msg.clientKey ?? msg.id,
         messageIds: [msg.id],
         messages: [msg],
         text: msg.text,

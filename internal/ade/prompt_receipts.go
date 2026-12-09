@@ -99,6 +99,11 @@ func promptBinding(p *Provider, session string) (string, error) {
 	return handoffDigest([]string{scope, session}), nil
 }
 
+// A fence row reserves a request ID that the client gave up on. Its body hash
+// matches no prompt, so a late original POST with that ID takes the conflict
+// path and never reaches Native. It reads as "abandoned" without a message.
+const abandonedBodyHash = "abandoned"
+
 func findPromptReceipt(ctx context.Context, db *sql.DB, id, binding string) (promptReceipt, error) {
 	rec := promptReceipt{ID: id}
 	err := db.QueryRowContext(ctx, `SELECT binding,body_hash,message_id,status FROM prompt_receipts WHERE request_id=?`, id).
@@ -106,7 +111,59 @@ func findPromptReceipt(ctx context.Context, db *sql.DB, id, binding string) (pro
 	if err == nil && rec.binding != binding {
 		return rec, errPromptConflict
 	}
+	if err == nil && rec.bodyHash == abandonedBodyHash {
+		rec.Status, rec.Message = "abandoned", ""
+	}
 	return rec, err
+}
+
+// abandonPromptReceipt fences a request ID before the client sends its prompt
+// under a new ID or queues it. The reservation uses the same atomic INSERT as
+// submitNativePrompt, so exactly one of them owns the ID: either the fence
+// ("abandoned") or the original prompt, whose receipt is returned unchanged.
+func (s *State) abandonPromptReceipt(ctx context.Context, p *Provider, row Session, id string) (promptReceipt, error) {
+	db := s.registry.db
+	binding, err := promptBinding(p, row.Native)
+	if err != nil {
+		return promptReceipt{}, err
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'rejected') ON CONFLICT(request_id) DO NOTHING`,
+		id, binding, abandonedBodyHash, "abandoned_"+id); err != nil {
+		return promptReceipt{}, err
+	}
+	rec, err := findPromptReceipt(ctx, db, id, binding)
+	if err != nil {
+		return rec, err
+	}
+	err = rec.observe(ctx, db, p, row.Native)
+	return rec, err
+}
+
+// abandonPromptReceiptRoute serves POST …/prompt-receipts/{id}/abandon with
+// the same session and binding checks as the receipt read.
+func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id := r.PathValue("id")
+		if !validPromptID(id) {
+			http.Error(w, "전송 ID를 확인하세요.", 400)
+			return
+		}
+		row, p := lookup(w, r)
+		if p == nil {
+			return
+		}
+		rec, err := s.abandonPromptReceipt(r.Context(), p, row, id)
+		if errors.Is(err, errPromptConflict) || errors.Is(err, errHandoffScope) {
+			http.Error(w, "전송 ID 또는 작업 경로를 확인할 수 없습니다.", 409)
+			return
+		}
+		if err != nil {
+			http.Error(w, "전송 상태를 저장할 수 없습니다.", 503)
+			return
+		}
+		writeJSON(w, rec)
+	}
 }
 
 func (rec *promptReceipt) settle(ctx context.Context, db *sql.DB, status string) error {
