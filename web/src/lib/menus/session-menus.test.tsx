@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findEntry, flattenEntries, type MenuNode } from "../../ui/menu-model";
 import { EMPTY_LAYOUT, openTab } from "../pane-layout";
-import type { Provider, Session } from "../types";
+import type { AttentionItem, Provider, Session } from "../types";
 import {
   buildChipMenu,
   buildDashboardSessionMenu,
@@ -9,6 +9,7 @@ import {
   buildTabMenu,
   manageBlock,
   placementOf,
+  pendingFormCount,
   sessionChangeBlock,
   type SessionMenuActions,
   type SessionMenuState,
@@ -147,6 +148,21 @@ describe("buildSessionMenu (sidebar root)", () => {
     }
     expect(entry(pending, "open").disabled).toBeFalsy();
     expect(entry(pending, "copy-id").disabled).toBeFalsy();
+  });
+
+  it("blocks all four while an input form of the session waits, and says why", () => {
+    const menu = buildSessionMenu(state({ forms: 2 }), actions());
+    for (const id of ["rename", "fork", "archive", "delete"]) {
+      expect(entry(menu, id).disabled).toBe(true);
+      expect(entry(menu, id).reason).toMatch(/입력 양식 2건/);
+    }
+    expect(entry(menu, "open").disabled).toBeFalsy();
+    expect(entry(buildTabMenu(tabState({ forms: 1 }), tabActions()), "rename").reason).toMatch(/입력 양식/);
+  });
+
+  it("counts only this session's pending forms", () => {
+    const item = (kind: "form" | "question", sessionKey: string) => ({ kind, session: sessionKey }) as AttentionItem;
+    expect(pendingFormCount([item("form", "a~1"), item("form", "a~1"), item("question", "a~1"), item("form", "a~2")], "a~1")).toBe(2);
   });
 
   it("lets an archived session be restored even while requests are pending", () => {

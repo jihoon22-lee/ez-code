@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { copyText } from "../lib/clipboard";
 import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock } from "../lib/menus/project-menus";
-import { buildSessionMenu, placementOf } from "../lib/menus/session-menus";
+import { buildSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
 import { focusedView, targetFromPointer, visibleKeys, type OpenTarget } from "../lib/pane-layout";
 import {
   buildSessionForest,
@@ -258,6 +258,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           subtreeRunning: stats.running > 0,
           placement: placementOf(layout, forest.rootOf(s.key)),
           splitAvailable: !mobile,
+          forms: pendingFormCount(useAppStore.getState().attention, s.key),
         },
         {
           open: () => openSession(s.key),

@@ -13,7 +13,7 @@ import {
   Settings2,
   Workflow,
 } from "lucide-react";
-import { buildDashboardSessionMenu, placementOf } from "../lib/menus/session-menus";
+import { buildDashboardSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { getSessionForest, isLiveRunning, pendingOf, runningRoots, type SessionForest } from "../lib/session-forest";
 import type { Session } from "../lib/types";
@@ -79,6 +79,7 @@ export function DashboardView() {
         subtreeRunning: forest.stats(s.key).running > 0,
         placement: placementOf(layout, forest.rootOf(s.key)),
         splitAvailable: isDesktop,
+        forms: pendingFormCount(useAppStore.getState().attention, s.key),
       },
       {
         open: () => openSession(s.key),

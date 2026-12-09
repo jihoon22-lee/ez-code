@@ -32,6 +32,7 @@ import { isLiveRunning, pendingOf } from "../session-forest";
 import type { Provider, Session } from "../types";
 import { allowedSessionActions } from "../../store/session-actions";
 import type { CollabAction } from "../../store/ui-store";
+import type { AttentionItem } from "../types";
 
 const ICON = 13;
 
@@ -53,13 +54,23 @@ export function manageBlock(session: Session, provider: Provider | undefined): s
  * `subtreeRunning` adds sub-agents, which the Daemon does not check itself but
  * which archive and delete would cut off.
  */
-export function sessionChangeBlock(session: Session, opts: { subtreeRunning?: boolean; subtree?: boolean } = {}): string | undefined {
+export function sessionChangeBlock(
+  session: Session,
+  opts: { subtreeRunning?: boolean; subtree?: boolean; forms?: number } = {},
+): string | undefined {
   if (isLiveRunning(session)) return "실행 중에는 바꿀 수 없습니다. 먼저 중단하세요";
   if (opts.subtree && opts.subtreeRunning) return "서브에이전트가 실행 중입니다. 먼저 중단하세요";
   if (!session.attention.known) return "요청 상태를 확인할 수 없습니다";
   const waiting = pendingOf(session);
   if (waiting > 0) return `응답을 기다리는 요청이 ${waiting}건 있습니다. 먼저 응답하세요`;
+  // The Daemon also refuses while an input form of the session waits for its answer.
+  if ((opts.forms ?? 0) > 0) return `입력 양식 ${opts.forms}건이 응답을 기다립니다. 먼저 응답하세요`;
   return undefined;
+}
+
+/** Input forms (Surface requests) of `sessionKey` that still wait for an answer. */
+export function pendingFormCount(attention: readonly AttentionItem[], sessionKey: string): number {
+  return attention.reduce((n, item) => (item.kind === "form" && item.session === sessionKey ? n + 1 : n), 0);
 }
 
 /** Where a session's root tab sits in the layout. */
@@ -94,6 +105,8 @@ export interface SessionMenuState {
   placement: Placement;
   /** The viewport has room for two panes. */
   splitAvailable: boolean;
+  /** Input forms of the session that wait for an answer. */
+  forms?: number;
 }
 
 export interface SessionMenuActions {
@@ -210,7 +223,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   if (allowed.has("fork")) {
     const forkBlock =
       block ??
-      (session.readOnlyReview ? "읽기 전용 리뷰 세션은 분기할 수 없습니다" : session.archived ? "보관된 세션은 먼저 복원하세요" : sessionChangeBlock(session));
+      (session.readOnlyReview ? "읽기 전용 리뷰 세션은 분기할 수 없습니다" : session.archived ? "보관된 세션은 먼저 복원하세요" : sessionChangeBlock(session, { forms: s.forms }));
     items.push({ id: "fork", label: "세션 분기", icon: <GitFork size={ICON} />, disabled: Boolean(forkBlock), reason: forkBlock, onSelect: a.fork });
   }
   if (!s.isChild) items.push(collabMenu(s, a));
@@ -226,7 +239,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   items.push({ id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId });
   if (allowed.has("archive")) items.push(archiveEntry(s, a, block));
   if (allowed.has("delete")) {
-    const deleteBlock = block ?? sessionChangeBlock(session, { subtreeRunning: s.subtreeRunning, subtree: true });
+    const deleteBlock = block ?? sessionChangeBlock(session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms });
     items.push("separator", {
       id: "delete",
       label: "세션 영구 삭제",
@@ -240,15 +253,15 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   return items;
 }
 
-function renameEntry(s: { session: Session; provider?: Provider }, onSelect: () => void): MenuNode {
-  const reason = manageBlock(s.session, s.provider) ?? sessionChangeBlock(s.session);
+function renameEntry(s: { session: Session; provider?: Provider; forms?: number }, onSelect: () => void): MenuNode {
+  const reason = manageBlock(s.session, s.provider) ?? sessionChangeBlock(s.session, { forms: s.forms });
   return { id: "rename", label: "이름 변경", icon: <Pencil size={ICON} />, disabled: Boolean(reason), reason, onSelect };
 }
 
 function archiveEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "setArchived">, block: string | undefined): MenuNode {
   const archived = Boolean(s.session.archived);
   // Restoring is allowed while busy; archiving is not.
-  const reason = block ?? (archived ? undefined : sessionChangeBlock(s.session, { subtreeRunning: s.subtreeRunning, subtree: true }));
+  const reason = block ?? (archived ? undefined : sessionChangeBlock(s.session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms }));
   return {
     id: "archive",
     label: archived ? "보관 해제" : "보관함으로 이동",
@@ -270,6 +283,7 @@ export interface TabMenuState {
   splitAvailable: boolean;
   /** A session could open beside this single tab. */
   canSplitCandidate: boolean;
+  forms?: number;
 }
 
 export interface TabMenuActions {
@@ -329,6 +343,7 @@ export interface ChipMenuState {
   provider?: Provider;
   isMain: boolean;
   selected: boolean;
+  forms?: number;
 }
 
 export interface ChipMenuActions {

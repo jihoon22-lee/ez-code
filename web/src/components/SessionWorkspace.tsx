@@ -2,7 +2,7 @@ import { useMemo, useRef, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { copyText } from "../lib/clipboard";
-import { buildChipMenu, buildTabMenu } from "../lib/menus/session-menus";
+import { buildChipMenu, buildTabMenu, pendingFormCount } from "../lib/menus/session-menus";
 import { getPane, type PaneId } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
 import { cn, sessionPlace } from "../lib/utils";
@@ -119,6 +119,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         split,
         splitAvailable: !mobile,
         canSplitCandidate: canSplitHere,
+        forms: pendingFormCount(useAppStore.getState().attention, entry.key),
       },
       {
         close: () => closeTab(entry.key),
@@ -183,7 +184,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const chipMenu = (childKey: string): MenuSource => () => {
     const target = childKey ? sessionsByKey[childKey] : root;
     return buildChipMenu(
-      { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey },
+      { session: target ?? root, provider: providerOf((target ?? root).provider), isMain: !childKey, selected: (child?.key ?? "") === childKey, forms: pendingFormCount(useAppStore.getState().attention, (target ?? root).key) },
       {
         open: () => selectSubAgent(root.key, childKey || null),
         rename: () => {
