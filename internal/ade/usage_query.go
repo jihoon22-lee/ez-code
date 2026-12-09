@@ -324,7 +324,9 @@ func parseUsageZone(value string) (*time.Location, bool) {
 }
 
 type usageRange struct {
-	from, to   time.Time // local midnights; to is exclusive (day after the last)
+	from, to   time.Time // first instants of the first day and of the day after the last
+	firstDay   time.Time // civil dates (noon UTC) of the first and last day, inclusive
+	lastDay    time.Time
 	loc        *time.Location
 	bucket     string
 	fromText   string
@@ -367,15 +369,16 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 	if r.zone == "" {
 		r.zone = "UTC"
 	}
-	from, errFrom := time.ParseInLocation(time.DateOnly, query.Get("from"), r.loc)
-	to, errTo := time.ParseInLocation(time.DateOnly, query.Get("to"), r.loc)
+	from, errFrom := parseCivilDate(query.Get("from"))
+	to, errTo := parseCivilDate(query.Get("to"))
 	if errFrom != nil || errTo != nil || to.Before(from) {
 		return usageRange{}, "조회 기간을 YYYY-MM-DD 형식으로 지정하세요."
 	}
-	r.from, r.to = from, to.AddDate(0, 0, 1)
-	if days(r.from, r.to) > maxUsageDays {
+	if civilDays(from, to)+1 > maxUsageDays {
 		return usageRange{}, "조회 기간은 2년 이내로 지정하세요."
 	}
+	r.firstDay, r.lastDay = from, to
+	r.from, r.to = localDayStart(from, r.loc), localDayStart(to.AddDate(0, 0, 1), r.loc)
 	r.fromText, r.toText = from.Format(time.DateOnly), to.Format(time.DateOnly)
 	for _, value := range query["project"] {
 		for _, id := range strings.Split(value, ",") {
@@ -426,40 +429,73 @@ func parseUsageQuery(raw string, sessions bool) (usageRange, string) {
 	return r, ""
 }
 
-func days(from, to time.Time) int {
-	n := 0
-	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
-		n++
-		if n > maxUsageDays+1 {
-			break
-		}
-	}
-	return n
+// Calendar arithmetic. Buckets are calendar dates in the browser's zone; a
+// date is held as noon UTC so stepping it never meets a clock change. Only
+// localDayStart turns a date into an instant, and it handles zones that skip
+// local midnight (America/Santiago, Asia/Beirut, ...), where adding 24 h to an
+// instant or building 00:00 directly would land on the wrong day.
+
+func parseCivilDate(value string) (time.Time, error) {
+	t, err := time.Parse(time.DateOnly, value)
+	return t.Add(12 * time.Hour), err
 }
 
-// bucketStart returns the local start of the day, ISO week (Monday) or month
-// containing t.
-func bucketStart(t time.Time, bucket string) time.Time {
+func civilDate(t time.Time) time.Time {
 	y, m, d := t.Date()
-	day := time.Date(y, m, d, 0, 0, 0, 0, t.Location())
-	switch bucket {
-	case "week":
-		offset := (int(day.Weekday()) + 6) % 7
-		return day.AddDate(0, 0, -offset)
-	case "month":
-		return time.Date(y, m, 1, 0, 0, 0, 0, t.Location())
-	}
-	return day
+	return time.Date(y, m, d, 12, 0, 0, 0, time.UTC)
 }
 
-func nextBucket(t time.Time, bucket string) time.Time {
+func civilDays(from, to time.Time) int {
+	return int(to.Sub(from).Round(time.Hour).Hours() / 24)
+}
+
+// localDayStart returns the first instant whose local date in loc is the
+// civil date.
+func localDayStart(date time.Time, loc *time.Location) time.Time {
+	date = civilDate(date)
+	y, m, d := date.Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	for range 4 {
+		switch {
+		case civilDate(t).Before(date):
+			// Midnight does not exist; the day begins at the clock change.
+			if _, end := t.ZoneBounds(); !end.IsZero() && end.After(t) {
+				t = end
+				continue
+			}
+		case civilDate(t.Add(-time.Millisecond)).Equal(date):
+			// The day began before t (a skipped hour normalised forward).
+			if start, _ := t.ZoneBounds(); !start.IsZero() && start.Before(t) {
+				t = start
+				continue
+			}
+		}
+		break
+	}
+	return t
+}
+
+// bucketDate returns the civil date that names the bucket containing the
+// local date: the date itself, its ISO week's Monday, or the 1st of its month.
+func bucketDate(date time.Time, bucket string) time.Time {
 	switch bucket {
 	case "week":
-		return t.AddDate(0, 0, 7)
+		return date.AddDate(0, 0, -((int(date.Weekday()) + 6) % 7))
 	case "month":
-		return t.AddDate(0, 1, 0)
+		y, m, _ := date.Date()
+		return time.Date(y, m, 1, 12, 0, 0, 0, time.UTC)
 	}
-	return t.AddDate(0, 0, 1)
+	return date
+}
+
+func nextBucketDate(date time.Time, bucket string) time.Time {
+	switch bucket {
+	case "week":
+		return date.AddDate(0, 0, 7)
+	case "month":
+		return date.AddDate(0, 1, 0)
+	}
+	return date.AddDate(0, 0, 1)
 }
 
 type usageGroup struct {
@@ -576,10 +612,11 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var buckets []usageBucket
-	index := map[int64]int{}
-	for t := bucketStart(q.from, q.bucket); t.Before(q.to); t = nextBucket(t, q.bucket) {
-		index[t.UnixMilli()] = len(buckets)
-		buckets = append(buckets, usageBucket{Key: t.Format(time.DateOnly), Start: t.UnixMilli()})
+	index := map[string]int{}
+	for date := bucketDate(q.firstDay, q.bucket); !date.After(q.lastDay); date = nextBucketDate(date, q.bucket) {
+		key := date.Format(time.DateOnly)
+		index[key] = len(buckets)
+		buckets = append(buckets, usageBucket{Key: key, Start: localDayStart(date, q.loc).UnixMilli()})
 	}
 	bucketGroups := make([]map[string]*usageAggregate, len(buckets))
 	bucketTotals := make([]usageAggregate, len(buckets))
@@ -590,16 +627,22 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 	for _, d := range dims {
 		breakdowns[d], labels[d] = map[string]*usageAggregate{}, map[string]string{}
 	}
+	// Every visible row in [from, to) counts in the totals and in every
+	// breakdown. Its bucket is named by its local calendar date, which always
+	// lies in [firstDay, lastDay]; a miss would make the buckets disagree with
+	// the totals, so it fails the request rather than showing wrong numbers.
+	misses := 0
 	err := s.usage.rows(r.Context(), q.from.UnixMilli(), q.to.UnixMilli(), view.projectIDs(), func(row ledgerRow) {
 		if _, ok := view.visible(row); !ok {
 			return
 		}
-		i, ok := index[bucketStart(time.UnixMilli(row.Created).In(q.loc), q.bucket).UnixMilli()]
-		if !ok {
-			return
-		}
 		total.add(row)
-		bucketTotals[i].add(row)
+		i, ok := index[bucketDate(civilDate(time.UnixMilli(row.Created).In(q.loc)), q.bucket).Format(time.DateOnly)]
+		if !ok {
+			misses++
+		} else {
+			bucketTotals[i].add(row)
+		}
 		for _, d := range dims {
 			key, label := view.groupOf(row, d)
 			if breakdowns[d][key] == nil {
@@ -607,7 +650,7 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 			}
 			breakdowns[d][key].add(row)
 			labels[d][key] = label
-			if d == q.dimension {
+			if d == q.dimension && ok {
 				if bucketGroups[i] == nil {
 					bucketGroups[i] = map[string]*usageAggregate{}
 				}
@@ -622,13 +665,18 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "사용량 기록을 읽을 수 없습니다.", http.StatusInternalServerError)
 		return
 	}
+	if misses > 0 {
+		http.Error(w, "사용량을 날짜별로 나누지 못했습니다.", http.StatusInternalServerError)
+		return
+	}
 	for i := range buckets {
 		buckets[i].usageTotals = bucketTotals[i].totals()
 		buckets[i].Groups = sortedGroups(bucketGroups[i], labels[q.dimension])
 	}
 	// The previous period of equal length, for change figures.
-	span := days(q.from, q.to)
-	prevFrom := q.from.AddDate(0, 0, -span)
+	span := civilDays(q.firstDay, q.lastDay) + 1
+	prevDay := q.firstDay.AddDate(0, 0, -span)
+	prevFrom := localDayStart(prevDay, q.loc)
 	var previous usageAggregate
 	err = s.usage.rows(r.Context(), prevFrom.UnixMilli(), q.from.UnixMilli(), view.projectIDs(), func(row ledgerRow) {
 		if _, ok := view.visible(row); ok {
@@ -647,7 +695,7 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 	out := obj{
 		"range": obj{"from": q.fromText, "to": q.toText, "tz": q.zone, "bucket": q.bucket, "by": q.dimension,
 			"weekStart": "monday", "start": q.from.UnixMilli(), "end": q.to.UnixMilli(),
-			"previousFrom": prevFrom.Format(time.DateOnly), "previousStart": prevFrom.UnixMilli()},
+			"previousFrom": prevDay.Format(time.DateOnly), "previousStart": prevFrom.UnixMilli()},
 		"totals":   total.totals(),
 		"previous": previous.totals(),
 		"buckets":  buckets,
