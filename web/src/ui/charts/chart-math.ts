@@ -1,10 +1,13 @@
 // Pure scale, tick and stacking helpers for the hand-built SVG charts.
 // Everything here is deterministic and covered by chart-math.test.ts.
 
-/** "Nice" tick values from 0 up to at least `max` (1/2/2.5/5 × 10^k steps). */
-export function niceTicks(max: number, target = 4): number[] {
+/**
+ * "Nice" tick values from 0 up to at least `max` (1/2/2.5/5 × 10^k steps),
+ * with steps of at least `minStep` (1 for token counts).
+ */
+export function niceTicks(max: number, target = 4, minStep = 0): number[] {
   if (!Number.isFinite(max) || max <= 0) return [0, 1];
-  const raw = max / Math.max(1, target);
+  const raw = Math.max(max / Math.max(1, target), minStep);
   const magnitude = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((s) => s >= raw) ?? 10 * magnitude;
   const ticks: number[] = [];
@@ -100,25 +103,6 @@ export function bucketStartOf(date: Date, unit: BucketUnit): Date {
   return d;
 }
 
-/** Every bucket key from `from` to `to` (inclusive dates), in order. */
-export function enumerateBuckets(from: string, to: string, unit: BucketUnit): string[] {
-  const end = parseIsoDate(to);
-  const keys: string[] = [];
-  for (let d = bucketStartOf(parseIsoDate(from), unit); d <= end && keys.length < 800; ) {
-    keys.push(isoDate(d));
-    if (unit === "day") d.setDate(d.getDate() + 1);
-    else if (unit === "week") d.setDate(d.getDate() + 7);
-    else d.setMonth(d.getMonth() + 1);
-  }
-  return keys;
-}
-
-/** Ensures one entry per bucket key, in key order; absent buckets get `empty(key)`. */
-export function fillBuckets<T extends { key: string }>(keys: string[], rows: T[], empty: (key: string) => T): T[] {
-  const byKey = new Map(rows.map((r) => [r.key, r]));
-  return keys.map((k) => byKey.get(k) ?? empty(k));
-}
-
 /** Which tick labels to print so they never collide: every n-th, n ≥ 1. */
 export function labelStride(count: number, width: number, labelWidth: number): number {
   if (count <= 0 || width <= 0) return 1;
@@ -126,24 +110,35 @@ export function labelStride(count: number, width: number, labelWidth: number): n
   return Math.max(1, Math.ceil(count / fit));
 }
 
-/** Compact axis/tile number: full under 10,000, then 12.5K / 3.4M / 1.2B. */
+/**
+ * Compact axis/tile number: full under 10,000 (fractions below 10 keep up to
+ * two decimals, for ticks like 2.5), then 12.5K / 3.4M / 1.2B. The unit is
+ * chosen after rounding, so 999,500 reads 1M, not 1000K.
+ */
 export function formatCompact(n: number): string {
   const v = Math.abs(n);
   const sign = n < 0 ? "-" : "";
-  if (v < 10_000) return sign + Math.round(v).toLocaleString("en-US");
-  const units: [number, string][] = [
-    [1e9, "B"],
-    [1e6, "M"],
-    [1e3, "K"],
-  ];
-  for (const [size, unit] of units) {
-    if (v >= size) {
-      const scaled = v / size;
-      const digits = scaled >= 100 ? 0 : 1;
-      return `${sign}${Number(scaled.toFixed(digits))}${unit}`;
-    }
+  if (v < 10_000) {
+    if (v < 10 && !Number.isInteger(v)) return sign + String(Number(v.toFixed(2)));
+    return sign + Math.round(v).toLocaleString("en-US");
   }
-  return sign + String(v);
+  const units: [number, string][] = [
+    [1e3, "K"],
+    [1e6, "M"],
+    [1e9, "B"],
+  ];
+  let i = 0;
+  while (i < units.length - 1 && v >= units[i + 1][0]) i++;
+  for (;;) {
+    const [size, unit] = units[i];
+    const scaled = v / size;
+    const rounded = Number(scaled.toFixed(scaled >= 100 ? 0 : 1));
+    if (rounded >= 1000 && i < units.length - 1) {
+      i++;
+      continue;
+    }
+    return `${sign}${rounded}${unit}`;
+  }
 }
 
 /** Exact count with thousands separators. */

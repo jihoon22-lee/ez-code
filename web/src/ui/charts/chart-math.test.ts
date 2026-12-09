@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   bandLayout,
   bucketStartOf,
-  enumerateBuckets,
-  fillBuckets,
   formatCompact,
   isoDate,
   labelStride,
@@ -74,24 +72,6 @@ describe("buckets", () => {
     expect(isoDate(bucketStartOf(parseIsoDate("2026-03-02"), "week"))).toBe("2026-03-02");
     expect(isoDate(bucketStartOf(parseIsoDate("2026-03-18"), "month"))).toBe("2026-03-01");
   });
-  it("enumerates every bucket including empty ones", () => {
-    expect(enumerateBuckets("2026-02-27", "2026-03-02", "day")).toEqual([
-      "2026-02-27",
-      "2026-02-28",
-      "2026-03-01",
-      "2026-03-02",
-    ]);
-    expect(enumerateBuckets("2026-03-01", "2026-03-10", "week")).toEqual(["2026-02-23", "2026-03-02", "2026-03-09"]);
-    expect(enumerateBuckets("2026-01-31", "2026-03-01", "month")).toEqual(["2026-01-01", "2026-02-01", "2026-03-01"]);
-  });
-  it("fills missing buckets in key order", () => {
-    const rows = [{ key: "b", v: 2 }];
-    expect(fillBuckets(["a", "b", "c"], rows, (key) => ({ key, v: 0 }))).toEqual([
-      { key: "a", v: 0 },
-      { key: "b", v: 2 },
-      { key: "c", v: 0 },
-    ]);
-  });
   it("thins labels so they fit", () => {
     expect(labelStride(7, 700, 40)).toBe(1);
     expect(labelStride(90, 600, 40)).toBe(6);
@@ -108,5 +88,26 @@ describe("formatCompact", () => {
     expect(formatCompact(3_400_000)).toBe("3.4M");
     expect(formatCompact(1_000_000)).toBe("1M");
     expect(formatCompact(2_100_000_000)).toBe("2.1B");
+  });
+  it("picks the unit after rounding (never 1000K or 1000M)", () => {
+    expect(formatCompact(999_499)).toBe("999K");
+    expect(formatCompact(999_500)).toBe("1M");
+    expect(formatCompact(999_999)).toBe("1M");
+    expect(formatCompact(999_960_000)).toBe("1B");
+    expect(formatCompact(99_960)).toBe("100K");
+    expect(formatCompact(-999_500)).toBe("-1M");
+  });
+  it("keeps fractional ticks below ten", () => {
+    expect(niceTicks(10).map(formatCompact)).toEqual(["0", "2.5", "5", "7.5", "10"]);
+    expect(formatCompact(0.25)).toBe("0.25");
+    expect(formatCompact(3)).toBe("3");
+  });
+});
+
+describe("niceTicks with a minimum step", () => {
+  it("never splits a token below one", () => {
+    expect(niceTicks(1, 4, 1)).toEqual([0, 1]);
+    expect(niceTicks(3, 4, 1)).toEqual([0, 1, 2, 3]);
+    expect(niceTicks(10, 4, 1)).toEqual([0, 2.5, 5, 7.5, 10]);
   });
 });

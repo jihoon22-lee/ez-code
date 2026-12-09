@@ -10,6 +10,20 @@ export interface RankedItem {
   exact: string;
   /** Colour slot when the bar names the same entity as the stacked chart. */
   slot?: number;
+  /** Full name when `label` is shortened. */
+  title?: string;
+}
+
+/** Share label: one decimal under 10 %, "<0.1%" for a non-zero sliver. */
+export function shareText(share: number): string {
+  if (share > 0 && share < 0.001) return "<0.1%";
+  return `${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%`;
+}
+
+/** Bar length in % of the track: clamped to [0, 100], a visible sliver when > 0. */
+export function barPercent(value: number, max: number): number {
+  if (!(value > 0) || !(max > 0)) return 0;
+  return Math.min(100, Math.max(1.5, (value / max) * 100));
 }
 
 /**
@@ -32,18 +46,20 @@ export function RankedBars({
   const total = items.reduce((s, i) => s + i.value, 0);
   const shown = items.slice(0, limit);
   const rest = items.slice(limit);
-  const max = Math.max(1, ...shown.map((i) => i.value));
   if (items.length === 0 || total <= 0) {
     return <p className="py-6 text-center text-[12px] text-faint">{emptyText}</p>;
   }
-  const rows = rest.length > 0 ? [...shown, { key: "__rest__", label: `기타 ${rest.length}개`, value: rest.reduce((s, i) => s + i.value, 0), exact: "", slot: -1 }] : shown;
+  const rows: RankedItem[] = rest.length > 0 ? [...shown, { key: "__rest__", label: `기타 ${rest.length}개`, value: rest.reduce((s, i) => s + i.value, 0), exact: "", slot: -1 }] : shown;
+  // Scale against the largest drawn row: the folded "기타" can exceed every
+  // single item.
+  const max = Math.max(...rows.map((i) => i.value));
   return (
     <ol className="space-y-2.5" aria-label={ariaLabel}>
       {rows.map((item) => {
         const share = item.value / total;
         const exact = item.exact || format(item.value);
         return (
-          <li key={item.key} title={`${item.label}: ${exact} (${(share * 100).toFixed(1)}%)`} className="group">
+          <li key={item.key} title={`${item.title ?? item.label}: ${exact} (${shareText(share)})`} className="group">
             <div className="flex items-baseline justify-between gap-3 text-[12px]">
               <span className="min-w-0 truncate text-text">
                 {item.label}
@@ -51,15 +67,15 @@ export function RankedBars({
               </span>
               <span className="shrink-0 tabular-nums">
                 <span className="font-medium text-text">{format(item.value)}</span>
-                <span className="ml-1.5 inline-block w-[42px] text-right text-faint">{(share * 100).toFixed(share < 0.1 ? 1 : 0)}%</span>
+                <span className="ml-1.5 inline-block w-[42px] text-right text-faint">{shareText(share)}</span>
               </span>
             </div>
             <div className="mt-1 h-1.5 rounded-full bg-panel2" aria-hidden>
               <div
                 className="h-full rounded-full"
                 style={{
-                  width: `${Math.max(item.value > 0 ? 1.5 : 0, (item.value / max) * 100)}%`,
-                  background: item.slot !== undefined ? seriesColor(item.slot) : "var(--series-1)",
+                  width: `${barPercent(item.value, max)}%`,
+                  background: item.slot !== undefined ? seriesColor(item.slot) : "var(--chart-neutral)",
                 }}
               />
             </div>
