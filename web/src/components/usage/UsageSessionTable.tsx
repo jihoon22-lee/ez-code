@@ -12,7 +12,7 @@ const PAGE_ROOTS = 50;
 /**
  * Below this table width, 추론 moves into tooltips and the two cache columns
  * merge (1280 px with the sidebar open). At 1440 with the sidebar the full set
- * stays: the fixed columns take 874 px, leaving the session about 220 px.
+ * stays: the fixed columns take 884 px, leaving the session about 210 px.
  */
 const COMPACT_BELOW = 1060;
 
@@ -33,8 +33,8 @@ const CONTEXT_TITLE = "세션의 마지막 턴이 쓴 토큰. 모델의 컨텍�
 
 const COLUMNS: Column[] = [
   { key: "title", label: "세션" },
-  { key: "project", label: "프로젝트", width: 92 },
-  { key: "model", label: "모델", width: 140 },
+  { key: "project", label: "프로젝트", width: 86 },
+  { key: "model", label: "모델", width: 156 },
   { key: "turns", label: "턴", numeric: true, width: 44, title: "토큰을 보고한 모델 응답 수" },
   { key: "input", label: "입력", numeric: true, width: 60 },
   { key: "output", label: "출력", numeric: true, width: 60 },
@@ -102,9 +102,9 @@ function ModelName({ models }: { models: string[] }) {
   if (models.length === 0) return <span className="text-faint">—</span>;
   const full = models.map(modelLabel).join(", ");
   return (
-    <span title={full} aria-label={full} className="tabular-nums">
-      {shortModel(models[0])}
-      {models.length > 1 && <span className="ml-1 text-faint">+{models.length - 1}</span>}
+    <span title={full} aria-label={full} className="flex min-w-0 items-baseline">
+      <span className="min-w-0 truncate">{shortModel(models[0])}</span>
+      {models.length > 1 && <span className="ml-1 shrink-0 text-faint">+{models.length - 1}</span>}
     </span>
   );
 }
@@ -470,7 +470,7 @@ export function UsageSessionTable({
                     </td>
                   ),
                   model: (
-                    <td key="model" className={cn(cell, "truncate text-dim")}>
+                    <td key="model" className={cn(cell, "text-dim")}>
                       <ModelName models={r.models} />
                     </td>
                   ),
