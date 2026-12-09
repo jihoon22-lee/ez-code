@@ -4,7 +4,7 @@ import MarkdownIt from "markdown-it";
 // follows closing punctuation inside **...**, e.g. "**방법 3 (반복문)**이 가장..."
 const KOREAN_BOLD_INLINE_RE = /^\*\*([^*\n]+?[)\]}'"”’`%])\*\*(?=[가-힣])/;
 
-function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
+export function koreanBoldPlugin(md: InstanceType<typeof MarkdownIt>) {
   md.inline.ruler.before("emphasis", "korean_bold", (state, silent) => {
     // Fast-path guard: skip immediately unless current char is '*' (0x2A),
     // preventing O(N^2) substring allocations on every character.

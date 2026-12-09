@@ -1,0 +1,79 @@
+import { describe, expect, test } from "vitest";
+import { groupMessagesIntoTurns } from "./turn-grouping";
+import {
+  EMPTY_SELECTION,
+  pruneSelection,
+  selectableKeys,
+  selectAll,
+  selectedTurns,
+  toggleTurn,
+  turnsFrom,
+} from "./turn-selection";
+import type { Message } from "./types";
+
+const messages: Message[] = [
+  { id: "u1", role: "user", text: "one" },
+  { id: "a1", role: "assistant", text: "two" },
+  { id: "a1b", role: "assistant", text: "two more" },
+  { id: "u2", role: "user", text: "three" },
+  { id: "a2", role: "assistant", text: "four" },
+  { id: "pending:r1", clientKey: "pending:r1", role: "user", text: "lost", pending: "failed" },
+];
+const turns = groupMessagesIntoTurns(messages);
+const ordered = selectableKeys(turns);
+const keys = (s: { keys: ReadonlySet<string> }) => [...s.keys].sort();
+
+describe("turn selection", () => {
+  test("only delivered turns are selectable, grouped assistant messages count once", () => {
+    expect(ordered).toEqual(["u1", "a1", "u2", "a2"]);
+  });
+
+  test("click toggles and moves the anchor", () => {
+    const one = toggleTurn(EMPTY_SELECTION, ordered, "a1");
+    expect(keys(one)).toEqual(["a1"]);
+    expect(one.anchor).toBe("a1");
+    const off = toggleTurn(one, ordered, "a1");
+    expect(keys(off)).toEqual([]);
+  });
+
+  test("shift-click selects the range from the anchor in either direction", () => {
+    const start = toggleTurn(EMPTY_SELECTION, ordered, "a2");
+    const range = toggleTurn(start, ordered, "u1", true);
+    expect(keys(range)).toEqual(["a1", "a2", "u1", "u2"]);
+    expect(range.anchor).toBe("a2");
+    const cleared = toggleTurn(range, ordered, "a1", true);
+    expect(keys(cleared)).toEqual(["u1"]);
+  });
+
+  test("shift without an anchor behaves like a click", () => {
+    expect(keys(toggleTurn(EMPTY_SELECTION, ordered, "u2", true))).toEqual(["u2"]);
+  });
+
+  test("ranges follow the current order after older turns are prepended", () => {
+    const start = toggleTurn(EMPTY_SELECTION, ordered, "u2");
+    const older = ["u0", "a0", ...ordered];
+    expect(keys(toggleTurn(start, older, "a0", true))).toEqual(["a0", "a1", "u1", "u2"]);
+  });
+
+  test("an unknown or unselectable key changes nothing", () => {
+    expect(toggleTurn(EMPTY_SELECTION, ordered, "pending:r1")).toBe(EMPTY_SELECTION);
+  });
+
+  test("pruning drops vanished turns and keeps identity when nothing changed", () => {
+    const sel = selectAll(ordered);
+    expect(pruneSelection(sel, ordered)).toBe(sel);
+    const pruned = pruneSelection(sel, ["u1", "a1"]);
+    expect(keys(pruned)).toEqual(["a1", "u1"]);
+    expect(pruned.anchor).toBe("");
+  });
+
+  test("selected turns come back in transcript order", () => {
+    const sel = toggleTurn(toggleTurn(EMPTY_SELECTION, ordered, "a2"), ordered, "u1");
+    expect(selectedTurns(turns, sel).map((t) => t.key)).toEqual(["u1", "a2"]);
+  });
+
+  test("from a turn to the end skips undelivered prompts", () => {
+    expect(turnsFrom(turns, "u2").map((t) => t.key)).toEqual(["u2", "a2"]);
+    expect(turnsFrom(turns, "missing")).toEqual([]);
+  });
+});
