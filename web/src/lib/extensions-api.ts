@@ -9,13 +9,26 @@ export type AskImpact = (affected: ImpactItem[]) => Promise<boolean>;
  * with the token only when the user agrees. Returns null when declined.
  */
 export async function postWithConfirmation<T>(url: string, body: Record<string, unknown>, ask: AskImpact): Promise<T | null> {
+  return sendWithConfirmation<T>("POST", url, { ...body, confirmation: "" }, ask);
+}
+
+/**
+ * Any method with the same flow. The token goes in the body, or for a DELETE
+ * (no body) in the `confirmation` query parameter. A second 409 after
+ * confirming (the affected sessions changed) is thrown to the caller.
+ */
+export async function sendWithConfirmation<T>(method: string, url: string, body: Record<string, unknown> | undefined, ask: AskImpact): Promise<T | null> {
   try {
-    return await api<T>(url, { method: "POST", body: { ...body, confirmation: "" } });
+    return await api<T>(url, { method, body });
   } catch (err) {
     const payload = err instanceof ApiError && err.status === 409 ? (err.payload as { confirmation?: string; affected?: ImpactItem[] } | undefined) : undefined;
     if (!payload?.confirmation) throw err;
     if (!(await ask(payload.affected ?? []))) return null;
-    return api<T>(url, { method: "POST", body: { ...body, confirmation: payload.confirmation } });
+    if (body === undefined) {
+      const sep = url.includes("?") ? "&" : "?";
+      return api<T>(`${url}${sep}confirmation=${encodeURIComponent(payload.confirmation)}`, { method });
+    }
+    return api<T>(url, { method, body: { ...body, confirmation: payload.confirmation } });
   }
 }
 

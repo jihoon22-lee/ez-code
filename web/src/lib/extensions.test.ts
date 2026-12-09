@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   applySummary,
   emptyMcpForm,
+  formatFetchedAt,
+  MASK,
   joinCommandLine,
   matchesQuery,
   mcpFormFromDefinition,
   mcpPayload,
   mcpStatusMeta,
   parseSkillMarkdown,
+  skillPathLabel,
   schemaFields,
   splitCommandLine,
   validateMcpForm,
@@ -28,6 +31,15 @@ describe("splitCommandLine", () => {
     expect(splitCommandLine(`say "it\\"s" ''`).args).toEqual(["say", 'it"s', ""]);
     expect(splitCommandLine("  ").args).toEqual([]);
     expect(splitCommandLine(`echo "open`).error).toBeTruthy();
+  });
+
+  it("reports edge cases instead of guessing", () => {
+    expect(splitCommandLine(`run 'unclosed`).error).toBeTruthy();
+    expect(splitCommandLine(`run tail\\`).error).toContain("\\");
+    expect(splitCommandLine(`run tail\\\\`).args).toEqual(["run", "tail\\"]);
+    expect(splitCommandLine(`say "a 'b' c"`).args).toEqual(["say", "a 'b' c"]);
+    expect(splitCommandLine(`say 'a "b" c'`).args).toEqual(["say", 'a "b" c']);
+    expect(splitCommandLine(`say "line\nnext"`).args).toEqual(["say", "line\nnext"]);
   });
 
   it("round-trips through joinCommandLine", () => {
@@ -63,11 +75,57 @@ describe("MCP form", () => {
   });
 });
 
+describe("MCP form with stored secrets", () => {
+  const remote = () =>
+    mcpFormFromDefinition("api", { type: "remote", url: `https://mcp.example.test/mcp?api_key=${MASK}&x=${MASK}`, headers: ["Authorization"] });
+
+  it("keeps a masked URL as is so the Daemon keeps the stored values", () => {
+    const form = remote();
+    expect(validateMcpForm(form, false)).toEqual({});
+    expect(mcpPayload(form)).toEqual({ type: "remote", url: `https://mcp.example.test/mcp?api_key=${MASK}&x=${MASK}`, headers: { Authorization: null } });
+    // Replacing one value and clearing another stays valid.
+    expect(validateMcpForm({ ...form, url: `https://mcp.example.test/mcp?api_key=NEW` }, false)).toEqual({});
+  });
+
+  it("requires re-entry when the destination changes", () => {
+    const moved = { ...remote(), url: `https://other.example.test/mcp?api_key=${MASK}` };
+    const errors = validateMcpForm(moved, false);
+    expect(errors.url).toContain("서버 주소가 바뀌어");
+    expect(errors.row0).toContain("다시 입력");
+    expect(validateMcpForm({ ...remote(), url: "https://other.example.test/mcp", headers: [{ key: "Authorization", value: "Bearer t", stored: true }] }, false)).toEqual({});
+    const local = mcpFormFromDefinition("gh", { type: "local", command: ["gh-mcp"], environment: ["TOKEN"] });
+    expect(validateMcpForm({ ...local, command: "other-mcp" }, false).row0).toContain("실행 명령이 바뀌어");
+    expect(validateMcpForm({ ...local, command: "gh-mcp --verbose" }, false)).toEqual({});
+  });
+
+  it("never lets the mask become a value", () => {
+    expect(validateMcpForm({ ...emptyMcpForm(), name: "n", type: "remote", url: `https://h.test/mcp?k=${MASK}` }, true).url).toBeTruthy();
+    expect(validateMcpForm({ ...remote(), url: `https://mcp.example.test/${MASK}/mcp?api_key=${MASK}` }, false).url).toBeTruthy();
+    const form = remote();
+    form.headers[0].value = `Bearer ${MASK}`;
+    expect(validateMcpForm(form, false).row0).toContain(MASK);
+  });
+});
+
 describe("skills", () => {
   it("parses a pasted SKILL.md", () => {
     const parsed = parseSkillMarkdown('---\nname: "release-notes"\ndescription: Writes notes: carefully\n---\n\n# Body\n');
     expect(parsed).toEqual({ name: "release-notes", description: "Writes notes: carefully", body: "# Body\n" });
     expect(parseSkillMarkdown("# Only body").body).toBe("# Only body");
+  });
+
+  it("accepts a BOM, leading blank lines and YAML block scalars", () => {
+    expect(parseSkillMarkdown("\uFEFF\n\n---\nname: a\ndescription: d\n---\nbody")).toEqual({ name: "a", description: "d", body: "body" });
+    expect(parseSkillMarkdown("---\nname: a\ndescription: >-\n  Folded over\n  two lines\nlicense: MIT\n---\nbody").description).toBe("Folded over two lines");
+    expect(parseSkillMarkdown("---\nname: a\ndescription: |\n  line one\n  line two\n---\nbody").description).toBe("line one\nline two");
+    expect(parseSkillMarkdown("---\nname: a\ndescription: starts here\n  and continues\n---\n").description).toBe("starts here and continues");
+    expect(parseSkillMarkdown(`---\ndescription: "Use \\_this\\_ \\"well\\""\n---\n`).description).toBe('Use _this_ "well"');
+    expect(parseSkillMarkdown("---\r\nname: a\r\ndescription: 'it''s'\r\n---\r\nbody").description).toBe("it's");
+  });
+
+  it("flags a multi-line description from a literal block", () => {
+    const parsed = parseSkillMarkdown("---\nname: a\ndescription: |\n  one\n  two\n---\n");
+    expect(validateSkill("a", parsed.description ?? "", parsed.body, true).description).toContain("한 줄");
   });
 
   it("validates name, description and size", () => {
@@ -92,6 +150,20 @@ describe("display helpers", () => {
       { name: "mode", type: "enum", required: false, description: undefined },
     ]);
     expect(schemaFields(null)).toEqual([]);
+  });
+
+  it("shortens skill paths", () => {
+    expect(skillPathLabel("/tmp/x/profiles/p/config/opencode/skills/release-notes/SKILL.md")).toBe("skills/release-notes/SKILL.md");
+    expect(skillPathLabel("/opt/builtin/notes.md")).toBe("builtin/notes.md");
+  });
+
+  it("formats fetch times", () => {
+    const now = 1_700_000_000_000;
+    expect(formatFetchedAt(now - 3_000, now)).toBe("방금");
+    expect(formatFetchedAt(now - 30_000, now)).toBe("30초 전");
+    expect(formatFetchedAt(now - 5 * 60_000, now)).toBe("5분 전");
+    expect(formatFetchedAt(now + 5_000, now)).toBe("방금");
+    expect(formatFetchedAt(now - 3 * 3_600_000, now)).toMatch(/\d/);
   });
 
   it("filters and summarises apply results", () => {

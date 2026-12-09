@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ClipboardPaste, Loader2, Pencil, Trash2 } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
-import { parseSkillMarkdown, skillOriginLabel, validateSkill, type ApplyResult, type SkillDetail } from "../../../lib/extensions";
+import { parseSkillMarkdown, skillOriginLabel, skillPathLabel, validateSkill, type ApplyResult, type SkillDetail } from "../../../lib/extensions";
 import { providerPath } from "../../../lib/extensions-api";
 import { renderMarkdownHtml } from "../../../lib/markdown";
 import { cn } from "../../../lib/utils";
@@ -54,7 +54,11 @@ export function SkillViewDialog({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge className={skill.origin === "managed" ? "text-accent border-accent/30 bg-accent/10" : ""}>{skillOriginLabel(skill.origin)}</Badge>
-            {skill.path && <span className="min-w-0 truncate font-mono text-[11px] text-faint">{skill.path}</span>}
+            {skill.path && (
+              <span className="min-w-0 truncate font-mono text-[11px] text-faint" title={skill.path}>
+                {skillPathLabel(skill.path)}
+              </span>
+            )}
           </div>
           {!skill.editable && <p className="text-[11.5px] text-faint">ez-code가 관리하지 않는 스킬이라 읽기 전용입니다.</p>}
           {html ? (
@@ -89,7 +93,7 @@ export function SkillEditDialog({
   onOpenChange: (open: boolean) => void;
   providerId: string;
   editing?: SkillDetail;
-  onSaved: (name: string, apply?: ApplyResult) => void;
+  onSaved: (providerId: string, name: string, apply?: ApplyResult) => void;
 }) {
   const creating = !editing;
   const [name, setName] = useState("");
@@ -120,6 +124,8 @@ export function SkillEditDialog({
     if (parsed.description) setDescription(parsed.description);
     setBody(parsed.body);
     setPaste(false);
+    // Show what the import got wrong (an invalid name, a multi-line description) right away.
+    setTouched(true);
   }
 
   async function save() {
@@ -132,7 +138,7 @@ export function SkillEditDialog({
         method: "PUT",
         body: { description: description.trim(), content: body, ...(creating ? { create: true } : {}) },
       });
-      onSaved(name, res.apply);
+      onSaved(providerId, name, res.apply);
       onOpenChange(false);
     } catch (err) {
       setSaveError(err instanceof ApiError ? err.message : "저장하지 못했습니다.");

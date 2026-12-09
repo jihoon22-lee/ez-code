@@ -18,6 +18,8 @@ export function useImpactDialog() {
   const ask = useCallback((title: string, description: string, confirmLabel: string) => {
     return (affected: ImpactItem[]) =>
       new Promise<boolean>((resolve) => {
+        // A second question settles the first as declined instead of leaving it hanging.
+        resolver.current?.(false);
         resolver.current = resolve;
         setPending({ title, description, confirmLabel, affected });
       });

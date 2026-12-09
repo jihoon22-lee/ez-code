@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Bot, Lock, Plug, Plus, Puzzle, RefreshCw, RotateCw, Search, Sparkles, TerminalSquare } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { applySummary, matchesQuery, pluginSourceLabel, skillOriginLabel, type ApplyResult, type SkillDetail } from "../../lib/extensions";
-import { postWithConfirmation, providerPath } from "../../lib/extensions-api";
+import { postWithConfirmation, providerPath, sendWithConfirmation } from "../../lib/extensions-api";
 import type { ExtensionItem, ExtensionsResponse } from "../../lib/types";
+import type { McpDefinitionView } from "../../lib/extensions";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
@@ -46,9 +47,12 @@ export function ExtensionsPanel({
   const [section, setSection] = useState<Section>("mcp");
   const [query, setQuery] = useState("");
   const [toggling, setToggling] = useState("");
-  const [lastApply, setLastApply] = useState<ApplyResult | null>(null);
+  // An apply result belongs to the provider it was made on; switching hides it.
+  const [lastApplyFor, setLastApplyFor] = useState<{ providerId: string; apply: ApplyResult } | null>(null);
+  const lastApply = lastApplyFor?.providerId === selectedId ? lastApplyFor.apply : null;
   const [applying, setApplying] = useState(false);
-  const [serverDialog, setServerDialog] = useState<{ open: boolean; editing?: ExtensionItem }>({ open: false });
+  // A snapshot taken when the dialog opens, so re-renders and polls do not reset the form.
+  const [serverDialog, setServerDialog] = useState<{ open: boolean; editing?: { name: string; definition: McpDefinitionView } }>({ open: false });
   const [removeServer, setRemoveServer] = useState<string | null>(null);
   const [viewSkill, setViewSkill] = useState<string | null>(null);
   const [skillDialog, setSkillDialog] = useState<{ open: boolean; editing?: SkillDetail }>({ open: false });
@@ -56,50 +60,78 @@ export function ExtensionsPanel({
   const [showBuiltinPlugins, setShowBuiltinPlugins] = useState(false);
   const impact = useImpactDialog();
 
-  const load = useCallback(async () => {
-    if (!workspaceId || !selectedId) return;
-    setLoading(true);
-    try {
-      setData(await api<ExtensionsResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/extensions?provider=${encodeURIComponent(selectedId)}`));
-      setLoadError("");
-    } catch (err) {
-      setLoadError(err instanceof ApiError ? err.message : "확장 정보를 불러오지 못했습니다.");
-    } finally {
-      setLoading(false);
-    }
-  }, [workspaceId, selectedId]);
+  // Only the newest request for the current provider and workspace may set
+  // state: a slow answer for a provider the user left is dropped.
+  const scope = `${workspaceId ?? ""}\u0000${selectedId}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const sequence = useRef(0);
+  const [pollCount, setPollCount] = useState(0);
+
+  const fetchExtensions = useCallback(
+    async (quiet: boolean) => {
+      if (!workspaceId || !selectedId) return;
+      const requested = scope;
+      const id = ++sequence.current;
+      const current = () => scopeRef.current === requested && sequence.current === id;
+      if (!quiet) setLoading(true);
+      try {
+        const next = await api<ExtensionsResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/extensions?provider=${encodeURIComponent(selectedId)}`);
+        if (!current()) return;
+        setData(next);
+        setLoadError("");
+      } catch (err) {
+        if (!current() || quiet) return;
+        setLoadError(err instanceof ApiError ? err.message : "확장 정보를 불러오지 못했습니다.");
+      } finally {
+        if (!quiet && scopeRef.current === requested) setLoading(false);
+      }
+    },
+    [workspaceId, selectedId, scope],
+  );
+  const load = useCallback(() => {
+    setPollCount(0);
+    return fetchExtensions(false);
+  }, [fetchExtensions]);
 
   useEffect(() => {
     setData(null);
-    setLastApply(null);
+    setLoadError("");
     void load();
   }, [load]);
 
-  // A provider restart or start re-reads the profile; refresh the view with it.
+  // A provider restart or start re-reads the profile; refresh when that
+  // changes, not on mount (the effect above already loads).
+  const lifecycleKey = `${provider?.epoch ?? ""}|${provider?.lifecycle ?? ""}`;
+  const seenLifecycle = useRef(lifecycleKey);
   useEffect(() => {
+    if (seenLifecycle.current === lifecycleKey) return;
+    seenLifecycle.current = lifecycleKey;
     if (provider?.lifecycle === "running") void load();
-  }, [provider?.epoch, provider?.lifecycle, load]);
+  }, [lifecycleKey, provider?.lifecycle, load]);
 
   // A server can still be starting after a save returns. Re-read quietly while
-  // any server shows "연결 중", up to a bounded number of times per change.
+  // any server shows "연결 중" and the page is visible, a bounded number of
+  // times per change; a save or a manual refresh starts a new round.
   const connecting = Boolean(data?.online && data.mcp?.some((item) => item.status === "pending"));
-  const [pollCount, setPollCount] = useState(0);
+  const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
+  useEffect(() => {
+    const onVisibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   useEffect(() => {
     if (!connecting) {
       setPollCount(0);
       return;
     }
-    if (pollCount >= mcpPollLimit) return;
+    if (hidden || pollCount >= mcpPollLimit) return;
     const timer = window.setTimeout(() => {
       setPollCount((n) => n + 1);
-      if (!workspaceId || !selectedId) return;
-      api<ExtensionsResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/extensions?provider=${encodeURIComponent(selectedId)}`)
-        .then((next) => setData(next))
-        .catch(() => undefined);
+      void fetchExtensions(true);
     }, mcpPollDelay);
     return () => window.clearTimeout(timer);
-  }, [connecting, pollCount, workspaceId, selectedId]);
-  useEffect(() => setPollCount(0), [lastApply]);
+  }, [connecting, hidden, pollCount, fetchExtensions]);
 
   const editable = Boolean(data?.management?.editable);
   const online = Boolean(data?.online);
@@ -116,19 +148,32 @@ export function ExtensionsPanel({
     [data],
   );
   const visible = useMemo(() => lists[section].filter((item) => matchesQuery(item, query)), [lists, section, query]);
+  // Built-in plugins are folded away by default, so the tab counts what the list shows.
+  const counts: Record<Section, number> = {
+    mcp: lists.mcp.length,
+    skills: lists.skills.length,
+    agents: lists.agents.length,
+    commands: lists.commands.length,
+    plugins: lists.plugins.filter((p) => p.source !== "builtin").length,
+  };
 
-  function afterSave(what: string, apply?: ApplyResult) {
+  /** providerId is the provider the change was made on, captured at call time. */
+  function afterSave(providerId: string, what: string, apply?: ApplyResult) {
     const summary = applySummary(apply, what);
     toast(summary.title, summary.kind, summary.detail);
-    setLastApply(apply ?? null);
-    void load();
+    setLastApplyFor(apply ? { providerId, apply } : null);
+    if (providerId === scopeRef.current.split("\u0000")[1]) void load();
   }
 
+  const askMcpChange = (name: string, what: string) =>
+    impact.ask(`${name} 서버를 ${what}할까요?`, "아래 세션이 이 서버의 도구를 쓰고 있을 수 있습니다. 진행하면 실행 중인 작업의 도구 호출이 실패할 수 있습니다.", what);
+
   async function toggle(name: string, enabled: boolean) {
+    const providerId = selectedId;
     setToggling(name);
     try {
-      const res = await api<{ apply?: ApplyResult }>(providerPath(selectedId, "mcp", name), { method: "PATCH", body: { enabled } });
-      afterSave(`${name} 서버를 ${enabled ? "켜고" : "끄고"}`, res.apply);
+      const res = await sendWithConfirmation<{ apply?: ApplyResult }>("PATCH", providerPath(providerId, "mcp", name), { enabled }, askMcpChange(name, "끄기"));
+      if (res) afterSave(providerId, `${name} 서버를 ${enabled ? "켜고" : "끄고"}`, res.apply);
     } catch (err) {
       toast("서버 설정을 바꾸지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
@@ -138,14 +183,15 @@ export function ExtensionsPanel({
 
   async function applyNow() {
     if (!provider) return;
+    const providerId = selectedId;
     setApplying(true);
     try {
       const res = await postWithConfirmation<{ apply?: ApplyResult }>(
-        providerPath(selectedId, "extensions", "apply"),
+        providerPath(providerId, "extensions", "apply"),
         { epoch: provider.epoch },
-        impact.ask("지금 적용할까요?", "다시 불러오면 아래 세션이 기다리는 승인·질문 요청이 취소됩니다. 실행 중인 작업은 계속됩니다.", "취소하고 적용"),
+        impact.ask("지금 적용할까요?", "다시 불러오면 아래 세션이 기다리는 승인·질문 요청이 취소됩니다. 실행 중인 작업은 계속됩니다.", "승인 요청을 취소하고 적용"),
       );
-      if (res) afterSave("변경 사항을", res.apply);
+      if (res) afterSave(providerId, "변경 사항을", res.apply);
     } catch (err) {
       toast("적용하지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
@@ -164,7 +210,7 @@ export function ExtensionsPanel({
       );
       if (res !== null) {
         toast(`${provider.name}을(를) 다시 시작했습니다`, "success");
-        setLastApply(null);
+        setLastApplyFor(null);
         void load();
       }
     } catch (err) {
@@ -259,13 +305,29 @@ export function ExtensionsPanel({
         )}
       </header>
 
-      <nav role="tablist" aria-label="확장 종류" className="flex flex-wrap gap-1 border-b border-border px-2 py-1.5">
+      <nav
+        role="tablist"
+        aria-label="확장 종류"
+        className="flex flex-wrap gap-1 border-b border-border px-2 py-1.5"
+        onKeyDown={(e) => {
+          const index = SECTIONS.findIndex((s) => s.id === section);
+          const next =
+            e.key === "ArrowRight" ? (index + 1) % SECTIONS.length : e.key === "ArrowLeft" ? (index - 1 + SECTIONS.length) % SECTIONS.length : e.key === "Home" ? 0 : e.key === "End" ? SECTIONS.length - 1 : -1;
+          if (next < 0) return;
+          e.preventDefault();
+          setSection(SECTIONS[next].id);
+          document.getElementById(`extensions-tab-${SECTIONS[next].id}`)?.focus();
+        }}
+      >
         {SECTIONS.map((s) => (
           <button
             key={s.id}
+            id={`extensions-tab-${s.id}`}
             type="button"
             role="tab"
             aria-selected={section === s.id}
+            aria-controls="extensions-tabpanel"
+            tabIndex={section === s.id ? 0 : -1}
             onClick={() => setSection(s.id)}
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] transition-colors cursor-pointer",
@@ -273,7 +335,7 @@ export function ExtensionsPanel({
             )}
           >
             {s.label}
-            <span className={cn("font-mono text-[10.5px]", section === s.id ? "text-dim" : "text-faint")}>{data ? lists[s.id].length : "–"}</span>
+            <span className={cn("font-mono text-[10.5px]", section === s.id ? "text-dim" : "text-faint")}>{data ? counts[s.id] : "–"}</span>
           </button>
         ))}
       </nav>
@@ -293,7 +355,15 @@ export function ExtensionsPanel({
         {addAction}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4" role="tabpanel">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4" role="tabpanel" id="extensions-tabpanel" aria-labelledby={`extensions-tab-${section}`}>
+        {data && loadError && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[11.5px] text-danger" role="alert">
+            <span>새로고침하지 못했습니다. 아래 목록은 이전 상태입니다. {loadError}</span>
+            <Button size="xs" variant="ghost" onClick={() => void load()}>
+              다시 시도
+            </Button>
+          </div>
+        )}
         {!data && loading && <ListSkeleton />}
         {!data && !loading && loadError && (
           <EmptyState
@@ -321,14 +391,15 @@ export function ExtensionsPanel({
           <div className="space-y-2">
             {listed.map((item) => (
               <McpServerCard
-                key={item.name}
+                // A changed definition remounts the card, dropping a tool list fetched for the old one.
+                key={`${item.name}\u0000${JSON.stringify(item.definition ?? null)}`}
                 item={item}
                 providerId={selectedId}
                 online={online}
                 canEdit={editable}
                 toggling={toggling === item.name}
                 onToggle={(enabled) => void toggle(item.name, enabled)}
-                onEdit={() => setServerDialog({ open: true, editing: item })}
+                onEdit={() => item.definition && setServerDialog({ open: true, editing: { name: item.name, definition: item.definition } })}
                 onRemove={() => setRemoveServer(item.name)}
               />
             ))}
@@ -378,22 +449,24 @@ export function ExtensionsPanel({
         open={serverDialog.open}
         onOpenChange={(open) => setServerDialog((d) => ({ ...d, open }))}
         providerId={selectedId}
-        editing={serverDialog.editing?.definition ? { name: serverDialog.editing.name, definition: serverDialog.editing.definition } : undefined}
-        onSaved={(name, apply) => afterSave(`${name} 서버를`, apply)}
+        editing={serverDialog.editing}
+        ask={askMcpChange}
+        onSaved={(providerId, name, apply) => afterSave(providerId, `${name} 서버를`, apply)}
       />
       <ConfirmDialog
         open={removeServer !== null}
         onOpenChange={(open) => !open && setRemoveServer(null)}
-        title={`${removeServer} 서버를 삭제할까요?`}
+        title={`${removeServer ?? ""} 서버를 삭제할까요?`}
         description="ez-code 관리 설정에서 정의를 지우고 연결을 끊습니다. 이 Provider를 쓰는 모든 프로젝트에서 사라집니다."
         confirmLabel="삭제"
         danger
         onConfirm={async () => {
           const name = removeServer;
           if (!name) return;
+          const providerId = selectedId;
           try {
-            const res = await api<{ apply?: ApplyResult }>(providerPath(selectedId, "mcp", name), { method: "DELETE" });
-            afterSave(`${name} 서버를 삭제하고`, res.apply);
+            const res = await sendWithConfirmation<{ apply?: ApplyResult }>("DELETE", providerPath(providerId, "mcp", name), undefined, askMcpChange(name, "삭제"));
+            if (res) afterSave(providerId, `${name} 서버를 삭제하고`, res.apply);
           } catch (err) {
             toast("서버를 삭제하지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
           }
@@ -418,21 +491,22 @@ export function ExtensionsPanel({
         onOpenChange={(open) => setSkillDialog((d) => ({ ...d, open }))}
         providerId={selectedId}
         editing={skillDialog.editing}
-        onSaved={(name, apply) => afterSave(`${name} 스킬을`, apply)}
+        onSaved={(providerId, name, apply) => afterSave(providerId, `${name} 스킬을`, apply)}
       />
       <ConfirmDialog
         open={removeSkill !== null}
         onOpenChange={(open) => !open && setRemoveSkill(null)}
-        title={`${removeSkill?.name} 스킬을 삭제할까요?`}
+        title={`${removeSkill?.name ?? ""} 스킬을 삭제할까요?`}
         description="스킬 폴더를 지웁니다. 이 Provider를 쓰는 모든 프로젝트에서 사라집니다."
         confirmLabel="삭제"
         danger
         onConfirm={async () => {
           const skill = removeSkill;
           if (!skill) return;
+          const providerId = selectedId;
           try {
-            const res = await api<{ apply?: ApplyResult }>(providerPath(selectedId, "skills", skill.id), { method: "DELETE" });
-            afterSave(`${skill.name} 스킬을 삭제하고`, res.apply);
+            const res = await api<{ apply?: ApplyResult }>(providerPath(providerId, "skills", skill.id), { method: "DELETE" });
+            afterSave(providerId, `${skill.name} 스킬을 삭제하고`, res.apply);
           } catch (err) {
             toast("스킬을 삭제하지 못했습니다", "error", err instanceof ApiError ? err.message : undefined);
           }

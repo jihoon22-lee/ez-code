@@ -9,8 +9,8 @@ export function McpToolList({ tools, dense = false }: { tools: McpTool[]; dense?
   }
   return (
     <ul className={cn("divide-y divide-border rounded-md border border-border bg-bg/60", dense && "max-h-64 overflow-y-auto")}>
-      {tools.map((tool) => (
-        <ToolRow key={tool.name} tool={tool} />
+      {tools.map((tool, i) => (
+        <ToolRow key={`${tool.name}-${i}`} tool={tool} />
       ))}
     </ul>
   );

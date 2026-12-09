@@ -57,7 +57,7 @@ export function McpServerCard({
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={detailId}
+          aria-controls={open ? detailId : undefined}
           onClick={() => setOpen((v) => !v)}
           className="min-w-0 flex-1 text-left cursor-pointer"
         >
@@ -87,7 +87,7 @@ export function McpServerCard({
               enabled ? "bg-accent border-accent" : "bg-panel3 border-border2",
             )}
           >
-            <span className={cn("inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform", enabled ? "translate-x-4" : "translate-x-0.5")} />
+            <span className={cn("inline-block h-3.5 w-3.5 rounded-full shadow transition-transform", enabled ? "translate-x-4 bg-accent-fg" : "translate-x-0.5 bg-dim")} />
           </button>
         )}
       </div>

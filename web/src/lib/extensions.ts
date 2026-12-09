@@ -116,6 +116,13 @@ export function skillOriginLabel(origin?: string): string {
   }
 }
 
+/** A short, useful form of a skill's file path: skills/<name>/SKILL.md. */
+export function skillPathLabel(path: string): string {
+  const parts = path.split("/").filter(Boolean);
+  const at = parts.lastIndexOf("skills");
+  return at >= 0 ? parts.slice(at).join("/") : parts.slice(-2).join("/");
+}
+
 export function pluginSourceLabel(source?: string): string {
   switch (source) {
     case "builtin":
@@ -171,6 +178,7 @@ export function splitCommandLine(input: string): { args: string[]; error?: strin
     }
   }
   if (quote) return { args: [], error: "따옴표가 닫히지 않았습니다." };
+  if (/(^|[^\\])(\\\\)*\\$/.test(input)) return { args: [], error: "명령이 \\로 끝났습니다. 문자 \\를 쓰려면 \\\\로 입력하세요." };
   if (inWord) args.push(current);
   return { args };
 }
@@ -201,21 +209,52 @@ export interface McpForm {
   url: string;
   env: KeyValueRow[];
   headers: KeyValueRow[];
+  /** The stored server being edited: stored secrets stay with its destination. */
+  baseline?: { type: "local" | "remote"; url: string; program: string };
 }
+
+/** How the Daemon shows a stored secret. In a URL query it means "keep the stored value". */
+export const MASK = "•••";
 
 export function emptyMcpForm(): McpForm {
   return { name: "", type: "local", command: "", url: "", env: [], headers: [] };
 }
 
 export function mcpFormFromDefinition(name: string, def: McpDefinitionView): McpForm {
+  const type = def.type === "remote" ? "remote" : "local";
   return {
     name,
-    type: def.type === "remote" ? "remote" : "local",
+    type,
     command: joinCommandLine(def.command ?? []),
     url: def.url ?? "",
     env: (def.environment ?? []).map((key) => ({ key, value: "", stored: true })),
     headers: (def.headers ?? []).map((key) => ({ key, value: "", stored: true })),
+    baseline: { type, url: def.url ?? "", program: def.command?.[0] ?? "" },
   };
+}
+
+function urlOrigin(raw: string): string {
+  try {
+    return new URL(raw).origin.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/** True when the URL still carries stored query values shown as •••. */
+export function urlKeepsStoredValues(url: string): boolean {
+  return url.includes(MASK);
+}
+
+/**
+ * Why stored secrets cannot be kept: the server moved to another origin or
+ * program. Mirrors the Daemon, which refuses to send them elsewhere.
+ */
+export function retargetReason(form: McpForm): string {
+  const base = form.baseline;
+  if (!base || base.type !== form.type) return form.type === "local" ? "실행 명령이 바뀌어" : "서버 주소가 바뀌어";
+  if (form.type === "local") return splitCommandLine(form.command).args[0] === base.program ? "" : "실행 명령이 바뀌어";
+  return urlOrigin(form.url) === urlOrigin(base.url) ? "" : "서버 주소가 바뀌어";
 }
 
 /** Korean validation messages keyed by field; empty when the form can be sent. */
@@ -233,6 +272,13 @@ export function validateMcpForm(form: McpForm, creating: boolean): Record<string
       const url = new URL(form.url);
       if (url.protocol !== "http:" && url.protocol !== "https:") errors.url = "http:// 또는 https:// 주소를 입력하세요.";
       else if (url.username || url.password) errors.url = "URL에 계정 정보를 넣지 말고 헤더로 입력하세요.";
+      else if (urlKeepsStoredValues(form.url)) {
+        const query = form.url.indexOf("?");
+        const beforeQuery = query < 0 ? form.url : form.url.slice(0, query);
+        if (!form.baseline?.url.includes(MASK)) errors.url = `${MASK}는 저장된 값을 유지할 때만 쓸 수 있습니다. 값을 입력하세요.`;
+        else if (beforeQuery.includes(MASK)) errors.url = `${MASK}는 쿼리 값 자리에만 쓸 수 있습니다.`;
+        else if (retargetReason(form)) errors.url = `서버 주소가 바뀌어 ${MASK}로 표시된 저장 값을 쓸 수 없습니다. 값을 입력하세요.`;
+      }
     } catch {
       errors.url = "http:// 또는 https:// 로 시작하는 서버 URL을 입력하세요.";
     }
@@ -240,13 +286,16 @@ export function validateMcpForm(form: McpForm, creating: boolean): Record<string
   const rows = form.type === "local" ? form.env : form.headers;
   const pattern = form.type === "local" ? ENV_NAME_PATTERN : HEADER_NAME_PATTERN;
   const label = form.type === "local" ? "환경 변수" : "헤더";
+  const moved = retargetReason(form);
   const seen = new Set<string>();
   rows.forEach((row, i) => {
     if (!row.key && !row.value) return;
     if (!pattern.test(row.key)) errors[`row${i}`] = `${label} 이름 형식을 확인하세요.`;
     else if (seen.has(row.key)) errors[`row${i}`] = `같은 ${label} 이름이 두 번 있습니다.`;
     else if (!row.stored && row.value === "") errors[`row${i}`] = "값을 입력하세요.";
+    else if (row.stored && row.value === "" && moved) errors[`row${i}`] = `${moved} 저장된 값을 다시 입력하세요.`;
     else if (/[\r\n\0]/.test(row.value)) errors[`row${i}`] = "값에 줄바꿈을 넣을 수 없습니다.";
+    else if (row.value.includes(MASK)) errors[`row${i}`] = `값에 ${MASK}를 쓸 수 없습니다. 저장된 값을 유지하려면 비워 두세요.`;
     seen.add(row.key);
   });
   return errors;
@@ -274,29 +323,52 @@ export function mcpPayload(form: McpForm): Record<string, unknown> {
   return body;
 }
 
-/** Split a pasted SKILL.md into its frontmatter fields and body. */
+/**
+ * Split a pasted SKILL.md into its frontmatter fields and body. Accepts a BOM
+ * and leading blank lines, YAML block scalars (">", ">-", "|", "|-") and
+ * plain values continued on indented lines. A literal block keeps its line
+ * breaks, which the one-line description check then reports.
+ */
 export function parseSkillMarkdown(source: string): { name?: string; description?: string; body: string } {
-  const text = source.replace(/\r\n/g, "\n");
-  const match = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+  const text = source.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const start = text.replace(/^(?:[ \t]*\n)+/, "");
+  const match = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(start);
   if (!match) return { body: text };
   const fields: Record<string, string> = {};
-  for (const line of match[1].split("\n")) {
+  const lines = match[1].split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s/.test(line) || line.trim().startsWith("#")) continue;
     const idx = line.indexOf(":");
     if (idx <= 0) continue;
     const key = line.slice(0, idx).trim();
     let value = line.slice(idx + 1).trim();
-    if (value.startsWith('"')) {
-      try {
-        value = JSON.parse(value) as string;
-      } catch {
-        value = value.replace(/^"|"$/g, "");
+    const continued: string[] = [];
+    while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || (lines[i + 1].trim() === "" && /^\s+\S/.test(lines[i + 2] ?? "")))) {
+      continued.push(lines[++i].trim());
+    }
+    const block = /^([>|])([+-]?)\s*(?:#.*)?$/.exec(value);
+    if (block) {
+      value = block[1] === "|" ? continued.join("\n") : continued.join(" ").replace(/ {2,}/g, " ");
+      if (block[2] === "+") value += "\n";
+    } else {
+      if (continued.length) value = [value, ...continued].join(" ");
+      if (value.startsWith('"')) {
+        try {
+          value = JSON.parse(value) as string;
+        } catch {
+          value = value
+            .replace(/^"|"$/g, "")
+            .replace(/\\(["\\/])/g, "$1")
+            .replace(/\\([^nt])/g, "$1");
+        }
+      } else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
+        value = value.slice(1, -1).replace(/''/g, "'");
       }
-    } else if (value.startsWith("'") && value.endsWith("'")) {
-      value = value.slice(1, -1).replace(/''/g, "'");
     }
     fields[key] = value;
   }
-  return { name: fields.name, description: fields.description, body: text.slice(match[0].length).replace(/^\n+/, "") };
+  return { name: fields.name, description: fields.description, body: start.slice(match[0].length).replace(/^\n+/, "") };
 }
 
 export function validateSkill(name: string, description: string, body: string, creating: boolean): Record<string, string> {

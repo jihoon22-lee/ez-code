@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Globe, Loader2, Plus, PlugZap, TerminalSquare, X } from "lucide-react";
 import { api, ApiError } from "../../../lib/api";
 import {
@@ -6,6 +6,7 @@ import {
   mcpFormFromDefinition,
   mcpPayload,
   splitCommandLine,
+  urlKeepsStoredValues,
   validateMcpForm,
   type ApplyResult,
   type KeyValueRow,
@@ -13,7 +14,7 @@ import {
   type McpForm,
   type McpToolList as ToolListResult,
 } from "../../../lib/extensions";
-import { providerPath } from "../../../lib/extensions-api";
+import { providerPath, sendWithConfirmation, type AskImpact } from "../../../lib/extensions-api";
 import { cn } from "../../../lib/utils";
 import { Modal } from "../../../ui/dialog";
 import { Button, Input } from "../../../ui/primitives";
@@ -24,13 +25,17 @@ export function McpServerDialog({
   onOpenChange,
   providerId,
   editing,
+  ask,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   providerId: string;
+  /** Must be a stable snapshot: a new object resets the form. */
   editing?: { name: string; definition: McpDefinitionView };
-  onSaved: (name: string, apply?: ApplyResult) => void;
+  /** Confirms replacing a server that running sessions may be using. */
+  ask: (name: string, what: string) => AskImpact;
+  onSaved: (providerId: string, name: string, apply?: ApplyResult) => void;
 }) {
   const creating = !editing;
   const [form, setForm] = useState<McpForm>(emptyMcpForm);
@@ -38,6 +43,8 @@ export function McpServerDialog({
   const [busy, setBusy] = useState<"" | "test" | "save">("");
   const [test, setTest] = useState<{ ok: true; result: ToolListResult } | { ok: false; message: string } | null>(null);
   const [saveError, setSaveError] = useState("");
+  // A test answer for an older form state is dropped.
+  const testRun = useRef(0);
 
   useEffect(() => {
     if (!open) return;
@@ -55,6 +62,7 @@ export function McpServerDialog({
 
   const update = (patch: Partial<McpForm>) => {
     setForm((f) => ({ ...f, ...patch }));
+    testRun.current++;
     setTest(null);
   };
   const updateRow = (index: number, patch: Partial<KeyValueRow>) =>
@@ -65,14 +73,15 @@ export function McpServerDialog({
     if (!valid) return;
     setBusy("test");
     setTest(null);
+    const run = ++testRun.current;
     try {
       const result = await api<ToolListResult>(providerPath(providerId, "extensions", "mcp-test"), {
         method: "POST",
         body: { name: form.name || "connection-test", definition: mcpPayload(form) },
       });
-      setTest({ ok: true, result });
+      if (run === testRun.current) setTest({ ok: true, result });
     } catch (err) {
-      setTest({ ok: false, message: err instanceof ApiError ? err.message : "연결 테스트에 실패했습니다." });
+      if (run === testRun.current) setTest({ ok: false, message: err instanceof ApiError ? err.message : "연결 테스트에 실패했습니다." });
     } finally {
       setBusy("");
     }
@@ -84,11 +93,14 @@ export function McpServerDialog({
     setBusy("save");
     setSaveError("");
     try {
-      const res = await api<{ apply?: ApplyResult }>(providerPath(providerId, "mcp", form.name), {
-        method: "PUT",
-        body: { ...mcpPayload(form), ...(creating ? { create: true } : {}) },
-      });
-      onSaved(form.name, res.apply);
+      const res = await sendWithConfirmation<{ apply?: ApplyResult }>(
+        "PUT",
+        providerPath(providerId, "mcp", form.name),
+        { ...mcpPayload(form), ...(creating ? { create: true } : {}) },
+        ask(form.name, "바꾸기"),
+      );
+      if (!res) return;
+      onSaved(providerId, form.name, res.apply);
       onOpenChange(false);
     } catch (err) {
       setSaveError(err instanceof ApiError ? err.message : "저장하지 못했습니다.");
@@ -114,7 +126,18 @@ export function McpServerDialog({
           void save();
         }}
       >
-        <div role="radiogroup" aria-label="서버 종류" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-bg p-1">
+        <div
+          role="radiogroup"
+          aria-label="서버 종류"
+          className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-bg p-1"
+          onKeyDown={(e) => {
+            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+            e.preventDefault();
+            const next = form.type === "local" ? "remote" : "local";
+            update({ type: next });
+            (e.currentTarget.querySelector(`[data-value="${next}"]`) as HTMLElement | null)?.focus();
+          }}
+        >
           {(
             [
               ["local", "로컬 명령", "이 컴퓨터에서 실행하는 stdio 서버", <TerminalSquare key="l" size={14} />],
@@ -125,7 +148,9 @@ export function McpServerDialog({
               key={value}
               type="button"
               role="radio"
+              data-value={value}
               aria-checked={form.type === value}
+              tabIndex={form.type === value ? 0 : -1}
               onClick={() => update({ type: value })}
               className={cn(
                 "flex items-start gap-2 rounded-md px-2.5 py-2 text-left transition-colors cursor-pointer",
@@ -166,14 +191,22 @@ export function McpServerDialog({
               <div className="mt-1.5 flex flex-wrap gap-1" aria-label="실행할 인자">
                 {parsed.args.map((arg, i) => (
                   <code key={i} className={cn("rounded border px-1.5 py-0.5 font-mono text-[11px]", i === 0 ? "border-accent/35 bg-accent/10 text-text" : "border-border bg-panel2 text-dim")}>
-                    {arg === "" ? "''" : arg}
+                    {arg === "" ? <span className="font-sans italic text-faint">빈 인자</span> : arg}
                   </code>
                 ))}
               </div>
             )}
           </Field>
         ) : (
-          <Field label="서버 URL" error={show("url")} hint="Streamable HTTP 엔드포인트. 예: https://example.com/mcp">
+          <Field
+            label="서버 URL"
+            error={show("url")}
+            hint={
+              urlKeepsStoredValues(form.url)
+                ? "•••는 저장된 값입니다. 그대로 두면 유지되고, 값을 입력하면 바뀌고, 매개변수를 지우면 삭제됩니다. 서버 주소를 바꾸면 값을 다시 입력하세요."
+                : "Streamable HTTP 엔드포인트. 예: https://example.com/mcp"
+            }
+          >
             <Input
               value={form.url}
               onChange={(e) => update({ url: e.target.value })}
@@ -196,7 +229,10 @@ export function McpServerDialog({
               <Plus size={12} /> 추가
             </button>
           </legend>
-          <p className="text-[11px] text-faint">값은 저장 후 다시 표시되지 않습니다. 비워 두면 저장된 값을 유지합니다.</p>
+          <p className="text-[11px] text-faint">
+            값은 저장 후 다시 표시되지 않습니다. 비워 두면 저장된 값을 유지하고, 지우려면 행을 삭제하세요.
+            {form.type === "local" ? " 실행 명령을 바꾸면" : " 서버 주소를 바꾸면"} 저장된 값을 다시 입력해야 합니다.
+          </p>
           {rows.length === 0 && <p className="rounded-md border border-dashed border-border px-2.5 py-2 text-[11.5px] text-faint">없음</p>}
           {rows.map((row, i) => (
             <div key={i} className="space-y-0.5">
