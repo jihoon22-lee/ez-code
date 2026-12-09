@@ -302,7 +302,7 @@ function TurnCopyControl({
       <button
         type="button"
         onClick={() => copy("markdown")}
-        title={copied || `${who}를 Markdown으로 복사`}
+        title={copied || `${turn.kind === "user" ? "내 메시지를" : "응답을"} Markdown으로 복사`}
         aria-label={`${who} 복사 (Markdown)`}
         className="inline-flex items-center gap-1 h-6 pointer-coarse:h-[38px] pl-1.5 pr-1 pointer-coarse:pl-2.5 pointer-coarse:pr-2 rounded-l-md text-[11px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
       >
@@ -621,7 +621,7 @@ export const MessageTurn = memo(function MessageTurn({
               onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}
             />
           ) : (
-            <div className="flex items-center justify-end gap-1 pointer-coarse:gap-3 -mr-1.5 select-none">
+            <div className="flex items-center justify-end gap-1 pointer-coarse:gap-1.5 -mr-1.5 select-none">
               <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                 {onRetry && message.text && (
                   <button
@@ -705,7 +705,7 @@ export const MessageTurn = memo(function MessageTurn({
         highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 select-none">
+      <div className="flex flex-wrap items-center gap-x-2 pointer-coarse:gap-x-1.5 gap-y-1 mb-2 pointer-coarse:mb-1 select-none">
         <EzMark size={18} />
         <span className="text-[12.5px] font-semibold text-text whitespace-nowrap shrink-0">{assistantLabel}</span>
         {turn.model && (
@@ -720,16 +720,18 @@ export const MessageTurn = memo(function MessageTurn({
           </span>
         ) : null}
         <LiveElapsedBadge active={Boolean(streaming)} />
-        <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-3 shrink-0 -mr-1">
+        <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-0.5 shrink-0 -mr-1">
           {onRetry && (
+            // On touch the label is for screen readers only, so the 38 px
+            // targets still fit beside the name and time on one row.
             <button
               type="button"
               onClick={() => onRetry(turn.id, "")}
               title="직전 질문 다시 시도"
-              className="inline-flex items-center gap-1 h-6 px-1.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+              className="inline-flex items-center justify-center gap-1 h-6 px-1.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] pointer-coarse:px-0 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
             >
-              <RotateCcw size={11} />
-              <span>재시도</span>
+              <RotateCcw size={12} />
+              <span className="pointer-coarse:sr-only">재시도</span>
             </button>
           )}
           {(turn.text || assistantLayout.stepCount > 0 || turn.parts.length > 0) && (

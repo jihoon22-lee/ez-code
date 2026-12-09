@@ -40,7 +40,7 @@ export function SelectableTurn({
       onClick={selecting ? onClick : undefined}
       className={cn(
         "flex items-start rounded-lg",
-        selecting && "gap-2.5 -mx-2 px-2 transition-colors",
+        selecting && "gap-2.5 -mx-2 px-2 my-px transition-colors",
         selecting && selectable && "cursor-pointer",
         selecting && (selected ? "bg-accent/8" : selectable && "hover:bg-panel2/40"),
       )}

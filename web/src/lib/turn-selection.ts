@@ -89,19 +89,18 @@ export function selectedTurns(turns: GroupedTurn[], selection: TurnSelection): G
 }
 
 /**
- * "질문과 함께 복사": the user turn this answer replies to, through this turn.
- * Without an earlier question in the loaded turns it is just this turn.
+ * "질문과 함께 복사": the user messages this answer replies to (every user
+ * turn since the previous answer, so several prompts in a row all come
+ * along), through this turn. Without a delivered question among the loaded
+ * turns it is just this turn.
  */
 export function turnWithQuestion(turns: GroupedTurn[], key: string): GroupedTurn[] {
   const index = turns.findIndex((t) => t.key === key);
   if (index < 0) return [];
+  let i = index - 1;
+  while (i >= 0 && turns[i].kind !== "user") i--;
   let start = index;
-  for (let i = index - 1; i >= 0; i--) {
-    if (turns[i].kind === "user") {
-      start = i;
-      break;
-    }
-  }
+  while (i >= 0 && turns[i].kind === "user") start = i--;
   return turns.slice(start, index + 1).filter(isExportableTurn);
 }
 

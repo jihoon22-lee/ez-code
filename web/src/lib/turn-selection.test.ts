@@ -95,5 +95,16 @@ describe("turn selection", () => {
     expect(turnWithQuestion(turns, "a1").map((t) => t.key)).toEqual(["u1", "a1"]);
     expect(turnWithQuestion(turns.slice(1), "a1").map((t) => t.key)).toEqual(["a1"]);
     expect(turnWithQuestion(turns, "missing")).toEqual([]);
+    // Several prompts in a row before one answer all come along; an undelivered one is left out.
+    const burst = groupMessagesIntoTurns([
+      { id: "a0", role: "assistant", text: "earlier" },
+      { id: "q1", role: "user", text: "first" },
+      { id: "q2", role: "user", text: "second" },
+      { id: "pending:x", clientKey: "pending:x", role: "user", text: "lost", pending: "failed" },
+      { id: "q3", role: "user", text: "third" },
+      { id: "a1", role: "assistant", text: "answer" },
+    ]);
+    expect(turnWithQuestion(burst, "a1").map((t) => t.key)).toEqual(["q1", "q2", "q3", "a1"]);
+    expect(turnWithQuestion(burst, "a0").map((t) => t.key)).toEqual(["a0"]);
   });
 });

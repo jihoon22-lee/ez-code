@@ -75,9 +75,20 @@ export const useCopyStatus = create<CopyStatusState>(() => ({ status: "", alert:
 export function announce(text: string, kind: "status" | "alert" = "status") {
   useCopyStatus.setState({ [kind]: "" });
   const set = () => useCopyStatus.setState({ [kind]: text });
-  if (typeof window === "undefined") set();
-  else window.setTimeout(set, 30);
+  if (typeof window === "undefined") {
+    set();
+    return;
+  }
+  window.clearTimeout(clearTimers[kind]);
+  window.setTimeout(set, 30);
+  // Clear it again so a reader browsing the page later does not find a stale sentence.
+  clearTimers[kind] = window.setTimeout(() => {
+    if (useCopyStatus.getState()[kind] === text) useCopyStatus.setState({ [kind]: "" });
+  }, ANNOUNCE_MS);
 }
+
+const ANNOUNCE_MS = 8000;
+const clearTimers: Record<"status" | "alert", number> = { status: 0, alert: 0 };
 
 /** A visible toast that is also announced. */
 function notify(title: string, kind: "info" | "success" | "error", detail?: string) {
@@ -197,7 +208,7 @@ export async function copyTurn(
 export async function copyRange(
   turns: GroupedTurn[],
   format: CopyFormat = "markdown",
-  ctx: TurnContext = {},
+  ctx: TurnContext & { note?: string } = {},
 ): Promise<boolean> {
   if (turns.length === 0) {
     notify("복사할 메시지가 없습니다", "info");
@@ -206,7 +217,7 @@ export async function copyRange(
   const opts = { workspaceDir: ctx.workspaceDir, surfaces: ctx.surfaces, tools: format === "tools" };
   const text = format === "text" ? turnsPlainText(turns, opts) : turnsMarkdown(turns, opts);
   const ok = await writeClipboard(text, `메시지 ${turns.length}개 복사`);
-  if (ok) notify(copiedMessage(`메시지 ${turns.length}개를`, format, byteSize(text)), "success");
+  if (ok) notify(copiedMessage(`메시지 ${turns.length}개를`, format, byteSize(text)), "success", ctx.note);
   return ok;
 }
 
@@ -285,12 +296,15 @@ export function dispositionFilename(header: string | null): string {
   return plain ? plain[1].trim() : "";
 }
 
-async function fetchExport(sessionKey: string, opts: ConversationOptions): Promise<Response> {
+export const EXPORT_TIMEOUT_MS = 120_000;
+export const EXPORT_TIMED_OUT = "대화를 불러오는 데 너무 오래 걸려 멈췄습니다. 다시 시도하세요.";
+
+async function fetchExport(sessionKey: string, opts: ConversationOptions, signal?: AbortSignal): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(exportUrl(sessionKey, opts), { credentials: "same-origin" });
+    res = await fetch(exportUrl(sessionKey, opts), { credentials: "same-origin", signal });
   } catch {
-    throw new Error("서버와 연결할 수 없습니다. 네트워크 또는 Daemon 상태를 확인하세요.");
+    throw new Error(signal?.aborted ? EXPORT_TIMED_OUT : "서버와 연결할 수 없습니다. 네트워크 또는 Daemon 상태를 확인하세요.");
   }
   if (!res.ok) {
     const text = (await res.text().catch(() => "")).trim();
@@ -306,11 +320,11 @@ function errorText(err: unknown) {
 export const ABORTED_EXPORT = "내보내기 도중 연결이 끊겼거나 대화가 바뀌었습니다. 다시 시도하세요.";
 
 /** Reads the body; a connection cut mid-stream (the Daemon aborts on errors) reads as a Korean sentence. */
-async function readBody<T>(read: () => Promise<T>): Promise<T> {
+async function readBody<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   try {
     return await read();
   } catch {
-    throw new Error(ABORTED_EXPORT);
+    throw new Error(signal?.aborted ? EXPORT_TIMED_OUT : ABORTED_EXPORT);
   }
 }
 
@@ -334,7 +348,10 @@ export function conversationBusy(sessionKey: string): boolean {
 async function guarded(
   sessionKey: string,
   progress: string,
-  run: (finish: (title: string, kind: "success" | "error" | "info", detail?: string) => void) => Promise<boolean>,
+  run: (
+    finish: (title: string, kind: "success" | "error" | "info", detail?: string) => void,
+    signal: AbortSignal,
+  ) => Promise<boolean>,
 ): Promise<boolean> {
   if (conversationBusy(sessionKey)) {
     notify("이미 이 대화를 불러오고 있습니다", "info", "끝나면 다시 시도하세요.");
@@ -350,9 +367,13 @@ async function guarded(
     useToasts.getState().update(id, { kind, title, detail });
     announce(detail ? `${title} · ${detail}` : title, kind === "error" ? "alert" : "status");
   };
+  // A Daemon that never answers must not leave the session busy for good.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EXPORT_TIMEOUT_MS);
   try {
-    return await run(finish);
+    return await run(finish, controller.signal);
   } finally {
+    clearTimeout(timer);
     if (!settled) useToasts.getState().dismiss(id);
     useConversationBusy.setState((s) => {
       const busy = { ...s.busy };
@@ -365,10 +386,10 @@ async function guarded(
 /** Downloads the whole conversation (or `from`–`to`), assembled by the Daemon across all history pages. */
 export function exportConversation(sessionKey: string, opts: ConversationOptions = {}): Promise<boolean> {
   const kind = opts.format === "json" ? "JSON" : "Markdown";
-  return guarded(sessionKey, `대화를 ${kind} 파일로 내보내는 중…`, async (finish) => {
+  return guarded(sessionKey, `대화를 ${kind} 파일로 내보내는 중…`, async (finish, signal) => {
     try {
-      const res = await fetchExport(sessionKey, opts);
-      const blob = await readBody(() => res.blob());
+      const res = await fetchExport(sessionKey, opts, signal);
+      const blob = await readBody(() => res.blob(), signal);
       const ext = opts.format === "json" ? "json" : "md";
       const session = useAppStore.getState().sessionsByKey[sessionKey];
       const name = dispositionFilename(res.headers.get("Content-Disposition")) || exportFilename(session?.title ?? "", Date.now(), ext);
@@ -396,11 +417,11 @@ class TooLarge extends Error {
 export function copyConversation(sessionKey: string, opts: ConversationOptions = {}): Promise<boolean> {
   const title = useAppStore.getState().sessionsByKey[sessionKey]?.title ?? "";
   const format: CopyFormat = opts.tools ? "tools" : "markdown";
-  return guarded(sessionKey, "대화 전체를 불러오는 중…", async (finish) => {
+  return guarded(sessionKey, "대화 전체를 불러오는 중…", async (finish, signal) => {
     let size = 0;
     const load = async () => {
-      const res = await fetchExport(sessionKey, { ...opts, format: "markdown" });
-      const text = await readBody(() => res.text());
+      const res = await fetchExport(sessionKey, { ...opts, format: "markdown" }, signal);
+      const text = await readBody(() => res.text(), signal);
       size = byteSize(text);
       if (size > LARGE_COPY_BYTES) throw new TooLarge(text);
       return text;

@@ -56,7 +56,7 @@ export function CopyDialogs() {
         onOpenChange={(open) => { if (!open) setFallback(null); }}
         title={fallback?.title ?? "복사할 내용"}
         description={fallback ? `${fallback.reason} 아래 내용이 모두 선택되어 있으니 ⌘C 또는 Ctrl+C로 복사하세요.` : undefined}
-        className="sm:max-w-xl"
+        className="sm:max-w-xl break-keep [overflow-wrap:anywhere]"
       >
         <textarea
           ref={areaRef}
@@ -92,6 +92,7 @@ export function CopyDialogs() {
         open={Boolean(large)}
         onOpenChange={(open) => { if (!open) setLarge(null); }}
         title="긴 대화를 복사할까요?"
+        className="break-keep [overflow-wrap:anywhere]"
         description={large ? `Markdown으로 ${formatBytes(large.bytes)}입니다. 붙여넣을 앱이 느려질 수 있어 파일로 저장하는 편이 안전합니다.` : undefined}
       >
         <div className="flex flex-wrap justify-end gap-2">

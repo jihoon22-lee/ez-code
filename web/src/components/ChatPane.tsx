@@ -779,7 +779,9 @@ export function ChatPane({
     void copyRange(turnsFrom(groupedTurnsRef.current, key), "markdown", copyContextRef.current);
   }, []);
   const handleCopyWithQuestion = useCallback((key: string) => {
-    void copyRange(turnWithQuestion(groupedTurnsRef.current, key), "markdown", copyContextRef.current);
+    const turns = turnWithQuestion(groupedTurnsRef.current, key);
+    const note = turns.some((t) => t.kind === "user") ? undefined : "불러온 메시지에 이 응답의 질문이 없어 응답만 복사했습니다.";
+    void copyRange(turns, "markdown", { ...copyContextRef.current, note });
   }, []);
   const endSelection = useCallback(() => {
     const active = document.activeElement as HTMLElement | null;
