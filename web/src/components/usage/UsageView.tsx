@@ -7,6 +7,7 @@ import {
   bucketLabel,
   cacheHitRate,
   change,
+  costPartial,
   currentBucket,
   daysBetween,
   formatCost,
@@ -14,21 +15,24 @@ import {
   hasCost,
   METRIC_LABEL,
   metricValue,
+  modelLabel,
   perTurn,
   presetRange,
   previousComparable,
   RANGE_PRESETS,
   seriesPlan,
+  shortModel,
   stableOrderFor,
   tableLines,
   toCSV,
   type RangePreset,
+  type SortState,
   type UsageMetric,
 } from "../../lib/usage-model";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
-import { formatCompact, formatExact } from "../../ui/charts/chart-math";
+import { formatCompact, formatExact, isoDate, parseIsoDate } from "../../ui/charts/chart-math";
 import { RankedBars } from "../../ui/charts/RankedBars";
 import { ChartLegend, StackedBarChart } from "../../ui/charts/StackedBarChart";
 import { Sparkline } from "../../ui/charts/Sparkline";
@@ -45,6 +49,22 @@ const GROUPS: { id: Exclude<UsageDimension, "workspace">; label: string }[] = [
 ];
 
 const BUCKET_NAME = { day: "일별", week: "주별", month: "월별" } as const;
+
+/** The Daemon answers up to two years (731 days) per query. */
+const MAX_DAYS = 731;
+
+function shiftDate(iso: string, days: number): string {
+  const d = parseIsoDate(iso);
+  d.setDate(d.getDate() + days);
+  return isoDate(d);
+}
+
+/** Keeps a custom range within MAX_DAYS by moving the other end. */
+function clampRange(r: { from: string; to: string }, changed: "from" | "to"): { from: string; to: string } {
+  if (r.from > r.to) return changed === "from" ? { from: r.from, to: r.from } : { from: r.to, to: r.to };
+  if (daysBetween(r.from, r.to) <= MAX_DAYS) return r;
+  return changed === "from" ? { from: r.from, to: shiftDate(r.from, MAX_DAYS - 1) } : { from: shiftDate(r.to, -(MAX_DAYS - 1)), to: r.to };
+}
 
 function formatMetric(metric: UsageMetric, v: number): string {
   return metric === "cost" ? formatCost(v) : formatCompact(v);
@@ -161,6 +181,7 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
         label="세션 · 턴"
         className={showCost ? undefined : "@min-[640px]:col-span-2 @min-[1080px]:col-span-1"}
         value={`${t.sessions.toLocaleString("ko-KR")} · ${t.turns.toLocaleString("ko-KR")}`}
+        title="턴: 토큰이나 비용을 보고한 모델 응답 수 (토큰이 없는 중단된 응답은 제외)"
         sub="서브에이전트 세션 포함"
         delta={change(t.turns, p.turns, comparable)}
         deltaLabel={deltaLabel}
@@ -178,7 +199,8 @@ function Kpis({ summary, showCost }: { summary: UsageSummary; showCost: boolean 
         <Tile
           label="비용"
           value={formatCost(t.cost)}
-          sub="Provider가 보고한 값"
+          title={costPartial(t) ? `가격을 보고한 응답 ${t.pricedTurns}개 / 전체 ${t.turns}개의 합` : undefined}
+          sub={costPartial(t) ? `응답 ${t.turns}개 중 ${t.pricedTurns}개만 가격 보고` : "Provider가 보고한 값"}
           delta={change(t.cost, p.cost, comparable)}
           deltaLabel={deltaLabel}
           className="col-span-2 @min-[1080px]:col-span-1"
@@ -201,6 +223,12 @@ function Coverage({ summary }: { summary: UsageSummary }) {
         세션 {c.sessionsTotal.toLocaleString("ko-KR")}개 중 {c.sessionsIngested.toLocaleString("ko-KR")}개 집계됨
         {c.inProgress && <span className="text-faint"> · 집계 중…</span>}
         {(c.sessionsOffline ?? 0) > 0 && <span className="text-faint"> · 오프라인 {c.sessionsOffline}개 제외</span>}
+        {(c.sessionsUnreadable ?? 0) > 0 && (
+          <span className="text-faint" title="Native가 기록을 돌려주지 못한 세션입니다. 잠시 뒤 다시 읽습니다.">
+            {" "}
+            · 읽지 못한 세션 {c.sessionsUnreadable}개 제외
+          </span>
+        )}
       </span>
     </div>
   );
@@ -234,6 +262,7 @@ export function UsageView() {
   const [metric, setMetric] = useState<UsageMetric>("total");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [tableQuery, setTableQuery] = useState("");
+  const [tableSort, setTableSort] = useState<SortState>({ key: "total", desc: true });
   const zone = useMemo(() => browserZone(), []);
 
   const range = preset === "custom" ? custom : presetRange(preset, new Date());
@@ -245,12 +274,18 @@ export function UsageView() {
   );
   const bucket = autoBucket(range.from, range.to);
   const { summary, sessions, truncated, loading, error, unsupported, reload } = useUsageData(query, bucket, group);
+  const named = (dimension: UsageDimension, key: string, label: string) => (dimension === "model" && key ? modelLabel(key) : label);
 
   const costAvailable = hasCost(summary);
   const activeMetric: UsageMetric = metric === "cost" && !costAvailable ? "total" : metric;
   const projectOrder = useMemo(() => projects.map((p) => p.id), [projects]);
   const plan = useMemo(
-    () => (summary ? seriesPlan(summary, activeMetric, stableOrderFor(group, summary, projectOrder)) : null),
+    () => {
+      if (!summary) return null;
+      const p = seriesPlan(summary, activeMetric, stableOrderFor(group, summary, projectOrder));
+      return { ...p, series: p.series.map((s) => ({ ...s, label: named(group, s.key, s.label) })) };
+    },
+    // `named` is pure.
     [summary, activeMetric, group, projectOrder],
   );
   const chartBuckets = useMemo(() => {
@@ -273,13 +308,14 @@ export function UsageView() {
     ...(costAvailable ? [{ id: "cost" as const, label: "비용" }] : []),
   ];
 
+  // The CSV follows the table: its filter and sort, every sub-agent expanded.
   const exportCSV = () => {
-    const lines = tableLines(sessions, { key: "total", desc: true }, tableQuery, new Set(sessions.map((s) => s.key)));
+    const lines = tableLines(sessions, tableSort, tableQuery, new Set(sessions.map((s) => s.key)));
     const blob = new Blob([toCSV(lines.map((l) => l.row))], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `ez-code-usage-${range.from}_${range.to}.csv`;
+    a.download = `ez-code-usage-${range.from}_${range.to}${truncated ? "-partial" : ""}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -298,7 +334,8 @@ export function UsageView() {
     (summary?.breakdowns[dimension] ?? [])
       .map((g) => ({
         key: g.key,
-        label: g.label,
+        label: dimension === "model" ? shortModel(g.key, 32) : g.label,
+        title: named(dimension, g.key, g.label),
         value: metricValue(g, activeMetric),
         exact: formatMetricExact(activeMetric, metricValue(g, activeMetric)),
         detail: `세션 ${g.sessions} · 턴 ${g.turns}`,
@@ -323,6 +360,11 @@ export function UsageView() {
             <h1 className="text-[22px] font-bold tracking-tight text-text">사용량</h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-dim">
               <span className="tabular-nums">{rangeText(range.from, range.to)}</span>
+              {loading && summary && (summary.range.from !== range.from || summary.range.to !== range.to) && (
+                <span className="text-faint" role="status">
+                  불러오는 중…
+                </span>
+              )}
               {summary && summary.coverage.sessionsTotal > 0 && <Coverage summary={summary} />}
             </div>
           </div>
@@ -336,7 +378,8 @@ export function UsageView() {
           </div>
         </header>
 
-        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="toolbar" aria-label="사용량 필터">
+        {/* Wraps into rows on narrow screens so every control stays visible. */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2" role="toolbar" aria-label="사용량 필터">
           <Segmented
             label="기간"
             value={preset}
@@ -353,7 +396,8 @@ export function UsageView() {
                 aria-label="시작일"
                 value={custom.from}
                 max={custom.to}
-                onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))}
+                min={shiftDate(custom.to, -(MAX_DAYS - 1))}
+                onChange={(e) => e.target.value && setCustom((c) => clampRange({ ...c, from: e.target.value }, "from"))}
                 className="h-8 rounded-lg border border-border bg-bg px-2 text-[12px] text-text outline-none focus:border-accent"
               />
               –
@@ -362,15 +406,26 @@ export function UsageView() {
                 aria-label="종료일"
                 value={custom.to}
                 min={custom.from}
-                onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))}
+                max={shiftDate(custom.from, MAX_DAYS - 1)}
+                onChange={(e) => e.target.value && setCustom((c) => clampRange({ ...c, to: e.target.value }, "to"))}
                 className="h-8 rounded-lg border border-border bg-bg px-2 text-[12px] text-text outline-none focus:border-accent"
               />
             </span>
           )}
           <ProjectPicker projects={projects} selected={validProjects} onChange={setSelected} />
           <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
-          <Segmented label="분류 기준" value={group} onChange={(g) => { setGroup(g); setHidden(new Set()); }} options={GROUPS} />
-          <Segmented label="지표" value={activeMetric} onChange={setMetric} options={metricOptions} />
+          <span className="inline-flex items-center gap-1.5">
+            <span className="text-[11.5px] text-faint" aria-hidden>
+              분류
+            </span>
+            <Segmented label="분류 기준" value={group} onChange={(g) => { setGroup(g); setHidden(new Set()); }} options={GROUPS} />
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="text-[11.5px] text-faint" aria-hidden>
+              지표
+            </span>
+            <Segmented label="지표" value={activeMetric} onChange={setMetric} options={metricOptions} />
+          </span>
         </div>
 
         {error && !summary ? (
@@ -401,7 +456,13 @@ export function UsageView() {
               </div>
             )}
             {!empty && <Kpis summary={summary} showCost={costAvailable} />}
-            {!costAvailable && !empty && <p className="-mt-1 text-[11.5px] text-faint">이 Provider는 비용 정보를 제공하지 않습니다.</p>}
+            {!empty && (!costAvailable || !previousComparable(summary)) && (
+              <p className="-mt-1 text-[11.5px] text-faint">
+                {!costAvailable && "이 기간의 응답에는 Provider가 보고한 가격 정보가 없습니다."}
+                {!costAvailable && !previousComparable(summary) && " "}
+                {!previousComparable(summary) && `이전 ${daysBetween(summary.range.from, summary.range.to)}일의 기록이 충분하지 않아 변화율은 표시하지 않습니다.`}
+              </p>
+            )}
 
             <Card
               title={`${BUCKET_NAME[summary.range.bucket]} ${METRIC_LABEL[activeMetric]}`}
@@ -429,7 +490,8 @@ export function UsageView() {
                     plotHeight={isDesktop ? 240 : 180}
                     format={(v) => formatMetricExact(activeMetric, v)}
                     formatPart={(v) => (activeMetric === "cost" ? formatCost(v) : formatExact(v))}
-                    formatAxis={(v) => (activeMetric === "cost" ? `$${v}` : formatCompact(v))}
+                    formatAxis={(v) => (activeMetric === "cost" ? `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : formatCompact(v))}
+                    integer={activeMetric !== "cost"}
                     totalLabel={METRIC_LABEL[activeMetric]}
                     ariaLabel={`${BUCKET_NAME[summary.range.bucket]} ${METRIC_LABEL[activeMetric]} 차트`}
                     stale={loading}
@@ -457,6 +519,8 @@ export function UsageView() {
                 onOpen={openSession}
                 query={tableQuery}
                 onQuery={setTableQuery}
+                sort={tableSort}
+                onSort={setTableSort}
               />
             )}
 
