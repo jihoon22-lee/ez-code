@@ -87,6 +87,23 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
     await expect(tabs()).toHaveCount(0);
   }
 
+  // The sidebar and the bottom dock are separate instances: a close in one leaves no stale tab in the other.
+  await panel.getByRole("button", { name: "새 터미널 열기" }).click();
+  await expect(tabs()).toHaveCount(1);
+  await panel.getByRole("button", { name: "새 터미널", exact: true }).click();
+  await expect(tabs()).toHaveCount(2);
+  await page.getByRole("button", { name: "하단 도킹" }).click();
+  await expect(tabs()).toHaveCount(2);
+  await tabs().first().click();
+  await expect(tabs()).toHaveCount(1);
+  await expect.poll(async () => (await list()).length).toBe(1);
+  await page.getByRole("button", { name: "우측으로" }).click();
+  await openTerminalTab();
+  await expect(tabs()).toHaveCount(1);
+  await tabs().first().click();
+  await expect(tabs()).toHaveCount(0);
+  await expect.poll(async () => (await list()).length).toBe(0);
+
   // Mobile sheet.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();

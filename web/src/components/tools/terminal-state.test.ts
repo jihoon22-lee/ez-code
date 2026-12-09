@@ -47,4 +47,15 @@ describe("terminal state", () => {
     expect(nextActiveId(list, "a", "c")).toBe("c");
     expect(nextActiveId([make("a", "running")], "a", "a")).toBe("");
   });
+
+  it("keeps the selection valid when several terminals are dismissed in one pass", () => {
+    let list = [make("a", "exited", 0), make("b", "exited", 0), make("c", "running")];
+    let active = "a";
+    for (const id of ["a", "b"]) {
+      active = nextActiveId(list, id, active);
+      list = list.filter((t) => t.id !== id);
+    }
+    expect(list.map((t) => t.id)).toEqual(["c"]);
+    expect(active).toBe("c");
+  });
 });

@@ -320,6 +320,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   const [epoch, setEpoch] = useState("");
   const [activeId, setActiveId] = useState("");
   const [creating, setCreating] = useState(false);
+  const [closeErrors, setCloseErrors] = useState<Record<string, string>>({});
 
   const rootRef = useRef<HTMLDivElement>(null);
   const terminalsRef = useRef<TerminalRecord[]>([]);
@@ -355,7 +356,11 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         epochRef.current = res.epoch;
         setEpoch(res.epoch);
       }
-      const list = visibleTerminals(res.terminals ?? res.items ?? []);
+      const all = res.terminals ?? res.items ?? [];
+      // A terminal whose cleanup failed still blocks project removal and updates on the
+      // Daemon, so it is always shown again even if the user closed it earlier.
+      for (const t of all) if (terminalPhase(t) === "failed") dismissedTerminals.delete(t.id);
+      const list = visibleTerminals(all);
       setTerminals(list);
       setActiveId((prev) => (list.some((t) => t.id === prev) ? prev : list[0]?.id ?? ""));
     } catch {
@@ -387,12 +392,21 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     return () => observer.disconnect();
   }, [loadList]);
 
+  // `auto` dismissals (the shell exited with code 0) stay hidden for the page session even
+  // if DELETE fails, so a failing Daemon is never hit in a loop. A user's close rolls back
+  // and explains the failure.
   const dismissTerminal = useCallback(
-    async (id: string, quiet = false) => {
+    async (id: string, mode: "user" | "auto" = "user") => {
       dismissedTerminals.add(id);
       const before = terminalsRef.current;
+      terminalsRef.current = before.filter((t) => t.id !== id);
       setActiveId((active) => nextActiveId(before, id, active));
-      setTerminals(before.filter((t) => t.id !== id));
+      setTerminals((prev) => prev.filter((t) => t.id !== id));
+      setCloseErrors((prev) => {
+        if (!(id in prev)) return prev;
+        const { [id]: _removed, ...rest } = prev;
+        return rest;
+      });
       const epochQuery = epochRef.current ? `?epoch=${encodeURIComponent(epochRef.current)}` : "";
       try {
         await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(id)}${epochQuery}`, {
@@ -400,13 +414,15 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
         });
       } catch (err) {
         const status = err instanceof ApiError ? err.status : 0;
-        if (status === 404) {
-          await loadList();
+        const message = err instanceof ApiError ? err.message : undefined;
+        if (status === 404 || (mode === "auto" && status !== 409)) {
+          if (status === 404) await loadList();
           return;
         }
         dismissedTerminals.delete(id);
-        if (status !== 409 && !quiet) {
-          toast("터미널 닫기 실패", "error", err instanceof ApiError ? err.message : undefined);
+        if (mode === "user") {
+          setCloseErrors((prev) => ({ ...prev, [id]: message ?? "터미널을 닫지 못했습니다." }));
+          toast("터미널 닫기 실패", "error", message);
         }
         await loadList();
       }
@@ -417,7 +433,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
   // A shell that ended with exit code 0 (`exit`, Ctrl+D) closes its own tab.
   useEffect(() => {
     for (const t of terminals) {
-      if (exitedCleanly(t) && !dismissedTerminals.has(t.id)) void dismissTerminal(t.id, true);
+      if (exitedCleanly(t) && !dismissedTerminals.has(t.id)) void dismissTerminal(t.id, "auto");
     }
   }, [terminals, dismissTerminal]);
 
@@ -443,17 +459,17 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
     if (!pendingTerminalCommand || pendingTerminalCommand.workspaceId !== workspaceId) return;
     const cmd = pendingTerminalCommand.command;
     clearTerminalCommand();
-    const activeHandle = activeId ? handlesRef.current.get(activeId) : undefined;
+    // An ended, closing or failed tab cannot take input: queue the command for a new terminal.
+    const usable = terminals.some((t) => t.id === activeId && terminalPhase(t) === "running");
+    const activeHandle = usable && activeId ? handlesRef.current.get(activeId) : undefined;
     if (activeHandle) {
       activeHandle.sendInput(cmd.endsWith("\n") ? cmd : `${cmd}\n`);
       activeHandle.focus();
     } else {
       pendingRunQueueRef.current = cmd;
-      if (terminals.length === 0) {
-        void createTerminal();
-      }
+      if (!usable) void createTerminal();
     }
-  }, [pendingTerminalCommand, workspaceId, activeId, terminals.length, clearTerminalCommand, createTerminal]);
+  }, [pendingTerminalCommand, workspaceId, activeId, terminals, clearTerminalCommand, createTerminal]);
 
   const restartTerminal = useCallback(
     async (id: string) => {
@@ -464,7 +480,7 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
           method: "POST",
           body: { cols: 100, rows: 28 },
         });
-        await dismissTerminal(id, true);
+        await dismissTerminal(id, "auto");
         await loadList();
         if (res?.id) setActiveId(res.id);
       } catch (err) {
@@ -591,8 +607,8 @@ export function TerminalPanel({ workspaceId, dockedBottom }: { workspaceId: stri
                 role="status"
                 className="px-2 py-1.5 bg-panel border-t border-border flex items-center justify-between gap-2 shrink-0"
               >
-                <span className="text-[11.5px] min-w-0 truncate text-danger">
-                  {failed ? "터미널 정리를 확인하지 못했습니다." : terminalStatusLabel(t)}
+                <span className="text-[11.5px] min-w-0 text-danger" title={closeErrors[t.id]}>
+                  {failed ? (closeErrors[t.id] ?? "터미널 정리를 확인하지 못했습니다. 닫기를 눌러 다시 시도하세요.") : terminalStatusLabel(t)}
                 </span>
                 <span className="flex items-center gap-1 shrink-0">
                   {!failed && (
