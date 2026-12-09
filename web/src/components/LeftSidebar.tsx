@@ -6,6 +6,7 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
+  Columns2,
   Folder,
   FolderPlus,
   GitBranch,
@@ -20,40 +21,72 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, ApiError } from "../lib/api";
+import { focusedView, targetFromPointer, visibleKeys, type OpenTarget } from "../lib/pane-layout";
+import {
+  buildSessionForest,
+  getSessionForest,
+  isLiveRunning,
+  matchWithAncestors,
+  pendingOf,
+  runningRoots,
+  type SubtreeStats,
+} from "../lib/session-forest";
 import type { Project, Session } from "../lib/types";
-import { cn, formatRelativeTime, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
+import { cn, formatRelativeTime, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
-import { toast } from "../store/toast-store";
-import { getFocusedSessionKey, useUI } from "../store/ui-store";
-import { ActionMenu } from "../ui/action-menu";
+import {
+  allowedSessionActions,
+  deleteSession,
+  forkSession,
+  renameSession,
+  setSessionArchived,
+} from "../store/session-actions";
+import { useUI } from "../store/ui-store";
+import { ActionMenu, type MenuEntry } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Modal } from "../ui/dialog";
 import { Button, CountBadge, Input } from "../ui/primitives";
+
+/** Deeper sub-agent levels stop indenting after this many steps. */
+const MAX_INDENT_DEPTH = 3;
+
+type SidebarRow =
+  | { kind: "project"; key: string; project: Project; rootCount: number; running: number; pending: number; collapsed: boolean }
+  | { kind: "workspace"; key: string; label: string; directory: string }
+  | {
+      kind: "session";
+      key: string;
+      session: Session;
+      depth: number;
+      childCount: number;
+      expanded: boolean;
+      stats: SubtreeStats;
+    }
+  | { kind: "empty"; key: string };
 
 export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
   const attention = useAppStore((s) => s.attention);
-  const generation = useAppStore((s) => s.generation);
 
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
-  const focusedKey = useUI(getFocusedSessionKey);
+  const layout = useUI((s) => s.layout);
   const sidebarQuery = useUI((s) => s.sidebarQuery);
   const sidebarFilter = useUI((s) => s.sidebarFilter);
   const collapsedProjects = useUI((s) => s.collapsedProjects);
   const pinnedSessions = useUI((s) => s.pinnedSessions);
+  const expandedSessions = useUI((s) => s.expandedSessions);
 
   const openOverview = useUI((s) => s.openOverview);
   const openCollection = useUI((s) => s.openCollection);
   const openSession = useUI((s) => s.openSession);
-  const closeTab = useUI((s) => s.closeTab);
   const setSidebarQuery = useUI((s) => s.setSidebarQuery);
   const setSidebarFilter = useUI((s) => s.setSidebarFilter);
   const toggleProjectCollapsed = useUI((s) => s.toggleProjectCollapsed);
   const togglePinSession = useUI((s) => s.togglePinSession);
+  const toggleSessionExpanded = useUI((s) => s.toggleSessionExpanded);
   const openDraftSession = useUI((s) => s.openDraftSession);
   const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
   const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
@@ -66,16 +99,24 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const treeScrollRef = useRef<HTMLDivElement>(null);
 
+  // Sessions on screen: the focused pane's is highlighted strongly, the other
+  // pane's subtly.
+  const focusedKey = mainView === "session" ? focusedView(layout) : "";
+  const otherVisible = useMemo(
+    () => new Set(mainView === "session" ? visibleKeys(layout).filter((k) => k !== focusedKey) : []),
+    [mainView, layout, focusedKey],
+  );
+
+  const fullForest = useMemo(() => getSessionForest(sessions), [sessions]);
   const counts = useMemo(() => {
-    let running = 0;
     let pinned = 0;
-    for (const s of sessions) {
-      if (s.archived) continue;
-      if (isRunningStatus(s.status)) running++;
-      if (pinnedSessions[s.key]) pinned++;
-    }
-    return { running, attention: attention.length, pinned };
-  }, [sessions, attention.length, pinnedSessions]);
+    for (const s of sessions) if (!s.archived && pinnedSessions[s.key]) pinned++;
+    return {
+      running: runningRoots(fullForest).filter((s) => !s.archived).length,
+      attention: attention.length,
+      pinned,
+    };
+  }, [sessions, fullForest, attention.length, pinnedSessions]);
 
   const sortedProjects = useMemo(() => {
     return [...projects].sort((a, b) => {
@@ -86,165 +127,133 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   }, [projects]);
 
   const query = sidebarQuery.trim().toLowerCase();
-
   const showArchived = sidebarFilter === "archived";
 
-  const filteredSessionsByProject = useMemo(() => {
+  // The tree is built from the active or archived partition first, then the
+  // query keeps matches together with their ancestors.
+  const forest = useMemo(
+    () => buildSessionForest(sessions.filter((s) => Boolean(s.archived) === showArchived)),
+    [sessions, showArchived],
+  );
+  const filter = useMemo(() => {
+    if (!query) return null;
+    return matchWithAncestors(forest, (s) => {
+      const proj = projectMap.get(s.project);
+      return `${s.title} ${proj?.name ?? ""} ${s.model ?? ""} ${s.provider}`.toLowerCase().includes(query);
+    });
+  }, [forest, query, projectMap]);
+
+  const rootsByProject = useMemo(() => {
     const map = new Map<string, Session[]>();
-    for (const s of sessions) {
-      if (showArchived) {
-        if (!s.archived) continue;
-      } else {
-        if (s.archived) continue;
-      }
-      if (query) {
-        const proj = projectMap.get(s.project);
-        const hay = `${s.title} ${proj?.name ?? ""} ${s.model ?? ""} ${s.provider}`.toLowerCase();
-        if (!hay.includes(query)) continue;
-      }
-      const list = map.get(s.project) ?? [];
-      list.push(s);
-      map.set(s.project, list);
+    for (const r of forest.roots) {
+      if (filter && !filter.visible.has(r.key)) continue;
+      const list = map.get(r.project) ?? [];
+      list.push(r);
+      map.set(r.project, list);
     }
     return map;
-  }, [sessions, showArchived, query, projectMap]);
+  }, [forest, filter]);
 
   const visibleProjects = useMemo(() => {
     if (!query) return sortedProjects;
-    return sortedProjects.filter((p) => {
-      if (p.name.toLowerCase().includes(query)) return true;
-      return (filteredSessionsByProject.get(p.id)?.length ?? 0) > 0;
-    });
-  }, [sortedProjects, query, filteredSessionsByProject]);
-
-  type SidebarRow =
-    | { kind: "project"; key: string; project: Project; sessions: Session[]; collapsed: boolean }
-    | { kind: "workspace"; key: string; project: Project; workspaceId: string; label: string; directory: string }
-    | { kind: "session"; key: string; session: Session }
-    | { kind: "empty"; key: string };
+    return sortedProjects.filter((p) => p.name.toLowerCase().includes(query) || (rootsByProject.get(p.id)?.length ?? 0) > 0);
+  }, [sortedProjects, query, rootsByProject]);
 
   const flatRows = useMemo<SidebarRow[]>(() => {
     const out: SidebarRow[] = [];
+    const pushSession = (s: Session, depth: number) => {
+      const kids = (forest.children.get(s.key) ?? []).filter((c) => !filter || filter.visible.has(c.key));
+      const expanded = kids.length > 0 && (Boolean(expandedSessions[s.key]) || Boolean(filter?.expand.has(s.key)));
+      out.push({
+        kind: "session",
+        key: `s:${s.key}`,
+        session: s,
+        depth,
+        childCount: kids.length,
+        expanded,
+        stats: forest.stats(s.key),
+      });
+      if (expanded) for (const c of kids) pushSession(c, depth + 1);
+    };
     for (const project of visibleProjects) {
-      const projSessions = filteredSessionsByProject.get(project.id) ?? [];
+      const roots = rootsByProject.get(project.id) ?? [];
       const collapsed = Boolean(collapsedProjects[project.id]);
-      out.push({ kind: "project", key: `p:${project.id}`, project, sessions: projSessions, collapsed });
+      let running = 0;
+      let pending = 0;
+      for (const r of roots) {
+        const st = forest.stats(r.key);
+        if (isLiveRunning(r) || st.running > 0) running++;
+        pending += pendingOf(r) + st.pending;
+      }
+      out.push({ kind: "project", key: `p:${project.id}`, project, rootCount: roots.length, running, pending, collapsed });
       if (collapsed) continue;
-      if (projSessions.length === 0) {
+      if (roots.length === 0) {
         out.push({ kind: "empty", key: `e:${project.id}` });
         continue;
       }
       const multiWS = project.workspaces.length > 1;
       for (const ws of project.workspaces) {
         if (multiWS) {
-          out.push({
-            kind: "workspace",
-            key: `w:${ws.id}`,
-            project,
-            workspaceId: ws.id,
-            label: workspaceLabel(ws, project.name),
-            directory: ws.directory,
-          });
+          out.push({ kind: "workspace", key: `w:${ws.id}`, label: workspaceLabel(ws, project.name), directory: ws.directory });
         }
-        for (const s of projSessions) {
-          if (s.workspace === ws.id) {
-            out.push({ kind: "session", key: `s:${s.key}`, session: s });
-          }
-        }
+        for (const r of roots) if (r.workspace === ws.id) pushSession(r, 0);
       }
     }
     return out;
-  }, [visibleProjects, filteredSessionsByProject, collapsedProjects]);
+  }, [visibleProjects, rootsByProject, collapsedProjects, forest, filter, expandedSessions]);
+
+  // A shown sub-agent hidden in a collapsed parent highlights the nearest
+  // visible ancestor instead.
+  const highlight = useMemo(() => {
+    const shown = new Set<string>();
+    for (const r of flatRows) if (r.kind === "session") shown.add(r.session.key);
+    const resolve = (key: string) => {
+      if (!key || shown.has(key)) return key;
+      return forest.ancestors(key).find((a) => shown.has(a)) ?? key;
+    };
+    return { focused: resolve(focusedKey), others: new Set([...otherVisible].map(resolve)) };
+  }, [flatRows, forest, focusedKey, otherVisible]);
 
   const sidebarVirtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => treeScrollRef.current,
-    estimateSize: (i) => (flatRows[i]?.kind === "session" ? 46 : flatRows[i]?.kind === "project" ? 34 : 26),
+    estimateSize: (i) => {
+      const row = flatRows[i];
+      if (row?.kind === "session") return row.depth > 0 ? 30 : 48;
+      return row?.kind === "project" ? 36 : 26;
+    },
+    getItemKey: (i) => flatRows[i]?.key ?? i,
     overscan: 8,
   });
-
-  async function sessionAction(s: Session, action: "fork" | "archive" | "restore") {
-    const prov = providerMap.get(s.provider);
-    try {
-      const res = await api<Session & { key?: string }>(`/api/sessions/${encodeURIComponent(s.key)}/manage`, {
-        method: "POST",
-        body: { project: s.project, workspace: s.workspace, epoch: prov?.epoch ?? "", generation, action },
-      });
-      if (action === "fork" && res?.key) {
-        useAppStore.getState().upsertSession({
-          ...s,
-          ...res,
-          key: res.key,
-          updated: Date.now(),
-        });
-        openSession(res.key);
-        toast("세션을 분기했습니다", "success");
-      } else if (action === "archive") {
-        closeTab(s.key);
-        toast("세션을 보관함으로 이동했습니다", "info");
-      } else if (action === "restore") {
-        toast("세션을 복원했습니다", "success");
-      }
-    } catch (err) {
-      toast("세션 작업 실패", "error", err instanceof ApiError ? err.message : undefined);
-    }
-  }
 
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
     if (!renameTarget || !renameText.trim()) return;
-    const prov = providerMap.get(renameTarget.provider);
-    try {
-      await api(`/api/sessions/${encodeURIComponent(renameTarget.key)}/manage`, {
-        method: "POST",
-        body: {
-          action: "rename",
-          title: renameText.trim(),
-          project: renameTarget.project,
-          workspace: renameTarget.workspace,
-          epoch: prov?.epoch ?? "",
-          generation,
-        },
-      });
-      toast("세션 이름을 변경했습니다", "success");
-      setRenameTarget(null);
-    } catch (err) {
-      toast("이름 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
-    }
+    if (await renameSession(renameTarget, renameText)) setRenameTarget(null);
   }
 
-  async function confirmDeleteSession() {
-    if (!deleteTarget) return;
-    const prov = providerMap.get(deleteTarget.provider);
-    try {
-      await api(`/api/sessions/${encodeURIComponent(deleteTarget.key)}/manage`, {
-        method: "POST",
-        body: {
-          action: "delete",
-          project: deleteTarget.project,
-          workspace: deleteTarget.workspace,
-          epoch: prov?.epoch ?? "",
-          generation,
-          title: deleteTarget.title,
-        },
-      });
-      closeTab(deleteTarget.key);
-      toast("세션을 영구 삭제했습니다", "info");
-    } catch (err) {
-      toast("세션 삭제 실패", "error", err instanceof ApiError ? err.message : undefined);
+  function sessionMenu(s: Session, isChild: boolean): (MenuEntry | "separator")[] {
+    const allowed = new Set(allowedSessionActions(isChild));
+    const pinned = Boolean(pinnedSessions[s.key]);
+    const items: (MenuEntry | "separator")[] = [];
+    if (!mobile) items.push({ label: "다른 패널에 열기", icon: <Columns2 size={13} />, shortcut: "⌘클릭", onSelect: () => openSession(s.key, "other") });
+    if (allowed.has("pin")) items.push({ label: pinned ? "고정 해제" : "상단 고정", icon: <Pin size={13} />, onSelect: () => togglePinSession(s.key) });
+    if (allowed.has("rename")) items.push({ label: "이름 변경", icon: <Pencil size={13} />, onSelect: () => { setRenameTarget(s); setRenameText(s.title); } });
+    if (allowed.has("fork")) items.push({ label: "세션 분기", icon: <GitFork size={13} />, onSelect: () => void forkSession(s) });
+    if (allowed.has("archive")) {
+      items.push({ label: s.archived ? "보관 해제" : "보관함으로 이동", icon: <Archive size={13} />, onSelect: () => void setSessionArchived(s, !s.archived) });
     }
+    if (allowed.has("delete")) {
+      items.push("separator", { label: "세션 영구 삭제", icon: <Trash2 size={13} />, danger: true, onSelect: () => setDeleteTarget(s) });
+    }
+    return items;
   }
 
   return (
     <div className={cn("flex flex-col h-full bg-panel select-none", !mobile && "border-r border-border")}>
       {/* Quick top views */}
       <nav aria-label="핵심 보기" className="px-2 pt-2 pb-2 space-y-0.5 border-b border-border shrink-0">
-        <NavButton
-          active={mainView === "overview"}
-          icon={<LayoutGrid size={14} />}
-          label="전체 개요"
-          onClick={openOverview}
-        />
+        <NavButton active={mainView === "overview"} icon={<LayoutGrid size={14} />} label="전체 개요" onClick={openOverview} />
         <NavButton
           active={mainView === "collection" && collection === "running"}
           icon={<Activity size={14} />}
@@ -333,8 +342,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
         </div>
       </div>
 
-      {/* Multi-Project Tree (virtualized via @tanstack/react-virtual when >40 rows) */}
-      <div ref={treeScrollRef} className="flex-1 overflow-y-auto px-1.5 py-2">
+      {/* Multi-project session tree (virtualized) */}
+      <div ref={treeScrollRef} className="flex-1 overflow-y-auto px-1.5 py-1.5">
         {visibleProjects.length === 0 ? (
           <div className="px-3 py-8 text-center text-[12px] text-faint">
             {projects.length === 0 ? "등록된 프로젝트가 없습니다." : "일치하는 항목이 없습니다."}
@@ -352,14 +361,18 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                   style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
                 >
                   {item.kind === "project" ? (
-                    <ProjectHeaderRow
-                      project={item.project}
-                      sessions={item.sessions}
-                      collapsed={item.collapsed}
-                      onToggleCollapse={() => toggleProjectCollapsed(item.project.id)}
-                      onNewSession={() => openDraftSession(item.project.id)}
-                      onProjectSettings={() => setProjectSettingsId(item.project.id)}
-                    />
+                    <div className={cn(vRow.index > 0 && "pt-1.5")}>
+                      <ProjectHeaderRow
+                        project={item.project}
+                        rootCount={item.rootCount}
+                        running={item.running}
+                        pending={item.pending}
+                        collapsed={item.collapsed}
+                        onToggleCollapse={() => toggleProjectCollapsed(item.project.id)}
+                        onNewSession={() => openDraftSession(item.project.id)}
+                        onProjectSettings={() => setProjectSettingsId(item.project.id)}
+                      />
+                    </div>
                   ) : item.kind === "workspace" ? (
                     <div
                       title={item.directory}
@@ -371,18 +384,17 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                   ) : item.kind === "empty" ? (
                     <div className="pl-5 pr-2 py-1 text-[11.5px] text-faint">세션 없음</div>
                   ) : (
-                    <div className="pl-3 pb-0.5">
+                    <div className="pl-2 pb-0.5">
                       <SessionItemRow
-                        s={item.session}
-                        active={focusedKey === item.session.key}
+                        row={item}
+                        active={highlight.focused === item.session.key}
+                        visibleElsewhere={highlight.others.has(item.session.key)}
                         pinned={Boolean(pinnedSessions[item.session.key])}
                         providerName={providerMap.get(item.session.provider)?.name ?? item.session.provider}
-                        onSelect={() => openSession(item.session.key)}
-                        onPin={() => togglePinSession(item.session.key)}
-                        onRename={() => { setRenameTarget(item.session); setRenameText(item.session.title); }}
-                        onFork={() => void sessionAction(item.session, "fork")}
-                        onArchive={() => void sessionAction(item.session, item.session.archived ? "restore" : "archive")}
-                        onDelete={() => setDeleteTarget(item.session)}
+                        menu={sessionMenu(item.session, item.depth > 0)}
+                        onSelect={(target) => openSession(item.session.key, target)}
+                        onToggleChildren={() => toggleSessionExpanded(item.session.key)}
+                        filtering={Boolean(filter)}
                       />
                     </div>
                   )}
@@ -422,7 +434,9 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
         confirmLabel="영구 삭제"
         danger
         requireText={deleteTarget?.title}
-        onConfirm={confirmDeleteSession}
+        onConfirm={async () => {
+          if (deleteTarget) await deleteSession(deleteTarget);
+        }}
       />
     </div>
   );
@@ -461,21 +475,23 @@ function NavButton({
 
 function ProjectHeaderRow({
   project,
-  sessions,
+  rootCount,
+  running,
+  pending,
   collapsed,
   onToggleCollapse,
   onNewSession,
   onProjectSettings,
 }: {
   project: Project;
-  sessions: Session[];
+  rootCount: number;
+  running: number;
+  pending: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onNewSession: () => void;
   onProjectSettings: () => void;
 }) {
-  const pendingCount = sessions.reduce((acc, s) => acc + s.attention.permissions + s.attention.questions, 0);
-  const runningCount = sessions.filter((s) => isRunningStatus(s.status)).length;
   return (
     <div className="group flex items-center gap-1 px-1.5 h-8 rounded-md hover:bg-panel2/70">
       <button
@@ -489,11 +505,12 @@ function ProjectHeaderRow({
         </span>
         <Folder size={13} className="text-folder shrink-0" />
         <span className="text-[12.5px] font-semibold text-text truncate">{project.name}</span>
+        {collapsed && rootCount > 0 && <span className="text-[10.5px] font-mono text-faint tabular-nums">{rootCount}</span>}
       </button>
 
-      {collapsed && <CountBadge count={pendingCount} tone="input" title={`응답 대기 ${pendingCount}건`} />}
-      {collapsed && runningCount > 0 && (
-        <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot shrink-0" title={`실행 중 ${runningCount}건`} />
+      {collapsed && <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />}
+      {collapsed && running > 0 && (
+        <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot shrink-0" title={`실행 중 ${running}건`} />
       )}
 
       <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100">
@@ -521,66 +538,120 @@ function ProjectHeaderRow({
 }
 
 function SessionItemRow({
-  s,
+  row,
   active,
+  visibleElsewhere,
   pinned,
   providerName,
+  menu,
+  filtering,
   onSelect,
-  onPin,
-  onRename,
-  onFork,
-  onArchive,
-  onDelete,
+  onToggleChildren,
 }: {
-  s: Session;
+  row: Extract<SidebarRow, { kind: "session" }>;
   active: boolean;
+  visibleElsewhere: boolean;
   pinned: boolean;
   providerName: string;
-  onSelect: () => void;
-  onPin: () => void;
-  onRename: () => void;
-  onFork: () => void;
-  onArchive: () => void;
-  onDelete: () => void;
+  menu: (MenuEntry | "separator")[];
+  filtering: boolean;
+  onSelect: (target?: OpenTarget) => void;
+  onToggleChildren: () => void;
 }) {
+  const { session: s, depth, childCount, expanded, stats } = row;
   const meta = statusMeta(s.status, s.offline);
-  const pending = s.attention.permissions + s.attention.questions;
+  const child = depth > 0;
+  // A collapsed parent still surfaces its subtree's requests and runs.
+  const pending = pendingOf(s) + (expanded ? 0 : stats.pending);
+  const hiddenRunning = expanded ? 0 : stats.running;
+  const indent = Math.min(depth, MAX_INDENT_DEPTH) * 14;
+
   return (
     <div
+      data-sidebar-session={s.key}
+      style={indent ? { marginLeft: indent } : undefined}
       className={cn(
-        "group/row flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors",
+        "group/row relative flex items-center gap-1 pr-1.5 rounded-md transition-colors",
+        child ? "py-1 pl-1" : "py-1.5 pl-1",
         active
           ? "bg-accent/14 text-text border border-accent/35"
-          : "text-dim hover:text-text hover:bg-panel2/80 border border-transparent",
+          : visibleElsewhere
+            ? "bg-panel2/70 text-text border border-border2"
+            : "text-dim hover:text-text hover:bg-panel2/80 border border-transparent",
       )}
     >
+      {child && <span aria-hidden className="absolute -left-[8px] top-0 bottom-0 w-px bg-border2" />}
+      {childCount > 0 ? (
+        <button
+          type="button"
+          onClick={onToggleChildren}
+          disabled={filtering}
+          aria-expanded={expanded}
+          aria-label={`서브에이전트 ${childCount}개 ${expanded ? "접기" : "펼치기"}`}
+          title={`서브에이전트 ${childCount}개`}
+          className={cn(
+            "h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0 disabled:cursor-default disabled:hover:bg-transparent",
+            !child && "self-start mt-0.5",
+          )}
+        >
+          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        </button>
+      ) : (
+        <span aria-hidden className="w-5 shrink-0" />
+      )}
       <button
         type="button"
-        onClick={onSelect}
+        onClick={(e) => onSelect(targetFromPointer(e))}
+        onAuxClick={(e) => {
+          if (e.button === 1) onSelect("other");
+        }}
         className="flex items-start gap-2 flex-1 min-w-0 text-left cursor-pointer"
       >
         <span
           className={cn(
-            "h-2 w-2 rounded-full mt-1.5 shrink-0",
+            "h-2 w-2 rounded-full shrink-0",
+            child ? "mt-[5px]" : "mt-1.5",
             meta.dotClass,
-            isRunningStatus(s.status) && !s.offline && "ez-living-dot",
+            isLiveRunning(s) && "ez-living-dot",
           )}
           title={meta.label}
         />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1">
             {pinned && <Pin size={10} className="text-accent shrink-0" />}
-            <span className={cn("text-[12.5px] truncate", active ? "font-semibold text-text" : "font-medium")}>
-              {s.title || "제목 없는 세션"}
+            <span
+              className={cn(
+                "truncate",
+                child ? "text-[12px]" : "text-[12.5px]",
+                active ? "font-semibold text-text" : "font-medium",
+              )}
+            >
+              {s.title || (child ? "서브에이전트" : "제목 없는 세션")}
             </span>
+            {childCount > 0 && !expanded && (
+              <span className="text-[10.5px] font-mono text-faint tabular-nums shrink-0" title={`서브에이전트 ${stats.count}개`}>
+                +{stats.count}
+              </span>
+            )}
           </span>
-          <span className="flex items-center gap-1.5 text-[10.5px] text-faint mt-0.5 truncate">
-            <span className="font-mono truncate">{providerName}</span>
-            {s.updated > 0 && <span>· {formatRelativeTime(s.updated)}</span>}
-          </span>
+          {!child && (
+            <span className="flex items-center gap-1.5 text-[10.5px] text-faint mt-0.5 truncate">
+              <span className="font-mono truncate">{providerName}</span>
+              {s.updated > 0 && <span>· {formatRelativeTime(s.updated)}</span>}
+            </span>
+          )}
         </span>
       </button>
 
+      {hiddenRunning > 0 && (
+        <span
+          title={`서브에이전트 ${hiddenRunning}개 실행 중`}
+          className="inline-flex items-center gap-1 h-[17px] px-1.5 rounded-full bg-status-running/15 text-status-running text-[10.5px] font-mono tabular-nums shrink-0"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-status-running ez-living-dot" />
+          {hiddenRunning}
+        </span>
+      )}
       <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
 
       <ActionMenu
@@ -593,35 +664,7 @@ function SessionItemRow({
             <MoreHorizontal size={13} />
           </button>
         }
-        items={[
-          {
-            label: pinned ? "고정 해제" : "상단 고정",
-            icon: <Pin size={13} />,
-            onSelect: onPin,
-          },
-          {
-            label: "이름 변경",
-            icon: <Pencil size={13} />,
-            onSelect: onRename,
-          },
-          {
-            label: "세션 분기",
-            icon: <GitFork size={13} />,
-            onSelect: onFork,
-          },
-          {
-            label: s.archived ? "보관 해제" : "보관함으로 이동",
-            icon: <Archive size={13} />,
-            onSelect: onArchive,
-          },
-          "separator",
-          {
-            label: "세션 영구 삭제",
-            icon: <Trash2 size={13} />,
-            danger: true,
-            onSelect: onDelete,
-          },
-        ]}
+        items={menu}
       />
     </div>
   );
