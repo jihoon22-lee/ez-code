@@ -76,6 +76,9 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     const menu = rich.getByRole("button", { name: "응답 복사 옵션" });
     expect(await effectiveOpacity(copy)).toBe(1);
     expect(await effectiveOpacity(menu)).toBe(1);
+    // On a desktop the header shows the model and the token count.
+    await expect(rich.getByText(/\d+(\.\d)?k tok/)).toBeVisible();
+    await expect(rich.getByText("demo-extended-reasoning-preview-2026-12-09")).toBeVisible();
 
     // Keyboard: from the answer's first line, Shift+Tab reaches the menu and
     // then the copy button; Enter copies Markdown and the result is announced.
@@ -317,7 +320,10 @@ for (const colorScheme of ["dark", "light"] as const) {
       await big(copy);
       await big(menu);
 
-      // Every rendered answer keeps its name, time, 재시도, 복사 and "…" on one row.
+      // Every rendered answer keeps its name, time, 재시도, 복사 and "…" on one row,
+      // including answers that report usage and the one with a long model name.
+      const richHeader = rich.locator(":scope > div").first();
+      await expect(richHeader).toContainText(/\d+(\.\d)?k tok/);
       const headers = pane.locator("article[data-turn-key] > div:first-child");
       const count = await headers.count();
       expect(count).toBeGreaterThan(1);

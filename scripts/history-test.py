@@ -134,6 +134,14 @@ TOOL_ERROR = "fetch timed out after 30s"
 REPLY_ERROR = "rate limited by the fixture provider"
 
 
+LONG_MODEL = "demo-extended-reasoning-preview-2026-12-09"
+
+
+def export_tokens(index):
+    """Usage as Native reports it (TokenUsage.Info), so answer headers carry a token badge."""
+    return {"input": 12000 + index, "output": 345, "reasoning": 0, "cache": {"read": 98000, "write": 0}}
+
+
 def export_rows(tag):
     """330 Native rows (4 Native pages): every 10th hidden, a failing tool step
     and an errored reply in Session.StructuredError shape, a rich last turn."""
@@ -147,7 +155,7 @@ def export_rows(tag):
         else:
             row.update({"type": "assistant", "agent": "build", "finish": "stop",
                         "time": {"created": 10000 + index, "completed": 10000 + index},
-                        "model": {"id": "demo", "providerID": "demo"},
+                        "model": {"id": "demo", "providerID": "demo"}, "tokens": export_tokens(index),
                         "content": [{"type": "text", "text": f"export {tag} answer {index:04d}"}]})
         rows.append(row)
     failing = rows[323]
@@ -156,7 +164,8 @@ def export_rows(tag):
     rows[328]["text"] = RICH_PROMPT
     rows[329] = {
         "id": f"msg_export_{tag}_0329", "type": "assistant", "agent": "build", "finish": "stop",
-        "time": {"created": 10329, "completed": 10330}, "model": {"id": "demo", "providerID": "demo"},
+        "time": {"created": 10329, "completed": 10330}, "model": {"id": LONG_MODEL, "providerID": "demo"},
+        "tokens": export_tokens(329),
         "content": [
             {"type": "text", "text": "먼저 확인해 볼게요."},
             {"type": "tool", "id": "prt_fetch", "name": "webfetch", "time": {"created": 10329, "ran": 10329, "completed": 10330},
