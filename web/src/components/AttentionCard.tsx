@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
+import { getSessionForest } from "../lib/session-forest";
 import { api, ApiError } from "../lib/api";
 import { buildFormReply, buildPermissionReply } from "../lib/contracts";
 import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
@@ -114,7 +115,11 @@ export function AttentionCard({
   }, [item.id, item.version]);
 
   const projectName = projects.find((p) => p.id === item.project)?.name ?? item.project;
-  const sessionTitle = sessions.find((s) => s.key === item.session)?.title ?? item.session;
+  const forest = getSessionForest(sessions);
+  const parentKey = forest.parentOf.get(item.session);
+  const parentTitle = parentKey ? forest.byKey.get(parentKey)?.title || "제목 없는 세션" : "";
+  const ownTitle = forest.byKey.get(item.session)?.title ?? item.session;
+  const sessionTitle = parentTitle ? `${parentTitle} › 서브에이전트 · ${ownTitle}` : ownTitle;
 
   const visibleFields = useMemo(
     () => (item.fields ?? []).filter((f) => isFieldVisible(f, values)),

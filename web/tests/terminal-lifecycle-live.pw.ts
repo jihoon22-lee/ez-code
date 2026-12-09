@@ -36,7 +36,7 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
   const empty = () => page.getByText("열려 있는 터미널이 없습니다.");
 
   const openTerminalTab = async () => {
-    if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+    if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
     await panel.getByRole("tab", { name: "터미널", exact: true }).click();
   };
   await openTerminalTab();

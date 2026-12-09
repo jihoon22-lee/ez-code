@@ -1,0 +1,485 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { ArrowLeftRight, CornerDownRight, List, MoreHorizontal, PanelRightClose, SquareSplitHorizontal, Workflow, X, XSquare } from "lucide-react";
+import type { PaneId } from "../lib/pane-layout";
+import type { SessionForest } from "../lib/session-forest";
+import { isLiveRunning, pendingOf } from "../lib/session-forest";
+import type { Session } from "../lib/types";
+import { cn, statusMeta } from "../lib/utils";
+import { ActionMenu, type MenuEntry } from "../ui/action-menu";
+import { CountBadge } from "../ui/primitives";
+
+export interface TabEntry {
+  key: string;
+  pane: PaneId;
+  session: Session;
+}
+
+/** Status dot of a tab or chip; it pulses while the session (or a sub-agent under it) runs. */
+function StatusDot({ session, subtreeRunning = 0 }: { session: Session; subtreeRunning?: number }) {
+  const meta = statusMeta(session.status, session.offline);
+  const running = isLiveRunning(session) || subtreeRunning > 0;
+  return (
+    <span
+      title={subtreeRunning > 0 && !isLiveRunning(session) ? `서브에이전트 ${subtreeRunning}개 실행 중` : meta.label}
+      className={cn(
+        "inline-block h-1.5 w-1.5 rounded-full shrink-0",
+        running ? "bg-status-running" : meta.dotClass,
+        running && "ez-living-dot",
+      )}
+    />
+  );
+}
+
+/**
+ * Tracks whether a horizontal scroller overflows and which edges have hidden
+ * content, so the edge fade appears only where there is more to scroll to.
+ */
+function useScrollEdges(ref: RefObject<HTMLDivElement | null>, deps: unknown[]) {
+  const [edges, setEdges] = useState({ overflowing: false, start: false, end: false });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const overflowing = el.scrollWidth > el.clientWidth + 1;
+      const start = overflowing && el.scrollLeft > 1;
+      const end = overflowing && el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setEdges((p) => (p.overflowing === overflowing && p.start === start && p.end === end ? p : { overflowing, start, end }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, deps);
+  return edges;
+}
+
+/**
+ * Roving focus inside a tablist: ←/→ (wrapping), Home and End move focus to
+ * another tab and activate it. Returns true when the key was handled.
+ */
+function rovingKey(e: KeyboardEvent<HTMLElement>): boolean {
+  const list = e.currentTarget.closest('[role="tablist"]');
+  if (!list) return false;
+  const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+  const i = tabs.indexOf(e.currentTarget);
+  const n = tabs.length;
+  let next = -1;
+  if (e.key === "ArrowRight") next = (i + 1) % n;
+  else if (e.key === "ArrowLeft") next = (i - 1 + n) % n;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = n - 1;
+  if (next < 0 || i < 0) return false;
+  e.preventDefault();
+  tabs[next].focus();
+  tabs[next].click();
+  return true;
+}
+
+const focusRing = "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent";
+
+/** "n개" list of every item of an overflowing strip. */
+function OverflowList({
+  label,
+  count,
+  items,
+  className,
+  icon = <List size={13} />,
+  current,
+  header,
+}: {
+  label: string;
+  count: number;
+  items: MenuEntry[];
+  className?: string;
+  icon?: ReactNode;
+  /** Name of the entry on screen, announced with the button. */
+  current?: string;
+  header?: ReactNode;
+}) {
+  return (
+    <ActionMenu
+      header={header}
+      trigger={
+        <button
+          type="button"
+          aria-label={`${label} (${count})${current ? ` · 현재: ${current}` : ""}`}
+          title={label}
+          className={cn(
+            "h-7 pointer-coarse:h-10 px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11px] font-mono tabular-nums shrink-0",
+            className,
+          )}
+        >
+          {icon}
+          {count}
+        </button>
+      }
+      items={items}
+    />
+  );
+}
+
+export function PaneTabStrip({
+  entries,
+  activeKey,
+  pane,
+  focused,
+  split,
+  mobile,
+  forest,
+  projectNames,
+  canSplit,
+  splitHint,
+  place,
+  onActivate,
+  onClose,
+  onCloseOthers,
+  onRename,
+  onSplit,
+  onMove,
+  onClosePane,
+}: {
+  entries: TabEntry[];
+  activeKey: string;
+  pane: PaneId;
+  focused: boolean;
+  split: boolean;
+  mobile: boolean;
+  forest: SessionForest;
+  projectNames: Map<string, string>;
+  canSplit: boolean;
+  /** Tooltip of the split button: what opens in the new pane. */
+  splitHint?: string;
+  /** Where the active tab's session runs (project · workspace · provider). */
+  place?: string;
+  onActivate: (entry: TabEntry) => void;
+  onClose: (key: string) => void;
+  onCloseOthers: (entry: TabEntry) => void;
+  onRename: (entry: TabEntry) => void;
+  onSplit: () => void;
+  onMove: (key: string) => void;
+  onClosePane: () => void;
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(scrollerRef, [entries.length]);
+  const multiProject = useMemo(() => new Set(entries.map((e) => e.session.project)).size > 1, [entries]);
+  const active = entries.find((e) => e.key === activeKey);
+
+  // Keep the active tab in view.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const el = scrollerRef.current?.querySelector<HTMLElement>(`[data-tab-key="${CSS.escape(activeKey)}"]`);
+      el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeKey, entries.length, edges.overflowing]);
+
+  const closeFromKeyboard = (key: string) => {
+    onClose(key);
+    // The closed tab took focus with it; hand it to the tab that is now active.
+    requestAnimationFrame(() => scrollerRef.current?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]')?.focus());
+  };
+
+  const paneLabel = pane === "left" ? "왼쪽" : "오른쪽";
+  // Rename lives on the context bar and tab double-click, split on its own
+  // button; the menu holds what has no other control.
+  const menu: (MenuEntry | "separator")[] = active
+    ? [
+        ...(split
+          ? [
+              { label: "다른 패널로 이동", icon: <ArrowLeftRight size={13} />, onSelect: () => onMove(active.key) },
+              { label: "패널 닫기", icon: <PanelRightClose size={13} />, shortcut: "⌘\\", onSelect: onClosePane },
+              "separator" as const,
+            ]
+          : []),
+        { label: "다른 탭 닫기", icon: <XSquare size={13} />, disabled: entries.length < 2, onSelect: () => onCloseOthers(active) },
+        { label: "탭 닫기", icon: <X size={13} />, onSelect: () => onClose(active.key) },
+      ]
+    : [];
+
+  return (
+    <div
+      className={cn(
+        "flex items-stretch border-b border-border shrink-0 min-w-0 transition-colors",
+        mobile ? "h-11" : "h-9",
+        split && !focused ? "bg-bg" : "bg-panel",
+      )}
+    >
+      <div
+        ref={scrollerRef}
+        role="tablist"
+        aria-label={split ? `${paneLabel} 패널 세션 탭` : "세션 탭"}
+        data-fade-start={edges.start ? "true" : undefined}
+        data-fade-end={edges.end ? "true" : undefined}
+        className="ez-tab-scroller flex items-stretch flex-1 min-w-0 overflow-x-auto overflow-y-hidden"
+      >
+        {entries.map((entry) => {
+          const s = entry.session;
+          const isActive = entry.key === activeKey;
+          const sub = forest.stats(entry.key);
+          const pending = pendingOf(s) + sub.pending;
+          const title = s.title || "제목 없는 세션";
+          const projectName = projectNames.get(s.project);
+          return (
+            <div
+              key={entry.key}
+              role="presentation"
+              data-tab-key={entry.key}
+              className={cn(
+                "group/tab relative flex items-center min-w-[96px] max-w-[220px] shrink-0 border-r border-border text-[12px] select-none transition-colors",
+                isActive
+                  ? cn("-mb-px border-b border-b-bg", split && !focused ? "bg-panel2/40 text-faint" : "bg-bg text-text")
+                  : cn("text-dim hover:text-text hover:bg-panel2/60", split && !focused && "text-faint"),
+              )}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  onClose(entry.key);
+                }
+              }}
+              onMouseDown={(e) => {
+                if (e.button === 1) e.preventDefault();
+              }}
+            >
+              {isActive && (focused || !split) && <span aria-hidden className="absolute inset-x-0 top-0 h-[2px] bg-accent" />}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
+                title={`${title}${projectName ? ` · ${projectName}` : ""}${sub.count ? ` · 서브에이전트 ${sub.count}` : ""}\n두 번 클릭하여 이름 변경 · 가운데 클릭 또는 Delete로 닫기`}
+                onClick={() => onActivate(entry)}
+                onDoubleClick={() => onRename(entry)}
+                onKeyDown={(e) => {
+                  if (rovingKey(e)) return;
+                  if (e.key === "Delete" || e.key === "Backspace") {
+                    e.preventDefault();
+                    closeFromKeyboard(entry.key);
+                  }
+                }}
+                className={cn(
+                  "flex items-center gap-1.5 min-w-0 flex-1 h-full pl-3 pr-1 cursor-pointer -outline-offset-2",
+                  focusRing,
+                )}
+              >
+                <StatusDot session={s} subtreeRunning={sub.running} />
+                <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
+                {/* The context bar under the active tab already names its project. */}
+                {multiProject && !mobile && !isActive && (
+                  <span className="hidden @md/pane:inline text-[10.5px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
+                )}
+                <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-hidden
+                title="탭 닫기"
+                onClick={() => onClose(entry.key)}
+                className={cn(
+                  "mr-1 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
+                  mobile ? "h-9 w-9" : "h-5 w-5",
+                  isActive || mobile ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                )}
+              >
+                <X size={mobile ? 14 : 11} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center gap-0.5 px-1 border-l border-border shrink-0">
+        {edges.overflowing && (
+          <OverflowList
+            label="열린 탭 목록"
+            count={entries.length}
+            items={entries.map((e) => ({
+              label: e.session.title || "제목 없는 세션",
+              icon: <StatusDot session={e.session} subtreeRunning={forest.stats(e.key).running} />,
+              shortcut: e.key === activeKey ? "보는 중" : undefined,
+              current: e.key === activeKey,
+              onSelect: () => onActivate(e),
+            }))}
+          />
+        )}
+        {!mobile && !split && (
+          <button
+            type="button"
+            aria-label="옆으로 분할"
+            title={canSplit ? `${splitHint || "옆으로 분할"} (⌘\\)` : "옆에 열 다른 세션이 없습니다"}
+            disabled={!canSplit}
+            onClick={onSplit}
+            className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11.5px] disabled:opacity-35 disabled:cursor-not-allowed"
+          >
+            <SquareSplitHorizontal size={14} />
+            <span className="hidden @lg/pane:inline">분할</span>
+          </button>
+        )}
+        {active && (
+          <ActionMenu
+            trigger={
+              <button
+                type="button"
+                aria-label="탭 작업"
+                className={cn(
+                  "inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer",
+                  mobile ? "h-10 w-10" : "h-7 w-7",
+                )}
+              >
+                <MoreHorizontal size={14} />
+              </button>
+            }
+            items={menu}
+            header={place}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Paseo-style sub-agent chips: 메인 + one chip per descendant (running first,
+ * then newest; deeper levels follow their parent with a depth hint). Rendered
+ * inside the context bar, so a session with sub-agents keeps a two-row header.
+ */
+export function SubAgentStrip({
+  root,
+  forest,
+  selected,
+  onSelect,
+  focusIntent,
+  place,
+}: {
+  root: Session;
+  forest: SessionForest;
+  selected: string;
+  onSelect: (childKey: string | null) => void;
+  /**
+   * Owned by the pane. Selecting a chip remounts the conversation and these
+   * chips with it (they live in its context bar), so a keyboard selection
+   * leaves the chosen key here for the next strip of the same pane to focus.
+   * It is read once and cleared.
+   */
+  focusIntent?: MutableRefObject<string | null>;
+  /** Where the session runs, shown above the sub-agent list. */
+  place?: string;
+}) {
+  const items = forest.descendants(root.key);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(scrollerRef, [items.length]);
+  useEffect(() => {
+    const el = scrollerRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (focusIntent) {
+      const intent = focusIntent.current;
+      focusIntent.current = null;
+      if (intent !== null && intent === selected) el?.focus();
+    }
+  }, [selected, focusIntent]);
+  const onChipKey = (e: KeyboardEvent<HTMLElement>) => {
+    let target: string | undefined;
+    if (rovingKey(e)) target = (document.activeElement as HTMLElement | null)?.dataset.subagentKey ?? "";
+    else if (e.key === "Enter" || e.key === " ") target = e.currentTarget.dataset.subagentKey ?? "";
+    // Only a selection that changes what is shown remounts the strip.
+    if (focusIntent && target !== undefined && target !== selected) focusIntent.current = target;
+  };
+  if (items.length === 0) return null;
+  const running = items.filter((i) => isLiveRunning(i.session)).length;
+  const chip = (isSelected: boolean) =>
+    cn(
+      "inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[11.5px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
+      focusRing,
+      "focus-visible:outline-offset-1",
+      isSelected
+        ? "bg-accent/14 border-accent/45 text-text font-medium"
+        : "border-border text-dim hover:text-text hover:border-border2 hover:bg-panel2/60",
+    );
+  const selectedTitle = selected ? items.find((i) => i.session.key === selected)?.session.title || "서브에이전트" : "메인";
+  const summary = running ? `서브에이전트 ${items.length}개 · ${running}개 실행 중` : `서브에이전트 ${items.length}개`;
+  return (
+    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+      {/* In a narrow pane the list button carries the count. */}
+      <span className="hidden @md/pane:inline-flex items-center gap-1 text-[11px] text-faint shrink-0" title={summary}>
+        <Workflow size={12} aria-hidden />
+        <span className="sr-only @3xl/pane:not-sr-only">서브에이전트</span>
+        <span className="tabular-nums">{items.length}</span>
+        {running > 0 && <span className="sr-only">, {running}개 실행 중</span>}
+      </span>
+      <div
+        ref={scrollerRef}
+        role="tablist"
+        aria-label="서브에이전트 세션"
+        data-fade-start={edges.start ? "true" : undefined}
+        data-fade-end={edges.end ? "true" : undefined}
+        className="ez-tab-scroller hidden @md/pane:flex items-center gap-1.5 flex-1 min-w-0 h-full px-1 overflow-x-auto overflow-y-hidden"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!selected}
+          tabIndex={!selected ? 0 : -1}
+          onClick={() => onSelect(null)}
+          onKeyDown={onChipKey}
+          className={chip(!selected)}
+        >
+          <StatusDot session={root} />
+          메인
+        </button>
+        <span aria-hidden className="h-4 w-px bg-border shrink-0" />
+        {items.map(({ session, depth }) => {
+          const pending = pendingOf(session);
+          const isSelected = selected === session.key;
+          return (
+            <button
+              key={session.key}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              tabIndex={isSelected ? 0 : -1}
+              data-subagent-key={session.key}
+              title={`${session.title || "서브에이전트"}${depth > 1 ? ` · ${depth}단계` : ""}`}
+              onClick={() => onSelect(session.key)}
+              onKeyDown={onChipKey}
+              className={chip(isSelected)}
+            >
+              {depth > 1 && <CornerDownRight size={11} className="text-faint shrink-0 -mr-0.5" style={{ marginLeft: (depth - 2) * 6 }} />}
+              <StatusDot session={session} />
+              <span className="truncate">{session.title || "서브에이전트"}</span>
+              <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
+            </button>
+          );
+        })}
+      </div>
+      {/* A narrow pane names the shown conversation and lists the rest. */}
+      <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[11.5px] text-text" aria-hidden>
+        {selectedTitle}
+      </span>
+      <OverflowList
+        label="서브에이전트 목록"
+        count={items.length}
+        icon={<Workflow size={13} />}
+        current={selectedTitle}
+        header={place}
+        className={edges.overflowing ? undefined : "@md/pane:hidden"}
+        items={[
+          { label: "메인", icon: <StatusDot session={root} />, shortcut: !selected ? "보는 중" : undefined, current: !selected, onSelect: () => onSelect(null) },
+          ...items.map(({ session, depth }) => {
+            const pending = pendingOf(session);
+            return {
+              label: `${depth > 1 ? "↳ " : ""}${session.title || "서브에이전트"}${pending ? ` · 응답 대기 ${pending}` : ""}`,
+              icon: <StatusDot session={session} />,
+              shortcut: selected === session.key ? "보는 중" : undefined,
+              current: selected === session.key,
+              onSelect: () => onSelect(session.key),
+            };
+          }),
+        ]}
+      />
+    </div>
+  );
+}

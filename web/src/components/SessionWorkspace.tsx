@@ -1,147 +1,235 @@
-import { useMemo } from "react";
-import { Columns2, Plus, X } from "lucide-react";
+import { useMemo, useRef, type ReactNode } from "react";
+import { Plus } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { cn, statusMeta } from "../lib/utils";
+import { getPane, type PaneId } from "../lib/pane-layout";
+import { getSessionForest } from "../lib/session-forest";
+import { cn, sessionPlace } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
-import { useUI } from "../store/ui-store";
+import { canSplitFocused, splitCandidateKey, useUI } from "../store/ui-store";
 import { Button } from "../ui/primitives";
+import { useIsDesktop } from "../ui/use-is-desktop";
 import { ChatPane } from "./ChatPane";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { PaneTabStrip, SubAgentStrip, type TabEntry } from "./PaneTabs";
 
 export function SessionWorkspace() {
-  const sessions = useAppStore((s) => s.sessions);
-  const projects = useAppStore((s) => s.projects);
+  const isDesktop = useIsDesktop();
+  const layout = useUI((s) => s.layout);
+  const sessionsByKey = useAppStore((s) => s.sessionsByKey);
+  const openDraftSession = useUI((s) => s.openDraftSession);
 
-  const openTabs = useUI((s) => s.openTabs);
-  const splitMode = useUI((s) => s.splitMode);
-  const focusedPane = useUI((s) => s.focusedPane);
-  const activeSessionLeft = useUI((s) => s.activeSessionLeft);
-  const activeSessionRight = useUI((s) => s.activeSessionRight);
-  const openSession = useUI((s) => s.openSession);
-  const closeTab = useUI((s) => s.closeTab);
-  const setFocusedPane = useUI((s) => s.setFocusedPane);
-  const toggleSplitMode = useUI((s) => s.toggleSplitMode);
-  const openNewSessionModal = useUI((s) => s.openNewSessionModal);
-
-  const sessionMap = useMemo(() => new Map(sessions.map((s) => [s.key, s])), [sessions]);
-  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-
-  const validTabs = useMemo(() => openTabs.filter((k) => sessionMap.has(k)), [openTabs, sessionMap]);
-  const leftSession = sessionMap.get(activeSessionLeft) ?? sessionMap.get(validTabs[0] ?? "");
-  const rightSession = splitMode ? sessionMap.get(activeSessionRight) : undefined;
-
-  if (!leftSession) {
+  const hasTabs = layout.left.tabs.some((k) => sessionsByKey[k]) || Boolean(layout.right?.tabs.some((k) => sessionsByKey[k]));
+  if (!hasTabs) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 text-dim p-6">
         <p className="text-[13.5px]">열려 있는 세션이 없습니다.</p>
-        <Button variant="primary" onClick={() => openNewSessionModal()}>
-          <Plus size={14} /> 새 세션 만들기
+        <Button variant="primary" onClick={() => openDraftSession()}>
+          <Plus size={14} /> 새 세션
         </Button>
       </div>
     );
   }
 
-  // Minimize tab bar when only 1 tab is open and not split (avoids title duplication!)
-  const showTabBar = validTabs.length > 1 || splitMode;
+  if (isDesktop && layout.right) {
+    return (
+      <Group orientation="horizontal" className="h-full">
+        <Panel id="session-left" defaultSize="50%" minSize="28%" className="min-w-0 h-full">
+          <SessionPane pane="left" mobile={false} />
+        </Panel>
+        <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
+        <Panel id="session-right" defaultSize="50%" minSize="28%" className="min-w-0 h-full">
+          <SessionPane pane="right" mobile={false} />
+        </Panel>
+      </Group>
+    );
+  }
+  // Mobile has no split: it shows the focused pane, and its strip lists the
+  // tabs of both panes.
+  return <SessionPane pane={layout.right ? layout.focused : "left"} mobile={!isDesktop} />;
+}
+
+function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
+  const layout = useUI((s) => s.layout);
+  const sessions = useAppStore((s) => s.sessions);
+  const sessionsByKey = useAppStore((s) => s.sessionsByKey);
+  const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+  // Keyboard focus handed across the remount of the sub-agent chips.
+  const chipFocusIntent = useRef<string | null>(null);
+  const activateTab = useUI((s) => s.activateTab);
+  const closeTab = useUI((s) => s.closeTab);
+  const closeOtherTabs = useUI((s) => s.closeOtherTabs);
+  const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
+  const splitPane = useUI((s) => s.splitPane);
+  const closePane = useUI((s) => s.closePane);
+  const setFocusedPane = useUI((s) => s.setFocusedPane);
+  const selectSubAgent = useUI((s) => s.selectSubAgent);
+  const startRename = useUI((s) => s.startRename);
+
+  const forest = useMemo(() => getSessionForest(sessions), [sessions]);
+  const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
+  // Mobile never shows two panes, so it has no focus frame either.
+  const split = Boolean(layout.right) && !mobile;
+  const focused = !split || layout.focused === pane;
+  const state = getPane(layout, pane) ?? layout.left;
+
+  const entries = useMemo(() => {
+    const panes: PaneId[] = mobile && layout.right ? ["left", "right"] : [pane];
+    const out: TabEntry[] = [];
+    for (const p of panes) {
+      for (const key of getPane(layout, p)?.tabs ?? []) {
+        const session = sessionsByKey[key];
+        if (session) out.push({ key, pane: p, session });
+      }
+    }
+    return out;
+  }, [layout, pane, mobile, sessionsByKey]);
+
+  // The pane shows its active tab and nothing else: SSE, the focused key and
+  // the tools all follow the active key, so a stand-in would show one
+  // session while another is subscribed.
+  const root = sessionsByKey[state.active];
+  if (!root) {
+    if (!state.active) return null;
+    return (
+      <MissingSessionPane
+        pane={pane}
+        split={split}
+        activeKey={state.active}
+        strip={
+          <PaneTabStrip
+            entries={entries}
+            activeKey={state.active}
+            pane={pane}
+            focused={focused}
+            split={split}
+            mobile={mobile}
+            forest={forest}
+            projectNames={projectNames}
+            canSplit={false}
+            onActivate={(e) => activateTab(e.pane, e.key)}
+            onClose={closeTab}
+            onCloseOthers={(e) => closeOtherTabs(e.pane, e.key)}
+            onRename={() => {}}
+            onSplit={() => {}}
+            onMove={moveTabToOtherPane}
+            onClosePane={() => closePane(pane)}
+          />
+        }
+        onClose={() => closeTab(state.active)}
+      />
+    );
+  }
+  const viewKey = layout.views[root.key] ?? "";
+  const child = viewKey && forest.rootOf(viewKey) === root.key ? sessionsByKey[viewKey] : undefined;
+  const shown = child ?? root;
+  const canSplit = !split && canSplitFocused(layout);
+  const candidate = canSplit ? sessionsByKey[splitCandidateKey(layout)] : undefined;
+  const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ 옆에 열기` : "현재 탭을 옆 패널로 분할";
+  const place = sessionPlace(root, projects, providers);
+  const chips = forest.descendants(root.key).length > 0 && (
+    <SubAgentStrip
+      root={root}
+      forest={forest}
+      selected={child?.key ?? ""}
+      onSelect={(k) => selectSubAgent(root.key, k)}
+      focusIntent={chipFocusIntent}
+      place={place}
+    />
+  );
+
+  const focusThis = () => {
+    if (split && layout.focused !== pane) setFocusedPane(pane);
+  };
 
   return (
-    <div className="flex flex-col h-full min-w-0">
-      {showTabBar && (
-        <div className="h-9 px-2 border-b border-border bg-panel flex items-center gap-1 overflow-x-auto shrink-0">
-          <div className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
-            {validTabs.map((key) => {
-              const s = sessionMap.get(key)!;
-              const isLeft = leftSession.key === key;
-              const isRight = rightSession?.key === key;
-              const isFocused = (focusedPane === "left" && isLeft) || (focusedPane === "right" && isRight);
-              const meta = statusMeta(s.status, s.offline);
-              const projName = projectMap.get(s.project);
-
-              return (
-                <div
-                  key={key}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) closeTab(key);
-                  }}
-                  className={cn(
-                    "group inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1 rounded-md border text-[12px] shrink-0 max-w-[220px] transition-colors",
-                    isFocused
-                      ? "bg-panel2 border-accent/50 text-text font-medium"
-                      : isLeft || isRight
-                        ? "bg-panel2/60 border-border2 text-text"
-                        : "bg-transparent border-transparent text-dim hover:bg-panel2/50 hover:text-text",
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => openSession(key)}
-                    className="inline-flex items-center gap-1.5 min-w-0 cursor-pointer"
-                  >
-                    <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", meta.dotClass)} />
-                    <span className="truncate">{s.title || "세션"}</span>
-                    {projName && <span className="text-[10.5px] text-faint hidden lg:inline truncate">· {projName}</span>}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`${s.title} 탭 닫기`}
-                    onClick={() => closeTab(key)}
-                    className="h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
-                  >
-                    <X size={11} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {validTabs.length >= 2 && (
-            <button
-              type="button"
-              onClick={toggleSplitMode}
-              title={splitMode ? "단일 보기로 전환" : "2분할 보기"}
-              className={cn(
-                "hidden md:inline-flex items-center gap-1 px-2 h-7 rounded-md border text-[11.5px] cursor-pointer shrink-0",
-                splitMode ? "bg-accent/15 border-accent/40 text-accent" : "bg-panel2 border-border text-dim hover:text-text",
-              )}
-            >
-              <Columns2 size={13} />
-              <span>{splitMode ? "분할 중" : "2분할"}</span>
-            </button>
-          )}
-        </div>
+    <div
+      role="group"
+      aria-label={split ? (pane === "left" ? "왼쪽 세션 패널" : "오른쪽 세션 패널") : "세션 패널"}
+      data-pane={pane}
+      data-focused={focused ? "true" : "false"}
+      onMouseDownCapture={focusThis}
+      onFocusCapture={focusThis}
+      className={cn(
+        "@container/pane relative flex flex-col h-full min-w-0 bg-bg",
+        split && focused && "after:pointer-events-none after:absolute after:inset-0 after:ring-1 after:ring-inset after:ring-accent/70 after:z-10",
       )}
-
-      {/* Single or 2-Way Split Session Panes */}
+    >
+      <PaneTabStrip
+        entries={entries}
+        activeKey={root.key}
+        pane={pane}
+        focused={focused}
+        split={split}
+        mobile={mobile}
+        forest={forest}
+        projectNames={projectNames}
+        canSplit={canSplit}
+        splitHint={splitHint}
+        place={place}
+        onActivate={(e) => activateTab(e.pane, e.key)}
+        onClose={closeTab}
+        onCloseOthers={(e) => {
+          // The mobile strip lists both panes' tabs: fold them into one first.
+          if (mobile && layout.right) {
+            // Closing the other pane keeps this pane's active tab, so a
+            // bounded merge cannot drop it.
+            closePane(e.pane === "left" ? "right" : "left");
+            closeOtherTabs("left", e.key);
+          } else closeOtherTabs(e.pane, e.key);
+        }}
+        onRename={(e) => {
+          activateTab(e.pane, e.key);
+          selectSubAgent(e.key, null);
+          startRename(e.key);
+        }}
+        onSplit={splitPane}
+        onMove={moveTabToOtherPane}
+        onClosePane={() => closePane(pane)}
+      />
       <div className="flex-1 min-h-0">
-        {splitMode && rightSession && rightSession.key !== leftSession.key ? (
-          <Group orientation="horizontal" className="h-full">
-            <Panel id="session-left" defaultSize="50%" minSize="30%" className="min-w-0 h-full">
-              <ErrorBoundary scope="좌측 세션" compact>
-                <ChatPane
-                  key={leftSession.key}
-                  session={leftSession}
-                  focused={focusedPane === "left"}
-                  onFocus={() => setFocusedPane("left")}
-                />
-              </ErrorBoundary>
-            </Panel>
-            <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
-            <Panel id="session-right" defaultSize="50%" minSize="30%" className="min-w-0 h-full">
-              <ErrorBoundary scope="우측 세션" compact>
-                <ChatPane
-                  key={rightSession.key}
-                  session={rightSession}
-                  focused={focusedPane === "right"}
-                  onFocus={() => setFocusedPane("right")}
-                />
-              </ErrorBoundary>
-            </Panel>
-          </Group>
-        ) : (
-          <ErrorBoundary scope="세션" compact>
-            <ChatPane key={leftSession.key} session={leftSession} focused onFocus={() => setFocusedPane("left")} />
-          </ErrorBoundary>
-        )}
+        <ErrorBoundary scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
+          <ChatPane
+            key={shown.key}
+            session={shown}
+            parent={child ? sessionsByKey[forest.parentOf.get(child.key) ?? ""] : undefined}
+            leading={chips || undefined}
+            focused={focused}
+          />
+        </ErrorBoundary>
+      </div>
+    </div>
+  );
+}
+
+/** The active tab's session is not loaded: still loading, or removed. */
+function MissingSessionPane({
+  pane,
+  split,
+  activeKey,
+  strip,
+  onClose,
+}: {
+  pane: PaneId;
+  split: boolean;
+  activeKey: string;
+  strip: ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={split ? (pane === "left" ? "왼쪽 세션 패널" : "오른쪽 세션 패널") : "세션 패널"}
+      data-pane={pane}
+      data-missing-session={activeKey}
+      className="@container/pane relative flex flex-col h-full min-w-0 bg-bg"
+    >
+      {strip}
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-dim">
+        <p className="text-[13px]">이 탭의 세션을 불러오는 중이거나 더 이상 없습니다.</p>
+        <Button size="sm" variant="secondary" onClick={onClose}>
+          탭 닫기
+        </Button>
       </div>
     </div>
   );

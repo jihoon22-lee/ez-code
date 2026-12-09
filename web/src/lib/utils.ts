@@ -1,4 +1,4 @@
-import type { Workspace } from "./types";
+import type { Project, Provider, Session, Workspace } from "./types";
 
 export function cn(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(" ");
@@ -26,6 +26,27 @@ export function workspaceLabel(ws: Workspace, projectName?: string): string {
     return ws.branch ? `${ws.branch} (기본)` : `${base} (기본)`;
   }
   return base;
+}
+
+/**
+ * Where a session runs, as one line: project · workspace · provider. The
+ * project's own folder reads as its branch (or nothing); other worktrees by
+ * their label.
+ */
+export function sessionPlace(
+  session: Pick<Session, "project" | "workspace" | "provider">,
+  projects: readonly Project[],
+  providers: readonly Provider[],
+): string {
+  const project = projects.find((p) => p.id === session.project);
+  const ws = project?.workspaces.find((w) => w.id === session.workspace);
+  const wsText = ws
+    ? ws.directory.replace(/\/+$/, "").endsWith(`/${project?.name ?? ""}`)
+      ? ws.branch ?? ""
+      : workspaceLabel(ws, project?.name)
+    : "";
+  const provider = providers.find((p) => p.id === session.provider);
+  return [project?.name, wsText, provider?.name].filter(Boolean).join(" · ");
 }
 
 export function isRunningStatus(status?: string): boolean {

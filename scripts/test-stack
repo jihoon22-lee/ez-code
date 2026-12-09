@@ -136,7 +136,7 @@ run_stack() (
       EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     shell)
-      EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts editor-live.pw.ts terminal-lifecycle-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts shell-panes-live.pw.ts editor-live.pw.ts terminal-lifecycle-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     history)
       python3 scripts/history-test.py

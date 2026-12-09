@@ -156,7 +156,7 @@ export function CollaborateModal() {
       setSessionKey(null);
       // Auto-open side-by-side split view for Compare & Git Review on desktop!
       if ((action === "compare" || action === "review") && window.innerWidth >= 768) {
-        openSession(created.key, "right");
+        openSession(created.key, "other");
       } else {
         openSession(created.key);
       }

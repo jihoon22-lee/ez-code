@@ -53,6 +53,10 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	// Queue item ID -> when its session's model or agent was first seen
+	// missing from the catalog (see drainQueueItem).
+	queueUnavailable sync.Map
+
 	checkpointMu    sync.Mutex
 	archives        map[archiveKey]bool
 	reviews         map[archiveKey]bool
@@ -606,7 +610,7 @@ func (s *State) refreshCatalog(ctx context.Context, p *Provider) time.Duration {
 		return 5 * time.Second
 	}
 	old := p.choices()
-	if current && (statusChanged || !slices.Equal(old.agents, options.agents) || !slices.Equal(old.models, options.models) || !maps.Equal(old.speeds, options.speeds) || !maps.EqualFunc(old.variants, options.variants, slices.Equal[[]string])) {
+	if current && (statusChanged || !slices.Equal(old.agents, options.agents) || !slices.Equal(old.listedAgents, options.listedAgents) || !slices.Equal(old.models, options.models) || !maps.Equal(old.speeds, options.speeds) || !maps.EqualFunc(old.variants, options.variants, slices.Equal[[]string])) {
 		p.catalog.Store(options)
 		s.emit("", "providers", s.providerViews())
 	}

@@ -104,6 +104,8 @@ export interface Session {
   updated: number;
   archived?: boolean;
   offline?: boolean;
+  /** Native ID of the parent session when this is a sub-agent session. */
+  parentNative?: string;
   attention: SessionAttention;
 }
 
@@ -219,6 +221,8 @@ export interface QueueItem {
   text: string;
   state: string;
   revision: number;
+  /** Why a blocked item cannot be sent: "choices" = model or agent mode no longer offered. */
+  reason?: string;
 }
 
 export interface SurfaceDocument {

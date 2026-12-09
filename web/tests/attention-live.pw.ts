@@ -55,9 +55,24 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
         await stillPending("held Enter");
         if (await inline.isVisible()) await inline.getByRole("button", { name: /취소/ }).click();
         await expect(inline).toBeHidden();
+        const phase4Shots = process.env.EZ_PHASE4_SHOTS;
+        if (phase4Shots) {
+          // A real pending request in the header, sidebar, tab and card.
+          mkdirSync(phase4Shots, { recursive: true });
+          for (const theme of ["dark", "light"] as const) {
+            await page.emulateMedia({ colorScheme: theme });
+            for (const [name, width, height] of [["desktop", 1440, 900], ["desktop1280", 1280, 800], ["mobile", 390, 844]] as const) {
+              await page.setViewportSize({ width, height });
+              await page.waitForTimeout(400);
+              await page.screenshot({ path: join(phase4Shots, `${name}-pending-request-${theme}.png`) });
+            }
+          }
+          await page.emulateMedia({ colorScheme: null });
+          await page.setViewportSize({ width: 1440, height: 900 });
+        }
         // Keyboard triage in the inbox (its top permission card has hotkeys).
-        const inbox = page.getByRole("dialog", { name: /요청함/ });
-        await page.getByRole("button", { name: /^요청함 \(\d+건\)$/ }).click();
+        const inbox = page.getByRole("dialog", { name: /응답 필요/ });
+        await page.getByRole("button", { name: /^응답 필요 \(\d+건\)$/ }).click();
         await expect(inbox).toBeVisible();
         const confirm = inbox.getByRole("group", { name: "항상 허용 확인" });
         const save = confirm.getByRole("button", { name: /항상 허용 저장/ });
@@ -75,7 +90,7 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
         await expect.soft(confirm).toBeHidden();
         await expect.soft(inbox).toBeVisible();
         await expect.soft(inbox.getByRole("button", { name: /항상 허용…/ }).first()).toBeFocused();
-        if (!(await inbox.isVisible())) await page.getByRole("button", { name: /^요청함 \(\d+건\)$/ }).click();
+        if (!(await inbox.isVisible())) await page.getByRole("button", { name: /^응답 필요 \(\d+건\)$/ }).click();
         await page.waitForTimeout(500);
         const pending: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();
         expect(pending.items.filter(i => i.session === session.key)).toHaveLength(1);

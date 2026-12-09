@@ -673,9 +673,22 @@ func nativeError(w http.ResponseWriter, err error) {
 	http.Error(w, "Provider 요청에 실패했습니다.", 502)
 }
 
+// sessionChoicesAvailable reports whether a session can be sent to with its
+// stored choices. The session's own agent only has to be listed by Native in
+// any mode: a sub-agent session keeps its sub-agent mode, while new sessions
+// and agent switches still require a primary agent.
 func sessionChoicesAvailable(p *Provider, row Session) bool {
-	choices := p.choices()
-	return len(choices.agents) > 0 && len(choices.models) > 0 &&
-		(row.Agent == "" || slices.Contains(choices.agents, row.Agent)) &&
+	return catalogAllows(p.choices(), row)
+}
+
+// catalogAllows reports whether a loaded catalog offers the session's model
+// and agent; a session may keep its own sub-agent mode when Native lists it.
+func catalogAllows(choices nativeCatalog, row Session) bool {
+	return catalogLoaded(choices) &&
+		(row.Agent == "" || slices.Contains(choices.agents, row.Agent) || slices.Contains(choices.listedAgents, row.Agent)) &&
 		(row.Model == "" || slices.Contains(choices.models, row.Model))
+}
+
+func catalogLoaded(choices nativeCatalog) bool {
+	return len(choices.agents) > 0 && len(choices.models) > 0
 }

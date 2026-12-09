@@ -97,6 +97,39 @@ export function Badge({
   );
 }
 
+const COUNT_TONES = {
+  input: "bg-status-input/20 text-status-input",
+  running: "bg-status-running/20 text-status-running",
+  neutral: "bg-panel3 text-dim",
+} as const;
+
+/** One pill style for every request/running count in the shell. */
+export function CountBadge({
+  count,
+  tone = "neutral",
+  title,
+  className,
+}: {
+  count: number;
+  tone?: keyof typeof COUNT_TONES;
+  title?: string;
+  className?: string;
+}) {
+  if (count <= 0) return null;
+  return (
+    <span
+      title={title}
+      className={cn(
+        "inline-flex items-center justify-center min-w-[18px] h-[17px] px-1.5 rounded-full text-[10.5px] font-mono font-medium tabular-nums leading-none shrink-0",
+        COUNT_TONES[tone],
+        className,
+      )}
+    >
+      {count}
+    </span>
+  );
+}
+
 export function Switch({
   checked,
   onChange,

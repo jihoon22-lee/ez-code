@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import {
+  importLegacyUI,
+  LEGACY_UI_STORAGE_KEY,
+  MAX_FLAG_ENTRIES,
+  migratePersistedUI,
+  readPersistedUI,
+  UI_STORAGE_KEY,
+  UI_STORAGE_VERSION,
+} from "./ui-persist";
+
+const memory = (entries: Record<string, string>) => ({ getItem: (k: string) => entries[k] ?? null });
+
+// Shape written by v0.6.x (zustand persist, name "ez-code-ui-v4").
+const v4Split = {
+  version: 0,
+  state: {
+    theme: "light",
+    reducedMotion: true,
+    desktopNotifications: false,
+    leftSidebarOpen: true,
+    rightSidebarOpen: true,
+    rightTab: "git",
+    terminalDockedBottom: false,
+    mainView: "session",
+    openTabs: ["p~a", "p~b", "p~c"],
+    splitMode: true,
+    focusedPane: "right",
+    activeSessionLeft: "p~a",
+    activeSessionRight: "p~c",
+    collapsedProjects: { proj1: true, proj2: false },
+    pinnedSessions: { "p~b": true },
+    workspaceByProject: { proj1: "ws1" },
+    runningSendMode: "steer",
+  },
+};
+
+describe("importLegacyUI", () => {
+  it("keeps preferences and turns the shared tab bar into panes", () => {
+    const s = importLegacyUI(v4Split);
+    expect(s.theme).toBe("light");
+    expect(s.reducedMotion).toBe(true);
+    expect(s.rightSidebarOpen).toBe(true);
+    expect(s.rightTab).toBe("git");
+    expect(s.runningSendMode).toBe("steer");
+    expect(s.collapsedProjects).toEqual({ proj1: true });
+    expect(s.pinnedSessions).toEqual({ "p~b": true });
+    expect(s.workspaceByProject).toEqual({ proj1: "ws1" });
+    expect(s.mainView).toBe("session");
+    expect(s.layout?.left).toEqual({ tabs: ["p~a", "p~b"], active: "p~a" });
+    expect(s.layout?.right).toEqual({ tabs: ["p~c"], active: "p~c" });
+    expect(s.layout?.focused).toBe("right");
+  });
+
+  it("collapses a v4 split that showed the same session twice", () => {
+    const s = importLegacyUI({
+      state: { ...v4Split.state, activeSessionRight: "p~a", focusedPane: "right" },
+    });
+    expect(s.layout?.right).toBeNull();
+    expect(s.layout?.focused).toBe("left");
+    expect(s.layout?.left.tabs).toEqual(["p~a", "p~b", "p~c"]);
+  });
+
+  it("adds an active session missing from openTabs", () => {
+    const s = importLegacyUI({ state: { openTabs: [], activeSessionLeft: "p~z", mainView: "session" } });
+    expect(s.layout?.left).toEqual({ tabs: ["p~z"], active: "p~z" });
+  });
+
+  it("never drops the active tab when bounding a large v4 tab list", () => {
+    const openTabs = Array.from({ length: 100 }, (_, i) => `p~k${i}`);
+    const s = importLegacyUI({ state: { openTabs, activeSessionLeft: "p~k0", mainView: "session" } });
+    expect(s.layout?.left.active).toBe("p~k0");
+    expect(s.layout?.left.tabs).toContain("p~k0");
+    expect(s.layout?.left.tabs.length).toBe(24);
+  });
+
+  it("tolerates malformed payloads", () => {
+    expect(importLegacyUI(null)).toEqual({});
+    expect(importLegacyUI({ state: [] })).toEqual({});
+    const s = importLegacyUI({
+      state: { theme: "neon", openTabs: "p~a", splitMode: "yes", rightTab: "nope", pinnedSessions: ["x"], collapsedProjects: { a: "true" }, mainView: "session" },
+    });
+    expect(s.theme).toBeUndefined();
+    expect(s.rightTab).toBeUndefined();
+    expect(s.pinnedSessions).toEqual({});
+    expect(s.collapsedProjects).toEqual({});
+    expect(s.layout?.left.tabs).toEqual([]);
+    expect(s.mainView).toBe("overview");
+  });
+
+  it("bounds flag maps", () => {
+    const pins: Record<string, boolean> = {};
+    for (let i = 0; i < MAX_FLAG_ENTRIES + 10; i++) pins[`k${i}`] = true;
+    const s = importLegacyUI({ state: { pinnedSessions: pins } });
+    expect(Object.keys(s.pinnedSessions ?? {})).toHaveLength(MAX_FLAG_ENTRIES);
+    expect(s.pinnedSessions?.[`k${MAX_FLAG_ENTRIES + 9}`]).toBe(true);
+  });
+});
+
+describe("readPersistedUI", () => {
+  it("prefers the v5 key and never consults v4 when it exists", () => {
+    const v5 = JSON.stringify({ state: { theme: "dark" }, version: 1 });
+    expect(readPersistedUI(memory({ [UI_STORAGE_KEY]: v5, [LEGACY_UI_STORAGE_KEY]: JSON.stringify(v4Split) }))).toBe(v5);
+  });
+
+  it("imports v4 once when v5 is missing", () => {
+    const raw = readPersistedUI(memory({ [LEGACY_UI_STORAGE_KEY]: JSON.stringify(v4Split) }));
+    const parsed = JSON.parse(raw!);
+    expect(parsed.version).toBe(UI_STORAGE_VERSION);
+    expect(parsed.state.layout.right.tabs).toEqual(["p~c"]);
+  });
+
+  it("returns null for missing or corrupt legacy data", () => {
+    expect(readPersistedUI(memory({}))).toBeNull();
+    expect(readPersistedUI(memory({ [LEGACY_UI_STORAGE_KEY]: "{not json" }))).toBeNull();
+    expect(readPersistedUI(memory({ [LEGACY_UI_STORAGE_KEY]: "42" }))).toBeNull();
+  });
+});
+
+describe("migratePersistedUI", () => {
+  it("re-sanitizes an older v5 payload", () => {
+    const s = migratePersistedUI({ layout: { left: { tabs: ["a", "a"], active: "a" } }, mainView: "session", expandedSessions: { a: true, b: 1 } }, 0);
+    expect(s.layout?.left.tabs).toEqual(["a"]);
+    expect(s.mainView).toBe("session");
+    expect(s.expandedSessions).toEqual({ a: true });
+  });
+});

@@ -4,7 +4,6 @@ import {
   Cpu,
   FolderKanban,
   GitCompareArrows,
-  Menu,
   MessageSquare,
   PanelLeft,
   PanelRight,
@@ -17,10 +16,13 @@ import {
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
+import { shownKey, visibleKeys } from "../lib/pane-layout";
+import { getSessionForest } from "../lib/session-forest";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
-import { Button, IconButton, Kbd } from "../ui/primitives";
+import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
+import { useIsDesktop } from "../ui/use-is-desktop";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
@@ -37,7 +39,6 @@ const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) =
 const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
 const CollaborateModal = lazy(() => import("./modals/CollaborateModal").then((m) => ({ default: m.CollaborateModal })));
 const CommandPalette = lazy(() => import("./modals/CommandPalette").then((m) => ({ default: m.CommandPalette })));
-const NewSessionModal = lazy(() => import("./modals/NewSessionModal").then((m) => ({ default: m.NewSessionModal })));
 const ProjectSettingsModal = lazy(() =>
   import("./modals/ProjectSettingsModal").then((m) => ({ default: m.ProjectSettingsModal })),
 );
@@ -45,20 +46,6 @@ const SettingsModal = lazy(() => import("./modals/SettingsModal").then((m) => ({
 
 function LazyFallback({ label = "불러오는 중…" }: { label?: string }) {
   return <div className="h-full w-full flex items-center justify-center text-[12px] text-faint">{label}</div>;
-}
-
-function useIsDesktop() {
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    setIsDesktop(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return isDesktop;
 }
 
 export function AppShell() {
@@ -80,9 +67,7 @@ export function AppShell() {
   const mobileToolsOpen = useUI((s) => s.mobileToolsOpen);
   const rightTab = useUI((s) => s.rightTab);
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
-  const activeSessionLeft = useUI((s) => s.activeSessionLeft);
-  const activeSessionRight = useUI((s) => s.activeSessionRight);
-  const splitMode = useUI((s) => s.splitMode);
+  const layout = useUI((s) => s.layout);
   const focusedKey = useUI(getFocusedSessionKey);
 
   const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
@@ -94,14 +79,14 @@ export function AppShell() {
   const openMobileTool = useUI((s) => s.openMobileTool);
   const openOverview = useUI((s) => s.openOverview);
   const openDraftSession = useUI((s) => s.openDraftSession);
-  const openSession = useUI((s) => s.openSession);
+  const showConversation = useUI((s) => s.showConversation);
+  const pruneSessions = useUI((s) => s.pruneSessions);
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
   const settingsOpen = useUI((s) => s.settingsOpen);
   const attentionOpen = useUI((s) => s.attentionOpen);
-  const newSessionProjectId = useUI((s) => s.newSessionProjectId);
   const addProjectOpen = useUI((s) => s.addProjectOpen);
   const projectSettingsId = useUI((s) => s.projectSettingsId);
   const collaborateSessionKey = useUI((s) => s.collaborateSessionKey);
@@ -146,7 +131,9 @@ export function AppShell() {
   }, [attention, desktopNotifications]);
 
   useEffect(() => {
-    const runningNow = new Set(sessions.filter((s) => isRunningStatus(s.status)).map((s) => s.key));
+    // A sub-agent finishing is part of its root's run: notify for roots only.
+    const forest = getSessionForest(sessions);
+    const runningNow = new Set(sessions.filter((s) => isRunningStatus(s.status) && forest.rootOf(s.key) === s.key).map((s) => s.key));
     if (prevRunningKeysRef.current && desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       for (const key of prevRunningKeysRef.current) {
         if (!runningNow.has(key)) {
@@ -163,31 +150,32 @@ export function AppShell() {
     prevRunningKeysRef.current = runningNow;
   }, [sessions, desktopNotifications]);
 
-  // Fallback to Overview if persisted session no longer exists after auth/snapshot loads
+  // Drop tabs, sub-agent views, pins and expansion of sessions that are gone,
+  // and fold tabs of sessions that turned out to be sub-agents into their root.
+  // Only an authenticated snapshot is authoritative.
   useEffect(() => {
-    if (authState !== "authenticated" || mainView !== "session") return;
+    if (authState !== "authenticated") return;
     if (sessions.length === 0) {
-      openOverview();
+      if (mainView === "session") openOverview();
       return;
     }
-    const leftExists = sessions.some((s) => s.key === activeSessionLeft);
-    const rightExists = splitMode && sessions.some((s) => s.key === activeSessionRight);
-    if (!leftExists && !rightExists) {
-      openOverview();
-    }
-  }, [authState, mainView, sessions, activeSessionLeft, activeSessionRight, splitMode, openOverview]);
+    pruneSessions(sessions.map((s) => s.key));
+  }, [authState, sessions, mainView, openOverview, pruneSessions]);
 
-  // Maintain single multiplexed SSE stream scoped to visible session(s)
+  // One multiplexed SSE stream scoped to the conversations on screen: the shown
+  // session (root or selected sub-agent) of each visible pane.
+  const streamKeys = useMemo(() => {
+    if (mainView !== "session") return "";
+    const keys = isDesktop ? visibleKeys(layout) : [shownKey(layout, layout.right ? layout.focused : "left")];
+    return keys.filter(Boolean).join("\n");
+  }, [mainView, layout, isDesktop]);
   useEffect(() => {
     if (authState !== "authenticated") {
       disconnectEventStream();
       return;
     }
-    const visible = mainView === "session"
-      ? [activeSessionLeft, ...(splitMode ? [activeSessionRight] : [])].filter(Boolean)
-      : [];
-    connectEventStream(visible);
-  }, [authState, mainView, activeSessionLeft, activeSessionRight, splitMode]);
+    connectEventStream(streamKeys ? streamKeys.split("\n") : []);
+  }, [authState, streamKeys]);
 
   // Terminal-aware global keyboard shortcuts (Cmd/Ctrl + K, B, J, \, `)
   // Never hijack Ctrl+B (tmux), Ctrl+K, Ctrl+J, Ctrl+\ when typing inside xterm!
@@ -213,13 +201,15 @@ export function AppShell() {
         e.preventDefault();
         toggleRightSidebar();
       } else if (key === "\\") {
+        // Mobile never shows two panes, so it does not split.
+        if (!isDesktop) return;
         e.preventDefault();
         toggleSplitMode();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
+  }, [isDesktop, setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
   // Sync focused workspace for bottom-docked terminal
   const focusedWorkspaceId = useMemo(() => {
@@ -278,17 +268,10 @@ export function AppShell() {
       {/* Slim Paseo Top Header (40px) */}
       <header className="h-10 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          {!isDesktop ? (
-            <IconButton
-              aria-label="세션 목록 열기"
-              className="touch-target"
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Menu size={16} />
-            </IconButton>
-          ) : (
+          {isDesktop && (
             <IconButton
               aria-label="좌측 사이드바 전환"
+              aria-pressed={leftSidebarOpen}
               title="좌측 사이드바 (⌘B)"
               active={leftSidebarOpen}
               onClick={toggleLeftSidebar}
@@ -301,6 +284,8 @@ export function AppShell() {
           <button
             type="button"
             onClick={openOverview}
+            aria-label="전체 프로젝트로 이동"
+            title="전체 프로젝트"
             className="inline-flex items-center gap-2 px-1.5 h-7.5 rounded-md hover:bg-panel2 transition-colors cursor-pointer shrink-0"
           >
             <EzMark size={20} />
@@ -354,26 +339,30 @@ export function AppShell() {
             <span className="hidden sm:inline">새 세션</span>
           </Button>
 
+          {isDesktop && (
           <button
             type="button"
             onClick={() => setAttentionOpen(true)}
-            aria-label={`요청함 (${attention.length}건)`}
+            aria-label={`응답 필요 (${attention.length}건)`}
+            title="응답 필요 — 빠른 보기"
             className={cn(
               "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
               attention.length > 0
-                ? "bg-status-input/18 border-status-input/45 text-status-input"
-                : "bg-transparent border-transparent text-dim hover:text-text hover:bg-panel2",
+                ? "border-status-input/45 text-text hover:bg-panel2"
+                : "border-transparent text-dim hover:text-text hover:bg-panel2",
             )}
           >
-            <Bell size={14} />
-            <span className="hidden sm:inline">요청함</span>
-            {attention.length > 0 && <span className="font-mono text-[11px] tabular-nums">{attention.length}</span>}
+            <Bell size={14} className={attention.length > 0 ? "text-status-input" : undefined} />
+            <span className="hidden sm:inline">응답 필요</span>
+            <CountBadge count={attention.length} tone="input" />
           </button>
+          )}
 
           {isDesktop && showRightSidebarAvailable && (
             <IconButton
-              aria-label="우측 컨텍스트 사이드바 전환"
-              title="우측 도구 드로어 (⌘J)"
+              aria-label="우측 도구"
+              aria-pressed={rightSidebarOpen}
+              title="우측 도구 열기·닫기 (⌘J)"
               active={rightSidebarOpen}
               onClick={toggleRightSidebar}
             >
@@ -465,13 +454,7 @@ export function AppShell() {
               label="대화"
               active={!mobileNavOpen && !mobileToolsOpen && (mainView === "session" || mainView === "draft")}
               onClick={() => {
-                setMobileNavOpen(false);
-                setMobileToolsOpen(false);
-                if (activeSessionLeft) {
-                  openSession(activeSessionLeft);
-                } else {
-                  openDraftSession();
-                }
+                showConversation();
               }}
             />
             <MobileNavTab
@@ -490,7 +473,7 @@ export function AppShell() {
             />
             <MobileNavTab
               icon={<Bell size={18} />}
-              label="요청함"
+              label="응답 필요"
               badge={attention.length}
               active={attentionOpen}
               onClick={() => {
@@ -507,7 +490,7 @@ export function AppShell() {
               <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavOpen(false)} />
               <div className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col">
                 <div className="h-10 px-3 border-b border-border flex items-center justify-between shrink-0">
-                  <span className="font-mono font-bold text-[13.5px] text-text">프로젝트 · 세션</span>
+                  <span className="font-semibold text-[13.5px] text-text">프로젝트와 세션</span>
                   <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
                     <X size={16} />
                   </IconButton>
@@ -535,7 +518,6 @@ export function AppShell() {
         {commandPaletteOpen && <CommandPalette />}
         {settingsOpen && <SettingsModal />}
         {attentionOpen && <AttentionModal />}
-        {newSessionProjectId !== null && <NewSessionModal />}
         {addProjectOpen && <AddProjectModal />}
         {projectSettingsId !== null && <ProjectSettingsModal />}
         {collaborateSessionKey !== null && <CollaborateModal />}

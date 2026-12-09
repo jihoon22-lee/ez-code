@@ -28,7 +28,7 @@ async function openExtensions(page: Page, mobile: boolean): Promise<Locator> {
     await page.getByRole("tab", { name: "확장", exact: true }).click();
   } else {
     const sidebar = page.locator("#right-sidebar");
-    if (!(await sidebar.isVisible())) await page.getByRole("button", { name: "우측 컨텍스트 사이드바 전환" }).click();
+    if (!(await sidebar.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
     await sidebar.getByRole("tab", { name: "확장", exact: true }).click();
   }
   const panel = page.getByTestId("extensions-panel").filter({ visible: true });

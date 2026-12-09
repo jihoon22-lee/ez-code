@@ -46,7 +46,10 @@ export function queueItemView(item: QueueItem, ctx: QueueContext): QueueItemView
     return {
       phase: "stopped",
       label: "중단됨",
-      reason: "전달하지 못했습니다. 편집해서 다시 보내거나 삭제하세요.",
+      reason:
+        item.reason === "choices"
+          ? "이 세션의 모델이나 Agent 모드를 더 이상 사용할 수 없어 보내지 못했습니다. 모드를 바꾼 뒤 편집해서 다시 보내거나 삭제하세요."
+          : "전달하지 못했습니다. 편집해서 다시 보내거나 삭제하세요.",
       canResume: false,
       canEdit: true,
       canRemove: true,
