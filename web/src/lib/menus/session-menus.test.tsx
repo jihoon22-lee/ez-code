@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { findEntry, flattenEntries, type MenuNode } from "../../ui/menu-model";
+import { describe, expect, it, vi } from "vitest";
+import { findEntry, flattenEntries, isSubmenu, type MenuNode } from "../../ui/menu-model";
 import { EMPTY_LAYOUT, openTab } from "../pane-layout";
 import { shortcutLabel } from "../shortcuts";
 import type { AttentionItem, Provider, Session } from "../types";
@@ -377,5 +377,38 @@ describe("buildChipMenu", () => {
   it("blocks rename when the provider cannot manage sessions", () => {
     const menu = buildChipMenu({ session: session(), provider: provider({ manage: false }), isMain: false, selected: false }, chipActions);
     expect(entry(menu, "rename").disabled).toBe(true);
+  });
+});
+
+describe("대화 복사·내보내기 in the session menus", () => {
+  const conversation = { available: true, busy: false };
+  const exportActions = () => ({ copy: vi.fn(), copyWithTools: vi.fn(), saveMarkdown: vi.fn(), saveJson: vi.fn() });
+  const sub = (nodes: MenuNode[]) => nodes.filter(isSubmenu).find((n) => n.id === "conversation");
+  const conversationIds = ["conversation-copy", "conversation-copy-tools", "conversation-save-markdown", "conversation-save-json"];
+
+  it("sidebar root and sub-agent rows: one submenu before 세션 ID 복사; delete stays last", () => {
+    for (const isChild of [false, true]) {
+      const a = { ...actions(), conversation: exportActions() };
+      const menu = buildSessionMenu(state({ isChild, parent: isChild ? session({ key: "p~root" }) : undefined, conversation }), a);
+      const all = ids(menu);
+      expect(all.indexOf("conversation-copy")).toBeLessThan(all.indexOf("copy-id"));
+      expect(flattenEntries(sub(menu)!.items).map((e) => e.id)).toEqual(conversationIds);
+      if (!isChild) expect(all[all.length - 1]).toBe("delete");
+      findEntry(menu, "conversation-save-markdown")!.onSelect();
+      expect(a.conversation.saveMarkdown).toHaveBeenCalled();
+    }
+  });
+
+  it("tab, chip and dashboard menus carry the same submenu; it is absent without state", () => {
+    const tab = buildTabMenu(tabState({ conversation }), { ...tabActions(), conversation: exportActions() });
+    const chip = buildChipMenu({ session: session(), provider: provider(), isMain: false, selected: false, conversation }, { open: () => {}, rename: () => {}, copyId: () => {}, conversation: exportActions() });
+    const card = buildDashboardSessionMenu(state({ conversation }), { ...actions(), conversation: exportActions() });
+    for (const menu of [tab, chip, card]) expect(flattenEntries(sub(menu)!.items).map((e) => e.id)).toEqual(conversationIds);
+    expect(sub(buildTabMenu(tabState(), tabActions()))).toBeUndefined();
+  });
+
+  it("an offline Provider disables the submenu with its reason", () => {
+    const menu = buildSessionMenu(state({ conversation: { available: false, reason: "Provider가 오프라인이라 전체 기록을 읽을 수 없습니다.", busy: false } }), { ...actions(), conversation: exportActions() });
+    expect(sub(menu)).toMatchObject({ disabled: true, reason: "Provider가 오프라인이라 전체 기록을 읽을 수 없습니다." });
   });
 });
