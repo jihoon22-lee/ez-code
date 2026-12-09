@@ -71,6 +71,7 @@ type State struct {
 	dirtyExecutions map[string]bool
 	controls        map[string]*providerControl
 	providerFileMu  sync.Mutex
+	extensions      extensionRuntime
 	background      sync.WaitGroup
 	cacheDirty      map[string]bool
 	cacheWrite      sync.Mutex

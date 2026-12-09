@@ -189,15 +189,17 @@ func TestQueryProviderExtensions(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/mcp":
-			_ = json.NewEncoder(w).Encode(obj{"data": obj{"github": obj{"status": "connected"}}})
+			_ = json.NewEncoder(w).Encode(obj{"data": []obj{{"name": "github", "status": obj{"status": "failed", "error": "token rejected"}}}})
 		case "/api/skill":
-			_ = json.NewEncoder(w).Encode(obj{"data": []obj{{"name": "review-pr", "description": "Review pull requests"}}})
+			_ = json.NewEncoder(w).Encode(obj{"data": []obj{{"id": "review-pr", "name": "review-pr", "description": "Review pull requests", "path": "/builtin/review-pr.md"}}})
 		case "/api/agent":
 			_ = json.NewEncoder(w).Encode(obj{"data": []obj{{"id": "build", "mode": "primary"}}})
 		case "/api/command":
 			_ = json.NewEncoder(w).Encode(obj{"data": []obj{{"name": "compact", "description": "Compact context"}}})
 		case "/api/config":
-			_ = json.NewEncoder(w).Encode(obj{"data": obj{"plugins": []string{"ez-code-surface-kit"}}})
+			_ = json.NewEncoder(w).Encode([]obj{{"type": "document", "info": obj{"plugins": []string{"/p/ez-code-surface-kit"}}}})
+		case "/api/plugin":
+			_ = json.NewEncoder(w).Encode(obj{"data": []obj{{"id": "ez-code-native-surface-kit", "source": obj{"type": "local", "path": "/p"}, "features": obj{"server": true}, "state": obj{"status": "active"}}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -208,7 +210,10 @@ func TestQueryProviderExtensions(t *testing.T) {
 	if res["online"] != true {
 		t.Fatalf("expected online=true: %+v", res)
 	}
-	if len(res["mcp"].([]extensionItem)) != 1 || len(res["skills"].([]extensionItem)) != 1 || len(res["plugins"].([]extensionItem)) != 1 {
+	mcp, skills, plugins := res["mcp"].([]extensionItem), res["skills"].([]extensionItem), res["plugins"].([]extensionItem)
+	if len(mcp) != 1 || mcp[0].Status != "failed" || mcp[0].Error != "token rejected" ||
+		len(skills) != 1 || skills[0].Source != "/builtin/review-pr.md" || skills[0].Origin != "builtin" ||
+		len(plugins) != 1 || plugins[0].Name != "ez-code-native-surface-kit" || plugins[0].Status != "active" {
 		t.Fatalf("unexpected extensions payload: %+v", res)
 	}
 }

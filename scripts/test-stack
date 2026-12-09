@@ -6,11 +6,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history workspace attention surfaces read-only dual-v2); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history workspace extensions attention surfaces read-only dual-v2); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|workspace|read-only|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|read-only|history|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|history|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -143,6 +143,10 @@ run_stack() (
       EZ_CODE_TEST_HISTORY=1 pnpm -C web exec playwright test history-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     v1|v2) python3 scripts/provider-lifecycle-test.py "$test" ;;
+    extensions)
+      python3 scripts/extensions-test.py
+      EZ_CODE_TEST_EXTENSIONS=1 pnpm -C web exec playwright test extensions-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      ;;
     workspace)
       python3 scripts/terminal-test.py
       python3 scripts/project-management-test.py

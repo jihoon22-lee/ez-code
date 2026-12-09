@@ -1,0 +1,247 @@
+{
+ "version": "2.2.5",
+ "mcp": {
+  "location": {
+   "directory": "/fixture/workspaces/p8-225"
+  },
+  "data": [
+   {
+    "name": "probe_file",
+    "status": {
+     "status": "connected"
+    }
+   },
+   {
+    "name": "rt_dis",
+    "status": {
+     "status": "disabled"
+    }
+   },
+   {
+    "name": "rt_fail",
+    "status": {
+     "status": "failed",
+     "error": "Connection closed: MCP server process exited with code 1"
+    }
+   },
+   {
+    "name": "rt_remote",
+    "status": {
+     "status": "failed",
+     "error": "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
+    }
+   },
+   {
+    "name": "rt_remote_oauth",
+    "status": {
+     "status": "failed",
+     "error": "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
+    },
+    "integrationID": "mcp_d05d0fc1e0190d68"
+   }
+  ]
+ },
+ "config": [
+  {
+   "type": "document",
+   "path": "/fixture/profile/config/opencode/opencode.json",
+   "info": {
+    "mcp": {
+     "servers": {
+      "probe_file": {
+       "type": "local",
+       "command": [
+        "/usr/bin/python3",
+        "-I",
+        "/fixture/mcp-server.py"
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "directory",
+   "path": "/fixture/profile/config/opencode"
+  },
+  {
+   "type": "document",
+   "path": "/fixture/profile/config/ez-config.json",
+   "info": {
+    "model": {
+     "providerID": "demo",
+     "model": "demo"
+    },
+    "update": "disable",
+    "share": "disabled",
+    "providers": {
+     "demo": {
+      "name": "Local Demo",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+       "baseURL": "http://127.0.0.1:1/v1"
+      },
+      "models": {
+       "demo": {}
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "document",
+   "info": {
+    "permissions": [
+     {
+      "action": "ez_surface",
+      "resource": "*",
+      "effect": "allow"
+     }
+    ],
+    "plugins": [
+     "/fixture/profile/config/ez-code-surface-kit"
+    ]
+   }
+  }
+ ],
+ "plugin": {
+  "location": {
+   "directory": "/fixture/workspaces/p8-225"
+  },
+  "data": [
+   {
+    "id": "opencode.tool.input.repair",
+    "source": {
+     "type": "builtin"
+    },
+    "features": {
+     "server": true
+    },
+    "state": {
+     "status": "active"
+    }
+   },
+   {
+    "id": "opencode.config.worktree",
+    "source": {
+     "type": "builtin"
+    },
+    "features": {
+     "server": true
+    },
+    "state": {
+     "status": "active"
+    }
+   },
+   {
+    "id": "opencode.config.mcp",
+    "source": {
+     "type": "builtin"
+    },
+    "features": {
+     "server": true
+    },
+    "state": {
+     "status": "active"
+    }
+   },
+   {
+    "id": "opencode.mcp.codemode.defaults",
+    "source": {
+     "type": "builtin"
+    },
+    "features": {
+     "server": true
+    },
+    "state": {
+     "status": "active"
+    }
+   },
+   {
+    "id": "opencode.wellknown",
+    "source": {
+     "type": "builtin"
+    },
+    "features": {
+     "server": true
+    },
+    "state": {
+     "status": "active"
+    }
+   },
+   {
+    "id": "opencode.vcs.git",
+    "source": {
+     "type": "builtin"
+    },
+    "features": {
+     "server": true
+    },
+    "state": {
+     "status": "active"
+    }
+   },
+   {
+    "id": "ez-code-native-surface-kit",
+    "source": {
+     "type": "local",
+     "path": "/fixture/profile/config/ez-code-surface-kit"
+    },
+    "features": {
+     "server": true
+    },
+    "state": {
+     "status": "active"
+    }
+   }
+  ]
+ },
+ "skill_ids": [
+  [
+   "opencode",
+   "OpenCode",
+   "/builtin/opencode.md"
+  ],
+  [
+   "report",
+   "Report",
+   "/builtin/report.md"
+  ]
+ ],
+ "agents": [
+  [
+   "build",
+   "Build",
+   "primary",
+   false
+  ],
+  [
+   "general",
+   "General",
+   "subagent",
+   false
+  ],
+  [
+   "explore",
+   "Explore",
+   "subagent",
+   false
+  ],
+  [
+   "compaction",
+   "Compaction",
+   "primary",
+   true
+  ]
+ ],
+ "commands": [
+  {
+   "name": "init",
+   "description": "guided AGENTS.md setup"
+  },
+  {
+   "name": "review",
+   "description": "review changes [commit|branch|pr], defaults to uncommitted"
+  }
+ ]
+}
