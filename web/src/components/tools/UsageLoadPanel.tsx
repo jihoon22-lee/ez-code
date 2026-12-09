@@ -3,7 +3,7 @@ import { Activity, ArrowRight, Cpu, RefreshCw, Server } from "lucide-react";
 import { api } from "../../lib/api";
 import { targetFromPointer } from "../../lib/pane-layout";
 import type { ProjectUsageResponse } from "../../lib/types";
-import { fetchUsageSessions, type UsageMetrics, type UsageSessionRow } from "../../lib/usage-api";
+import { fetchTopUsageSessions, fetchUsageSession, type UsageMetrics, type UsageSessionRow } from "../../lib/usage-api";
 import { browserZone, cacheHitRate, formatPercent, presetRange } from "../../lib/usage-model";
 import { cn, formatKiB } from "../../lib/utils";
 import { getFocusedSessionKey, useUI } from "../../store/ui-store";
@@ -62,23 +62,39 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
   const zone = useMemo(() => browserZone(), []);
   const week = presetRange("7d", new Date());
   const query = useMemo(() => ({ from: week.from, to: week.to, tz: zone, projects: projectId ? [projectId] : [] }), [week.from, week.to, zone, projectId]);
-  const usage = useUsageData(query, "day", "model");
+  // Only what the panel shows: the 7-day summary, the top five roots, and the
+  // focused session's row. Lists are re-read only when the ledger changed.
+  const usage = useUsageData(query, "day", "model", false);
+  const stamp = usage.summary ? `${usage.summary.coverage.updatedAt ?? 0}:${usage.summary.totals.total}` : "";
+  const [top, setTop] = useState<UsageSessionRow[]>([]);
   const [focused, setFocused] = useState<UsageSessionRow | null>(null);
   const [load, setLoad] = useState<ProjectUsageResponse | null>(null);
   const [loadBusy, setLoadBusy] = useState(false);
 
+  useEffect(() => {
+    if (!stamp || !projectId) return;
+    const controller = new AbortController();
+    fetchTopUsageSessions(query, 5, controller.signal)
+      .then(setTop)
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [query, stamp, projectId]);
+
   // The focused session's whole recorded usage (the ledger keeps two years).
   useEffect(() => {
-    setFocused(null);
-    if (!focusedKey || !projectId) return;
+    if (!focusedKey || !projectId) {
+      setFocused(null);
+      return;
+    }
     const controller = new AbortController();
     const since = new Date();
     since.setDate(since.getDate() - 729);
-    fetchUsageSessions({ from: isoDate(since), to: week.to, tz: zone, projects: [projectId] }, controller.signal)
-      .then((res) => setFocused(res.rows.find((r) => r.key === focusedKey) ?? null))
+    fetchUsageSession({ from: isoDate(since), to: week.to, tz: zone, projects: [projectId] }, focusedKey, controller.signal)
+      .then(setFocused)
       .catch(() => undefined);
     return () => controller.abort();
-  }, [focusedKey, projectId, week.to, zone, usage.summary]);
+  }, [focusedKey, projectId, week.to, zone, stamp]);
+  useEffect(() => setFocused((f) => (f && f.key === focusedKey ? f : null)), [focusedKey]);
 
   const loadData = useCallback(async () => {
     if (!projectId) return;
@@ -102,7 +118,6 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
   const summary = usage.summary;
   const buckets = summary?.buckets ?? [];
   const today = buckets[buckets.length - 1];
-  const top = [...usage.sessions].filter((r) => r.depth === 0).sort((a, b) => (b.rollup?.total ?? b.total) - (a.rollup?.total ?? a.total)).slice(0, 5);
   const ctx = focused?.context;
 
   return (
@@ -141,7 +156,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
                   {formatCompact(summary.totals.total)}
                 </div>
                 <div className="mt-0.5 text-[11px] text-dim tabular-nums">
-                  오늘 {formatCompact(today?.total ?? 0)} · 턴 {summary.totals.turns}
+                  오늘 {formatCompact(today?.total ?? 0)} · 턴 {summary.totals.turns.toLocaleString("ko-KR")}
                 </div>
               </div>
               <Sparkline values={buckets.map((b) => b.total)} width={112} height={38} label="최근 7일 일별 토큰 추이" />
