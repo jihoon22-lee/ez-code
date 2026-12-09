@@ -326,3 +326,46 @@ test("서브에이전트 행과 칩의 메뉴", async ({ page }) => {
   await page.getByRole("tab", { name: /메인/ }).click({ button: "right" });
   expect(await labels()).toEqual(["메인 대화 열기", "세션 ID 복사"]);
 });
+
+// A dialog opened from a menu must hand the page back when it closes. Two
+// copies of the Radix layer internals left body{pointer-events:none} behind and
+// the whole app stopped taking clicks.
+test("메뉴에서 연 대화상자를 닫아도 화면이 계속 클릭된다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+  test.setTimeout(180000);
+  const s = await setup(page);
+  const { a, b, row, menu } = s;
+  const bodyPointer = () => page.evaluate(() => document.body.style.pointerEvents);
+  const reacts = async () => {
+    await row(b).getByRole("button").filter({ hasText: "오류 응답 정리" }).click({ timeout: 5000 });
+    await expect(page.locator(`[data-session-key="${b}"]`)).toBeVisible({ timeout: 5000 });
+  };
+
+  // Right-click: delete -> cancel.
+  await row(a).click({ button: "right", position: { x: 60, y: 10 } });
+  await menu().getByRole("menuitem", { name: "세션 영구 삭제" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await bodyPointer()).not.toBe("none");
+  await reacts();
+
+  // The same through the row's "…" button.
+  await row(a).hover();
+  await row(a).getByRole("button", { name: /라우트 검토 메뉴/ }).click();
+  await menu().getByRole("menuitem", { name: "세션 영구 삭제" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await bodyPointer()).not.toBe("none");
+  await row(a).getByRole("button").filter({ hasText: "라우트 검토" }).click({ timeout: 5000 });
+  await expect(page.locator(`[data-session-key="${a}"]`)).toBeVisible({ timeout: 5000 });
+
+  // Rename: open, cancel, and the page still reacts.
+  await row(a).click({ button: "right", position: { x: 60, y: 10 } });
+  await menu().getByRole("menuitem", { name: "이름 변경" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await bodyPointer()).not.toBe("none");
+  await row(b).getByRole("button").filter({ hasText: "오류 응답 정리" }).click({ timeout: 5000 });
+  await expect(page.locator(`[data-session-key="${b}"]`)).toBeVisible({ timeout: 5000 });
+});
