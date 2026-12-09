@@ -1114,7 +1114,7 @@ export function ChatPane({
             title="작업 계획"
           >
             <CheckSquare size={13} />
-            <span className="hidden @lg/pane:inline">계획</span>
+            <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">계획</span>
             {pendingPlanCount > 0 && <span className="font-mono text-accent">{pendingPlanCount}</span>}
           </Button>
           <Button
@@ -1124,7 +1124,7 @@ export function ChatPane({
             title="다른 OpenCode와 협업 (리뷰·비교·이어가기)"
           >
             <GitCompareArrows size={13} />
-            <span className="hidden @lg/pane:inline">협업</span>
+            <span className="hidden @lg/pane:inline @lg/pane:sr-only @2xl/pane:not-sr-only">협업</span>
           </Button>
           <span ref={selectButtonRef} className="contents">
           <Button
@@ -1136,7 +1136,7 @@ export function ChatPane({
             data-select-mode
           >
             <ListChecks size={13} />
-            <span>선택</span>
+            <span className="sr-only @2xl/pane:not-sr-only">선택</span>
           </Button>
           </span>
           <ActionMenu
@@ -1153,7 +1153,7 @@ export function ChatPane({
                 data-conversation-actions
               >
                 <ClipboardCopy size={13} />
-                <span className="hidden @lg/pane:inline">대화 복사</span>
+                <span className="hidden @2xl/pane:inline">대화 복사</span>
               </Button>
             }
           />
@@ -1164,7 +1164,8 @@ export function ChatPane({
             onClick={() => setMobileToolsOpen(true)}
             title="도구 열기"
           >
-            <PanelRight size={14} /> 도구
+            <PanelRight size={14} />
+            <span className="sr-only @md/pane:not-sr-only">도구</span>
           </Button>
         </div>
       </div>
