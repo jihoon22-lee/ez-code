@@ -648,6 +648,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
+	// srv.Close does not wait for handlers; end any tool probe still running.
+	defer killMCPProbes()
 	err = srv.Serve(l)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil

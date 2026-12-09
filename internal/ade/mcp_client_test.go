@@ -41,6 +41,13 @@ func TestMCPHelperProcess(t *testing.T) {
 		}
 		out.Flush()
 		time.Sleep(time.Minute)
+	case "flood":
+		// Floods server requests and never reads stdin, so replies fill the pipe.
+		_ = os.WriteFile(os.Getenv("EZ_MCP_PIDFILE"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		for i := range 20000 {
+			send(map[string]any{"jsonrpc": "2.0", "id": i, "method": "ping"})
+		}
+		time.Sleep(time.Minute)
 	case "spawn":
 		child := exec.Command("sleep", "60")
 		_ = child.Start()
@@ -100,6 +107,10 @@ func TestMCPHelperProcess(t *testing.T) {
 				fail(-32002, "not initialized")
 				continue
 			}
+			if mode == "answer-exit" {
+				reply(map[string]any{"tools": []any{tool("last")}})
+				os.Exit(0)
+			}
 			if msg.Params.Cursor == "" {
 				reply(map[string]any{"tools": []any{tool("alpha"), tool("beta")}, "nextCursor": "page-2"})
 			} else {
@@ -120,12 +131,12 @@ func helperCommand(t *testing.T, mode string, extra ...string) ([]string, []stri
 func runHelper(t *testing.T, mode, protocol string, timeout time.Duration, extra ...string) (*mcpToolList, error, *mcpStdio) {
 	t.Helper()
 	command, env := helperCommand(t, mode, extra...)
-	conn, err := startMCPStdio(command, env, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := startMCPStdio(ctx, command, env, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	list, err := listMCPToolsOver(ctx, conn, protocol)
 	conn.close()
 	return list, err, conn
@@ -185,7 +196,7 @@ func TestMCPStdioLimitsAndFailures(t *testing.T) {
 	if _, err, _ := runHelper(t, "garbage", "legacy", 8*time.Second); !errors.Is(err, errMCPMalformed) {
 		t.Fatalf("garbage: %v", err)
 	}
-	conn, err := startMCPStdio([]string{"/bin/sh", "-c", "echo secret-token-value failed to start >&2; exit 3"}, []string{"PATH=/usr/bin:/bin"}, t.TempDir())
+	conn, err := startMCPStdio(context.Background(), []string{"/bin/sh", "-c", "echo secret-token-value failed to start >&2; exit 3"}, []string{"PATH=/usr/bin:/bin"}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,8 +206,68 @@ func TestMCPStdioLimitsAndFailures(t *testing.T) {
 	if !strings.Contains(text, "종료") || strings.Contains(text, "secret-token-value") {
 		t.Fatalf("exit error not reported safely: %q", text)
 	}
-	if _, err := startMCPStdio([]string{"no-such-mcp-command"}, []string{"PATH=/usr/bin:/bin"}, t.TempDir()); err == nil {
+	if _, err := startMCPStdio(context.Background(), []string{"no-such-mcp-command"}, []string{"PATH=/usr/bin:/bin"}, t.TempDir()); err == nil {
 		t.Fatal("missing command must fail")
+	}
+}
+
+// A server that floods requests and never reads stdin must not escape the
+// deadline: the call returns, the group is killed and nothing survives.
+func TestMCPStdioFloodWithoutReadingStdinHonoursDeadline(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "flood.pid")
+	type outcome struct {
+		err  error
+		conn *mcpStdio
+	}
+	done := make(chan outcome, 1)
+	started := time.Now()
+	go func() {
+		_, err, conn := runHelper(t, "flood", "auto", 4*time.Second, "EZ_MCP_PIDFILE="+pidFile)
+		done <- outcome{err, conn}
+	}()
+	var got outcome
+	select {
+	case got = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("probe did not return within its deadline")
+	}
+	if got.err == nil {
+		t.Fatal("flood server never answers")
+	}
+	if elapsed := time.Since(started); elapsed > 6*time.Second {
+		t.Fatalf("returned after %s", elapsed)
+	}
+	if !processGone(got.conn.pgid) {
+		t.Fatalf("flood server %d survived", got.conn.pgid)
+	}
+}
+
+// A reply written just before the server exits is still delivered.
+func TestMCPStdioPrefersReplyOverExit(t *testing.T) {
+	for range 20 {
+		list, err, _ := runHelper(t, "answer-exit", "legacy", 5*time.Second)
+		if err != nil || toolNames(list) != "last" {
+			t.Fatalf("reply lost to exit: %v %v", list, err)
+		}
+	}
+}
+
+// Daemon shutdown kills running probes even when no deadline fired.
+func TestKillMCPProbesEndsRunningProbes(t *testing.T) {
+	command, env := helperCommand(t, "hang")
+	conn, err := startMCPStdio(context.Background(), command, env, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	killMCPProbes()
+	select {
+	case <-conn.exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe survived killMCPProbes")
+	}
+	conn.close()
+	if !processGone(conn.pgid) {
+		t.Fatal("probe group survived")
 	}
 }
 

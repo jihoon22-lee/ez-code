@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -253,15 +254,45 @@ func listMCPToolsOver(ctx context.Context, conn mcpConn, mode string) (*mcpToolL
 type mcpStdio struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
+	stdout  *os.File // our read end; closed on kill so the reader always ends
 	stderr  *cappedBuffer
 	pgid    int
-	writeMu sync.Mutex
+	outbox  chan []byte // drained by one writer goroutine; nobody else writes stdin
 	nextID  int
 	waiters map[string]chan mcpMessage
 	mu      sync.Mutex
 	readErr error
-	done    chan struct{}
-	exited  chan struct{}
+	done    chan struct{} // the reader returned
+	exited  chan struct{} // the leader was reaped
+	killed  chan struct{}
+	kill    func()
+	stop    func() bool // detaches the deadline watchdog
+}
+
+// mcpOutboxSize bounds queued writes. Replies to server requests are dropped
+// when it is full: a server that floods requests without reading stdin
+// cannot block the client.
+const mcpOutboxSize = 64
+
+// mcpLiveProbes tracks running stdio probes so Daemon shutdown can kill them.
+var mcpLiveProbes = struct {
+	sync.Mutex
+	live map[*mcpStdio]struct{}
+}{live: map[*mcpStdio]struct{}{}}
+
+// killMCPProbes kills every running probe's process group. Pdeathsig covers
+// a Daemon crash for the direct child; this covers the rest of the group on
+// an ordinary stop. A grandchild that calls setsid escapes both.
+func killMCPProbes() {
+	mcpLiveProbes.Lock()
+	probes := make([]*mcpStdio, 0, len(mcpLiveProbes.live))
+	for s := range mcpLiveProbes.live {
+		probes = append(probes, s)
+	}
+	mcpLiveProbes.Unlock()
+	for _, s := range probes {
+		s.kill()
+	}
 }
 
 type cappedBuffer struct {
@@ -290,7 +321,9 @@ func (b *cappedBuffer) lastLine() string {
 }
 
 // startMCPStdio launches command in its own process group with env and dir.
-func startMCPStdio(command []string, env []string, dir string) (*mcpStdio, error) {
+// When ctx ends the whole group is killed, whatever the client is doing, so
+// the deadline holds on every path including blocked writes to the child.
+func startMCPStdio(ctx context.Context, command []string, env []string, dir string) (*mcpStdio, error) {
 	if len(command) == 0 {
 		return nil, &mcpUserError{"실행할 명령이 없습니다."}
 	}
@@ -306,28 +339,77 @@ func startMCPStdio(command []string, env []string, dir string) (*mcpStdio, error
 	cmd.Args[0] = command[0]
 	cmd.Env = env
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Pdeathsig fires when the spawning thread exits, so that thread stays
+	// locked until the leader is reaped (same as the Native serve spawn).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
-	s := &mcpStdio{cmd: cmd, stdin: stdin, stderr: &cappedBuffer{}, waiters: map[string]chan mcpMessage{}, done: make(chan struct{}), exited: make(chan struct{})}
-	cmd.Stderr = s.stderr
-	if err := cmd.Start(); err != nil {
-		return nil, &mcpUserError{"MCP 서버를 시작할 수 없습니다: " + clippedText(err.Error(), 200)}
+	cmd.Stdout = stdoutWrite
+	s := &mcpStdio{
+		cmd: cmd, stdin: stdin, stdout: stdoutRead, stderr: &cappedBuffer{},
+		outbox: make(chan []byte, mcpOutboxSize), waiters: map[string]chan mcpMessage{},
+		done: make(chan struct{}), exited: make(chan struct{}), killed: make(chan struct{}),
 	}
-	s.pgid = cmd.Process.Pid
-	go s.read(stdout)
+	cmd.Stderr = s.stderr
+	started := make(chan error, 1)
 	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		err := cmd.Start()
+		started <- err
+		if err != nil {
+			return
+		}
 		_ = cmd.Wait()
 		close(s.exited)
 	}()
+	err = <-started
+	_ = stdoutWrite.Close()
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdoutRead.Close()
+		return nil, &mcpUserError{"MCP 서버를 시작할 수 없습니다: " + clippedText(err.Error(), 200)}
+	}
+	s.pgid = cmd.Process.Pid
+	var once sync.Once
+	s.kill = func() {
+		once.Do(func() {
+			close(s.killed)
+			_ = unix.Kill(-s.pgid, unix.SIGKILL)
+			// Closing our pipe ends unblocks a pending write and the reader,
+			// even when a grandchild outside the group still holds the pipes.
+			_ = s.stdin.Close()
+			_ = s.stdout.Close()
+		})
+	}
+	mcpLiveProbes.Lock()
+	mcpLiveProbes.live[s] = struct{}{}
+	mcpLiveProbes.Unlock()
+	s.stop = context.AfterFunc(ctx, s.kill)
+	go s.read(stdoutRead)
+	go s.write()
 	return s, nil
+}
+
+func (s *mcpStdio) write() {
+	for {
+		select {
+		case raw := <-s.outbox:
+			if _, err := s.stdin.Write(raw); err != nil {
+				return
+			}
+		case <-s.killed:
+			return
+		}
+	}
 }
 
 // lookPathIn resolves name against PATH from the child environment, not the Daemon's.
@@ -410,7 +492,12 @@ func (s *mcpStdio) dispatch(msg mcpMessage) {
 			} else {
 				reply["error"] = obj{"code": -32601, "message": "Method not found"}
 			}
-			_ = s.send(reply)
+			if raw, err := json.Marshal(reply); err == nil {
+				select {
+				case s.outbox <- append(raw, '\n'):
+				default: // the server is not reading; drop rather than block
+				}
+			}
 		}
 		return
 	}
@@ -423,15 +510,21 @@ func (s *mcpStdio) dispatch(msg mcpMessage) {
 	}
 }
 
-func (s *mcpStdio) send(message any) error {
+func (s *mcpStdio) send(ctx context.Context, message any) error {
 	raw, err := json.Marshal(message)
 	if err != nil {
 		return err
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err = s.stdin.Write(append(raw, '\n'))
-	return err
+	select {
+	case s.outbox <- append(raw, '\n'):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.killed:
+		return s.failure()
+	case <-s.done:
+		return s.failure()
+	}
 }
 
 func (s *mcpStdio) call(ctx context.Context, method string, params any, _ bool) (json.RawMessage, error) {
@@ -446,11 +539,13 @@ func (s *mcpStdio) call(ctx context.Context, method string, params any, _ bool) 
 		delete(s.waiters, string(id))
 		s.mu.Unlock()
 	}()
-	if err := s.send(obj{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": params}); err != nil {
-		return nil, s.failure()
+	if err := s.send(ctx, obj{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": params}); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
 	}
-	select {
-	case msg := <-ch:
+	answer := func(msg mcpMessage) (json.RawMessage, error) {
 		if msg.Error != nil {
 			return nil, msg.Error
 		}
@@ -458,7 +553,21 @@ func (s *mcpStdio) call(ctx context.Context, method string, params any, _ bool) 
 			return nil, errMCPMalformed
 		}
 		return msg.Result, nil
+	}
+	select {
+	case msg := <-ch:
+		return answer(msg)
 	case <-s.done:
+		// The reader dispatches before it ends, so a reply sent just before
+		// the server exited is already waiting here.
+		select {
+		case msg := <-ch:
+			return answer(msg)
+		default:
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, s.failure()
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -479,24 +588,30 @@ func (s *mcpStdio) failure() error {
 	return &mcpUserError{msg}
 }
 
-func (s *mcpStdio) notify(_ context.Context, method string, params any) error {
+func (s *mcpStdio) notify(ctx context.Context, method string, params any) error {
 	message := obj{"jsonrpc": "2.0", "method": method}
 	if params != nil {
 		message["params"] = params
 	}
-	return s.send(message)
+	return s.send(ctx, message)
 }
 
 // close ends the session and always kills the whole process group, so no
 // child (or grandchild started by an npx/uvx wrapper) survives the probe.
 func (s *mcpStdio) close() {
+	s.stop()
+	// EOF first, so a well-behaved server can exit on its own.
 	_ = s.stdin.Close()
 	select {
 	case <-s.exited:
 	case <-time.After(300 * time.Millisecond):
 	}
-	_ = unix.Kill(-s.pgid, unix.SIGKILL)
+	s.kill()
 	<-s.exited
+	<-s.done
+	mcpLiveProbes.Lock()
+	delete(mcpLiveProbes.live, s)
+	mcpLiveProbes.Unlock()
 }
 
 // ---- Streamable HTTP ----
@@ -763,7 +878,7 @@ func probeMCPTools(ctx context.Context, c Config, entry map[string]any) (*mcpToo
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
-		stdio, err := startMCPStdio(command, env, dir)
+		stdio, err := startMCPStdio(ctx, command, env, dir)
 		if err != nil {
 			return nil, err
 		}
