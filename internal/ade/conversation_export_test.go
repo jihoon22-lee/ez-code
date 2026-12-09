@@ -83,11 +83,13 @@ func TestExportFixtureErrorsComeFromNativeShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &Provider{Config: Config{Protocol: "v2"}}
+	// Every field the card and both exports read, so a duplicate (an output
+	// that repeats the error) shows up as a difference.
 	errorsOf := func(parts []conversationPart) []string {
 		var out []string
 		for _, part := range parts {
 			if part.Error != "" {
-				out = append(out, part.Kind+"|"+part.Name+"|"+part.Error)
+				out = append(out, strings.Join([]string{part.Kind, part.Name, part.Status, part.Title, part.Error, part.Output}, "|"))
 			}
 		}
 		return out
@@ -602,5 +604,26 @@ func TestExportMarksARunningSession(t *testing.T) {
 	s.mu.Unlock()
 	if body := exportGET(mux, "provider~ses_one", "").Body.String(); !strings.HasSuffix(body, exportUnfinished+"\n") {
 		t.Fatalf("running export tail = %q", body[max(0, len(body)-120):])
+	}
+	// A range that ends on an older, finished turn is not marked.
+	ranged := exportGET(mux, "provider~ses_one", "?from=msg_0001&to=msg_0002")
+	if ranged.Code != http.StatusOK || !strings.Contains(ranged.Body.String(), "## 사용자") || strings.Contains(ranged.Body.String(), exportUnfinished) {
+		t.Fatalf("a finished range of a running session: %d %q", ranged.Code, ranged.Body.String())
+	}
+}
+
+// The closing fence lands in the opener's container (same cases as the web test).
+func TestExportBalanceClosesInTheOpenersContainer(t *testing.T) {
+	for in, want := range map[string]string{
+		"1. 설치\n   ```bash\n   pnpm install": "1. 설치\n   ```bash\n   pnpm install\n   ```",
+		"> 예시\n> > ~~~\n> > x":               "> 예시\n> > ~~~\n> > x\n> > ~~~",
+		"> ```\n> x\n\nafter":                "> ```\n> x\n\nafter",
+		"~~~~\nx\n~~~":                       "~~~~\nx\n~~~\n~~~~",
+		"```\nx\n`````":                      "```\nx\n`````",
+		"```\n> ```\nx":                      "```\n> ```\nx\n```",
+	} {
+		if got := exportBalance(in); got != want {
+			t.Errorf("exportBalance(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

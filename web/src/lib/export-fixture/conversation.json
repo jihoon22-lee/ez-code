@@ -214,6 +214,48 @@
    ]
   },
   {
+   "id": "msg_0071",
+   "role": "user",
+   "created": 1765260072000,
+   "text": "목록으로 보여 줘"
+  },
+  {
+   "id": "msg_0072",
+   "role": "assistant",
+   "created": 1765260073000,
+   "model": "demo/demo",
+   "finish": "stop",
+   "text": "목록 안에서 끝난 코드 예시:\n\n1. 의존성 설치\n   ```bash\n   pnpm install",
+   "parts": [
+    {
+     "id": "prt_t71",
+     "kind": "text",
+     "end": 54
+    }
+   ]
+  },
+  {
+   "id": "msg_0073",
+   "role": "user",
+   "created": 1765260074000,
+   "text": "인용으로도"
+  },
+  {
+   "id": "msg_0074",
+   "role": "assistant",
+   "created": 1765260075000,
+   "model": "demo/demo",
+   "finish": "stop",
+   "text": "인용 안에서 끝난 코드:\n\n> 예시\n> ```py\n> x = 1",
+   "parts": [
+    {
+     "id": "prt_t72",
+     "kind": "text",
+     "end": 35
+    }
+   ]
+  },
+  {
    "id": "msg_008",
    "role": "assistant",
    "created": 1765260075000,

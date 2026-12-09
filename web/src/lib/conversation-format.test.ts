@@ -152,8 +152,19 @@ describe("Markdown helpers", () => {
     expect(balanceMarkdown("```\ncode\n```\n<!-- note")).toBe("```\ncode\n```\n\\<!-- note");
     expect(balanceMarkdown("```\n<!-- in code\n```")).toBe("```\n<!-- in code\n```");
     expect(balanceMarkdown("``` a`b\nnot a fence")).toBe("``` a`b\nnot a fence");
+    // The closer goes into the opener's container: a list item keeps its indent, a quote its markers.
+    expect(balanceMarkdown("1. 설치\n   ```bash\n   pnpm install")).toBe("1. 설치\n   ```bash\n   pnpm install\n   ```");
+    expect(balanceMarkdown("> 예시\n> > ~~~\n> > x")).toBe("> 예시\n> > ~~~\n> > x\n> > ~~~");
+    // A quote that ended took its fence with it; a shorter closer does not close; a longer one does.
+    expect(balanceMarkdown("> ```\n> x\n\nafter")).toBe("> ```\n> x\n\nafter");
+    expect(balanceMarkdown("~~~~\nx\n~~~")).toBe("~~~~\nx\n~~~\n~~~~");
+    expect(balanceMarkdown("```\nx\n`````")).toBe("```\nx\n`````");
+    // Inside a top-level fence a quoted line is code, not a closer.
+    expect(balanceMarkdown("```\n> ```\nx")).toBe("```\n> ```\nx\n```");
     const doc = conversationDocument(fixture.meta, turns, opts);
-    expect(doc).toContain("```python\nprint('unfinished')\n```\n\n> **하위 작업**");
+    expect(doc).toContain("```python\nprint('unfinished')\n```\n\n## 사용자");
+    expect(doc).toContain("   pnpm install\n   ```\n\n## 사용자");
+    expect(doc).toContain("> x = 1\n> ```\n\n> **하위 작업**");
   });
 
   test("durations round half up, carriage returns become line breaks, long lines say they were cut", () => {

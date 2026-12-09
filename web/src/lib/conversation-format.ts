@@ -178,23 +178,33 @@ function trimOutput(text: string): [string, number, boolean] {
  */
 export function balanceMarkdown(source: string): string {
   const lines = normalizeLines(source).split("\n");
-  let open: { ch: string; len: number } | null = null;
+  let open: { ch: string; len: number; depth: number; prefix: string; lead: string } | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    const quote = /^(?: {0,3}>[ \t]?)*/.exec(line)![0];
+    const depth = quote.split(">").length - 1;
+    const rest = line.slice(quote.length);
     if (open) {
-      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-      if (close && close[1][0] === open.ch && close[1].length >= open.len) open = null;
-      continue;
+      if (depth < open.depth) {
+        open = null; // the blockquote holding the fence ended, and the fence with it
+      } else {
+        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(rest);
+        if (depth === open.depth && close && close[1][0] === open.ch && close[1].length >= open.len) open = null;
+        continue;
+      }
     }
-    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(rest);
     if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) {
-      open = { ch: fence[1][0], len: fence[1].length };
-    } else if (/^ {0,3}<!--/.test(line)) {
+      const lead = rest.slice(0, rest.length - rest.replace(/^ +/, "").length);
+      open = { ch: fence[1][0], len: fence[1].length, depth, prefix: quote, lead };
+    } else if (depth === 0 && /^ {0,3}<!--/.test(line)) {
       lines[i] = line.replace("<!--", "\\<!--");
     }
   }
   const text = lines.join("\n");
-  return open ? `${text}\n${open.ch.repeat(open.len)}` : text;
+  // Close in the opener's container: the same quote prefix and indent keep
+  // the closer inside a list item or blockquote.
+  return open ? `${text}\n${open.prefix}${open.lead}${open.ch.repeat(open.len)}` : text;
 }
 
 const KIND_LABELS: Record<string, string> = {

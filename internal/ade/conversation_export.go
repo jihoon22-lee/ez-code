@@ -234,7 +234,9 @@ var (
 	exportFenceOpen = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 	exportFenceEnd  = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})[ \t]*$")
 	exportComment   = regexp.MustCompile("^ {0,3}<!--")
-	exportNewlines  = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	// Blockquote markers at the start of a line ("> ", "> > ").
+	exportQuotePrefix = regexp.MustCompile("^(?: {0,3}>[ \t]?)*")
+	exportNewlines    = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 )
 
 func exportTrim(text string) string { return strings.Trim(text, exportSpaceSet) }
@@ -247,23 +249,38 @@ func exportFirstLine(text string) string {
 // line-initial "<!--" so one message cannot swallow the rest of the document.
 func exportBalance(source string) string {
 	lines := strings.Split(exportNewlines.Replace(source), "\n")
-	openCh, openLen := byte(0), 0
+	type fence struct {
+		ch           byte
+		length       int
+		depth        int
+		prefix, lead string
+	}
+	var open *fence
 	for i, line := range lines {
-		if openCh != 0 {
-			if m := exportFenceEnd.FindStringSubmatch(line); m != nil && m[1][0] == openCh && len(m[1]) >= openLen {
-				openCh = 0
+		quote := exportQuotePrefix.FindString(line)
+		depth, rest := strings.Count(quote, ">"), line[len(quote):]
+		if open != nil {
+			if depth < open.depth {
+				open = nil // the blockquote holding the fence ended, and the fence with it
+			} else {
+				if m := exportFenceEnd.FindStringSubmatch(rest); depth == open.depth && m != nil && m[1][0] == open.ch && len(m[1]) >= open.length {
+					open = nil
+				}
+				continue
 			}
-			continue
 		}
-		if m := exportFenceOpen.FindStringSubmatch(line); m != nil && !(m[1][0] == '`' && strings.Contains(m[2], "`")) {
-			openCh, openLen = m[1][0], len(m[1])
-		} else if exportComment.MatchString(line) {
+		if m := exportFenceOpen.FindStringSubmatch(rest); m != nil && !(m[1][0] == '`' && strings.Contains(m[2], "`")) {
+			lead := rest[:len(rest)-len(strings.TrimLeft(rest, " "))]
+			open = &fence{ch: m[1][0], length: len(m[1]), depth: depth, prefix: quote, lead: lead}
+		} else if depth == 0 && exportComment.MatchString(line) {
 			lines[i] = strings.Replace(line, "<!--", "\\<!--", 1)
 		}
 	}
 	text := strings.Join(lines, "\n")
-	if openCh != 0 {
-		text += "\n" + strings.Repeat(string(openCh), openLen)
+	if open != nil {
+		// Close in the opener's container: the same quote prefix and indent
+		// keep the closer inside a list item or blockquote.
+		text += "\n" + open.prefix + open.lead + strings.Repeat(string(open.ch), open.length)
 	}
 	return text
 }
@@ -819,6 +836,9 @@ func exportDisposition(name string, at time.Time, ext string) string {
 // every Native page.
 const exportSessionLimit = 2
 
+// exportWriteTimeout bounds how long one flush may wait for a stalled client.
+const exportWriteTimeout = time.Minute
+
 type exportLimiter struct {
 	mu     sync.Mutex
 	active map[string]int
@@ -915,11 +935,16 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 
 		counter := &countingWriter{w: w}
 		out := bufio.NewWriterSize(counter, 32<<10)
+		// A client that stops reading would hold its export slot; each flush
+		// must make progress within exportWriteTimeout.
+		control := http.NewResponseController(w)
+		_ = control.SetWriteDeadline(time.Now().Add(exportWriteTimeout))
 		flush := func() {
 			if out.Flush() != nil {
 				panic(http.ErrAbortHandler)
 			}
-			_ = http.NewResponseController(w).Flush()
+			_ = control.Flush()
+			_ = control.SetWriteDeadline(time.Now().Add(exportWriteTimeout))
 		}
 		// A failure after the headers must not look like a complete file.
 		abort := func(err error) {
@@ -937,7 +962,9 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 				`,"omittedOlder":`+strconv.Itoa(plan.omitted)+`,"messages":[`)
 			abort(err)
 		} else {
-			md = &markdownExport{w: out, loc: time.Local, tools: q.Tools, dir: scope.Directory, surfaces: surfaces, running: meta.Running}
+			md = &markdownExport{w: out, loc: time.Local, tools: q.Tools, dir: scope.Directory, surfaces: surfaces,
+				// A from/to export ends on a turn of its own; only an open-ended one reaches what is still running.
+				running: meta.Running && q.To == ""}
 			abort(md.header(meta, plan.omitted))
 		}
 
