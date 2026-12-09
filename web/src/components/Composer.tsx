@@ -7,6 +7,8 @@ import {
   Image as ImageIcon,
   ListPlus,
   Paperclip,
+  Pencil,
+  RotateCw,
   SendHorizontal,
   Sparkles,
   Square,
@@ -15,10 +17,11 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
+import { queueAddId, queueItemView, queueNeedsPolling } from "../lib/queue-state";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
-import { useAppStore } from "../store/app-store";
+import { streamBus, useAppStore } from "../store/app-store";
 import {
   beginPrompt,
   checkFailed,
@@ -193,7 +196,27 @@ export function Composer({
 
   useEffect(() => {
     void refreshQueue();
-  }, [refreshQueue, session.status]);
+  }, [refreshQueue, session.status, generation, provider?.epoch]);
+  useEffect(() => streamBus.onResync(() => void refreshQueue()), [refreshQueue]);
+
+  const queueViews = useMemo(
+    () => queue.map((q) => queueItemView(q, { generation, providerEpoch: provider?.epoch, providerOnline: !offline })),
+    [queue, generation, provider?.epoch, offline],
+  );
+  // Nothing pushes queue changes: poll while the Daemon may be sending.
+  const pollQueue = queueNeedsPolling(queueViews, running);
+  useEffect(() => {
+    if (!pollQueue) return;
+    const timer = window.setInterval(() => void refreshQueue(), 2500);
+    return () => window.clearInterval(timer);
+  }, [pollQueue, refreshQueue]);
+
+  // The last queue add that failed ambiguously: re-adding the same text
+  // reuses its ID so the Daemon dedupes it.
+  const queueRetryRef = useRef<{ text: string; id: string } | null>(null);
+  useEffect(() => {
+    queueRetryRef.current = null;
+  }, [session.key]);
 
   // A failed bubble restores the draft; once it is re-sent from the bubble,
   // clear what was restored if the user has not changed it.
@@ -433,11 +456,12 @@ export function Composer({
         const sentDraft = draft;
         clearDraft(session.key);
         setReferences([]);
+        const queueId = queueAddId(queueRetryRef.current, queuedText, requestId);
         try {
           await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
             method: "POST",
             body: buildQueueMutation({
-              id: requestId(),
+              id: queueId,
               session,
               epoch: provider.epoch,
               generation,
@@ -445,7 +469,11 @@ export function Composer({
               text: queuedText,
             }),
           });
+          queueRetryRef.current = null;
         } catch (err) {
+          // A definite rejection stored nothing; anything else may have.
+          const definite = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+          queueRetryRef.current = definite ? null : { text: queuedText, id: queueId };
           if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
           setReferences(pendingRefs);
           throw err;
@@ -511,8 +539,8 @@ export function Composer({
     }
   }
 
-  async function mutateQueueItem(item: QueueItem, action: "remove" | "up" | "down" | "resume") {
-    if (!provider) return;
+  async function mutateQueueItem(item: QueueItem, action: "remove" | "up" | "down" | "resume"): Promise<boolean> {
+    if (!provider) return false;
     try {
       await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
         method: "POST",
@@ -526,10 +554,21 @@ export function Composer({
         }),
       });
       await refreshQueue();
+      return true;
     } catch (err) {
       toast("대기열 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
       await refreshQueue();
+      return false;
     }
+  }
+
+  // Takes a queued prompt back into the composer: removed first, so the text
+  // is never both queued and in the draft.
+  async function editQueueItem(item: QueueItem) {
+    if (!(await mutateQueueItem(item, "remove"))) return;
+    const current = useUI.getState().drafts[session.key] ?? "";
+    setDraft(session.key, current.trim() ? `${current}\n${item.text}` : item.text);
+    textareaRef.current?.focus();
   }
 
   const variants = session.model && provider?.variants ? provider.variants[session.model] ?? [] : [];
@@ -538,43 +577,101 @@ export function Composer({
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
       {/* Queued follow-up messages */}
       {queue.length > 0 && (
-        <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1">
+        <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">
           <div className="text-[11px] font-semibold text-dim flex items-center gap-1.5">
             <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length})
           </div>
-          {queue.map((q, idx) => (
-            <div key={q.id} className="flex items-center gap-1.5 text-[12px] bg-panel2/60 rounded px-2 py-1">
-              <span className="flex-1 truncate text-text">{q.text}</span>
-              {idx > 0 && (
-                <button
-                  type="button"
-                  aria-label="대기열 위로 이동"
-                  onClick={() => void mutateQueueItem(q, "up")}
-                  className="text-faint hover:text-text cursor-pointer"
-                >
-                  <ArrowUp size={12} />
-                </button>
-              )}
-              {idx < queue.length - 1 && (
-                <button
-                  type="button"
-                  aria-label="대기열 아래로 이동"
-                  onClick={() => void mutateQueueItem(q, "down")}
-                  className="text-faint hover:text-text cursor-pointer"
-                >
-                  <ArrowDown size={12} />
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="대기열 항목 삭제"
-                onClick={() => void mutateQueueItem(q, "remove")}
-                className="text-faint hover:text-danger cursor-pointer"
+          {queue.map((q, idx) => {
+            const view = queueViews[idx];
+            const movable = (other: number) => queueViews[other]?.canMove;
+            return (
+              <div
+                key={q.id}
+                data-queue-phase={view.phase}
+                className={cn(
+                  "rounded px-2 py-1 text-[12px]",
+                  view.phase === "stopped" ? "bg-warning/8 border border-warning/30" : "bg-panel2/60",
+                )}
               >
-                <X size={12} />
-              </button>
-            </div>
-          ))}
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium",
+                      view.phase === "stopped"
+                        ? "bg-warning/15 text-warning"
+                        : view.phase === "sending"
+                          ? "bg-accent/15 text-accent"
+                          : "bg-panel3 text-dim",
+                    )}
+                  >
+                    {view.label}
+                  </span>
+                  <span className="flex-1 truncate text-text" title={q.text}>{q.text}</span>
+                  {view.canMove && idx > 0 && movable(idx - 1) && (
+                    <button
+                      type="button"
+                      aria-label="대기열 위로 이동"
+                      onClick={() => void mutateQueueItem(q, "up")}
+                      className="text-faint hover:text-text cursor-pointer"
+                    >
+                      <ArrowUp size={12} />
+                    </button>
+                  )}
+                  {view.canMove && idx < queue.length - 1 && movable(idx + 1) && (
+                    <button
+                      type="button"
+                      aria-label="대기열 아래로 이동"
+                      onClick={() => void mutateQueueItem(q, "down")}
+                      className="text-faint hover:text-text cursor-pointer"
+                    >
+                      <ArrowDown size={12} />
+                    </button>
+                  )}
+                  {view.canEdit && view.phase !== "stopped" && (
+                    <button
+                      type="button"
+                      aria-label="대기열 항목 편집"
+                      title="입력창으로 가져오기"
+                      onClick={() => void editQueueItem(q)}
+                      className="text-faint hover:text-text cursor-pointer"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                  )}
+                  {view.canRemove && view.phase !== "stopped" && (
+                    <button
+                      type="button"
+                      aria-label="대기열 항목 삭제"
+                      onClick={() => void mutateQueueItem(q, "remove")}
+                      className="text-faint hover:text-danger cursor-pointer"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+                {view.reason && <div className="mt-0.5 pl-0.5 text-[11px] text-dim">{view.reason}</div>}
+                {view.phase === "stopped" && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {view.canResume && (
+                      <Button size="xs" variant="secondary" className="h-6" onClick={() => void mutateQueueItem(q, "resume")}>
+                        <RotateCw size={11} /> 다시 보내기
+                      </Button>
+                    )}
+                    {view.canEdit && (
+                      <Button size="xs" variant="ghost" className="h-6" onClick={() => void editQueueItem(q)}>
+                        <Pencil size={11} /> 편집
+                      </Button>
+                    )}
+                    {view.canRemove && (
+                      <Button size="xs" variant="ghost" className="h-6 hover:text-danger" onClick={() => void mutateQueueItem(q, "remove")}>
+                        <X size={11} /> 삭제
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
