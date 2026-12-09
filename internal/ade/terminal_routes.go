@@ -167,7 +167,7 @@ func (s *State) closeTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if err := terminal.stop(); err != nil {
+	if err := s.terminals.dismiss(terminal); err != nil {
 		terminalActionError(w, err)
 		return
 	}

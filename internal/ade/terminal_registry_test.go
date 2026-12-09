@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,12 +13,15 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 type fakeTerminalProcess struct {
 	pipe   *io.PipeReader
 	output *io.PipeWriter
 	wait   chan int
+	err    error
 	mu     sync.Mutex
 	input  []byte
 	size   terminalSize
@@ -47,7 +51,8 @@ func (p *fakeTerminalProcess) Close() error {
 	return p.output.Close()
 }
 func (p *fakeTerminalProcess) Wait() (int, error) {
-	return <-p.wait, nil
+	code := <-p.wait
+	return code, p.err
 }
 
 func setupTerminalRoutes(t *testing.T) (*State, *http.ServeMux, chan *fakeTerminalProcess) {
@@ -135,7 +140,8 @@ func TestTerminalRoutesKeepWorkspaceEpochAndActiveClose(t *testing.T) {
 	if final.Status != "exited" || final.ExitCode == nil || *final.ExitCode != 130 || len(s.terminals.active()) != 0 {
 		t.Fatalf("unexpected settled terminal %+v", final)
 	}
-	terminalRequest(t, mux, "DELETE", target+"?epoch=daemon-epoch", "", 204)
+	// The close request removes the terminal once the process is reaped.
+	terminalRequest(t, mux, "DELETE", target+"?epoch=daemon-epoch", "", 404)
 }
 
 func TestTerminalReplayGapAndLastEventID(t *testing.T) {
@@ -214,5 +220,121 @@ func TestTerminalWorkspaceLimitReleasesOnlyAfterReap(t *testing.T) {
 	}
 	if len(s.terminals.active()) != 0 {
 		t.Fatal("active count not released")
+	}
+}
+
+func terminalList(t *testing.T, mux *http.ServeMux) []terminalView {
+	t.Helper()
+	var body struct {
+		Items []terminalView `json:"items"`
+	}
+	response := terminalRequest(t, mux, "GET", "/api/workspaces/a/terminals", "", 200)
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Items
+}
+
+func waitForTerminalGone(t *testing.T, mux *http.ServeMux) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for len(terminalList(t, mux)) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("closed terminal is still listed: %+v", terminalList(t, mux))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestTerminalSelfExitStaysListedUntilDismissed(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	_ = process.Close()
+	process.wait <- 3
+	terminal := s.terminals.lookup("a", view.ID)
+	waitForTerminal(t, terminal)
+	if items := terminalList(t, mux); len(items) != 1 || items[0].Status != "exited" {
+		t.Fatalf("self-exited terminal must stay listed for replay: %+v", items)
+	}
+	target := "/api/workspaces/a/terminals/" + view.ID
+	terminalRequest(t, mux, "DELETE", target+"?epoch=stale", "", 409)
+	terminalRequest(t, mux, "DELETE", target+"?epoch=daemon-epoch", "", 204)
+	if items := terminalList(t, mux); len(items) != 0 {
+		t.Fatalf("dismissed terminal is still listed: %+v", items)
+	}
+	if s.terminals.lookup("a", view.ID) != nil {
+		t.Fatal("dismissed terminal is still registered")
+	}
+	terminalRequest(t, mux, "DELETE", target, "", 404)
+}
+
+func TestTerminalCloseRunningRemovesEntryAfterReap(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	target := "/api/workspaces/a/terminals/" + view.ID + "?epoch=daemon-epoch"
+	terminalRequest(t, mux, "DELETE", target, "", 204)
+	if items := terminalList(t, mux); len(items) != 1 || items[0].Status != "closing" {
+		t.Fatalf("terminal must stay visible as closing until reaped: %+v", items)
+	}
+	terminalRequest(t, mux, "DELETE", target, "", 204)
+	process.wait <- 143
+	waitForTerminalGone(t, mux)
+	if s.terminals.lookup("a", view.ID) != nil {
+		t.Fatal("closed terminal is still registered")
+	}
+}
+
+func TestTerminalDismissFreesWorkspaceLimitAndFailedIsDismissable(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	views := make([]terminalView, terminalWorkspaceLimit)
+	runners := make([]*fakeTerminalProcess, terminalWorkspaceLimit)
+	for i := range views {
+		views[i], runners[i] = createFixtureTerminal(t, mux), <-processes
+	}
+	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
+
+	runners[0].err = errors.New("cleanup unconfirmed")
+	_ = runners[0].Close()
+	runners[0].wait <- -1
+	failed := s.terminals.lookup("a", views[0].ID)
+	waitForTerminal(t, failed)
+	if view := failed.snapshot(); view.Status != "failed" || len(s.terminals.active("a")) != terminalWorkspaceLimit {
+		t.Fatalf("failed terminal must keep counting against the limit: %+v", view)
+	}
+	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
+	terminalRequest(t, mux, "DELETE", "/api/workspaces/a/terminals/"+views[0].ID, "", 204)
+	if len(s.terminals.active("a")) != terminalWorkspaceLimit-1 || s.terminals.lookup("a", views[0].ID) != nil {
+		t.Fatal("dismissed failed terminal still counts")
+	}
+	views[0], runners[0] = createFixtureTerminal(t, mux), <-processes
+	for i, runner := range runners {
+		_ = runner.Close()
+		runner.wait <- 0
+		waitForTerminal(t, s.terminals.lookup("a", views[i].ID))
+	}
+}
+
+func TestTerminalWebSocketClosesNormallyOnExit(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/workspaces/a/terminals/" + view.ID + "/ws?epoch=daemon-epoch"
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	_ = process.Close()
+	process.wait <- 0
+	waitForTerminal(t, s.terminals.lookup("a", view.ID))
+	_, _, err = conn.Read(ctx)
+	if status := websocket.CloseStatus(err); status != websocket.StatusNormalClosure {
+		t.Fatalf("close status %v (%v), want normal closure", status, err)
 	}
 }

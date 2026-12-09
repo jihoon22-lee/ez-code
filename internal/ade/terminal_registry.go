@@ -43,6 +43,7 @@ type terminalSession struct {
 	replay    *terminalReplay
 	wake      chan struct{}
 	done      chan struct{}
+	dismiss   bool // remove the entry once the process is reaped
 }
 
 type terminalFactory func(Workspace, uint16, uint16) (terminalProcess, error)
@@ -109,7 +110,7 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session st
 	terminal := &terminalSession{view: view, process: process, replay: newTerminalReplay(terminalReplayCapacity),
 		wake: make(chan struct{}), done: make(chan struct{})}
 	r.entries[id] = terminal
-	go terminal.run(r.trim)
+	go terminal.run(r.finish)
 	r.mu.Unlock()
 	return view, nil
 }
@@ -179,6 +180,44 @@ func (r *terminalRegistry) trim() {
 	}
 }
 
+// finish runs after a terminal process settled. A terminal the user asked to
+// close leaves the registry; one that ended on its own stays for replay.
+func (r *terminalRegistry) finish(terminal *terminalSession, dismiss bool) {
+	if dismiss {
+		r.forget(terminal)
+	}
+	r.trim()
+}
+
+func (r *terminalRegistry) forget(terminal *terminalSession) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, entry := range r.entries {
+		if entry == terminal {
+			delete(r.entries, id)
+		}
+	}
+}
+
+// dismiss closes a terminal and removes it from the registry. A running
+// terminal is stopped first and removed once its process is reaped. An ended
+// terminal is removed immediately. A failed terminal's helper has already been
+// reaped, so nothing is left for the Daemon to signal; dropping the entry only
+// frees its slot.
+func (r *terminalRegistry) dismiss(terminal *terminalSession) error {
+	err := terminal.stop(true)
+	if errors.Is(err, errTerminalCleanup) {
+		_ = terminal.process.Close()
+		err = nil
+	} else if err == nil && terminal.snapshot().Status != "exited" {
+		return nil
+	}
+	if err == nil {
+		r.forget(terminal)
+	}
+	return err
+}
+
 func (r *terminalRegistry) closeAll() {
 	r.mu.Lock()
 	r.shutdown = true
@@ -195,7 +234,7 @@ func (r *terminalRegistry) closeAll() {
 	done := make(chan struct{})
 	for _, terminal := range active {
 		pending.Go(func() {
-			if terminal.stop() == nil {
+			if terminal.stop(false) == nil {
 				select {
 				case <-terminal.done:
 				case <-done:
@@ -226,7 +265,7 @@ func (t *terminalSession) notify() {
 	t.wake = make(chan struct{})
 }
 
-func (t *terminalSession) run(trim func()) {
+func (t *terminalSession) run(finish func(*terminalSession, bool)) {
 	type outcome struct {
 		code int
 		err  error
@@ -260,13 +299,14 @@ func (t *terminalSession) run(trim func()) {
 	} else {
 		t.view.Status = "failed"
 	}
+	dismiss := t.dismiss && t.view.Status == "exited"
 	t.notify()
 	close(t.done)
 	t.mu.Unlock()
-	trim()
+	finish(t, dismiss)
 }
 
-func (t *terminalSession) stop() error {
+func (t *terminalSession) stop(dismiss bool) error {
 	t.mu.Lock()
 	before := t.view
 	if before.Status == "failed" {
@@ -274,16 +314,19 @@ func (t *terminalSession) stop() error {
 		return errTerminalCleanup
 	}
 	if before.Status == "closing" || before.Ended != 0 {
+		t.dismiss = t.dismiss || dismiss && before.Ended == 0
 		t.mu.Unlock()
 		return nil
 	}
 	t.view.Status = "closing"
+	t.dismiss = t.dismiss || dismiss
 	t.notify()
 	t.mu.Unlock()
 	if err := t.process.Close(); err != nil {
 		t.mu.Lock()
 		if t.view.Status == "closing" {
 			t.view.Status = before.Status
+			t.dismiss = false
 			t.notify()
 		}
 		t.mu.Unlock()
