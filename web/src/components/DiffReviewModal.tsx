@@ -21,6 +21,7 @@ import { cn } from "../lib/utils";
 import { streamBus } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
 
 interface GitChange {
@@ -66,6 +67,7 @@ export function DiffReviewModal({
   const [diffLoading, setDiffLoading] = useState(false);
   const [viewMode, setViewMode] = useState<"split" | "unified">("split");
   const [busyKey, setBusyKey] = useState("");
+  const [discardHunk, setDiscardHunk] = useState<DiffHunk | null>(null);
   const [commitMsg, setCommitMsg] = useState("");
   const [generatingMsg, setGeneratingMsg] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -452,7 +454,7 @@ export function DiffReviewModal({
                                 variant="ghost"
                                 className="text-danger hover:text-danger"
                                 disabled={busyKey !== ""}
-                                onClick={() => void applyHunk(hunk, "discard")}
+                                onClick={() => setDiscardHunk(hunk)}
                               >
                                 <RotateCcw size={11} /> 되돌리기
                               </Button>
@@ -559,6 +561,19 @@ export function DiffReviewModal({
               <span>{committing ? "커밋 중…" : "커밋"}</span>
             </Button>
           </form>
+          <ConfirmDialog
+            open={Boolean(discardHunk)}
+            onOpenChange={(o) => { if (!o) setDiscardHunk(null); }}
+            title="Hunk 변경 되돌리기"
+            description={discardHunk
+              ? `${selected?.path ?? ""}의 ${discardHunk.header} 구간에서 스테이징되지 않은 변경(+${discardHunk.added} −${discardHunk.deleted})을 버립니다. 이 작업은 취소할 수 없습니다.`
+              : ""}
+            confirmLabel="되돌리기"
+            danger
+            onConfirm={async () => {
+              if (discardHunk) await applyHunk(discardHunk, "discard");
+            }}
+          />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
