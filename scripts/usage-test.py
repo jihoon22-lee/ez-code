@@ -292,10 +292,10 @@ def main():
         keys = imported_history(provider, project, native, workspace, template)
         c = wait_until(lambda: coverage_complete(project), timeout=40, message="Coverage did not reach the total")
         print(f"{provider['version']}: coverage {c['sessionsIngested']}/{c['sessionsTotal']}", flush=True)
-        forked_history(provider, project, native, key, expected)
+        fork = forked_history(provider, project, native, key, expected)
         zones_agree(project)
         projects.append(project)
-        browser.append({"project": project["id"], "fixture": key, "parent": keys["parent"], "child": keys["child"], "deleted": keys["deleted"]})
+        browser.append({"project": project["id"], "fixture": key, "parent": keys["parent"], "child": keys["child"], "deleted": keys["deleted"], "fork": fork})
         # A browser reads the fixture session's history before the restart.
         daemon_json("/api/sessions/" + quote(key, safe="") + "/messages?limit=60&timeline=1")
 
