@@ -29,6 +29,7 @@ import {
   type TerminalRecord,
   type TerminalView,
 } from "./terminal-state";
+import { ensureTerminalFont, TERMINAL_FONT_SIZE, terminalFontFamily } from "./terminal-font";
 
 interface TerminalHandle {
   sendInput: (data: string) => void;
@@ -102,6 +103,7 @@ function TerminalInstance({
     let es: EventSource | null = null;
     let observer: ResizeObserver | null = null;
     let cleanupTerm: (() => void) | null = null;
+    let removeFontListener: (() => void) | null = null;
     let reconnectTimer: number | null = null;
     let reconnectAttempt = 0;
     let byteOffset = 0;
@@ -112,14 +114,16 @@ function TerminalInstance({
         import("@xterm/addon-fit"),
         import("@xterm/xterm/css/xterm.css"),
       ]);
+      const family = terminalFontFamily();
+      await ensureTerminalFont(family);
       if (disposed) return;
 
       const resolveLight = (t: string) =>
         t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
 
       const term = new Terminal({
-        fontFamily: 'var(--font-mono), "JetBrains Mono Variable", ui-monospace, monospace',
-        fontSize: 12.5,
+        fontFamily: family,
+        fontSize: TERMINAL_FONT_SIZE,
         scrollback: 5000,
         cursorBlink: !reducedMotionRef.current,
         theme: makeXtermTheme(resolveLight(themeRef.current)),
@@ -132,6 +136,19 @@ function TerminalInstance({
       fitRef.current = () => {
         try { fit.fit(); } catch { /* ignore */ }
       };
+
+      // A face that finishes loading after the cell was measured (the Korean or
+      // another subset, a slow network): xterm only measures again when the font
+      // option changes, so alter it and back, then refit.
+      let alternate = false;
+      const remeasure = () => {
+        if (disposed) return;
+        alternate = !alternate;
+        term.options.fontFamily = alternate ? `${family}, monospace` : family;
+        try { fit.fit(); } catch { /* hidden */ }
+      };
+      document.fonts?.addEventListener?.("loadingdone", remeasure);
+      removeFontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure);
 
       const buildQuery = (after?: number) => {
         const params = new URLSearchParams();
@@ -263,10 +280,18 @@ function TerminalInstance({
         }
       });
 
+      // A terminal created while its tab is hidden could not measure a cell (a
+      // hidden box has no size): measure again the moment it is shown.
+      let shown = container.offsetWidth > 0 && container.offsetHeight > 0;
       observer = new ResizeObserver(() => {
-        if (container.offsetWidth > 0 && container.offsetHeight > 0) {
-          try { fit.fit(); } catch { /* ignore */ }
+        const visible = container.offsetWidth > 0 && container.offsetHeight > 0;
+        if (visible) {
+          if (!shown) remeasure();
+          else {
+            try { fit.fit(); } catch { /* ignore */ }
+          }
         }
+        shown = visible;
       });
       observer.observe(container);
 
@@ -285,6 +310,7 @@ function TerminalInstance({
       disposed = true;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       observer?.disconnect();
+      removeFontListener?.();
       ws?.close();
       es?.close();
       cleanupTerm?.();

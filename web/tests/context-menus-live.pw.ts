@@ -628,6 +628,41 @@ async function closeTerminals(page: Page, base: string, workspace: string) {
   }
 }
 
+// xterm sizes every glyph slot from a measurement taken when it opens. Measured
+// before the bundled font arrived, it left each letter in a slot wider than the
+// font's own advance ("j i h o o n"). The rendered rows must carry no
+// letter-spacing, and ASCII text must advance by the font's width per cell and
+// Korean (double-width) by twice that, within a pixel.
+async function expectTerminalGridMatchesFont(scope: Locator) {
+  const rows = scope.locator(".xterm:visible .xterm-rows");
+  await expect(rows).toBeVisible();
+  await expect.poll(async () => (await rows.textContent())?.trim().length ?? 0, { timeout: 15000 }).toBeGreaterThan(10);
+  const m = await rows.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const probe = document.createElement("span");
+    probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${style.fontSize} ${style.fontFamily}`;
+    probe.textContent = "W".repeat(40);
+    document.body.appendChild(probe);
+    const advance = probe.getBoundingClientRect().width / 40;
+    probe.remove();
+    const pitch: number[] = [];
+    const wide: number[] = [];
+    for (const span of Array.from(el.querySelectorAll("span"))) {
+      const text = span.textContent ?? "";
+      const width = span.getBoundingClientRect().width;
+      if (text.length >= 6 && /^[\x21-\x7e]+$/.test(text)) pitch.push(width / text.length);
+      const korean = Array.from(text).filter((c) => /[\uac00-\ud7a3]/.test(c)).length;
+      if (korean >= 3 && korean === Array.from(text).length) wide.push(width / korean);
+    }
+    return { letterSpacing: style.letterSpacing, advance, pitch, wide };
+  });
+  expect(["normal", "0px"]).toContain(m.letterSpacing);
+  expect(m.pitch.length).toBeGreaterThan(0);
+  for (const p of m.pitch) expect(Math.abs(p - m.advance)).toBeLessThanOrEqual(1);
+  // Double-width cells span two columns of the same grid.
+  for (const w of m.wide) expect(Math.abs(w - 2 * m.advance)).toBeLessThanOrEqual(2);
+}
+
 function controlModel(action: "hold" | "release") {
   execFileSync("python3", ["-c", `from instance import daemon_request; assert daemon_request("/ipc/test-model/${action}", method="POST")[0] < 300`], {
     cwd: resolve("../scripts"),
@@ -662,13 +697,17 @@ for (const scheme of schemes)
       const longTab = panel.locator(`[data-terminal-id][title*="${longName}"]`).first();
       await expect(longTab).toBeVisible();
       expect((await longTab.boundingBox())!.width).toBeLessThan(220);
+      // The long Korean folder's prompt exercises double-width cells too.
+      await longTab.locator("button").first().click();
+      await expectTerminalGridMatchesFont(panel);
       await s.shot("terminal-strip-sidebar");
 
       await panel.getByRole("button", { name: "하단 도킹" }).click();
       const dock = page.locator("[data-terminal-id]").first().locator("xpath=ancestor::*[contains(@class,'@container/term')][1]");
       await expect(dock.locator("[data-terminal-id]")).toHaveCount(4);
       await expect(dock.getByRole("button", { name: "새 터미널", exact: true })).toBeInViewport({ ratio: 1 });
-      await s.shot("terminal-strip-dock");
+      await expectTerminalGridMatchesFont(dock);
+    await s.shot("terminal-strip-dock");
     } finally {
       await closeTerminals(page, s.base, workspace);
     }
