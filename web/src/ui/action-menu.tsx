@@ -201,11 +201,15 @@ export function ActionMenu({
           className={cn(surface, "max-h-[min(var(--radix-dropdown-menu-content-available-height),420px)] pointer-coarse:max-h-[var(--radix-dropdown-menu-content-available-height)]")}
           // The menu is portalled, but React events still bubble to the row it
           // belongs to: keep a right-click or touch inside it from opening that row's own menu.
+          // A mouse press is left to bubble: Radix's document-level listeners (submenu
+          // and outside-press handling) must still see it.
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
           }}
-          onPointerDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            if (e.pointerType !== "mouse") e.stopPropagation();
+          }}
         >
           {header && <Header parts={dropdownParts} header={header} />}
           <MenuBody parts={dropdownParts} nodes={normalizeMenu(resolveMenu(items))} />

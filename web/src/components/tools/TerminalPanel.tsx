@@ -616,9 +616,11 @@ export function TerminalPanel({
   };
 
   return (
-    <div ref={rootRef} className="flex flex-col h-full min-h-0 bg-term">
+    <div ref={rootRef} className="@container/term flex flex-col h-full min-h-0 bg-term">
       {/* Persistent Terminal Tab Strip */}
       <div className="h-9 px-2 bg-panel border-b border-border flex items-center justify-between gap-2 shrink-0">
+        {/* Only the tabs scroll: "새 터미널" stays pinned at the end of the strip. */}
+        <div className="flex items-center gap-1 min-w-0 flex-1">
         <div className="flex items-center gap-1 overflow-x-auto min-w-0">
           {terminals.map((t, idx) => {
             const phase = terminalPhase(t);
@@ -670,7 +672,8 @@ export function TerminalPanel({
               </ContextMenuArea>
             );
           })}
-          <Button size="xs" variant="ghost" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
+        </div>
+          <Button size="xs" variant="ghost" className="shrink-0 whitespace-nowrap" onClick={() => void createTerminal()} disabled={creating || !workspaceId}>
             <Plus size={12} /> 새 터미널
           </Button>
         </div>
@@ -681,21 +684,23 @@ export function TerminalPanel({
               size="xs"
               variant="ghost"
               onClick={() => quoteOutputToChat()}
+              aria-label="출력 인용"
               title="최근 터미널 출력을 대화 입력창에 인용"
             >
               <MessageSquareQuote size={12} />
-              <span className="hidden sm:inline">출력 인용</span>
+              <span className="hidden @md/term:inline">출력 인용</span>
             </Button>
           )}
           <Button
             size="xs"
             variant="ghost"
             className="hidden md:inline-flex shrink-0"
+            aria-label={dockedBottom ? "우측으로 이동" : "하단 도킹"}
             onClick={toggleTerminalDockedBottom}
             title={dockedBottom ? "우측 사이드바로 이동 (Ctrl+`)" : "하단 패널로 도킹 (Ctrl+`)"}
           >
             {dockedBottom ? <PanelRight size={13} /> : <PanelBottom size={13} />}
-            <span>{dockedBottom ? "우측으로" : "하단 도킹"}</span>
+            <span className="hidden @md/term:inline">{dockedBottom ? "우측으로" : "하단 도킹"}</span>
           </Button>
         </div>
       </div>
