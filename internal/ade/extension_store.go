@@ -430,7 +430,9 @@ func buildMCPEntry(in mcpInput, existing map[string]any) (map[string]any, error)
 		entry["command"] = command
 		// Stored values stay with the program they were given to.
 		storedEnv, retarget := object(existing["environment"]), ""
-		if previous := rows(existing["command"]); len(previous) == 0 || str(previous[0]) != in.Command[0] {
+		// Bound to the whole command: launchers such as npx or uvx are the
+		// usual first word, so a changed package must not inherit secrets.
+		if previous := rows(existing["command"]); !slices.EqualFunc(previous, in.Command, func(a any, b string) bool { return str(a) == b }) {
 			retarget = "실행 명령이 바뀌어"
 		}
 		env, err := mergeSecretMap(in.Environment, storedEnv, envNamePattern, "환경 변수", retarget)
@@ -675,10 +677,14 @@ func maskURL(raw string) string {
 // definitionSecrets lists values that must never leave the Daemon.
 func definitionSecrets(entry map[string]any) []string {
 	var out []string
-	for _, field := range []string{"environment", "headers"} {
-		for _, value := range object(entry[field]) {
-			out = append(out, secretTokens(str(value))...)
+	for _, value := range object(entry["environment"]) {
+		if text := str(value); len(text) >= 3 {
+			out = append(out, text)
 		}
+	}
+	// Header values carry schemes ("Bearer <token>"): scrub the token alone too.
+	for _, value := range object(entry["headers"]) {
+		out = append(out, secretTokens(str(value))...)
 	}
 	if oauth := object(entry["oauth"]); oauth != nil {
 		if secret := str(oauth["client_secret"]); len(secret) >= 3 {
@@ -780,9 +786,11 @@ func splitSkillDocument(doc string) (description, body string) {
 // resolved from {env:NAME} references and the provider's AllowEnv values.
 func effectiveSecrets(c Config, entry map[string]any) []string {
 	out := definitionSecrets(entry)
+	// Provider credentials only: proxies, certificate paths and project IDs
+	// are ordinary values and stay readable in error text.
 	allowed, _ := externalEnvironment(c)
 	for _, kv := range allowed {
-		if _, value, ok := strings.Cut(kv, "="); ok && len(value) >= 8 {
+		if key, value, ok := strings.Cut(kv, "="); ok && len(value) >= 3 && credentialEnv.MatchString(key) && !strings.HasSuffix(key, "_URL") && !strings.HasSuffix(key, "_ENDPOINT") {
 			out = append(out, value)
 		}
 	}
@@ -802,9 +810,6 @@ func effectiveSecrets(c Config, entry map[string]any) []string {
 			if resolved := expandEnvReferences(match[0], base); len(resolved) >= 3 {
 				out = append(out, resolved)
 			}
-		}
-		if expanded := expandEnvReferences(value, base); expanded != value {
-			out = append(out, secretTokens(expanded)...)
 		}
 	}
 	return out

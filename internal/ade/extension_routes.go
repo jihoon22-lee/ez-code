@@ -540,6 +540,11 @@ func (s *State) toggleMCPServer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ez-code가 관리하지 않는 서버는 켜거나 끌 수 없습니다.", http.StatusConflict)
 		return
 	}
+	if in.Enabled && entry["disabled"] != true {
+		// Already on (for example a stale tab): reconnecting would disturb it.
+		writeJSON(w, obj{"ok": true, "name": name, "enabled": true, "apply": applyResult{State: "live", Message: "이미 켜져 있습니다."}})
+		return
+	}
 	if in.Enabled {
 		delete(entry, "disabled")
 	} else {

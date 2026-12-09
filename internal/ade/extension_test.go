@@ -231,9 +231,10 @@ func TestManagedMCPWritePreservesUnknownKeysAndWritesV2Shape(t *testing.T) {
 	if code, _ := f.do(t, http.MethodPut, "/api/providers/prov/mcp/fixture", map[string]any{"type": "local", "command": []string{"x"}, "create": true}); code != http.StatusConflict {
 		t.Fatalf("duplicate create: %d", code)
 	}
-	// Editing keeps the stored secret when the value is omitted (null).
+	// Editing keeps the stored secret when the value is omitted (null) and
+	// the command is unchanged.
 	code, body = f.do(t, http.MethodPut, "/api/providers/prov/mcp/fixture", map[string]any{
-		"type": "local", "command": []string{"python3", "server.py"}, "environment": map[string]any{"API_TOKEN": nil, "EXTRA": "v2"},
+		"type": "local", "command": []string{"python3", "-I", "server.py"}, "environment": map[string]any{"API_TOKEN": nil, "EXTRA": "v2"},
 	})
 	if code != http.StatusOK {
 		t.Fatalf("edit: %d %s", code, body)
@@ -715,5 +716,26 @@ func TestMCPRuntimeRemovalTimeoutIsInProgress(t *testing.T) {
 	_, body = f.do(t, http.MethodDelete, "/api/providers/prov/mcp/docs", nil)
 	if !strings.Contains(body, `"state":"live"`) || !strings.Contains(body, "삭제했습니다") {
 		t.Fatalf("delete timeout: %s", body)
+	}
+}
+
+// Turning on a server that is already on changes nothing: no write, no
+// reconnect and no confirmation.
+func TestMCPEnableWhenAlreadyOnIsNoOp(t *testing.T) {
+	f := newExtensionFixture(t, true)
+	f.do(t, http.MethodPut, "/api/providers/prov/mcp/docs", map[string]any{"type": "local", "command": []string{"a"}, "create": true})
+	f.mu.Lock()
+	f.calls = nil
+	f.mu.Unlock()
+	code, body := f.do(t, http.MethodPatch, "/api/providers/prov/mcp/docs", map[string]any{"enabled": true})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, call := range f.calls {
+		if strings.Contains(call, "/api/experimental/mcp/") {
+			t.Fatalf("reconnected an enabled server: %v", f.calls)
+		}
+	}
+	if code != http.StatusOK || !strings.Contains(body, `"state":"live"`) {
+		t.Fatalf("enable no-op: %d %s", code, body)
 	}
 }

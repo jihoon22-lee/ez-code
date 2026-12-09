@@ -86,7 +86,7 @@ func TestKeptSecretDoesNotFollowNewDestination(t *testing.T) {
 	if _, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"/tmp/other", "-y"}, Environment: map[string]*string{"K": nil}}, local); err == nil || !strings.Contains(err.Error(), "다시 입력") {
 		t.Fatalf("env followed a new command: %v", err)
 	}
-	if entry, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"npx", "-y", "server@2"}, Environment: map[string]*string{"K": nil}}, local); err != nil || object(entry["environment"])["K"] != "secret-value-1" {
+	if entry, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"npx", "-y", "server"}, Environment: map[string]*string{"K": nil}}, local); err != nil || object(entry["environment"])["K"] != "secret-value-1" {
 		t.Fatalf("same command should keep env: %v %v", entry, err)
 	}
 	for _, in := range []mcpInput{
@@ -228,5 +228,29 @@ func TestManagedStoreEdgeCases(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 2101 {
 		t.Fatalf("partial delete left %d of 2101 entries", len(entries))
+	}
+}
+
+// A kept environment value belongs to the whole command, not its launcher.
+func TestKeptEnvironmentFollowsWholeCommand(t *testing.T) {
+	stored := map[string]any{"type": "local", "command": []any{"npx", "-y", "@good/server"}, "environment": map[string]any{"TOKEN": "s3cr3t-value"}}
+	if _, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"npx", "-y", "@other/pkg"}, Environment: map[string]*string{"TOKEN": nil}}, stored); err == nil || !strings.Contains(err.Error(), "다시 입력") {
+		t.Fatalf("env followed a new package: %v", err)
+	}
+	if entry, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"npx", "-y", "@good/server"}, Environment: map[string]*string{"TOKEN": nil}}, stored); err != nil || object(entry["environment"])["TOKEN"] != "s3cr3t-value" {
+		t.Fatalf("unchanged command must keep env: %v %v", entry, err)
+	}
+}
+
+// Error text keeps ordinary words from non-secret places: command words
+// around an {env:} reference, and non-credential AllowEnv values.
+func TestScrubKeepsOrdinaryWords(t *testing.T) {
+	t.Setenv("CORP_SERVICE_TOKEN", "zq81xA9resolved")
+	t.Setenv("HTTPS_PROXY", "http://proxy.internal:8080")
+	cfg := Config{ID: "p", Profile: t.TempDir(), AllowEnv: []string{"CORP_SERVICE_TOKEN", "HTTPS_PROXY"}}
+	entry := map[string]any{"type": "local", "command": []any{"server", "--profile=production {env:CORP_SERVICE_TOKEN}"}}
+	text := scrubSecrets("profile production via http://proxy.internal:8080 rejected zq81xA9resolved", effectiveSecrets(cfg, entry))
+	if !strings.Contains(text, "production") || !strings.Contains(text, "proxy.internal") || strings.Contains(text, "zq81xA9") {
+		t.Fatalf("scrub: %q", text)
 	}
 }
