@@ -45,6 +45,7 @@ import { cn, isRunningStatus, statusMeta, workspaceLabel } from "../lib/utils";
 import { StreamText } from "../stream-text";
 import {
   getCachedSessionDetail,
+  requestStreamSnapshot,
   setCachedSessionDetail,
   streamBus,
   useAppStore,
@@ -63,7 +64,7 @@ import { Badge, Button, Input } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
-import { MessageTurn } from "./MessageTurn";
+import { MessageTurn, pendingStatusLabel } from "./MessageTurn";
 
 interface PlanState {
   revision: number;
@@ -92,6 +93,7 @@ const SETTLE_ATTEMPTS = 4;
 const SETTLE_RETRY_MS = 700;
 const GAP_REFETCH_MS = 1000;
 const HISTORY_RETRY_MS = 1500;
+const HISTORY_RETRY_MAX_MS = 30000;
 const EMPTY_ATTENTION: AttentionItem[] = [];
 
 export function ChatPane({
@@ -136,8 +138,9 @@ export function ChatPane({
 
   // Live streaming overlay (never mutates canonical messages)
   const [overlay, setOverlay] = useState<LiveOverlay>(EMPTY_OVERLAY);
+  // Source of truth for the overlay. Written only by apply/clear/retire (never
+  // during render, where a sync-lane render could rewind it to an older state).
   const overlayRef = useRef(overlay);
-  overlayRef.current = overlay;
   const textBufRef = useRef(new StreamText());
   const reasoningBufRef = useRef(new StreamText());
   const pendingPrompts = usePendingPrompts(session.key);
@@ -179,10 +182,13 @@ export function ChatPane({
   runningRef.current = running;
   const runRef = useRef(0);
   const runStartSeqRef = useRef(0);
+  const idleSeqRef = useRef(0);
   // Set on running -> idle until canonical history covers the live overlay.
-  const settleRef = useRef<{ attempts: number; timer: number | null } | null>(null);
+  // Only reads started by the settle step count as attempts.
+  const settleRef = useRef<{ attempts: number; timer: number | null; wanted: boolean } | null>(null);
+  const [settling, setSettling] = useState(false);
   const historyTaskRef = useRef<CoalescedTask | null>(null);
-  const expireBeforeSeqRef = useRef<number | undefined>(undefined);
+  const afterRunRef = useRef<{ commandsBeforeSeq: number; idleSeq: number } | undefined>(undefined);
 
   const requestHistory = useCallback(() => historyTaskRef.current?.request(), []);
 
@@ -193,38 +199,59 @@ export function ChatPane({
     setOverlay(EMPTY_OVERLAY);
   }, []);
 
-  // Runs after every online head page: resolves sent prompts, retires covered
-  // overlay entries and, after a run, keeps polling (bounded) until history
-  // holds the streamed text so the transcript never shrinks.
-  const afterCanonical = useCallback(
-    (canonical: Message[]) => {
+  const endSettle = useCallback((clear: boolean) => {
+    if (settleRef.current?.timer) window.clearTimeout(settleRef.current.timer);
+    settleRef.current = null;
+    setSettling(false);
+    if (clear) clearOverlay();
+  }, [clearOverlay]);
+
+  // One settle attempt finished (read ok or not): stop when covered, else
+  // read again until the bounded budget is spent.
+  const settleStep = useCallback(
+    (covered: boolean, readOk: boolean) => {
       const settle = settleRef.current;
-      if (settle && !runningRef.current) expireBeforeSeqRef.current = runStartSeqRef.current;
+      if (!settle || runningRef.current) return;
+      if (covered) {
+        endSettle(true);
+      } else if (++settle.attempts >= SETTLE_ATTEMPTS) {
+        // Bounded fallback: drop a stale overlay only when history was read.
+        endSettle(readOk);
+      } else {
+        settle.timer = window.setTimeout(() => {
+          settle.timer = null;
+          settle.wanted = true;
+          requestHistory();
+        }, SETTLE_RETRY_MS);
+      }
+    },
+    [endSettle, requestHistory],
+  );
+
+  // Runs after every online head page: retires covered overlay entries and,
+  // for a settle read, decides whether the run's live text is now canonical.
+  const afterCanonical = useCallback(
+    (canonical: Message[], settleRead: boolean) => {
+      if (settleRead && settleRef.current && !runningRef.current) {
+        afterRunRef.current = { commandsBeforeSeq: runStartSeqRef.current, idleSeq: idleSeqRef.current };
+      }
       const retired = retireOverlay(overlayRef.current, canonical);
       if (retired !== overlayRef.current) {
         overlayRef.current = retired;
         setOverlay(retired);
       }
-      if (!settle || runningRef.current) return;
-      if (overlayIsEmpty(retired)) {
-        settleRef.current = null;
-        clearOverlay();
-      } else if (++settle.attempts >= SETTLE_ATTEMPTS) {
-        settleRef.current = null;
-        clearOverlay();
-      } else {
-        settle.timer = window.setTimeout(() => {
-          settle.timer = null;
-          requestHistory();
-        }, SETTLE_RETRY_MS);
-      }
+      if (settleRead) settleStep(overlayIsEmpty(retired), true);
     },
-    [clearOverlay, requestHistory],
+    [settleStep],
   );
 
   useEffect(() => {
     const url = `/api/sessions/${encodeURIComponent(session.key)}/messages?timeline=1`;
     const task = createCoalescedTask(async (signal) => {
+      const settle = settleRef.current;
+      const settleRead = Boolean(settle?.wanted);
+      if (settle) settle.wanted = false;
+      let ok = false;
       try {
         const res = await api<HistoryResponse>(url, { signal });
         if (signal.aborted) return;
@@ -232,16 +259,20 @@ export function ChatPane({
         setOfflineHistory(next.offline);
         setHistoryError("");
         if (next.offline) return;
+        ok = true;
         const page = { messages: next.messages, olderCursor: next.olderCursor };
         historyRef.current = page;
         setHistory(page);
         setCachedSessionDetail(session.key, page);
-        afterCanonical(page.messages);
+        afterCanonical(page.messages, settleRead);
       } catch (err) {
         if (signal.aborted) return;
         setHistoryError(err instanceof ApiError ? err.message : "대화 기록을 불러오지 못했습니다.");
       } finally {
-        if (!signal.aborted) setLoading(false);
+        if (!signal.aborted) {
+          setLoading(false);
+          if (settleRead && !ok) settleStep(false, false);
+        }
       }
     });
     historyTaskRef.current = task;
@@ -251,7 +282,7 @@ export function ChatPane({
       if (settleRef.current?.timer) window.clearTimeout(settleRef.current.timer);
       settleRef.current = null;
     };
-  }, [session.key, afterCanonical]);
+  }, [session.key, afterCanonical, settleStep]);
 
   const fetchSurfaces = useCallback(async () => {
     const seq = ++surfSeqRef.current;
@@ -327,22 +358,31 @@ export function ChatPane({
     if (!prev && running) {
       runRef.current += 1;
       runStartSeqRef.current = nextTailSeq();
-      if (settleRef.current?.timer) window.clearTimeout(settleRef.current.timer);
-      settleRef.current = null;
+      if (settleRef.current) endSettle(false);
     } else if (prev && !running) {
-      settleRef.current = { attempts: 0, timer: null };
+      idleSeqRef.current = nextTailSeq();
+      settleRef.current = { attempts: 0, timer: null, wanted: true };
+      setSettling(true);
       requestHistory();
       void fetchSurfaces();
       void fetchCheckpoints();
       void fetchGitSummary();
     }
-  }, [running, requestHistory, fetchSurfaces, fetchCheckpoints, fetchGitSummary]);
+  }, [running, endSettle, requestHistory, fetchSurfaces, fetchCheckpoints, fetchGitSummary]);
 
-  // Retry an offline or failed history read once the provider is healthy.
+  // Retry an offline or failed history read with backoff while the provider
+  // reports healthy; stops as soon as a read succeeds.
   const providerOnline = Boolean(provider && provider.lifecycle === "running" && provider.health?.api);
   useEffect(() => {
     if (!providerOnline || (!offlineHistory && !historyError)) return;
-    const timer = window.setTimeout(requestHistory, HISTORY_RETRY_MS);
+    let delay = HISTORY_RETRY_MS;
+    let timer = 0;
+    const tick = () => {
+      requestHistory();
+      delay = Math.min(delay * 2, HISTORY_RETRY_MAX_MS);
+      timer = window.setTimeout(tick, delay);
+    };
+    timer = window.setTimeout(tick, delay);
     return () => window.clearTimeout(timer);
   }, [providerOnline, offlineHistory, historyError, requestHistory]);
 
@@ -383,7 +423,12 @@ export function ChatPane({
     // A gap cannot be repaired from REST mid-run (text is empty until idle):
     // keep what is shown, refetch once per gapped message and at most once
     // per window.
-    const gapRefetch = createThrottle(requestHistory, GAP_REFETCH_MS);
+    // Re-anchor: a subscription update makes the Gateway push the current
+    // live text as a snapshot; the history read covers a run that ended.
+    const gapRefetch = createThrottle(() => {
+      requestStreamSnapshot();
+      requestHistory();
+    }, GAP_REFETCH_MS);
     const gapLatch = createGapLatch();
 
     const unsubSnap = streamBus.onTextSnapshot((ev) => {
@@ -485,9 +530,9 @@ export function ChatPane({
 
   // Persist prompt reconciliation once the new history has rendered.
   useEffect(() => {
-    const expire = expireBeforeSeqRef.current;
-    expireBeforeSeqRef.current = undefined;
-    reconcileSessionPending(session.key, messages, expire);
+    const afterRun = afterRunRef.current;
+    afterRunRef.current = undefined;
+    reconcileSessionPending(session.key, messages, afterRun);
   }, [session.key, messages]);
 
   // Merge canonical history, the live overlay and prompts sent from here
@@ -555,14 +600,18 @@ export function ChatPane({
     const prevHeight = el?.scrollHeight ?? 0;
     const prevTop = el?.scrollTop ?? 0;
     const reqKey = session.key;
+    const cursor = olderCursor;
     try {
       const res = await api<HistoryResponse>(
-        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(olderCursor)}`,
+        `/api/sessions/${encodeURIComponent(reqKey)}/messages?timeline=1&cursor=${encodeURIComponent(cursor)}`,
       );
       if (res.offline) {
         setOlderError("Provider가 오프라인입니다.");
         return;
       }
+      // A head refresh that replaced the list meanwhile moved the cursor;
+      // prepending this page would leave a hole.
+      if (historyRef.current.olderCursor !== cursor) return;
       const page = mergeOlderPage(historyRef.current.messages, res);
       historyRef.current = page;
       setHistory(page);
@@ -804,14 +853,28 @@ export function ChatPane({
     const entry = getPendingPrompts(target.key).pending.find((e) => e.key === key);
     if (!p || !entry) return;
     stickToBottomRef.current = true;
-    const delivery = runningRef.current && entry.payload.delivery === "steer" ? "steer" : undefined;
-    retryPrompt(key, { session: target, epoch: p.epoch, generation: gen }, delivery).catch((err) => {
+    retryPrompt(key, { session: target, epoch: p.epoch, generation: gen }, runningRef.current).catch((err) => {
       toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
     });
   }, []);
   const handlePendingDiscard = useCallback((key: string) => {
     discardPending(promptTargetRef.current.session.key, key);
   }, []);
+  // A prompt missing from history after its run: put the text back in the
+  // composer and drop the bubble.
+  const handlePendingResend = useCallback((key: string) => {
+    const sessionKey = promptTargetRef.current.session.key;
+    const entry = getPendingPrompts(sessionKey).pending.find((e) => e.key === key);
+    if (!entry) return;
+    const ui = useUI.getState();
+    const draft = ui.drafts[sessionKey] ?? "";
+    ui.setDraft(sessionKey, draft.trim() ? `${draft}\n${entry.text}` : entry.text);
+    discardPending(sessionKey, key);
+  }, []);
+  const sendStatus = useMemo(() => {
+    const latest = [...pendingPrompts.pending].sort((a, b) => b.seq - a.seq)[0];
+    return latest ? pendingStatusLabel(latest.state, latest.steer, Boolean(latest.stale), latest.error) : "";
+  }, [pendingPrompts]);
   const transcriptUserIds = useCallback(
     () => historyRef.current.messages.filter((m) => m.role === "user").map((m) => m.id),
     [],
@@ -1066,8 +1129,28 @@ export function ChatPane({
       )}
 
       {/* Transcript Scroll Region */}
-      <div ref={scrollRef} data-conversation-history onScroll={onScroll} className="flex-1 overflow-y-auto px-4 py-3">
+      <div
+        ref={scrollRef}
+        data-conversation-history
+        data-live={running ? "running" : settling ? "settling" : "idle"}
+        onScroll={onScroll}
+        className="flex-1 overflow-y-auto px-4 py-3"
+      >
         <div className="max-w-3xl mx-auto">
+          <div className="sr-only" role="status" aria-live="polite">{sendStatus}</div>
+          {historyError && displayMessages.length > 0 && (
+            <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-[11.5px] text-danger">
+              <AlertTriangle size={12} className="shrink-0" />
+              <span>새로 고침 실패</span>
+              <button
+                type="button"
+                onClick={requestHistory}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-text hover:bg-panel2 cursor-pointer"
+              >
+                <RotateCcw size={11} /> 다시 시도
+              </button>
+            </div>
+          )}
           {offlineHistory && displayMessages.length > 0 && (
             <div
               role="status"
@@ -1183,6 +1266,7 @@ export function ChatPane({
                       onRetry={handleRetryMessage}
                       onPendingRetry={handlePendingRetry}
                       onPendingDiscard={handlePendingDiscard}
+                      onPendingResend={handlePendingResend}
                       onRestoreCheckpoint={running ? undefined : handleRequestRestore}
                       onSurfaceUpdated={handleSurfaceUpdated}
                     />

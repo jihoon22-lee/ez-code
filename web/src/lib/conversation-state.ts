@@ -20,6 +20,13 @@ export interface PendingPrompt {
   parts: ConversationPart[];
   state: PendingState;
   error?: string;
+  /**
+   * definite: the Daemon answered with a rejection, nothing reached Native.
+   * indeterminate: the response was lost; the prompt may have been stored.
+   */
+  failure?: "definite" | "indeterminate";
+  /** Accepted, but missing from history read after its run ended. */
+  stale?: boolean;
   /** False when history will not use the receipt ID (slash commands, ID-less receipts). */
   matchById: boolean;
   /** Canonical user message IDs known when the prompt was sent. */
@@ -186,12 +193,18 @@ export function retireOverlay(o: LiveOverlay, canonical: Message[]): LiveOverlay
 
 const MESSAGE_ID = /^msg_[A-Za-z0-9]+$/;
 
-/** Reads a prompt receipt (202 body). Old Gateways answer 202 without a body. */
-export function receiptOutcome(body: unknown): { state: PendingState; messageId?: string; error?: string } {
-  const rec = body && typeof body === "object" ? (body as { messageID?: unknown; status?: unknown }) : {};
+/**
+ * Reads a prompt receipt (202 body or GET …/prompt-receipts/{id}). Old
+ * Gateways answer 202 without a body. `unseen` means the Daemon never stored
+ * the request ID; any other unknown status is not proof of acceptance.
+ */
+export function receiptOutcome(body: unknown): { state: PendingState; messageId?: string; error?: string; unseen?: boolean } {
+  if (body === undefined || body === null || body === "") return { state: "accepted" };
+  const rec = typeof body === "object" ? (body as { messageID?: unknown; status?: unknown }) : {};
   const messageId = typeof rec.messageID === "string" && MESSAGE_ID.test(rec.messageID) ? rec.messageID : undefined;
   if (rec.status === "rejected") return { state: "failed", error: "Provider가 요청을 거부했습니다." };
-  const state: PendingState = rec.status === "uncertain" ? "uncertain" : "accepted";
+  if (rec.status === "unseen") return { state: "failed", unseen: true, error: "요청이 전달되지 않았습니다." };
+  const state: PendingState = rec.status === "accepted" ? "accepted" : "uncertain";
   return messageId ? { state, messageId } : { state };
 }
 
@@ -208,7 +221,7 @@ export function reconcilePending<T extends PendingPrompt>(pending: readonly T[],
   const aliases: [string, string][] = [];
   const remaining: T[] = [];
   for (const p of [...pending].sort((a, b) => a.seq - b.seq)) {
-    if (p.state === "failed") {
+    if (p.state === "failed" && p.failure !== "indeterminate") {
       remaining.push(p);
       continue;
     }
@@ -223,7 +236,7 @@ export function reconcilePending<T extends PendingPrompt>(pending: readonly T[],
     if (!p.matchById || !p.messageId) {
       const baseline = new Set(p.baselineUserIds);
       const fresh = users.filter((m) => !baseline.has(m.id) && !claimed.has(m.id) && !reserved.has(m.id));
-      const fallback = !p.matchById && p.state !== "sending" ? fresh[0] : undefined;
+      const fallback = !p.matchById && p.state !== "sending" && p.state !== "failed" ? fresh[0] : undefined;
       const match = fresh.find((m) => m.text.trim() === p.text.trim()) ?? fallback;
       if (match) {
         claimed.add(match.id);
@@ -235,6 +248,22 @@ export function reconcilePending<T extends PendingPrompt>(pending: readonly T[],
   }
   if (remaining.length === pending.length) return { remaining: pending, aliases };
   return { remaining: pending.filter((p) => remaining.includes(p)), aliases };
+}
+
+/**
+ * After a run ended and history was read again, accepted prompts sent before
+ * the run ended that are still missing get an explanation and actions (a
+ * steer dropped by an interrupt, a receipt that stayed uncertain). They are
+ * never removed automatically and still resolve if they land later.
+ */
+export function markStalePending<T extends PendingPrompt>(pending: readonly T[], idleSeq: number): readonly T[] {
+  let changed = false;
+  const next = pending.map((p) => {
+    if (p.stale || p.seq >= idleSeq || (p.state !== "accepted" && p.state !== "uncertain") || !p.matchById) return p;
+    changed = true;
+    return { ...p, stale: true };
+  });
+  return changed ? next : pending;
 }
 
 /**
@@ -281,6 +310,7 @@ function pendingMessage(p: PendingPrompt): Message {
     pending: p.state,
     pendingSteer: p.steer || undefined,
     pendingError: p.error,
+    pendingStale: p.stale || undefined,
   };
 }
 

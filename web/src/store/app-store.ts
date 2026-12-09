@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
+import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
   GeneratedSurfaceEntry,
@@ -211,6 +212,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   applySnapshot: (snap) => {
     if (!snap || typeof snap !== "object") return;
     const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
+    if (Array.isArray(snap.sessions)) prunePendingPrompts(sessions.filter((s) => !s.archived).map((s) => s.key));
     set({
       generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
       projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
@@ -225,6 +227,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => {
       const prev = s.sessionsByKey[rawRow.key];
       const row = normalizeSession(rawRow, prev);
+      if (row.archived) dropPendingPrompts(row.key);
       const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
       const idx = s.sessions.findIndex((x) => x.key === row.key);
       if (idx >= 0) {
@@ -248,6 +251,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeSessionLocal: (key) =>
     set((s) => {
       deleteCachedSessionDetail(key);
+      dropPendingPrompts(key);
       if (!(key in s.sessionsByKey)) return s;
       const sessionsByKey = { ...s.sessionsByKey };
       delete sessionsByKey[key];
@@ -502,6 +506,28 @@ export function connectEventStream(sessionKeys: string[]) {
       }
     }, 3000);
   };
+}
+
+/**
+ * Asks the Gateway to push the current live text of the watched sessions
+ * again (it does so on every subscription update). Used to re-anchor a text
+ * stream after a delta gap. Returns false when no stream can be updated.
+ */
+export function requestStreamSnapshot(): boolean {
+  if (!activeES || activeES.readyState !== EventSource.OPEN || !activeClientId || updatingSubscription) return false;
+  const stream = activeES;
+  updatingSubscription = stream;
+  void api("/api/events/subscription", {
+    method: "PUT",
+    body: { clientId: activeClientId, sessions: subscribedKeys },
+  })
+    .catch(() => {
+      if (activeES === stream) notifyResyncListeners();
+    })
+    .finally(() => {
+      if (updatingSubscription === stream) updatingSubscription = null;
+    });
+  return true;
 }
 
 export function disconnectEventStream() {

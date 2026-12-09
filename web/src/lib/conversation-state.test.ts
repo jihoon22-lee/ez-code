@@ -6,6 +6,7 @@ import {
   EMPTY_OVERLAY,
   expireUnmatchedCommands,
   mergeOlderPage,
+  markStalePending,
   overlayIsEmpty,
   overlayWithReasoning,
   overlayWithText,
@@ -88,12 +89,46 @@ describe("optimistic prompt bubble", () => {
     expect(reconcilePending([failed], firstTurn).remaining).toEqual([failed]);
   });
 
+  it("resolves a failed bubble whose message reached history anyway (indeterminate failure)", () => {
+    const lost = pending({ state: "failed", failure: "indeterminate", error: "서버와 연결할 수 없습니다." });
+    const canonical: Message[] = [...firstTurn, { id: "msg_2", role: "user", text: "두 번째 질문" }];
+    const { remaining, aliases } = reconcilePending([lost], canonical);
+    expect(remaining).toEqual([]);
+    expect(aliases).toEqual([["msg_2", "pending:r1"]]);
+    expect(buildDisplayMessages(canonical, EMPTY_OVERLAY, [lost], NO_ALIASES).map((m) => m.id)).toEqual(["u1", "a1", "msg_2"]);
+    // A definite rejection never reached Native: identical text elsewhere is not it.
+    const rejected = pending({ state: "failed", failure: "definite" });
+    expect(reconcilePending([rejected], canonical).remaining).toEqual([rejected]);
+    // Known message ID always resolves.
+    const withId = pending({ state: "failed", failure: "indeterminate", messageId: "msg_2", text: "다른 글" });
+    expect(reconcilePending([withId], canonical).remaining).toEqual([]);
+  });
+
+  it("marks accepted prompts that are missing from history after the run as stale", () => {
+    const steer = pending({ state: "accepted", messageId: "msg_s", steer: true, seq: 5 });
+    const unsure = pending({ key: "pending:u", requestId: "u", state: "uncertain", messageId: "msg_u", seq: 6 });
+    const later = pending({ key: "pending:l", requestId: "l", state: "accepted", messageId: "msg_l", seq: 9 });
+    const sending = pending({ key: "pending:x", requestId: "x", state: "sending", seq: 4 });
+    const marked = markStalePending([steer, unsure, later, sending], 8);
+    expect(marked.map((p) => Boolean(p.stale))).toEqual([true, true, false, false]);
+    expect(markStalePending(marked, 8)).toBe(marked);
+    const list = buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [marked[0]], NO_ALIASES);
+    expect(list[2]).toMatchObject({ pending: "accepted", pendingStale: true });
+    // A stale prompt that lands later still resolves in place.
+    const landed: Message[] = [...firstTurn, { id: "msg_s", role: "user", text: "두 번째 질문" }];
+    expect(reconcilePending([marked[0]], landed).aliases).toEqual([["msg_s", "pending:r1"]]);
+  });
+
   it("parses the prompt receipt body", () => {
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "accepted" })).toEqual({ state: "accepted", messageId: "msg_1" });
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "uncertain" })).toEqual({ state: "uncertain", messageId: "msg_1" });
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "rejected" })).toMatchObject({ state: "failed" });
     expect(receiptOutcome(undefined)).toEqual({ state: "accepted" });
-    expect(receiptOutcome({ messageID: "not-a-message" })).toEqual({ state: "accepted" });
+    // Never received by the Daemon: retryable with the same request ID.
+    expect(receiptOutcome({ requestID: "r", status: "unseen" })).toMatchObject({ state: "failed", unseen: true });
+    // Unknown or missing status: not proof of acceptance.
+    expect(receiptOutcome({ messageID: "not-a-message" })).toEqual({ state: "uncertain" });
+    expect(receiptOutcome({ messageID: "msg_1", status: "later" })).toEqual({ state: "uncertain", messageId: "msg_1" });
   });
 
   it("matches commands and ID-less receipts to the first new user message, then expires them after the run", () => {
@@ -179,6 +214,36 @@ describe("live overlay placement", () => {
     const list = buildDisplayMessages([{ id: "u1", role: "user", text: "q" }], overlay, [], NO_ALIASES);
     expect(list[1].parts?.map((p) => p.kind)).toEqual(["reasoning", "tool"]);
     expect(list[1].parts?.[1]).toMatchObject({ call: "c1", status: "running", title: "ls" });
+  });
+});
+
+describe("scroll anchoring", () => {
+  // The virtualizer keeps scroll offsets by item key: reconciliation must not
+  // change the key or position of any turn above the one that changes.
+  it("keeps every earlier turn key and index through send, stream, steer, landing and completion", () => {
+    const steps: Message[][] = [];
+    const sent = pending({ state: "sending", seq: 10 });
+    steps.push(buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [sent], NO_ALIASES));
+    const accepted = { ...sent, state: "accepted" as const, messageId: "msg_2" };
+    let overlay = overlayWithText(EMPTY_OVERLAY, "a2", "답", false, { seq: 11, run: 2 });
+    steps.push(buildDisplayMessages(firstTurn, overlay, [accepted], NO_ALIASES));
+    const steer = pending({ key: "pending:s", requestId: "s", state: "accepted", messageId: "msg_s", steer: true, seq: 12 });
+    overlay = overlayWithText(overlay, "a2", "답변 진행", false, { seq: 13, run: 2 });
+    const landed: Message[] = [...firstTurn, { id: "msg_2", role: "user", text: "두 번째 질문" }, { id: "a2", role: "assistant", text: "" }];
+    steps.push(buildDisplayMessages(landed, overlay, [accepted, steer], NO_ALIASES));
+    const done: Message[] = [
+      ...landed.slice(0, 3),
+      { id: "a2", role: "assistant", text: "답변 진행 완료", finish: "stop" },
+      { id: "msg_s", role: "user", text: "두 번째 질문" },
+    ];
+    const { remaining, aliases } = reconcilePending([accepted, steer], done);
+    steps.push(buildDisplayMessages(done, retireOverlay(overlay, done), remaining, new Map(aliases)));
+    const keyLists = steps.map((list) => groupMessagesIntoTurns(list).map((t) => t.key));
+    for (let i = 1; i < keyLists.length; i++) {
+      const prev = keyLists[i - 1];
+      expect(keyLists[i].slice(0, prev.length)).toEqual(prev);
+    }
+    expect(keyLists.at(-1)).toEqual(["u1", "a1", "pending:r1", "a2", "pending:s"]);
   });
 });
 

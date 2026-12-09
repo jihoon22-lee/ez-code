@@ -152,6 +152,7 @@ export interface Message {
   pending?: "sending" | "accepted" | "uncertain" | "failed";
   pendingSteer?: boolean;
   pendingError?: string;
+  pendingStale?: boolean;
   /** Client only: a live assistant message that opens a new turn. */
   turnStart?: boolean;
 }

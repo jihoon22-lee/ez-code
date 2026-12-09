@@ -179,42 +179,60 @@ function LiveElapsedBadge({ active }: { active: boolean }) {
   );
 }
 
+type PendingState = "sending" | "accepted" | "uncertain" | "failed";
+
+/** Text of a prompt's delivery state (bubble and the transcript's live region). */
+export function pendingStatusLabel(state: PendingState, steer: boolean, stale: boolean, error?: string) {
+  if (state === "failed") return `전송 실패${error ? ` · ${error}` : ""}`;
+  if (stale) return "대화 기록에 없습니다 · Provider가 처리하지 않았을 수 있습니다";
+  if (state === "sending") return "보내는 중…";
+  if (state === "uncertain") return "전달 확인 중…";
+  return steer ? "전달됨 · 현재 응답이 끝나면 반영됩니다" : "전달됨";
+}
+
+const pendingActionClass = "inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-panel2 cursor-pointer";
+
+// Not a live region itself: ChatPane announces send status once per pane.
 function PendingStatus({
   state,
   steer,
+  stale,
   error,
   onRetry,
   onDiscard,
+  onResend,
 }: {
-  state: "sending" | "accepted" | "uncertain" | "failed";
+  state: PendingState;
   steer: boolean;
+  stale: boolean;
   error?: string;
   onRetry?: () => void;
   onDiscard?: () => void;
+  onResend?: () => void;
 }) {
-  if (state === "failed") {
+  const label = pendingStatusLabel(state, steer, stale, error);
+  const failed = state === "failed";
+  if (failed || stale) {
     return (
-      <div role="alert" className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-[11px]">
-        <span className="inline-flex items-center gap-1 text-danger min-w-0">
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-[11px]">
+        <span className={cn("inline-flex items-center gap-1 min-w-0", failed ? "text-danger" : "text-warning")}>
           <AlertTriangle size={11} className="shrink-0" />
-          <span className="truncate">전송 실패{error ? ` · ${error}` : ""}</span>
+          <span className="truncate">{label}</span>
         </span>
-        {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-text hover:bg-panel2 cursor-pointer"
-          >
+        {failed && onRetry && (
+          <button type="button" onClick={onRetry} className={cn(pendingActionClass, "text-text")}>
             <RotateCcw size={11} />
             <span>다시 시도</span>
           </button>
         )}
+        {!failed && onResend && (
+          <button type="button" onClick={onResend} className={cn(pendingActionClass, "text-text")}>
+            <RotateCcw size={11} />
+            <span>다시 보내기</span>
+          </button>
+        )}
         {onDiscard && (
-          <button
-            type="button"
-            onClick={onDiscard}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-faint hover:text-danger hover:bg-panel2 cursor-pointer"
-          >
+          <button type="button" onClick={onDiscard} className={cn(pendingActionClass, "text-faint hover:text-danger")}>
             <X size={11} />
             <span>지우기</span>
           </button>
@@ -222,16 +240,8 @@ function PendingStatus({
       </div>
     );
   }
-  const label =
-    state === "sending"
-      ? "보내는 중…"
-      : state === "uncertain"
-        ? "전달 확인 중…"
-        : steer
-          ? "전달됨 · 현재 응답이 끝나면 반영됩니다"
-          : "전달됨";
   return (
-    <div role="status" className="flex items-center justify-end gap-1 pt-0.5 text-[11px] text-faint">
+    <div className="flex items-center justify-end gap-1 pt-0.5 text-[11px] text-faint">
       {state === "accepted" ? <Check size={11} /> : <span className="h-1.5 w-1.5 rounded-full bg-faint" />}
       <span>{label}</span>
     </div>
@@ -252,6 +262,7 @@ export const MessageTurn = memo(function MessageTurn({
   onRetry,
   onPendingRetry,
   onPendingDiscard,
+  onPendingResend,
   onRestoreCheckpoint,
   onSurfaceUpdated,
 }: {
@@ -268,6 +279,7 @@ export const MessageTurn = memo(function MessageTurn({
   onRetry?: (messageId: string, text: string) => void;
   onPendingRetry?: (key: string) => void;
   onPendingDiscard?: (key: string) => void;
+  onPendingResend?: (key: string) => void;
   onRestoreCheckpoint?: (checkpointId: string, label: string) => void;
   onSurfaceUpdated: () => void;
 }) {
@@ -470,6 +482,7 @@ export const MessageTurn = memo(function MessageTurn({
         data-message-id={message.id}
         data-turn-key={turn.key}
         data-pending={pending}
+        data-pending-stale={message.pendingStale || undefined}
         className={cn(
           "group flex justify-end py-2.5 rounded-lg transition-colors",
           highlighted && "ring-2 ring-accent/70 bg-accent/8 px-2",
@@ -518,9 +531,11 @@ export const MessageTurn = memo(function MessageTurn({
             <PendingStatus
               state={pending}
               steer={Boolean(message.pendingSteer)}
+              stale={Boolean(message.pendingStale)}
               error={message.pendingError}
               onRetry={onPendingRetry ? () => onPendingRetry(turn.key) : undefined}
               onDiscard={onPendingDiscard ? () => onPendingDiscard(turn.key) : undefined}
+              onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}
             />
           ) : (
             <div className="flex items-center justify-end gap-2 pt-0.5">

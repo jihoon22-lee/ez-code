@@ -360,6 +360,7 @@ export function AppShell() {
             variant="primary"
             className="h-7 px-2.5"
             onClick={() => openDraftSession()}
+            aria-label="새 세션"
           >
             <Plus size={13} />
             <span className="hidden sm:inline">새 세션</span>

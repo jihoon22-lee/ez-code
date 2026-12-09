@@ -21,10 +21,13 @@ import { newRequestID as requestId } from "../request-id";
 import { useAppStore } from "../store/app-store";
 import {
   beginPrompt,
+  discardPending,
   getPendingPrompts,
   onPendingChange,
   promptParts,
+  retryPrompt,
   submitPrompt,
+  wasResolved,
   type PromptPayload,
 } from "../store/pending-prompts";
 import { toast } from "../store/toast-store";
@@ -207,7 +210,9 @@ export function Composer({
       const entry = getPendingPrompts(session.key).pending.find((p) => p.key === restored.key);
       if (entry?.state === "failed") return;
       restoredRef.current = null;
-      if (!entry) return;
+      // Discarded by the user: keep the restored draft for editing. Resolved
+      // (its message reached history) or re-sent: clear it if unchanged.
+      if (!entry && !wasResolved(session.key, restored.key)) return;
       if (useUI.getState().drafts[session.key] === restored.draft) clearDraft(session.key);
       setAttachments((prev) => (prev === restored.attachments ? [] : prev));
       setReferences((prev) => (prev === restored.references ? [] : prev));
@@ -366,7 +371,34 @@ export function Composer({
     const pendingRefs = references;
     if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
     setSubmitting(true);
+    // The unchanged draft restored from a failed bubble is that bubble's
+    // prompt: send it again through the bubble (same request ID), never twice.
+    const restored = restoredRef.current;
+    const restoredEntry = restored
+      ? getPendingPrompts(session.key).pending.find((p) => p.key === restored.key)
+      : undefined;
+    const resend =
+      restored && restoredEntry?.state === "failed" && draft === restored.draft &&
+      pendingAttachments === restored.attachments && pendingRefs === restored.references;
     try {
+      if (resend && !(running && runningSendMode === "queue")) {
+        restoredRef.current = null;
+        clearDraft(session.key);
+        setAttachments([]);
+        setReferences([]);
+        onSending?.();
+        try {
+          await retryPrompt(restored.key, { session, epoch: provider.epoch, generation }, running);
+        } catch (err) {
+          if (!useUI.getState().drafts[session.key]) setDraft(session.key, restored.draft);
+          setAttachments((prev) => (prev.length === 0 ? restored.attachments : prev));
+          setReferences((prev) => (prev.length === 0 ? restored.references : prev));
+          restoredRef.current = restored;
+          throw err;
+        }
+        onSent?.();
+        return;
+      }
       // Queue mode while running
       if (running && runningSendMode === "queue") {
         if (pendingAttachments.length > 0) {
@@ -397,6 +429,11 @@ export function Composer({
           throw err;
         }
         await refreshQueue();
+        // Queued instead of re-sent: the failed bubble would be a duplicate.
+        if (resend) {
+          restoredRef.current = null;
+          discardPending(session.key, restored.key);
+        }
         toast("대기열에 추가했습니다", "info");
         return;
       }

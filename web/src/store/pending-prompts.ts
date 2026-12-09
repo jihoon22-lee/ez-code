@@ -3,6 +3,7 @@ import { api, ApiError } from "../lib/api";
 import { buildNativePromptBody } from "../lib/contracts";
 import {
   expireUnmatchedCommands,
+  markStalePending,
   nextTailSeq,
   reconcilePending,
   receiptOutcome,
@@ -14,6 +15,11 @@ import { newRequestID } from "../request-id";
 // Prompts sent from this browser that are not in canonical history yet, per
 // session key. Kept outside React so the draft flow can register the first
 // prompt before the session's ChatPane mounts and a remount keeps the bubble.
+//
+// Delivery is idempotent per request ID on the Daemon (a repeated POST with
+// the same ID and body replays the stored receipt). So a lost response is
+// resolved by reading the receipt, and a retry reuses the request ID unless
+// the Daemon definitely rejected it or never stored it.
 
 export interface PromptPayload {
   text: string;
@@ -31,74 +37,330 @@ export interface SessionPending {
   aliases: ReadonlyMap<string, string>;
 }
 
+export interface SubmitTarget {
+  session: Pick<Session, "key" | "project" | "workspace">;
+  epoch: string;
+  generation: string;
+}
+
+export interface PendingDeps {
+  request<T>(url: string, options?: { method?: string; body?: unknown }): Promise<T>;
+  sleep(ms: number): Promise<void>;
+  newId(): string;
+  nextSeq(): number;
+}
+
+export interface BeginInit {
+  text: string;
+  payload: PromptPayload;
+  parts: ConversationPart[];
+  steer: boolean;
+  command: boolean;
+  baselineUserIds: string[];
+}
+
 const EMPTY: SessionPending = { pending: [], aliases: new Map() };
 const ALIAS_LIMIT = 500;
-const sessions = new Map<string, SessionPending>();
-const listeners = new Map<string, Set<() => void>>();
+const RECEIPT_POLL_MS = [800, 1600, 3200, 6400, 12800];
 
-function read(key: string): SessionPending {
-  return sessions.get(key) ?? EMPTY;
+/** A Daemon answer that proves nothing was stored (except timeouts/limits). */
+function definiteFailure(err: unknown) {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
 }
 
-function write(key: string, next: SessionPending) {
-  if (next.pending.length === 0 && next.aliases.size === 0) sessions.delete(key);
-  else sessions.set(key, next);
-  for (const fn of listeners.get(key) ?? []) fn();
+function errorMessage(err: unknown) {
+  return err instanceof ApiError ? err.message : "전송하지 못했습니다.";
 }
 
-function subscribe(key: string, fn: () => void) {
-  let set = listeners.get(key);
-  if (!set) {
-    set = new Set();
-    listeners.set(key, set);
+export function createPendingStore(deps: PendingDeps) {
+  const sessions = new Map<string, SessionPending>();
+  const listeners = new Map<string, Set<() => void>>();
+  const background = new Set<Promise<void>>();
+
+  function read(key: string): SessionPending {
+    return sessions.get(key) ?? EMPTY;
   }
-  set.add(fn);
-  return () => {
-    set.delete(fn);
-    if (set.size === 0) listeners.delete(key);
+
+  function write(key: string, next: SessionPending) {
+    if (next.pending.length === 0 && next.aliases.size === 0) sessions.delete(key);
+    else sessions.set(key, next);
+    for (const fn of listeners.get(key) ?? []) fn();
+  }
+
+  function subscribe(key: string, fn: () => void) {
+    let set = listeners.get(key);
+    if (!set) {
+      set = new Set();
+      listeners.set(key, set);
+    }
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+      if (set.size === 0) listeners.delete(key);
+    };
+  }
+
+  function find(sessionKey: string, key: string) {
+    return read(sessionKey).pending.find((p) => p.key === key);
+  }
+
+  function update(sessionKey: string, key: string, patch: Partial<PendingEntry>) {
+    const cur = read(sessionKey);
+    if (!cur.pending.some((p) => p.key === key)) return;
+    write(sessionKey, { ...cur, pending: cur.pending.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
+  }
+
+  function discardPending(sessionKey: string, key: string) {
+    const cur = read(sessionKey);
+    if (!cur.pending.some((p) => p.key === key)) return;
+    write(sessionKey, { ...cur, pending: cur.pending.filter((p) => p.key !== key) });
+  }
+
+  /** True when the bubble was replaced by its canonical message (not discarded). */
+  function wasResolved(sessionKey: string, key: string) {
+    for (const value of read(sessionKey).aliases.values()) if (value === key) return true;
+    return false;
+  }
+
+  function dropSession(sessionKey: string) {
+    if (!sessions.has(sessionKey)) return;
+    write(sessionKey, EMPTY);
+  }
+
+  /** Removes state of sessions that no longer exist. */
+  function pruneSessions(existing: Iterable<string>) {
+    const keep = new Set(existing);
+    for (const key of [...sessions.keys()]) if (!keep.has(key)) dropSession(key);
+  }
+
+  /**
+   * Resolves pending prompts against canonical history (head page). After a
+   * run, `commandsBeforeSeq` expires unmatched commands and `idleSeq` marks
+   * accepted prompts that are still missing as stale.
+   */
+  function reconcileSessionPending(
+    sessionKey: string,
+    canonical: Message[],
+    after?: { commandsBeforeSeq?: number; idleSeq?: number },
+  ) {
+    const cur = read(sessionKey);
+    if (cur.pending.length === 0) return;
+    const { remaining, aliases } = reconcilePending(cur.pending, canonical);
+    let pending = remaining;
+    if (after?.commandsBeforeSeq !== undefined) pending = expireUnmatchedCommands(pending, after.commandsBeforeSeq);
+    if (after?.idleSeq !== undefined) pending = markStalePending(pending, after.idleSeq);
+    if (aliases.length === 0 && pending === cur.pending) return;
+    let nextAliases = cur.aliases;
+    if (aliases.length > 0) {
+      const merged = new Map(cur.aliases);
+      for (const [id, key] of aliases) merged.set(id, key);
+      while (merged.size > ALIAS_LIMIT) merged.delete(merged.keys().next().value!);
+      nextAliases = merged;
+    }
+    write(sessionKey, { pending, aliases: nextAliases });
+  }
+
+  /** Registers an instant bubble. Returns its render key. */
+  function beginPrompt(sessionKey: string, init: BeginInit): string {
+    const requestId = deps.newId();
+    const key = `pending:${requestId}`;
+    const entry: PendingEntry = {
+      key,
+      requestId,
+      text: init.text,
+      parts: init.parts,
+      state: "sending",
+      matchById: !init.command,
+      baselineUserIds: init.baselineUserIds,
+      seq: deps.nextSeq(),
+      steer: init.steer,
+      payload: init.payload,
+    };
+    const cur = read(sessionKey);
+    write(sessionKey, { ...cur, pending: [...cur.pending, entry] });
+    return key;
+  }
+
+  async function lookupReceipt(sessionKey: string, requestId: string) {
+    try {
+      return receiptOutcome(
+        await deps.request<unknown>(
+          `/api/sessions/${encodeURIComponent(sessionKey)}/prompt-receipts/${encodeURIComponent(requestId)}`,
+        ),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  function adopt(sessionKey: string, key: string, requestId: string, outcome: { state: PendingPrompt["state"]; messageId?: string }) {
+    const entry = find(sessionKey, key);
+    if (!entry) return;
+    update(sessionKey, key, {
+      state: outcome.state,
+      messageId: outcome.messageId ?? entry.messageId,
+      matchById: entry.matchById && Boolean(outcome.messageId ?? entry.messageId),
+      failure: undefined,
+      error: undefined,
+    });
+    if (outcome.state === "uncertain") track(pollReceipt(sessionKey, key, requestId));
+  }
+
+  function track(task: Promise<void>) {
+    background.add(task);
+    void task.finally(() => background.delete(task));
+  }
+
+  async function pollReceipt(sessionKey: string, key: string, requestId: string) {
+    for (const delay of RECEIPT_POLL_MS) {
+      await deps.sleep(delay);
+      const entry = find(sessionKey, key);
+      if (!entry || entry.requestId !== requestId || entry.state !== "uncertain") return;
+      const outcome = await lookupReceipt(sessionKey, requestId);
+      // A failed read or an unchanged receipt keeps the bubble; history
+      // reconciliation or the stale marker decides later.
+      if (!outcome || outcome.state === "uncertain" || outcome.unseen) continue;
+      if (outcome.state === "failed") {
+        update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error });
+      } else {
+        update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId });
+      }
+      return;
+    }
+  }
+
+  /**
+   * POSTs the prompt of a registered bubble and records the receipt. A lost
+   * response is checked against the stored receipt before the bubble fails.
+   * Throws after marking the bubble failed, so callers can restore drafts.
+   */
+  async function submitPrompt(key: string, target: SubmitTarget): Promise<void> {
+    const sessionKey = target.session.key;
+    const entry = find(sessionKey, key);
+    if (!entry) return;
+    const requestId = entry.requestId;
+    const body = buildNativePromptBody({
+      text: entry.payload.text,
+      requestId,
+      session: target.session,
+      epoch: target.epoch,
+      generation: target.generation,
+      attachments: entry.payload.attachments,
+      references: entry.payload.references,
+      delivery: entry.payload.delivery,
+    });
+    let outcome: ReturnType<typeof receiptOutcome>;
+    try {
+      outcome = receiptOutcome(
+        await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body }),
+      );
+    } catch (err) {
+      if (definiteFailure(err)) {
+        update(sessionKey, key, { state: "failed", failure: "definite", error: errorMessage(err) });
+        throw err;
+      }
+      const stored = await lookupReceipt(sessionKey, requestId);
+      if (stored && (stored.state === "accepted" || stored.state === "uncertain")) {
+        adopt(sessionKey, key, requestId, stored);
+        return;
+      }
+      const definite = stored?.state === "failed" && !stored.unseen;
+      update(sessionKey, key, { state: "failed", failure: definite ? "definite" : "indeterminate", error: errorMessage(err) });
+      throw err;
+    }
+    if (outcome.state === "failed") {
+      update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error });
+      throw new ApiError(409, outcome.error ?? "전송하지 못했습니다.");
+    }
+    adopt(sessionKey, key, requestId, outcome);
+  }
+
+  /**
+   * Re-sends a failed bubble in place (same render key). The same request ID
+   * and body are reused unless the Daemon definitely rejected the request or
+   * never stored it (then a steer that can no longer be delivered as a steer
+   * becomes a plain prompt).
+   */
+  async function retryPrompt(key: string, target: SubmitTarget, running: boolean) {
+    const sessionKey = target.session.key;
+    const entry = find(sessionKey, key);
+    if (!entry || entry.state !== "failed") return;
+    let fresh = entry.failure !== "indeterminate";
+    if (!fresh) {
+      const stored = await lookupReceipt(sessionKey, entry.requestId);
+      if (stored && (stored.state === "accepted" || stored.state === "uncertain")) {
+        update(sessionKey, key, { seq: deps.nextSeq(), steer: running });
+        adopt(sessionKey, key, entry.requestId, stored);
+        return;
+      }
+      if (stored?.state === "failed" && !stored.unseen) fresh = true;
+      else if (stored?.unseen && entry.payload.delivery === "steer" && !running) fresh = true;
+    }
+    const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
+    update(sessionKey, key, {
+      requestId: fresh ? deps.newId() : entry.requestId,
+      state: "sending",
+      failure: undefined,
+      error: undefined,
+      stale: undefined,
+      messageId: fresh ? undefined : entry.messageId,
+      seq: deps.nextSeq(),
+      steer: running,
+      payload: { ...entry.payload, delivery },
+    });
+    await submitPrompt(key, target);
+  }
+
+  /** Resolves when background receipt polling has finished (tests). */
+  async function settled() {
+    while (background.size > 0) await Promise.all([...background]);
+  }
+
+  return {
+    read,
+    subscribe,
+    update,
+    beginPrompt,
+    submitPrompt,
+    retryPrompt,
+    discardPending,
+    wasResolved,
+    dropSession,
+    pruneSessions,
+    reconcileSessionPending,
+    settled,
   };
 }
 
-export function usePendingPrompts(sessionKey: string): SessionPending {
-  const sub = useCallback((fn: () => void) => subscribe(sessionKey, fn), [sessionKey]);
-  return useSyncExternalStore(sub, () => read(sessionKey));
-}
+const store = createPendingStore({
+  request: (url, options) => api(url, options),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  newId: newRequestID,
+  nextSeq: nextTailSeq,
+});
+
+export const {
+  beginPrompt,
+  submitPrompt,
+  retryPrompt,
+  discardPending,
+  wasResolved,
+  dropSession,
+  pruneSessions,
+  reconcileSessionPending,
+} = store;
 
 export function getPendingPrompts(sessionKey: string): SessionPending {
-  return read(sessionKey);
+  return store.read(sessionKey);
 }
 
 export function onPendingChange(sessionKey: string, fn: () => void) {
-  return subscribe(sessionKey, fn);
+  return store.subscribe(sessionKey, fn);
 }
 
-function update(sessionKey: string, key: string, patch: Partial<PendingEntry>) {
-  const cur = read(sessionKey);
-  if (!cur.pending.some((p) => p.key === key)) return;
-  write(sessionKey, { ...cur, pending: cur.pending.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
-}
-
-export function discardPending(sessionKey: string, key: string) {
-  const cur = read(sessionKey);
-  write(sessionKey, { ...cur, pending: cur.pending.filter((p) => p.key !== key) });
-}
-
-/** Resolves pending prompts against canonical history (head page). */
-export function reconcileSessionPending(sessionKey: string, canonical: Message[], expireBeforeSeq?: number) {
-  const cur = read(sessionKey);
-  if (cur.pending.length === 0) return;
-  const { remaining, aliases } = reconcilePending(cur.pending, canonical);
-  let pending = remaining;
-  if (expireBeforeSeq !== undefined) pending = expireUnmatchedCommands(pending, expireBeforeSeq);
-  if (aliases.length === 0 && pending.length === cur.pending.length) return;
-  let nextAliases = cur.aliases;
-  if (aliases.length > 0) {
-    const merged = new Map(cur.aliases);
-    for (const [id, key] of aliases) merged.set(id, key);
-    while (merged.size > ALIAS_LIMIT) merged.delete(merged.keys().next().value!);
-    nextAliases = merged;
-  }
-  write(sessionKey, { pending, aliases: nextAliases });
+export function usePendingPrompts(sessionKey: string): SessionPending {
+  const sub = useCallback((fn: () => void) => store.subscribe(sessionKey, fn), [sessionKey]);
+  return useSyncExternalStore(sub, () => store.read(sessionKey));
 }
 
 export function promptParts(payload: PromptPayload, attachmentPreview?: (index: number) => string | undefined): ConversationPart[] {
@@ -113,111 +375,4 @@ export function promptParts(payload: PromptPayload, attachmentPreview?: (index: 
     parts.push({ id: `reference-${r.kind}-${r.value}`, kind: r.kind, name: r.value });
   }
   return parts;
-}
-
-export interface SubmitTarget {
-  session: Pick<Session, "key" | "project" | "workspace">;
-  epoch: string;
-  generation: string;
-}
-
-/** Registers an instant bubble. Returns its render key. */
-export function beginPrompt(
-  sessionKey: string,
-  init: { text: string; payload: PromptPayload; parts: ConversationPart[]; steer: boolean; command: boolean; baselineUserIds: string[] },
-): string {
-  const requestId = newRequestID();
-  const key = `pending:${requestId}`;
-  const entry: PendingEntry = {
-    key,
-    requestId,
-    text: init.text,
-    parts: init.parts,
-    state: "sending",
-    matchById: !init.command,
-    baselineUserIds: init.baselineUserIds,
-    seq: nextTailSeq(),
-    steer: init.steer,
-    payload: init.payload,
-  };
-  const cur = read(sessionKey);
-  write(sessionKey, { ...cur, pending: [...cur.pending, entry] });
-  return key;
-}
-
-const RECEIPT_POLL_MS = [800, 1600, 3200, 6400, 12800];
-
-async function pollReceipt(sessionKey: string, key: string, requestId: string) {
-  for (const delay of RECEIPT_POLL_MS) {
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    const entry = read(sessionKey).pending.find((p) => p.key === key);
-    if (!entry || entry.requestId !== requestId || entry.state !== "uncertain") return;
-    try {
-      const body = await api<unknown>(
-        `/api/sessions/${encodeURIComponent(sessionKey)}/prompt-receipts/${encodeURIComponent(requestId)}`,
-      );
-      const outcome = receiptOutcome(body);
-      if (outcome.state === "uncertain") continue;
-      update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId, error: outcome.error });
-      return;
-    } catch {
-      // Keep the bubble pending; the next poll or history refresh decides.
-    }
-  }
-}
-
-/**
- * POSTs the prompt for a registered bubble and records the receipt. Throws
- * on failure after marking the bubble failed, so callers can restore drafts.
- */
-export async function submitPrompt(key: string, target: SubmitTarget): Promise<void> {
-  const sessionKey = target.session.key;
-  const entry = read(sessionKey).pending.find((p) => p.key === key);
-  if (!entry) return;
-  const body = buildNativePromptBody({
-    text: entry.payload.text,
-    requestId: entry.requestId,
-    session: target.session,
-    epoch: target.epoch,
-    generation: target.generation,
-    attachments: entry.payload.attachments,
-    references: entry.payload.references,
-    delivery: entry.payload.delivery,
-  });
-  let outcome: ReturnType<typeof receiptOutcome>;
-  try {
-    outcome = receiptOutcome(
-      await api<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body }),
-    );
-  } catch (err) {
-    const message = err instanceof ApiError ? err.message : "전송하지 못했습니다.";
-    update(sessionKey, key, { state: "failed", error: message });
-    throw err;
-  }
-  if (outcome.state === "failed") {
-    update(sessionKey, key, { state: "failed", error: outcome.error });
-    throw new ApiError(409, outcome.error ?? "전송하지 못했습니다.");
-  }
-  update(sessionKey, key, {
-    state: outcome.state,
-    messageId: outcome.messageId,
-    matchById: entry.matchById && Boolean(outcome.messageId),
-  });
-  if (outcome.state === "uncertain") void pollReceipt(sessionKey, key, entry.requestId);
-}
-
-/** Re-sends a failed bubble in place (same render key, new request ID). */
-export async function retryPrompt(key: string, target: SubmitTarget, delivery: "steer" | undefined) {
-  const sessionKey = target.session.key;
-  const entry = read(sessionKey).pending.find((p) => p.key === key);
-  if (!entry || entry.state !== "failed") return;
-  update(sessionKey, key, {
-    requestId: newRequestID(),
-    state: "sending",
-    error: undefined,
-    messageId: undefined,
-    steer: delivery === "steer",
-    payload: { ...entry.payload, delivery },
-  });
-  await submitPrompt(key, target);
 }
