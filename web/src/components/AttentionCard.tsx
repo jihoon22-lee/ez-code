@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { buildFormReply, buildPermissionReply } from "../lib/contracts";
 import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
+import { ALWAYS_CONFIRM_DELAY_MS, alwaysGrantAllowed, alwaysScope, permissionHotkey } from "../lib/permission-hotkeys";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
@@ -60,10 +61,56 @@ export function AttentionCard({
   const [values, setValues] = useState<Record<string, unknown>>(() => initialValues(item.fields));
   const [customInput, setCustomInput] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // "Always allow" saves a rule beyond this request: both the button and the
+  // A key first show the scope and wait for an explicit confirmation.
+  const [alwaysArmed, setAlwaysArmedState] = useState(false);
+  const armedAt = useRef(0);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const refocusArm = useRef(false);
+  function setAlwaysArmed(next: boolean, returnFocus = false) {
+    if (next) armedAt.current = performance.now();
+    refocusArm.current = !next && returnFocus;
+    setAlwaysArmedState(next);
+  }
+  // The confirm button shows itself unavailable for the short guard window,
+  // so a too-fast confirm is visibly not taken rather than silently dropped.
+  const [confirmReady, setConfirmReady] = useState(false);
+  useEffect(() => {
+    setConfirmReady(false);
+    if (!alwaysArmed) return;
+    const timer = window.setTimeout(() => setConfirmReady(true), ALWAYS_CONFIRM_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [alwaysArmed]);
+  useEffect(() => {
+    if (alwaysArmed || !refocusArm.current) return;
+    refocusArm.current = false;
+    cardRef.current?.querySelector<HTMLButtonElement>("[data-always-arm]")?.focus();
+  }, [alwaysArmed]);
+  // Esc while armed and focused in this card cancels only the confirmation:
+  // handled on window in the capture phase, before a surrounding dialog would
+  // close on it. Esc elsewhere (a menu, the composer popup, another dialog)
+  // is left alone.
+  useEffect(() => {
+    if (!alwaysArmed) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      if (!(e.target instanceof Node) || !cardRef.current?.contains(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setAlwaysArmed(false, true);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [alwaysArmed]);
+  function grantAlways() {
+    if (!alwaysGrantAllowed(performance.now() - armedAt.current)) return;
+    void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>);
+  }
 
   useEffect(() => {
     setValues(initialValues(item.fields));
     setCustomInput({});
+    setAlwaysArmed(false);
   }, [item.id, item.version]);
 
   const projectName = projects.find((p) => p.id === item.project)?.name ?? item.project;
@@ -133,11 +180,10 @@ export function AttentionCard({
 
   const decisions = item.decisions && item.decisions.length > 0 ? item.decisions : ["once", "always", "reject"];
 
-  // Keyboard triage shortcuts (Y = once, A = always, N = reject) for the top active permission card
+  // Keyboard triage shortcuts (Y = once, A = arm "always", N = reject) for the top active permission card
   useEffect(() => {
     if (!hotkeyEnabled || item.kind !== "permission") return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -148,24 +194,21 @@ export function AttentionCard({
       ) {
         return;
       }
-      const key = e.key.toLowerCase();
-      if (key === "y" && decisions.includes("once")) {
-        e.preventDefault();
-        void submitReply(buildPermissionReply(item, "once") as unknown as Record<string, unknown>);
-      } else if (key === "a" && decisions.includes("always")) {
-        e.preventDefault();
-        void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>);
-      } else if (key === "n" && decisions.includes("reject")) {
-        e.preventDefault();
-        void submitReply(buildPermissionReply(item, "reject") as unknown as Record<string, unknown>);
-      }
+      const action = permissionHotkey(e, decisions, alwaysArmed);
+      if (!action) return;
+      e.preventDefault();
+      if (action.kind === "arm-always") setAlwaysArmed(true);
+      else if (action.kind === "cancel-always") setAlwaysArmed(false);
+      else void submitReply(buildPermissionReply(item, action.decision) as unknown as Record<string, unknown>);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hotkeyEnabled, item, decisions, busy]);
+  }, [hotkeyEnabled, item, decisions, busy, alwaysArmed]);
+
+  const scope = alwaysScope(item);
 
   return (
-    <div className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
+    <div ref={cardRef} className="rounded-lg bg-panel border border-status-input/45 p-3.5 space-y-3 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0">
           <span className="mt-0.5 text-status-input shrink-0">
@@ -338,10 +381,12 @@ export function AttentionCard({
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={busy}
-                onClick={() => void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>)}
+                data-always-arm
+                disabled={busy || alwaysArmed}
+                aria-expanded={alwaysArmed}
+                onClick={(e) => { if (e.detail <= 1) setAlwaysArmed(true); }}
               >
-                항상 허용{item.saveResources && item.saveResources.length > 0 ? ` (${item.saveResources[0]})` : ""}
+                항상 허용…
                 {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[A]</kbd>}
               </Button>
             )}
@@ -375,6 +420,48 @@ export function AttentionCard({
           </>
         )}
       </div>
+
+      {alwaysArmed && item.kind === "permission" && (
+        <div
+          role="group"
+          aria-label="항상 허용 확인"
+          className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2.5 space-y-2"
+        >
+          <div className="text-[12px] text-text">
+            {scope.length > 0
+              ? "다음 범위의 요청은 앞으로 묻지 않고 허용됩니다."
+              : "이 종류의 요청은 앞으로 묻지 않고 허용됩니다."}
+          </div>
+          {scope.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {scope.map((pattern) => (
+                <code key={pattern} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[11.5px] font-mono text-text break-all">
+                  {pattern}
+                </code>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              autoFocus
+              disabled={busy}
+              aria-disabled={!confirmReady || undefined}
+              className={cn(!confirmReady && "opacity-60 cursor-wait")}
+              // A held key keeps repeating into the newly focused button.
+              onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
+              onClick={grantAlways}
+            >
+              <Check size={13} /> 항상 허용 저장
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAlwaysArmed(false, true)}>
+              취소
+              {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[Esc]</kbd>}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

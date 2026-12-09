@@ -7,6 +7,8 @@ import {
   Image as ImageIcon,
   ListPlus,
   Paperclip,
+  Pencil,
+  RotateCw,
   SendHorizontal,
   Sparkles,
   Square,
@@ -15,10 +17,19 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { buildQueueMutation, parseQueueResponse } from "../lib/contracts";
+import {
+  addToQueue,
+  queueNeedsPolling,
+  queueViews as buildQueueViews,
+  resolveQueueAdd,
+  settleEditRemove,
+  type QueueDeps,
+} from "../lib/queue-state";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
-import { useAppStore } from "../store/app-store";
+import { streamBus, useAppStore } from "../store/app-store";
+import { unsettledAdds, useUnsettledAdds } from "../store/unsettled-queue";
 import {
   beginPrompt,
   checkFailed,
@@ -43,6 +54,8 @@ interface AttachedFile {
   data: string; // base64
   previewUrl?: string;
 }
+
+const queueDeps: QueueDeps = { request: (url, options) => api(url, options), newId: requestId };
 
 interface WorkspaceCatalog {
   commands: { id: string; name: string; description?: string }[];
@@ -182,18 +195,59 @@ export function Composer({
 
   // Fetch queue on session change / status change / mutation
   const queueSeqRef = useRef(0);
-  const refreshQueue = useCallback(async () => {
+  // Returns the queue it read (null when the read failed).
+  const refreshQueue = useCallback(async (): Promise<QueueItem[] | null> => {
     const seq = ++queueSeqRef.current;
     try {
-      const raw = await api<unknown>(`/api/sessions/${encodeURIComponent(session.key)}/queue`);
-      if (seq !== queueSeqRef.current) return;
-      setQueue(parseQueueResponse(raw));
-    } catch { /* ignore */ }
+      const rows = parseQueueResponse(await api<unknown>(`/api/sessions/${encodeURIComponent(session.key)}/queue`));
+      if (seq === queueSeqRef.current) setQueue(rows);
+      return rows;
+    } catch {
+      return null;
+    }
   }, [session.key]);
 
   useEffect(() => {
     void refreshQueue();
-  }, [refreshQueue, session.status]);
+  }, [refreshQueue, session.status, generation, provider?.epoch]);
+
+  const queueViews = useMemo(
+    () => buildQueueViews(queue, { generation, providerEpoch: provider?.epoch, providerOnline: !offline }),
+    [queue, generation, provider?.epoch, offline],
+  );
+  // Nothing pushes queue changes: poll only while the Daemon can change them.
+  const pollQueue = queueNeedsPolling(queueViews, { running, providerOnline: !offline });
+  useEffect(() => {
+    if (!pollQueue) return;
+    const timer = window.setInterval(() => void refreshQueue(), 2500);
+    return () => window.clearInterval(timer);
+  }, [pollQueue, refreshQueue]);
+
+  // Adds whose outcome is unknown (persisted, see unsettled-queue.ts).
+  const unsettled = useUnsettledAdds(session.key);
+
+  // Settles them: queued or delivered rows disappear from this list; a
+  // provably unstored one goes back into the composer (once).
+  const settleUnsettled = useCallback(async () => {
+    const key = session.key;
+    await unsettledAdds.settle(key, (id) => resolveQueueAdd(queueDeps, key, id), (add, outcome) => {
+      if (outcome === "absent") {
+        const current = useUI.getState().drafts[key] ?? "";
+        useUI.getState().setDraft(key, current.trim() ? `${current}\n${add.text}` : add.text);
+        toast("대기열에 추가되지 않았습니다", "info", "보낸 내용을 입력창으로 되돌렸습니다.");
+      } else if (outcome === "delivered") {
+        toast("이미 전달된 메시지입니다", "info");
+      }
+    });
+    await refreshQueue();
+  }, [session.key, refreshQueue]);
+  useEffect(() => {
+    if (unsettledAdds.list(session.key).length > 0) void settleUnsettled();
+    return streamBus.onResync(() => {
+      void refreshQueue();
+      if (unsettledAdds.list(session.key).length > 0) void settleUnsettled();
+    });
+  }, [session.key, refreshQueue, settleUnsettled]);
 
   // A failed bubble restores the draft; once it is re-sent from the bubble,
   // clear what was restored if the user has not changed it.
@@ -433,30 +487,41 @@ export function Composer({
         const sentDraft = draft;
         clearDraft(session.key);
         setReferences([]);
-        try {
-          await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
-            method: "POST",
-            body: buildQueueMutation({
-              id: requestId(),
-              session,
-              epoch: provider.epoch,
-              generation,
-              action: "add",
-              text: queuedText,
-            }),
-          });
-        } catch (err) {
+        // The text goes back into the composer only when it provably was not
+        // stored; an add whose fate is unknown stays listed until settled.
+        const result = await addToQueue(queueDeps, session.key, queuedText, (id) =>
+          buildQueueMutation({ id, session, epoch: provider.epoch, generation, action: "add", text: queuedText }),
+        );
+        await refreshQueue();
+        if (result.outcome === "rejected" || result.outcome === "absent") {
           if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
           setReferences(pendingRefs);
-          throw err;
+          throw result.error;
         }
-        await refreshQueue();
         // Queued instead of re-sent: the failed bubble would be a duplicate.
         if (resend) {
           restoredRef.current = null;
           discardPending(session.key, restored.key);
         }
-        toast("대기열에 추가했습니다", "info");
+        if (result.outcome === "unknown") {
+          if (unsettledAdds.add(session.key, { id: result.id, text: queuedText, at: Date.now() })) {
+            toast("대기열 추가 결과를 확인하지 못했습니다", "error", "연결이 돌아오면 자동으로 다시 확인합니다.");
+          } else {
+            // Too many unsettled adds are already kept: the text stays with
+            // the user instead of evicting an older one.
+            if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+            setReferences(pendingRefs);
+            toast(
+              "대기열 추가 결과를 확인하지 못했습니다",
+              "error",
+              "확인 대기 항목이 너무 많아 보낸 내용을 입력창에 남겼습니다. 대기열에 이미 추가됐을 수 있으니 다시 보내기 전에 대기열을 확인하세요.",
+            );
+          }
+        } else if (result.outcome === "delivered") {
+          toast("이미 전달된 메시지입니다", "info");
+        } else {
+          toast("대기열에 추가했습니다", "info");
+        }
         return;
       }
 
@@ -511,8 +576,10 @@ export function Composer({
     }
   }
 
-  async function mutateQueueItem(item: QueueItem, action: "remove" | "up" | "down" | "resume") {
-    if (!provider) return;
+  // Returns the failure (null on success) so callers can tell a definite
+  // answer from a lost one.
+  async function mutateQueueItem(item: QueueItem, action: "remove" | "up" | "down" | "resume"): Promise<unknown | null> {
+    if (!provider) return new Error("Provider가 오프라인입니다.");
     try {
       await api(`/api/sessions/${encodeURIComponent(session.key)}/queue`, {
         method: "POST",
@@ -526,10 +593,25 @@ export function Composer({
         }),
       });
       await refreshQueue();
+      return null;
     } catch (err) {
       toast("대기열 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
       await refreshQueue();
+      return err;
     }
+  }
+
+  // Takes a queued prompt back into the composer: removed first, so the text
+  // is never both queued and in the draft.
+  // A remove that committed although its answer was lost still counts; a
+  // row the Daemon claimed or delivered never comes back (settleEditRemove).
+  async function editQueueItem(item: QueueItem) {
+    const outcome = await settleEditRemove(queueDeps, session.key, item.id, await mutateQueueItem(item, "remove"));
+    if (outcome === "delivered") toast("이미 전달된 메시지입니다", "info");
+    if (outcome !== "restore") return;
+    const current = useUI.getState().drafts[session.key] ?? "";
+    setDraft(session.key, current.trim() ? `${current}\n${item.text}` : item.text);
+    textareaRef.current?.focus();
   }
 
   const variants = session.model && provider?.variants ? provider.variants[session.model] ?? [] : [];
@@ -537,44 +619,128 @@ export function Composer({
   return (
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
       {/* Queued follow-up messages */}
-      {queue.length > 0 && (
-        <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1">
+      {(queue.length > 0 || unsettled.length > 0) && (
+        <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">
           <div className="text-[11px] font-semibold text-dim flex items-center gap-1.5">
-            <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length})
+            <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length + unsettled.length})
           </div>
-          {queue.map((q, idx) => (
-            <div key={q.id} className="flex items-center gap-1.5 text-[12px] bg-panel2/60 rounded px-2 py-1">
-              <span className="flex-1 truncate text-text">{q.text}</span>
-              {idx > 0 && (
-                <button
-                  type="button"
-                  aria-label="대기열 위로 이동"
-                  onClick={() => void mutateQueueItem(q, "up")}
-                  className="text-faint hover:text-text cursor-pointer"
+          {unsettled.map((add) => (
+            <div key={add.id} data-queue-phase="unsettled" className="rounded px-2 py-1 text-[12px] bg-warning/8 border border-warning/30">
+              <div className="flex items-center gap-1.5">
+                <span className="shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium bg-warning/15 text-warning">확인 중</span>
+                <span className="flex-1 truncate text-text" title={add.text}>{add.text}</span>
+              </div>
+              <div className="mt-0.5 pl-0.5 text-[11px] text-dim">
+                대기열에 들어갔는지 아직 확인하지 못했습니다. 다시 보내지 말고 확인을 기다리세요.
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <Button size="xs" variant="ghost" className="h-6" onClick={() => void settleUnsettled()}>
+                  <RotateCw size={11} /> 다시 확인
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="h-6 hover:text-danger"
+                  title="목록에서만 지웁니다. 이미 대기열에 들어갔다면 그대로 전송됩니다."
+                  onClick={() => unsettledAdds.remove(session.key, add.id)}
                 >
-                  <ArrowUp size={12} />
-                </button>
-              )}
-              {idx < queue.length - 1 && (
-                <button
-                  type="button"
-                  aria-label="대기열 아래로 이동"
-                  onClick={() => void mutateQueueItem(q, "down")}
-                  className="text-faint hover:text-text cursor-pointer"
-                >
-                  <ArrowDown size={12} />
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="대기열 항목 삭제"
-                onClick={() => void mutateQueueItem(q, "remove")}
-                className="text-faint hover:text-danger cursor-pointer"
-              >
-                <X size={12} />
-              </button>
+                  <X size={11} /> 지우기
+                </Button>
+              </div>
             </div>
           ))}
+          {queue.map((q, idx) => {
+            const view = queueViews[idx];
+            const movable = (other: number) => queueViews[other]?.canMove;
+            return (
+              <div
+                key={q.id}
+                data-queue-phase={view.phase}
+                data-queue-held={view.heldBack || undefined}
+                className={cn(
+                  "rounded px-2 py-1 text-[12px]",
+                  view.phase === "stopped" ? "bg-warning/8 border border-warning/30" : "bg-panel2/60",
+                )}
+              >
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium",
+                      view.phase === "stopped"
+                        ? "bg-warning/15 text-warning"
+                        : view.phase === "sending"
+                          ? "bg-accent/15 text-accent"
+                          : "bg-panel3 text-dim",
+                    )}
+                  >
+                    {view.label}
+                  </span>
+                  <span className="flex-1 truncate text-text" title={q.text}>{q.text}</span>
+                  {view.canMove && idx > 0 && movable(idx - 1) && (
+                    <button
+                      type="button"
+                      aria-label="대기열 위로 이동"
+                      onClick={() => void mutateQueueItem(q, "up")}
+                      className="text-faint hover:text-text cursor-pointer"
+                    >
+                      <ArrowUp size={12} />
+                    </button>
+                  )}
+                  {view.canMove && idx < queue.length - 1 && movable(idx + 1) && (
+                    <button
+                      type="button"
+                      aria-label="대기열 아래로 이동"
+                      onClick={() => void mutateQueueItem(q, "down")}
+                      className="text-faint hover:text-text cursor-pointer"
+                    >
+                      <ArrowDown size={12} />
+                    </button>
+                  )}
+                  {view.canEdit && view.phase !== "stopped" && (
+                    <button
+                      type="button"
+                      aria-label="대기열 항목 편집"
+                      title="입력창으로 가져오기"
+                      onClick={() => void editQueueItem(q)}
+                      className="text-faint hover:text-text cursor-pointer"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                  )}
+                  {view.canRemove && view.phase !== "stopped" && (
+                    <button
+                      type="button"
+                      aria-label="대기열 항목 삭제"
+                      onClick={() => void mutateQueueItem(q, "remove")}
+                      className="text-faint hover:text-danger cursor-pointer"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+                {view.reason && <div className="mt-0.5 pl-0.5 text-[11px] text-dim">{view.reason}</div>}
+                {view.phase === "stopped" && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {view.canResume && (
+                      <Button size="xs" variant="secondary" className="h-6" onClick={() => void mutateQueueItem(q, "resume")}>
+                        <RotateCw size={11} /> 다시 보내기
+                      </Button>
+                    )}
+                    {view.canEdit && (
+                      <Button size="xs" variant="ghost" className="h-6" onClick={() => void editQueueItem(q)}>
+                        <Pencil size={11} /> 편집
+                      </Button>
+                    )}
+                    {view.canRemove && (
+                      <Button size="xs" variant="ghost" className="h-6 hover:text-danger" onClick={() => void mutateQueueItem(q, "remove")}>
+                        <X size={11} /> 삭제
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

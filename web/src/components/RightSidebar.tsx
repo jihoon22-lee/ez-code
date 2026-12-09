@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { useDirtyEditors } from "../store/editor-buffers";
 import { getFocusedSessionKey, useUI, type RightTab } from "../store/ui-store";
 import { Select } from "../ui/primitives";
 
@@ -31,6 +32,18 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   const workspaceByProject = useUI((s) => s.workspaceByProject);
   const setProjectWorkspace = useUI((s) => s.setProjectWorkspace);
   const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
+  const unsaved = useDirtyEditors();
+  const unsavedTitle = useMemo(() => {
+    if (unsaved.length === 0) return undefined;
+    const label = (workspaceId: string) => {
+      for (const p of projects) {
+        const w = p.workspaces.find((x) => x.id === workspaceId);
+        if (w) return workspaceLabel(w, p.name);
+      }
+      return workspaceId;
+    };
+    return `저장 안 됨: ${unsaved.map((u) => `${u.path} (${label(u.workspace)})`).join(", ")}`;
+  }, [unsaved, projects]);
 
   const focusedSession = useMemo(
     () => sessions.find((s) => s.key === focusedKey),
@@ -131,24 +144,36 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
         aria-label="워크스페이스 도구"
         className="px-1.5 py-1 border-b border-border bg-panel2/40 grid grid-cols-3 sm:flex sm:items-center gap-0.5 shrink-0"
       >
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            onClick={() => setRightTab(tab.id)}
-            className={cn(
-              "inline-flex items-center justify-center gap-1 px-2 h-8 sm:h-7.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap flex-1",
-              activeTab === tab.id
-                ? "bg-panel text-text border border-border2 shadow-xs"
-                : "text-dim hover:text-text hover:bg-panel2 border border-transparent",
-            )}
-          >
-            <span className={activeTab === tab.id ? "text-accent" : "text-faint"}>{tab.icon}</span>
-            <span>{tab.label}</span>
-          </button>
-        ))}
+        {tabs.map((tab) => {
+          const dirtyFiles = tab.id === "files" && unsaved.length > 0;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-label={tab.label}
+              aria-describedby={dirtyFiles ? "files-tab-unsaved" : undefined}
+              title={dirtyFiles ? unsavedTitle : undefined}
+              aria-selected={activeTab === tab.id}
+              onClick={() => setRightTab(tab.id)}
+              className={cn(
+                "inline-flex items-center justify-center gap-1 px-2 h-8 sm:h-7.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap flex-1",
+                activeTab === tab.id
+                  ? "bg-panel text-text border border-border2 shadow-xs"
+                  : "text-dim hover:text-text hover:bg-panel2 border border-transparent",
+              )}
+            >
+              <span className={activeTab === tab.id ? "text-accent" : "text-faint"}>{tab.icon}</span>
+              <span>{tab.label}</span>
+              {dirtyFiles && (
+                <span id="files-tab-unsaved" className="inline-flex items-center gap-0.5 text-warning">
+                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warning" />
+                  <span className="sr-only">저장 안 됨 ({unsaved.length})</span>
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Inspector Panels (keep visited tabs mounted via hidden class so files/diffs/terminals survive tab switches) */}

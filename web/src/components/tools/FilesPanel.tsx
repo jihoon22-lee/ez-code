@@ -19,6 +19,7 @@ import {
 import { api, ApiError } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { streamBus } from "../../store/app-store";
+import { editorBuffers, type EditorFile } from "../../store/editor-buffers";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -37,15 +38,7 @@ interface SearchMatch {
   text?: string;
 }
 
-interface FileContent {
-  path: string;
-  content: string;
-  size: number;
-  truncated?: boolean;
-  binary?: boolean;
-  etag?: string;
-  mtime?: number;
-}
+type FileContent = EditorFile;
 
 export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId: string; mobile?: boolean; quoteSessionKey?: string }) {
   const fileTarget = useUI((s) => s.fileTarget);
@@ -56,11 +49,18 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   const [entriesByDir, setEntriesByDir] = useState<Record<string, TreeEntry[]>>({});
   const [cursorByDir, setCursorByDir] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [selectedPath, setSelectedPath] = useState("");
+  // An unsaved buffer of this workspace outlives the panel: restore it with
+  // its original baseline (no refetch, so a later save still detects an
+  // external change through the ETag). A clean selection is reloaded.
+  const [restored] = useState(() => {
+    const entry = editorBuffers.get(workspaceId);
+    return { entry, dirty: Boolean(entry?.path && entry.saved && entry.buffer !== null) };
+  });
+  const [selectedPath, setSelectedPath] = useState(restored.dirty ? restored.entry!.path : "");
   const [targetLine, setTargetLine] = useState<number | undefined>();
   const fileRequest = useRef(0);
-  const savedFile = useRef<FileContent | null>(null);
-  const [file, setFile] = useState<FileContent | null>(null);
+  const savedFile = useRef<FileContent | null>(restored.dirty ? restored.entry!.saved : null);
+  const [file, setFile] = useState<FileContent | null>(restored.dirty ? restored.entry!.saved : null);
   const [loadingFile, setLoadingFile] = useState(false);
 
   // Create / Rename / Delete state
@@ -72,8 +72,8 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   const [pendingOpen, setPendingOpen] = useState<{ path: string; line?: number } | null>(null);
 
   // Editor state: always editable for non-binary, non-truncated files (Cmd/Ctrl+S saves cleanly)
-  const [recentFiles, setRecentFiles] = useState<string[]>([]);
-  const [dirty, setDirty] = useState(false);
+  const [recentFiles, setRecentFiles] = useState<string[]>(restored.entry?.recent ?? []);
+  const [dirty, setDirty] = useState(restored.dirty);
   const [saving, setSaving] = useState(false);
 
   // Search state
@@ -157,10 +157,12 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
           if (!stillClean() || next.path !== base.path) return;
           if (next.etag === base.etag && next.size === base.size && next.content === base.content && next.binary === base.binary) return;
           savedFile.current = next;
+          editorBuffers.loaded(workspaceId, next);
           setFile(next);
         }).catch((err) => {
           if (!stillClean() || !(err instanceof ApiError) || err.status !== 404) return;
           savedFile.current = null;
+          editorBuffers.close(workspaceId);
           setFile(null);
           setSelectedPath("");
           toast(`${base.path} 파일이 삭제되었습니다`, "info");
@@ -187,6 +189,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       }
       const request = ++fileRequest.current;
       savedFile.current = null;
+      editorBuffers.select(workspaceId, path);
       setFile(null);
       setSaving(false);
       setSelectedPath(path);
@@ -201,6 +204,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
         );
         if (fileRequest.current !== request) return;
         savedFile.current = res;
+        editorBuffers.loaded(workspaceId, res);
         setFile(res);
         setDirty(false);
       } catch (err) {
@@ -213,6 +217,19 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     },
     [workspaceId, dirty, saving, selectedPath, file],
   );
+
+  // A save that finished after a remount can make the kept buffer clean.
+  useEffect(() => editorBuffers.subscribe(() => {
+    const kept = editorBuffers.get(workspaceId);
+    if (!kept?.saved || kept.buffer !== null || kept.path !== savedFile.current?.path) return;
+    savedFile.current = kept.saved;
+    setDirty(false);
+  }), [workspaceId]);
+
+  // Reload a clean restored selection once (a dirty one was restored above).
+  useEffect(() => {
+    if (!restored.dirty && restored.entry?.path) void openFile(restored.entry.path, undefined, true);
+  }, []);
 
   // Handle jump-to-file requests from chat/cards
   useEffect(() => {
@@ -326,8 +343,12 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       const initialLight = resolveLight(themeRef.current);
 
       const canEdit = !file!.binary && !file!.truncated;
+      // The unsaved buffer belongs to exactly this baseline object.
+      const kept = editorBuffers.get(workspaceId);
+      const doc = kept && kept.saved === file && kept.buffer !== null ? kept.buffer : file!.content;
+      const path = file!.path;
       const state = EditorState.create({
-        doc: file!.content,
+        doc,
         extensions: [
           lineNumbers(),
           highlightActiveLine(),
@@ -337,6 +358,8 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
           editableComp.of([EditorState.readOnly.of(!canEdit), EditorView.editable.of(canEdit)]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !suppressDirtyRef.current) {
+              // Written through on every edit so nothing is lost on unmount.
+              editorBuffers.edit(workspaceId, path, u.state.doc.toString());
               setDirty(true);
             }
           }),
@@ -381,7 +404,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       cmApiRef.current?.view.destroy();
       cmApiRef.current = null;
     };
-  }, [file]);
+  }, [file, workspaceId]);
 
   // Reconfigure theme without recreating CodeMirror!
   useEffect(() => {
@@ -399,6 +422,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
 
   const saveEditedFile = useCallback(async () => {
     const editor = cmApiRef.current;
+    // A save of an earlier mount of this panel may have completed since this
+    // one restored the buffer: the kept baseline is the current one.
+    const kept = editorBuffers.get(workspaceId);
+    if (kept?.saved && savedFile.current && kept.saved.path === savedFile.current.path) savedFile.current = kept.saved;
     const baseline = savedFile.current;
     if (!editor || !baseline || saving) return;
     const request = fileRequest.current;
@@ -412,8 +439,16 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
           body: { path: baseline.path, content: currentText, etag: baseline.etag ?? "" },
         },
       );
-      if (request !== fileRequest.current) return;
-      savedFile.current = { ...baseline, ...res, content: currentText };
+      const stored = { ...baseline, ...res, content: currentText };
+      // The panel may be gone (or on another file): still move the kept
+      // buffer onto the new baseline so a later save is not a false conflict.
+      if (request !== fileRequest.current) {
+        const kept = editorBuffers.get(workspaceId);
+        if (kept?.saved === baseline) editorBuffers.saved(workspaceId, stored, kept.buffer ?? baseline.content);
+        return;
+      }
+      savedFile.current = stored;
+      editorBuffers.saved(workspaceId, stored, editor.view.state.doc.toString());
       setDirty(editor.view.state.doc.toString() !== currentText);
       toast(`${baseline.path} 저장 완료`, "success");
     } catch (err) {
@@ -456,7 +491,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       await loadDir(parentDirOf(target));
       if (parentDirOf(target) !== "") await loadDir("");
       if (createMode === "file") {
-        await openFile(target, undefined, true);
+        await openFile(target);
       }
     } catch (err) {
       toast("생성 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -467,6 +502,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     e.preventDefault();
     if (!renameTarget || !renameTo.trim()) return;
     const to = renameTo.trim().replace(/^\/+/, "");
+    if (dirty && (renameTarget.path === selectedPath || selectedPath.startsWith(renameTarget.path + "/"))) {
+      toast("저장하지 않은 변경이 있습니다", "error", "먼저 저장하거나 되돌린 뒤 이름을 바꾸세요.");
+      return;
+    }
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/rename`, {
         method: "POST",
@@ -492,7 +531,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
         method: "DELETE",
       });
       toast(`삭제 완료: ${path}`, "info");
-      if (selectedPath === path) {
+      if (selectedPath === path || selectedPath.startsWith(path + "/")) {
         void openFile("", undefined, true);
       }
       await loadDir(parentDirOf(path));
@@ -787,6 +826,11 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                     {selectedPath}
                   </span>
                 )}
+                {dirty && (
+                  <span className="shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium bg-warning/15 text-warning">
+                    저장 안 됨
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {quoteSessionKey && (
@@ -830,6 +874,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                       variant="ghost"
                       onClick={() => {
                         setDirty(false);
+                        if (savedFile.current) editorBuffers.edit(workspaceId, savedFile.current.path, savedFile.current.content);
                         if (cmApiRef.current && savedFile.current) {
                           suppressDirtyRef.current = true;
                           try {
@@ -867,7 +912,11 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
         open={Boolean(deleteTarget)}
         onOpenChange={(o) => { if (!o) setDeleteTarget(null); }}
         title="파일 / 폴더 삭제"
-        description={`"${deleteTarget?.path ?? ""}" 항목을 워크스페이스에서 영구 삭제합니다.`}
+        description={`"${deleteTarget?.path ?? ""}" 항목을 워크스페이스에서 영구 삭제합니다.${
+          dirty && deleteTarget && (selectedPath === deleteTarget.path || selectedPath.startsWith(deleteTarget.path + "/"))
+            ? " 편집 중인 저장하지 않은 변경도 사라집니다."
+            : ""
+        }`}
         confirmLabel="삭제"
         danger
         onConfirm={confirmDelete}
@@ -877,8 +926,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
         open={Boolean(pendingOpen)}
         onOpenChange={(o) => { if (!o) setPendingOpen(null); }}
         title="저장하지 않은 변경 사항"
-        description="편집 중인 변경 내용을 저장하지 않고 다른 파일을 열까요?"
-        confirmLabel="저장 안 하고 이동"
+        description={pendingOpen?.path
+          ? `${selectedPath}의 편집 중인 변경 내용을 저장하지 않고 ${pendingOpen.path} 파일을 열까요? 저장하지 않은 변경은 사라집니다.`
+          : `${selectedPath}의 편집 중인 변경 내용을 저장하지 않고 닫을까요? 저장하지 않은 변경은 사라집니다.`}
+        confirmLabel={pendingOpen?.path ? "저장 안 하고 이동" : "저장 안 하고 닫기"}
         danger
         onConfirm={() => {
           if (!pendingOpen) return;

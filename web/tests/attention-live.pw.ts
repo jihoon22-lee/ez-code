@@ -1,18 +1,24 @@
 import { expect, test } from "@playwright/test";
 import { openPrivateBrowser } from "./private-browser";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AttentionItem, Provider } from "../src/lib/types";
 
 test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만 처리한다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_ATTENTION !== "1", "Run scripts/test-stack attention");
   test.setTimeout(120_000);
+  const shots = process.env.EZ_PHASE3_SHOTS;
+  if (shots) mkdirSync(shots, { recursive: true });
   const { root, base, post, headers } = await openPrivateBrowser(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   const { providers }: { providers: Provider[] } = await (await page.request.get(base + "/api/state")).json();
   expect(providers).toHaveLength(2);
+  const observed = (protocol: string, scenario: string) => readFileSync(join(root, "attention-model.ndjson"), "utf8").split("\n")
+    .filter(Boolean).map(s => JSON.parse(s)).filter(row => row.protocol === protocol && row.scenario === scenario &&
+      row.observation === "tool-result" && row.read).length;
   for (const provider of providers) {
     const project = await post("/api/projects", { directory: join(root, "attention-" + provider.id) });
-    for (const scenario of ["permission-once", "question-answer"]) {
+    for (const scenario of ["permission-once", "question-answer", ...(provider === providers[0] ? ["permission-always"] : [])]) {
       const title = provider.version + " " + scenario;
       const session = await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id,
         provider: provider.id, model: "fixture/local", agent: "build", title });
@@ -20,6 +26,81 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
       const pane = page.locator(`[data-session-key="${session.key}"]`);
       await pane.locator("textarea").fill(`ez attention fixture ${provider.id} ${scenario}`);
       await pane.getByRole("button", { name: "메시지 전송" }).click();
+      if (scenario === "permission-always") {
+        // "Always" is never granted by one click or one key: both arm an
+        // inline confirmation naming the saved scope.
+        const arm = pane.getByRole("button", { name: /항상 허용…/ }).first();
+        await expect(arm).toBeVisible({ timeout: 18000 });
+        await arm.click();
+        const inline = pane.getByRole("group", { name: "항상 허용 확인" });
+        await expect(inline.locator("code").first()).toBeVisible();
+        await inline.getByRole("button", { name: /취소/ }).click();
+        await expect(inline).toBeHidden();
+        const stillPending = async (label: string) => {
+          await page.waitForTimeout(700);
+          const { items: open }: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();
+          expect.soft(open.filter(i => i.session === session.key), label).toHaveLength(1);
+          expect.soft(observed(provider.id, scenario), label).toBe(0);
+        };
+        // A double-click on the arm button never lands on the grant.
+        await arm.dblclick();
+        await stillPending("double-click");
+        if (await inline.isVisible()) await inline.getByRole("button", { name: /취소/ }).click();
+        // A held Enter (auto-repeat) on the arm button never grants either.
+        await arm.focus();
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await page.keyboard.up("Enter");
+        await stillPending("held Enter");
+        if (await inline.isVisible()) await inline.getByRole("button", { name: /취소/ }).click();
+        await expect(inline).toBeHidden();
+        // Keyboard triage in the inbox (its top permission card has hotkeys).
+        const inbox = page.getByRole("dialog", { name: /요청함/ });
+        await page.getByRole("button", { name: /^요청함 \(\d+건\)$/ }).click();
+        await expect(inbox).toBeVisible();
+        const confirm = inbox.getByRole("group", { name: "항상 허용 확인" });
+        const save = confirm.getByRole("button", { name: /항상 허용 저장/ });
+        await page.keyboard.press("a");
+        await expect(save).toBeFocused();
+        if (shots) {
+          // Let the inbox finish its opening animation before the shot.
+          await page.waitForTimeout(400);
+          await page.screenshot({ path: join(shots, "desktop-always-confirm.png") });
+        }
+        // A second A never grants it; Esc cancels only the confirmation and
+        // gives focus back to the arm button.
+        await page.keyboard.press("a");
+        await page.keyboard.press("Escape");
+        await expect.soft(confirm).toBeHidden();
+        await expect.soft(inbox).toBeVisible();
+        await expect.soft(inbox.getByRole("button", { name: /항상 허용…/ }).first()).toBeFocused();
+        if (!(await inbox.isVisible())) await page.getByRole("button", { name: /^요청함 \(\d+건\)$/ }).click();
+        await page.waitForTimeout(500);
+        const pending: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();
+        expect(pending.items.filter(i => i.session === session.key)).toHaveLength(1);
+        expect(observed(provider.id, scenario)).toBe(0);
+        if (shots) {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await inbox.getByRole("button", { name: /항상 허용…/ }).first().click();
+          await expect(confirm).toBeVisible();
+          await page.screenshot({ path: join(shots, "mobile-always-confirm.png") });
+          await confirm.getByRole("button", { name: /취소/ }).click();
+          await page.setViewportSize({ width: 1440, height: 900 });
+          await expect(inbox).toBeVisible();
+        }
+        await inbox.getByRole("button", { name: /항상 허용…/ }).first().focus();
+        await page.keyboard.press("a");
+        await expect(save).toBeFocused();
+        // A deliberate second action, not the arming gesture continuing.
+        await page.waitForTimeout(500);
+        await page.keyboard.press("Enter");
+        await expect.poll(() => observed(provider.id, scenario)).toBe(1);
+        await expect(inbox.getByRole("button", { name: /항상 허용…/ })).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(inbox).toBeHidden();
+        continue;
+      }
       const answer = pane.getByRole("button", { name: scenario === "permission-once" ? /이번만 허용/ : /답변 보내기/ }).first();
       await expect(answer).toBeVisible({ timeout: 18000 });
       const { items }: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();

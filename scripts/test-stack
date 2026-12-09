@@ -129,6 +129,9 @@ run_stack() (
       ln -s "$suite/build" "$external/build"
       EZ_CODE_INSTANCE_ROOT="$external" python3 scripts/external-provider-test.py "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-v2.4.3/opencode"
       ;;
+    recovery)
+      EZ_CODE_TEST_RECOVERY=1 pnpm -C web exec playwright test recovery-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      ;;
     experience)
       EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;

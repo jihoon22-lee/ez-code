@@ -322,6 +322,20 @@ describe("pending prompt store", () => {
     expect(store.read("s1").aliases.size).toBeLessThanOrEqual(500);
   });
 
+  it("keeps a new session's failed first prompt, with its text and body, for retry", async () => {
+    // DraftSessionPane registers the bubble before the session pane mounts;
+    // a failed send must leave the prompt there, not drop it.
+    const withFile = { text: "첫 요청", attachments: [{ name: "a.png", mime: "image/png", data: "AAAA" }], references: [] };
+    const { store, calls } = harness([
+      throwing(new ApiError(502, "Daemon에 연결할 수 없습니다.")),
+      () => ({ requestID: "req1", status: "unseen" }),
+    ]);
+    const key = begin(store, { text: "첫 요청", payload: withFile });
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", text: "첫 요청", payload: withFile });
+    expect(calls[0].body).toMatchObject({ text: "첫 요청", requestId: "req1" });
+  });
+
   it("drops sessions that no longer exist", () => {
     const { store } = harness([]);
     begin(store);

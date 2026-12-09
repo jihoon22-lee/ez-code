@@ -12,7 +12,6 @@ import {
   Search,
   Settings,
   Terminal,
-  WifiOff,
   X,
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
@@ -26,6 +25,7 @@ import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
 import { PairingGate } from "./PairingGate";
+import { StreamBanner, StreamIndicator } from "./StreamStatus";
 
 const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
 const SessionWorkspace = lazy(() => import("./SessionWorkspace").then((m) => ({ default: m.SessionWorkspace })));
@@ -65,7 +65,6 @@ export function AppShell() {
   const isDesktop = useIsDesktop();
   const authState = useAppStore((s) => s.authState);
   const bootstrapError = useAppStore((s) => s.bootstrapError);
-  const connected = useAppStore((s) => s.connected);
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
   const attention = useAppStore((s) => s.attention);
@@ -309,18 +308,7 @@ export function AppShell() {
           </button>
 
           {/* Subtle Daemon live indicator dot */}
-          <span
-            title={connected ? "Daemon 실시간 연결됨" : "Daemon 재연결 중"}
-            className="inline-flex items-center gap-1.5 px-1.5 h-6 rounded-full text-[11px] text-faint"
-          >
-            <span
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                connected ? "bg-success" : "bg-danger ez-living-dot",
-              )}
-            />
-            <span className="hidden sm:inline">{connected ? "연결됨" : "재연결 중"}</span>
-          </span>
+          <StreamIndicator />
 
           {reducedMotion && (
             <span
@@ -405,15 +393,7 @@ export function AppShell() {
       </header>
 
       {/* Mobile & Desktop Offline / Reconnecting Banner */}
-      {!connected && (
-        <div
-          role="status"
-          className="px-3 py-1.5 bg-danger/12 border-b border-danger/30 text-[12px] text-danger flex items-center justify-center gap-2 shrink-0"
-        >
-          <WifiOff size={13} className="shrink-0" />
-          <span>Daemon 연결이 끊겨 재연결을 시도하고 있습니다…</span>
-        </div>
-      )}
+      <StreamBanner />
 
       {/* Main Workspace: mount EITHER Desktop 3-Pane OR Mobile layout (never duplicate!) */}
       {isDesktop ? (
