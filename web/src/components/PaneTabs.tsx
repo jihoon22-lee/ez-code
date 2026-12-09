@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { ArrowLeftRight, CornerDownRight, List, MoreHorizontal, PanelRightClose, SquareSplitHorizontal, Workflow, X, XSquare } from "lucide-react";
 import type { PaneId } from "../lib/pane-layout";
 import type { SessionForest } from "../lib/session-forest";
@@ -87,25 +87,33 @@ function OverflowList({
   count,
   items,
   className,
+  icon = <List size={13} />,
+  current,
+  header,
 }: {
   label: string;
   count: number;
   items: MenuEntry[];
   className?: string;
+  icon?: ReactNode;
+  /** Name of the entry on screen, announced with the button. */
+  current?: string;
+  header?: ReactNode;
 }) {
   return (
     <ActionMenu
+      header={header}
       trigger={
         <button
           type="button"
-          aria-label={`${label} (${count})`}
+          aria-label={`${label} (${count})${current ? ` · 현재: ${current}` : ""}`}
           title={label}
           className={cn(
             "h-7 pointer-coarse:h-10 px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11px] font-mono tabular-nums shrink-0",
             className,
           )}
         >
-          <List size={13} />
+          {icon}
           {count}
         </button>
       }
@@ -125,6 +133,7 @@ export function PaneTabStrip({
   projectNames,
   canSplit,
   splitHint,
+  place,
   onActivate,
   onClose,
   onCloseOthers,
@@ -144,6 +153,8 @@ export function PaneTabStrip({
   canSplit: boolean;
   /** Tooltip of the split button: what opens in the new pane. */
   splitHint?: string;
+  /** Where the active tab's session runs (project · workspace · provider). */
+  place?: string;
   onActivate: (entry: TabEntry) => void;
   onClose: (key: string) => void;
   onCloseOthers: (entry: TabEntry) => void;
@@ -290,6 +301,7 @@ export function PaneTabStrip({
               label: e.session.title || "제목 없는 세션",
               icon: <StatusDot session={e.session} subtreeRunning={forest.stats(e.key).running} />,
               shortcut: e.key === activeKey ? "보는 중" : undefined,
+              current: e.key === activeKey,
               onSelect: () => onActivate(e),
             }))}
           />
@@ -322,16 +334,13 @@ export function PaneTabStrip({
               </button>
             }
             items={menu}
+            header={place}
           />
         )}
       </div>
     </div>
   );
 }
-
-// Selecting a chip remounts the conversation, and the chips with it (they live
-// in its context bar). A keyboard selection hands focus to the new strip.
-let chipFocusPending = false;
 
 /**
  * Paseo-style sub-agent chips: 메인 + one chip per descendant (running first,
@@ -343,11 +352,22 @@ export function SubAgentStrip({
   forest,
   selected,
   onSelect,
+  focusIntent,
+  place,
 }: {
   root: Session;
   forest: SessionForest;
   selected: string;
   onSelect: (childKey: string | null) => void;
+  /**
+   * Owned by the pane. Selecting a chip remounts the conversation and these
+   * chips with it (they live in its context bar), so a keyboard selection
+   * leaves the chosen key here for the next strip of the same pane to focus.
+   * It is read once and cleared.
+   */
+  focusIntent?: MutableRefObject<string | null>;
+  /** Where the session runs, shown above the sub-agent list. */
+  place?: string;
 }) {
   const items = forest.descendants(root.key);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -355,17 +375,18 @@ export function SubAgentStrip({
   useEffect(() => {
     const el = scrollerRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (chipFocusPending && el) {
-      chipFocusPending = false;
-      el.focus();
+    if (focusIntent) {
+      const intent = focusIntent.current;
+      focusIntent.current = null;
+      if (intent !== null && intent === selected) el?.focus();
     }
-  }, [selected]);
+  }, [selected, focusIntent]);
   const onChipKey = (e: KeyboardEvent<HTMLElement>) => {
-    const target = e.currentTarget;
-    if (e.key === "Enter" || e.key === " ") chipFocusPending = true;
-    else if (rovingKey(e)) chipFocusPending = true;
-    // Selecting the chip that is already shown does not remount anything.
-    if (target.getAttribute("aria-selected") === "true" && !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) chipFocusPending = false;
+    let target: string | undefined;
+    if (rovingKey(e)) target = (document.activeElement as HTMLElement | null)?.dataset.subagentKey ?? "";
+    else if (e.key === "Enter" || e.key === " ") target = e.currentTarget.dataset.subagentKey ?? "";
+    // Only a selection that changes what is shown remounts the strip.
+    if (focusIntent && target !== undefined && target !== selected) focusIntent.current = target;
   };
   if (items.length === 0) return null;
   const running = items.filter((i) => isLiveRunning(i.session)).length;
@@ -378,14 +399,16 @@ export function SubAgentStrip({
         ? "bg-accent/14 border-accent/45 text-text font-medium"
         : "border-border text-dim hover:text-text hover:border-border2 hover:bg-panel2/60",
     );
+  const selectedTitle = selected ? items.find((i) => i.session.key === selected)?.session.title || "서브에이전트" : "메인";
   const summary = running ? `서브에이전트 ${items.length}개 · ${running}개 실행 중` : `서브에이전트 ${items.length}개`;
   return (
     <div className="flex items-center gap-1.5 flex-1 min-w-0">
       {/* In a narrow pane the list button carries the count. */}
-      <span className="hidden @md/pane:inline-flex items-center gap-1 text-[11px] text-faint shrink-0" title={summary} aria-label={summary}>
-        <Workflow size={12} />
-        <span className="hidden @3xl/pane:inline">서브에이전트</span>
+      <span className="hidden @md/pane:inline-flex items-center gap-1 text-[11px] text-faint shrink-0" title={summary}>
+        <Workflow size={12} aria-hidden />
+        <span className="sr-only @3xl/pane:not-sr-only">서브에이전트</span>
         <span className="tabular-nums">{items.length}</span>
+        {running > 0 && <span className="sr-only">, {running}개 실행 중</span>}
       </span>
       <div
         ref={scrollerRef}
@@ -434,20 +457,24 @@ export function SubAgentStrip({
       </div>
       {/* A narrow pane names the shown conversation and lists the rest. */}
       <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[11.5px] text-text" aria-hidden>
-        {selected ? items.find((i) => i.session.key === selected)?.session.title || "서브에이전트" : "메인"}
+        {selectedTitle}
       </span>
       <OverflowList
         label="서브에이전트 목록"
         count={items.length}
+        icon={<Workflow size={13} />}
+        current={selectedTitle}
+        header={place}
         className={edges.overflowing ? undefined : "@md/pane:hidden"}
         items={[
-          { label: "메인", icon: <StatusDot session={root} />, shortcut: !selected ? "보는 중" : undefined, onSelect: () => onSelect(null) },
+          { label: "메인", icon: <StatusDot session={root} />, shortcut: !selected ? "보는 중" : undefined, current: !selected, onSelect: () => onSelect(null) },
           ...items.map(({ session, depth }) => {
             const pending = pendingOf(session);
             return {
               label: `${depth > 1 ? "↳ " : ""}${session.title || "서브에이전트"}${pending ? ` · 응답 대기 ${pending}` : ""}`,
               icon: <StatusDot session={session} />,
               shortcut: selected === session.key ? "보는 중" : undefined,
+              current: selected === session.key,
               onSelect: () => onSelect(session.key),
             };
           }),

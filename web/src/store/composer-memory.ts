@@ -22,7 +22,20 @@ export interface ComposerMemory {
   restored: RestoredPrompt | null;
 }
 
+/** Per session: the composer itself allows 8 attachments (10 MB each). */
+export const MAX_REMEMBERED_ATTACHMENTS = 8;
+export const MAX_REMEMBERED_REFERENCES = 64;
+/** Sessions with remembered state; open ones are never evicted. */
+export const MAX_REMEMBERED_SESSIONS = 16;
+
+// Insertion order is recency: a write moves the session to the end.
 const composerMemory = new Map<string, ComposerMemory>();
+let isOpen: (key: string) => boolean = () => false;
+
+/** Tells the memory which sessions are open in a pane (never evicted). */
+export function setOpenSessionCheck(check: (key: string) => boolean) {
+  isOpen = check;
+}
 const listeners = new Map<string, Set<() => void>>();
 const EMPTY_MEMORY: ComposerMemory = { attachments: [], references: [], restored: null };
 
@@ -33,11 +46,33 @@ export function readMemory(key: string): ComposerMemory {
 /** Merges a change for one session; an entry with nothing left is dropped. */
 export function writeMemory(key: string, patch: Partial<ComposerMemory>) {
   const next = { ...readMemory(key), ...patch };
-  if (next.attachments.length === 0 && next.references.length === 0 && !next.restored) composerMemory.delete(key);
-  else composerMemory.set(key, next);
+  if (next.attachments.length > MAX_REMEMBERED_ATTACHMENTS) next.attachments = next.attachments.slice(-MAX_REMEMBERED_ATTACHMENTS);
+  if (next.references.length > MAX_REMEMBERED_REFERENCES) next.references = next.references.slice(-MAX_REMEMBERED_REFERENCES);
+  composerMemory.delete(key);
+  if (next.attachments.length > 0 || next.references.length > 0 || next.restored) composerMemory.set(key, next);
   // A send that finishes after its composer unmounted writes here; the
   // composer mounted for the same session must see it.
+  notify(key);
+  evict();
+}
+
+/** Drops a session's entry (the session was deleted). */
+export function forgetComposerMemory(key: string) {
+  if (composerMemory.delete(key)) notify(key);
+}
+
+function notify(key: string) {
   for (const fn of listeners.get(key) ?? []) fn();
+}
+
+function evict() {
+  if (composerMemory.size <= MAX_REMEMBERED_SESSIONS) return;
+  for (const key of [...composerMemory.keys()]) {
+    if (composerMemory.size <= MAX_REMEMBERED_SESSIONS) break;
+    if (isOpen(key)) continue;
+    composerMemory.delete(key);
+    notify(key);
+  }
 }
 
 export function subscribeMemory(key: string, fn: () => void): () => void {

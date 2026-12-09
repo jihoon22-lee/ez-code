@@ -24,6 +24,7 @@ const storage = vi.hoisted(() => {
 import { EMPTY_LAYOUT, normalizeLayout, openTab } from "../lib/pane-layout";
 import type { Provider, Session } from "../lib/types";
 import { useAppStore } from "./app-store";
+import { noteSessionRemoved } from "./removed-sessions";
 import { useUI } from "./ui-store";
 
 const session = (key: string, opts: Partial<Session> = {}): Session => ({
@@ -82,5 +83,22 @@ describe("pruneSessions", () => {
     useUI.setState({ layout: openTab(EMPTY_LAYOUT, "a~r", { child: "a~c" }) });
     useUI.getState().pruneSessions(["a~r", "a~c"]);
     expect(useUI.getState().layout.views).toEqual({});
+  });
+
+  it("drops a removed session's tab even when its provider has no sessions left", () => {
+    // b~1 was b's only session; the Daemon reported it removed. b now lists
+    // nothing, exactly like a provider that has not listed yet, but the
+    // remove event is definite.
+    seed([session("a~1")], ["a", "b"]);
+    useUI.setState({
+      layout: normalizeLayout({ ...EMPTY_LAYOUT, left: { tabs: ["a~1", "b~1", "b~2"], active: "b~1" } }),
+    });
+    noteSessionRemoved("b~1");
+    useUI.getState().pruneSessions(["a~1"]);
+    const l = useUI.getState().layout;
+    // b~2 is kept (b has not listed it yet); the removed b~1 is gone, so the
+    // pane's active tab is a real one.
+    expect(l.left.tabs).toEqual(["a~1", "b~2"]);
+    expect(l.left.active).not.toBe("b~1");
   });
 });

@@ -1,9 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { getPane, type PaneId } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
-import { cn } from "../lib/utils";
+import { cn, sessionPlace } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { canSplitFocused, splitCandidateKey, useUI } from "../store/ui-store";
 import { Button } from "../ui/primitives";
@@ -53,6 +53,9 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
   const sessions = useAppStore((s) => s.sessions);
   const sessionsByKey = useAppStore((s) => s.sessionsByKey);
   const projects = useAppStore((s) => s.projects);
+  const providers = useAppStore((s) => s.providers);
+  // Keyboard focus handed across the remount of the sub-agent chips.
+  const chipFocusIntent = useRef<string | null>(null);
   const activateTab = useUI((s) => s.activateTab);
   const closeTab = useUI((s) => s.closeTab);
   const closeOtherTabs = useUI((s) => s.closeOtherTabs);
@@ -82,16 +85,57 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
     return out;
   }, [layout, pane, mobile, sessionsByKey]);
 
-  const root = sessionsByKey[state.active] ?? entries.find((e) => e.pane === pane)?.session;
-  if (!root) return null;
+  // The pane shows its active tab and nothing else: SSE, the focused key and
+  // the tools all follow the active key, so a stand-in would show one
+  // session while another is subscribed.
+  const root = sessionsByKey[state.active];
+  if (!root) {
+    if (!state.active) return null;
+    return (
+      <MissingSessionPane
+        pane={pane}
+        split={split}
+        activeKey={state.active}
+        strip={
+          <PaneTabStrip
+            entries={entries}
+            activeKey={state.active}
+            pane={pane}
+            focused={focused}
+            split={split}
+            mobile={mobile}
+            forest={forest}
+            projectNames={projectNames}
+            canSplit={false}
+            onActivate={(e) => activateTab(e.pane, e.key)}
+            onClose={closeTab}
+            onCloseOthers={(e) => closeOtherTabs(e.pane, e.key)}
+            onRename={() => {}}
+            onSplit={() => {}}
+            onMove={moveTabToOtherPane}
+            onClosePane={() => closePane(pane)}
+          />
+        }
+        onClose={() => closeTab(state.active)}
+      />
+    );
+  }
   const viewKey = layout.views[root.key] ?? "";
   const child = viewKey && forest.rootOf(viewKey) === root.key ? sessionsByKey[viewKey] : undefined;
   const shown = child ?? root;
   const canSplit = !split && canSplitFocused(layout);
   const candidate = canSplit ? sessionsByKey[splitCandidateKey(layout)] : undefined;
   const splitHint = candidate ? `‘${candidate.title || "제목 없는 세션"}’ 옆에 열기` : "현재 탭을 옆 패널로 분할";
+  const place = sessionPlace(root, projects, providers);
   const chips = forest.descendants(root.key).length > 0 && (
-    <SubAgentStrip root={root} forest={forest} selected={child?.key ?? ""} onSelect={(k) => selectSubAgent(root.key, k)} />
+    <SubAgentStrip
+      root={root}
+      forest={forest}
+      selected={child?.key ?? ""}
+      onSelect={(k) => selectSubAgent(root.key, k)}
+      focusIntent={chipFocusIntent}
+      place={place}
+    />
   );
 
   const focusThis = () => {
@@ -122,6 +166,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         projectNames={projectNames}
         canSplit={canSplit}
         splitHint={splitHint}
+        place={place}
         onActivate={(e) => activateTab(e.pane, e.key)}
         onClose={closeTab}
         onCloseOthers={(e) => {
@@ -152,6 +197,39 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
             focused={focused}
           />
         </ErrorBoundary>
+      </div>
+    </div>
+  );
+}
+
+/** The active tab's session is not loaded: still loading, or removed. */
+function MissingSessionPane({
+  pane,
+  split,
+  activeKey,
+  strip,
+  onClose,
+}: {
+  pane: PaneId;
+  split: boolean;
+  activeKey: string;
+  strip: ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={split ? (pane === "left" ? "왼쪽 세션 패널" : "오른쪽 세션 패널") : "세션 패널"}
+      data-pane={pane}
+      data-missing-session={activeKey}
+      className="@container/pane relative flex flex-col h-full min-w-0 bg-bg"
+    >
+      {strip}
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-dim">
+        <p className="text-[13px]">이 탭의 세션을 불러오는 중이거나 더 이상 없습니다.</p>
+        <Button size="sm" variant="secondary" onClick={onClose}>
+          탭 닫기
+        </Button>
       </div>
     </div>
   );

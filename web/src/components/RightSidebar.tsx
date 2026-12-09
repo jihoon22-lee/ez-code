@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   FileCode2,
@@ -95,6 +95,33 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     setVisitedTabs((prev) => (prev[activeTab] ? prev : { ...prev, [activeTab]: true }));
   }, [activeTab]);
 
+  // Measured, not guessed: the row goes icon-only when its labels overflow,
+  // and back once the panel is as wide as the labels needed.
+  const tabRowRef = useRef<HTMLDivElement>(null);
+  const [compactTabs, setCompactTabs] = useState(false);
+  const labelWidthRef = useRef(0);
+  useLayoutEffect(() => {
+    const el = tabRowRef.current;
+    if (!el || mobile) {
+      setCompactTabs(false);
+      return;
+    }
+    const measure = () => {
+      setCompactTabs((compact) => {
+        if (!compact && el.scrollWidth > el.clientWidth + 1) {
+          labelWidthRef.current = el.scrollWidth;
+          return true;
+        }
+        if (compact && el.clientWidth >= labelWidthRef.current) return false;
+        return compact;
+      });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mobile, tabs.length, unsaved.length > 0]);
+
   return (
     <div className={cn("flex flex-col h-full bg-panel min-w-0", !mobile && "border-l border-border")}>
       {/* Context Header */}
@@ -139,11 +166,17 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
         )}
       </div>
 
-      {/* Compact 6-Tab Strip (fits cleanly without clipping!) */}
+      {/* Tool tabs: three columns on mobile; one row on desktop that drops to
+          icons (names stay as aria-label and tooltip) when the labels do not fit. */}
       <div
+        ref={tabRowRef}
         role="tablist"
         aria-label="워크스페이스 도구"
-        className="px-1.5 py-1 border-b border-border bg-panel2/40 grid grid-cols-3 sm:flex sm:items-center gap-0.5 shrink-0"
+        data-compact={compactTabs ? "true" : undefined}
+        className={cn(
+          "px-1.5 py-1 border-b border-border bg-panel2/40 gap-0.5 shrink-0",
+          mobile ? "grid grid-cols-3" : "flex items-center min-w-0 overflow-hidden",
+        )}
       >
         {tabs.map((tab) => {
           const dirtyFiles = tab.id === "files" && unsaved.length > 0;
@@ -154,7 +187,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
               role="tab"
               aria-label={tab.label}
               aria-describedby={dirtyFiles ? "files-tab-unsaved" : undefined}
-              title={dirtyFiles ? unsavedTitle : undefined}
+              title={dirtyFiles ? unsavedTitle : compactTabs ? tab.label : undefined}
               aria-selected={activeTab === tab.id}
               onClick={() => setRightTab(tab.id)}
               className={cn(
@@ -165,7 +198,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
               )}
             >
               <span className={activeTab === tab.id ? "text-accent" : "text-faint"}>{tab.icon}</span>
-              <span>{tab.label}</span>
+              {!compactTabs && <span>{tab.label}</span>}
               {dirtyFiles && (
                 <span id="files-tab-unsaved" className="inline-flex items-center gap-0.5 text-warning">
                   <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-warning" />

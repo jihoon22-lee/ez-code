@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { readMemory, rememberedSessionCount, subscribeMemory, writeMemory } from "./composer-memory";
+import {
+  forgetComposerMemory,
+  MAX_REMEMBERED_ATTACHMENTS,
+  MAX_REMEMBERED_SESSIONS,
+  readMemory,
+  rememberedSessionCount,
+  setOpenSessionCheck,
+  subscribeMemory,
+  writeMemory,
+} from "./composer-memory";
 
 describe("composer memory", () => {
   it("keeps attachments, references and a restored prompt per session across remounts", () => {
@@ -33,5 +42,29 @@ describe("composer memory", () => {
     stop();
     writeMemory("p~d", { attachments: [] });
     expect(seen).toBe(1);
+  });
+
+  it("is bounded per session and overall, never evicting a session open in a pane", () => {
+    const file = (id: string) => ({ id, name: id, mime: "text/plain", data: "" });
+    writeMemory("p~many", { attachments: Array.from({ length: 20 }, (_, i) => file(`f${i}`)) });
+    expect(readMemory("p~many").attachments).toHaveLength(MAX_REMEMBERED_ATTACHMENTS);
+    setOpenSessionCheck((k) => k === "p~open");
+    writeMemory("p~open", { references: [{ kind: "file", value: "a" }] });
+    for (let i = 0; i < MAX_REMEMBERED_SESSIONS + 5; i++) writeMemory(`p~s${i}`, { references: [{ kind: "file", value: "a" }] });
+    expect(rememberedSessionCount()).toBeLessThanOrEqual(MAX_REMEMBERED_SESSIONS);
+    expect(readMemory("p~open").references).toHaveLength(1);
+    expect(readMemory("p~s0").references).toHaveLength(0);
+    expect(readMemory(`p~s${MAX_REMEMBERED_SESSIONS + 4}`).references).toHaveLength(1);
+    setOpenSessionCheck(() => false);
+  });
+
+  it("forgets a deleted session and tells its composer", () => {
+    let seen = 0;
+    writeMemory("p~gone", { references: [{ kind: "file", value: "a" }] });
+    const stop = subscribeMemory("p~gone", () => seen++);
+    forgetComposerMemory("p~gone");
+    expect(readMemory("p~gone").references).toEqual([]);
+    expect(seen).toBe(1);
+    stop();
   });
 });

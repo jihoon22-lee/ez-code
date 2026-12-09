@@ -11,6 +11,7 @@ import {
   focusPane,
   moveTabToOtherPane as moveTabIn,
   openTab,
+  paneOf,
   pickSplitCandidate,
   pruneLayout,
   rehomeTabs,
@@ -25,6 +26,8 @@ import {
 import { getSessionForest } from "../lib/session-forest";
 import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { useAppStore } from "./app-store";
+import { setOpenSessionCheck } from "./composer-memory";
+import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
@@ -296,10 +299,14 @@ export const useUI = create<UIState>()(
         const { sessions, providers } = useAppStore.getState();
         // A provider whose rows have not arrived yet (for example an invalid
         // cached summary right after a Daemon restart) keeps its keys until it
-        // has listed; keys of unregistered providers are dropped.
+        // has listed; keys of unregistered providers are dropped. A key the
+        // Daemon reported removed is gone in any case, so a provider left with
+        // no sessions does not keep a ghost tab.
+        forgetRemovedSessions(known);
         const registered = new Set(providers.map((p) => p.id));
         const listed = new Set(existing.map(providerOf));
-        const exists = (k: string) => known.has(k) || (registered.has(providerOf(k)) && !listed.has(providerOf(k)));
+        const exists = (k: string) =>
+          known.has(k) || (registered.has(providerOf(k)) && !listed.has(providerOf(k)) && !wasSessionRemoved(k));
         const forest = getSessionForest(sessions);
         const pruned = retainViews(
           rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k)),
@@ -466,6 +473,13 @@ function providerOf(key: string): string {
 }
 
 /** The session "옆으로 분할" would open beside a single tab ("" when none). */
+// Composer memory never evicts a session that is open in a pane (as a tab or
+// as the sub-agent shown in one).
+setOpenSessionCheck((key) => {
+  const { layout } = useUI.getState();
+  return paneOf(layout, key) !== null || Object.values(layout.views).includes(key);
+});
+
 export function splitCandidateKey(layout: PaneLayout): string {
   return layout.left.tabs.length === 1 && !layout.right ? splitCandidate(layout) : "";
 }

@@ -3,6 +3,8 @@ import { api, ApiError } from "../lib/api";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
 import { unsettledAdds } from "./unsettled-queue";
+import { forgetComposerMemory } from "./composer-memory";
+import { noteSessionRemoved } from "./removed-sessions";
 import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
@@ -259,6 +261,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => {
       deleteCachedSessionDetail(key);
       dropPendingPrompts(key);
+      noteSessionRemoved(key);
+      forgetComposerMemory(key);
       if (!(key in s.sessionsByKey)) return s;
       const sessionsByKey = { ...s.sessionsByKey };
       delete sessionsByKey[key];
