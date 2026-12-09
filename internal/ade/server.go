@@ -194,6 +194,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.managedTrees.routes(mux)
 	s.surfaces.routes(mux)
 	s.insightRoutes(mux)
+	s.usageRoutes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
 	s.fileRoutes(mux)

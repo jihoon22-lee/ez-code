@@ -32,6 +32,9 @@ type sessionUsageSummary struct {
 	Cost         float64 `json:"cost"`
 	ContextItems int     `json:"contextItems"`
 	Updated      int64   `json:"updated"`
+	// Unavailable marks a session whose usage could not be read (offline or
+	// failed Native call), instead of reporting it as zero.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 type providerLoadSummary struct {
@@ -171,13 +174,17 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 				Status:    t.row.Status,
 				Updated:   t.row.Updated,
 			}
-			if t.p != nil {
+			if t.p == nil {
+				item.Unavailable = true
+			} else {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				item.ProviderName = t.p.Name
 				callCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 				defer cancel()
-				if raw, err := t.p.call(callCtx, "GET", t.p.sessionPath(t.row.Native), nil); err == nil {
+				raw, err := t.p.call(callCtx, "GET", t.p.sessionPath(t.row.Native), nil)
+				item.Unavailable = err != nil
+				if err == nil {
 					info := object(t.p.unwrap(raw))
 					if u := extractMessageUsage(info); u != nil {
 						item.InputTokens = u.Input
@@ -189,7 +196,7 @@ func (s *State) projectUsage(w http.ResponseWriter, r *http.Request) {
 						item.Cost = u.Cost
 					}
 				}
-				if raw, err := t.p.call(callCtx, "GET", t.p.sessionPath(t.row.Native)+"/context", nil); err == nil {
+				if raw, err := t.p.call(callCtx, "GET", t.p.sessionPath(t.row.Native)+"/context", nil); err == nil && !item.Unavailable {
 					if items := rows(t.p.unwrap(raw)); items != nil {
 						item.ContextItems = len(items)
 					}

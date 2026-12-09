@@ -423,6 +423,7 @@ type nativeModelSpeed struct {
 type nativeCatalog struct {
 	speeds         map[string]nativeModelSpeed
 	variants       map[string][]string
+	contexts       map[string]int64 // context window per model, from limit.context
 	models, agents []string
 	// listedAgents holds every agent Native lists, in any mode. Pickers offer
 	// only primary agents; an existing session may keep using its own stored
@@ -456,9 +457,13 @@ func (p *Provider) discoverChoices(ctx context.Context) (*nativeCatalog, error) 
 		options.models = prioritizeModels(options.models, "")
 	}
 	options.variants = map[string][]string{}
+	options.contexts = map[string]int64{}
 	for _, raw := range rows(p.unwrap(v)) {
 		m := object(raw)
 		key := str(m["providerID"]) + "/" + str(m["id"])
+		if limit, ok := object(m["limit"])["context"].(float64); ok && limit > 0 {
+			options.contexts[key] = int64(limit)
+		}
 		if !slices.Contains(options.models, key) {
 			continue
 		}
