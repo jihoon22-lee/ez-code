@@ -29,13 +29,13 @@ export function buildGitChangeMenu(s: GitChangeMenuState, a: GitChangeMenuAction
   return [
     { id: "diff", label: "Diff 보기", icon: <FileDiff size={ICON} />, onSelect: a.showDiff },
     { id: "open", label: "파일 열기", icon: <FileCode2 size={ICON} />, disabled: deleted, reason: "삭제된 파일입니다", onSelect: a.openFile },
-    "separator",
     {
       id: "stage",
       label: s.staged ? "스테이징 해제" : "스테이징",
       icon: s.staged ? <Minus size={ICON} /> : <Plus size={ICON} />,
       onSelect: a.toggleStage,
     },
+    "separator",
     { id: "quote", label: "대화에 인용", icon: <MessageSquareQuote size={ICON} />, disabled: !s.canQuote, reason: "대화에 넣으려면 이 작업 경로의 세션을 먼저 여세요", onSelect: a.quote },
     { id: "copy-relative", label: "상대 경로 복사", icon: <Copy size={ICON} />, onSelect: a.copyRelative },
     { id: "copy-absolute", label: "절대 경로 복사", icon: <Copy size={ICON} />, disabled: !s.workspaceDirectory, reason: "작업 경로를 확인할 수 없습니다", onSelect: a.copyAbsolute },

@@ -2,6 +2,7 @@ import { shouldRetryAtRoot } from "./terminal-state";
 import { describe, expect, it } from "vitest";
 import {
   autoDismissTargets,
+  closeOthersDescription,
   canRunInTerminal,
   dismissFailureAction,
   exitedCleanly,
@@ -118,5 +119,17 @@ describe("shouldRetryAtRoot", () => {
   });
   it("has nothing to retry without a folder", () => {
     expect(shouldRetryAtRoot("", gone)).toBe(false);
+  });
+});
+
+describe("closeOthersDescription", () => {
+  const t = (id: string, status: string): TerminalRecord => ({ id, workspace: "w", status });
+  const all = [t("a", "running"), t("b", "running"), t("c", "exited"), t("d", "running")];
+  it("names the running terminals and what ends", () => {
+    expect(closeOthersDescription(all, [all[1], all[3]])).toBe("터미널 2, 4에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+  });
+  it("mentions ended terminals only when running ones are closed too", () => {
+    expect(closeOthersDescription(all, [all[1], all[2]])).toMatch(/종료된 터미널 1개도 함께/);
+    expect(closeOthersDescription(all, [all[2]])).toBe("종료된 터미널 1개를 닫습니다.");
   });
 });

@@ -740,7 +740,7 @@ function SessionItemRow({
   const indent = Math.min(depth, MAX_INDENT_DEPTH) * INDENT_STEP;
 
   return (
-    <ContextMenuArea items={menu} header={s.title || undefined}>
+    <ContextMenuArea items={menu} header={s.title || (child ? "서브에이전트" : "제목 없는 세션")}>
     <div
       data-sidebar-session={s.key}
       style={indent ? { marginLeft: indent } : undefined}
@@ -840,7 +840,7 @@ function SessionItemRow({
           </button>
         }
         items={menu}
-        header={s.title || undefined}
+        header={s.title || (child ? "서브에이전트" : "제목 없는 세션")}
       />
     </div>
     </ContextMenuArea>

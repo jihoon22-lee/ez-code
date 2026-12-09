@@ -160,6 +160,14 @@ describe("buildSessionMenu (sidebar root)", () => {
     expect(entry(buildTabMenu(tabState({ forms: 1 }), tabActions()), "rename").reason).toMatch(/입력 양식/);
   });
 
+  it("names the action in the running reason", () => {
+    const menu = buildSessionMenu(state({ session: session({ status: "running" }) }), actions());
+    expect(entry(menu, "fork").reason).toMatch(/분기할 수 없습니다/);
+    expect(entry(menu, "rename").reason).toMatch(/이름을 바꿀 수 없습니다/);
+    expect(entry(menu, "archive").reason).toMatch(/보관할 수 없습니다/);
+    expect(entry(menu, "delete").reason).toMatch(/삭제할 수 없습니다/);
+  });
+
   it("counts only this session's pending forms", () => {
     const item = (kind: "form" | "question", sessionKey: string) => ({ kind, session: sessionKey }) as AttentionItem;
     expect(pendingFormCount([item("form", "a~1"), item("form", "a~1"), item("question", "a~1"), item("form", "a~2")], "a~1")).toBe(2);

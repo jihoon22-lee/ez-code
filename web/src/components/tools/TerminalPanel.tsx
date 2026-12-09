@@ -13,6 +13,7 @@ import { Button } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import {
   autoDismissTargets,
+  closeOthersDescription,
   canRunInTerminal,
   dismissedTerminals,
   dismissFailureAction,
@@ -787,11 +788,7 @@ export function TerminalPanel({
         open={closeOthersFor !== null}
         onOpenChange={(o) => { if (!o) setCloseOthersFor(null); }}
         title="다른 터미널 닫기"
-        description={
-          runningOthers.length > 0
-            ? `터미널 ${others.length}개를 닫습니다. 그중 ${runningOthers.length}개는 아직 실행 중이라 진행 중인 작업(서버, 빌드, 편집기 등)이 끝납니다:\n${runningOthers.map((t) => `터미널 ${terminals.indexOf(t) + 1}`).join(", ")}`
-            : `이미 종료된 터미널 ${others.length}개를 닫습니다.`
-        }
+        description={closeOthersDescription(terminals, others)}
         confirmLabel={`${others.length}개 닫기`}
         danger={runningOthers.length > 0}
         onConfirm={() => {

@@ -874,7 +874,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                           title="이름 변경"
                           aria-label={`${entry.name} 이름 변경`}
                           onClick={() => { setRenameTarget(entry); setRenameTo(entry.path); }}
-                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer"
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer pointer-coarse:hidden"
                         >
                           <Pencil size={11} />
                         </button>
@@ -883,7 +883,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                           title="삭제"
                           aria-label={`${entry.name} 삭제`}
                           onClick={() => setDeleteTarget(entry)}
-                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer"
+                          className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-danger hover:bg-danger/10 cursor-pointer pointer-coarse:hidden"
                         >
                           <Trash2 size={11} />
                         </button>
@@ -895,7 +895,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                               type="button"
                               title="더 보기"
                               aria-label={`${entry.name} 메뉴`}
-                              className="h-6 w-6 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer data-[state=open]:opacity-100"
+                              className="h-6 w-6 pointer-coarse:h-8 pointer-coarse:w-8 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer data-[state=open]:opacity-100"
                             >
                               <MoreHorizontal size={12} />
                             </button>

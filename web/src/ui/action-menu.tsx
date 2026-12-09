@@ -101,11 +101,15 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
         if (isSubmenu(node)) {
           if (flat) {
             // Touch: the entries follow under the submenu's name, one tap each.
+            // A rule above the name and an indent below it keep the group from reading as a stray heading.
             return (
               <div key={`sub-${node.label}-${idx}`}>
+                {idx > 0 && nodes[idx - 1] !== "separator" && <parts.Separator className="my-1 h-px bg-border" />}
                 <parts.Label className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-faint">{node.label}</parts.Label>
                 {node.disabled && node.reason && <div className="px-2.5 pb-1 text-[11px] text-dim">{node.reason}</div>}
-                <MenuBody parts={parts} nodes={node.items} />
+                <div className="pl-2">
+                  <MenuBody parts={parts} nodes={node.items} />
+                </div>
               </div>
             );
           }
@@ -168,7 +172,12 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
 function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
   return (
     <>
-      <parts.Label className="px-2.5 pt-1 pb-1.5 text-[11px] text-dim max-w-[280px] break-words">{header}</parts.Label>
+      <parts.Label
+        title={typeof header === "string" ? header : undefined}
+        className="px-2.5 pt-1 pb-1.5 text-[11px] text-dim max-w-[280px] break-words line-clamp-2"
+      >
+        {header}
+      </parts.Label>
       <parts.Separator className="my-1 h-px bg-border" />
     </>
   );

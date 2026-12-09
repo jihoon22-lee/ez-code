@@ -265,6 +265,8 @@ export function PaneTabStrip({
                   "mr-1 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0",
                   mobile ? "h-9 w-9" : "h-5 w-5",
                   isActive || mobile ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                  // Touch: a tab that is not active has its "…" menu (탭 닫기 is in it); two buttons would squeeze its name.
+                  !isActive && "pointer-coarse:hidden",
                 )}
               >
                 <X size={mobile ? 14 : 11} />

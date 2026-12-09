@@ -46,6 +46,15 @@ export function manageBlock(session: Session, provider: Provider | undefined): s
   return undefined;
 }
 
+type ChangeAction = "change" | "rename" | "fork" | "archive" | "delete";
+const CHANGE_VERB: Record<ChangeAction, string> = {
+  change: "바꿀",
+  rename: "이름을 바꿀",
+  fork: "분기할",
+  archive: "보관할",
+  delete: "삭제할",
+};
+
 /**
  * Why a session cannot be changed right now (renamed, branched, archived,
  * deleted). Mirrors the Daemon's `sessionIdleForChange`, which refuses these
@@ -56,9 +65,9 @@ export function manageBlock(session: Session, provider: Provider | undefined): s
  */
 export function sessionChangeBlock(
   session: Session,
-  opts: { subtreeRunning?: boolean; subtree?: boolean; forms?: number } = {},
+  opts: { subtreeRunning?: boolean; subtree?: boolean; forms?: number; action?: ChangeAction } = {},
 ): string | undefined {
-  if (isLiveRunning(session)) return "실행 중에는 바꿀 수 없습니다. 먼저 중단하세요";
+  if (isLiveRunning(session)) return `실행 중에는 ${CHANGE_VERB[opts.action ?? "change"]} 수 없습니다. 먼저 중단하세요`;
   if (opts.subtree && opts.subtreeRunning) return "서브에이전트가 실행 중입니다. 먼저 중단하세요";
   if (!session.attention.known) return "요청 상태를 확인할 수 없습니다";
   const waiting = pendingOf(session);
@@ -164,7 +173,8 @@ function collabMenu(s: SessionMenuState, a: SessionMenuActions): MenuNode {
     id: `collab-${id}`,
     label,
     disabled: Boolean(base || blocked),
-    reason: base ?? blocked,
+    // A disabled group says why once, on its own row.
+    reason: base ? undefined : blocked,
     onSelect: () => a.collaborate(id),
   });
   return {
@@ -223,7 +233,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   if (allowed.has("fork")) {
     const forkBlock =
       block ??
-      (session.readOnlyReview ? "읽기 전용 리뷰 세션은 분기할 수 없습니다" : session.archived ? "보관된 세션은 먼저 복원하세요" : sessionChangeBlock(session, { forms: s.forms }));
+      (session.readOnlyReview ? "읽기 전용 리뷰 세션은 분기할 수 없습니다" : session.archived ? "보관된 세션은 먼저 복원하세요" : sessionChangeBlock(session, { forms: s.forms, action: "fork" }));
     items.push({ id: "fork", label: "세션 분기", icon: <GitFork size={ICON} />, disabled: Boolean(forkBlock), reason: forkBlock, onSelect: a.fork });
   }
   if (!s.isChild) items.push(collabMenu(s, a));
@@ -239,7 +249,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
   items.push({ id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId });
   if (allowed.has("archive")) items.push(archiveEntry(s, a, block));
   if (allowed.has("delete")) {
-    const deleteBlock = block ?? sessionChangeBlock(session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms });
+    const deleteBlock = block ?? sessionChangeBlock(session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms, action: "delete" });
     items.push("separator", {
       id: "delete",
       label: "세션 영구 삭제",
@@ -254,14 +264,14 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
 }
 
 function renameEntry(s: { session: Session; provider?: Provider; forms?: number }, onSelect: () => void): MenuNode {
-  const reason = manageBlock(s.session, s.provider) ?? sessionChangeBlock(s.session, { forms: s.forms });
+  const reason = manageBlock(s.session, s.provider) ?? sessionChangeBlock(s.session, { forms: s.forms, action: "rename" });
   return { id: "rename", label: "이름 변경", icon: <Pencil size={ICON} />, disabled: Boolean(reason), reason, onSelect };
 }
 
 function archiveEntry(s: SessionMenuState, a: Pick<SessionMenuActions, "setArchived">, block: string | undefined): MenuNode {
   const archived = Boolean(s.session.archived);
   // Restoring is allowed while busy; archiving is not.
-  const reason = block ?? (archived ? undefined : sessionChangeBlock(s.session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms }));
+  const reason = block ?? (archived ? undefined : sessionChangeBlock(s.session, { subtreeRunning: s.subtreeRunning, subtree: true, forms: s.forms, action: "archive" }));
   return {
     id: "archive",
     label: archived ? "보관 해제" : "보관함으로 이동",
