@@ -34,10 +34,13 @@ type terminalView struct {
 	Project   string `json:"project"`
 	Workspace string `json:"workspace"`
 	Session   string `json:"session,omitempty"`
-	Status    string `json:"status"`
-	Started   int64  `json:"started"`
-	Ended     int64  `json:"ended,omitempty"`
-	ExitCode  *int   `json:"exitCode,omitempty"`
+	// Cwd is the workspace-relative directory the shell started in; "" is the
+	// workspace root. Always present so a client can tell an older Daemon.
+	Cwd      string `json:"cwd"`
+	Status   string `json:"status"`
+	Started  int64  `json:"started"`
+	Ended    int64  `json:"ended,omitempty"`
+	ExitCode *int   `json:"exitCode,omitempty"`
 }
 
 type terminalSession struct {
@@ -51,7 +54,7 @@ type terminalSession struct {
 	dismiss   bool // remove the entry once the process is reaped
 }
 
-type terminalFactory func(Workspace, uint16, uint16) (terminalProcess, error)
+type terminalFactory func(workspace Workspace, cwd string, cols, rows uint16) (terminalProcess, error)
 
 type terminalRegistry struct {
 	mu           sync.Mutex
@@ -67,7 +70,7 @@ func newTerminalRegistry(epoch string, spawn terminalFactory) *terminalRegistry 
 	return &terminalRegistry{epoch: epoch, spawn: spawn, entries: map[string]*terminalSession{}, startingByWS: map[string]int{}}
 }
 
-func (r *terminalRegistry) start(project string, workspace Workspace, session string, cols, rows uint16) (terminalView, error) {
+func (r *terminalRegistry) start(project string, workspace Workspace, session, cwd string, cols, rows uint16) (terminalView, error) {
 	r.mu.Lock()
 	if r.shutdown {
 		r.mu.Unlock()
@@ -92,7 +95,7 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session st
 	r.startingByWS[workspace.ID]++
 	r.mu.Unlock()
 
-	process, err := r.spawn(workspace, cols, rows)
+	process, err := r.spawn(workspace, cwd, cols, rows)
 
 	r.mu.Lock()
 	r.starting--
@@ -111,7 +114,7 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session st
 	}
 	id := token()[:24]
 	view := terminalView{ID: id, Epoch: r.epoch, Project: project, Workspace: workspace.ID,
-		Session: session, Status: "running", Started: time.Now().UnixMilli()}
+		Session: session, Cwd: cwd, Status: "running", Started: time.Now().UnixMilli()}
 	terminal := &terminalSession{view: view, process: process, replay: newTerminalReplay(terminalReplayCapacity),
 		wake: make(chan struct{}), done: make(chan struct{})}
 	r.entries[id] = terminal

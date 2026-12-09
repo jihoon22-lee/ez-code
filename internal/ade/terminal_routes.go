@@ -46,9 +46,14 @@ func (s *State) listTerminals(w http.ResponseWriter, r *http.Request) {
 func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Session string `json:"session"`
+		Cwd     string `json:"cwd"`
 		terminalSize
 	}
 	if !input(w, r, &in) {
+		return
+	}
+	if !validTerminalCwd(in.Cwd) {
+		http.Error(w, "터미널을 열 폴더를 확인하세요.", http.StatusBadRequest)
 		return
 	}
 	if in.terminalSize == (terminalSize{}) {
@@ -72,9 +77,17 @@ func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	view, err := s.terminals.start(project.ID, workspace, in.Session, in.Cols, in.Rows)
+	view, err := s.terminals.start(project.ID, workspace, in.Session, in.Cwd, in.Cols, in.Rows)
 	if errors.Is(err, errTerminalLimit) {
 		http.Error(w, "실행 중인 터미널을 닫은 후 다시 시도하세요.", http.StatusConflict)
+		return
+	}
+	if errors.Is(err, errTerminalCwdMissing) {
+		http.Error(w, "터미널을 열 폴더를 찾을 수 없습니다.", http.StatusNotFound)
+		return
+	}
+	if errors.Is(err, errTerminalCwd) {
+		http.Error(w, "터미널을 열 폴더를 확인하세요.", http.StatusBadRequest)
 		return
 	}
 	if err != nil {

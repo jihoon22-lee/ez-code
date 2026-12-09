@@ -75,25 +75,75 @@ const (
 	terminalStatusFD
 )
 
-func startWorkspacePTY(workspace Workspace, cols, rows uint16) (terminalProcess, error) {
+// terminalCwdLimit bounds the workspace-relative directory a terminal may
+// start in, well below the kernel's PATH_MAX.
+const terminalCwdLimit = 2048
+
+var (
+	errTerminalCwd        = errors.New("invalid terminal directory")
+	errTerminalCwdMissing = errors.New("terminal directory does not exist")
+)
+
+// validTerminalCwd accepts "" (the workspace root) or a canonical
+// workspace-relative path: "/" separators, no empty, "." or ".." segment, no
+// leading or trailing "/", valid UTF-8 without control characters.
+func validTerminalCwd(cwd string) bool {
+	return cwd == "" || len(cwd) <= terminalCwdLimit && validWorkspacePath(cwd)
+}
+
+// openTerminalDirectory resolves cwd strictly beneath root. The kernel refuses
+// any symlink, magic link, mount crossing or escape while resolving, and the
+// result is a descriptor, so a component swapped after this call cannot move
+// the shell: the helper changes into the descriptor, not into a path string.
+func openTerminalDirectory(root *os.File, cwd string) (*os.File, error) {
+	if !validTerminalCwd(cwd) || cwd == "" {
+		return nil, errTerminalCwd
+	}
+	fd, err := workspaceOpenAt(root, cwd, unix.O_PATH|unix.O_DIRECTORY)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, fmt.Errorf("%w: %w", errTerminalCwdMissing, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errTerminalCwd, err)
+	}
+	return os.NewFile(uintptr(fd), "terminal directory"), nil
+}
+
+func startWorkspacePTY(workspace Workspace, cwd string, cols, rows uint16) (terminalProcess, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	command := exec.Command(executable, "terminal-helper")
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return startWorkspacePTYCommand(workspace, cols, rows, command)
+	return startWorkspacePTYCommand(workspace, cwd, cols, rows, command)
 }
 
-func startWorkspacePTYCommand(workspace Workspace, cols, rows uint16, command *exec.Cmd) (terminalProcess, error) {
+func startWorkspacePTYCommand(workspace Workspace, cwd string, cols, rows uint16, command *exec.Cmd) (terminalProcess, error) {
 	if cols == 0 || rows == 0 {
 		return nil, errors.New("invalid terminal size")
+	}
+	if !validTerminalCwd(cwd) {
+		return nil, errTerminalCwd
 	}
 	root, err := openWorkspaceRoot(workspace.Directory)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	directory := root
+	if cwd != "" {
+		if directory, err = openTerminalDirectory(root, cwd); err != nil {
+			return nil, err
+		}
+		defer directory.Close()
+	}
+	return startTerminalInDirectory(directory, cols, rows, command)
+}
+
+// startTerminalInDirectory hands directory to the helper as its working
+// directory descriptor; it must already be resolved beneath the workspace.
+func startTerminalInDirectory(directory *os.File, cols, rows uint16, command *exec.Cmd) (terminalProcess, error) {
 	master, slave, err := openTerminalPTY(cols, rows)
 	if err != nil {
 		return nil, err
@@ -125,7 +175,7 @@ func startWorkspacePTYCommand(workspace Workspace, cols, rows uint16, command *e
 	if command.Env == nil {
 		command.Env = terminalProcessEnv()
 	}
-	command.ExtraFiles = []*os.File{slave, controlRead, root, statusWrite}
+	command.ExtraFiles = []*os.File{slave, controlRead, directory, statusWrite}
 	if err := command.Start(); err != nil {
 		return nil, err
 	}
