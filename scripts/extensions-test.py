@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import secrets
 import sys
 import tempfile
@@ -15,12 +16,14 @@ from instance import ISOLATED, ROOT, daemon_json as api, daemon_request, wait_un
 SCRIPTS = Path(__file__).resolve().parent
 FIXTURE = SCRIPTS / "mcp-fixture-server.py"
 SECRET = "fixture-secret-" + secrets.token_hex(8)
+URL_SECRET = "url-secret-" + secrets.token_hex(8)
+MASK = "•••"
 
 
 def request(method, path, body=None):
     status, data = daemon_request(path, body, method=method, timeout=60)
     text = data.decode()
-    assert SECRET not in text, f"secret leaked by {method} {path}"
+    assert SECRET not in text and URL_SECRET not in text, f"secret leaked by {method} {path}"
     return status, (json.loads(text) if text and text[0] in "[{" else text)
 
 
@@ -61,6 +64,29 @@ def restart(ident):
         status, data = request("POST", f"/api/providers/{ident}/restart", body)
     assert status == 200, (status, data)
     wait_until(lambda: provider(ident)["lifecycle"] == "running", timeout=60)
+
+
+def confirmed(method, path, body=None):
+    """Send a change that asks first while work runs; return (first 409 body, final response)."""
+    status, first = request(method, path, body)
+    assert status == 409 and first.get("confirmation") and first.get("affected"), (method, path, status, first)
+    if body is None:
+        return first, ok(method, f"{path}?confirmation={quote(first['confirmation'])}")
+    return first, ok(method, path, dict(body, confirmation=first["confirmation"]))
+
+
+def marker_processes(marker):
+    """PIDs whose command line carries marker (read-only check, nothing is signalled)."""
+    found = []
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                    if marker.encode() in handle.read():
+                        found.append(int(pid))
+            except OSError:
+                pass
+    return found
 
 
 def session_flow(item, project, workspace):
@@ -148,6 +174,22 @@ def check_provider(item):
         {"name": "broken", "definition": {"type": "local", "command": ["/nonexistent/mcp"], "environment": {"KEY": SECRET}}},
     )
     assert status == 502 and "시작할 수 없습니다" in failed, (status, failed)
+
+    # A remote URL carrying a key: the masked URL an edit form sends back keeps it.
+    stored_url = f"http://127.0.0.1:9/mcp?api_key={URL_SECRET}&region=eu"
+    created = ok("PUT", f"/api/providers/{ident}/mcp/keyed", {"type": "remote", "url": stored_url, "headers": {"Authorization": "Bearer " + SECRET}, "create": True})
+    masked = created["definition"]["url"]
+    assert MASK in masked and URL_SECRET not in masked, masked
+    status, tested = request("POST", f"/api/providers/{ident}/extensions/mcp-test", {"name": "keyed", "definition": {"type": "remote", "url": masked, "headers": {"Authorization": None}}})
+    assert status == 502, (status, tested)
+    status, listing = request("POST", f"/api/providers/{ident}/mcp/keyed/tools", {"refresh": True})
+    assert status == 502 and listing, (status, listing)
+    ok("PUT", f"/api/providers/{ident}/mcp/keyed", {"type": "remote", "url": masked, "headers": {"Authorization": None}})
+    entry = json.loads(managed.read_text())["mcp"]["servers"]["keyed"]
+    assert entry["url"] == stored_url and entry["headers"]["Authorization"] == "Bearer " + SECRET, "edit destroyed a stored secret"
+    status, moved = request("PUT", f"/api/providers/{ident}/mcp/keyed", {"type": "remote", "url": "http://127.0.0.2:9/mcp", "headers": {"Authorization": None}})
+    assert status == 400 and "다시 입력" in moved, (status, moved)
+    ok("DELETE", f"/api/providers/{ident}/mcp/keyed")
     removed = ok("DELETE", f"/api/providers/{ident}/mcp/fixture")
     assert removed["apply"]["state"] == "live", removed
     wait_until(lambda: server(workspace, ident, "fixture") is None, timeout=20, message="removed server still listed")
@@ -165,6 +207,17 @@ def check_provider(item):
     wait_status(workspace, ident, "slow", "connected")
     ok("DELETE", f"/api/providers/{ident}/mcp/slow")
     wait_until(lambda: server(workspace, ident, "slow") is None, timeout=20, message="slow server still listed")
+
+    # Removing a server that is still connecting: Native finishes the removal
+    # once the connect completes, and no server process survives.
+    marker = "ez-slow-delete-" + secrets.token_hex(4)
+    ok("PUT", f"/api/providers/{ident}/mcp/slowdel", {"type": "local", "command": [sys.executable, "-I", str(FIXTURE), "--delay", "14", marker], "create": True})
+    assert server(workspace, ident, "slowdel")["status"] == "pending"
+    removed = ok("DELETE", f"/api/providers/{ident}/mcp/slowdel")
+    assert removed["apply"]["state"] == "live", removed
+    wait_until(lambda: server(workspace, ident, "slowdel") is None and not marker_processes(marker), timeout=30, message="deleted slow server survived")
+    time.sleep(3)
+    assert server(workspace, ident, "slowdel") is None and not marker_processes(marker), "deleted slow server came back"
 
     # Skills: write, list, view, remove.
     skill = "ez-fixture-skill"
@@ -188,6 +241,8 @@ def check_provider(item):
 
     # Reload while a run is held: the run, the event stream and queued work survive.
     path, owner = session_flow(item, project, workspace)
+    ok("PUT", f"/api/providers/{ident}/mcp/held", {"type": "local", "command": [sys.executable, "-I", str(FIXTURE)], "create": True})
+    wait_status(workspace, ident, "held", "connected")
     api("/ipc/test-model/hold", method="POST")
     try:
         api(path + "/prompt", dict(**owner, text="held during reload", requestID=secrets.token_hex(16)))
@@ -201,6 +256,15 @@ def check_provider(item):
             dict(id=queued, project=owner["project"], workspace=owner["workspace"], epoch=owner["epoch"],
                  generation=owner["generation"], text="queued during reload", action="add", revision=0),
         )
+        # Replacing, turning off or removing a server while work runs asks first.
+        first, edited = confirmed("PUT", f"/api/providers/{ident}/mcp/held", {"type": "local", "command": [sys.executable, "-I", str(FIXTURE), "--edited"]})
+        assert any(a["reason"].startswith("실행 중") for a in first["affected"]), first
+        assert edited["apply"]["state"] == "live", edited
+        status, _ = request("PATCH", f"/api/providers/{ident}/mcp/held", {"enabled": False})
+        assert status == 409
+        confirmed("DELETE", f"/api/providers/{ident}/mcp/held")
+        assert "held" not in json.loads(managed.read_text())["mcp"]["servers"]
+        assert any(v["kind"] == "run" and v["status"] == "running" for v in api(path + "/execution")["items"])
         removed = ok("DELETE", f"/api/providers/{ident}/skills/{skill}")
         assert removed["apply"]["state"] == "live", "a running session alone does not defer the reload"
         assert any(v["kind"] == "run" and v["status"] == "running" for v in api(path + "/execution")["items"])
@@ -239,8 +303,19 @@ def check_external():
         },
     )
     project = api("/api/state")["projects"][0]
-    view = extensions(project["workspaces"][0]["id"], "external-readonly")
+    current = provider("external-readonly")
+    status, data = request("POST", "/api/providers/external-readonly/start", {"epoch": current["epoch"], "confirmation": ""})
+    assert status == 200, (status, data)
+    wait_until(lambda: provider("external-readonly")["lifecycle"] == "running", timeout=60, message="external provider did not start")
+    view = wait_until(
+        lambda: (lambda v: v if v["online"] and not v["incomplete"] and any(m["name"] == "mine" for m in v["mcp"]) else None)(extensions(project["workspaces"][0]["id"], "external-readonly")),
+        timeout=30,
+        message="external provider list stayed empty",
+    )
     assert not view["management"]["editable"] and view["management"]["reason"], view
+    mine = next(m for m in view["mcp"] if m["name"] == "mine")
+    assert mine["origin"] == "config" and not mine.get("editable"), mine
+    assert view["skills"] and all(not s.get("editable") for s in view["skills"]), view["skills"]
     for method, path, body in (
         ("PUT", "/mcp/mine", {"type": "local", "command": ["false"]}),
         ("PATCH", "/mcp/mine", {"enabled": False}),
@@ -250,7 +325,7 @@ def check_external():
         status, _ = request(method, "/api/providers/external-readonly" + path, body)
         assert status == 403, (method, path, status)
     assert hashlib.sha256(owned.read_bytes()).hexdigest() == before, "external config changed"
-    print("external provider is read-only and its config is untouched")
+    print("external provider lists its own servers read-only and its config is untouched (left running for the browser spec)")
 
 
 def main():

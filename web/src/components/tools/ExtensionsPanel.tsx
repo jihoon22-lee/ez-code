@@ -391,8 +391,9 @@ export function ExtensionsPanel({
           <div className="space-y-2">
             {listed.map((item) => (
               <McpServerCard
-                // A changed definition remounts the card, dropping a tool list fetched for the old one.
-                key={`${item.name}\u0000${JSON.stringify(item.definition ?? null)}`}
+                // A changed definition remounts the card, dropping a tool list fetched
+                // for the old one. Turning it on or off is not a new definition.
+                key={`${item.name}\u0000${JSON.stringify({ ...item.definition, disabled: undefined })}`}
                 item={item}
                 providerId={selectedId}
                 online={online}

@@ -161,7 +161,7 @@ export function McpServerCard({
               {!tools && !toolError && !loading && (
                 <p className="text-[11px] text-faint">{remote ? "서버에 접속해" : "서버를 잠시 실행해"} 제공하는 도구를 확인합니다.</p>
               )}
-              {toolError && <p className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[11.5px] text-danger break-words">{toolError}</p>}
+              {toolError && <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[11.5px] text-danger break-words">{toolError}</p>}
               {tools && <McpToolList tools={tools.tools} />}
               {tools?.truncated && <p className="text-[11px] text-faint">도구가 많아 일부만 표시합니다.</p>}
             </section>

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 
@@ -88,6 +88,62 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await expect(card.getByText("꺼짐")).toBeVisible({ timeout: 20000 });
   await card.getByRole("switch", { name: "fixture 켜기" }).click();
   await expect(card.getByText("연결됨")).toBeVisible({ timeout: 20000 });
+
+  const managedFile = join(root, "profiles", managed.id, "config/opencode/opencode.json");
+  const storedServer = (name: string) => JSON.parse(readFileSync(managedFile, "utf8")).mcp.servers[name];
+
+  // Editing keeps a stored environment value when its field is left empty.
+  await card.getByRole("button", { name: "편집" }).click();
+  const editDialog = page.getByRole("dialog", { name: "fixture 편집" });
+  await expect(editDialog.getByLabel("1번째 값")).toHaveAttribute("placeholder", "저장된 값 유지");
+  await editDialog.getByLabel("실행 명령").fill(`python3 -I '${fixture}' --edited`);
+  await editDialog.getByRole("button", { name: "변경 저장" }).click();
+  await expect(editDialog).toBeHidden();
+  expect(storedServer("fixture").environment.FIXTURE_TOKEN).toBe("ui-secret-value");
+  expect(storedServer("fixture").command).toContain("--edited");
+  // The card was remounted for the new definition: the old tool list is gone.
+  await expect(card.getByText("연결됨")).toBeVisible({ timeout: 25000 });
+  await card.getByRole("button", { name: /fixture/ }).first().click();
+  await expect(card.getByRole("button", { name: "도구 불러오기" })).toBeVisible();
+  await expect(card.getByText("도구 3개")).toHaveCount(0);
+
+  // A remote server whose URL carries a key: the edit form shows it masked and
+  // saving keeps the stored key; the connection test and tool list fail cleanly.
+  const keyedUrl = "http://127.0.0.1:9/mcp?api_key=ui-url-secret&region=eu";
+  await page.request.delete(`${base}/api/providers/${managed.id}/mcp/keyed`, { headers });
+  const created = await page.request.put(`${base}/api/providers/${managed.id}/mcp/keyed`, { headers, data: { type: "remote", url: keyedUrl, headers: { Authorization: "Bearer ui-header-secret" }, create: true } });
+  expect(created.ok()).toBe(true);
+  await panel.getByRole("button", { name: "확장 목록 새로고침" }).click();
+  const keyed = panel.getByTestId("mcp-keyed");
+  await expect(keyed).toBeVisible({ timeout: 20000 });
+  await keyed.getByRole("button", { name: /keyed/ }).first().click();
+  await keyed.getByRole("button", { name: "편집" }).click();
+  const keyedDialog = page.getByRole("dialog", { name: "keyed 편집" });
+  await expect(keyedDialog.getByLabel("서버 URL")).toHaveValue(/api_key=•••/);
+  await expect(keyedDialog.getByText("•••는 저장된 값입니다")).toBeVisible();
+  await expect(page.getByText("ui-url-secret")).toHaveCount(0);
+  await keyedDialog.getByRole("button", { name: "테스트" }).click();
+  const testFailure = keyedDialog.locator("section[aria-live] p.text-danger");
+  await expect(testFailure).toBeVisible({ timeout: 20000 });
+  await expect(testFailure).not.toContainText("ui-url-secret");
+  await expect(testFailure).not.toContainText("ui-header-secret");
+  await shot(page, "desktop-edit-remote-masked");
+  // Moving the server elsewhere asks for the stored values again.
+  await keyedDialog.getByLabel("서버 URL").fill("http://127.0.0.2:9/mcp?api_key=•••");
+  await expect(keyedDialog.getByText(/서버 주소가 바뀌어/).first()).toBeVisible();
+  await expect(keyedDialog.getByRole("button", { name: "변경 저장" })).toBeDisabled();
+  await keyedDialog.getByLabel("서버 URL").fill("http://127.0.0.1:9/mcp?api_key=•••&region=eu");
+  await keyedDialog.getByRole("button", { name: "변경 저장" }).click();
+  await expect(keyedDialog).toBeHidden();
+  expect(storedServer("keyed").url).toBe(keyedUrl);
+  expect(storedServer("keyed").headers.Authorization).toBe("Bearer ui-header-secret");
+  await keyed.getByRole("button", { name: "도구 불러오기" }).click();
+  await expect(keyed.getByRole("alert")).toBeVisible({ timeout: 20000 });
+  await expect(keyed.getByRole("alert")).not.toContainText("ui-url-secret");
+  await shot(page, "desktop-tool-list-error");
+  await page.request.delete(`${base}/api/providers/${managed.id}/mcp/keyed`, { headers });
+  await panel.getByRole("button", { name: "확장 목록 새로고침" }).click();
+  await expect(keyed).toHaveCount(0, { timeout: 20000 });
 
   // Deferred apply → confirmation with token → failed apply → restart. The
   // Daemon responses are stubbed; the live suite covers the real decisions.
@@ -200,16 +256,27 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   await page.getByRole("dialog", { name: /fixture 서버를 삭제할까요/ }).getByRole("button", { name: "삭제" }).click();
   await expect(panel.getByTestId("mcp-fixture")).toHaveCount(0, { timeout: 20000 });
 
-  // An externally managed provider is read-only (registered by scripts/extensions-test.py).
-  if (providers.some((p: { id: string }) => p.id === "external-readonly")) {
+  // An externally managed provider is read-only. scripts/extensions-test.py
+  // registers and starts it with its own config file; it must be here.
+  expect(providers.map((p: { id: string }) => p.id)).toContain("external-readonly");
+  const readOnly = async (shotName: string) => {
     await panel.getByRole("combobox", { name: "Provider 선택" }).selectOption("external-readonly");
     await expect(panel.getByTestId("extensions-readonly")).toBeVisible();
+    const mine = panel.getByTestId("mcp-mine");
+    await expect(mine).toBeVisible({ timeout: 20000 });
+    await expect(mine).toContainText("설정 파일");
     await expect(panel.getByRole("button", { name: "서버 추가" })).toHaveCount(0);
-    await shot(page, "mobile-read-only");
-    await page.setViewportSize({ width: 1440, height: 900 });
-    panel = await openExtensions(page, false);
-    await panel.getByRole("combobox", { name: "Provider 선택" }).selectOption("external-readonly");
-    await expect(panel.getByTestId("extensions-readonly")).toBeVisible();
-    await shot(page, "desktop-read-only");
-  }
+    await expect(mine.getByRole("switch")).toHaveCount(0);
+    await mine.getByRole("button", { name: /mine/ }).first().click();
+    await expect(mine.getByRole("button", { name: "편집" })).toHaveCount(0);
+    await expect(mine.getByRole("button", { name: "삭제" })).toHaveCount(0);
+    await shot(page, shotName);
+    await panel.getByRole("tab", { name: /스킬/ }).click();
+    await expect(panel.getByRole("button", { name: "스킬 추가" })).toHaveCount(0);
+    await panel.getByRole("tab", { name: /MCP 서버/ }).click();
+  };
+  await readOnly("mobile-read-only");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  panel = await openExtensions(page, false);
+  await readOnly("desktop-read-only");
 });
