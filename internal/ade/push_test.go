@@ -413,6 +413,15 @@ func TestPushEndpointsOutsideTestInstances(t *testing.T) {
 		"http://127.0.0.1:8080/push/x":                  false,
 		"https://[::1]/push":                            false,
 		"https://push.localhost/x":                      false,
+		// Spellings that name this host or an address without saying so.
+		"https://localhost./x":            false,
+		"https://push.localhost./x":       false,
+		"https://push.example.com./x":     false,
+		"https://0177.0.0.1/x":            false,
+		"https://0x7f.0x1/x":              false,
+		"https://push.123/x":              false,
+		"https://push..example.com/x":     false,
+		"https://push.example.xn--p1ai/x": true,
 	} {
 		if got := p.validPushEndpoint(endpoint); got != want {
 			t.Errorf("%s: %v, want %v", endpoint, got, want)
@@ -751,5 +760,113 @@ func TestProviderPushNamesTheProviderAndNothingElse(t *testing.T) {
 	name, _, _ := strings.Cut(long.Body, " · ")
 	if utf8.RuneCountInString(name) != 60 || !strings.HasSuffix(name, "…") {
 		t.Fatalf("long name %q", name)
+	}
+}
+
+// A delivery waiting out a Retry-After holds no send slot: with every slot's
+// worth of busy browsers waiting, another browser still gets its message at
+// once.
+func TestPushWaitingRetriesLeaveTheSlotsFree(t *testing.T) {
+	// Put back after the harness has stopped its deliveries (cleanups run
+	// last-in first-out), since some are still waiting when the test ends.
+	old := pushDelays
+	t.Cleanup(func() { pushDelays = old })
+	pushDelays = []time.Duration{10 * time.Millisecond, 20 * time.Millisecond}
+	h := newPushHarness(t)
+	h.call("POST", "/api/push/key", nil, 200, nil)
+	busy := make([]string, pushParallel)
+	for i := range busy {
+		busy[i] = "busy" + strconv.Itoa(i)
+		h.register(busy[i], "completed")
+		h.mock.next(busy[i], mockAnswer{status: 429, retryAfter: "2"})
+	}
+	h.p.post(turnEndPush(Session{Key: "p~first"}, false))
+	pushEventually(t, "every busy browser asked once", func() bool {
+		for _, name := range busy {
+			if len(h.mock.received(name)) != 1 {
+				return false
+			}
+		}
+		return true
+	})
+	// All of them now wait two seconds before their next attempt.
+	h.register("free", "completed")
+	start := time.Now()
+	h.p.post(turnEndPush(Session{Key: "p~second"}, false))
+	pushEventually(t, "the free browser", func() bool { return len(h.mock.received("free")) == 1 })
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("the free browser waited %v behind %d waiting retries", waited, pushParallel)
+	}
+}
+
+func TestPushRetryAfterIsCappedAndReadAsADate(t *testing.T) {
+	now := time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC)
+	for value, want := range map[string]time.Duration{
+		"":                              0,
+		"0":                             0,
+		"-3":                            0,
+		"7":                             7 * time.Second,
+		" 7 ":                           7 * time.Second,
+		"Fri, 11 Dec 2026 03:00:05 GMT": 5 * time.Second,
+		"Fri, 11 Dec 2026 02:59:00 GMT": 0,
+		"soon":                          0,
+	} {
+		if got := parseRetryAfter(value, now); got != want {
+			t.Errorf("Retry-After %q: %v, want %v", value, got, want)
+		}
+	}
+	// A long Retry-After is cut to pushMaxWait.
+	old := pushMaxWait
+	t.Cleanup(func() { pushMaxWait = old })
+	pushMaxWait = 300 * time.Millisecond
+	h := newPushHarness(t)
+	h.call("POST", "/api/push/key", nil, 200, nil)
+	h.register("slow", "completed")
+	h.mock.next("slow", mockAnswer{status: 503, retryAfter: "3600"})
+	h.p.post(turnEndPush(Session{Key: "p~one"}, false))
+	pushEventually(t, "the capped retry", func() bool { return len(h.mock.received("slow")) == 2 })
+	got := h.mock.received("slow")
+	if gap := got[1].at.Sub(got[0].at); gap < 250*time.Millisecond || gap > 3*time.Second {
+		t.Fatalf("waited %v, want about %v", gap, pushMaxWait)
+	}
+}
+
+func TestPushForgetsABrowserOn404Too(t *testing.T) {
+	h := newPushHarness(t)
+	h.call("POST", "/api/push/key", nil, 200, nil)
+	h.register("gone", "completed")
+	h.mock.next("gone", mockAnswer{status: 404})
+	h.p.post(turnEndPush(Session{Key: "p~one"}, false))
+	pushEventually(t, "the removal", func() bool { return len(h.view().Devices) == 0 })
+	time.Sleep(50 * time.Millisecond)
+	if n := len(h.mock.received("gone")); n != 1 {
+		t.Fatalf("a 404 was retried: %d requests", n)
+	}
+}
+
+func TestPushMarkersAreForgottenAfterThirtyDays(t *testing.T) {
+	h := newPushHarness(t)
+	h.call("POST", "/api/push/key", nil, 200, nil)
+	old := time.Now().Add(-(pushMarkerDays + 1) * 24 * time.Hour).UnixMilli()
+	recent := time.Now().Add(-(pushMarkerDays - 1) * 24 * time.Hour).UnixMilli()
+	for marker, at := range map[string]int64{"old": old, "recent": recent} {
+		if _, err := h.db.Exec("INSERT INTO push_sent(marker, at) VALUES(?, ?)", marker, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.open() // the Daemon starts again
+	var left []string
+	rows, err := h.db.Query("SELECT marker FROM push_sent ORDER BY marker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var marker string
+		rows.Scan(&marker)
+		left = append(left, marker)
+	}
+	if !slices.Equal(left, []string{"recent"}) {
+		t.Fatalf("markers after a restart: %v", left)
 	}
 }

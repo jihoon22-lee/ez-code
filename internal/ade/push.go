@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +39,6 @@ const (
 	pushMaxPending  = 256
 	pushParallel    = 4
 	pushAttempts    = 3
-	pushMaxWait     = time.Minute
 	pushMarkerDays  = 30
 	pushTitleRunes  = 80
 	pushBodyRunes   = 240
@@ -47,6 +47,8 @@ const (
 )
 
 var (
+	// The longest Retry-After a delivery honours before its next attempt.
+	pushMaxWait = time.Minute
 	pushTimeout = 10 * time.Second
 	pushDelays  = []time.Duration{time.Second, 4 * time.Second}
 	pushEvents  = []string{"attention", "completed", "failed", "provider"}
@@ -296,8 +298,10 @@ func pushDeviceID(endpoint string) string {
 }
 
 // validPushEndpoint accepts the push resource a browser's push service gave
-// it: an https URL on a DNS name. Test-model instances also accept a loopback
-// http service, which is how the mock push server is reached.
+// it: an https URL on a public-looking DNS name. Test-model instances also
+// accept a loopback http service, which is how the mock push server is
+// reached. A name is checked as written; one that resolves to a private
+// address is not caught here.
 func (p *pushService) validPushEndpoint(raw string) bool {
 	if raw == "" || len(raw) > 1024 || strings.ContainsAny(raw, "# \t\r\n") {
 		return false
@@ -310,9 +314,23 @@ func (p *pushService) validPushEndpoint(raw string) bool {
 	if u.Scheme == "http" && p.allowLoopback && host == "127.0.0.1" && u.Port() != "" {
 		return true
 	}
-	return u.Scheme == "https" && net.ParseIP(host) == nil && strings.Contains(host, ".") &&
-		host != "localhost" && !strings.HasSuffix(host, ".localhost")
+	if u.Scheme != "https" || net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if label == "" {
+			// An empty label, a trailing dot included ("localhost.").
+			return false
+		}
+	}
+	// The last label is a real top-level domain: letters, or an IDN in
+	// punycode. That refuses numeric spellings of addresses (0177.0.0.1,
+	// 0x7f.1) and single names.
+	return len(labels) > 1 && pushTLD.MatchString(labels[len(labels)-1])
 }
+
+var pushTLD = regexp.MustCompile(`^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$`)
 
 func decodeKey(raw string) ([]byte, error) {
 	return b64.DecodeString(strings.TrimRight(raw, "="))
