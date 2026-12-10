@@ -521,14 +521,14 @@ export const MessageTurn = memo(function MessageTurn({
           for (const s of matchedSurfaces) {
             allItems.push({
               isStep: false,
-              node: <RichCard key={s.id} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
+              node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
             });
           }
           const matchedAttention = attentionItems.filter((a) => a.call === part.call);
           for (const a of matchedAttention) {
             allItems.push({
               isStep: false,
-              node: <AttentionCard key={a.id} item={a} inline />,
+              node: <AttentionCard key={`attention:${a.id}`} item={a} inline />,
             });
           }
         }
@@ -555,7 +555,7 @@ export const MessageTurn = memo(function MessageTurn({
       if (!s.call || !attachedCalls.has(s.call)) {
         allItems.push({
           isStep: false,
-          node: <RichCard key={`unmatched-s:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
+          node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
         });
       }
     }
@@ -563,7 +563,7 @@ export const MessageTurn = memo(function MessageTurn({
       if (!a.call || !attachedCalls.has(a.call)) {
         allItems.push({
           isStep: false,
-          node: <AttentionCard key={`unmatched-a:${a.id}`} item={a} inline />,
+          node: <AttentionCard key={`attention:${a.id}`} item={a} inline />,
         });
       }
     }
