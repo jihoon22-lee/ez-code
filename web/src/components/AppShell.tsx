@@ -18,6 +18,7 @@ import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
+import { claimSessionLink, listenForSessionMessages } from "../lib/session-link";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
@@ -193,6 +194,15 @@ export function AppShell() {
     if (authState !== "authenticated" || restoreSettled.current) return;
     restoreSettled.current = true;
     useUI.getState().settleRestoredDraft(useAppStore.getState().projects);
+    // A push notification's session (?session= at start) wins over the restored screen.
+    const linked = claimSessionLink();
+    if (linked) useUI.getState().openSession(linked);
+  }, [authState]);
+
+  // A push notification clicked while this page is open: sw.js posts its session.
+  useEffect(() => {
+    if (authState !== "authenticated" || typeof navigator === "undefined") return;
+    return listenForSessionMessages(navigator.serviceWorker, (key) => useUI.getState().openSession(key));
   }, [authState]);
 
   // One multiplexed SSE stream scoped to the conversations on screen: the shown

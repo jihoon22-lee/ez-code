@@ -5,8 +5,12 @@ import { AppShell } from "./components/AppShell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installPreloadErrorHandler, showReloadOffer } from "./lib/preload-error";
 import { safeStorage } from "./lib/safe-storage";
+import { captureSessionLink } from "./lib/session-link";
 import { editorBuffers, installUnsavedChangesGuard } from "./store/editor-buffers";
 
+// A push notification's link (?session=<key>): off the address now, opened
+// once the first snapshot is in (AppShell).
+captureSessionLink(window.location, window.history);
 installUnsavedChangesGuard(window);
 // After a deploy the open page asks for chunk files that are gone.
 installPreloadErrorHandler({
