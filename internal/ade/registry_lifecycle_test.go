@@ -232,6 +232,44 @@ func TestRegistryStaysEmptyAfterUnregisteringDemoAndRestarting(t *testing.T) {
 	}
 }
 
+func TestUnregisterRollsBackWhenAStoredRowCannotBeRemoved(t *testing.T) {
+	root := t.TempDir()
+	directory := lifecycleDirectory(t, filepath.Join(root, "project"))
+	reg, _, err := openProjects(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.db.Close()
+	project, err := reg.register("kept", directory, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := project.Workspaces[0]
+	_, err = reg.db.Exec(`INSERT INTO import_workspaces VALUES(?);
+INSERT INTO session_plans(project,workspace,session,revision,items) VALUES(?,?,'v2~ses_1',1,'[]');
+CREATE TRIGGER refuse_plan_delete BEFORE DELETE ON session_plans BEGIN SELECT RAISE(ABORT,'refused'); END`, ws.ID, project.ID, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := func() (count int) {
+		t.Helper()
+		if err := reg.db.QueryRow(`SELECT (SELECT count(*) FROM projects)+(SELECT count(*) FROM workspaces)+
+(SELECT count(*) FROM import_workspaces)+(SELECT count(*) FROM session_plans)`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if err = reg.unlink(project.ID, ws); err == nil || rows() != 4 {
+		t.Fatalf("unregistering with a row that cannot be removed = %v, %d rows left of 4", err, rows())
+	}
+	if _, err = reg.db.Exec("DROP TRIGGER refuse_plan_delete"); err != nil {
+		t.Fatal(err)
+	}
+	if err = reg.unlink(project.ID, ws); err != nil || rows() != 0 {
+		t.Fatalf("unregistering = %v, %d rows left", err, rows())
+	}
+}
+
 func TestUnregisterRequiresCurrentNativeWorkAndAttentionObservations(t *testing.T) {
 	for _, protocol := range []string{"v1", "v2"} {
 		for _, tc := range []struct {

@@ -477,9 +477,17 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 			if err = unlinkImportWorkspace(tx, workspace.ID); err != nil {
 				return err
 			}
-			_, _ = tx.Exec("DELETE FROM generated_surfaces WHERE project=? AND workspace=?", id, workspace.ID)
-			_, _ = tx.Exec("DELETE FROM session_plans WHERE project=? AND workspace=?", id, workspace.ID)
-			_, _ = tx.Exec("DELETE FROM managed_worktrees WHERE project=? AND (source=? OR child=?)", id, workspace.ID, workspace.ID)
+			// A failed delete rolls the whole unregistration back rather
+			// than leave rows of a Project that is no longer registered.
+			if _, err = tx.Exec("DELETE FROM generated_surfaces WHERE project=? AND workspace=?", id, workspace.ID); err != nil {
+				return err
+			}
+			if _, err = tx.Exec("DELETE FROM session_plans WHERE project=? AND workspace=?", id, workspace.ID); err != nil {
+				return err
+			}
+			if _, err = tx.Exec("DELETE FROM managed_worktrees WHERE project=? AND (source=? OR child=?)", id, workspace.ID, workspace.ID); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {
