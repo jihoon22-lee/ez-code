@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { clickShortcutLabel } from "../src/lib/shortcuts";
 import { dockTerm, PANE_TERMS } from "../src/lib/pane-terms";
 import { CONVERSATION_TERMS } from "../src/lib/menus/conversation-menus";
+import { SESSION_CONTROL_TERMS } from "../src/lib/session-control-features";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { createNativeChild } from "./native-children";
 import { openPrivateBrowser } from "./private-browser";
@@ -334,7 +335,7 @@ for (const scheme of schemes)
   await row(a).getByRole("button", { name: "서브에이전트 1개 펼치기" }).click();
   await expect(row(kid)).toBeVisible();
   await row(kid).click({ button: "right", position: { x: 60, y: 8 } });
-  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "부모 세션으로 이동", "이름 변경", "세션 분기", CONVERSATION_TERMS.group, "세션 ID 복사", "세션 영구 삭제"]);
+  expect(await labels()).toEqual(["열기", PANE_TERMS.openBeside, "부모 세션으로 이동", "이름 변경", "세션 분기", CONVERSATION_TERMS.group, SESSION_CONTROL_TERMS.compact, "세션 ID 복사", "세션 영구 삭제"]);
   await s.shot("sidebar-subagent-menu");
   // The sub-agent's group exports the sub-agent's own conversation.
   await menu().getByRole("menuitem", { name: CONVERSATION_TERMS.group }).hover();
