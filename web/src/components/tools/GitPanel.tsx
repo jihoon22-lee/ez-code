@@ -27,6 +27,7 @@ import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
+import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
 
 interface GitChange {
   path: string;
@@ -545,10 +546,10 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
               <table className="w-full min-w-[540px] border-collapse">
                 <tbody>
                   {splitRows.map((row, idx) =>
-                    row.hunk ? (
-                      <tr key={idx} className="bg-accent/10 text-accent">
+                    row.hunk !== undefined || row.meta !== undefined ? (
+                      <tr key={idx} className={row.hunk !== undefined ? "bg-accent/10 text-accent" : "text-faint italic"}>
                         <td colSpan={4} className="px-2.5 py-0.5 whitespace-pre">
-                          {row.hunk}
+                          {row.hunk ?? row.meta}
                         </td>
                       </tr>
                     ) : (
@@ -603,6 +604,7 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
                           "px-2.5 whitespace-pre",
                           row.type === "add" && "text-success",
                           row.type === "del" && "text-danger",
+                          row.type === "meta" && "text-faint italic",
                         )}
                       >
                         {row.text}
@@ -702,79 +704,4 @@ function ChangeRow({
     </div>
     </ContextMenuArea>
   );
-}
-
-function parseUnifiedDiff(raw: string): { type: "hunk" | "add" | "del" | "ctx"; oldLine?: number; newLine?: number; text: string }[] {
-  if (!raw) return [];
-  const out: { type: "hunk" | "add" | "del" | "ctx"; oldLine?: number; newLine?: number; text: string }[] = [];
-  let oldN = 0;
-  let newN = 0;
-  for (const line of raw.split("\n")) {
-    if (
-      line.startsWith("diff --git ") ||
-      line.startsWith("index ") ||
-      line.startsWith("--- ") ||
-      line.startsWith("+++ ") ||
-      line.startsWith("new file mode") ||
-      line.startsWith("deleted file mode")
-    ) {
-      continue;
-    }
-    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
-    if (hunk) {
-      oldN = Number(hunk[1]);
-      newN = Number(hunk[2]);
-      out.push({ type: "hunk", text: line });
-      continue;
-    }
-    if (line.startsWith("+")) {
-      out.push({ type: "add", newLine: newN++, text: line });
-    } else if (line.startsWith("-")) {
-      out.push({ type: "del", oldLine: oldN++, text: line });
-    } else if (oldN > 0 || newN > 0) {
-      out.push({ type: "ctx", oldLine: oldN++, newLine: newN++, text: line });
-    }
-  }
-  return out;
-}
-
-type DiffLine = ReturnType<typeof parseUnifiedDiff>[number];
-interface SplitDiffRow {
-  hunk?: string;
-  left?: { line?: number; text: string; type: "del" | "ctx" };
-  right?: { line?: number; text: string; type: "add" | "ctx" };
-}
-
-function buildSplitDiffRows(lines: DiffLine[]): SplitDiffRow[] {
-  const rows: SplitDiffRow[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.type === "hunk") {
-      rows.push({ hunk: line.text });
-      i++;
-      continue;
-    }
-    if (line.type === "ctx") {
-      rows.push({
-        left: { line: line.oldLine, text: line.text.slice(1), type: "ctx" },
-        right: { line: line.newLine, text: line.text.slice(1), type: "ctx" },
-      });
-      i++;
-      continue;
-    }
-    // Pair consecutive deletions and additions side by side
-    const dels: DiffLine[] = [];
-    const adds: DiffLine[] = [];
-    while (i < lines.length && lines[i].type === "del") dels.push(lines[i++]);
-    while (i < lines.length && lines[i].type === "add") adds.push(lines[i++]);
-    const count = Math.max(dels.length, adds.length);
-    for (let k = 0; k < count; k++) {
-      rows.push({
-        left: dels[k] ? { line: dels[k].oldLine, text: dels[k].text.slice(1), type: "del" } : undefined,
-        right: adds[k] ? { line: adds[k].newLine, text: adds[k].text.slice(1), type: "add" } : undefined,
-      });
-    }
-  }
-  return rows;
 }
