@@ -109,6 +109,51 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102 });
   });
 
+  it("a bubble put back after a reload asks the Daemon before anything is sent", async () => {
+    // Stored before the reload: adopted, and no prompt is posted.
+    const stored = harness([() => ({ requestID: "old1", messageID: "msg_1", status: "accepted" })]);
+    const key = stored.store.restoreFailed("s1", "old1", "안녕");
+    expect(entry(stored.store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "old1", text: "안녕" });
+    // The same request is not put back twice.
+    expect(stored.store.restoreFailed("s1", "old1", "안녕")).toBe(key);
+    expect(stored.store.read("s1").pending).toHaveLength(1);
+    await stored.store.retryPrompt(key, target, false);
+    expect(stored.calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/sessions/s1/prompt-receipts/old1/abandon"]);
+    expect(entry(stored.store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "old1" });
+
+    // Never stored and now fenced: sent under a new ID.
+    const absent = harness([
+      () => ({ requestID: "old1", status: "abandoned" }),
+      () => ({ requestID: "req1", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const second = absent.store.restoreFailed("s1", "old1", "안녕");
+    await absent.store.retryPrompt(second, target, false);
+    expect(absent.calls[1].body).toMatchObject({ requestId: "req1", text: "안녕" });
+
+    // Unreadable: the same ID goes out again, so the Daemon can tell.
+    const unknown = harness([
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "old1", messageID: "msg_3", status: "accepted" }),
+    ]);
+    const third = unknown.store.restoreFailed("s1", "old1", "안녕");
+    await unknown.store.retryPrompt(third, target, false);
+    expect(unknown.calls[1].body).toMatchObject({ requestId: "old1", text: "안녕" });
+    expect(entry(unknown.store, third)).toMatchObject({ state: "accepted", requestId: "old1" });
+  });
+
+  it("an answer to the resend of a put-back bubble proves nothing about the first send", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")), // fence unreadable
+      throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")),
+      () => ({ requestID: "old1", status: "unseen" }),
+    ]);
+    const key = store.restoreFailed("s1", "old1", "안녕");
+    await expect(store.retryPrompt(key, target, false)).rejects.toBeInstanceOf(ApiError);
+    // The receipt was read, and the outcome stays open.
+    expect(calls[2]).toMatchObject({ method: "GET", url: "/api/sessions/s1/prompt-receipts/old1" });
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "old1" });
+  });
+
   it("does not treat a plain unseen read as grounds for a new ID", async () => {
     // The original POST may still be on its way to the receipt INSERT.
     const { store, calls } = harness([

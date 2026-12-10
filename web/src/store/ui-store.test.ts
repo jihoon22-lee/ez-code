@@ -132,6 +132,28 @@ describe("pruneSessions", () => {
     expect(l.left.tabs).toEqual(["a~1", "b~2"]);
     expect(l.left.active).not.toBe("b~1");
   });
+
+  it("drops the tab of the last session the Daemon removed and leaves the session view at once", () => {
+    seed([], ["a"]);
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "a~last") });
+    noteSessionRemoved("a~last");
+    useUI.getState().pruneSessions([]);
+    expect(useUI.getState().layout.left.tabs).toEqual([]);
+    expect(useUI.getState().mainView).toBe("overview");
+  });
+
+  it("drops tabs of an unregistered provider when the list is empty, keeping the others", () => {
+    seed([], ["a"]);
+    useUI.setState({ layout: normalizeLayout({ ...EMPTY_LAYOUT, left: { tabs: ["a~1", "x~1"], active: "x~1" } }) });
+    useUI.getState().pruneSessions([]);
+    expect(useUI.getState().layout.left.tabs).toEqual(["a~1"]);
+    expect(useUI.getState().mainView).toBe("session");
+    // With no tab left the session view goes too.
+    seed([], []);
+    useUI.getState().pruneSessions([]);
+    expect(useUI.getState().layout.left.tabs).toEqual([]);
+    expect(useUI.getState().mainView).toBe("overview");
+  });
 });
 
 describe("a tab whose session is not listed", () => {

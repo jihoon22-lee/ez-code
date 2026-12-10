@@ -155,6 +155,8 @@ function retainEditorWorkspaces(projects: Project[]) {
 }
 
 const attentionRequests = latestRequests();
+/** The request number of the attention answer the list shows now. */
+let attentionApplied = 0;
 
 function normalizeSession(row: Session, prev?: Session): Session {
   // The Daemon leaves these out of a row when they are false or empty
@@ -297,12 +299,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshAttention: async () => {
     // Called from the snapshot, a resync, an attention event and every reply:
-    // an older answer that lands last would bring an answered request back.
+    // an older answer that lands after a newer one was applied would bring an
+    // answered request back, so it is dropped. An older answer that lands
+    // while the newer read is still out (or after it failed) is still newer
+    // than what the list shows, so it is applied.
     const request = attentionRequests.begin();
     try {
       const res = await api<{ items?: AttentionItem[] }>("/api/attention");
-      if (!attentionRequests.isLatest(request)) return;
+      if (request < attentionApplied) return;
+      attentionApplied = request;
       set({ attention: res.items ?? [] });
+      // Answer drafts are not pruned by this list. Right after a Daemon
+      // restart it is empty until the Providers have reported, and the
+      // request a half-typed answer belongs to comes back a moment later.
     } catch {
       // Ignore transient refresh failures; SSE will retry
     }

@@ -4,7 +4,9 @@ import type { AttentionField, AttentionItem } from "../lib/types";
 // remounts whenever it scrolls out of the list, the session changes, or the
 // same request is opened from the dashboard or the inbox, so what was typed
 // lives here, like composer drafts do. Memory only; it is cleared when the
-// reply went through.
+// reply went through. A request that left the list keeps its draft until the
+// limit pushes it out: the list is empty for a moment after a Daemon restart,
+// and the request comes back.
 
 export interface AttentionDraft {
   values: Record<string, unknown>;

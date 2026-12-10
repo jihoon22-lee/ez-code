@@ -33,6 +33,7 @@ import { getSessionForest } from "../../lib/session-forest";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
 import { useToolsWorkspace } from "../../store/use-tools-workspace";
+import { keepOpenForToast } from "../../ui/dialog";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
@@ -174,6 +175,8 @@ export function CommandPalette() {
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          // Pressing a toast must not close the palette and lose the query.
+          onInteractOutside={keepOpenForToast}
           className="ez-modal-content fixed left-1/2 top-[12vh] z-50 -translate-x-1/2 w-[calc(100vw-24px)] max-w-lg rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden text-text outline-none"
         >
           <DialogPrimitive.Title className="sr-only">명령 팔레트</DialogPrimitive.Title>

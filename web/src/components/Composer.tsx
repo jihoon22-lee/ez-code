@@ -47,6 +47,7 @@ import {
   type PromptPayload,
 } from "../store/pending-prompts";
 import { readMemory, subscribeMemory, writeMemory, type AttachedFile, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
+import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
@@ -270,6 +271,11 @@ export function Composer({
         writeMemory(key, { restored });
       },
     };
+  }, [session.key]);
+  // After a reload, or in another tab, the draft may be a first prompt whose
+  // send was left open: its failed bubble and the link come back with it.
+  useEffect(() => {
+    rehydrateHeldRequest(session.key, useUI.getState().drafts[session.key] ?? "");
   }, [session.key]);
   useEffect(() => {
     return onPendingChange(session.key, () => {
@@ -892,7 +898,7 @@ export function Composer({
               .map((i) => i.getAsFile())
               .filter((f): f is File => Boolean(f));
             const paste = pasteDecision({
-              files: files.length,
+              files: files.map((f) => f.name),
               text: e.clipboardData.getData("text/plain"),
               readOnly: Boolean(session.readOnlyReview),
             });

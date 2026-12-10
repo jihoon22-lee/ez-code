@@ -195,6 +195,38 @@ export function createPendingStore(deps: PendingDeps) {
     return key;
   }
 
+  /**
+   * Puts back the bubble of a prompt whose send was left open before a reload
+   * (see store/held-requests.ts). It is failed with an unknown outcome, so a
+   * retry asks the Daemon under the same request ID before anything is sent.
+   * Returns the render key; an existing bubble of that request is kept.
+   */
+  function restoreFailed(sessionKey: string, requestId: string, text: string): string {
+    const cur = read(sessionKey);
+    const known = cur.pending.find((p) => p.requestId === requestId);
+    if (known) return known.key;
+    const key = `pending:${requestId}`;
+    const entry: PendingEntry = {
+      key,
+      requestId,
+      text,
+      parts: [],
+      state: "failed",
+      failure: "indeterminate",
+      error: "전송 결과를 확인하지 못했습니다.",
+      matchById: true,
+      baselineUserIds: [],
+      seq: deps.nextSeq(),
+      steer: false,
+      payload: { text, attachments: [], references: [] },
+      // One POST was made before the reload: an answer to the next one says
+      // nothing certain about that first one.
+      posts: 1,
+    };
+    write(sessionKey, { ...cur, pending: [...cur.pending, entry] });
+    return key;
+  }
+
   async function lookupReceipt(sessionKey: string, requestId: string) {
     try {
       return receiptOutcome(
@@ -447,6 +479,7 @@ export function createPendingStore(deps: PendingDeps) {
     subscribe,
     update,
     beginPrompt,
+    restoreFailed,
     submitPrompt,
     retryPrompt,
     checkFailed,
@@ -469,6 +502,7 @@ const store = createPendingStore({
 
 export const {
   beginPrompt,
+  restoreFailed,
   submitPrompt,
   retryPrompt,
   checkFailed,

@@ -8,6 +8,7 @@ import {
 } from "./app-store";
 import { extractFencedLangs, renderMarkdownHtml } from "../lib/markdown";
 import { beginPrompt, getPendingPrompts } from "./pending-prompts";
+import { readAttentionDraft, writeAttentionDraft } from "./attention-drafts";
 import { unsettledAdds } from "./unsettled-queue";
 
 describe("app-store v0.6.0 M2 hardening", () => {
@@ -228,6 +229,31 @@ describe("stale state in the session rows and the attention list", () => {
       answers[0](json([{ id: "q1" }]));
       await older;
       expect(useAppStore.getState().attention).toEqual([]);
+    });
+
+    const json = (items: unknown[]) => new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+    const draft = { values: { note: "쓰던 답" }, custom: {} };
+
+    it("keeps the answer draft of a request the list does not hold right now", async () => {
+      // After a Daemon restart the list is empty until the Providers report.
+      writeAttentionDraft("pv~s1|question|typing", draft);
+      vi.stubGlobal("fetch", vi.fn(async () => json([])));
+      await useAppStore.getState().refreshAttention();
+      expect(useAppStore.getState().attention).toEqual([]);
+      expect(readAttentionDraft("pv~s1|question|typing")).toEqual(draft);
+    });
+
+    it("shows an older answer when the newer read fails, instead of keeping the list stale", async () => {
+      useAppStore.setState({ attention: [] });
+      const answers: { resolve: (v: Response) => void; reject: (e: unknown) => void }[] = [];
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve, reject) => answers.push({ resolve, reject }))));
+      const older = useAppStore.getState().refreshAttention();
+      const newer = useAppStore.getState().refreshAttention();
+      answers[1].reject(new TypeError("Failed to fetch"));
+      await newer;
+      answers[0].resolve(json([{ id: "q-new", session: "pv~s1", kind: "question" }]));
+      await older;
+      expect(useAppStore.getState().attention).toEqual([{ id: "q-new", session: "pv~s1", kind: "question" }]);
     });
   });
 });

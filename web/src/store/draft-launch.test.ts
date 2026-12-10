@@ -39,6 +39,8 @@ interface Control {
   inState?: Session;
   patch?: () => Promise<void>;
   submit?: () => Promise<void>;
+  /** The bubble was already replaced by its message in the conversation. */
+  delivered?: boolean;
 }
 
 function harness(control: Control = {}) {
@@ -85,6 +87,7 @@ function harness(control: Control = {}) {
     },
     openSession: (key) => { log.push("open:" + key); },
     holdPrompt: (key, text, pending) => { held[key] = text; heldFor[key] = pending; },
+    delivered: () => control.delivered ?? false,
     releaseDraft: () => { released.count++; },
     notify: (title, kind, detail) => { toasts.push({ title, kind, detail }); },
   };
@@ -182,6 +185,15 @@ describe("launchDraft", () => {
     // The bubble is memory only; the composer draft is what a reload keeps.
     expect(h.held).toEqual({ [KEY]: "첫 요청" });
     expect(h.heldFor).toEqual({ [KEY]: "pending-1" });
+    expect(h.released.count).toBe(1);
+  });
+
+  test("a prompt whose answer was lost but whose message is in the conversation is not held", async () => {
+    const h = harness({ streamed: serverRow(), delivered: true, submit: async () => { throw new ApiError(0, "서버와 연결할 수 없습니다."); } });
+    await launchDraft(h.deps, draft);
+    // Held, it would be sent a second time from the composer.
+    expect(h.held).toEqual({});
+    expect(h.toasts).toEqual([]);
     expect(h.released.count).toBe(1);
   });
 

@@ -38,7 +38,7 @@ describe("installPreloadErrorHandler", () => {
     return { fire, reload, offer };
   }
 
-  it("claims the event (no unhandled rejection) and reloads once, remembering it", () => {
+  it("claims the event and reloads once, remembering it", () => {
     const session = memory();
     const t = setup(session);
     const event = t.fire();
@@ -48,6 +48,20 @@ describe("installPreloadErrorHandler", () => {
     t.fire();
     expect(t.reload).toHaveBeenCalledTimes(1);
     expect(t.offer).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the event uncancelled when it only offers a reload, so the failed import still rejects", () => {
+    // A cancelled event makes Vite resolve the import to undefined; the lazy
+    // panel or the editor would then fail with a TypeError instead of a chunk
+    // load error and show the wrong message.
+    const session = memory();
+    const t = setup(session);
+    t.fire();
+    const again = t.fire();
+    expect(t.offer).toHaveBeenCalledTimes(1);
+    expect(again.preventDefault).not.toHaveBeenCalled();
+    expect(setup(null).fire().preventDefault).not.toHaveBeenCalled();
+    expect(setup(memory(), true).fire().preventDefault).not.toHaveBeenCalled();
   });
 
   it("reloads again for a later deploy: only a reload within the last minute counts as just tried", () => {

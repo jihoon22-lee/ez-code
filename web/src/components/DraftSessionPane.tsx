@@ -3,13 +3,14 @@ import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } fro
 import { api, ApiError } from "../lib/api";
 import { mergeDraft } from "../lib/draft-merge";
 import { holdPrompt } from "../lib/held-prompt";
+import { followHeldRequest } from "../store/held-requests";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
 import { isImeEnter } from "../lib/shortcuts";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { readMemory, writeMemory } from "../store/composer-memory";
 import { launchDraft } from "../store/draft-launch";
-import { beginPrompt, submitPrompt } from "../store/pending-prompts";
+import { beginPrompt, submitPrompt, wasResolved } from "../store/pending-prompts";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
@@ -162,7 +163,7 @@ export function DraftSessionPane() {
           beginPrompt,
           submitPrompt,
           openSession,
-          holdPrompt: (key, held, pendingKey) =>
+          holdPrompt: (key, held, pendingKey) => {
             holdPrompt(
               {
                 draft: (k) => useUI.getState().drafts[k] ?? "",
@@ -173,7 +174,15 @@ export function DraftSessionPane() {
               key,
               held,
               pendingKey,
-            ),
+            );
+            // Linked to its failed bubble: the request ID is stored with the
+            // draft, so a reload cannot send the prompt a second time.
+            const restored = readMemory(key).restored;
+            if (pendingKey && restored?.key === pendingKey) {
+              followHeldRequest(key, pendingKey, restored.draft, useUI.getState().drafts[key] ?? "");
+            }
+          },
+          delivered: wasResolved,
           releaseDraft: () => writeDraft(useUI, launchedKey, ""),
           notify: toast,
         },

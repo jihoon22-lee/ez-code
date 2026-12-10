@@ -30,6 +30,8 @@ export interface DraftLaunchDeps {
    * key of its failed bubble when there is one (see lib/held-prompt.ts).
    */
   holdPrompt: (sessionKey: string, text: string, pendingKey?: string) => void;
+  /** True when the bubble was replaced by its message in the conversation. */
+  delivered: (sessionKey: string, pendingKey: string) => boolean;
   /**
    * Clears the text kept on the new-session screen. Called only once the
    * session holds the first prompt: sent, or put into its composer.
@@ -145,9 +147,18 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
     // The bubble carries the failure and its retry. Nothing here marked the
     // session as running, so a prompt that never started leaves it idle.
     // The composer keeps the text too, linked to the bubble so that sending
-    // it retries the same request instead of sending the prompt twice.
-    deps.holdPrompt(key, prompt, pending);
-    deps.notify("프롬프트 전송 실패", "error", reason(err) || undefined);
+    // it retries the same request instead of sending the prompt twice. The
+    // caller stores the request ID with the draft while the outcome is open,
+    // so the link holds after a reload as well (store/held-requests.ts).
+    //
+    // An answer can be lost while the prompt itself arrived, and the
+    // conversation may show its message before the failure is reported
+    // here. Then there is nothing to hold: text left in the composer would
+    // be sent a second time.
+    if (!deps.delivered(key, pending)) {
+      deps.holdPrompt(key, prompt, pending);
+      deps.notify("프롬프트 전송 실패", "error", reason(err) || undefined);
+    }
   }
   deps.releaseDraft();
   return key;

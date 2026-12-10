@@ -201,20 +201,70 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
     await expect(page.locator(`[data-session-key="${key}"] [data-pending="failed"]`)).toHaveCount(0);
   });
 
-  await test.step("첫 프롬프트가 실패한 뒤 새로고침해도 세션 입력창에 남는다", async () => {
+  await test.step("첫 프롬프트가 실패한 뒤 새로고침해도 세션 입력창에 남고, 보내면 한 번만 전달된다", async () => {
+    const text = "새로고침 뒤 다시 보낼 요청";
     const draft = await openNewSession(page, project);
     await expect(draft).toHaveValue("");
-    await draft.fill("새로고침 뒤 다시 보낼 요청");
+    await draft.fill(text);
     await page.route(FAILING_PROMPT, (route) =>
       route.fulfill({ status: 503, contentType: "text/plain", body: "전송 상태를 저장하거나 확인할 수 없습니다." }));
     await draft.press("Enter");
-    const failed = page.locator('[data-pending="failed"]').filter({ hasText: "새로고침 뒤 다시 보낼 요청" });
+    const failed = page.locator('[data-pending="failed"]').filter({ hasText: text });
     await expect(failed).toBeVisible();
     const key = await page.locator("[data-session-key]").filter({ has: failed }).getAttribute("data-session-key");
     await page.unroute(FAILING_PROMPT);
-    // The failed bubble is memory only; the composer draft is what a reload keeps.
+    // The draft is what a reload keeps. The request ID is kept with it, so
+    // the failed bubble is back too and the composer is still linked to it.
     await page.reload();
     const reopened = await openSession(page, key!);
-    await expect(reopened.locator("textarea")).toHaveValue("새로고침 뒤 다시 보낼 요청");
+    await expect(reopened.locator("textarea")).toHaveValue(text);
+    await expect(reopened.locator('[data-pending="failed"]').filter({ hasText: text })).toHaveCount(1);
+    const before = sends.prompts.length;
+    await reopened.locator("textarea").press("Enter");
+    await expect(reopened.locator("textarea")).toHaveValue("");
+    await expect(reopened.locator("article .prose-ez").last()).toContainText(DONE, { timeout: 60000 });
+    expect(sends.prompts.length).toBe(before + 1);
+    await expect(reopened.locator("[data-message-id]").filter({ hasText: text })).toHaveCount(1);
+    await expect(reopened.locator("[data-pending]")).toHaveCount(0);
+  });
+
+  await test.step("Daemon에는 도착했지만 응답을 잃은 첫 프롬프트는 새로고침 뒤에도 다시 보내지 않는다", async () => {
+    const text = "응답만 잃은 요청";
+    const draft = await openNewSession(page, project);
+    await expect(draft).toHaveValue("");
+    await draft.fill(text);
+    // The Daemon gets the prompt. Its answer is lost, and so is every read
+    // of the receipt: the page cannot tell whether the prompt arrived.
+    const receipts = "**/api/sessions/*/prompt-receipts/**";
+    await page.route(FAILING_PROMPT, async (route) => {
+      await route.fetch().catch(() => undefined);
+      await route.fulfill({ status: 503, contentType: "text/plain", body: "응답을 받지 못했습니다." });
+    });
+    await page.route(receipts, (route) => route.abort());
+    // The new-session text is stored until the launch has ended, whichever
+    // way: the reload below must come after that, and not a moment later.
+    const draftKey = `new-session:${project.id}`;
+    const storedDraft = () =>
+      page.evaluate((k) => (JSON.parse(localStorage.getItem("ez-code-drafts-v1") ?? "{}") as Record<string, string>)[k] ?? null, draftKey);
+    await expect.poll(storedDraft).toBe(text);
+    await draft.press("Enter");
+    const pane = page.locator("[data-session-key]").filter({ hasText: text });
+    await expect(pane).toBeVisible();
+    const key = await pane.getAttribute("data-session-key");
+    expect(key).toBeTruthy();
+    await expect.poll(storedDraft, { timeout: 30000 }).toBeNull();
+    expect(sends.prompts.filter((body) => body.includes(text))).toHaveLength(1);
+    await page.unroute(FAILING_PROMPT);
+    await page.unroute(receipts);
+    const before = sends.prompts.length;
+    await page.reload();
+    const reopened = await openSession(page, key!);
+    // Asked under the stored request ID, the Daemon has it: the composer is
+    // empty, the prompt is in the conversation once, and nothing was sent.
+    await expect(reopened.locator("article .prose-ez").last()).toContainText(DONE, { timeout: 60000 });
+    await expect(reopened.locator("textarea")).toHaveValue("");
+    await expect(reopened.locator("[data-message-id]").filter({ hasText: text })).toHaveCount(1);
+    await expect(reopened.locator("[data-pending]")).toHaveCount(0);
+    expect(sends.prompts.length).toBe(before);
   });
 });

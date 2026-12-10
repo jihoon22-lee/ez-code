@@ -4,7 +4,8 @@ import { mergeDraft } from "./draft-merge";
 // A prompt that was not sent (a new session's first prompt whose send failed,
 // or that waited for a setting) is put into the session's composer. Drafts
 // are stored across reloads, unlike the failed bubble, so the text survives
-// one. Text the user already had there stays.
+// one. Text the user already had there stays. What keeps a reload from
+// sending the prompt twice is in lib/held-request.ts.
 
 export interface HoldDeps {
   draft(sessionKey: string): string;

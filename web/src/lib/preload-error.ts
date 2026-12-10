@@ -29,8 +29,6 @@ export function installPreloadErrorHandler(deps: {
 }) {
   const now = deps.now ?? Date.now;
   deps.target.addEventListener("vite:preloadError", (event) => {
-    // Claimed here: Vite would otherwise rethrow it as an unhandled rejection.
-    event.preventDefault();
     let reloadedBefore = false;
     try {
       const at = Number(deps.storage?.getItem(PRELOAD_RELOAD_KEY));
@@ -40,8 +38,17 @@ export function installPreloadErrorHandler(deps: {
     }
     const remembered = !reloadedBefore && trySetItem(deps.storage, PRELOAD_RELOAD_KEY, String(now()));
     const action = remembered ? preloadErrorAction({ reloadedBefore, unsavedEdits: deps.hasUnsavedEdits() }) : "offer";
-    if (action === "reload") deps.reload();
-    else deps.offer();
+    // Cancelling the event makes Vite resolve the failed import to undefined
+    // instead of rejecting it. That is fine only when the page is about to
+    // reload. When the reload is just offered, the import must still reject,
+    // so the code that asked for it (a lazy panel, the editor) sees a chunk
+    // load error and can say so.
+    if (action === "reload") {
+      event.preventDefault();
+      deps.reload();
+    } else {
+      deps.offer();
+    }
   });
 }
 
