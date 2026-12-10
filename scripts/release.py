@@ -9,6 +9,7 @@ import platform
 import re
 import secrets
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -18,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from provider_registry import PRESETS, RELEASES, selected_versions
-from instance import daemon_json, daemon_request
+from instance import ISOLATED, daemon_json, daemon_request
 
 SELECTED = object()
 PROVIDER_VERSIONS = selected_versions("dual-v2")
@@ -523,9 +524,31 @@ def pending(root):
     return (root / JOURNAL).exists()
 
 
+# A disposable instance can end a switch at a named point to rehearse
+# recovery: EZ_CODE_TEST_RELEASE_INTERRUPT=<role>:<point>:<KILL|TERM|HUP|INT>.
+# The points are the journal phases plus "started" (candidate Daemon is up but
+# not yet accepted). The operating root ignores the variable.
+def test_interrupt(role, point):
+    spec = os.environ.get("EZ_CODE_TEST_RELEASE_INTERRUPT")
+    if not spec or not ISOLATED:
+        return
+    want_role, want_point, name = spec.split(":")
+    if (want_role, want_point) == (role, point):
+        os.kill(
+            os.getpid(),
+            {
+                "KILL": signal.SIGKILL,
+                "TERM": signal.SIGTERM,
+                "HUP": signal.SIGHUP,
+                "INT": signal.SIGINT,
+            }[name],
+        )
+
+
 def save_transaction(root, transaction, phase):
     transaction["phase"] = phase
     atomic_json(root / JOURNAL, transaction)
+    test_interrupt(transaction["role"], phase)
 
 
 def clear_transaction(root):
@@ -895,6 +918,7 @@ def activate_daemon(dev, version, rollback=False):
                 restore(root, source)
         save_transaction(root, transaction, "starting")
         start_held(dev, cfg, version, token, transaction["watermark"], ipc)
+        test_interrupt("daemon", "started")
         selected = {
             "current": version,
             "previous": old,

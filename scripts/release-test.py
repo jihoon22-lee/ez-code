@@ -662,6 +662,27 @@ def main():
             flush=True,
         )
 
+        # The harness can end a switch at a named point; later checks build
+        # their interrupted states on this.
+        interrupted = subprocess.run(
+            [CONTROL, "release", "activate", "daemon", candidate],
+            env={**os.environ, "EZ_CODE_TEST_RELEASE_INTERRUPT": "daemon:stopping:KILL"},
+            capture_output=True,
+            check=False,
+        )
+        journal = ROOT / "release-transaction.json"
+        assert interrupted.returncode == -9, interrupted
+        assert json.loads(journal.read_text())["phase"] == "stopping"
+        command("recover")
+        assert not journal.exists()
+        assert_daemon_version(baseline)
+        assert sqlite_state() == schema
+        assert all(
+            gateway_json(path)["messages"] == messages
+            for path, messages in timeline.items()
+        )
+        print("A switch killed while stopping was recovered to the previous Daemon.", flush=True)
+
         command("activate", "daemon", candidate)
         after = new_session("2.4", project, "Keep newer Native session")
         current = identities()
