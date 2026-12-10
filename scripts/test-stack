@@ -5,6 +5,7 @@ python3 scripts/access-mode-test.py
 python3 scripts/launcher-env-test.py
 python3 scripts/release-recover-test.py
 python3 scripts/supervisor-test.py
+python3 scripts/diagnose-test.py
 export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
@@ -172,6 +173,7 @@ run_stack() (
       ;;
     faults)
       python3 scripts/fault-injection-test.py
+      EZ_CODE_TEST_DIAGNOSTICS=1 pnpm -C web exec playwright test diagnostics-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
   esac
 )

@@ -12,11 +12,14 @@ both roles back, activates them again and keeps working on the same data.
 
 import argparse
 import contextlib
+import http.server
 import json
 import os
+import secrets
 import signal
 import sqlite3
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -99,6 +102,54 @@ def prompt(path, text):
         timeout=40,
         message=f"No reply to {text!r}",
     )
+
+
+class Collector:
+    """A local OTLP/HTTP receiver that records the span IDs it was sent."""
+
+    def __init__(self):
+        self.ids = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                outer.ids += [
+                    span["spanId"]
+                    for resource in body["resourceSpans"]
+                    for scope in resource["scopeSpans"]
+                    for span in scope["spans"]
+                ]
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def ledger(query):
+    with contextlib.closing(
+        sqlite3.connect((ROOT / "projects.sqlite").as_uri() + "?mode=ro", uri=True)
+    ) as conn:
+        return conn.execute(query).fetchall()
+
+
+def listed_sessions():
+    return {row["key"] for row in api("/api/state")["sessions"]}
+
+
+def exported():
+    return api("/api/diagnostics")["telemetry"]["pending"] == 0
 
 
 def registry():
@@ -371,6 +422,94 @@ def main():
             assert api(path + f"/checkpoints/{restored['undo']}/restore", {})["ok"]
             assert note.read_text() == "changed by hand after the upgrade\n"
             note.write_text("written before the upgrade\n")
+        # What only the candidate writes stays when the published release is
+        # activated again (no restore): the ledger column and export records
+        # in the registry, the collector settings, a log the candidate set
+        # aside and a diagnostics bundle. The published release keeps working
+        # on it, and the candidate takes it up again without sending twice.
+        collector = Collector()
+        authorization = "Bearer upgrade-" + secrets.token_hex(8)
+        endpoint = f"http://127.0.0.1:{collector.port}"
+        api(
+            "/api/telemetry",
+            {"enabled": True, "endpoint": endpoint, "headers": [{"name": "Authorization", "value": authorization}]},
+            method="PUT",
+        )
+        for path in paths.values():
+            prompt(path, "Exported by the candidate.")
+        wait_until(
+            lambda: len(collector.ids) >= len(paths) and exported(),
+            timeout=60,
+            message="The candidate did not export its usage",
+        )
+        sent = len(collector.ids)
+        assert ledger("SELECT count(*) FROM usage_export")[0][0] == sent, sent
+        assert ledger("SELECT count(*) FROM usage_ledger WHERE parent_message <> ''")[0][0] >= len(paths)
+        daemon_pid = json.loads((ROOT / "daemon.pid").read_text())["pid"]
+        with open(ROOT / "daemon.log", "ab") as log:
+            log.write(b"filler written by upgrade-test.py\n" * (16 * 1024 * 1024 // 34 + 1))
+        wait_until(
+            lambda: (ROOT / "daemon.log.1").exists()
+            and os.stat(f"/proc/{daemon_pid}/fd/2").st_ino == os.stat(ROOT / "daemon.log").st_ino,
+            timeout=30,
+            message="The Daemon did not set its large log aside",
+        )
+        for fd in (1, 2):
+            assert os.readlink(f"/proc/{daemon_pid}/fd/{fd}") == str(ROOT / "daemon.log"), fd
+        assert (ROOT / "daemon.log").stat().st_size < 1024 * 1024
+        run(new_control, "diagnose")
+        bundles = list((ROOT / "diagnostics").iterdir())
+        assert len(bundles) == 1 and bundles[0].name.endswith(".tar.gz"), bundles
+        rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
+        wait_until(
+            lambda: api("/ipc/update-readiness")["ready"],
+            timeout=60,
+            message="The candidate never became idle",
+        )
+        run(new_control, "release", "activate", "gateway", old)
+        run(new_control, "release", "activate", "daemon", old)
+        assert running_release("daemon") == old and running_release("gateway") == old
+        wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")
+        assert "parent_message" in [row[1] for row in ledger("PRAGMA table_info(usage_ledger)")]
+        for path in paths.values():
+            prompt(path, "Recorded by the published release on the candidate's data.")
+        wait_until(
+            lambda: ledger("SELECT count(*) FROM usage_ledger")[0][0] == rows + len(paths),
+            timeout=40,
+            message="The published release did not record usage in the candidate's table",
+        )
+        assert listed_sessions() >= set(paths)
+        assert (ROOT / "telemetry.json").exists() and (ROOT / "daemon.log.1").exists() and bundles[0].exists()
+        assert len(collector.ids) == sent, "the published release sent usage"
+        wait_until(
+            lambda: api("/ipc/update-readiness")["ready"],
+            timeout=60,
+            message="The published release never became idle",
+        )
+        run(new_control, "release", "activate", "daemon", new)
+        run(new_control, "release", "activate", "gateway", new)
+        assert running_release("daemon") == new and running_release("gateway") == new
+        wait_until(providers_ready, timeout=75, message="Providers lost by activating the candidate again")
+        # The settings were kept; what the published release recorded goes
+        # out once, and nothing sent before is sent again.
+        wait_until(
+            lambda: len(collector.ids) == sent + len(paths) and exported(),
+            timeout=60,
+            message="The candidate did not export what the published release recorded",
+        )
+        assert len(set(collector.ids)) == len(collector.ids), "a span was sent twice"
+        api(
+            "/api/telemetry",
+            {"enabled": False, "endpoint": endpoint, "headers": [{"name": "Authorization"}]},
+            method="PUT",
+        )
+        collector.stop()
+        print(
+            f"{new} -> {old} -> {new} without a restore: the published release ran on the "
+            "candidate's ledger column, export records, settings, set-aside log and "
+            "diagnostics bundle; the candidate sent only what it had not sent",
+            flush=True,
+        )
         print(
             f"{old} -> {new}: sessions, timelines and checkpoints of the published "
             "release survived activation, rollback, reactivation and a "

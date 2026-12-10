@@ -8,10 +8,16 @@ bucketed per UTC day, rolled up without double counting, kept after deletion,
 and stay identical across a Daemon restart after a browser read it.
 """
 
+import contextlib
+import hashlib
+import http.server
 import importlib.util
 import json
 import os
+import secrets
+import sqlite3
 import subprocess
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -27,6 +33,150 @@ Native = history_test.Native
 
 DAY = 86_400_000
 FIELDS = ("input", "output", "reasoning", "cacheRead", "cacheWrite")
+
+
+class Collector:
+    """A local OTLP/HTTP receiver that keeps every request it is sent."""
+
+    def __init__(self, port=0):
+        self.requests = []
+        self.lock = threading.Lock()
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                with outer.lock:
+                    outer.requests.append({"path": self.path, "headers": self.headers, "body": json.loads(raw)})
+                answer = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def spans(self):
+        with self.lock:
+            return [
+                (request, span)
+                for request in self.requests
+                for resource in request["body"]["resourceSpans"]
+                for scope in resource["scopeSpans"]
+                for span in scope["spans"]
+            ]
+
+
+SPAN_KEYS = {"traceId", "spanId", "name", "kind", "startTimeUnixNano", "endTimeUnixNano", "attributes"}
+
+
+def otlp_id(size, kind, *parts):
+    digest = hashlib.sha256(("ez-code " + kind + "\0" + "\0".join(parts)).encode()).digest()[:size]
+    if digest == bytes(size):
+        digest = digest[:-1] + b"\x01"
+    return digest.hex()
+
+
+def exportable_rows(since):
+    """Ledger rows the export owes the collector, read the way the Daemon selects them."""
+    source = (ROOT / "projects.sqlite").as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(source, uri=True)) as db:
+        return db.execute(
+            """SELECT session, message_id, parent_message, native, model, created, completed,
+            input, output, reasoning, cache_read, cache_write FROM usage_ledger
+            WHERE completed >= ? AND completed > 0
+            AND (input+output+reasoning+cache_read+cache_write > 0 OR cost > 0)""",
+            (since,),
+        ).fetchall()
+
+
+def expected_span(row):
+    session, message, parent, native, model, created, completed, i, o, r, read, write = row
+    provider, _, model_id = model.partition("/")
+    attributes = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": provider,
+        "gen_ai.request.stream": True,
+        "gen_ai.request.model": model_id,
+        "gen_ai.conversation.id": native,
+        "gen_ai.usage.input_tokens": i + read + write,
+        "gen_ai.usage.output_tokens": o + r,
+    }
+    for key, value in (("reasoning.output_tokens", r), ("cache_read.input_tokens", read), ("cache_write.input_tokens", write)):
+        if value:
+            attributes["gen_ai.usage." + key] = value
+    return {
+        "traceId": otlp_id(16, "trace", session, parent or message),
+        "spanId": otlp_id(8, "span", session, message),
+        "name": "chat " + model_id,
+        "kind": 3,
+        "startTimeUnixNano": str(created * 1_000_000),
+        "endTimeUnixNano": str(max(completed, created) * 1_000_000),
+        "attributes": attributes,
+    }
+
+
+def received_span(span):
+    assert set(span) == SPAN_KEYS, span
+    attributes = {}
+    for item in span["attributes"]:
+        value = item["value"]
+        assert len(value) == 1 and set(value) <= {"stringValue", "intValue", "boolValue"}, item
+        assert item["key"] not in attributes, item
+        if "intValue" in value:
+            attributes[item["key"]] = int(value["intValue"])
+        elif "boolValue" in value:
+            assert isinstance(value["boolValue"], bool), item
+            attributes[item["key"]] = value["boolValue"]
+        else:
+            attributes[item["key"]] = value["stringValue"]
+    return {**span, "attributes": attributes}
+
+
+def telemetry_status():
+    return daemon_json("/api/diagnostics")["telemetry"]
+
+
+def check_export(collectors, authorization, since):
+    """Every exportable ledger row reached a collector exactly once, as the GenAI inference span."""
+    wait_until(lambda: telemetry_status()["pending"] == 0, timeout=60, message="Usage was still waiting to be exported")
+    rows = exportable_rows(since)
+    assert rows and all(row[4] == "demo/demo" for row in rows), rows
+    expected = {span["spanId"]: span for span in map(expected_span, rows)}
+    received = [item for collector in collectors for item in collector.spans()]
+    ids = [span["spanId"] for _, span in received]
+    assert len(ids) == len(set(ids)), "a span was sent twice"
+    assert set(ids) == set(expected), (sorted(ids), sorted(expected))
+    for request, span in received:
+        assert request["path"] == "/v1/traces", request["path"]
+        headers = request["headers"]
+        assert headers["Authorization"] == authorization and headers["Content-Type"] == "application/json", dict(headers)
+        assert headers["User-Agent"].startswith("ez-code/") and "Cookie" not in headers, dict(headers)
+        resource = request["body"]["resourceSpans"][0]
+        names = {a["key"]: a["value"]["stringValue"] for a in resource["resource"]["attributes"]}
+        assert names["service.name"] == "ez-code" and set(names) == {"service.name", "service.version"}, names
+        assert resource["scopeSpans"][0]["scope"]["name"] == "ez-code", resource["scopeSpans"][0]["scope"]
+        got = received_span(span)
+        assert got == expected[span["spanId"]], (got, expected[span["spanId"]])
+        assert len(got["traceId"]) == 32 and len(got["spanId"]) == 16, got
+    # The fixture's numbers as both pinned binaries report them.
+    for _, span in received:
+        attributes = received_span(span)["attributes"]
+        assert attributes["gen_ai.usage.input_tokens"] == 1200 and attributes["gen_ai.usage.output_tokens"] == 340, attributes
+        assert attributes["gen_ai.usage.reasoning.output_tokens"] == 60, attributes
+        assert attributes["gen_ai.usage.cache_read.input_tokens"] == 800, attributes
+        assert "gen_ai.usage.cache_write.input_tokens" not in attributes, attributes
+    return len(ids)
 
 
 def native_tokens(item):
@@ -281,6 +431,17 @@ def main():
     configs.sort(key=lambda c: tuple(int(p) for p in c["version"].split(".")))
     providers = {p["id"]: p for p in daemon_json("/api/state")["providers"]}
     projects, browser = [], []
+    # Usage from here on is sent to a local collector. Imported history below
+    # completed before this and must not be sent.
+    collector = Collector()
+    authorization = "Bearer usage-test-" + secrets.token_hex(8)
+    settings = daemon_json(
+        "/api/telemetry",
+        {"enabled": True, "endpoint": f"http://127.0.0.1:{collector.port}", "headers": [{"name": "Authorization", "value": authorization}]},
+        method="PUT",
+    )
+    assert settings["headers"] == ["Authorization"] and authorization not in json.dumps(settings), settings
+    since = settings["since"]
     for config in configs:
         provider = providers[config["id"]]
         workspace = ROOT / "test-workspaces" / ("usage-" + config["id"])
@@ -302,6 +463,8 @@ def main():
     today = datetime.now(timezone.utc).date()
     start, end = (today - timedelta(days=6)).isoformat(), today.isoformat()
     before = {p["id"]: usage_sessions(p["id"], start, end) for p in projects}
+    sent = check_export([collector], authorization, since)
+    print(f"OTLP export: {sent} completed messages after it was turned on, one GenAI inference span each; imported history not sent", flush=True)
     subprocess.run(["scripts/dev", "stop-all"], check=True)
     subprocess.run(["scripts/dev", "start"], check=True)
     wait_until(
@@ -334,6 +497,37 @@ def main():
             if other != key:
                 assert same(rows.get(other), kept), (other, kept, rows.get(other))
     print("Re-walk after restart: one new turn added once, every other session unchanged", flush=True)
+    after_restart = check_export([collector], authorization, since)
+    assert after_restart > sent, (sent, after_restart)
+    print(f"OTLP export after the Daemon restart: settings kept, {after_restart - sent} new span(s), nothing sent twice", flush=True)
+
+    # The collector goes away: turns still complete, the failure shows in
+    # diagnostics, and the span goes out once the collector is back.
+    port = collector.port
+    collector.stop()
+    key = browser[0]["fixture"]
+    project = projects[0]
+    old = usage_sessions(project["id"], start, end)[key]
+    daemon_json("/api/sessions/" + quote(key, safe="") + "/prompt", {"text": "Collector down."})
+    wait_until(
+        lambda: (row := usage_sessions(project["id"], start, end).get(key)) and row["turns"] == old["turns"] + 1,
+        timeout=60,
+        message="A turn did not complete while the collector was down",
+    )
+    status = wait_until(
+        lambda: (t := telemetry_status()).get("lastError") and t["pending"] >= 1 and t,
+        timeout=30,
+        message="Diagnostics did not show the export failure",
+    )
+    assert status["lastError"] == "수신기에 연결하지 못했습니다.", status
+    events = [e for e in daemon_json("/api/diagnostics")["events"] if e["code"] == "telemetry.export"]
+    assert events and events[0]["message"] == "사용량 내보내기: 수신기에 연결하지 못했습니다.", events
+    back = Collector(port)
+    total = check_export([collector, back], authorization, since)
+    assert len(back.spans()) == 1 and total == after_restart + 1, (total, back.spans())
+    back.stop()
+    print("Collector down: the turn completed, diagnostics showed the failure, the span was sent once it came back", flush=True)
+    daemon_json("/api/telemetry", {"enabled": False, "endpoint": f"http://127.0.0.1:{port}", "headers": [{"name": "Authorization"}]}, method="PUT")
     fd = os.open(ROOT / "usage-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as output:
         json.dump(browser, output)

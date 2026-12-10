@@ -140,6 +140,20 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 - 비용은 Provider가 보고한 값만 표시합니다. 비용 보고가 없는 응답은 **가격 미보고**로 구분합니다.
 - 우측 도구의 **사용량** 탭은 7일 합계, 현재 세션의 구성·캐시 적중률·컨텍스트 사용, Daemon·Provider 부하를 보여줍니다.
 
+## 진단
+
+사이드바의 **진단** 화면(명령 팔레트의 **진단 열기**)은 Daemon 상태, Provider별 수명주기·상태 확인·최근 10분의 자동 재시작과 다음 재시작 시각, 진행 중인 작업 수, 최근 문제, 이전 실행의 비정상 종료 기록을 보여 주고 열려 있는 동안 5초마다 갱신합니다. 최근 문제에는 Provider 종료와 재시작, Native 요청 실패, 확인하지 못한 프롬프트 전달, 막힌 대기열 항목, 체크포인트 실패, 사용량을 읽지 못한 세션, 내보내기 실패가 이유와 함께 나옵니다. 같은 사건은 `daemon.log`에 `event` 키가 있는 JSON 줄로도 남습니다.
+
+진단 화면과 진단 묶음은 ez-code가 만든 문장, 코드, HTTP 상태, ID와 개수만 씁니다. Native 오류 본문, Provider 출력, Git 오류 문구, 프롬프트와 세션 제목처럼 바깥에서 온 텍스트는 넣지 않습니다. 그런 내용이 필요하면 Provider 관리 화면의 오류와 로그를 봅니다.
+
+### 사용량 내보내기 (실험)
+
+진단 화면에서 켜면, 켠 뒤에 완료된 응답마다 토큰 사용량을 OpenTelemetry 추론 span 하나로 지정한 수신기(OTLP/HTTP JSON, 예: `http://127.0.0.1:4318`)에 보냅니다. 기본으로 꺼져 있습니다. 프롬프트와 응답 내용, 도구 입력·출력은 보내지 않습니다. span은 OpenTelemetry GenAI 시맨틱 규약 v0.1.0의 `gen_ai.client.inference`(`chat <모델>`)를 따르며, 속성은 `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.conversation.id`(Native 세션 ID), `gen_ai.usage.input_tokens`(캐시 포함), `gen_ai.usage.output_tokens`(추론 포함), `gen_ai.request.stream`(항상 참)과 0이 아닐 때의 추론·캐시 읽기·캐시 쓰기 토큰뿐입니다. 같은 사용자 질문에 대한 응답은 같은 trace에 들어갑니다.
+
+- 인증 헤더는 최대 8개까지 지정합니다. 값은 `<인스턴스 루트>/telemetry.json`(소유자만 읽기)에만 저장되고 내보내기 설정 칸에는 이름만 나옵니다. 진단 응답·진단 묶음·로그에는 주소와 헤더 이름 없이 주소를 정했는지와 헤더 개수만 들어갑니다. 주소의 호스트·포트·스킴을 바꾸면 저장된 값을 다시 입력해야 합니다. 주소에는 사용자 정보, 쿼리, `#`을 넣을 수 없습니다.
+- 수신기가 잠시 받을 수 없다고 답하거나(408·429·502·503·504) 연결되지 않으면 1초부터 두 배씩 최대 5분 간격으로 다시 보내고 `Retry-After`를 따릅니다. 그 밖의 거절은 다시 보내지 않습니다. 리디렉션은 따르지 않습니다. 실패는 진단 화면에 ez-code의 문장으로 나오며 수신기가 보낸 문구는 옮기지 않습니다.
+- 프록시는 Daemon 환경의 `HTTP_PROXY`·`HTTPS_PROXY`·`NO_PROXY`를 따릅니다.
+
 ## 확장 관리
 
 우측 도구의 **확장** 탭에서 선택한 Provider의 MCP 서버·스킬·에이전트·명령·플러그인을 확인합니다. 변경은 그 Provider를 쓰는 모든 프로젝트에 적용됩니다.
@@ -264,7 +278,7 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 
 ### 로그, 자가 복구와 자동 시작
 
-`daemon.log`와 `gateway.log`는 인스턴스 루트에 이어 씁니다. 역할을 시작할 때 파일이 16 MiB를 넘으면 `<역할>.log.1`로 옮기고 새 파일에 씁니다. 이전 파일은 하나만 남습니다. 역할이 panic이나 런타임 오류로 끝나면 모든 goroutine의 스택을 `<역할>-crash.log`에도 남기고, 다음 시작 때 내용이 있으면 `<역할>-crash.log.1`로 옮깁니다.
+`daemon.log`와 `gateway.log`는 인스턴스 루트에 이어 씁니다. 각 줄은 `time`, `level`, `msg`, `role` 키를 가진 JSON이고, 진단 사건 줄에는 `event`(코드)와 `provider`, `session`, `status`가 더 붙습니다. 파일이 16 MiB를 넘으면 역할을 시작할 때와 실행 중(10초마다 확인) 모두 `<역할>.log.1`로 옮기고 새 파일에 씁니다. 이전 파일은 하나만 남습니다. 역할이 panic이나 런타임 오류로 끝나면 모든 goroutine의 스택을 `<역할>-crash.log`에도 남기고, 다음 시작 때 내용이 있으면 `<역할>-crash.log.1`로 옮깁니다. 스택은 로그에도 평문으로 남으므로 로그를 읽는 도구는 JSON이 아닌 줄을 건너뛰어야 합니다.
 
 **Provider.** 실행 중이던 Provider 프로세스가 끝나면 Daemon이 다시 시작합니다. 첫 재시작은 1초 뒤이고 이후 두 배씩 늘어납니다(1·2·4·8·16초). 10분 안에 5회 재시작한 뒤에도 끝나면 `failed`로 두고 이유를 Provider 관리 화면에 보여 줍니다. 사용자가 시작·중지·재시작하면 횟수를 지웁니다. 사용자가 중지했거나 시작 정책이 `manual`인 Provider는 다시 시작하지 않습니다. 프로세스는 살아 있는데 상태 확인(5초마다, 응답 대기 20초)에 3회 연속, 30초 넘게 응답하지 않으면 끝내고 같은 방식으로 다시 시작합니다. 재시작을 기다리는 동안 Provider는 `restarting`이고 `check-idle`과 Daemon 교체는 거절합니다.
 
@@ -286,6 +300,8 @@ systemctl --user enable --now ez-code-supervisor
 감시가 다시 띄운 Daemon은 운영자의 셸이 아니라 유닛의 환경을 물려받습니다. `supervisor-unit`은 실행 중인 Daemon의 환경(Daemon이 없으면 명령을 실행한 셸의 환경)에서 `PATH`, `SHELL`, 로캘, `TZ`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`, `CODEX_HOME`과 도구 경로 변수를 가져와 유닛에 적고, 어느 환경에서 가져왔는지 출력 첫 줄에 적습니다. systemd가 따로 해석하는 문자(`%`, `$`, 따옴표, 역슬래시)가 든 값은 적지 않습니다. 그 밖에 Daemon의 Git 작업이나 Provider가 필요로 하는 값(`SSH_AUTH_SOCK`, 프록시, Provider의 `allowEnv`에 적은 변수)은 `<인스턴스 루트>/supervisor.env`에 `이름=값` 형식으로 적고 소유자만 읽게 둡니다.
 
 역할을 멈출 때는 `./scripts/dev stop-all`을 씁니다. Daemon과 Provider까지 종료하므로 실행 중인 작업이 있으면 먼저 `./scripts/dev check-idle`로 확인합니다. 버전을 교체하는 `release activate`는 감시와 무관하게 그대로 사용합니다.
+
+**진단 묶음.** 문제를 알릴 때는 `./scripts/dev diagnose`로 만든 묶음을 첨부합니다. `<인스턴스 루트>/diagnostics/ez-code-diagnostics-<UTC 시각>.tar.gz`(디렉터리 `0700`, 파일 `0600`)에 쓰고 마지막 줄에 경로를 출력합니다. 다른 곳에 두려면 `--output <디렉터리>`를 지정하며, 심볼릭 링크인 디렉터리에는 쓰지 않습니다. Daemon에는 GET 요청만 보내고 요청마다 5초까지 기다리므로, Daemon이 꺼져 있거나 응답하지 않아도 묶음을 만들고 그 이유를 `manifest.json`에 적습니다. 다른 명령이 실행 중이어도 기다리지 않습니다. 묶음에는 `GET /api/diagnostics` 응답, Daemon의 IPC 버전·기능·epoch·PID, 릴리스 버전과 롤백 가능 여부·중단된 전환 단계, `supervisor.json`의 상태, 역할과 Provider 프로세스의 PID·실행 여부·종료 요청 여부, `daemon.log`·`gateway.log`(와 `.log.1`)에서 고른 진단 이벤트 최근 500줄(정해진 키만), 크래시 기록의 역할·시각·종류가 들어갑니다. Provider ID는 `provider-1`, `provider-2`… 로, 인스턴스 루트와 홈 경로는 `<root>`, `~`로 바꿉니다. 사용량 내보내기의 수신 주소와 헤더 이름은 넣지 않고 설정 여부와 헤더 개수만 적습니다. `projects.sqlite`, `providers.json`, `access.json`, `pair-code`, `telemetry.json`, `supervisor.env`, `profiles/`, 브라우저 세션 DB는 열지 않으며, 프롬프트와 대화 본문, 키, 계정명, 명령줄과 환경 변수, 크래시 스택과 panic 값은 묶음에 넣지 않습니다.
 
 ## 오픈소스 고지
 
