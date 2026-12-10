@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  backend:
-    name: Go and native providers
+  go:
+    name: Go race tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -32,6 +32,27 @@ jobs:
       # search are compiled, so the whole suite runs once the way it ships.
       - name: Run the suite as the release binary is built
         run: go test -tags sqlite_fts5 ./...
+
+  native:
+    name: Native providers (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # The suites are split so each shard stays well under the time limit.
+      # A suite added to the default list in scripts/test-stack must also be
+      # added to a shard here.
+      matrix:
+        include:
+          - shard: a
+            suites: v2 recovery choices shell experience history usage
+          - shard: b
+            suites: workspace extensions attention surfaces read-only dual-v2 faults
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
@@ -49,18 +70,18 @@ jobs:
           EZ_CODE_SMOKE_DOWNLOAD: '1'
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
           EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
-        run: make smoke
+        run: ./scripts/test-stack ${{ matrix.suites }}
       # Screenshots taken before a failure are what a reviewer needs most, so
       # they are kept whatever the outcome. A passing run must still produce them.
       - name: Keep Milestone 1 review screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'a' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: milestone-1-screenshots
           path: ${{ runner.temp }}/shell-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep conversation and workflow review screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'a' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: experience-review
@@ -70,10 +91,28 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: smoke-diagnostics
+          name: smoke-diagnostics-${{ matrix.shard }}
           path: ${{ runner.temp }}/smoke-diagnostics
           if-no-files-found: ignore
           retention-days: 7
+
+  # The ruleset on main requires a check with this name. It passes only when
+  # the Go tests and every Native shard passed; a skipped job would count as
+  # passing, so it always runs and compares the results itself.
+  backend:
+    name: Go and native providers
+    needs: [go, native]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the Go tests and every Native shard
+        env:
+          GO_RESULT: ${{ needs.go.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: |
+          echo "go=$GO_RESULT native=$NATIVE_RESULT"
+          test "$GO_RESULT" = success && test "$NATIVE_RESULT" = success
 
   frontend:
     name: Web build and tests

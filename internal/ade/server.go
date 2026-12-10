@@ -286,12 +286,16 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	var barrier *modelBarrier
+	var faults *nativeFaultControl
 	if testModel {
 		barrier = &modelBarrier{}
 		if dedicatedNativeEventTestEnabled() {
 			s.nativeEventTest = &nativeEventTestControl{providers: make(map[string]*nativeEventTestProbe)}
 		}
 		defer barrier.release()
+		faults = &nativeFaultControl{}
+		nativeFaults.Store(faults)
+		defer nativeFaults.CompareAndSwap(faults, nil)
 	}
 	var model string
 	if testModel {
@@ -320,6 +324,14 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if barrier != nil {
 		mux.HandleFunc("POST /ipc/test-model/hold", func(w http.ResponseWriter, r *http.Request) { barrier.hold(); w.WriteHeader(204) })
 		mux.HandleFunc("POST /ipc/test-model/release", func(w http.ResponseWriter, r *http.Request) { barrier.release(); w.WriteHeader(204) })
+		mux.HandleFunc("POST /ipc/test-model/fail", barrier.failRoute)
+		mux.HandleFunc("GET /ipc/test-model/fail", barrier.failRoute)
+		mux.HandleFunc("DELETE /ipc/test-model/fail", barrier.failRoute)
+		faults.routes(mux, func(id string) bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.providers[id] != nil
+		})
 	}
 	mux.HandleFunc("POST /api/providers/{id}/{action}", s.providerAction(ctx, demoDir, model))
 	s.providerCRUDRoutes(mux, ctx, demoDir, model)

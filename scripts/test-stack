@@ -7,11 +7,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -158,6 +158,9 @@ run_stack() (
       python3 scripts/project-management-test.py
       python3 scripts/session-lifecycle-test.py
       python3 scripts/import-test.py
+      ;;
+    faults)
+      python3 scripts/fault-injection-test.py
       ;;
   esac
 )

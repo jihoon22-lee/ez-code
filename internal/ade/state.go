@@ -721,6 +721,7 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
 				queue.add(nil, false, true)
 			}, func(e obj) {
+				nativeFaults.Load().sample(p.ID, e)
 				select {
 				case ch <- e:
 				case <-ctx.Done():
