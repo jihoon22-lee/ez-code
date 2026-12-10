@@ -2,7 +2,22 @@
 
 ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.7.0 주요 변화
+## v0.7.1 주요 변화
+
+v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
+
+- **체크포인트** · 등록 해제한 경로를 다시 등록해도 **이전으로 복원**이 남습니다. 복원은 바꾸기 전 상태를 먼저 저장하고 알림의 **복원 취소**로 되돌립니다.
+- **파일 권한** · ez-code가 실행한 Git 명령, 복원, 에이전트가 만든 파일이 `scripts/dev`를 실행한 셸의 umask를 따릅니다. 인스턴스 폴더는 계속 소유자 전용입니다.
+- **프롬프트 대기열** · 보내는 중에 멈춘 항목을 지울 수 있고, 없어진 세션의 항목이 등록 해제와 업데이트를 막지 않습니다. 막는 경우에는 세션 이름을 알려줍니다.
+- **터미널** · Gateway 재시작 뒤 계속 다시 연결하고, 실패하면 **연결 끊김**과 **다시 연결**을 표시합니다. 실행 중인 탭은 닫기 전에 확인합니다.
+- **Git** · Git 패널의 스태시·상태가 다른 작업 경로로 넘어가지 않습니다. 브랜치 전환은 실제 브랜치 이름만 받고, Pull·Push는 저장소 자체 설정의 훅·SSH 명령·인증 도우미를 실행하지 않습니다.
+- **대화** · **다시 시도**는 한 번만 보냅니다. 직접 중단한 응답은 **중단됨**으로 표시합니다. 이름 없이 시작한 세션은 첫 프롬프트로 이름을 정합니다.
+- **등록과 삭제** · 등록된 경로의 위·아래 폴더는 따로 등록할 수 없습니다. 세션을 영구 삭제하면 그 세션의 체크포인트·검색 색인·대기열도 지웁니다.
+- **릴리스** · GitHub Actions가 태그에서 아카이브를 빌드하고 빌드 출처 증명을 남깁니다. CI는 공개된 이전 릴리스에서 올리고 되돌리는 경로를 매번 실행합니다.
+
+각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 v0.7.1 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.7.1.md)에 있습니다.
+
+### v0.7.0에서 도입한 기능
 
 - **대화 렌더링 안정화** · 보낸 프롬프트를 바로 말풍선으로 그리고 Native가 돌려준 메시지 ID로 실제 메시지에 이어 붙입니다. 실행이 끝나거나 스트림이 끊겼다 이어져도 이미 보이던 내용을 지우지 않습니다.
 - **터미널** · 셸에서 `exit` 하거나 닫기 버튼을 누르면 탭이 바로 닫힙니다. 비정상 종료한 터미널은 종료 코드와 함께 남아 다시 시작할 수 있습니다. 글자 사이가 벌어져 보이던 문제를 고쳤습니다.
@@ -13,8 +28,6 @@ ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **Open
 - **사용량** · 새 **사용량** 화면에서 기간별 프로젝트·모델 토큰 차트, 캐시 적중률, 세션별 상세 토큰 표를 봅니다.
 - **확장 관리** · ez-code가 관리하는 Provider에서 MCP 서버와 스킬을 추가·편집·삭제하고 MCP 서버의 도구 목록을 확인합니다.
 - **복구와 데이터 손실 방지** · 저장하지 않은 편집, 대기 중인 후속 요청, 끊긴 실시간 연결을 보존하고 알립니다. **항상 허용**은 저장 범위를 한 번 더 확인합니다.
-
-각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 v0.7.0 절에 있습니다.
 
 ### v0.6.2에서 도입한 기능
 
@@ -31,14 +44,14 @@ ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **Open
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
 - **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](ROADMAP.md)
 
-## v0.7.0 설치 및 운영
+## v0.7.1 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 릴리스 아카이브 검증 및 압축 해제
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.7.0-linux-amd64.tar.gz
-cd ez-code-v0.7.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.7.1-linux-amd64.tar.gz
+cd ez-code-v0.7.1-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3) 또는 `v2`(2.4.3 단독) / `external`(사내·커스텀 바이너리 전용) 프리셋을 선택합니다.
@@ -51,17 +64,17 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**v0.6.1 또는 v0.6.2에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. 새 Gateway는 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다.
+**v0.7.0 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.7.1은 v0.7.0과 Daemon·Gateway 사이의 계약이 같습니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다.
 
 ```sh
 ./scripts/dev check-idle
 ./scripts/dev release stage ./app
-./scripts/dev release activate daemon v0.7.0
-./scripts/dev release activate gateway v0.7.0
+./scripts/dev release activate daemon v0.7.1
+./scripts/dev release activate gateway v0.7.1
 ./scripts/dev status
 ```
 
-사용량, 확장 관리, 대화 전체 내보내기, 폴더에서 터미널 열기는 v0.7.0 Daemon이 제공합니다. Daemon만 v0.7.0으로 바꾼 동안에는 이전 Gateway의 화면이 그대로 동작합니다. 브라우저의 화면 상태는 v0.7.0 화면이 처음 한 번 이전 저장 키에서 가져오며 이전 키는 수정하지 않습니다. Gateway를 이전 버전으로 되돌리면 업데이트 전의 탭·분할·테마가 다시 보입니다. 사용량 화면은 Native가 토큰을 기록한 응답만 집계하므로 토큰 기록이 없는 이전 대화는 표에 나타나지 않습니다.
+파일 권한 수정은 v0.7.1의 `scripts/dev`로 Daemon을 시작한 뒤부터 적용되며, 이미 소유자 전용(0600)으로 바뀐 파일은 필요하면 `chmod`로 되돌립니다. 사용량, 확장 관리, 대화 전체 내보내기, 폴더에서 터미널 열기는 v0.7.0 이상의 Daemon이 제공합니다. Daemon만 새 버전으로 바꾼 동안에는 이전 Gateway의 화면이 그대로 동작합니다. 브라우저의 화면 상태는 v0.7.0 화면이 처음 한 번 이전 저장 키에서 가져오며 이전 키는 수정하지 않습니다. Gateway를 이전 버전으로 되돌리면 업데이트 전의 탭·분할·테마가 다시 보입니다. 사용량 화면은 Native가 토큰을 기록한 응답만 집계하므로 토큰 기록이 없는 이전 대화는 표에 나타나지 않습니다.
 
 > 기존 `providers.json`에 남아 있는 레거시 OpenCode V1(`protocol: "v1"`) 항목은 부팅을 중단시키지 않고 안전하게 정지(deprecated) 상태로 표시됩니다.
 
@@ -213,14 +226,14 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.7.0으로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.7.1로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.7.0
-./scripts/dev release activate gateway v0.7.0
+./scripts/dev release activate daemon v0.7.1
+./scripts/dev release activate gateway v0.7.1
 ./scripts/dev release status
 ```
 

@@ -140,8 +140,9 @@ func TestTerminalRoutesKeepWorkspaceEpochAndActiveClose(t *testing.T) {
 		t.Fatal("active terminal leaked to another workspace")
 	}
 	terminalRequest(t, mux, "POST", target+"/input", `{"epoch":"daemon-epoch","data":"YWJj"}`, 409)
-	process.wait <- 130
+	// The reaper removes a closed terminal from the registry, so take it first.
 	terminal := s.terminals.lookup("a", view.ID)
+	process.wait <- 130
 	waitForTerminal(t, terminal)
 	final := terminal.snapshot()
 	if final.Status != "exited" || final.ExitCode == nil || *final.ExitCode != 130 || len(s.terminals.active()) != 0 {
