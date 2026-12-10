@@ -60,6 +60,24 @@ def wait_until(check, *, timeout=18, message="Expected observation did not arriv
     raise AssertionError(message)
 
 
+def supervisor_report(after=0.0):
+    """supervisor.json once the supervisor has written it after `after`."""
+
+    def fresh():
+        try:
+            report = json.loads((ROOT / "supervisor.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return report if report["updated"] > after else None
+
+    return wait_until(fresh, timeout=30, message="The supervisor did not report")
+
+
+def supervisor_rounds():
+    """supervisor.json after the supervisor has looked twice from now."""
+    return supervisor_report(supervisor_report(time.time())["updated"])
+
+
 def identities():
     ipc = daemon_json("/ipc")
     return (

@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 python3 scripts/access-mode-test.py
 python3 scripts/launcher-env-test.py
 python3 scripts/release-recover-test.py
+python3 scripts/supervisor-test.py
 export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
@@ -134,6 +135,7 @@ run_stack() (
       ;;
     recovery)
       EZ_CODE_TEST_RECOVERY=1 pnpm -C web exec playwright test recovery-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      python3 scripts/self-recovery-test.py
       ;;
     experience)
       EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts transcript-follow-live.pw.ts input-preservation-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"

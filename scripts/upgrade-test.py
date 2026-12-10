@@ -14,13 +14,14 @@ import argparse
 import contextlib
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, wait_until
+from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, supervisor_rounds, wait_until
 from instance import daemon_json as api
 from release import KEPT_BACKUPS, verify
 
@@ -115,6 +116,22 @@ def status(control):
     return json.JSONDecoder().raw_decode(run(control, "release", "status"))[0]
 
 
+def supervise(control):
+    log = (ROOT / "supervisor.log").open("ab")
+    try:
+        return subprocess.Popen(
+            [control, "supervise"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True
+        )
+    finally:
+        log.close()
+
+
+def end(supervisor):
+    if supervisor and supervisor.poll() is None:
+        supervisor.terminate()
+        supervisor.wait(timeout=30)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path, help="unpacked published bundle")
@@ -140,6 +157,7 @@ def main():
         "--runtimes",
         args.runtimes.resolve(strict=True),
     )
+    supervisor = None
     try:
         run(old_control, "start")
         wait_until(
@@ -214,6 +232,22 @@ def main():
         # texts() reuses the browser session paired with the published Gateway.
         assert {key: texts(path) for key, path in paths.items()} == before
 
+        # The published release recorded no start, so a supervisor of the
+        # candidate stands by. Writing the unit records what runs now, and
+        # the unit's copy of the scripts supervises from then on.
+        assert not (ROOT / "run-intent.json").exists()
+        supervisor = supervise(new_control)
+        report = supervisor_rounds()
+        assert "recorded" in report.get("standingBy", ""), report
+        end(supervisor)
+        unit = run(new_control, "supervisor-unit")
+        assert f'"{ROOT}/control/scripts/dev" supervise' in unit, unit
+        intent = json.loads((ROOT / "run-intent.json").read_text())
+        assert intent["daemon"] == intent["gateway"] == "running", intent
+        supervisor = supervise(ROOT / "control/scripts/dev")
+        report = supervisor_rounds()
+        assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
+
         def inspect():
             state = api("/api/state")
             assert [row["id"] for row in state["projects"] if row["id"] == project["id"]]
@@ -238,6 +272,16 @@ def main():
         run(new_control, "release", "rollback", "daemon")
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the rollback")
+        # The published release's stop records nothing. The supervisor leaves
+        # a release it cannot follow alone instead of undoing that stop.
+        stopped = json.loads((ROOT / "gateway.pid").read_text())["pid"]
+        run(old_control, "stop")
+        report = supervisor_rounds()
+        assert "not supervised" in report["roles"]["gateway"], report
+        assert not Path(f"/proc/{stopped}").exists()
+        assert json.loads((ROOT / "gateway.pid").read_text())["pid"] == stopped, "The supervisor started a Gateway"
+        run(old_control, "start")
+        assert running_release("gateway") == old
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
         assert registry() == left_by_previous
@@ -246,6 +290,23 @@ def main():
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
+        report = supervisor_rounds()
+        assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
+        # The copy the unit runs starts a Gateway that was killed.
+        killed = json.loads((ROOT / "gateway.pid").read_text())
+        fields = Path(f"/proc/{killed['pid']}/stat").read_text().rsplit(")", 1)[1].split()
+        assert fields[19] == killed["start"] and os.path.samefile(f"/proc/{killed['pid']}/exe", killed["exe"])
+        os.kill(killed["pid"], signal.SIGKILL)
+
+        def replaced():
+            record = json.loads((ROOT / "gateway.pid").read_text())
+            return record["pid"] != killed["pid"] and Path(f"/proc/{record['pid']}").exists()
+
+        wait_until(replaced, timeout=60, message="The supervisor did not start the killed Gateway again")
+        assert running_release("gateway") == new
+        assert served_index() == (candidate / "app/web/index.html").read_bytes()
+        report = supervisor_rounds()
+        assert report["roles"]["gateway"] in ("running", "restarted"), report
         inspect()
         for key, path in paths.items():
             prompt(path, "Recorded by the candidate.")
@@ -305,10 +366,12 @@ def main():
         print(
             f"{old} -> {new}: sessions, timelines and checkpoints of the published "
             "release survived activation, rollback, reactivation and a "
-            "re-registration of their path.",
+            "re-registration of their path. A supervisor stood by until its unit "
+            "recorded what runs, and left the published release alone after the rollback.",
             flush=True,
         )
     finally:
+        end(supervisor)
         if (ROOT / "release-transaction.json").exists():
             subprocess.run([new_control, "release", "recover"], check=False)
         subprocess.run([new_control, "stop-all"], check=True)
