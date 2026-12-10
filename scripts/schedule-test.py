@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""Prove scheduled prompts (예약 실행) on both pinned Native binaries.
+
+A loopback model fixture answers both Providers and counts, per marker, the
+model requests each prompt causes. Each prompt carries a marker of its own,
+so a prompt sent twice shows up as two requests and as two user messages in
+the session. For each pinned version:
+
+- a schedule for an existing session, due in a few seconds, reaches the
+  session through the prompt queue (its receipt is the run's ID), and the run
+  ends;
+- a schedule that opens a new session does so and its prompt runs there;
+- a schedule that is off does not run;
+- 지금 실행 queues one run and leaves the due time as it was.
+
+Then the 예약 screen in a browser (web/tests/schedule-live.pw.ts, skipped with
+EZ_SCHEDULE_SKIP_BROWSER=1), and, for both versions at once: a schedule due after the Daemon is stopped
+runs once after it starts again; one whose due time is more than two minutes
+before the start (moved there in the registry while the Daemon was down) is
+missed and not run; an unregister is refused while a schedule exists; and the
+schedules are deleted.
+"""
+
+import hashlib
+import json
+import os
+import sqlite3
+import subprocess
+import threading
+import time
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import quote
+
+import importlib.util
+
+from instance import ISOLATED, ROOT, daemon_request, wait_until
+from instance import daemon_json as api
+
+SCRIPTS = Path(__file__).resolve().parent
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The fixture Provider configuration and readiness check the attention and
+# push checks use.
+attention_test = load("attention_test", "attention-test.py")
+
+MARKER = "ez schedule fixture"
+REPLY = "The schedule fixture finished."
+TERMINAL = ("succeeded", "failed", "interrupted")
+# A second delivery of the same prompt would follow within seconds; this is
+# how long each check waits for one after the first.
+SETTLE = 12.0
+TAG = os.urandom(3).hex()
+
+
+class FixtureModel(BaseHTTPRequestHandler):
+    """Answers every chat request and counts it under the marker of the latest
+    user message."""
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        server = self.server
+        provider = self.path.split("/", 2)[1]
+        if provider not in server.providers or self.path != f"/{provider}/v1/chat/completions":
+            self.send_error(404)
+            return
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = body.get("messages") or []
+        users = [str(m.get("content")) for m in messages if m.get("role") == "user"]
+        latest = users[-1] if users else ""
+        marker = next((word for word in latest.split() if word.startswith("sch-")), "")
+        with server.lock:
+            server.seen[marker] += 1
+        if not body.get("stream"):
+            data = json.dumps(
+                {
+                    "id": "chatcmpl-schedule",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": body.get("model"),
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": REPLY}, "finish_reason": "stop"}],
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for delta, finish in (({"role": "assistant"}, None), ({"content": REPLY}, None), ({}, "stop")):
+            chunk = {
+                "id": "chatcmpl-schedule",
+                "object": "chat.completion.chunk",
+                "created": 1,
+                "model": body.get("model"),
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }
+            try:
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            except (BrokenPipeError, ConnectionResetError):
+                return
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def session_path(key):
+    return "/api/sessions/" + quote(key, safe="")
+
+
+def schedule_path(sid, action=""):
+    return "/api/schedules/" + quote(sid, safe="") + action
+
+
+def schedules():
+    return {sc["id"]: sc for sc in api("/api/schedules")["schedules"]}
+
+
+def schedule(sid):
+    return schedules().get(sid)
+
+
+def session_row(key):
+    return next((s for s in api("/api/state")["sessions"] if s["key"] == key), None)
+
+
+def runs(key):
+    return [e for e in api(session_path(key) + "/execution")["items"] if e["kind"] == "run"]
+
+
+def user_messages(key, marker):
+    data = api(session_path(key))
+    return [m for m in data["messages"] if m["role"] == "user" and marker in m["text"]]
+
+
+def run_id(sid, due):
+    """The queue and receipt ID of a schedule's run, as the Daemon makes it."""
+    return hashlib.sha256(f"ez-code/schedule-run\0{sid}\0{due}".encode()).hexdigest()[:32]
+
+
+def marker(_ctx, provider, name):
+    return f"sch-{TAG}-{provider['id']}-{name}"
+
+
+def text(mark):
+    return f"{MARKER} {mark} please answer briefly."
+
+
+def far_minute(ctx):
+    """A time of day twelve hours from the Daemon's clock: a repeating
+    schedule made for it never comes due while the check runs."""
+    now = int(time.time() // 60) + ctx.offset
+    return (now + 12 * 60) % (24 * 60)
+
+
+def ms(seconds_from_now):
+    return int((time.time() + seconds_from_now) * 1000)
+
+
+def create_session(ctx, provider, title):
+    project = ctx.projects[provider["id"]]
+    return api(
+        "/api/sessions",
+        {
+            "provider": provider["id"],
+            "project": project["id"],
+            "workspace": project["workspaces"][0]["id"],
+            "model": "fixture/local",
+            "agent": "build",
+            "title": title,
+        },
+    )["key"]
+
+
+def create_schedule(ctx, provider, body):
+    project = ctx.projects[provider["id"]]
+    full = {"project": project["id"], "workspace": project["workspaces"][0]["id"], **body}
+    code, data = daemon_request("/api/schedules", full)
+    assert code == 201, (provider["version"], code, data)
+    sc = json.loads(data)
+    ctx.created.append(sc["id"])
+    return sc
+
+
+def wait_seen(ctx, mark, count=1, timeout=120, what=""):
+    try:
+        wait_until(lambda: ctx.fixture.seen[mark] >= count, timeout=timeout, message="")
+    except AssertionError:
+        raise AssertionError(f"{what}: the model saw {ctx.fixture.seen[mark]} requests for {mark}, want {count}") from None
+
+
+def wait_run_ended(key, known, what):
+    def ended():
+        fresh = [r for r in runs(key) if r["id"] not in known and r["status"] in TERMINAL]
+        return fresh[0] if fresh else None
+
+    run = wait_until(ended, timeout=120, message=f"{what}: the run did not end; runs {runs(key)}")
+    assert run["status"] == "succeeded", (what, run)
+
+
+def settled_once(ctx, key, mark, what):
+    """After SETTLE, the prompt reached the model once and the session holds it once."""
+    time.sleep(SETTLE)
+    assert ctx.fixture.seen[mark] == 1, f"{what}: the model saw {ctx.fixture.seen[mark]} requests for {mark}"
+    found = user_messages(key, mark)
+    assert len(found) == 1, f"{what}: the session holds {len(found)} user messages with {mark}"
+    queue = api(session_path(key) + "/queue")
+    assert queue == [], f"{what}: the queue still holds {queue}"
+
+
+def check_existing_session(ctx, provider):
+    version = provider["version"]
+    key = create_session(ctx, provider, f"{version} 예약 대상")
+    known = {r["id"] for r in runs(key)}
+    mark = marker(ctx, provider, "existing")
+    due = ms(8)
+    sc = create_schedule(ctx, provider, {"session": key, "title": f"{version} 기존 세션 예약", "text": text(mark), "repeat": "once", "at": due})
+    assert sc["next"] == due and sc["enabled"] and sc["session"] == key, sc
+    assert ctx.fixture.seen[mark] == 0
+    wait_seen(ctx, mark, what=f"{version}: an existing-session schedule")
+    wait_run_ended(key, known, f"{version}: an existing-session schedule")
+    settled_once(ctx, key, mark, f"{version}: an existing-session schedule")
+    after = schedule(sc["id"])
+    assert after["lastStatus"] == "queued" and after["lastAt"] == due and after["lastSession"] == key, after
+    assert not after["enabled"] and after["next"] == 0, after
+    # It went through the queue: the receipt is under the run's ID.
+    receipt = api(session_path(key) + "/prompt-receipts/" + run_id(sc["id"], due))
+    assert receipt["status"] == "accepted", receipt
+    ctx.sessions[provider["id"]] = key
+    print(f"{version}: an existing-session schedule ran once through the queue (receipt accepted, run succeeded, schedule done)", flush=True)
+
+
+def check_new_session(ctx, provider):
+    version = provider["version"]
+    mark = marker(ctx, provider, "new")
+    due = ms(8)
+    sc = create_schedule(
+        ctx,
+        provider,
+        {"provider": provider["id"], "agent": "build", "model": "fixture/local", "title": f"{version} 새 세션 예약", "text": text(mark), "repeat": "once", "at": due},
+    )
+    wait_seen(ctx, mark, what=f"{version}: a new-session schedule")
+    after = wait_until(lambda: (row := schedule(sc["id"])) and row["lastSession"] and row, timeout=30, message=f"{version}: no session recorded")
+    key = after["lastSession"]
+    assert key.startswith(provider["id"] + "~"), after
+    row = wait_until(lambda: session_row(key), timeout=30, message=f"{version}: the new session is not listed")
+    assert row["title"] == f"{version} 새 세션 예약" and row["model"] == "fixture/local" and row["agent"] == "build", row
+    wait_run_ended(key, set(), f"{version}: a new-session schedule")
+    settled_once(ctx, key, mark, f"{version}: a new-session schedule")
+    print(f"{version}: a new-session schedule opened '{row['title']}' and ran its prompt there once", flush=True)
+
+
+def check_off(ctx, provider):
+    version = provider["version"]
+    mark = marker(ctx, provider, "off")
+    sc = create_schedule(ctx, provider, {"session": ctx.sessions[provider["id"]], "text": text(mark), "repeat": "once", "at": ms(4), "enabled": False})
+    assert sc["next"] == 0 and not sc["enabled"], sc
+    time.sleep(4 + SETTLE)
+    assert ctx.fixture.seen[mark] == 0, ctx.fixture.seen[mark]
+    after = schedule(sc["id"])
+    assert after["lastStatus"] == "" and after["lastAt"] == 0, after
+    print(f"{version}: a schedule that is off did not run", flush=True)
+
+
+def check_run_now(ctx, provider):
+    version = provider["version"]
+    key = ctx.sessions[provider["id"]]
+    known = {r["id"] for r in runs(key)}
+    mark = marker(ctx, provider, "now")
+    sc = create_schedule(ctx, provider, {"session": key, "text": text(mark), "repeat": "daily", "minute": far_minute(ctx)})
+    out = api(schedule_path(sc["id"], "/run"), {})
+    assert out["session"] == key and out["schedule"]["lastStatus"] == "queued", out
+    assert out["schedule"]["next"] == sc["next"] and out["schedule"]["enabled"], (sc, out)
+    wait_seen(ctx, mark, what=f"{version}: 지금 실행")
+    wait_run_ended(key, known, f"{version}: 지금 실행")
+    settled_once(ctx, key, mark, f"{version}: 지금 실행")
+    assert schedule(sc["id"])["next"] == sc["next"]
+    print(f"{version}: 지금 실행 queued one run and left the due time as it was", flush=True)
+
+
+def browser(ctx):
+    """The 예약 screen in a browser (web/tests/schedule-live.pw.ts): one fresh
+    idle session per pinned version. The spec makes, edits, turns off and on,
+    runs now (first session only) and deletes its schedules through the UI,
+    and starts from the empty state, so the API checks' schedules (each has
+    done its part) are deleted first."""
+    if os.getenv("EZ_SCHEDULE_SKIP_BROWSER") == "1":
+        print("browser: skipped (EZ_SCHEDULE_SKIP_BROWSER=1)", flush=True)
+        return
+    for sid in list(schedules()):
+        code, data = daemon_request(schedule_path(sid), method="DELETE")
+        assert code == 204, (sid, code, data)
+    assert schedules() == {}, schedules()
+    sessions = []
+    for provider in ctx.providers:
+        project = ctx.projects[provider["id"]]
+        title = f"{provider['version']} 예약 화면"
+        key = create_session(ctx, provider, title)
+        wait_until(lambda key=key: (row := session_row(key)) and row["status"] == "idle", timeout=30, message=f"{provider['version']}: the browser's session is not idle")
+        mark = marker(ctx, provider, "browser")
+        sessions.append(
+            {
+                "provider": provider["id"],
+                "version": provider["version"],
+                "key": key,
+                "title": title,
+                "project": project["id"],
+                "workspace": project["workspaces"][0]["id"],
+                "mark": mark,
+                "text": text(mark),
+            }
+        )
+    live = json.dumps({"marker": MARKER, "sessions": sessions})
+    subprocess.run(
+        ["pnpm", "-C", "web", "exec", "playwright", "test", "tests/schedule-live.pw.ts", "--output", str(ROOT / "playwright")],
+        check=True,
+        cwd=SCRIPTS.parent,
+        env={**os.environ, "EZ_CODE_TEST_SCHEDULE": "1", "EZ_SCHEDULE_LIVE": live},
+    )
+    # 지금 실행 reached the model once for the first session; the second
+    # session's schedule (daily, twelve hours away) never ran; the spec left none.
+    first, *rest = sessions
+    assert ctx.fixture.seen[first["mark"]] == 1, (first["mark"], ctx.fixture.seen[first["mark"]])
+    for other in rest:
+        assert ctx.fixture.seen[other["mark"]] == 0, (other["mark"], ctx.fixture.seen[other["mark"]])
+    assert schedules() == {}, schedules()
+    print("browser: the 예약 screen made, edited, switched, ran and deleted schedules on desktop and phone", flush=True)
+
+
+def restart(stop_only=False):
+    subprocess.run([SCRIPTS / "dev", "stop-all"], check=True)
+    if stop_only:
+        return
+    start()
+
+
+def start():
+    subprocess.run([SCRIPTS / "dev", "start"], check=True)
+    wait_until(attention_test.providers_ready, timeout=90, message="The Providers were not ready after the Daemon started")
+
+
+def check_restart_and_missed(ctx):
+    """One Daemon restart for both versions: a run due after the stop runs
+    once after the start; runs moved more than two minutes before the start
+    are missed."""
+    pending, missed = [], []
+    for provider in ctx.providers:
+        key = ctx.sessions[provider["id"]]
+        mark = marker(ctx, provider, "restart")
+        due = ms(40)
+        sc = create_schedule(ctx, provider, {"session": key, "text": text(mark), "repeat": "once", "at": due})
+        pending.append((provider, key, mark, sc, {r["id"] for r in runs(key)}))
+        for repeat in ("once", "daily"):
+            mmark = marker(ctx, provider, "missed-" + repeat)
+            body = {"session": key, "text": text(mmark), "repeat": repeat}
+            body.update({"at": ms(3600)} if repeat == "once" else {"minute": far_minute(ctx)})
+            missed.append((provider, mmark, create_schedule(ctx, provider, body)))
+    restart(stop_only=True)
+    past = ms(-300)
+    with sqlite3.connect(ROOT / "projects.sqlite") as db:
+        for _, _, sc in missed:
+            db.execute("UPDATE prompt_schedules SET next=?, at=CASE WHEN repeat='once' THEN ? ELSE at END WHERE id=?", (past, past, sc["id"]))
+    stopped_at = time.time()
+    start()
+    print(f"Daemon restarted in {time.time() - stopped_at:.1f}s", flush=True)
+    for provider, key, mark, sc, known in pending:
+        version = provider["version"]
+        wait_seen(ctx, mark, what=f"{version}: a run due across a restart")
+        wait_run_ended(key, known, f"{version}: a run due across a restart")
+    for provider, key, mark, sc, known in pending:
+        settled_once(ctx, key, mark, f"{provider['version']}: a run due across a restart")
+        after = schedule(sc["id"])
+        assert after["lastStatus"] == "queued" and not after["enabled"], after
+    for provider, mark, sc in missed:
+        after = wait_until(lambda sid=sc["id"]: (row := schedule(sid)) and row["lastStatus"] and row, timeout=30, message=f"{provider['version']}: no result")
+        assert after["lastStatus"] == "missed" and after["lastAt"] == past, after
+        assert after["lastDetail"] == "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다.", after
+        if sc["repeat"] == "once":
+            assert not after["enabled"] and after["next"] == 0, after
+        else:
+            assert after["enabled"] and after["next"] > time.time() * 1000, after
+    time.sleep(SETTLE)
+    for provider, mark, sc in missed:
+        assert ctx.fixture.seen[mark] == 0, (provider["version"], mark, ctx.fixture.seen[mark])
+    events = api("/api/diagnostics")["events"]
+    codes = Counter(e["code"] for e in events)
+    assert codes["schedule.missed"] >= len(missed), codes
+    for e in events:
+        assert TAG not in e["message"], e
+    print(
+        f"Daemon restart: {len(pending)} runs due after the stop ran once each after the start; "
+        f"{len(missed)} runs due more than two minutes before it were missed and not run",
+        flush=True,
+    )
+
+
+def check_unregister_and_delete(ctx):
+    for provider in ctx.providers:
+        project = ctx.projects[provider["id"]]
+        mine = [sid for sid, sc in schedules().items() if sc["project"] == project["id"]]
+        code, data = daemon_request("/api/projects/" + quote(project["id"], safe=""), method="DELETE")
+        assert code == 409 and data.decode().strip() == f"예약 {len(mine)}개를 지운 뒤 등록을 해제하세요.", (code, data)
+    print("unregister: refused while the project has schedules, with the count", flush=True)
+    for sid in list(schedules()):
+        code, data = daemon_request(schedule_path(sid), method="DELETE")
+        assert code == 204, (sid, code, data)
+        code, _ = daemon_request(schedule_path(sid), method="DELETE")
+        assert code == 404, (sid, code)
+    assert schedules() == {}, schedules()
+    print("delete: every schedule removed; deleting again answers 404", flush=True)
+
+
+def run(fixture):
+    features = api("/ipc")["features"]
+    assert "schedule-v1" in features, features
+    providers = sorted(api("/api/state")["providers"], key=lambda p: tuple(int(part) for part in p["version"].split(".")))
+    assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], [p["version"] for p in providers]
+    listing = api("/api/schedules")
+    assert listing["schedules"] == [] and isinstance(listing["timezone"], str) and isinstance(listing["offset"], int), listing
+    print(f"Daemon time zone {listing['timezone'] or '(unnamed)'}, offset {listing['offset']} min", flush=True)
+    ctx = SimpleNamespace(fixture=fixture, providers=providers, projects={}, sessions={}, created=[], offset=listing["offset"])
+    for provider in providers:
+        ctx.projects[provider["id"]] = api("/api/projects", {"directory": str(ROOT / f"attention-{provider['id']}")})
+        check_existing_session(ctx, provider)
+        check_new_session(ctx, provider)
+        check_off(ctx, provider)
+        check_run_now(ctx, provider)
+    browser(ctx)
+    check_restart_and_missed(ctx)
+    check_unregister_and_delete(ctx)
+
+
+def main():
+    if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
+        raise SystemExit("Use ./scripts/test-stack schedule in a private test instance")
+    os.umask(0o077)
+    with ThreadingHTTPServer(("127.0.0.1", 0), FixtureModel) as fixture:
+        fixture.providers = attention_test.fixture_providers()
+        fixture.lock = threading.Lock()
+        fixture.seen = Counter()
+        attention_test.configure(fixture.server_port)
+        thread = threading.Thread(target=fixture.serve_forever, daemon=True)
+        thread.start()
+        try:
+            start()
+            run(fixture)
+        finally:
+            fixture.shutdown()
+            thread.join()
+    print("Scheduled prompts ran once on both pinned providers.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

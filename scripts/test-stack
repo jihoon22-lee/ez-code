@@ -10,11 +10,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native schedule); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -132,6 +132,12 @@ run_stack() (
     # the browser check (native-live.pw.ts) while that model still answers.
     # EZ_NATIVE_SCREENSHOTS, when set, reaches the browser step.
     python3 scripts/native-features-test.py
+    exit
+  fi
+  if [[ $test == schedule ]]; then
+    # Like push, the harness configures the fixture model and then starts
+    # (and restarts) the instance itself.
+    python3 scripts/schedule-test.py
     exit
   fi
   if [[ $test == recovery ]]; then
