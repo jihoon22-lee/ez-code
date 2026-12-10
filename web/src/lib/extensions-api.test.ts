@@ -55,3 +55,12 @@ describe("confirmation flow", () => {
     await expect(sendWithConfirmation("PATCH", "/x", { enabled: false }, async () => true)).rejects.toMatchObject({ status: 400, message: "bad" });
   });
 });
+
+describe("the open extension list and MCP changes", () => {
+  // The debounce and the event are tested over the stream in store/app-store-events.test.ts.
+  const panel = Object.values(import.meta.glob<string>("../components/tools/ExtensionsPanel.tsx", { query: "?raw", import: "default", eager: true }))[0];
+
+  it("reads its own Provider's list again, quietly", () => {
+    expect(panel).toContain("watchMcpChanges(selectedId, () => void fetchExtensions(true))");
+  });
+});

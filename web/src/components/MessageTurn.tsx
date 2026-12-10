@@ -32,6 +32,7 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu"
 import { EzMark } from "../ui/brand";
 import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
+import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
 
 const READ_TOOLS = new Set(["read", "grep", "glob", "search", "list", "ls", "find"]);
 const EDIT_TOOLS = new Set(["edit", "write", "apply_patch", "patch", "multiedit"]);
@@ -394,6 +395,7 @@ export const MessageTurn = memo(function MessageTurn({
   onCopyWithQuestion,
   onStartSelect,
   onOpenImage,
+  background,
 }: {
   turn: GroupedTurn;
   assistantLabel: string;
@@ -422,6 +424,8 @@ export const MessageTurn = memo(function MessageTurn({
    * is moved with `transform`, so nothing in it can cover the viewport.
    */
   onOpenImage?: (image: { src: string; name: string }) => void;
+  /** Offered on running shell tools while the session runs and its Provider can move them to the background. */
+  background?: ShellBackground;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const reducedMotion = useUI((s) => s.reducedMotion);
@@ -517,6 +521,7 @@ export const MessageTurn = memo(function MessageTurn({
               workspaceId={workspaceId}
               workspaceDir={workspaceDir}
               onJump={jumpToFile}
+              background={background}
             />
           ),
         });
@@ -606,7 +611,7 @@ export const MessageTurn = memo(function MessageTurn({
       editCount,
       hasError,
     };
-  }, [turn, workspaceId, workspaceDir, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming]);
+  }, [turn, workspaceId, workspaceDir, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming, background]);
 
   if (turn.kind === "user") {
     const message = turn.message;
@@ -932,23 +937,34 @@ function InterruptedMark() {
   );
 }
 
-function ToolOperationCard({
+export function ToolOperationCard({
   part,
   workspaceId,
   workspaceDir,
   onJump,
+  background,
 }: {
   part: ConversationPart;
   workspaceId: string;
   workspaceDir?: string;
   onJump: (wsId: string, path: string, opts?: { diff?: boolean }) => void;
+  background?: ShellBackground;
 }) {
   const lower = (part.name ?? "").toLowerCase();
   const isShell = SHELL_TOOLS.has(lower) || part.kind === "shell";
   const isEdit = EDIT_TOOLS.has(lower) || part.kind === "patch";
   const isError = partFailed(part);
   const isRunning = part.status === "running" || part.status === "pending";
+  // A running command shows what it prints and, when offered, the move to
+  // the background, with or without output so far.
+  const liveShell = isShell && isRunning && !isError;
   const [open, setOpen] = useState(isRunning || isError || Boolean(part.diff));
+  useEffect(() => {
+    if (liveShell) setOpen(true);
+  }, [liveShell]);
+  const shownOutput = part.output || (!part.diff && !part.error ? part.detail : "") || "";
+  const offerBackground = liveShell && Boolean(background);
+  const hasBody = Boolean(part.diff || part.error || shownOutput || offerBackground);
 
   const relPath = toRelativePath(part.path, workspaceDir);
   const commandLine = typeof part.input?.command === "string" ? part.input.command : "";
@@ -961,6 +977,9 @@ function ToolOperationCard({
   return (
     <div
       data-tool-card
+      data-tool-status={isError ? "error" : isRunning ? "running" : "done"}
+      data-tool-call={part.call || undefined}
+      data-tool-shell={isShell || undefined}
       className={cn(
         "rounded-lg border overflow-hidden",
         isError ? "bg-danger/8 border-danger/35" : "bg-panel2/45 border-border",
@@ -1020,7 +1039,7 @@ function ToolOperationCard({
         </button>
       </div>
 
-      {open && (
+      {open && hasBody && (
         <div className="px-2.5 pb-2.5 pt-1.5 border-t border-border/60 space-y-2">
           {part.diff && (
             <pre className="p-2 rounded bg-code-bg border border-border text-[11.5px] font-mono overflow-x-auto max-h-60 leading-relaxed">
@@ -1043,10 +1062,18 @@ function ToolOperationCard({
               {part.error}
             </pre>
           )}
-          {(part.output || (!part.diff && !part.error && part.detail)) && (
-            <pre className="p-2 rounded bg-code-bg border border-border text-[11.5px] font-mono text-dim whitespace-pre-wrap overflow-x-auto max-h-60">
-              {part.output || part.detail}
-            </pre>
+          {shownOutput &&
+            (isShell ? (
+              <ShellOutput text={shownOutput} live={liveShell} />
+            ) : (
+              <pre className="p-2 rounded bg-code-bg border border-border text-[11.5px] font-mono text-dim whitespace-pre-wrap overflow-x-auto max-h-60">
+                {shownOutput}
+              </pre>
+            ))}
+          {offerBackground && background && (
+            <div className="flex justify-end">
+              <BackgroundButton pending={background.pending} onClick={background.run} />
+            </div>
           )}
         </div>
       )}

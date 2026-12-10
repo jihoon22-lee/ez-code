@@ -4,6 +4,7 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { copyText } from "../lib/clipboard";
 import { buildChipMenu, buildTabMenu, pendingFormCount } from "../lib/menus/session-menus";
 import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
+import { askCompaction, compactionMenuState } from "../lib/session-controls";
 import { getPane, type PaneId } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
 import { cn, sessionPlace } from "../lib/utils";
@@ -123,6 +124,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         canSplitCandidate: canSplitHere,
         forms: pendingFormCount(useAppStore.getState().attention, entry.key),
         conversation: conversationExportState(entry.key),
+        compaction: compactionMenuState(entry.key),
       },
       {
         close: () => closeTab(entry.key),
@@ -142,6 +144,7 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         rename: () => renameTab(entry),
         reveal: () => revealInSidebar(entry.key),
         conversation: conversationExportActions(entry.key),
+        compact: () => askCompaction(entry.key),
       },
     );
 

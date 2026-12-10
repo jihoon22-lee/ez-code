@@ -51,7 +51,9 @@ export async function forkSession(s: Session): Promise<boolean> {
   try {
     const res = await manage<Session & { key?: string }>(s, { action: "fork" });
     if (res?.key) {
-      useAppStore.getState().upsertSession({ ...s, ...res, key: res.key, parentNative: res.parentNative, updated: Date.now() });
+      // What the stream showed of the parent (a retry, a compaction) is not the branch's.
+      const { retry: _retry, compaction: _compaction, ...parent } = s;
+      useAppStore.getState().upsertSession({ ...parent, ...res, key: res.key, parentNative: res.parentNative, updated: Date.now() });
       useUI.getState().openSession(res.key);
     }
     toast("세션을 분기했습니다", "success");

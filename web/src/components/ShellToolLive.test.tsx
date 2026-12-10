@@ -1,0 +1,107 @@
+// Static renders (no DOM): a running shell tool shows the end of its output
+// and the move to the background without a click, and nothing of it once the
+// command has finished. The names and hooks here are the ones the live spec
+// (tests/native-live.pw.ts) looks for.
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { ConversationPart } from "../lib/types";
+import { ToolOperationCard } from "./MessageTurn";
+import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
+
+const part = (over: Partial<ConversationPart> = {}): ConversationPart => ({
+  id: "live-tool-call_probe_16",
+  kind: "tool",
+  call: "call_probe_16",
+  name: "shell",
+  status: "running",
+  title: "for i in 1 2 3 4 5 6; do echo probe-$i; sleep 1; done",
+  output: "probe-1\nprobe-2\n",
+  ...over,
+});
+
+const card = (p: ConversationPart, background?: ShellBackground) =>
+  renderToStaticMarkup(<ToolOperationCard part={p} workspaceId="ws1" onJump={() => {}} background={background} />);
+
+const offer = (pending = false): ShellBackground => ({ pending, run: vi.fn() });
+
+describe("ShellOutput", () => {
+  it("is a bounded monospace box that wraps long lines instead of scrolling sideways", () => {
+    const html = renderToStaticMarkup(<ShellOutput text={"probe-1\n" + "x".repeat(400)} live />);
+    expect(html).toContain('data-shell-output="live"');
+    expect(html).toContain("font-mono");
+    expect(html).toContain("max-h-60");
+    expect(html).toContain("overflow-y-auto");
+    expect(html).toContain("overflow-x-hidden");
+    expect(html).toContain("whitespace-pre-wrap");
+    expect(html).toContain("[overflow-wrap:anywhere]");
+    // Theme colors, readable in both themes.
+    expect(html).toContain("bg-code-bg");
+    expect(html).toContain("text-dim");
+  });
+
+  it("is marked live only while the command runs", () => {
+    expect(renderToStaticMarkup(<ShellOutput text="done" live={false} />)).not.toContain("data-shell-output");
+  });
+});
+
+describe("BackgroundButton", () => {
+  it("offers the move, then says it is under way and cannot be pressed again", () => {
+    const idle = renderToStaticMarkup(<BackgroundButton pending={false} onClick={() => {}} />);
+    expect(idle).toContain("백그라운드로 전환");
+    expect(idle).toContain("data-background-tool");
+    expect(idle).not.toContain('disabled=""');
+    const pending = renderToStaticMarkup(<BackgroundButton pending onClick={() => {}} />);
+    expect(pending).toContain("전환하는 중…");
+    expect(pending).not.toContain("백그라운드로 전환");
+    expect(pending).toContain('disabled=""');
+    expect(pending).toContain('aria-busy="true"');
+  });
+});
+
+describe("a shell tool card in the transcript", () => {
+  it("shows a running command's output and the move to the background without a click", () => {
+    const html = card(part(), offer());
+    expect(html).toContain('data-tool-status="running"');
+    expect(html).toContain('data-tool-shell="true"');
+    expect(html).toContain('data-tool-call="call_probe_16"');
+    expect(html).toContain('data-shell-output="live"');
+    expect(html).toContain("probe-1\nprobe-2\n");
+    expect(html).toContain("백그라운드로 전환");
+    expect(html).toContain("실행 중");
+  });
+
+  it("offers the move before the command printed anything, with no empty output box", () => {
+    const html = card(part({ name: "bash", title: "sleep 45; echo bg-done", output: undefined }), offer());
+    expect(html).toContain("sleep 45; echo bg-done");
+    expect(html).toContain("백그라운드로 전환");
+    expect(html).not.toContain("data-shell-output");
+    expect(html).not.toContain("<pre");
+  });
+
+  it("shows the pending move", () => {
+    expect(card(part(), offer(true))).toContain("전환하는 중…");
+  });
+
+  it("has no move when the session does not offer it (older Daemon, Provider, idle session)", () => {
+    const html = card(part());
+    expect(html).toContain('data-shell-output="live"');
+    expect(html).not.toContain("백그라운드로 전환");
+    // A running command with nothing printed and nothing offered has no empty body.
+    expect(card(part({ output: undefined }))).not.toContain("border-t");
+  });
+
+  it("drops the live box and the move once the command finished", () => {
+    const html = card(part({ status: "completed", output: "probe-1\nprobe-6\n" }), offer());
+    expect(html).toContain('data-tool-status="done"');
+    expect(html).not.toContain("data-shell-output");
+    expect(html).not.toContain("백그라운드로 전환");
+    expect(card(part({ status: "error", error: "exit 1" }), offer())).not.toContain("백그라운드로 전환");
+  });
+
+  it("offers the move on shell tools only", () => {
+    const html = card(part({ name: "read", title: "README.md", output: "# x" }), offer());
+    expect(html).not.toContain("백그라운드로 전환");
+    expect(html).not.toContain("data-tool-shell");
+    expect(html).not.toContain("data-shell-output");
+  });
+});

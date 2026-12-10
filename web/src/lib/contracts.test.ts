@@ -5,6 +5,7 @@ import {
   buildNativePromptBody,
   buildPermissionReply,
   buildQueueMutation,
+  buildSessionControlBody,
   buildSurfaceAnswerBody,
   parseQueueResponse,
 } from "./contracts";
@@ -94,6 +95,12 @@ describe("M1 backend strict JSON contracts (DisallowUnknownFields)", () => {
         { kind: "command", value: "compact", workspace: "ws-42" },
       ],
     });
+  });
+
+  it("builds the session control body (interrupt, compact, background) with only epoch and generation", () => {
+    // sessionControl decodes struct{ Epoch, Generation string } with DisallowUnknownFields.
+    expect(buildSessionControlBody("ep-1", "gen-7")).toEqual({ epoch: "ep-1", generation: "gen-7" });
+    expect(Object.keys(buildSessionControlBody("", ""))).toEqual(["epoch", "generation"]);
   });
 
   it("builds surface answer and import apply payloads matching Go structs", () => {

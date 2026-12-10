@@ -41,6 +41,10 @@ export interface ProviderCapabilities {
   manageSessions?: boolean;
   verifiedDistribution?: boolean;
   readOnlyGitReview?: boolean;
+  /** Native conversation compaction on request (`POST …/compact`); the reason in `reasons.compaction`. */
+  compaction?: boolean;
+  /** Moving a run's blocking tool to the background (`POST …/background`); the reason in `reasons.backgroundTools`. */
+  backgroundTools?: boolean;
   scopedReview?: {
     available: boolean;
     mode?: string;
@@ -93,6 +97,28 @@ export interface SessionAttention {
   questions: number;
 }
 
+/** The Native's next attempt at a failed model request (in the Daemon's memory only). */
+export interface SessionRetry {
+  /** The attempt about to run (2 for the first retry). */
+  attempt: number;
+  /** When it runs, in ms since the epoch. */
+  at: number;
+  /** HTTP status of the failure, e.g. 429. */
+  status?: number;
+  /** Native error type, e.g. "provider.rate-limit". */
+  kind?: string;
+  message?: string;
+}
+
+/** The latest conversation compaction, kept until the next run starts (in the Daemon's memory only). */
+export interface SessionCompaction {
+  state: "running" | "ended" | "failed";
+  reason?: "manual" | "auto" | string;
+  started?: number;
+  ended?: number;
+  message?: string;
+}
+
 export interface Session {
   readOnlyReview?: boolean;
   key: string;
@@ -111,6 +137,10 @@ export interface Session {
   /** Native ID of the parent session when this is a sub-agent session. */
   parentNative?: string;
   attention: SessionAttention;
+  /** Absent unless the Native waits to retry a failed model request. */
+  retry?: SessionRetry;
+  /** Absent until a compaction was seen, and again once the next run starts. */
+  compaction?: SessionCompaction;
 }
 
 export interface ConversationPart {
@@ -384,6 +414,12 @@ export interface LiveToolUpdate {
   summary?: string;
   output?: string;
   error?: string;
+}
+
+/** Global `mcp` event: a Provider's MCP server changed its status or resources. */
+export interface McpChangedEvent {
+  provider: string;
+  server: string;
 }
 
 export interface StateSnapshot {

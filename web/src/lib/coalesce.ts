@@ -40,6 +40,24 @@ export function createCoalescedTask(run: (signal: AbortSignal) => Promise<void>)
   };
 }
 
+/** One call `ms` after the last request (trailing): a burst of requests runs `fn` once. */
+export function createDebounce(fn: () => void, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return {
+    call() {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        fn();
+      }, ms);
+    },
+    cancel() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
 /** Leading call, then at most one trailing call per window. */
 export function createThrottle(fn: () => void, ms: number) {
   let last = -Infinity;

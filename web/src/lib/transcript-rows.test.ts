@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 // What the transcript renders inside a virtual row, as text (Vite inlines it).
 const modules = import.meta.glob<string>(
-  ["../components/MessageTurn.tsx", "../components/RichCard.tsx", "../components/AttentionCard.tsx", "../components/TurnSelection.tsx"],
+  [
+    "../components/MessageTurn.tsx",
+    "../components/RichCard.tsx",
+    "../components/AttentionCard.tsx",
+    "../components/TurnSelection.tsx",
+    "../components/ShellToolLive.tsx",
+  ],
   { query: "?raw", import: "default", eager: true },
 );
 const rows = Object.entries(modules).map(([path, text]) => ({ path: path.replace(/^\.\.\//, ""), text }));
@@ -19,6 +25,7 @@ describe("transcript rows", () => {
       "components/AttentionCard.tsx",
       "components/MessageTurn.tsx",
       "components/RichCard.tsx",
+      "components/ShellToolLive.tsx",
       "components/TurnSelection.tsx",
     ]);
     const hits = rows.filter((r) => /["'`\s]fixed[\s"'`]/.test(r.text)).map((r) => r.path);

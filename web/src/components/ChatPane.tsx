@@ -69,6 +69,7 @@ import {
   type LiveOverlay,
 } from "../lib/conversation-state";
 import { buildConversationEntries, CONVERSATION_TERMS } from "../lib/menus/conversation-menus";
+import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
 import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
 import {
   EMPTY_SELECTION,
@@ -110,6 +111,8 @@ import { AttentionCard } from "./AttentionCard";
 import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
 import { MessageTurn } from "./MessageTurn";
+import { CompactionBanner, RetryIndicator } from "./SessionActivity";
+import type { ShellBackground } from "./ShellToolLive";
 import { pendingStatusLabel } from "../lib/pending-status";
 import { isImeEnter, shortcutLabel } from "../lib/shortcuts";
 import { SelectableTurn, SelectionBar } from "./TurnSelection";
@@ -922,6 +925,15 @@ export function ChatPane({
     void fetchSurfaces();
   }, [fetchSurfaces]);
 
+  // "백그라운드로 전환" on running shell tools: one object while nothing
+  // changes, so the memoized turns keep their cards.
+  const canBackground = backgroundOffered(features, provider, session);
+  const backgroundPending = useSessionControls((s) => Boolean(s.background[session.key]));
+  const background = useMemo<ShellBackground | undefined>(
+    () => (canBackground ? { pending: backgroundPending, run: () => void requestBackground(session.key) } : undefined),
+    [canBackground, backgroundPending, session.key],
+  );
+
   const handleRequestRestore = useCallback((checkpointId: string, label: string) => {
     setRestoreTarget({ id: checkpointId, label });
   }, []);
@@ -1553,6 +1565,7 @@ export function ChatPane({
                     onCopyWithQuestion={handleCopyWithQuestion}
                     onStartSelect={handleStartSelect}
                     onOpenImage={handleOpenImage}
+                    background={background}
                   />
                 );
                 return (
@@ -1594,12 +1607,20 @@ export function ChatPane({
             </div>
           )}
 
-          {/* Running progress indicator */}
-          {running && !overlay.current && (
-            <div className="flex items-center gap-2 py-3 pl-7 text-[12px] text-status-running">
-              <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot" />
-              <span>에이전트가 작업하고 있습니다…</span>
-            </div>
+          {/* The latest compaction, then the run: a retry ahead of it, or
+              work in progress (a compaction says so itself). */}
+          <CompactionBanner compaction={session.compaction} />
+          {session.retry ? (
+            <RetryIndicator retry={session.retry} />
+          ) : (
+            running &&
+            !overlay.current &&
+            session.compaction?.state !== "running" && (
+              <div className="flex items-center gap-2 py-3 pl-7 text-[12px] text-status-running">
+                <span className="h-2 w-2 rounded-full bg-status-running ez-living-dot" />
+                <span>에이전트가 작업하고 있습니다…</span>
+              </div>
+            )
           )}
         </div>
       </div>

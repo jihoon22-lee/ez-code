@@ -23,6 +23,7 @@ import { hasDiagnostics } from "../lib/diagnostics-features";
 import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock } from "../lib/menus/project-menus";
 import { buildSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
 import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
+import { askCompaction, compactionMenuState } from "../lib/session-controls";
 import { focusedView, targetFromPointer, visibleKeys, type OpenTarget } from "../lib/pane-layout";
 import {
   buildSessionForest,
@@ -281,6 +282,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           splitAvailable: !mobile,
           forms: pendingFormCount(useAppStore.getState().attention, s.key),
           conversation: conversationExportState(s.key),
+          compaction: compactionMenuState(s.key),
         },
         {
           open: () => openSession(s.key),
@@ -299,6 +301,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           setArchived: (archived) => void setSessionArchived(s, archived),
           remove: () => setDeleteTarget(s),
           conversation: conversationExportActions(s.key),
+          compact: () => askCompaction(s.key),
         },
       );
     };

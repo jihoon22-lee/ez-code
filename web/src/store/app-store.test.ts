@@ -193,16 +193,36 @@ describe("stale state in the session rows and the attention list", () => {
   const base = { project: "p1", workspace: "ws1", provider: "pv", title: "T", status: "idle", updated: 1, attention: { known: true, permissions: 0, questions: 0 } };
 
   it("a row without the fields the Daemon omits clears them from the previous row", () => {
-    // Go sends archived, readOnlyReview, variant and parentNative with omitempty.
+    // Go sends archived, readOnlyReview, variant and parentNative with
+    // omitempty, retry and compaction with omitzero.
     useAppStore.setState({ sessions: [], sessionsByKey: {} });
-    useAppStore.getState().upsertSession({ ...base, key: "pv~a", native: "a", archived: true, readOnlyReview: true, variant: "high", parentNative: "root" });
-    expect(useAppStore.getState().sessionsByKey["pv~a"]).toMatchObject({ archived: true, readOnlyReview: true, variant: "high", parentNative: "root" });
+    useAppStore.getState().upsertSession({
+      ...base,
+      key: "pv~a",
+      native: "a",
+      archived: true,
+      readOnlyReview: true,
+      variant: "high",
+      parentNative: "root",
+      retry: { attempt: 2, at: 5, status: 429 },
+      compaction: { state: "ended", reason: "manual" },
+    });
+    expect(useAppStore.getState().sessionsByKey["pv~a"]).toMatchObject({
+      archived: true,
+      readOnlyReview: true,
+      variant: "high",
+      parentNative: "root",
+      retry: { attempt: 2, at: 5, status: 429 },
+      compaction: { state: "ended", reason: "manual" },
+    });
     useAppStore.getState().upsertSession({ ...base, key: "pv~a", native: "a", updated: 2 });
     const row = useAppStore.getState().sessionsByKey["pv~a"];
     expect(row.archived).toBeUndefined();
     expect(row.readOnlyReview).toBeUndefined();
     expect(row.variant).toBeUndefined();
     expect(row.parentNative).toBeUndefined();
+    expect(row.retry).toBeUndefined();
+    expect(row.compaction).toBeUndefined();
     expect(useAppStore.getState().sessions[0]).toBe(row);
   });
 
