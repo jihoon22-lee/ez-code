@@ -1,0 +1,93 @@
+name: Release
+
+# A pushed version tag builds the archive on a clean runner, records where it
+# was built and publishes it. Running the workflow by hand builds the same
+# archive from the chosen ref and keeps it as a workflow artifact only.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version label for a build that is not published (for example v0.7.1)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: Build, attest and publish the Linux AMD64 archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH: ${{ github.event_name == 'push' }}
+      VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Check that the commit is ready to be released as this version
+        run: |
+          [[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected version label: $VERSION" >&2; exit 1; }
+          packaged=$(python3 -c 'import json, sys; print(json.load(open("web/package.json"))["version"])')
+          if [[ "v$packaged" != "$VERSION" ]]; then
+            echo "web/package.json says $packaged, not ${VERSION#v}" >&2
+            [[ $PUBLISH != true ]] || exit 1
+          fi
+          if [[ ! -s "release-notes/$VERSION.md" ]]; then
+            echo "release-notes/$VERSION.md is missing" >&2
+            [[ $PUBLISH != true ]] || exit 1
+          fi
+          [[ $PUBLISH == true ]] || exit 0
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "The tagged commit is not on main" >&2; exit 1; }
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          [[ $passed -gt 0 ]] || { echo "CI has not passed for $GITHUB_SHA" >&2; exit 1; }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install build tools in the runner temporary directory
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ez-release-tools" pnpm@9.15.9
+          echo "$RUNNER_TEMP/ez-release-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Build and package the release
+        run: |
+          export EZ_CODE_INSTANCE_ROOT="$RUNNER_TEMP/release-instance"
+          mkdir "$EZ_CODE_INSTANCE_ROOT" "$RUNNER_TEMP/archive"
+          ./scripts/dev release build "$VERSION" --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/build"
+          ./scripts/package-release.py "$RUNNER_TEMP/build" "$RUNNER_TEMP/archive"
+          cd "$RUNNER_TEMP/archive"
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+      - name: Record where and from which commit the archive was built
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/archive/*.tar.gz
+      - name: Keep the archive with the workflow run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ez-code-${{ env.VERSION }}-linux-amd64
+          path: |
+            ${{ runner.temp }}/archive/*.tar.gz
+            ${{ runner.temp }}/archive/SHA256SUMS
+          if-no-files-found: error
+      - name: Publish the GitHub release
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "ez-code $VERSION" --notes-file "release-notes/$VERSION.md" \
+            "$RUNNER_TEMP"/archive/*.tar.gz "$RUNNER_TEMP/archive/SHA256SUMS"
