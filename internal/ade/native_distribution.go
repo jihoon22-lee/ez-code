@@ -278,6 +278,14 @@ func (p *Provider) nativeCapabilities() obj {
 	if len(speeds) == 0 {
 		reasons["modelSpeed"] = "속도 메타데이터를 보고한 모델이 없습니다."
 	}
+	controls := p.supportsSessionControls()
+	if !controls {
+		reason := "이 OpenCode 버전에서는 확인되지 않았습니다."
+		if !p.manageSessions {
+			reason = reasons["manageSessions"]
+		}
+		reasons["compaction"], reasons["backgroundTools"] = reason, reason
+	}
 	return obj{
 		"nativeInputs":         p.manageSessions,
 		"reasons":              reasons,
@@ -288,5 +296,7 @@ func (p *Provider) nativeCapabilities() obj {
 		"manageSessions":       p.manageSessions,
 		"verifiedDistribution": p.upstream,
 		"readOnlyGitReview":    p.supportsReadOnlyReview(),
+		"compaction":           controls,
+		"backgroundTools":      controls,
 	}
 }

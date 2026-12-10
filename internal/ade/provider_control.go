@@ -59,6 +59,9 @@ type impact struct {
 	Title   string `json:"title"`
 	Key     string `json:"key"`
 	Reason  string `json:"reason"`
+	// held: more than a run or a command is at stake (a pending approval or
+	// question, or work that could not be checked). See attentionImpact.
+	held bool
 }
 
 func inactiveProvider(c Config) *Provider {
@@ -146,6 +149,11 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 func (s *State) publish(c *providerControl, p *Provider, phase, problem string, health Health) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The process whose stream showed a retry, a compaction or a shell's
+	// output ended, or a new one took its place.
+	if old := s.providers[c.config.ID]; phase != "running" || old == nil || p == nil || old.epoch != p.epoch {
+		s.dropStreamedActivity(c.config.ID)
+	}
 	s.providers[c.config.ID] = p
 	s.health[c.config.ID] = health
 	c.lifecycle = phase
@@ -424,6 +432,11 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	s.mu.Unlock()
 	active := map[string]bool{}
 	wait := map[string]Attention{}
+	// Native session -> shell commands running for it; a tool moved to the
+	// background runs on after its session's run.
+	commands := map[string]int{}
+	var loose []obj
+	seenShells := map[string]bool{}
 	unknown := false
 	if len(projects) == 0 {
 		projects = []Project{{Workspaces: []Workspace{{Directory: p.workspace}}}}
@@ -451,6 +464,26 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 					wait[id] = item
 				}
 			}
+			if !p.supportsSessionControls() {
+				continue
+			}
+			shells, err := scope.runningShells(ctx)
+			if err != nil {
+				unknown = true
+				continue
+			}
+			for _, info := range shells {
+				if id := str(info["id"]); seenShells[id] {
+					continue
+				} else {
+					seenShells[id] = true
+				}
+				if session := shellSession(info); session != "" {
+					commands[session]++
+				} else {
+					loose = append(loose, info)
+				}
+			}
 		}
 	}
 	s.mu.Lock()
@@ -469,11 +502,15 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 			a.Permissions = max(a.Permissions, row.Attention.Permissions)
 			a.Questions = max(a.Questions, row.Attention.Questions)
 		}
-		if a.Permissions+a.Questions > 0 {
+		held := a.Permissions+a.Questions > 0
+		if held {
 			why = append(why, fmt.Sprintf("승인 %d · 질문 %d", a.Permissions, a.Questions))
 		}
+		if n := commands[row.Native]; n > 0 {
+			why = append(why, fmt.Sprintf("명령 %d개 실행 중", n))
+		}
 		if len(why) > 0 {
-			found[row.Native] = impact{s.projects[row.Project].Name, row.Title, key, strings.Join(why, " · ")}
+			found[row.Native] = impact{s.projects[row.Project].Name, row.Title, key, strings.Join(why, " · "), held}
 		}
 	}
 	// A global Native activity feed can contain a session not yet listed locally.
@@ -484,15 +521,23 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	}
 	for id, a := range wait {
 		if _, ok := found[id]; !ok {
-			found[id] = impact{Title: id, Key: p.ID + "~" + id, Reason: fmt.Sprintf("승인 %d · 질문 %d", a.Permissions, a.Questions)}
+			found[id] = impact{Title: id, Key: p.ID + "~" + id, Reason: fmt.Sprintf("승인 %d · 질문 %d", a.Permissions, a.Questions), held: true}
 		}
 	}
-	result := make([]impact, 0, len(found)+1)
+	for id, n := range commands {
+		if _, ok := found[id]; !ok {
+			found[id] = impact{Title: id, Key: p.ID + "~" + id, Reason: fmt.Sprintf("명령 %d개 실행 중", n)}
+		}
+	}
+	result := make([]impact, 0, len(found)+len(loose)+1)
 	for _, item := range found {
 		result = append(result, item)
 	}
+	for _, info := range loose {
+		result = append(result, impact{Title: clippedText(str(info["command"]), 60), Reason: "명령 실행 중"})
+	}
 	if unknown {
-		result = append(result, impact{Title: p.Name, Reason: "작업 상태 확인 불가"})
+		result = append(result, impact{Title: p.Name, Reason: "작업 상태 확인 불가", held: true})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Key < result[j].Key })
 	return result
