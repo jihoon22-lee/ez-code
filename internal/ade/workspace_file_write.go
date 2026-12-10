@@ -111,14 +111,17 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	parentFile := os.NewFile(uintptr(parentFD), "workspace parent")
 	defer parentFile.Close()
 
-	// Preserve existing mode if file exists, otherwise 0644
-	mode := os.FileMode(0644)
+	// A new file gets what the user's umask leaves of 0666, as an editor
+	// would give it. An existing file keeps its mode exactly.
+	mode := os.FileMode(0666)
+	existing := false
 	if info, statErr := workspaceLstat(root, in.Path); statErr == nil {
 		if info.Mode&unix.S_IFMT == unix.S_IFLNK {
 			http.Error(w, "심볼릭 링크는 편집할 수 없습니다.", http.StatusBadRequest)
 			return
 		}
 		mode = os.FileMode(info.Mode & 0777)
+		existing = true
 	}
 
 	// Atomic write via temp file in the pinned parent directory + renameat
@@ -130,6 +133,16 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	}
 	tmpFile := os.NewFile(uintptr(tmpFD), tmpName)
 	data := []byte(in.Content)
+	if existing {
+		// The umask applied to the temporary file. A 0664 file saved under
+		// 022 must not come back as 0644.
+		if err := unix.Fchmod(tmpFD, uint32(mode)); err != nil {
+			_ = tmpFile.Close()
+			_ = unix.Unlinkat(parentFD, tmpName, 0)
+			http.Error(w, "임시 파일을 생성할 수 없습니다.", http.StatusInternalServerError)
+			return
+		}
+	}
 	_, writeErr := tmpFile.Write(data)
 	syncErr := tmpFile.Sync()
 	closeErr := tmpFile.Close()
@@ -291,7 +304,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 				writeWorkspaceFileError(w, openErr)
 				return
 			}
-			errMk := unix.Mkdirat(parentFD, seg, 0o755)
+			errMk := unix.Mkdirat(parentFD, seg, 0o777)
 			_ = unix.Close(parentFD)
 			if errMk != nil && !errors.Is(errMk, unix.EEXIST) {
 				writeWorkspaceFileError(w, errMk)
@@ -314,7 +327,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 	defer parentFile.Close()
 
 	if in.Kind == "directory" {
-		if err := unix.Mkdirat(parentFD, basePart, 0o755); err != nil {
+		if err := unix.Mkdirat(parentFD, basePart, 0o777); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				http.Error(w, "같은 이름의 폴더 또는 파일이 이미 존재합니다.", http.StatusConflict)
 				return
@@ -327,7 +340,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fd, err := unix.Openat(parentFD, basePart, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o644)
+	fd, err := unix.Openat(parentFD, basePart, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o666)
 	if err != nil {
 		if errors.Is(err, unix.EEXIST) {
 			http.Error(w, "같은 이름의 파일이 이미 존재합니다.", http.StatusConflict)

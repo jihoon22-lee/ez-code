@@ -92,3 +92,60 @@ func TestFileSaveRefusesNestedGitMetadata(t *testing.T) {
 		t.Fatal("a file was created inside nested Git metadata")
 	}
 }
+
+// The Daemon runs with the user's umask. What the file API creates follows
+// it, and a save keeps the exact mode of the file it replaces.
+func TestFileAPIFollowsTheUsersUmaskAndKeepsExistingModes(t *testing.T) {
+	processUmask(t, 0o022)
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "shared.txt")
+	script := filepath.Join(dir, "run.sh")
+	for path, mode := range map[string]os.FileMode{shared: 0o664, script: 0o755} {
+		if err := os.WriteFile(path, []byte("before\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mux := workspaceFileTestState(t, dir)
+	mode := func(path string) os.FileMode {
+		t.Helper()
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	for path, want := range map[string]os.FileMode{shared: 0o664, script: 0o755} {
+		w := putWorkspaceFile(t, mux, obj{"path": filepath.Base(path), "content": "after\n", "etag": fileContentETag([]byte("before\n"))})
+		if w.Code != http.StatusOK {
+			t.Fatalf("save of %s returned %d: %s", filepath.Base(path), w.Code, w.Body)
+		}
+		if got := mode(path); got != want {
+			t.Errorf("%s is %v after a save, want %v", filepath.Base(path), got, want)
+		}
+	}
+	if w := putWorkspaceFile(t, mux, obj{"path": "new.txt", "content": "new", "etag": ""}); w.Code != http.StatusOK {
+		t.Fatalf("creating a file returned %d: %s", w.Code, w.Body)
+	}
+	if got := mode(filepath.Join(dir, "new.txt")); got != 0o644 {
+		t.Errorf("a file created by a save is %v under umask 022, want 0644", got)
+	}
+	create := func(body obj) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/file", strings.NewReader(string(raw))))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create %v returned %d: %s", body, w.Code, w.Body)
+		}
+	}
+	create(obj{"path": "docs/guide.md", "kind": "file"})
+	create(obj{"path": "assets", "kind": "directory"})
+	for name, want := range map[string]os.FileMode{"docs": 0o755, "docs/guide.md": 0o644, "assets": 0o755} {
+		if got := mode(filepath.Join(dir, name)); got != want {
+			t.Errorf("%s is %v under umask 022, want %v", name, got, want)
+		}
+	}
+}

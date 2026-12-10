@@ -97,6 +97,25 @@ def main():
     assert linked["id"] == owner["id"] and len(linked["workspaces"]) == 2
     primary = next(w for w in linked["workspaces"] if w["directory"] == str(repo))
     alternate = next(w for w in linked["workspaces"] if w["directory"] == str(work))
+    # A session stays inside one Project: a Workspace of another Project and a
+    # review source from another Project are both refused.
+    scope = {"provider": native["id"], "model": model, "agent": agent}
+    code, detail = daemon_request(
+        "/api/sessions",
+        {**scope, "project": project["id"], "workspace": primary["id"], "title": "다른 Project의 작업 경로"},
+    )
+    assert code == 400 and "프로젝트에 속한 작업 경로" in detail.decode(), (code, detail)
+    code, detail = daemon_request(
+        "/api/sessions",
+        {**scope, "project": owner["id"], "workspace": primary["id"], "title": "다른 Project의 원본", "reviewSource": session["key"]},
+    )
+    assert code == 409 and "원본 리뷰 세션" in detail.decode(), (code, detail)
+    # A plain folder inside a registered repository would put the same files
+    # in two Projects.
+    inner = repo / "docs"
+    inner.mkdir()
+    code, detail = daemon_request("/api/projects", {"directory": str(inner)})
+    assert code == 409 and str(repo) in detail.decode(), (code, detail)
     peer = providers["provider-v2-225"]
     one = api(
         "/api/sessions",

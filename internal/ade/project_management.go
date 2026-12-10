@@ -204,7 +204,8 @@ func (r *projectRegistry) createProjectDirectory(path string) (Project, error) {
 	if _, err = registeredOwner(tx, path, ""); err != nil {
 		return Project{}, err
 	}
-	if err = os.Mkdir(path, 0700); err != nil {
+	// The user's own folder: their umask decides who else may enter it.
+	if err = os.Mkdir(path, 0777); err != nil {
 		return Project{}, errors.New("새 폴더를 만들 수 없습니다. 상위 폴더 및 기존 경로를 확인하세요.")
 	}
 	info, err := os.Lstat(path)
