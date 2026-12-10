@@ -538,8 +538,8 @@ def main():
             ("/icon-512.png", "image/png"),
             ("/apple-touch-icon.png", "image/png"),
         ):
-            status, content_type = served(path)
-            assert status == 200 and content_type.startswith(kind), (path, status, content_type)
+            code, content_type = served(path)
+            assert code == 200 and content_type.startswith(kind), (path, code, content_type)
         assert b'rel="manifest"' in served_index()
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
         wait_until(
