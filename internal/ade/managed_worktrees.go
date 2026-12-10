@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -603,4 +604,152 @@ func (t *worktreeService) workspaceBusy(projectID, workspaceID string) bool {
 		}
 	}
 	return false
+}
+
+// recoverReservations runs at startup, before any request can hold a
+// reservation, so every row still `creating` belongs to an earlier Daemon
+// that stopped part-way. The client never retries with the same request ID
+// after a restart, so such a row otherwise stays forever: it counts toward
+// the limit of eight and keeps the source workspace from being unregistered.
+func (t *worktreeService) recoverReservations(ctx context.Context) {
+	if t.state.registry == nil {
+		return
+	}
+	rows, err := t.state.registry.db.QueryContext(ctx, `SELECT id,project,source,child,base,ref,common,status,commit_oid,verified_source FROM managed_worktrees WHERE status='creating'`)
+	if err != nil {
+		log.Printf("could not read managed worktree reservations: %v", err)
+		return
+	}
+	var items []managedWorkspace
+	for rows.Next() {
+		var w managedWorkspace
+		if err = rows.Scan(&w.ID, &w.Project, &w.Source, &w.Workspace, &w.Base, &w.Branch, &w.Common, &w.Status, &w.Commit, &w.VerifiedSource); err != nil {
+			break
+		}
+		w.Directory = managedDir(w.ID, false)
+		items = append(items, w)
+	}
+	err = errors.Join(err, rows.Err(), rows.Close())
+	if err != nil {
+		log.Printf("could not read managed worktree reservations: %v", err)
+		return
+	}
+	for _, item := range items {
+		op, cancel := managedTimeout(ctx)
+		err := t.recoverReservation(op, item)
+		cancel()
+		if err != nil {
+			log.Printf("kept managed worktree reservation %s: %v", item.ID, err)
+		}
+	}
+}
+
+// recoverReservation finishes or removes one reservation of an earlier
+// Daemon. A directory is removed only when it provably holds nothing but the
+// start of the reservation's own checkout; anything else is kept.
+func (t *worktreeService) recoverReservation(ctx context.Context, item managedWorkspace) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if abandonedReservation(item) {
+		return t.dropReservation(item.ID)
+	}
+	if item.Workspace != "" {
+		return errors.New("the row names a workspace but is not finished")
+	}
+	// The Workspace was registered and only the row was not updated: finish
+	// it as finishCreate would have. Work may already be under way there.
+	if child := t.registeredAt(item); child != "" {
+		_, err := t.state.registry.db.ExecContext(ctx, "UPDATE managed_worktrees SET status='ready',child=? WHERE id=? AND status='creating' AND child=''", child, item.ID)
+		return err
+	}
+	info, err := os.Lstat(item.Directory)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("the reserved path is not a directory")
+	}
+	if entries, err := os.ReadDir(item.Directory); err == nil && len(entries) == 0 {
+		// Git stopped right after making the directory. Remove only
+		// succeeds while it is still empty.
+		if err := os.Remove(item.Directory); err != nil {
+			return err
+		}
+		return t.dropReservation(item.ID)
+	}
+	parent := t.sourceDir(item)
+	if parent == "" {
+		return errors.New("the source workspace is not registered")
+	}
+	if err := halfMadeCheckout(ctx, item); err != nil {
+		return err
+	}
+	// --force twice: Git keeps an unfinished add locked as "initializing".
+	if _, err := managedGit(ctx, parent, "", 32<<10, "worktree", "remove", "--force", "--force", item.Directory); err != nil {
+		return err
+	}
+	return t.dropReservation(item.ID)
+}
+
+// registeredAt returns the ID of the registered workspace at the
+// reservation's directory, if any.
+func (t *worktreeService) registeredAt(item managedWorkspace) string {
+	s := t.state
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ws := range s.projects[item.Project].Workspaces {
+		if ws.Directory == item.Directory {
+			return ws.ID
+		}
+	}
+	return ""
+}
+
+// halfMadeCheckout proves that a reservation's directory is its own linked
+// worktree, at the reserved commit, holding a subset of that commit's files
+// with their committed contents: a checkout that `git worktree add` had not
+// finished. A new, changed or ignored file is someone's work and fails it.
+func halfMadeCheckout(ctx context.Context, item managedWorkspace) error {
+	if err := checkManagedRepo(ctx, item.Directory, item.Common); err != nil {
+		return err
+	}
+	if backlink, err := managedWorktreeBacklink(ctx, item.Directory); err != nil || backlink != filepath.Join(item.Directory, ".git") {
+		return errManagedConflict
+	}
+	if head, err := managedOID(ctx, item.Directory, "rev-parse", "HEAD"); err != nil || head != item.Base {
+		return errManagedConflict
+	}
+	scratch, err := os.MkdirTemp("", "ez-code-index-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	// Compare with the commit itself, not with an index Git may have left
+	// half-written.
+	index := filepath.Join(scratch, "index")
+	if _, err = managedGit(ctx, item.Directory, index, 1024, "read-tree", item.Base); err != nil {
+		return err
+	}
+	if _, err = managedGit(ctx, item.Directory, index, 64<<10, "update-index", "-q", "--refresh"); err != nil && !gitExit(err, 1) {
+		return err
+	}
+	changed, err := managedGit(ctx, item.Directory, index, 1<<20, "diff-files", "--name-status", "--no-renames", "-z")
+	if err != nil {
+		return err
+	}
+	fields := strings.Split(strings.TrimSuffix(string(changed), "\x00"), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		if fields[i] != "D" {
+			return errors.New("the directory holds changed files")
+		}
+	}
+	// Without --exclude-standard: ignored files are someone's files too.
+	others, err := managedGit(ctx, item.Directory, index, 4096, "ls-files", "--others", "-z")
+	if err != nil {
+		return err
+	}
+	if len(others) != 0 {
+		return errors.New("the directory holds files outside the reserved commit")
+	}
+	return nil
 }

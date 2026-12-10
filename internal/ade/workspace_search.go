@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +21,14 @@ const (
 	workspaceSearchMaxMatches = 150
 	workspaceSearchMaxFiles   = 2000
 	workspaceSearchMaxFileSz  = 256 << 10
+	// `git grep` output read before the search is reported partial.
+	workspaceGrepOutputLimit = 4 << 20
 )
+
+// inSkippedSearchDir reports whether a path lies in a directory the search skips.
+func inSkippedSearchDir(path string) bool {
+	return slices.ContainsFunc(strings.Split(path, "/"), func(name string) bool { return skipSearchDirs[name] })
+}
 
 type reviewMatch struct {
 	Path string `json:"path"`
@@ -144,54 +153,41 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 		}
 	}
 
-	// 2. Try `git grep` inside Git repositories (streamed stdout with bounded match cap)
+	// 2. Try `git grep` inside Git repositories, through the shared wrapper
+	// (fixed Git, no repository hooks or monitors). The wrapper reads
+	// pathspecs literally, so the skipped directories are dropped here.
 	if _, statErr := os.Stat(dir + "/.git"); statErr == nil {
-		ggCtx, ggCancel := context.WithCancel(searchCtx)
-		args := []string{"grep", "--untracked", "--exclude-standard", "-z", "-n", "-I", "--no-color", "-F", "-i", "-e", query, "--", "."}
-		for name := range skipSearchDirs {
-			args = append(args, ":(exclude,glob)**/"+name+"/**")
-		}
-		cmd := exec.CommandContext(ggCtx, "git", args...)
-		cmd.Dir = workspaceFDPath(root)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LANG=C.UTF-8"}
-		stdout, pipeErr := cmd.StdoutPipe()
-		if pipeErr == nil && cmd.Start() == nil {
+		// A UTF-8 locale, as before, so -i folds case beyond ASCII.
+		out, err := gitCommand(searchCtx, workspaceFDPath(root), workspaceGrepOutputLimit, []string{"LC_ALL=C.UTF-8"},
+			"grep", "--untracked", "--exclude-standard", "-z", "-n", "-I", "--no-color", "-F", "-i", "-e", query, "--", ".")
+		partial := errors.Is(err, errGitOutputLimit)
+		if err == nil || partial || gitExit(err, 1) {
 			matches := []reviewMatch{}
-			partial := false
-			scanner := bufio.NewScanner(stdout)
-			scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
-			for scanner.Scan() {
-				line := scanner.Text()
+			lines := strings.Split(string(out), "\n")
+			if partial {
+				lines = lines[:len(lines)-1] // The last line may be cut.
+			}
+			for _, line := range lines {
 				p, rest, ok := strings.Cut(line, "\x00")
-				if !ok || !validWorkspacePath(p) {
+				if !ok || !validWorkspacePath(p) || inSkippedSearchDir(p) {
 					continue
 				}
 				lnStr, snippet, ok := strings.Cut(rest, "\x00")
 				if !ok {
 					continue
 				}
-				ln, _ := strconv.Atoi(lnStr)
 				if len(matches) >= workspaceSearchMaxMatches {
 					partial = true
-					ggCancel()
 					break
 				}
+				ln, _ := strconv.Atoi(lnStr)
 				matches = append(matches, reviewMatch{
 					Path: p,
 					Line: ln,
 					Text: clippedText(strings.TrimSpace(snippet), 240),
 				})
 			}
-			if scanner.Err() != nil {
-				ggCancel()
-			}
-			waitErr := cmd.Wait()
-			ggCancel()
-			if partial || waitErr == nil || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1) {
-				return matches, partial, nil
-			}
-		} else {
-			ggCancel()
+			return matches, partial, nil
 		}
 	}
 

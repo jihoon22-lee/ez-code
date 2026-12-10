@@ -281,6 +281,11 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		defer release()
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
+		// As for Pull: the user's filters run, the repository's own do not,
+		// and files under one of those would be written as they are stored.
+		if reason, err := gitBlocked(ctx, ws.Directory, gitGuard{remote: true, whole: true}); gitRefused(w, reason, err) {
+			return
+		}
 		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, "pr", "checkout", strconv.Itoa(in.Number))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)

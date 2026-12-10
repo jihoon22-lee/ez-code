@@ -20,6 +20,8 @@ import (
 // removed first (see purgeSession).
 var purgedSessionTables = []struct{ name, where string }{
 	{"session_checkpoints", "session=:key"},
+	{"checkpoint_failures", "session=:key"},
+	{"checkpoint_restore_failures", "session=:key"},
 	{"session_messages_index", "session=:key"},
 	{"message_index_progress", "session=:key"},
 	{"session_plans", "session=:key"},
@@ -180,17 +182,18 @@ func removeCheckpointRefs(ctx context.Context, dir, key string, owners [][2]stri
 	var edits strings.Builder
 	seen := map[string]bool{}
 	for _, owner := range owners {
-		prefix := checkpointRefPrefix(owner[0], owner[1], key)
-		if seen[prefix] {
-			continue
-		}
-		seen[prefix] = true
-		refs, err := checkpointRefs(ctx, dir, prefix)
-		if err != nil {
-			return err
-		}
-		for ref, oid := range refs {
-			fmt.Fprintf(&edits, "delete %s %s\n", ref, oid)
+		for _, prefix := range []string{checkpointRefPrefix(owner[0], owner[1], key), checkpointKeepPrefix(owner[0], owner[1], key)} {
+			if seen[prefix] {
+				continue
+			}
+			seen[prefix] = true
+			refs, err := checkpointRefs(ctx, dir, prefix)
+			if err != nil {
+				return err
+			}
+			for ref, oid := range refs {
+				fmt.Fprintf(&edits, "delete %s %s\n", ref, oid)
+			}
 		}
 	}
 	if edits.Len() == 0 {

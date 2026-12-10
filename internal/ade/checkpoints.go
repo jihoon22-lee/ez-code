@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -30,8 +31,16 @@ const (
 	preRestoreLabel         = "복원 전 상태"
 	preRestoreRow           = "substr(message_id,1,11)='prerestore:'"
 
-	checkpointColumns = "id, session, project, workspace, message_id, label, tree_oid, created"
+	checkpointColumns = "id, session, project, workspace, message_id, label, tree_oid, created, unfiltered"
+
+	// The files of one snapshot that go through a Git filter are hashed again
+	// for every snapshot. More than this is not a snapshot's work.
+	checkpointUnfilteredLimit = 128 << 20
 )
+
+const checkpointFilteredReason = "이전 버전이 Git 필터를 거친 내용으로 저장한 체크포인트라 복원할 수 없습니다"
+
+var errCheckpointFiltered = errors.New("Git 필터를 거치는 파일이 커서 작업 경로의 상태를 저장할 수 없습니다")
 
 type SessionCheckpoint struct {
 	ID          string `json:"id"`
@@ -43,6 +52,9 @@ type SessionCheckpoint struct {
 	Unavailable string `json:"unavailable,omitempty"`
 	TreeOID     string `json:"treeOid"`
 	Created     int64  `json:"created"`
+	// Unfiltered is false for a row of v0.7.1 and earlier, whose tree holds
+	// what a Git filter made of a file wherever the repository had one.
+	Unfiltered bool `json:"-"`
 }
 
 func initCheckpoints(db *sql.DB) error {
@@ -61,7 +73,36 @@ func initCheckpoints(db *sql.DB) error {
 			created INTEGER NOT NULL
 		);
 		CREATE INDEX IF NOT EXISTS idx_session_checkpoints_session ON session_checkpoints(session, created);
+		CREATE TABLE IF NOT EXISTS checkpoint_failures (
+			id TEXT PRIMARY KEY,
+			session TEXT NOT NULL,
+			project TEXT NOT NULL,
+			workspace TEXT NOT NULL,
+			message_id TEXT NOT NULL DEFAULT '',
+			label TEXT NOT NULL DEFAULT '',
+			reason TEXT NOT NULL,
+			created INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_checkpoint_failures_session ON checkpoint_failures(session, created);
+		CREATE TABLE IF NOT EXISTS checkpoint_restore_failures (
+			session TEXT PRIMARY KEY,
+			project TEXT NOT NULL,
+			workspace TEXT NOT NULL,
+			checkpoint TEXT NOT NULL,
+			undo TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			created INTEGER NOT NULL
+		);
 	`)
+	if err != nil {
+		return err
+	}
+	// An earlier version writes rows without the column and so leaves it 0.
+	var exists bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_checkpoints') WHERE name='unfiltered')").Scan(&exists); err != nil || exists {
+		return err
+	}
+	_, err = db.Exec("ALTER TABLE session_checkpoints ADD COLUMN unfiltered INTEGER NOT NULL DEFAULT 0")
 	return err
 }
 
@@ -109,9 +150,66 @@ func checkpointIndex(ctx context.Context, dir string, includeTracked bool) (stri
 	return index, nil
 }
 
+// unfilterCheckpointIndex makes the temporary index hold a file's own content
+// where the file goes through a Git filter. The copy of the user's index
+// holds what the filter made of it (a Git LFS pointer, ciphertext), and
+// `git add -A` keeps that for a file unchanged since. No filter runs here, so
+// restoring such a tree would write the filtered content over the file.
+func unfilterCheckpointIndex(ctx context.Context, dir string, env []string) error {
+	drivers, err := readGitDrivers(ctx, dir)
+	if err != nil || len(drivers.filter) == 0 {
+		return err
+	}
+	names := map[string]bool{}
+	for name := range drivers.filter {
+		names[name] = true
+	}
+	list, err := gitCommand(ctx, dir, gitIndexLimit, env, "ls-files", "-z", "--cached")
+	if err != nil {
+		return err
+	}
+	used, err := gitAttributePaths(ctx, dir, env, drivers, "", "filter", names, list)
+	if err != nil {
+		return err
+	}
+	var paths strings.Builder
+	var size int64
+	for path := range used {
+		// A missing file is dropped by `git add -A`; a submodule is not a file.
+		info, err := os.Lstat(filepath.Join(dir, path))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if size += info.Size(); size > checkpointUnfilteredLimit {
+			return errCheckpointFiltered
+		}
+		paths.WriteString(path + "\x00")
+	}
+	if paths.Len() == 0 {
+		return nil
+	}
+	// An entry whose file has not changed is not hashed again, so it goes
+	// first and comes back from the file.
+	if _, err := gitCommandInput(ctx, dir, 1024, env, strings.NewReader(paths.String()), "update-index", "--force-remove", "-z", "--stdin"); err != nil {
+		return err
+	}
+	_, err = gitCommandInput(ctx, dir, 1024, env, strings.NewReader(paths.String()), "update-index", "--add", "-z", "--stdin")
+	return err
+}
+
 func checkpointRoot(ctx context.Context, dir string) bool {
+	root, _ := checkpointRootOrError(ctx, dir)
+	return root
+}
+
+// checkpointRootOrError tells a directory that is no worktree root, which
+// has no checkpoints, from a Git that could not answer.
+func checkpointRootOrError(ctx context.Context, dir string) (bool, error) {
 	top, err := readGit(ctx, dir, 8192, "rev-parse", "--show-toplevel")
-	return err == nil && strings.TrimSuffix(string(top), "\n") == dir
+	if gitExit(err, 128) {
+		return false, nil
+	}
+	return err == nil && strings.TrimSuffix(string(top), "\n") == dir, err
 }
 
 // captureWorkspaceTree snapshots the entire working tree (tracked + untracked,
@@ -125,8 +223,13 @@ func captureWorkspaceTree(ctx context.Context, dir string) (string, error) {
 // would overwrite although .gitignore now covers it. `git add -A` leaves such
 // a file out, and the restore would replace it with no copy anywhere.
 func captureWorkspaceTreeBefore(ctx context.Context, dir, restoring string) (string, error) {
-	if dir == "" || !checkpointRoot(ctx, dir) {
+	if dir == "" {
 		return "", nil
+	}
+	// A Git that ran out of time or could not be run safely is a failed
+	// capture, not a Workspace without a repository.
+	if root, err := checkpointRootOrError(ctx, dir); err != nil || !root {
+		return "", cmp.Or(ctx.Err(), err)
 	}
 	tmpPath, err := checkpointIndex(ctx, dir, true)
 	if err != nil {
@@ -135,6 +238,9 @@ func captureWorkspaceTreeBefore(ctx context.Context, dir, restoring string) (str
 	defer os.RemoveAll(filepath.Dir(tmpPath))
 
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
+	if err := unfilterCheckpointIndex(ctx, dir, extraEnv); err != nil {
+		return "", err
+	}
 	if _, err := gitCommand(ctx, dir, 64<<10, extraEnv, "add", "-A"); err != nil {
 		return "", err
 	}
@@ -198,6 +304,9 @@ func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string, inclu
 	extraEnv := []string{"GIT_INDEX_FILE=" + tmpPath}
 	// Populate temporary index with the current working tree (including untracked files)
 	// so `read-tree -u --reset <treeOID>` removes files added since the checkpoint.
+	if err := unfilterCheckpointIndex(ctx, dir, extraEnv); err != nil {
+		return err
+	}
 	if _, err := gitCommand(ctx, dir, 64<<10, extraEnv, "add", "-A"); err != nil {
 		return err
 	}
@@ -207,6 +316,10 @@ func restoreWorkspaceTree(ctx context.Context, dir string, treeOID string, inclu
 	return nil
 }
 
+// restoreCheckpointTree is restoreWorkspaceTree; a test replaces it to make
+// a restore and the put-back after it fail.
+var restoreCheckpointTree = restoreWorkspaceTree
+
 func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID, promptText string) {
 	if s.registry == nil || s.registry.db == nil || row.Workspace == "" {
 		return
@@ -215,46 +328,186 @@ func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID
 	if dir == "" {
 		return
 	}
-	cpCtx, cancel := context.WithTimeout(ctx, checkpointGitTimeout)
-	defer cancel()
-	oid, err := captureWorkspaceTree(cpCtx, dir)
-	if err != nil || oid == "" {
-		return
-	}
 	label := strings.TrimSpace(promptText)
 	if runes := []rune(label); len(runes) > 80 {
 		label = string(runes[:80]) + "…"
+	}
+	cpCtx, cancel := context.WithTimeout(ctx, checkpointGitTimeout)
+	defer cancel()
+	oid, err := captureWorkspaceTree(cpCtx, dir)
+	if err != nil {
+		s.recordCheckpointFailure(row, messageID, label, checkpointFailureReason(cpCtx, err))
+		return
+	}
+	if oid == "" {
+		return // Not a Git worktree root: there is nothing to capture.
 	}
 	now := time.Now().UnixMilli()
 	id := newCheckpointID()
 	s.checkpointMu.Lock()
 	defer s.checkpointMu.Unlock()
 	tx, err := s.registry.db.BeginTx(ctx, nil)
-	if err != nil {
-		return
-	}
-	defer tx.Rollback()
-	_, err = tx.Exec(
-		`INSERT INTO session_checkpoints(id, session, project, workspace, message_id, label, tree_oid, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, row.Key, row.Project, row.Workspace, messageID, label, oid, now,
-	)
-	if err != nil {
-		return
-	}
-	// Prune older turn checkpoints beyond the retention cap per session.
-	_, err = tx.Exec(`
-		DELETE FROM session_checkpoints
-		WHERE session = ? AND NOT `+preRestoreRow+` AND id NOT IN (
-			SELECT id FROM session_checkpoints WHERE session = ? AND NOT `+preRestoreRow+` ORDER BY created DESC, rowid DESC LIMIT ?
+	if err == nil {
+		defer tx.Rollback()
+		_, err = tx.Exec(
+			`INSERT INTO session_checkpoints(`+checkpointColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			id, row.Key, row.Project, row.Workspace, messageID, label, oid, now,
 		)
-	`, row.Key, row.Key, maxCheckpointsPerSession)
-	if err != nil || tx.Commit() != nil {
+	}
+	if err == nil {
+		// Prune older turn checkpoints beyond the retention cap per session.
+		_, err = tx.Exec(`
+			DELETE FROM session_checkpoints
+			WHERE session = ? AND NOT `+preRestoreRow+` AND id NOT IN (
+				SELECT id FROM session_checkpoints WHERE session = ? AND NOT `+preRestoreRow+` ORDER BY created DESC, rowid DESC LIMIT ?
+			)
+		`, row.Key, row.Key, maxCheckpointsPerSession)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		s.recordCheckpointFailure(row, messageID, label, "체크포인트 기록을 저장하지 못했습니다 ("+err.Error()+")")
 		return
 	}
 	// SQLite is the desired set. Reconciliation can retry a failed ref update.
-	if _, err = s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.Key, dir, true); err != nil {
+	// checkpointMu is held, so the update gets its own deadline.
+	refCtx, refCancel := context.WithTimeout(ctx, checkpointGitTimeout)
+	defer refCancel()
+	if _, err = s.syncCheckpointRefs(refCtx, row.Project, row.Workspace, row.Key, dir, true); err != nil {
 		log.Printf("could not protect a new checkpoint from Git collection: %v", err)
 	}
+}
+
+// checkpointFailureReason says in the user's terms why a capture failed.
+func checkpointFailureReason(ctx context.Context, err error) string {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return fmt.Sprintf("Git이 %d초 안에 끝나지 않았습니다", int(checkpointGitTimeout/time.Second))
+	case ctx.Err() != nil:
+		return "요청이 취소되었습니다"
+	}
+	switch {
+	case errors.Is(err, errCheckpointFiltered):
+		return err.Error()
+	case errors.Is(err, errGitConfiguration):
+		return "Git 설정을 읽을 수 없어 Git을 실행하지 않았습니다"
+	case errors.Is(err, errGitSubmodules):
+		return fmt.Sprintf("체크아웃된 서브모듈이 %d개를 넘어 Git을 실행하지 않았습니다", gitSubmoduleLimit)
+	}
+	return "Git 명령이 실패했습니다 (" + err.Error() + ")"
+}
+
+// recordCheckpointFailure keeps the reason a turn has no checkpoint, so the
+// list can show it on that turn. The rows are in their own table: a release
+// that does not know them reads session_checkpoints as before.
+func (s *State) recordCheckpointFailure(row Session, messageID, label, reason string) {
+	log.Printf("could not capture the checkpoint of session %s before message %s: %s", row.Key, messageID, reason)
+	// The capture may have failed because the request ended; the record must not.
+	ctx, cancel := context.WithTimeout(context.Background(), checkpointGitTimeout)
+	defer cancel()
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	tx, err := s.registry.db.BeginTx(ctx, nil)
+	if err == nil {
+		defer tx.Rollback()
+		_, err = tx.Exec(`INSERT INTO checkpoint_failures(id, session, project, workspace, message_id, label, reason, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+			"cpf_"+hex.EncodeToString(b[:]), row.Key, row.Project, row.Workspace, messageID, label, reason, time.Now().UnixMilli())
+	}
+	if err == nil {
+		_, err = tx.Exec(`DELETE FROM checkpoint_failures WHERE session = ? AND id NOT IN (
+			SELECT id FROM checkpoint_failures WHERE session = ? ORDER BY created DESC, rowid DESC LIMIT ?)`, row.Key, row.Key, maxCheckpointsPerSession)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		log.Printf("could not record the checkpoint failure: %v", err)
+	}
+}
+
+// checkpointFailures lists a session's failed captures as entries that name
+// their turn and cannot be restored.
+func (s *State) checkpointFailures(sessionKey string) ([]SessionCheckpoint, error) {
+	rows, err := s.registry.db.Query(`SELECT id, session, project, workspace, message_id, label, reason, created
+		FROM checkpoint_failures WHERE session = ? ORDER BY created DESC, rowid DESC LIMIT ?`, sessionKey, maxCheckpointsPerSession)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SessionCheckpoint{}
+	for rows.Next() {
+		var cp SessionCheckpoint
+		var reason string
+		if err := rows.Scan(&cp.ID, &cp.Session, &cp.Project, &cp.Workspace, &cp.MessageID, &cp.Label, &reason, &cp.Created); err != nil {
+			return nil, err
+		}
+		cp.Unavailable = "체크포인트를 저장하지 못했습니다: " + reason
+		out = append(out, cp)
+	}
+	return out, rows.Err()
+}
+
+// withFailures merges the failed captures into a listed set, newest first.
+func (s *State) withFailures(sessionKey string, listed []SessionCheckpoint) []SessionCheckpoint {
+	if s.registry == nil || s.registry.db == nil {
+		return listed
+	}
+	failures, err := s.checkpointFailures(sessionKey)
+	if err != nil {
+		log.Printf("could not read checkpoint failures: %v", err)
+		return listed
+	}
+	if len(failures) == 0 {
+		return listed
+	}
+	out := append(slices.Clone(listed), failures...)
+	slices.SortStableFunc(out, func(a, b SessionCheckpoint) int { return cmp.Compare(b.Created, a.Created) })
+	return out
+}
+
+// mixedRestoreMessage tells the user that a restore and the put-back after
+// it both failed, and which snapshot brings their files back.
+func mixedRestoreMessage(undo, reason string) string {
+	return "체크포인트로 복원하지 못했고 복원 전 상태로도 되돌리지 못했습니다. 작업 경로에 두 상태의 파일이 섞여 있을 수 있습니다. " +
+		"복원 전 상태는 체크포인트 " + undo + "에 저장되어 있으니 그 체크포인트로 복원해 되돌리세요: " + reason
+}
+
+// recordMixedRestore keeps the last restore of a session that left the
+// working tree mixed, so the list still names the snapshot after the answer
+// is gone. Its own table: an older release never reads it.
+func (s *State) recordMixedRestore(row Session, checkpoint, undo, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), checkpointGitTimeout)
+	defer cancel()
+	if _, err := s.registry.db.ExecContext(ctx, `INSERT OR REPLACE INTO checkpoint_restore_failures(session, project, workspace, checkpoint, undo, reason, created) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		row.Key, row.Project, row.Workspace, checkpoint, undo, reason, time.Now().UnixMilli()); err != nil {
+		log.Printf("could not record the mixed restore: %v", err)
+	}
+}
+
+// clearMixedRestore forgets it once a restore of the session succeeded: the
+// working tree is then a whole checkpoint again.
+func (s *State) clearMixedRestore(sessionKey string) {
+	if _, err := s.registry.db.Exec("DELETE FROM checkpoint_restore_failures WHERE session = ?", sessionKey); err != nil {
+		log.Printf("could not clear the mixed restore: %v", err)
+	}
+}
+
+// mixedRestore returns the recorded mixed restore of a session, or nil.
+func (s *State) mixedRestore(sessionKey string) obj {
+	if s.registry == nil || s.registry.db == nil {
+		return nil
+	}
+	var checkpoint, undo, reason string
+	var created int64
+	err := s.registry.db.QueryRow("SELECT checkpoint, undo, reason, created FROM checkpoint_restore_failures WHERE session = ?", sessionKey).Scan(&checkpoint, &undo, &reason, &created)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("could not read the mixed restore: %v", err)
+		}
+		return nil
+	}
+	return obj{"checkpoint": checkpoint, "undo": undo, "message": mixedRestoreMessage(undo, reason), "created": created}
 }
 
 // recordPreRestore stores the working tree as it was before `restoring`
@@ -266,7 +519,7 @@ func (s *State) recordPreRestore(ctx context.Context, row Session, restoring Ses
 	s.checkpointMu.Lock()
 	defer s.checkpointMu.Unlock()
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO session_checkpoints(`+checkpointColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO session_checkpoints(`+checkpointColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		id, row.Key, row.Project, row.Workspace, preRestoreMessage+restoring.ID, preRestoreLabel, tree, time.Now().UnixMilli(),
 	)
 	if err != nil {
@@ -333,7 +586,7 @@ func (s *State) checkpointRows(sessionKey string) ([]SessionCheckpoint, error) {
 		}
 		for rows.Next() {
 			var cp SessionCheckpoint
-			if err := rows.Scan(&cp.ID, &cp.Session, &cp.Project, &cp.Workspace, &cp.MessageID, &cp.Label, &cp.TreeOID, &cp.Created); err != nil {
+			if err := rows.Scan(&cp.ID, &cp.Session, &cp.Project, &cp.Workspace, &cp.MessageID, &cp.Label, &cp.TreeOID, &cp.Created, &cp.Unfiltered); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -374,7 +627,11 @@ func validCheckpointID(id string) bool {
 }
 
 func checkpointRefs(ctx context.Context, dir, prefix string) (map[string]string, error) {
-	raw, err := readGit(ctx, dir, 64<<10, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
+	return checkpointRefsWithin(ctx, dir, prefix, 64<<10)
+}
+
+func checkpointRefsWithin(ctx context.Context, dir, prefix string, limit int) (map[string]string, error) {
+	raw, err := readGit(ctx, dir, limit, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +648,25 @@ func checkpointRefs(ctx context.Context, dir, prefix string) (map[string]string,
 // checkpoint trees of one registration from being collected.
 func checkpointRefPrefix(project, workspace, key string) string {
 	return fmt.Sprintf("refs/worktree/ez-code/checkpoints/%x/", sha256.Sum256([]byte(Root()+"\x00"+project+"\x00"+workspace+"\x00"+key)))
+}
+
+// A ref under refs/worktree/ belongs to one checkout, and Git run in another
+// checkout of the same repository does not see it: `git gc --prune=now`
+// there deletes the trees it holds. Each checkpoint therefore has a second
+// ref that every checkout shares. The per-worktree ref stays the one that
+// decides: v0.7.1 reads and writes only that one.
+//
+// A shared ref is seen by `git for-each-ref` and sent by `git push --mirror`.
+
+// checkpointKeepRoot holds the shared refs of this instance.
+func checkpointKeepRoot() string {
+	sum := sha256.Sum256([]byte(Root()))
+	return fmt.Sprintf("refs/ez-code/checkpoints/%x/", sum[:8])
+}
+
+// checkpointKeepPrefix names the shared refs of one session's checkpoints.
+func checkpointKeepPrefix(project, workspace, key string) string {
+	return checkpointKeepRoot() + strings.TrimPrefix(checkpointRefPrefix(project, workspace, key), "refs/worktree/ez-code/checkpoints/")
 }
 
 // syncCheckpointRefs makes the protective refs of one session in its
@@ -454,6 +730,11 @@ func (s *State) syncCheckpointRefs(ctx context.Context, project, workspace, key,
 	if err != nil {
 		return list, err
 	}
+	keep := checkpointKeepPrefix(project, workspace, key)
+	kept, err := checkpointRefs(ctx, dir, keep)
+	if err != nil {
+		return list, err
+	}
 	var edits strings.Builder
 	var rebound []int
 	earlier := map[string]bool{}
@@ -466,6 +747,8 @@ func (s *State) syncCheckpointRefs(ctx context.Context, project, workspace, key,
 		// have its ref here: an earlier re-binding moved the ref and then
 		// failed to move the row.
 		delete(existing, ref)
+		shared, sharing := kept[keep+cp.ID]
+		delete(kept, keep+cp.ID)
 		if foreign && !rebind {
 			list[i].Unavailable = "체크포인트의 작업 경로가 달라 복원할 수 없습니다"
 			continue
@@ -481,13 +764,22 @@ func (s *State) syncCheckpointRefs(ctx context.Context, project, workspace, key,
 		if !present {
 			fmt.Fprintf(&edits, "create %s %s\n", ref, cp.TreeOID)
 		}
+		switch {
+		case !sharing:
+			fmt.Fprintf(&edits, "create %s %s\n", keep+cp.ID, cp.TreeOID)
+		case shared != cp.TreeOID:
+			fmt.Fprintf(&edits, "update %s %s %s\n", keep+cp.ID, cp.TreeOID, shared)
+		}
 		if foreign {
 			rebound = append(rebound, i)
 			earlier[checkpointRefPrefix(cp.Project, cp.Workspace, key)] = true
+			earlier[checkpointKeepPrefix(cp.Project, cp.Workspace, key)] = true
 		}
 	}
-	for ref, oid := range existing {
-		fmt.Fprintf(&edits, "delete %s %s\n", ref, oid)
+	for _, left := range []map[string]string{existing, kept} {
+		for ref, oid := range left {
+			fmt.Fprintf(&edits, "delete %s %s\n", ref, oid)
+		}
 	}
 	// The earlier registration's refs live in this same checkout. Only refs
 	// seen now are deleted, each with the value it was seen with.
@@ -525,7 +817,79 @@ func (s *State) syncCheckpointRefs(ctx context.Context, project, workspace, key,
 			list[i].Project, list[i].Workspace = project, workspace
 		}
 	}
+	// A tree of an earlier version holds filtered content for a path that
+	// goes through a filter, and no filter runs here to turn it back.
+	var filtered *bool
+	for i, cp := range list {
+		if cp.Unfiltered || cp.Unavailable != "" {
+			continue
+		}
+		if filtered == nil {
+			reason, err := gitBlocked(ctx, dir, gitGuard{})
+			filtered = new(bool)
+			*filtered = reason != "" || err != nil
+		}
+		if *filtered {
+			list[i].Unavailable = checkpointFilteredReason
+		}
+	}
 	return list, nil
+}
+
+// sweepCheckpointKeepRefs deletes the shared refs of this instance that no
+// row accounts for. An earlier version running after this one removes rows
+// and per-worktree refs and does not know the shared ones.
+func (s *State) sweepCheckpointKeepRefs(ctx context.Context) error {
+	s.mu.Lock()
+	var dirs []string
+	for _, project := range s.projects {
+		for _, ws := range project.Workspaces {
+			dirs = append(dirs, ws.Directory)
+		}
+	}
+	s.mu.Unlock()
+	s.checkpointMu.Lock()
+	defer s.checkpointMu.Unlock()
+	rows, err := s.registry.db.QueryContext(ctx, "SELECT project,workspace,session,id FROM session_checkpoints")
+	if err != nil {
+		return err
+	}
+	wanted := map[string]bool{}
+	for rows.Next() {
+		var project, workspace, session, id string
+		if err = rows.Scan(&project, &workspace, &session, &id); err != nil {
+			rows.Close()
+			return err
+		}
+		wanted[checkpointKeepPrefix(project, workspace, session)+id] = true
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		op, cancel := context.WithTimeout(ctx, checkpointGitTimeout)
+		// Linked worktrees share these refs: the first one visited removes
+		// them for all. A directory that is no Git checkout has none.
+		refs, err := checkpointRefsWithin(op, dir, checkpointKeepRoot(), 8<<20)
+		var edits strings.Builder
+		for ref, oid := range refs {
+			if !wanted[ref] {
+				fmt.Fprintf(&edits, "delete %s %s\n", ref, oid)
+			}
+		}
+		if err == nil && edits.Len() > 0 {
+			if _, err = gitCommandInput(op, dir, 1024, nil, strings.NewReader(edits.String()), "update-ref", "--stdin"); err != nil {
+				log.Printf("could not remove unused checkpoint refs: %v", err)
+			}
+		}
+		cancel()
+	}
+	return nil
 }
 
 func (s *State) recoverCheckpointRefs(ctx context.Context) error {
@@ -560,7 +924,7 @@ func (s *State) recoverCheckpointRefs(ctx context.Context) error {
 			cancel()
 		}
 	}
-	return nil
+	return s.sweepCheckpointKeepRefs(ctx)
 }
 
 func (s *State) findCheckpoint(sessionKey, id string) (SessionCheckpoint, error) {
@@ -569,10 +933,9 @@ func (s *State) findCheckpoint(sessionKey, id string) (SessionCheckpoint, error)
 		return cp, sql.ErrNoRows
 	}
 	err := s.registry.db.QueryRow(
-		`SELECT id, session, project, workspace, message_id, label, tree_oid, created
-		 FROM session_checkpoints WHERE session = ? AND id = ?`,
+		`SELECT `+checkpointColumns+` FROM session_checkpoints WHERE session = ? AND id = ?`,
 		sessionKey, id,
-	).Scan(&cp.ID, &cp.Session, &cp.Project, &cp.Workspace, &cp.MessageID, &cp.Label, &cp.TreeOID, &cp.Created)
+	).Scan(&cp.ID, &cp.Session, &cp.Project, &cp.Workspace, &cp.MessageID, &cp.Label, &cp.TreeOID, &cp.Created, &cp.Unfiltered)
 	return cp, err
 }
 
@@ -594,8 +957,11 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		lock.RLock()
 		defer lock.RUnlock()
 		dir := s.workspaceDir(row.Project, row.Workspace)
+		// The project lock and checkpointMu are held while Git runs.
+		ctx, cancel := context.WithTimeout(r.Context(), checkpointGitTimeout)
+		defer cancel()
 		s.checkpointMu.Lock()
-		list, err := s.syncCheckpointRefs(r.Context(), row.Project, row.Workspace, key, dir, true)
+		list, err := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, key, dir, true)
 		s.checkpointMu.Unlock()
 		if list == nil {
 			http.Error(w, "체크포인트 목록을 읽을 수 없습니다.", http.StatusInternalServerError)
@@ -605,7 +971,11 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			// The rows were read; only their refs could not be brought up to date.
 			log.Printf("could not update checkpoint refs: %v", err)
 		}
-		writeJSON(w, obj{"checkpoints": listedCheckpoints(list)})
+		answer := obj{"checkpoints": s.withFailures(key, listedCheckpoints(list))}
+		if mixed := s.mixedRestore(key); mixed != nil {
+			answer["restoreFailure"] = mixed
+		}
+		writeJSON(w, answer)
 	})
 
 	mux.HandleFunc("POST /api/sessions/{key}/checkpoints/{id}/restore", func(w http.ResponseWriter, r *http.Request) {
@@ -653,7 +1023,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		// A checkpoint of an earlier registration of this path is re-bound
 		// here, so a restore does not depend on an earlier list request.
 		s.checkpointMu.Lock()
-		known, _ := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, key, dir, true)
+		known, syncErr := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, key, dir, true)
 		cp, err := s.findCheckpoint(key, cpID)
 		s.checkpointMu.Unlock()
 		if errors.Is(err, sql.ErrNoRows) {
@@ -671,6 +1041,20 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		for _, item := range known {
 			if item.ID == cp.ID && item.Unavailable != "" {
 				http.Error(w, item.Unavailable+".", http.StatusConflict)
+				return
+			}
+		}
+		if syncErr != nil {
+			// What makes a checkpoint unfit to restore is found at the end
+			// of a check that did not get there.
+			http.Error(w, "체크포인트 상태를 확인하지 못해 복원하지 않았습니다. 잠시 후 다시 시도하세요.", http.StatusConflict)
+			return
+		}
+		if !cp.Unfiltered {
+			// A path that exists only in the tree of an earlier version is
+			// not among the files the check above examined.
+			if reason, err := gitBlocked(ctx, dir, gitGuard{source: cp.TreeOID}); err != nil || reason != "" {
+				http.Error(w, checkpointFilteredReason+".", http.StatusConflict)
 				return
 			}
 		}
@@ -694,22 +1078,30 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		// index and so hold tracked files that .gitignore covers; v0.6.1
 		// rows do not, and restoring them leaves such files alone.
 		includeTracked := strings.HasPrefix(cp.MessageID, "msg_") || strings.HasPrefix(cp.MessageID, preRestoreMessage)
-		err = restoreWorkspaceTree(ctx, dir, cp.TreeOID, includeTracked)
+		err = restoreCheckpointTree(ctx, dir, cp.TreeOID, includeTracked)
 		if err != nil {
 			// Git may have stopped part-way. Put the copy back rather than
 			// leave a mixture the client has no ID to undo.
 			back, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
-			reverted := restoreWorkspaceTree(back, dir, before, true) == nil
+			reverted := restoreCheckpointTree(back, dir, before, true) == nil
 			stop()
 			invalidateBranchCache(dir)
 			s.emitWorkspaceChanged(cp.Workspace, "files", "git")
-			message := "체크포인트로 복원하지 못했습니다: "
 			if reverted {
-				message = "체크포인트로 복원하지 못해 복원 전 상태로 되돌렸습니다: "
+				http.Error(w, "체크포인트로 복원하지 못해 복원 전 상태로 되돌렸습니다: "+err.Error(), http.StatusConflict)
+				return
 			}
-			http.Error(w, message+err.Error(), http.StatusConflict)
+			// Neither state is on disk now. The pre-restore snapshot is
+			// reachable only by its ID, so the answer carries it: restoring
+			// it is how the user gets their files back.
+			log.Printf("checkpoint %s of session %s: restore failed and the working tree could not be put back; pre-restore snapshot %s: %v", cp.ID, key, undo, err)
+			s.recordMixedRestore(row, cp.ID, undo, err.Error())
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			writeJSON(w, obj{"message": mixedRestoreMessage(undo, err.Error()), "mixed": true, "undo": undo})
 			return
 		}
+		s.clearMixedRestore(key)
 		invalidateBranchCache(dir)
 		s.emitWorkspaceChanged(cp.Workspace, "files", "git")
 		writeJSON(w, obj{"ok": true, "id": cp.ID, "treeOid": cp.TreeOID, "undo": undo})
