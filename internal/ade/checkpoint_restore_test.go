@@ -173,6 +173,12 @@ func TestPreRestoreSnapshotsHaveTheirOwnRetention(t *testing.T) {
 	if _, err := f.s.findCheckpoint(f.row.Key, oldest); err != nil {
 		t.Fatalf("the snapshot being restored was pruned: %v", err)
 	}
+	if regular, pre := count(); regular != maxCheckpointsPerSession || pre != maxPreRestorePerSession {
+		t.Fatalf("rows after restoring the oldest snapshot = %d regular, %d pre-restore", regular, pre)
+	}
+	if n := len(f.refs(f.row.Project, f.row.Workspace)); n != maxCheckpointsPerSession+maxPreRestorePerSession {
+		t.Fatalf("%d refs after restoring the oldest snapshot", n)
+	}
 }
 
 func TestCheckpointRestoreIsRefusedWithoutThePreRestoreSnapshot(t *testing.T) {
@@ -180,6 +186,19 @@ func TestCheckpointRestoreIsRefusedWithoutThePreRestoreSnapshot(t *testing.T) {
 		t.Skip("permission bits do not stop root")
 	}
 	f, checkpoint, _ := restorableFixture(t)
+	// Five snapshots from earlier restores; a refused restore removes none.
+	for i := range maxPreRestorePerSession {
+		f.write("agent.txt", fmt.Sprintf("edit %d\n", i))
+		f.restore(checkpoint, http.StatusOK)
+	}
+	earlier := preRestoreRows(f)
+	unchanged := func(when string) {
+		t.Helper()
+		now := preRestoreRows(f)
+		if len(now) != len(earlier) || now[0].ID != earlier[0].ID || now[len(now)-1].ID != earlier[len(earlier)-1].ID {
+			t.Fatalf("%s: pre-restore rows changed from %d to %d", when, len(earlier), len(now))
+		}
+	}
 	byHand := f.handEdits()
 	// The snapshot cannot get its protective ref.
 	refs := filepath.Join(f.dir, ".git", strings.TrimSuffix(checkpointRefPrefix(f.row.Project, f.row.Workspace, f.row.Key), "/"))
@@ -192,6 +211,7 @@ func TestCheckpointRestoreIsRefusedWithoutThePreRestoreSnapshot(t *testing.T) {
 		t.Fatalf("refusal = %v", out)
 	}
 	f.expect("after a refused restore", byHand)
+	unchanged("after a refused restore")
 
 	// Nor can the working tree be captured at all.
 	if err := os.Chmod(refs, 0700); err != nil {
@@ -206,6 +226,7 @@ func TestCheckpointRestoreIsRefusedWithoutThePreRestoreSnapshot(t *testing.T) {
 		t.Fatalf("refusal = %v", out)
 	}
 	f.expect("after a second refused restore", byHand)
+	unchanged("after a second refused restore")
 }
 
 func TestCheckpointRestoreKeepsIgnoredFileThatTheCheckpointOverwrites(t *testing.T) {

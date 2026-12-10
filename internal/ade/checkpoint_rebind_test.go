@@ -206,6 +206,8 @@ func TestCheckpointRecoveryLeavesRowsOfAnotherOwnerAlone(t *testing.T) {
 		foreign, f.row.Key, "other-project", "other-ws", "msg_0", "foreign", tree); err != nil {
 		t.Fatal(err)
 	}
+	// A re-binding that moved this row's ref and then failed to move the row.
+	f.git("update-ref", checkpointRefPrefix("project-1", "ws-1", f.row.Key)+foreign, tree)
 	// Startup has only the stored owner, not the live session row.
 	if err := f.s.recoverCheckpointRefs(context.Background()); err != nil {
 		t.Fatal(err)
@@ -214,7 +216,20 @@ func TestCheckpointRecoveryLeavesRowsOfAnotherOwnerAlone(t *testing.T) {
 	if err := f.s.registry.db.QueryRow("SELECT project FROM session_checkpoints WHERE id=?", foreign).Scan(&project); err != nil || project != "other-project" {
 		t.Fatalf("recovery re-bound a row without a live session: %q, %v", project, err)
 	}
-	if got := f.refs("project-1", "ws-1"); len(got) != 1 || !strings.HasSuffix(got[0], own) {
+	if got := strings.Join(f.refs("project-1", "ws-1"), " "); len(strings.Fields(got)) != 2 || !strings.Contains(got, own) || !strings.Contains(got, foreign) {
 		t.Fatalf("refs after recovery = %v", got)
+	}
+	// The next request with the live session finishes the re-binding.
+	if list := f.list(http.StatusOK); len(list) != 2 || list[0].Unavailable+list[1].Unavailable != "" || list[1].Project != "project-1" {
+		t.Fatalf("list after recovery = %+v", list)
+	}
+	// A ref of no row is still removed.
+	stray := checkpointRefPrefix("project-1", "ws-1", f.row.Key) + "cp_" + strings.Repeat("ef", 12)
+	f.git("update-ref", stray, tree)
+	if err := f.s.recoverCheckpointRefs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.refs("project-1", "ws-1"); len(got) != 2 {
+		t.Fatalf("refs after removing a stray one = %v", got)
 	}
 }

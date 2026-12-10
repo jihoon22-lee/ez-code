@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -261,43 +262,41 @@ func (s *State) recordTurnCheckpoint(ctx context.Context, row Session, messageID
 // tree has its protective ref: a restore must not run without this copy.
 func (s *State) recordPreRestore(ctx context.Context, row Session, restoring SessionCheckpoint, tree, dir string) (string, error) {
 	id := newCheckpointID()
+	db := s.registry.db
 	s.checkpointMu.Lock()
 	defer s.checkpointMu.Unlock()
-	tx, err := s.registry.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	_, err = tx.Exec(
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO session_checkpoints(`+checkpointColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, row.Key, row.Project, row.Workspace, preRestoreMessage+restoring.ID, preRestoreLabel, tree, time.Now().UnixMilli(),
 	)
 	if err != nil {
 		return "", err
 	}
-	// The snapshot being restored stays even when it is the oldest one.
-	_, err = tx.Exec(`
-		DELETE FROM session_checkpoints
-		WHERE session = ? AND `+preRestoreRow+` AND id <> ? AND id NOT IN (
-			SELECT id FROM session_checkpoints WHERE session = ? AND `+preRestoreRow+` ORDER BY created DESC, rowid DESC LIMIT ?
-		)
-	`, row.Key, restoring.ID, row.Key, maxPreRestorePerSession)
-	if err != nil {
-		return "", err
-	}
-	if err = tx.Commit(); err != nil {
-		return "", err
-	}
 	list, err := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.Key, dir, true)
+	if err == nil && !slices.ContainsFunc(list, func(cp SessionCheckpoint) bool { return cp.ID == id && cp.Unavailable == "" }) {
+		err = errors.New("pre-restore snapshot has no protective ref")
+	}
 	if err != nil {
+		// A restore that will not run leaves no row, and has pruned nothing.
+		_, _ = db.Exec("DELETE FROM session_checkpoints WHERE id = ?", id)
 		return "", err
 	}
-	for _, cp := range list {
-		if cp.ID == id && cp.Unavailable == "" {
-			return id, nil
-		}
+	// Older snapshots go only now that the new one is safe. The snapshot
+	// being restored is counted first, so it is not removed while in use.
+	_, err = db.ExecContext(ctx, `
+		DELETE FROM session_checkpoints
+		WHERE session = ? AND `+preRestoreRow+` AND id NOT IN (
+			SELECT id FROM session_checkpoints WHERE session = ? AND `+preRestoreRow+`
+			ORDER BY (id = ?) DESC, created DESC, rowid DESC LIMIT ?
+		)
+	`, row.Key, row.Key, restoring.ID, maxPreRestorePerSession)
+	if err == nil {
+		_, err = s.syncCheckpointRefs(ctx, row.Project, row.Workspace, row.Key, dir, true)
 	}
-	return "", errors.New("pre-restore snapshot has no protective ref")
+	if err != nil {
+		log.Printf("could not prune older pre-restore snapshots: %v", err)
+	}
+	return id, nil
 }
 
 func (s *State) workspaceDir(projectID, workspaceID string) string {
@@ -461,13 +460,16 @@ func (s *State) syncCheckpointRefs(ctx context.Context, project, workspace, key,
 	for n, i := range checked {
 		cp := list[i]
 		foreign := cp.Project != project || cp.Workspace != workspace
+		ref := prefix + cp.ID
+		old, present := existing[ref]
+		// A ref of any row of this session stays. A foreign row can already
+		// have its ref here: an earlier re-binding moved the ref and then
+		// failed to move the row.
+		delete(existing, ref)
 		if foreign && !rebind {
 			list[i].Unavailable = "체크포인트의 작업 경로가 달라 복원할 수 없습니다"
 			continue
 		}
-		ref := prefix + cp.ID
-		old, present := existing[ref]
-		delete(existing, ref)
 		if kinds[n] != "tree" {
 			list[i].Unavailable = "Git 객체가 없어 복원할 수 없습니다"
 			continue
