@@ -449,8 +449,13 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.Create {
-		// A new branch starts at HEAD and writes no file.
+		// A new branch starts at HEAD and writes no file. A switch replaces
+		// the files that are checked out with those of the branch, so the
+		// paths of both are examined.
 		if reason, err := g.blocked(ctx, gitGuard{whole: true}); gitRefused(w, reason, err) {
+			return
+		}
+		if reason, err := g.blocked(ctx, gitGuard{source: "refs/heads/" + branch}); gitRefused(w, reason, err) {
 			return
 		}
 	}
@@ -829,7 +834,13 @@ func repositoryConfigOverrides(ctx context.Context, git, dir string, env []strin
 	if err != nil {
 		return nil, err
 	}
-	out := gitConfigEnv(gitProgramPairs(entries, false))
+	// A pull or a checkout of a pull request looks for changes inside the
+	// submodules that are checked out, with their own filters.
+	inner, err := submoduleConfig(ctx, git, dir, append(slices.Clone(env), gitConfigEnv(gitProgramPairs(entries, false))...))
+	if err != nil {
+		return nil, err
+	}
+	out := gitConfigEnv(gitProgramPairs(append(entries, inner...), false))
 	// A Git older than 2.31 ignores GIT_CONFIG_COUNT without a word. Ask the
 	// same program, in the same place, what it will use before trusting it.
 	probe := exec.CommandContext(ctx, git, "config", "--get", "core.hooksPath")
@@ -872,10 +883,17 @@ func remoteGitEnv(ctx context.Context, dir string) ([]string, error) {
 }
 
 // hasPrePushHook reports whether Git, left to the repository's and the
-// user's configuration, would run a pre-push hook in dir. Only the path is
-// resolved and examined; nothing the configuration names is run.
+// user's configuration, would run a pre-push hook in dir: the one in the
+// hooks directory, or one the configuration names (Git 2.54 and later).
+// Only the path is resolved and the configuration listed; nothing either
+// names is run.
 func hasPrePushHook(ctx context.Context, dir string, env []string) bool {
 	plain := slices.DeleteFunc(slices.Clone(env), func(entry string) bool { return strings.HasPrefix(entry, "GIT_CONFIG_") })
+	if entries, err := readGitConfigScopes(ctx, "/usr/bin/git", dir, plain); err != nil || gitConfiguredHook(entries, "pre-push") {
+		// remoteGitEnv listed the same configuration a moment ago: a
+		// listing that fails now is no ground to push without the hook.
+		return true
+	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
 	cmd.Dir = dir
 	cmd.Env = plain

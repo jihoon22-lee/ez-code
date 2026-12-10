@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -68,18 +69,27 @@ func newHostileRepo(t *testing.T, filters bool) hostileRepo {
 	makeGitFile(t, r.dir, "y.inc", "inc\n")
 	makeGitFile(t, r.dir, "plain.go", "package plain\n")
 
-	// A populated submodule with a filter and a monitor of its own.
+	// A populated submodule with a filter and a monitor of its own, and one
+	// inside it. Each .gitmodules asks for a look inside its submodule,
+	// which holds against the setting that says not to.
 	sub := filepath.Join(r.dir, "sub")
-	if err := os.Mkdir(sub, 0700); err != nil {
-		t.Fatal(err)
+	inner := filepath.Join(sub, "inner")
+	for _, at := range []struct{ dir, name, attributes, file string }{{inner, "", "*.dat filter=innerf\n", "i.dat"}, {sub, "inner", "*.dat filter=subf\n", "s.dat"}} {
+		if err := os.MkdirAll(at.dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		fixtureGit(t, at.dir, "init", "-q", "-b", "main", "--template=")
+		fixtureGit(t, at.dir, "config", "user.name", "Test")
+		fixtureGit(t, at.dir, "config", "user.email", "test@example.invalid")
+		makeGitFile(t, at.dir, ".gitattributes", at.attributes)
+		makeGitFile(t, at.dir, at.file, "data\n")
+		if at.name != "" {
+			makeGitFile(t, at.dir, ".gitmodules", "[submodule \""+at.name+"\"]\n\tpath = "+at.name+"\n\turl = ./"+at.name+"\n\tignore = none\n")
+		}
+		fixtureGit(t, at.dir, "add", "-A")
+		fixtureGit(t, at.dir, "commit", "-qm", "base")
 	}
-	fixtureGit(t, sub, "init", "-q", "-b", "main", "--template=")
-	fixtureGit(t, sub, "config", "user.name", "Test")
-	fixtureGit(t, sub, "config", "user.email", "test@example.invalid")
-	makeGitFile(t, sub, ".gitattributes", "*.dat filter=subf\n")
-	makeGitFile(t, sub, "s.dat", "data\n")
-	fixtureGit(t, sub, "add", "-A")
-	fixtureGit(t, sub, "commit", "-qm", "sub")
+	makeGitFile(t, r.dir, ".gitmodules", "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n")
 
 	fixtureGit(t, r.dir, "add", "-A")
 	fixtureGit(t, r.dir, "commit", "-qm", "base")
@@ -94,12 +104,15 @@ func newHostileRepo(t *testing.T, filters bool) hostileRepo {
 
 	// Git compares content, through the filter, only when the size is the
 	// same and the time is not.
-	makeGitFile(t, sub, "s.dat", "tada\n")
 	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(filepath.Join(sub, "s.dat"), later, later); err != nil {
-		t.Fatal(err)
+	for _, file := range []string{filepath.Join(sub, "s.dat"), filepath.Join(inner, "i.dat")} {
+		makeGitFile(t, filepath.Dir(file), filepath.Base(file), "tada\n")
+		if err := os.Chtimes(file, later, later); err != nil {
+			t.Fatal(err)
+		}
 	}
 	fixtureGit(t, sub, "config", "filter.subf.clean", r.mark+" subclean")
+	fixtureGit(t, inner, "config", "filter.innerf.clean", r.mark+" innerclean")
 	fixtureGit(t, sub, "config", "core.fsmonitor", fsmonitor)
 
 	included := filepath.Join(root, "included")
@@ -148,8 +161,11 @@ func newHostileRepo(t *testing.T, filters bool) hostileRepo {
 [gc]
 	recentObjectsHook = ` + r.mark + ` recent
 [hook "probe"]
-	command = ` + r.mark + ` hook
+	command = ` + r.mark + ` confighook
 	event = pre-commit
+	event = post-checkout
+[hook "reference-transaction"]
+	enabled = true
 [submodule]
 	recurse = true
 `
@@ -229,7 +245,12 @@ func TestHostileConfigurationRunsItsProgramsUnderPlainGit(t *testing.T) {
 		_ = cmd.Run() // A marking program is no signer or merge driver: commands may fail.
 	})
 	marked := r.marked(t)
-	for _, role := range []string{"fsmonitor", "hook", "clean", "smudge", "eqclean", "incclean", "extdiff", "textconv", "merge", "mergedefault", "gpg", "subclean"} {
+	roles := []string{"fsmonitor", "hook", "clean", "smudge", "eqclean", "incclean", "extdiff", "textconv", "merge", "mergedefault", "gpg", "subclean", "innerclean"}
+	if gitAtLeast(t, 2, 54) {
+		// From this version on, Git runs the hooks the configuration names.
+		roles = append(roles, "confighook")
+	}
+	for _, role := range roles {
 		if !slices.Contains(marked, role) {
 			t.Errorf("plain Git did not run the %s program; the harness cannot show that the wrapper prevents it (ran: %v)", role, marked)
 		}
@@ -238,6 +259,8 @@ func TestHostileConfigurationRunsItsProgramsUnderPlainGit(t *testing.T) {
 
 // Through the wrapper the same commands run none of them.
 func TestWrapperRunsNoProgramOfTheRepositoryConfiguration(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
 	r := newHostileRepo(t, true)
 	ran := map[string]bool{}
 	r.exercise(t, func(args ...string) {
@@ -245,6 +268,15 @@ func TestWrapperRunsNoProgramOfTheRepositoryConfiguration(t *testing.T) {
 			ran[args[0]] = true
 		}
 	})
+	// A checkpoint works in an index of its own, which is not the index of
+	// a submodule.
+	tree, err := captureWorkspaceTree(context.Background(), r.dir)
+	if err != nil {
+		t.Fatalf("checkpoint capture: %v", err)
+	}
+	if err := restoreWorkspaceTree(context.Background(), r.dir, tree, true); err != nil {
+		t.Fatalf("checkpoint restore: %v", err)
+	}
 	if marked := r.marked(t); len(marked) != 0 {
 		t.Fatalf("the wrapper ran programs of the repository's configuration: %v", marked)
 	}
@@ -262,6 +294,20 @@ func TestWrapperRunsNoProgramOfTheRepositoryConfiguration(t *testing.T) {
 			t.Errorf("%s is %q under the wrapper, want %q", key, got, want)
 		}
 	}
+}
+
+// gitAtLeast reports whether /usr/bin/git is the given version or a later one.
+func gitAtLeast(t *testing.T, major, minor int) bool {
+	t.Helper()
+	out, err := exec.Command("/usr/bin/git", "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b int
+	if _, err := fmt.Sscanf(string(out), "git version %d.%d", &a, &b); err != nil {
+		t.Fatalf("git version %q: %v", out, err)
+	}
+	return a > major || a == major && b >= minor
 }
 
 func mustGit(t *testing.T, dir string, args ...string) []byte {

@@ -1,14 +1,18 @@
 package ade
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -31,8 +35,9 @@ import (
 // A populated submodule has a configuration of its own, and Git starts a
 // `git status` inside it to learn whether it has changes. The pins reach that
 // child, but its filters have names of its choosing. Commands that print a
-// diff are told not to look inside (gitLocalPins, withoutPrograms); `git add`
-// cannot be told, so the commands that change the index or the working tree
+// diff or a status are told not to look inside (gitPins, withoutPrograms);
+// `git add` and `git checkout` cannot be told, so the commands that change
+// the index or the working tree, and every command that uses the network,
 // also get the drivers of every populated submodule taken away
 // (submoduleConfig).
 
@@ -48,6 +53,12 @@ var gitPins = [][2]string{
 	{"gc.auto", "0"},
 	{"maintenance.auto", "false"},
 	{"log.showSignature", "false"},
+	// Looking for changes inside a populated submodule starts a Git there,
+	// with that submodule's own filters. A .gitmodules file can ask for the
+	// look all the same, which is why submoduleConfig exists.
+	{"diff.ignoreSubmodules", "dirty"},
+	{"diff.submodule", "short"},
+	{"status.submoduleSummary", "false"},
 }
 
 // gitLocalPins hold for the commands that use no configuration of the user.
@@ -58,11 +69,6 @@ var gitLocalPins = [][2]string{
 	{"tag.gpgSign", "false"},
 	// A merge driver named here runs for paths without a merge attribute.
 	{"merge.default", "text"},
-	// Looking for changes inside a populated submodule starts a Git there,
-	// with that submodule's own filters.
-	{"diff.ignoreSubmodules", "dirty"},
-	{"diff.submodule", "short"},
-	{"status.submoduleSummary", "false"},
 }
 
 type gitConfigEntry struct {
@@ -134,6 +140,46 @@ func gitDriverKey(key string) (section, name, variable string, ok bool) {
 	return section, name, variable, ok
 }
 
+// gitHookKey splits a setting of a hook the configuration names:
+// hook.<name>.<variable>. The name is the configuration's choice and may
+// hold dots; hook.jobs has none.
+func gitHookKey(key string) (name, variable string, ok bool) {
+	rest, found := strings.CutPrefix(key, "hook.")
+	if !found {
+		return "", "", false
+	}
+	return cutLast(rest, ".")
+}
+
+// gitConfiguredHook reports whether the configuration names a hook for
+// event that Git 2.54 or later would run: an empty event clears the events
+// of a name read so far, and the last word on enabled counts, for a name or
+// for the whole event.
+func gitConfiguredHook(entries []gitConfigEntry, event string) bool {
+	named, off := map[string]bool{}, map[string]bool{}
+	for _, entry := range entries {
+		name, variable, ok := gitHookKey(entry.key)
+		switch {
+		case !ok:
+		case variable == "event" && entry.value == "":
+			delete(named, name)
+		case variable == "event" && entry.value == event:
+			named[name] = true
+		case variable == "enabled":
+			off[name] = !entry.enabled()
+		}
+	}
+	if off[event] {
+		return false
+	}
+	for name := range named {
+		if !off[name] {
+			return true
+		}
+	}
+	return false
+}
+
 // gitProgramPairs returns the settings that take programs away from the
 // repository's own configuration. Entries of the user's scopes keep their
 // values; a local command has none, since it reads no file of the user.
@@ -177,6 +223,18 @@ func gitProgramPairs(entries []gitConfigEntry, local bool) [][2]string {
 			seen[required] = true
 			pairs = append(pairs, [2]string{required, "false"})
 		}
+	}
+	// Git 2.54 and later run the hooks the configuration names, wherever
+	// core.hooksPath points. Each name found is switched off and taken from
+	// every event, the user's own included: no hook runs under a command of
+	// this package. An older Git reads neither setting.
+	for _, entry := range entries {
+		name, _, ok := gitHookKey(entry.key)
+		if !ok || seen["hook."+name] {
+			continue
+		}
+		seen["hook."+name] = true
+		pairs = append(pairs, [2]string{"hook." + name + ".enabled", "false"}, [2]string{"hook." + name + ".event", ""})
 	}
 	// An empty helper clears the list built so far, including helpers the
 	// repository scoped to a URL. The user's helpers follow in their order,
@@ -223,7 +281,10 @@ func localGitOverrides(ctx context.Context, dir string, env []string, args []str
 		return nil, errGitConfiguration
 	}
 	if i := gitSubcommand(args); i < len(args) && slices.Contains(gitEntersSubmodules, args[i]) {
-		inner, err := submoduleConfig(ctx, dir, append(slices.Clone(env), gitConfigEnv(gitProgramPairs(entries, true))...))
+		inner, err := submoduleConfig(ctx, "/usr/bin/git", dir, append(slices.Clone(env), gitConfigEnv(gitProgramPairs(entries, true))...))
+		if errors.Is(err, errGitSubmodules) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, errGitConfiguration
 		}
@@ -232,6 +293,8 @@ func localGitOverrides(ctx context.Context, dir string, env []string, args []str
 	return gitConfigEnv(gitProgramPairs(entries, true)), nil
 }
 
+var errGitSubmodules = errors.New("more checked-out submodules than can be examined, so the command was not run")
+
 // gitEntersSubmodules are the commands that change the index or the working
 // tree. `git add` is known to ask a populated submodule for its changes; the
 // others are treated alike, since which do differs between Git versions.
@@ -239,52 +302,120 @@ var gitEntersSubmodules = []string{"add", "rm", "reset", "commit", "switch", "ch
 
 const gitSubmoduleLimit = 64
 
+// gitRepositoryEnv are the variables that tie a command to one repository.
+// Git drops them from the environment of the Git it starts in a submodule,
+// except the configuration given on the command line or in GIT_CONFIG_COUNT.
+var gitRepositoryEnv = []string{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
+	"GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
+	"GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+}
+
 // submoduleConfig lists the configuration of every submodule that is checked
-// out below the repository of dir. env already holds the overrides of the
-// repository itself, so listing its index runs nothing. The child Git that a
-// command starts in a submodule does not look into submodules of its own:
-// it inherits diff.ignoreSubmodules.
-func submoduleConfig(ctx context.Context, dir string, env []string) ([]gitConfigEntry, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/git", "--no-optional-locks", "ls-files", "-s", "-z", "--", ":(top)")
+// out below the repository of dir, and of the submodules checked out inside
+// those: a .gitmodules file may tell the Git a command starts in a submodule
+// to look into the submodules of that one in turn. env holds the fixed
+// overrides, so listing an index runs nothing. The repository of dir is
+// listed in env as it is, so with the index the command will use; a
+// submodule is listed as Git would enter it, without the variables that
+// belong to the repository above.
+func submoduleConfig(ctx context.Context, git, dir string, env []string) ([]gitConfigEntry, error) {
+	var entries []gitConfigEntry
+	seen := map[string]bool{}
+	inside := slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(gitRepositoryEnv, name)
+	})
+	var visit func(dir string, env []string) error
+	visit = func(dir string, env []string) error {
+		paths, err := populatedSubmodules(ctx, git, dir, env)
+		if err != nil {
+			return err
+		}
+		for _, inner := range paths {
+			// A link in the path may lead to a repository already listed.
+			key := inner
+			if resolved, err := filepath.EvalSymlinks(inner); err == nil {
+				key = resolved
+			}
+			if seen[key] {
+				continue
+			}
+			if seen[key] = true; len(seen) > gitSubmoduleLimit {
+				return errGitSubmodules
+			}
+			list, err := readGitConfigScopes(ctx, git, inner, inside)
+			if err != nil {
+				return err
+			}
+			for _, entry := range list {
+				// What the submodule's own files say is not the user's.
+				if !entry.own() {
+					entry.scope = "submodule"
+				}
+				entries = append(entries, entry)
+			}
+			if err := visit(inner, inside); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return entries, visit(dir, env)
+}
+
+// populatedSubmodules returns the directories of the submodules the index of
+// dir's repository names and that hold a repository. The index is read as a
+// stream: only the submodules are kept, however many files it lists.
+func populatedSubmodules(ctx context.Context, git, dir string, env []string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, git, "--no-optional-locks", "ls-files", "-s", "-z", "--", ":(top)")
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.WaitDelay = gitWaitDelay
-	output := &boundedGitOutput{left: gitIndexLimit}
-	cmd.Stdout = output
-	if err := cmd.Run(); err != nil {
-		if gitExit(err, 128) && !output.truncated {
-			// Not a repository, or one Git refuses: the command fails alike.
-			return nil, nil
-		}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
 		return nil, err
 	}
-	var entries []gitConfigEntry
-	found := 0
-	for record := range strings.SplitSeq(output.String(), "\x00") {
-		header, path, ok := strings.Cut(record, "\t")
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	var paths []string
+	records := bufio.NewScanner(stdout)
+	records.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	records.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, 0); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	})
+	for records.Scan() {
+		header, path, ok := strings.Cut(records.Text(), "\t")
 		if !ok || !strings.HasPrefix(header, "160000 ") {
 			continue
 		}
 		// The path is relative to dir, which may be a descriptor's name:
 		// joined as text, since cleaning would resolve ".." in the name.
 		inner := dir + "/" + path
-		if _, err := os.Lstat(inner + "/.git"); err != nil {
-			continue
-		}
-		if found++; found > gitSubmoduleLimit {
-			return nil, errors.New("too many populated submodules")
-		}
-		list, err := readGitConfigScopes(ctx, "/usr/bin/git", inner, env)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range list {
-			// Whatever scope it has in the submodule, it is not the user's.
-			entry.scope = "submodule"
-			entries = append(entries, entry)
+		if _, err := os.Lstat(inner + "/.git"); err == nil {
+			paths = append(paths, inner)
 		}
 	}
-	return entries, nil
+	scanErr := records.Err()
+	if scanErr != nil {
+		// Git must not be left writing into a pipe nobody reads.
+		_, _ = io.Copy(io.Discard, stdout)
+	}
+	if err := cmd.Wait(); err != nil {
+		if gitExit(err, 128) {
+			// Not a repository, or one Git refuses: the command fails alike.
+			return nil, nil
+		}
+		return nil, err
+	}
+	return paths, scanErr
 }
 
 // gitSubcommand returns the position of the subcommand in args, after the
@@ -304,11 +435,21 @@ func gitSubcommand(args []string) int {
 // alone would make the command fail instead.
 func withoutPrograms(args []string) []string {
 	i := gitSubcommand(args)
-	if i >= len(args) || !slices.Contains([]string{"diff", "show", "log", "diff-index", "diff-tree", "diff-files"}, args[i]) {
+	if i >= len(args) {
+		return args
+	}
+	options := []string{"--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"}
+	switch args[i] {
+	case "diff", "show", "log", "diff-index", "diff-tree", "diff-files":
+	case "status":
+		// Given as an option, it also holds against a .gitmodules file
+		// that asks for a look inside; the setting alone does not.
+		options = options[2:]
+	default:
 		return args
 	}
 	out := slices.Clone(args[:i+1])
-	for _, option := range []string{"--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"} {
+	for _, option := range options {
 		if !slices.Contains(args, option) {
 			out = append(out, option)
 		}
@@ -335,6 +476,36 @@ type gitDrivers struct {
 	// configuration defines it. A name only the repository defines is false.
 	filter, merge map[string]bool
 	signing       bool
+	// attributes is the user's own attributes file, which the commands of
+	// this package do not read: a filter may be given to a path there.
+	attributes string
+}
+
+// userAttributesFile is where the user's Git reads attributes that hold for
+// every repository: core.attributesFile, or the file in the user's
+// configuration directory.
+func userAttributesFile(configured string) string {
+	home := os.Getenv("HOME")
+	switch {
+	case configured == "":
+		if base := os.Getenv("XDG_CONFIG_HOME"); base != "" {
+			return base + "/git/attributes"
+		}
+		if home == "" {
+			return ""
+		}
+		return home + "/.config/git/attributes"
+	case configured == "~" || strings.HasPrefix(configured, "~/"):
+		return home + configured[1:]
+	case strings.HasPrefix(configured, "~"):
+		name, rest, _ := strings.Cut(configured[1:], "/")
+		account, err := user.Lookup(name)
+		if err != nil {
+			return ""
+		}
+		return account.HomeDir + "/" + rest
+	}
+	return configured
 }
 
 // readGitDrivers reads what the user's Git would use in dir. The commands of
@@ -348,9 +519,13 @@ func readGitDrivers(ctx context.Context, dir string) (gitDrivers, error) {
 	}
 	// The last value of a key decides, as in Git.
 	programs := map[string]gitConfigEntry{}
+	configured := ""
 	for _, entry := range entries {
 		if entry.key == "commit.gpgsign" {
 			drivers.signing = entry.enabled()
+		}
+		if entry.key == "core.attributesfile" {
+			configured = entry.value
 		}
 		if _, _, _, ok := gitDriverKey(entry.key); ok {
 			programs[entry.key] = entry
@@ -368,20 +543,32 @@ func readGitDrivers(ctx context.Context, dir string) (gitDrivers, error) {
 			drivers.merge[name] = drivers.merge[name] || entry.own()
 		}
 	}
+	drivers.attributes = userAttributesFile(configured)
 	return drivers, nil
 }
 
 // gitAttributePaths returns the paths of list, NUL-separated and relative to
 // dir, whose attribute attr names one of names. Attributes come from the
-// working tree's .gitattributes files and the repository's info/attributes.
-func gitAttributePaths(ctx context.Context, dir string, env []string, attr string, names map[string]bool, list []byte) (map[string]string, error) {
+// .gitattributes files, the repository's info/attributes and the user's own
+// file: of the working tree and the index, or of the tree source names where
+// the paths are those of a commit that is not checked out.
+func gitAttributePaths(ctx context.Context, dir string, env []string, drivers gitDrivers, source, attr string, names map[string]bool, list []byte) (map[string]string, error) {
 	found := map[string]string{}
 	if len(names) == 0 || len(list) == 0 {
 		return found, nil
 	}
+	var args []string
+	if drivers.attributes != "" {
+		// Later than the option that keeps every other command from it.
+		args = append(args, "-c", "core.attributesFile="+drivers.attributes)
+	}
+	args = append(args, "check-attr", "-z", "--stdin")
+	if source != "" {
+		args = append(args, "--source="+source)
+	}
 	// An answer repeats the path and adds the attribute and its value.
 	limit := len(list) + bytes.Count(list, []byte{0})*(len(attr)+80) + 1024
-	out, err := gitCommandInput(ctx, dir, limit, env, bytes.NewReader(list), "check-attr", "-z", "--stdin", attr)
+	out, err := gitCommandInput(ctx, dir, limit, env, bytes.NewReader(list), append(args, attr)...)
 	if err != nil {
 		return nil, err
 	}
@@ -405,6 +592,9 @@ type gitGuard struct {
 	// whole: the operation reaches the whole repository, not only the
 	// directory the command runs in.
 	whole bool
+	// source: the operation writes the files of this commit or tree, which
+	// is not checked out, so its paths and attributes are examined.
+	source string
 }
 
 // gitBlocked says why an operation that moves file contents between the
@@ -415,8 +605,8 @@ type gitGuard struct {
 // Such an operation is refused with the reason and left to the user's Git.
 //
 // paths are relative to dir; without paths, every tracked and every new,
-// nonignored path is examined. A driver without a path that uses it blocks
-// nothing.
+// nonignored path is examined, or every path of what.source. A driver
+// without a path that uses it blocks nothing.
 func gitBlocked(ctx context.Context, dir string, what gitGuard, paths ...string) (string, error) {
 	drivers, err := readGitDrivers(ctx, dir)
 	if err != nil {
@@ -441,16 +631,32 @@ func gitBlocked(ctx context.Context, dir string, what gitGuard, paths ...string)
 	for _, path := range paths {
 		list = append(append(list, path...), 0)
 	}
-	if len(paths) == 0 {
+	// up leads from dir to the top of the working tree: "" or "../" steps.
+	up := ""
+	if what.whole || what.source != "" {
+		out, err := readGit(ctx, dir, 4096, "rev-parse", "--show-cdup")
+		if err != nil {
+			return "", err
+		}
+		up = strings.TrimSuffix(string(out), "\n")
+	}
+	switch {
+	case what.source != "":
+		// A listing that does not fit cannot be judged: the error refuses.
+		tree, err := readGit(ctx, dir, gitIndexLimit, "ls-tree", "-r", "-z", "--name-only", "--full-tree", what.source)
+		if err != nil {
+			return "", err
+		}
+		// The tree's paths start at the top; attributes are asked from dir.
+		for path := range strings.SplitSeq(string(tree), "\x00") {
+			if path != "" {
+				list = append(append(append(list, up...), path...), 0)
+			}
+		}
+	case len(paths) == 0:
 		scope := "."
-		if what.whole {
-			up, err := readGit(ctx, dir, 4096, "rev-parse", "--show-cdup")
-			if err != nil {
-				return "", err
-			}
-			if up := strings.TrimSuffix(string(up), "\n"); up != "" {
-				scope = up
-			}
+		if what.whole && up != "" {
+			scope = up
 		}
 		// A listing that does not fit cannot be judged: the error refuses.
 		if list, err = readGit(ctx, dir, gitIndexLimit, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", scope); err != nil {
@@ -458,12 +664,17 @@ func gitBlocked(ctx context.Context, dir string, what gitGuard, paths ...string)
 		}
 	}
 	first := func(attr string, names map[string]bool) (string, string, error) {
-		used, err := gitAttributePaths(ctx, dir, nil, attr, names, list)
+		used, err := gitAttributePaths(ctx, dir, nil, drivers, what.source, attr, names, list)
+		if what.source != "" && gitExit(err, 129) {
+			// A Git older than 2.40 reads no attributes from a tree. The
+			// files that are checked out have been examined all the same.
+			return "", "", nil
+		}
 		if err != nil || len(used) == 0 {
 			return "", "", err
 		}
 		path := slices.Min(slices.Collect(maps.Keys(used)))
-		return path, used[path], nil
+		return strings.TrimPrefix(path, up), used[path], nil
 	}
 	if path, name, err := first("filter", filters); err != nil {
 		return "", err

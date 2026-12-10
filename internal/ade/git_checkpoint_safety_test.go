@@ -2,11 +2,14 @@ package ade
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -286,7 +289,7 @@ func TestGitIsStartedOnlyWhereItsProgramsAreTakenAway(t *testing.T) {
 		"gitCommandInput":           "the wrapper",
 		"readGitConfigScopes":       "lists configuration, which runs nothing",
 		"gitOverridesApply":         "reads one setting outside any repository",
-		"submoduleConfig":           "lists the index under the overrides",
+		"populatedSubmodules":       "lists the index under the overrides",
 		"repositoryConfigOverrides": "reads back one setting under the overrides",
 		"hasPrePushHook":            "resolves a path",
 		"gitRemote":                 "runs under remoteGitEnv's overrides",
@@ -467,5 +470,299 @@ func TestStashIsNotAppliedWhereAMergeDriverIsUsed(t *testing.T) {
 	}
 	if marked := r.marked(t); len(marked) != 0 {
 		t.Fatalf("programs ran: %v", marked)
+	}
+}
+
+// userGit runs Git as the user's terminal does, with the configuration and
+// the attributes file of home.
+func userGit(t *testing.T, home, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("/usr/bin/git", args...)
+	cmd.Dir = dir
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1", "LANG=C"}, gitIdentity...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+// userFilterHome is an account whose own attributes file sends "*.up" paths
+// through a filter in every repository, as `nbstripout --install --global`
+// does for notebooks. configured names the file in core.attributesFile, or
+// is empty for the file Git reads without being told.
+func userFilterHome(t *testing.T, configured string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	config := "[filter \"up\"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n"
+	file := filepath.Join(home, ".config", "git", "attributes")
+	if configured != "" {
+		config += "[core]\n\tattributesFile = " + configured + "\n"
+		file = filepath.Join(home, strings.TrimPrefix(configured, "~/"))
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	makeGitFile(t, home, ".gitconfig", config)
+	makeGitFile(t, filepath.Dir(file), filepath.Base(file), "*.up filter=up\n")
+	return home
+}
+
+// The commands of this package do not read the user's attributes file, and
+// the user's Git does: a path it sends through a filter is refused like one
+// a .gitattributes file names.
+func TestStagingIsRefusedForAPathTheUsersAttributesFileFilters(t *testing.T) {
+	for _, configured := range []string{"", "~/attrs/mine"} {
+		userFilterHome(t, configured)
+		dir := checkoutFixture(t)
+		mux := gitOpsTestRoutes(t, dir)
+		makeGitFile(t, dir, "note.up", "hello\n")
+		if w := gitOpsPost(t, mux, "stage-all", obj{"action": "stage"}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "note.up 경로는 Git 필터(up)") {
+			t.Fatalf("attributes file %q: stage all = %d %s", configured, w.Code, w.Body)
+		}
+		if staged := fixtureGitOutput(t, dir, "diff", "--cached", "--name-only"); staged != "" {
+			t.Fatalf("attributes file %q: staged = %q", configured, staged)
+		}
+	}
+}
+
+// The index then holds what the user's filter made of the file, and a
+// checkpoint must hold the file itself all the same.
+func TestCheckpointKeepsTheOwnContentOfAFileTheUsersAttributesFileFilters(t *testing.T) {
+	home := userFilterHome(t, "")
+	f := newCheckpointFixture(t)
+	f.write("secret.up", "hello\n")
+	if err := os.Chtimes(filepath.Join(f.dir, "secret.up"), filteredFixtureTime, filteredFixtureTime); err != nil {
+		t.Fatal(err)
+	}
+	userGit(t, home, f.dir, "add", "-A")
+	userGit(t, home, f.dir, "commit", "-qm", "filtered")
+	if got := fixtureGitOutput(t, f.dir, "cat-file", "-p", "HEAD:secret.up"); got != "HELLO" {
+		t.Fatalf("the user's filter did not run: %q", got)
+	}
+	first := f.checkpoint("msg_1", "first")
+	f.write("secret.up", "edited\n")
+	f.restore(first, http.StatusOK)
+	if got := f.read("secret.up"); got != "hello\n" {
+		t.Fatalf("the filtered file was restored as %q, want its own content", got)
+	}
+}
+
+// A switch writes the files of the branch. Where only that branch has a path
+// under a filter, the files that are checked out say nothing about it.
+func TestSwitchIsRefusedWhereOnlyTheTargetBranchUsesAFilter(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	makeGitFile(t, home, ".gitconfig", "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\trequired = true\n")
+	dir := checkoutFixture(t)
+	fixtureGit(t, dir, "switch", "-q", "-c", "assets")
+	if err := os.Mkdir(filepath.Join(dir, "media"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The pattern holds from the top only, wherever the question comes from.
+	makeGitFile(t, dir, ".gitattributes", "/media/*.bin filter=lfs\n")
+	makeGitFile(t, filepath.Join(dir, "media"), "big.bin", "version https://git-lfs.github.com/spec/v1\n")
+	fixtureGit(t, dir, "add", "-A")
+	fixtureGit(t, dir, "commit", "-qm", "assets")
+	fixtureGit(t, dir, "switch", "-q", "main")
+
+	// From a folder of the repository as from its top.
+	if err := os.Mkdir(filepath.Join(dir, "docs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, workspace := range []string{dir, filepath.Join(dir, "docs")} {
+		mux := gitOpsTestRoutes(t, workspace)
+		if w := gitOpsPost(t, mux, "checkout", obj{"branch": "assets"}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "media/big.bin 경로는 Git 필터(lfs)") {
+			t.Fatalf("switch from %s = %d %s", workspace, w.Code, w.Body)
+		}
+		if w := gitOpsPost(t, mux, "checkout", obj{"branch": "feature/next"}); w.Code != http.StatusOK {
+			t.Fatalf("switch to a branch without filtered paths from %s = %d %s", workspace, w.Code, w.Body)
+		}
+		if w := gitOpsPost(t, mux, "checkout", obj{"branch": "main"}); w.Code != http.StatusOK {
+			t.Fatalf("switch back from %s = %d %s", workspace, w.Code, w.Body)
+		}
+	}
+	if branch := fixtureGitOutput(t, dir, "branch", "--show-current"); branch != "main" {
+		t.Fatalf("branch = %q", branch)
+	}
+}
+
+// A tree of an earlier version may hold a filtered path that no longer
+// exists in the working tree. The files that are checked out do not show it.
+func TestCheckpointOfAnEarlierVersionIsNotRestoredWhereOnlyItsTreeHasAFilteredPath(t *testing.T) {
+	old := "cp_" + strings.Repeat("cd", 12)
+	f := filteredCheckpointFixture(t)
+	tree := strings.TrimSpace(f.git("write-tree"))
+	if _, err := f.s.registry.db.Exec("INSERT INTO session_checkpoints(id,session,project,workspace,message_id,label,tree_oid,created) VALUES(?,?,?,?,?,?,?,1)",
+		old, f.row.Key, f.row.Project, f.row.Workspace, "msg_0", "earlier", tree); err != nil {
+		t.Fatal(err)
+	}
+	// Since then the filtered files and their attributes have gone.
+	f.git("rm", "-q", "--cached", "secret.up", "other.up", ".gitattributes")
+	for _, name := range []string{"secret.up", "other.up", ".gitattributes"} {
+		if err := os.Remove(filepath.Join(f.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list := f.list(http.StatusOK); len(list) != 1 || list[0].Unavailable != "" {
+		t.Fatalf("list = %+v", list)
+	}
+	if body := f.restore(old, http.StatusConflict)["body"].(string); !strings.Contains(body, "이전 버전") {
+		t.Fatalf("refusal = %q", body)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "secret.up")); !os.IsNotExist(err) {
+		t.Fatalf("a refused restore wrote the filtered file: %v", err)
+	}
+}
+
+// A pull or a checkout of a pull request reports the changes of a submodule
+// that is checked out, which starts a Git there with its own filters.
+func TestRemoteCommandsRunNoFilterOfACheckedOutSubmodule(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	r := newHostileRepo(t, false)
+	run := func(env []string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("/usr/bin/git", args...)
+		cmd.Dir = r.dir
+		cmd.Env = append(slices.Clone(env), gitIdentity...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	// What Git does when left to the configuration: the harness sees it.
+	// A checkout lists the local changes it kept, a quiet one does not.
+	plain := []string{"PATH=/usr/bin:/bin", "LANG=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+	run(plain, "checkout", "other")
+	run(plain, "checkout", "main")
+	if marked := r.marked(t); !slices.Contains(marked, "subclean") || !slices.Contains(marked, "innerclean") {
+		t.Fatalf("plain Git did not run the submodules' filters (ran: %v)", marked)
+	}
+	for _, name := range r.marked(t) {
+		if err := os.Remove(filepath.Join(r.marks, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, err := remoteGitEnv(context.Background(), r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(env, "checkout", "other")
+	run(env, "merge", "--ff-only", "other")
+	run(env, "checkout", "main")
+	run(env, "status", "--porcelain")
+	if marked := r.marked(t); len(marked) != 0 {
+		t.Fatalf("a remote command's environment ran programs of the repository: %v", marked)
+	}
+}
+
+// The index of a large repository lists more than any output limit here. The
+// submodules are found in it all the same, and commands run.
+func TestCommandsRunInARepositoryWithAVeryLargeIndex(t *testing.T) {
+	dir := checkoutFixture(t)
+	blob := fixtureGitOutput(t, dir, "rev-parse", ":calc.py")
+	var entries strings.Builder
+	for i := range 130000 {
+		fmt.Fprintf(&entries, "100644 %s\tsrc/some/deeper/module/path/component-%d/a-file-with-a-longer-name.ts\n", blob, i)
+	}
+	cmd := exec.Command("/usr/bin/git", "update-index", "--index-info")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(entries.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if size := len(fixtureGitOutput(t, dir, "ls-files", "-s")); size < gitIndexLimit {
+		t.Fatalf("the index listing is %d bytes, not beyond the limit", size)
+	}
+	makeGitFile(t, dir, "calc.py", "print(2)\n")
+	if _, err := gitCommand(context.Background(), dir, 16<<10, gitIdentity, "add", "--", "calc.py"); err != nil {
+		t.Fatalf("add in a large repository: %v", err)
+	}
+	if staged := fixtureGitOutput(t, dir, "diff", "--cached", "--name-only", "--diff-filter=M"); staged != "calc.py" {
+		t.Fatalf("staged = %q", staged)
+	}
+}
+
+// What makes a checkpoint unfit to restore is found by the check of its
+// refs. A check that fails part-way has found nothing, and nothing is
+// restored on its word.
+func TestCheckpointIsNotRestoredWhenItsRefsCannotBeChecked(t *testing.T) {
+	old := "cp_" + strings.Repeat("ef", 12)
+	f := filteredCheckpointFixture(t)
+	tree := strings.TrimSpace(f.git("write-tree"))
+	if _, err := f.s.registry.db.Exec("INSERT INTO session_checkpoints(id,session,project,workspace,message_id,label,tree_oid,created) VALUES(?,?,?,?,?,?,?,1)",
+		old, f.row.Key, f.row.Project, f.row.Workspace, "msg_0", "earlier", tree); err != nil {
+		t.Fatal(err)
+	}
+	// No ref can be made below a file.
+	makeGitFile(t, filepath.Join(f.dir, ".git", "refs"), "ez-code", "in the way\n")
+	f.write("secret.up", "edited\n")
+	if body := f.restore(old, http.StatusConflict)["body"].(string); !strings.Contains(body, "확인하지 못해") {
+		t.Fatalf("refusal = %q", body)
+	}
+	if got := f.read("secret.up"); got != "edited\n" {
+		t.Fatalf("a refused restore changed the file: %q", got)
+	}
+}
+
+// A checkout of a pull request writes files as a pull does, and is refused
+// for the same reason.
+func TestPullRequestCheckoutIsRefusedWhereOnlyTheRepositoryDefinesAUsedFilter(t *testing.T) {
+	f, mark := remoteWithFilters(t)
+	called := filepath.Join(f.home, "gh.called")
+	bin := filepath.Join(f.home, "fakebin")
+	writeScript(t, filepath.Join(bin, "gh"), ": > "+called+"\n")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	fixtureGit(t, f.work, "config", "filter.theirs.smudge", mark+" theirs")
+	makeGitFile(t, f.work, ".gitattributes", "*.txt filter=theirs\n")
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/checkout", strings.NewReader(`{"number":7}`)))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Git 필터(theirs)") {
+		t.Fatalf("checkout = %d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(called); !os.IsNotExist(err) {
+		t.Fatalf("gh was started for a refused checkout: %v", err)
+	}
+}
+
+// Git 2.54 and later run a pre-push hook the configuration names. A push
+// from here runs none, so it is refused as with a hook in the hooks
+// directory; a name that is switched off or has lost its events is no hook.
+func TestPushIsRefusedWhereTheConfigurationNamesAPrePushHook(t *testing.T) {
+	entry := func(key, value string) gitConfigEntry { return gitConfigEntry{scope: "local", key: key, value: value} }
+	for name, c := range map[string]struct {
+		entries []gitConfigEntry
+		want    bool
+	}{
+		"named":              {[]gitConfigEntry{entry("hook.scan.command", "scan"), entry("hook.scan.event", "pre-push")}, true},
+		"another event":      {[]gitConfigEntry{entry("hook.scan.command", "scan"), entry("hook.scan.event", "pre-commit")}, false},
+		"switched off":       {[]gitConfigEntry{entry("hook.scan.event", "pre-push"), entry("hook.scan.enabled", "false")}, false},
+		"switched on again":  {[]gitConfigEntry{entry("hook.scan.event", "pre-push"), entry("hook.scan.enabled", "false"), entry("hook.scan.enabled", "true")}, true},
+		"events cleared":     {[]gitConfigEntry{entry("hook.scan.event", "pre-push"), entry("hook.scan.event", "")}, false},
+		"event switched off": {[]gitConfigEntry{entry("hook.a.b.event", "pre-push"), entry("hook.pre-push.enabled", "false")}, false},
+		"name with dots":     {[]gitConfigEntry{entry("hook.a.b.event", "pre-push")}, true},
+		"jobs only":          {[]gitConfigEntry{entry("hook.jobs", "4")}, false},
+	} {
+		if got := gitConfiguredHook(c.entries, "pre-push"); got != c.want {
+			t.Errorf("%s: configured pre-push hook = %v, want %v", name, got, c.want)
+		}
+	}
+
+	f := newRemoteFixture(t)
+	fixtureGit(t, f.work, "config", "hook.scan.command", "touch "+f.mark("confighook"))
+	fixtureGit(t, f.work, "config", "hook.scan.event", "pre-push")
+	if w := f.remote(t, "push"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "pre-push") {
+		t.Fatalf("push with a configured pre-push hook returned %d: %s", w.Code, w.Body)
+	}
+	if w := f.remote(t, "fetch"); w.Code != http.StatusOK {
+		t.Fatalf("fetch = %d %s", w.Code, w.Body)
+	}
+	fixtureGit(t, f.work, "config", "hook.scan.enabled", "false")
+	if w := f.remote(t, "push"); w.Code != http.StatusOK {
+		t.Fatalf("push with the hook switched off returned %d: %s", w.Code, w.Body)
+	}
+	if got := f.marked(t); len(got) != 0 {
+		t.Fatalf("programs ran: %v", got)
 	}
 }

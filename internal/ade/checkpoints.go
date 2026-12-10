@@ -38,6 +38,8 @@ const (
 	checkpointUnfilteredLimit = 128 << 20
 )
 
+const checkpointFilteredReason = "이전 버전이 Git 필터를 거친 내용으로 저장한 체크포인트라 복원할 수 없습니다"
+
 var errCheckpointFiltered = errors.New("Git 필터를 거치는 파일이 커서 작업 경로의 상태를 저장할 수 없습니다")
 
 type SessionCheckpoint struct {
@@ -166,7 +168,7 @@ func unfilterCheckpointIndex(ctx context.Context, dir string, env []string) erro
 	if err != nil {
 		return err
 	}
-	used, err := gitAttributePaths(ctx, dir, env, "filter", names, list)
+	used, err := gitAttributePaths(ctx, dir, env, drivers, "", "filter", names, list)
 	if err != nil {
 		return err
 	}
@@ -390,6 +392,8 @@ func checkpointFailureReason(ctx context.Context, err error) string {
 		return err.Error()
 	case errors.Is(err, errGitConfiguration):
 		return "Git 설정을 읽을 수 없어 Git을 실행하지 않았습니다"
+	case errors.Is(err, errGitSubmodules):
+		return fmt.Sprintf("체크아웃된 서브모듈이 %d개를 넘어 Git을 실행하지 않았습니다", gitSubmoduleLimit)
 	}
 	return "Git 명령이 실패했습니다 (" + err.Error() + ")"
 }
@@ -826,7 +830,7 @@ func (s *State) syncCheckpointRefs(ctx context.Context, project, workspace, key,
 			*filtered = reason != "" || err != nil
 		}
 		if *filtered {
-			list[i].Unavailable = "이전 버전이 Git 필터를 거친 내용으로 저장한 체크포인트라 복원할 수 없습니다"
+			list[i].Unavailable = checkpointFilteredReason
 		}
 	}
 	return list, nil
@@ -1019,7 +1023,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		// A checkpoint of an earlier registration of this path is re-bound
 		// here, so a restore does not depend on an earlier list request.
 		s.checkpointMu.Lock()
-		known, _ := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, key, dir, true)
+		known, syncErr := s.syncCheckpointRefs(ctx, row.Project, row.Workspace, key, dir, true)
 		cp, err := s.findCheckpoint(key, cpID)
 		s.checkpointMu.Unlock()
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1037,6 +1041,20 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 		for _, item := range known {
 			if item.ID == cp.ID && item.Unavailable != "" {
 				http.Error(w, item.Unavailable+".", http.StatusConflict)
+				return
+			}
+		}
+		if syncErr != nil {
+			// What makes a checkpoint unfit to restore is found at the end
+			// of a check that did not get there.
+			http.Error(w, "체크포인트 상태를 확인하지 못해 복원하지 않았습니다. 잠시 후 다시 시도하세요.", http.StatusConflict)
+			return
+		}
+		if !cp.Unfiltered {
+			// A path that exists only in the tree of an earlier version is
+			// not among the files the check above examined.
+			if reason, err := gitBlocked(ctx, dir, gitGuard{source: cp.TreeOID}); err != nil || reason != "" {
+				http.Error(w, checkpointFilteredReason+".", http.StatusConflict)
 				return
 			}
 		}
