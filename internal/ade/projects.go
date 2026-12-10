@@ -111,6 +111,49 @@ func commonGitDirectory(dir string) string {
 	}
 	return fmt.Sprintf("%s:%d:%d", common, stat.Dev, stat.Ino)
 }
+
+// splitGitCommon reads a stored "path:device:inode" key from the right, since
+// the path itself may contain a colon.
+func splitGitCommon(key string) (path, device, inode string, ok bool) {
+	i := strings.LastIndexByte(key, ':')
+	if i <= 0 {
+		return "", "", "", false
+	}
+	j := strings.LastIndexByte(key[:i], ':')
+	if j <= 0 {
+		return "", "", "", false
+	}
+	return key[:j], key[j+1 : i], key[i+1:], key[i+1:] != "" && key[j+1:i] != ""
+}
+
+// sameGitCommon compares the canonical path and inode of two keys. A device
+// number is not stable across a remount or a reboot (WSL attaches its disks
+// in varying order), so a stored key may differ from a fresh one only there.
+func sameGitCommon(a, b string) bool {
+	if a == b {
+		return a != ""
+	}
+	pathA, _, inodeA, okA := splitGitCommon(a)
+	pathB, _, inodeB, okB := splitGitCommon(b)
+	return okA && okB && pathA == pathB && inodeA == inodeB
+}
+
+// workspaceOverlapError refuses a directory above or below a registered
+// Workspace unless both are Git worktree roots.
+type workspaceOverlapError struct{ Directory string }
+
+func (e *workspaceOverlapError) Error() string {
+	return "이미 등록된 작업 경로(" + e.Directory + ")와 겹치는 폴더입니다. 서로 포함하는 경로는 양쪽 모두 Git Worktree일 때만 등록할 수 있습니다."
+}
+
+func registrationStatus(err error) int {
+	var overlap *workspaceOverlapError
+	if errors.As(err, &overlap) {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
+}
+
 func localHostID() (string, error) {
 	data, err := os.ReadFile("/etc/machine-id")
 	if err != nil {
@@ -334,20 +377,83 @@ func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return workspaceID, ownerProjectID, false, err
 	}
-	if common != "" {
-		err = tx.QueryRow("SELECT project FROM workspaces WHERE git_common=? ORDER BY project LIMIT 1", common).Scan(&ownerProjectID)
+	if ownerProjectID, err = registeredOwner(tx, path, common); err != nil {
+		return "", "", false, err
 	}
-	if errors.Is(err, sql.ErrNoRows) {
+	if ownerProjectID == "" {
 		ownerProjectID = id
 		_, err = tx.Exec(`INSERT INTO projects(id,name,directory,repository,sort_order)
 VALUES(?,?,?,?,(SELECT COALESCE(MAX(sort_order),-1)+1 FROM projects))`, id, filepath.Base(path), path, repository)
-	}
-	if err != nil {
-		return "", "", false, err
+		if err != nil {
+			return "", "", false, err
+		}
 	}
 	workspaceID = "ws-" + id
 	_, err = tx.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES(?,?,?,?)", workspaceID, ownerProjectID, path, common)
 	return workspaceID, ownerProjectID, err == nil, err
+}
+
+func pathContains(parent, child string) bool {
+	return strings.HasPrefix(child, parent+string(filepath.Separator))
+}
+
+// registeredOwner decides where a directory that is not registered yet may go.
+// It returns the Project whose Workspaces share the directory's Git common
+// directory, or "" for a new Project. It refuses a directory above or below a
+// registered Workspace unless both are Git worktree roots: a plain folder
+// inside another registration would put the same files in two Projects.
+// Rows registered before this rule are not re-examined.
+//
+// A registered Workspace can hold an outdated key: "" when the folder was
+// registered before `git init`, or another device number after a remount.
+// Such a row is rewritten to the current key when it names the same common
+// directory, so the exact comparisons elsewhere match again.
+func registeredOwner(tx *sql.Tx, path, common string) (string, error) {
+	rows, err := tx.Query("SELECT id,project,directory,git_common FROM workspaces ORDER BY project,id")
+	if err != nil {
+		return "", err
+	}
+	type registered struct{ id, project, directory, common string }
+	var items []registered
+	for rows.Next() {
+		var item registered
+		if err = rows.Scan(&item.id, &item.project, &item.directory, &item.common); err != nil {
+			rows.Close()
+			return "", err
+		}
+		items = append(items, item)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return "", err
+	}
+	owner := ""
+	for _, item := range items {
+		current := item.common
+		if current == "" && common != "" {
+			// Only a row without a key asks Git, once per new registration.
+			current = commonGitDirectory(item.directory)
+		}
+		if common != "" && sameGitCommon(current, common) {
+			if item.common != common {
+				if _, err = tx.Exec("UPDATE workspaces SET git_common=? WHERE id=?", common, item.id); err != nil {
+					return "", err
+				}
+			}
+			if owner == "" {
+				owner = item.project
+			}
+			continue
+		}
+		if !pathContains(item.directory, path) && !pathContains(path, item.directory) {
+			continue
+		}
+		if common == "" || current == "" {
+			return "", &workspaceOverlapError{Directory: item.directory}
+		}
+	}
+	return owner, nil
 }
 
 func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
@@ -511,7 +617,7 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 			p, err = s.registry.clone(ctx, in.Repository, in.UseGitHubLogin)
 		}
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			http.Error(w, err.Error(), registrationStatus(err))
 			return
 		}
 		p, err = s.updatedProject(p.ID)

@@ -200,6 +200,10 @@ func (r *projectRegistry) createProjectDirectory(path string) (Project, error) {
 	if exists {
 		return Project{}, errors.New("이미 등록된 작업 경로입니다.")
 	}
+	// A folder inside a registered path is refused before it is created.
+	if _, err = registeredOwner(tx, path, ""); err != nil {
+		return Project{}, err
+	}
 	if err = os.Mkdir(path, 0700); err != nil {
 		return Project{}, errors.New("새 폴더를 만들 수 없습니다. 상위 폴더 및 기존 경로를 확인하세요.")
 	}
@@ -317,7 +321,7 @@ func (s *State) projectManagementRoutes(mux *http.ServeMux) {
 			return
 		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, err.Error(), registrationStatus(err))
 			return
 		}
 		project, err = s.updatedProject(project.ID)

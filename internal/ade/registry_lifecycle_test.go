@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -72,7 +73,6 @@ func TestRegistryGroupsOnlyWorktreeRootsWithSharedGitMetadata(t *testing.T) {
 		{"duplicate", linked, "", group},
 		{"clone", clone, "owner/repo", Project{ID: "clone", Order: 2, Name: "clone", Directory: clone, Repository: "owner/repo", Workspaces: []Workspace{workspace("ws-clone", clone)}}},
 		{"plain", plain, "", Project{ID: "plain", Order: 3, Name: "plain", Directory: plain, Workspaces: []Workspace{workspace("ws-plain", plain)}}},
-		{"subdirectory", inside, "", Project{ID: "subdirectory", Order: 4, Name: "subdirectory", Directory: inside, Workspaces: []Workspace{workspace("ws-subdirectory", inside)}}},
 	} {
 		t.Run(item.id, func(t *testing.T) {
 			got, err := reg.register(item.id, item.dir, item.repo)
@@ -80,6 +80,11 @@ func TestRegistryGroupsOnlyWorktreeRootsWithSharedGitMetadata(t *testing.T) {
 				t.Fatalf("registered %+v, want %+v: %v", got, item.want, err)
 			}
 		})
+	}
+	// A folder inside a registered worktree is neither grouped nor a Project of its own.
+	var overlap *workspaceOverlapError
+	if got, err := reg.register("subdirectory", inside, ""); !errors.As(err, &overlap) || overlap.Directory != main || got.ID != "" {
+		t.Fatalf("subdirectory of a registered worktree = %+v, %v", got, err)
 	}
 }
 
