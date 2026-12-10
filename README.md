@@ -220,7 +220,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 ## 성능과 복구 시험
 
-`make perf-native`는 전용 프로필의 두 실제 OpenCode와 로컬 결정적 모델을 사용해 세션 100개, 표시할 메시지 1만 개와 파일 1,100개에서 측정합니다. `make perf-soak`는 두 모델 스트림이 동시에 열린 시점부터 1시간 동안 실행하며 Native 이벤트 연결과 Gateway를 중단하고 복구합니다. 결과는 명령이 출력한 사용자 캐시의 전용 디렉터리에 저장합니다. 기존 세션을 그대로 두고 실행할 수 있습니다. `make perf-stream`은 두 실제 Provider의 128KiB 한글 응답과 Gateway 재접속 후 본문 복구를 검증합니다.
+`make perf-native`는 전용 프로필의 두 실제 OpenCode와 로컬 결정적 모델을 사용해 세션 100개, 표시할 메시지 1만 개와 파일 1,100개에서 측정합니다. `make perf-soak`는 두 모델 스트림이 동시에 열린 시점부터 1시간 동안 실행하며 Native 이벤트 연결과 Gateway를 중단하고 복구합니다. 결과는 명령이 출력한 사용자 캐시의 전용 디렉터리에 저장합니다. 기존 세션을 그대로 두고 실행할 수 있습니다. `make perf-stream`은 두 실제 Provider의 128KiB 한글 응답과 Gateway 재접속 후 본문 복구를 검증합니다. `scripts/test-stack recovery`는 두 실제 Provider를 각각 강제 종료하고 한 Provider를 멈춰 세운 뒤, Daemon을 강제 종료해 자동 재시작, 남은 프로세스 정리와 감시의 재시작을 확인합니다(`scripts/self-recovery-test.py`).
 
 ## 로컬 릴리스 설치와 업데이트
 
@@ -262,31 +262,30 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 
 `./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 단일·복수 Provider의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. CI는 이 검사를 직전 릴리스 아카이브로 실행합니다.
 
-### 로그와 자동 시작
+### 로그, 자가 복구와 자동 시작
 
-`daemon.log`와 `gateway.log`는 인스턴스 루트에 이어 씁니다. 역할을 시작할 때 파일이 16 MiB를 넘으면 `<역할>.log.1`로 옮기고 새 파일에 씁니다. 이전 파일은 하나만 남습니다.
+`daemon.log`와 `gateway.log`는 인스턴스 루트에 이어 씁니다. 역할을 시작할 때 파일이 16 MiB를 넘으면 `<역할>.log.1`로 옮기고 새 파일에 씁니다. 이전 파일은 하나만 남습니다. 역할이 panic이나 런타임 오류로 끝나면 모든 goroutine의 스택을 `<역할>-crash.log`에도 남기고, 다음 시작 때 내용이 있으면 `<역할>-crash.log.1`로 옮깁니다.
 
-재부팅 뒤 자동으로 시작하려면 systemd 사용자 유닛을 직접 등록합니다. ez-code는 유닛을 설치하지 않습니다. WSL에서는 `/etc/wsl.conf`의 `systemd=true`와 `loginctl enable-linger`가 필요합니다.
+**Provider.** 실행 중이던 Provider 프로세스가 끝나면 Daemon이 다시 시작합니다. 첫 재시작은 1초 뒤이고 이후 두 배씩 늘어납니다(1·2·4·8·16초). 10분 안에 5회 재시작한 뒤에도 끝나면 `failed`로 두고 이유를 Provider 관리 화면에 보여 줍니다. 사용자가 시작·중지·재시작하면 횟수를 지웁니다. 사용자가 중지했거나 시작 정책이 `manual`인 Provider는 다시 시작하지 않습니다. 프로세스는 살아 있는데 상태 확인(5초마다, 응답 대기 20초)에 3회 연속, 30초 넘게 응답하지 않으면 끝내고 같은 방식으로 다시 시작합니다. 재시작을 기다리는 동안 Provider는 `restarting`이고 `check-idle`과 Daemon 교체는 거절합니다.
 
-```ini
-# ~/.config/systemd/user/ez-code.service
-[Unit]
-Description=ez-code Daemon and Gateway
+**Daemon과 Gateway.** 요청 처리 중의 panic은 그 요청만 끝내지 않고 역할 전체를 끝냅니다. 상태를 반쯤 바꾼 채 계속 응답하는 것보다 다시 시작하는 편이 안전하기 때문입니다. Daemon은 내부 상태 잠금을 30초 넘게 얻지 못하면 스택을 남기고 스스로 끝냅니다. `GET /ipc/health`(Daemon 소켓)는 그 잠금을 얻어야 응답합니다. Daemon이 강제 종료되면 그 Daemon이 띄운 Provider 프로세스 그룹이 남을 수 있습니다. 다음 Daemon은 시작할 때 `native-processes.json`에 적힌 그룹 가운데, 같은 부팅에서 시작됐고 이 인스턴스의 프로필 경로를 환경에 가진 프로세스만 끝냅니다(SIGTERM, 3초 뒤 SIGKILL). 이름으로 고르지 않으므로 사용자가 따로 실행한 OpenCode는 건드리지 않습니다.
 
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-Environment=EZ_CODE_INSTANCE_ROOT=%h/.local/share/ez-code-dev
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/절대/경로/scripts/dev start
-ExecStop=/절대/경로/scripts/dev stop-all
-TimeoutStartSec=120
+**감시.** 끝난 Daemon과 Gateway를 다시 띄우는 것은 `./scripts/dev supervise`입니다. 5초마다 확인해 운영자가 `start`로 띄운 역할이 없으면 다시 시작합니다. `stop`·`stop-daemon`·`stop-all`로 멈춘 역할은 그대로 둡니다(`run-intent.json`에 기록). SIGTERM을 받고 정상적으로 끝난 역할도 그대로 둡니다. 이때 역할이 `<역할>.ended.json`을 남기므로, 실행 의도를 기록하지 않는 이전 스크립트로 멈추거나 직접 `kill`로 끝낸 경우도 다시 띄우지 않습니다. 이전 부팅에서 남은 기록은 무시합니다. 다시 실행하려면 `./scripts/dev start`를 실행합니다. 다른 `scripts/dev` 명령이 실행 중이거나 릴리스 전환·설치가 끝나지 않았으면 아무것도 하지 않고, 전환이 중단돼 저널이 남았으면 `release recover`를 기다립니다. 다시 띄우는 간격은 2초부터 두 배씩 60초까지이고, 30분 안에 10회 끝나면 운영자가 `start`나 `stop`을 실행할 때까지 그대로 둡니다. 지금 무엇을 하고 있는지는 `supervisor.json`에 씁니다. Daemon이 응답하는지도 거기 적지만, 응답하지 않는 Daemon을 감시가 끝내지는 않습니다(위의 자체 종료가 맡습니다). 감시가 프로세스를 끝내는 것은 자신이 시작한 역할이 준비 시간 안에 응답하지 않을 때뿐입니다. 선택된 릴리스가 실행 의도를 기록하지 않는 버전(v0.7.1 이하로 롤백한 경우)이면 감시는 다시 띄우지 않습니다.
 
-[Install]
-WantedBy=default.target
+재부팅 뒤 자동 시작과 감시를 함께 맡기려면 systemd 사용자 유닛을 등록합니다. ez-code는 유닛을 설치하지 않습니다. WSL에서는 `/etc/wsl.conf`의 `systemd=true`와 `loginctl enable-linger`가 필요합니다.
+
+```sh
+export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
+./scripts/dev supervisor-unit > ~/.config/systemd/user/ez-code-supervisor.service
+systemctl --user daemon-reload
+systemctl --user enable --now ez-code-supervisor
 ```
 
-`systemctl --user enable --now ez-code`로 켭니다. `systemctl --user stop ez-code`는 Daemon과 Provider까지 종료하므로 실행 중인 작업이 있으면 먼저 `./scripts/dev check-idle`로 확인합니다. 버전을 교체하는 `release activate`는 유닛과 무관하게 그대로 사용합니다.
+`supervisor-unit`은 선택된 릴리스가 v0.8.0 이상일 때만 실행됩니다. 제어 스크립트를 `<인스턴스 루트>/control/`에 복사하고 그 사본을 실행하는 유닛을 출력합니다. 유닛이 임시로 푼 릴리스 디렉터리나 브랜치가 바뀌는 체크아웃을 가리키지 않게 하기 위해서입니다. 실행 의도가 아직 기록되지 않았으면(이전 릴리스에서 올린 인스턴스) 지금 실행 중인 역할을 실행 의도로 기록합니다. 새 릴리스로 올린 뒤에는 같은 명령을 다시 실행해 사본을 갱신하고 `systemctl --user restart ez-code-supervisor`를 실행합니다. 유닛은 `KillMode=process`라서 감시를 멈추거나 다시 시작해도 Daemon·Gateway·Provider는 계속 실행됩니다.
+
+감시가 다시 띄운 Daemon은 운영자의 셸이 아니라 유닛의 환경을 물려받습니다. `supervisor-unit`은 실행 중인 Daemon의 환경(Daemon이 없으면 명령을 실행한 셸의 환경)에서 `PATH`, `SHELL`, 로캘, `TZ`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`, `CODEX_HOME`과 도구 경로 변수를 가져와 유닛에 적고, 어느 환경에서 가져왔는지 출력 첫 줄에 적습니다. systemd가 따로 해석하는 문자(`%`, `$`, 따옴표, 역슬래시)가 든 값은 적지 않습니다. 그 밖에 Daemon의 Git 작업이나 Provider가 필요로 하는 값(`SSH_AUTH_SOCK`, 프록시, Provider의 `allowEnv`에 적은 변수)은 `<인스턴스 루트>/supervisor.env`에 `이름=값` 형식으로 적고 소유자만 읽게 둡니다.
+
+역할을 멈출 때는 `./scripts/dev stop-all`을 씁니다. Daemon과 Provider까지 종료하므로 실행 중인 작업이 있으면 먼저 `./scripts/dev check-idle`로 확인합니다. 버전을 교체하는 `release activate`는 감시와 무관하게 그대로 사용합니다.
 
 ## 오픈소스 고지
 
