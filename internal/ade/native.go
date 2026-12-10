@@ -315,12 +315,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		cmd.Env = append(cmd.Env, key+"="+filepath.Join(c.Profile, folder))
 	}
 	if c.Management == "external" {
-		probe, finish := context.WithTimeout(ctx, 10*time.Second)
-		check := exec.CommandContext(probe, c.Executable, "--version")
-		check.Env = cmd.Env
-		check.Dir = cmdDir
-		raw, err := check.Output()
-		finish()
+		raw, err := probeVersion(ctx, nativeVersionProbeTimeout, c.Executable, cmd.Env, cmdDir)
 		reported := strings.TrimSpace(string(raw))
 		reported = strings.TrimPrefix(reported, "opencode v")
 		reported = strings.TrimPrefix(reported, "v")

@@ -83,12 +83,9 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 			s.providers[config.ID] = p
 			continue
 		}
-		path := filepath.Clean(config.Profile)
-		if real, err := filepath.EvalSymlinks(path); err == nil {
-			path = real
-		}
+		path := resolveExistingPath(config.Profile)
 		for old, other := range profiles {
-			if path == old || strings.HasPrefix(path, old+string(filepath.Separator)) || strings.HasPrefix(old, path+string(filepath.Separator)) {
+			if pathsOverlap(path, old) {
 				other.invalid = "두 Provider의 프로필 경로가 같습니다."
 				c.invalid = other.invalid
 			}

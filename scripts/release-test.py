@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shlex
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -380,7 +381,8 @@ def check_backup_retention():
         assert "no longer installed" in rollback_outlook(root, "gateway", selection)
         (root / "releases" / "old").mkdir(parents=True)
         assert rollback_outlook(root, "gateway", selection) == ""
-        assert rollback_outlook(root, "daemon", selection) == ""
+        # No Daemon runs yet, and only a Daemon can say what was recorded.
+        assert "not running" in rollback_outlook(root, "daemon", selection)
         (folder / referenced).unlink()
         assert "backup" in rollback_outlook(root, "daemon", selection)
         assert rollback_outlook(root, "daemon", {"current": "new", "previous": None}) is None
@@ -682,6 +684,123 @@ def main():
             for path, messages in timeline.items()
         )
         print("A switch killed while stopping was recovered to the previous Daemon.", flush=True)
+
+        def interrupt(spec, *words):
+            return subprocess.run(
+                [CONTROL, "release", *words],
+                env={**os.environ, "EZ_CODE_TEST_RELEASE_INTERRUPT": spec},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        def previous_daemon_is_back():
+            assert not journal.exists()
+            assert_daemon_version(baseline)
+            assert sqlite_state() == schema
+            assert api("/ipc/update/admission")["frozen"] is False
+            # A command ended by a signal does not stay to see the Providers
+            # come up; the timelines and the next switch need them.
+            wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+            assert all(
+                gateway_json(path)["messages"] == messages
+                for path, messages in timeline.items()
+            )
+
+        # A switch that is told to end puts the previous Daemon back before it
+        # does, and reports the signal as the reason it ended.
+        for point, name in (("starting", "TERM"), ("started", "HUP")):
+            ended = interrupt(f"daemon:{point}:{name}", "activate", "daemon", candidate)
+            assert ended.returncode == 128 + getattr(signal, "SIG" + name), ended
+            previous_daemon_is_back()
+        # Once the candidate is accepted, ending the command finishes the switch.
+        ended = interrupt("daemon:accept:TERM", "activate", "daemon", candidate)
+        assert ended.returncode == 128 + signal.SIGTERM, ended
+        assert not journal.exists()
+        assert_daemon_version(candidate)
+        assert api("/ipc/update/admission")["frozen"] is False
+        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        command("rollback", "daemon")
+        previous_daemon_is_back()
+        print("A switch ended by SIGTERM or SIGHUP left one complete release running.", flush=True)
+
+        # A signal that arrives inside a recovery waits until it is complete.
+        # (Killed at "starting", the previous Daemon is down and the recovery
+        # has to start it; at "stopping" it would still be running.)
+        assert interrupt("daemon:starting:KILL", "activate", "daemon", candidate).returncode == -9
+        ended = interrupt("daemon:resumed:TERM", "recover")
+        assert ended.returncode == 128 + signal.SIGTERM, ended
+        previous_daemon_is_back()
+
+        # Only SIGKILL ends a recovery part-way. The next one continues from
+        # where the first got to. The previous Daemon is up and still frozen ...
+        assert interrupt("daemon:started:KILL", "activate", "daemon", candidate).returncode == -9
+        assert json.loads(journal.read_text())["phase"] == "starting"
+        assert_daemon_version(candidate)
+        assert interrupt("daemon:resumed:KILL", "recover").returncode == -9
+        assert json.loads(journal.read_text())["phase"] == "restored"
+        assert api("/ipc/update/admission")["frozen"] is True
+        assert_daemon_version(baseline)
+        command("recover")
+        previous_daemon_is_back()
+        # ... not yet started ...
+        assert interrupt("daemon:backed-up:KILL", "activate", "daemon", candidate).returncode == -9
+        assert interrupt("daemon:restored:KILL", "recover").returncode == -9
+        assert json.loads(journal.read_text())["phase"] == "restored"
+        assert not Path(f"/proc/{json.loads((ROOT / 'daemon.pid').read_text())['pid']}").exists()
+        command("recover")
+        previous_daemon_is_back()
+
+        # ... or already admitting work, which a second restore would erase.
+        assert interrupt("daemon:starting:KILL", "activate", "daemon", candidate).returncode == -9
+        assert interrupt("daemon:thawed:KILL", "recover").returncode == -9
+        assert journal.exists()
+        assert_daemon_version(baseline)
+        later = ROOT / "test-workspaces/after-recovery"
+        registered = api("/api/projects/new", {"directory": str(later)})["id"]
+        # The Daemon ends before anyone recovers, as a reboot would end it.
+        # Nothing running is then left to show that the registry holds newer
+        # work; the journal has to say that it was already put back.
+        ended_daemon = json.loads((ROOT / "daemon.pid").read_text())["pid"]
+        assert_daemon_version(baseline)
+        os.kill(ended_daemon, signal.SIGTERM)
+        wait_until(lambda: not Path(f"/proc/{ended_daemon}").exists(), timeout=30)
+        command("recover")
+        assert not journal.exists()
+        assert_daemon_version(baseline)
+        assert any(
+            row["id"] == registered for row in api("/api/state")["projects"]
+        ), "the registry was restored over work admitted after the first recovery"
+        assert sqlite_state() == schema
+        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=60)
+        print("A recovery ended part-way was completed without a second restore.", flush=True)
+
+        # Every other point a switch can be killed at: one recovery returns to
+        # the previous Daemon, or completes a candidate that was accepted.
+        for point in ("draining", "backed-up"):
+            assert interrupt(f"daemon:{point}:KILL", "activate", "daemon", candidate).returncode == -9
+            assert json.loads(journal.read_text())["phase"] == point
+            command("recover")
+            previous_daemon_is_back()
+        assert interrupt("daemon:accept:KILL", "activate", "daemon", candidate).returncode == -9
+        assert json.loads(journal.read_text())["phase"] == "accept"
+        command("recover")
+        assert not journal.exists()
+        assert_daemon_version(candidate)
+        assert api("/ipc/update/admission")["frozen"] is False
+        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        command("rollback", "daemon")
+        previous_daemon_is_back()
+        for name, code in (("KILL", -9), ("TERM", 128 + signal.SIGTERM)):
+            ended = interrupt(f"gateway:prepared:{name}", "activate", "gateway", candidate)
+            assert ended.returncode == code, ended
+            if name == "KILL":
+                assert json.loads(journal.read_text())["phase"] == "prepared"
+                command("recover")
+            assert not journal.exists()
+            running_gateway = gateway_version(args.baseline)
+        assert_daemon_version(baseline)
+        print("A switch killed at each of its points was recovered by one command.", flush=True)
 
         command("activate", "daemon", candidate)
         after = new_session("2.4", project, "Keep newer Native session")

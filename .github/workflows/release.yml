@@ -3,6 +3,10 @@ name: Release
 # A pushed version tag builds the archive on a clean runner, records where it
 # was built and publishes it. Running the workflow by hand builds the same
 # archive from the chosen ref and keeps it as a workflow artifact only.
+#
+# The job that runs the repository's build and its dependencies can only read.
+# The job that may write a release and sign a provenance record runs nothing
+# from the repository: it takes the finished archive from the first job.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -20,23 +24,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  archive:
-    name: Build, attest and publish the Linux AMD64 archive
+  build:
+    name: Build the Linux AMD64 archive
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+      actions: read
     env:
-      GH_TOKEN: ${{ github.token }}
       PUBLISH: ${{ github.event_name == 'push' }}
       VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Check that the commit is ready to be released as this version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected version label: $VERSION" >&2; exit 1; }
           packaged=$(python3 -c 'import json, sys; print(json.load(open("web/package.json"))["version"])')
@@ -49,7 +54,8 @@ jobs:
             [[ $PUBLISH != true ]] || exit 1
           fi
           [[ $PUBLISH == true ]] || exit 0
-          git fetch --quiet origin main
+          # The checkout fetched every branch and kept no credential.
+          git rev-parse --verify --quiet origin/main >/dev/null || git fetch --quiet origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "The tagged commit is not on main" >&2; exit 1; }
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
           [[ $passed -gt 0 ]] || { echo "CI has not passed for $GITHUB_SHA" >&2; exit 1; }
@@ -66,17 +72,18 @@ jobs:
       - name: Build and package the release
         run: |
           export EZ_CODE_INSTANCE_ROOT="$RUNNER_TEMP/release-instance"
-          mkdir "$EZ_CODE_INSTANCE_ROOT" "$RUNNER_TEMP/archive"
+          mkdir "$EZ_CODE_INSTANCE_ROOT" "$RUNNER_TEMP/archive" "$RUNNER_TEMP/notes"
           ./scripts/dev release build "$VERSION" --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/build"
           ./scripts/package-release.py "$RUNNER_TEMP/build" "$RUNNER_TEMP/archive"
           cd "$RUNNER_TEMP/archive"
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
-      - name: Record where and from which commit the archive was built
-        if: ${{ github.event_name == 'push' }}
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/archive/*.tar.gz
+          # The publishing job has no checkout to read the notes from.
+          if [[ -s "$GITHUB_WORKSPACE/release-notes/$VERSION.md" ]]; then
+            cp "$GITHUB_WORKSPACE/release-notes/$VERSION.md" "$RUNNER_TEMP/notes/notes.md"
+          else
+            echo "No release notes for $VERSION." > "$RUNNER_TEMP/notes/notes.md"
+          fi
       - name: Keep the archive with the workflow run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -85,9 +92,78 @@ jobs:
             ${{ runner.temp }}/archive/*.tar.gz
             ${{ runner.temp }}/archive/SHA256SUMS
           if-no-files-found: error
+      - name: Hand the release notes to the publishing job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes-${{ env.VERSION }}
+          path: ${{ runner.temp }}/notes/notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  handoff:
+    name: Check what the build job hands over
+    # Runs for a build started by hand too, so that the steps the publishing
+    # job repeats have been seen to work before a tag is pushed.
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+    steps:
+      - name: Take the archive the build job made
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ez-code-${{ env.VERSION }}-linux-amd64
+          path: ${{ runner.temp }}/archive
+      - name: Take the release notes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes-${{ env.VERSION }}
+          path: ${{ runner.temp }}/notes
+      - name: Check the archive against its recorded checksum
+        run: |
+          cd "$RUNNER_TEMP/archive"
+          sha256sum -c SHA256SUMS
+          [[ $(ls | wc -l) -eq 2 && -f "ez-code-$VERSION-linux-amd64.tar.gz" && -s "$RUNNER_TEMP/notes/notes.md" ]]
+
+  publish:
+    name: Attest and publish the archive
+    # A run started by hand ends before this job: nothing below starts.
+    if: ${{ github.event_name == 'push' }}
+    needs: handoff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Take the archive the build job made
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ez-code-${{ env.VERSION }}-linux-amd64
+          path: ${{ runner.temp }}/archive
+      - name: Take the release notes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes-${{ env.VERSION }}
+          path: ${{ runner.temp }}/notes
+      - name: Check the archive against its recorded checksum
+        run: |
+          cd "$RUNNER_TEMP/archive"
+          sha256sum -c SHA256SUMS
+          [[ $(ls | wc -l) -eq 2 && -f "ez-code-$VERSION-linux-amd64.tar.gz" && -s "$RUNNER_TEMP/notes/notes.md" ]]
+      - name: Record where and from which commit the archive was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/archive/*.tar.gz
       - name: Publish the GitHub release
-        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "ez-code $VERSION" --notes-file "release-notes/$VERSION.md" \
+            --title "ez-code $VERSION" --notes-file "$RUNNER_TEMP/notes/notes.md" \
             "$RUNNER_TEMP"/archive/*.tar.gz "$RUNNER_TEMP/archive/SHA256SUMS"

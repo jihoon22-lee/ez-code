@@ -35,9 +35,9 @@ def read(name):
 
 
 def save(name, value):
-    tmp = root / (name + ".tmp")
-    tmp.write_text(json.dumps(value))
-    tmp.replace(root / name)
+    # Written through and renamed: a record that names a running process or
+    # the access mode must not come back empty after a power loss.
+    release.atomic_json(root / name, value)
 
 
 def identity(pid):
@@ -64,6 +64,14 @@ def owned(role):
 
 
 def stop(role, hard=False):
+    # A release switch that is told to end while its role is stopping would
+    # recover against a process that is gone a moment later. The signal takes
+    # effect once the role has stopped, or has failed to.
+    with release.shielded():
+        halt(role, hard)
+
+
+def halt(role, hard):
     pid = owned(role)
     if not pid:
         return
@@ -221,22 +229,57 @@ def start(role, cfg, *, hold=None, version=release.SELECTED):
         umask=user_umask(os.environ, USER_UMASK),
         hold=hold,
     )
-    with role_log(role) as log:
-        proc = subprocess.Popen(
-            args,
-            start_new_session=True,
-            stdout=log,
-            stderr=log,
-            stdin=subprocess.DEVNULL,
-            env=env,
-        )
-    current = identity(proc.pid)
+    occupied(role, cfg)
+    record = root / (role + ".pid")
+    earlier = record.read_bytes() if record.exists() else None
+    # A signal between starting the process and recording it would leave a
+    # role running that no later command knows about.
+    with release.shielded():
+        with role_log(role) as log:
+            proc = subprocess.Popen(
+                args,
+                start_new_session=True,
+                stdout=log,
+                stderr=log,
+                stdin=subprocess.DEVNULL,
+                env=env,
+            )
+        try:
+            current = identity(proc.pid)
+            if current:
+                save(role + ".pid", dict(pid=proc.pid, start=current[0], exe=str(executable)))
+        except BaseException:
+            # It could not be recorded (a full disk, for one), so no later
+            # command could stop it.
+            proc.kill()
+            proc.wait()
+            raise
     if not current:
         raise RuntimeError(f"{role} exited on startup")
-    save(role + ".pid", dict(pid=proc.pid, start=current[0], exe=str(executable)))
+    if hold is not None:
+        # A release switch recovers the moment it is told to end. Let that
+        # happen once the held Daemon answers or is known to have failed, not
+        # while it is half-way up.
+        with release.shielded():
+            return await_role(role, cfg, proc, earlier, record, hold)
+    return await_role(role, cfg, proc, earlier, record, hold)
+
+
+def await_role(role, cfg, proc, earlier, record, hold):
+    """Wait until the started role answers, or report why it does not."""
+
+    def exited():
+        # The record named a process that is gone. What it said before may
+        # still name a role this launcher has to be able to stop.
+        if earlier is None:
+            record.unlink(missing_ok=True)
+        else:
+            release.atomic_text(record, earlier.decode())
+        return RuntimeError(f"{role} exited. See {root}/{role}.log")
+
     for _ in range(400):
         if proc.poll() is not None:
-            raise RuntimeError(f"{role} exited. See {root}/{role}.log")
+            raise exited()
         try:
             if role == "daemon":
                 if daemon_json("/ipc", timeout=1)["pid"] != proc.pid:
@@ -246,12 +289,47 @@ def start(role, cfg, *, hold=None, version=release.SELECTED):
                     f"http://127.0.0.1:{cfg['Local']}/", timeout=1
                 ):
                     pass
+                # Any program on that port answers. The Gateway binds it only
+                # after its own checks, and ends if it cannot.
+                time.sleep(0.3)
+                if proc.poll() is not None:
+                    raise exited()
             return
-        except (RuntimeError, OSError):
+        except (RuntimeError, OSError) as error:
+            if proc.poll() is not None:
+                raise exited() from error
             time.sleep(0.15)
     if hold is None:
         stop(role)
     raise RuntimeError(f"{role} readiness timed out")
+
+
+def occupied(role, cfg):
+    """Refuse to start a role whose port or lock another process holds.
+
+    Started all the same, the role would end with the reason in its log only,
+    while a different program answered on the port.
+    """
+    if role == "gateway":
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(("127.0.0.1", cfg["Local"]))
+            except OSError as error:
+                raise RuntimeError(
+                    f"Port {cfg['Local']} on localhost is in use by another program, "
+                    "so the Gateway was not started. Stop that program, or remove "
+                    f"{root}/access.json to choose a new port."
+                ) from error
+        return
+    with (root / "daemon.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(
+                "A Daemon that this launcher did not start is running in "
+                f"{root}, so another was not started. Stop that process first."
+            ) from error
 
 
 def role_paths(role, version=release.SELECTED):
@@ -393,6 +471,9 @@ def main():
         "stop-all",
     }:
         raise RuntimeError("Run scripts/dev release recover before changing processes")
+    if command in {"start", "restart", "access"}:
+        # These start a role; see start() for the moment a signal must wait.
+        release.catch_signals()
     if command in {"start", "restart", "access"} and (root / "release-install.json").exists():
         raise RuntimeError(
             "Complete installation by repeating scripts/dev release install"
@@ -445,9 +526,7 @@ def main():
         value = secrets.token_hex(12)
         with (root / "pair.lock").open("a") as pairing:
             fcntl.flock(pairing, fcntl.LOCK_EX)
-            temp = root / "pair-code.tmp"
-            temp.write_text(value)
-            temp.replace(root / "pair-code")
+            release.atomic_text(root / "pair-code", value)
         print(value)
         return
     if command == "stop":
@@ -481,3 +560,6 @@ if __name__ == "__main__":
         main()
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
+    except release.Interrupted as stopped:
+        # What had to be put back has been; end as the signal asked.
+        sys.exit(128 + stopped.number)

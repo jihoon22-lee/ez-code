@@ -311,3 +311,78 @@ func TestProviderAcceptsATeamConfigOutsideTheProfile(t *testing.T) {
 		t.Fatalf("registered %+v %v", configs, err)
 	}
 }
+
+// A new provider must not share profile directories with another provider,
+// the instance root or the user's own OpenCode setup. The check runs before
+// anything is created and leaves the existing provider usable.
+func TestProviderCreateRefusesAnOverlappingProfile(t *testing.T) {
+	f := newNativeConfigFixture(t, Config{})
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg-config"))
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("CODEX_HOME", "")
+	executable := filepath.Join(t.TempDir(), "opencode")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\necho 2.4.3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(f.profile, link); err != nil {
+		t.Fatal(err)
+	}
+	for i, profile := range []string{
+		f.profile,
+		filepath.Join(f.profile, "nested"),
+		filepath.Dir(f.profile),
+		link,
+		filepath.Join(link, "nested"),
+		f.root,
+		filepath.Join(f.root, "run"),
+		home,
+		filepath.Join(home, "xdg-config", "opencode"),
+		filepath.Join(home, "xdg-config", "opencode", "nested"),
+		filepath.Join(home, ".local", "share", "opencode"),
+		filepath.Join(home, ".opencode"),
+		filepath.Join(home, ".codex"),
+	} {
+		w := f.call("POST", "/api/providers", obj{"id": "p2" + string(rune('a'+i)), "executable": executable, "profile": profile})
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "프로필") {
+			t.Errorf("POST profile %s returned %d: %s", profile, w.Code, w.Body.String())
+		}
+		if _, err := os.Stat(filepath.Join(profile, "home")); err == nil {
+			t.Errorf("POST profile %s prepared directories before refusing", profile)
+		}
+	}
+	// Through a link, ".." leads to the parent of the link's target, which
+	// the comparison of cleaned paths would not see.
+	other := filepath.Join(home, "xdg-config", "other")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	detour := filepath.Join(t.TempDir(), "detour")
+	if err := os.Symlink(other, detour); err != nil {
+		t.Fatal(err)
+	}
+	for i, profile := range []string{detour + "/../opencode", detour + "/../../.codex", filepath.Dir(detour) + "/./x/../y"} {
+		w := f.call("POST", "/api/providers", obj{"id": "p3" + string(rune('a'+i)), "executable": executable, "profile": profile})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "프로필") {
+			t.Errorf("POST profile %s returned %d: %s", profile, w.Code, w.Body.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "xdg-config", "opencode", "home")); err == nil {
+		t.Error("a profile reached through a link prepared directories in the user's OpenCode folder")
+	}
+	if configs, err := readProvidersJSON(); err != nil || len(configs) != 1 {
+		t.Fatalf("a refused profile was registered: %v %v", configs, err)
+	}
+	if c := f.s.control("p1"); c == nil || c.invalid != "" {
+		t.Fatal("the existing provider was marked invalid")
+	}
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	if w := f.call("POST", "/api/providers", obj{"id": "p2", "executable": executable, "profile": fresh}); w.Code != http.StatusOK {
+		t.Fatalf("POST a fresh profile: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(fresh, "home")); err != nil {
+		t.Fatal("the accepted profile was not prepared")
+	}
+}

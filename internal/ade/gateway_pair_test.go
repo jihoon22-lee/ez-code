@@ -1,6 +1,9 @@
 package ade
 
 import (
+	"bufio"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestGatewayPairIsSingleUseAndOnlyForConfiguredOrigin(t *testing.T) {
@@ -85,5 +89,106 @@ func TestGatewayPairIsSingleUseAndOnlyForConfiguredOrigin(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != 204 || passed.Load() != 1 {
 		t.Fatal("the scoped cookie did not authorize the original local API")
+	}
+}
+
+// Every local client reaches the Gateway as 127.0.0.1, so wrong codes from
+// another local user must not keep the holder of the right code out, while
+// repeated wrong codes still burn the issued code.
+func TestGatewayPairIsNotLockedOutByAnotherLocalClient(t *testing.T) {
+	const origin = "http://localhost:15420"
+	setup := func(t *testing.T, code string) (http.Handler, string) {
+		root := t.TempDir()
+		t.Setenv("EZ_CODE_INSTANCE_ROOT", root)
+		path := filepath.Join(root, "pair-code")
+		if err := os.WriteFile(path, []byte(code+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		browsers, err := openBrowserSessions(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { browsers.db.Close() })
+		guard := gate{cfg: Access{Local: 15420}, browsers: browsers}
+		return guard.handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }), false), path
+	}
+	pair := func(handler http.Handler, code string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("POST", origin+"/auth/pair", strings.NewReader(`{"code":"`+code+`"}`))
+		request.Host = "localhost:15420"
+		request.Header.Set("Origin", origin)
+		request.RemoteAddr = "127.0.0.1:40000"
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		return recorder
+	}
+	t.Run("right code pairs after many wrong attempts", func(t *testing.T) {
+		const code = "private-test-pairing-code-a"
+		handler, _ := setup(t, code)
+		limited := false
+		for range 12 {
+			response := pair(handler, "wrong-code")
+			if response.Code == 204 {
+				t.Fatal("a wrong code paired")
+			}
+			limited = limited || response.Code == http.StatusTooManyRequests
+		}
+		if !limited {
+			t.Fatal("wrong attempts from one source were not limited")
+		}
+		if response := pair(handler, code); response.Code != 204 || len(response.Result().Cookies()) != 1 {
+			t.Fatalf("the right code was refused after another client's failures: %d %q", response.Code, response.Body.String())
+		}
+	})
+	t.Run("failure cap burns the code", func(t *testing.T) {
+		const code = "private-test-pairing-code-b"
+		handler, path := setup(t, code)
+		for range pairFailureCap {
+			if response := pair(handler, "wrong-code"); response.Code == 204 {
+				t.Fatal("a wrong code paired")
+			}
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("the code survived the failure cap")
+		}
+		response := pair(handler, code)
+		if response.Code == 204 || !strings.Contains(response.Body.String(), "새 코드를 발급") {
+			t.Fatalf("a burned code paired or did not ask for a new code: %d %q", response.Code, response.Body.String())
+		}
+	})
+}
+
+// A client that never finishes its body must not hold the pairing handler.
+func TestGatewayPairBoundsASlowBody(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("EZ_CODE_INSTANCE_ROOT", root)
+	browsers, err := openBrowserSessions(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browsers.db.Close()
+	previous := pairReadTimeout
+	pairReadTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { pairReadTimeout = previous })
+	guard := gate{cfg: Access{Local: 15420}, browsers: browsers}
+	server := httptest.NewServer(guard.handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }), false))
+	defer server.Close()
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, err = io.WriteString(conn, "POST /auth/pair HTTP/1.1\r\nHost: localhost:15420\r\nOrigin: http://localhost:15420\r\n"+
+		"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"code\":")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(pairReadTimeout + 2*time.Second))
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer to a slow pairing body: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != 400 {
+		t.Fatalf("slow pairing body answered %d", response.StatusCode)
 	}
 }

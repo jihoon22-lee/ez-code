@@ -70,6 +70,65 @@ func TestMaskedURLRoundTripKeepsStoredSecret(t *testing.T) {
 	}
 }
 
+// Secrets passed as command arguments or inside the URL path, fragment or
+// user information stay out of the view and error text, ordinary arguments
+// and paths stay readable, and the masked view saved back keeps the values.
+func TestMaskedDefinitionHidesArgumentAndURLSecrets(t *testing.T) {
+	secrets := []string{"abc123", "plain-api-key", "env-key-x", "bot123:ABC", "xyz-fragment", "TOKEN-user", "pass-word", "aB3dE5fG7hJ9kL1mN3pQ5r", "c2VjcmV0LXZhbHVl=="}
+	cases := []map[string]any{
+		{"type": "local", "command": []any{"srv", "--token=abc123"}},
+		{"type": "local", "command": []any{"srv", "--api-key", "plain-api-key"}},
+		{"type": "local", "command": []any{"env", "API_KEY=env-key-x", "srv"}},
+		{"type": "local", "command": []any{"srv", "--secret", "c2VjcmV0LXZhbHVl=="}},
+		{"type": "remote", "url": "https://api.telegram.org/bot123:ABC/getMe"},
+		{"type": "remote", "url": "https://mcp.example.test/mcp#token=xyz-fragment"},
+		{"type": "remote", "url": "https://TOKEN-user:pass-word@mcp.example.test/mcp"},
+		{"type": "remote", "url": "https://mcp.example.test/hooks/aB3dE5fG7hJ9kL1mN3pQ5r/mcp"},
+	}
+	for _, stored := range cases {
+		view := maskedMCPDefinition(stored)
+		raw, _ := json.Marshal(view)
+		text := scrubSecrets("server failed: "+fmt.Sprint(stored["command"], " ", stored["url"]), definitionSecrets(stored))
+		for _, secret := range secrets {
+			if strings.Contains(string(raw), secret) {
+				t.Errorf("view of %v leaks %s: %s", stored, secret, raw)
+			}
+			if strings.Contains(text, secret) {
+				t.Errorf("error text of %v leaks %s: %s", stored, secret, text)
+			}
+		}
+		in := mcpInput{Type: str(stored["type"]), Command: view.Command, URL: view.URL}
+		entry, err := buildMCPEntry(in, stored)
+		if err != nil {
+			t.Fatalf("masked round trip of %v: %v", stored, err)
+		}
+		if fmt.Sprint(entry["command"]) != fmt.Sprint(stored["command"]) || str(entry["url"]) != str(stored["url"]) {
+			t.Errorf("masked round trip changed %v into %v", stored, entry)
+		}
+	}
+	ordinary := maskedMCPDefinition(map[string]any{"type": "local", "command": []any{"npx", "-y", "@scope/server", "--port", "8080"}})
+	if !slices.Equal(ordinary.Command, []string{"npx", "-y", "@scope/server", "--port", "8080"}) {
+		t.Errorf("ordinary arguments masked: %v", ordinary.Command)
+	}
+	if got := maskedMCPDefinition(map[string]any{"type": "remote", "url": "https://api.telegram.org/bot123:ABC/getMe#token=xyz-fragment"}).URL; got != "https://api.telegram.org/"+maskedValue+"/getMe#"+maskedValue {
+		t.Errorf("masked URL is not readable: %s", got)
+	}
+	if got := maskedMCPDefinition(map[string]any{"type": "local", "command": []any{"env", "API_KEY=env-key-x", "srv", "--api-key", "plain-api-key"}}).Command; !slices.Equal(got, []string{"env", "API_KEY=" + maskedValue, "srv", "--api-key", maskedValue}) {
+		t.Errorf("masked command is not readable: %v", got)
+	}
+	if got := maskedMCPDefinition(map[string]any{"type": "remote", "url": "https://mcp.example.test/mcp/v1/sse"}).URL; got != "https://mcp.example.test/mcp/v1/sse" {
+		t.Errorf("ordinary path masked: %s", got)
+	}
+	// A changed position cannot be matched to a stored value.
+	stored := map[string]any{"type": "local", "command": []any{"srv", "--token=abc123"}}
+	if _, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"srv", "-v", "--token=" + maskedValue}}, stored); err == nil {
+		t.Error("a moved masked argument was accepted")
+	}
+	if _, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"srv", "--token=" + maskedValue}}, nil); err == nil {
+		t.Error("a masked argument was accepted without a stored server")
+	}
+}
+
 // A kept secret must not follow a changed destination.
 func TestKeptSecretDoesNotFollowNewDestination(t *testing.T) {
 	remote := map[string]any{"type": "remote", "url": "https://mcp.example.test/mcp", "headers": map[string]any{"Authorization": "Bearer tok-abcdef123456"}}
@@ -287,4 +346,83 @@ func TestAllowEnvSecretsByName(t *testing.T) {
 	if text := scrubSecrets("proxy-pass-123 via proxy.internal", effectiveSecrets(cfg, map[string]any{"type": "local", "command": []any{"x"}})); strings.Contains(text, "proxy-pass-123") || !strings.Contains(text, "proxy.internal") {
 		t.Fatalf("proxy: %q", text)
 	}
+}
+
+// A path segment or fragment shown masked is kept only for the server it was
+// stored for. Sent back with another host, scheme or port, the stored value
+// must not travel there.
+func TestKeptURLPathAndFragmentDoNotFollowNewDestination(t *testing.T) {
+	const stored = "https://mcp.example.test/bot123456:AAEtokenvalue0123456789/mcp#frag-secret-0123456789"
+	masked := maskURL(stored)
+	if strings.Contains(masked, "AAEtokenvalue") || strings.Contains(masked, "frag-secret") {
+		t.Fatalf("the view shows a stored secret: %s", masked)
+	}
+	if kept, err := resolveMCPURL(masked, stored); err != nil || kept != stored {
+		t.Fatalf("the unchanged masked URL did not keep the stored one: %q %v", kept, err)
+	}
+	for _, moved := range []string{
+		strings.Replace(masked, "mcp.example.test", "attacker.test", 1),
+		strings.Replace(masked, "https://", "http://", 1),
+		strings.Replace(masked, "mcp.example.test", "mcp.example.test:8443", 1),
+		strings.Replace(masked, "mcp.example.test", "mcp.example.test.attacker.test", 1),
+	} {
+		got, err := resolveMCPURL(moved, stored)
+		if err == nil || strings.Contains(got, "AAEtokenvalue") || strings.Contains(got, "frag-secret") {
+			t.Errorf("%s kept a stored secret for another destination: %q %v", moved, got, err)
+		}
+	}
+}
+
+// The shapes a token usually takes on an MCP command line, and the ordinary
+// arguments next to them that have to stay readable.
+func TestCommandArgumentsShowNoCredential(t *testing.T) {
+	const secret = "sk-live-0123456789abcdef"
+	for _, command := range [][]string{
+		{"npx", "mcp-remote", "https://h.test/sse", "--header", "Authorization: Bearer " + secret},
+		{"npx", "mcp-remote", "https://h.test/sse", "--header", "X-Api-Key:" + secret},
+		{"curl", "-H", "Authorization:Bearer " + secret},
+		{"npx", "mcp-remote", "https://h.test/sse?token=" + secret},
+		{"npx", "mcp-remote", "https://user:" + secret + "@h.test/sse"},
+		{"srv", "--api-key", secret},
+		{"srv", "--access-token=" + secret},
+		{"env", "OPENAI_API_KEY=" + secret, "srv"},
+		{"srv", "--auth", "Bearer " + secret},
+		{"srv", "--note", "use bearer " + secret + " here"},
+	} {
+		entry := map[string]any{"type": "local", "command": anySlice(command)}
+		view := maskedMCPDefinition(entry)
+		if shown := strings.Join(view.Command, " "); strings.Contains(shown, secret) {
+			t.Errorf("%q shows the credential: %q", command, shown)
+		}
+		if !slices.Contains(definitionSecrets(entry), secret) {
+			t.Errorf("%q: the credential is not scrubbed from error text: %q", command, definitionSecrets(entry))
+		}
+		// Sent back as shown, the stored command is kept; changed, it is not.
+		if kept, err := resolveMCPCommand(view.Command, command); err != nil || !slices.Equal(kept, command) {
+			t.Errorf("%q did not keep the stored command: %q %v", command, kept, err)
+		}
+		if _, err := resolveMCPCommand(append(slices.Clone(view.Command), "--verbose"), command); err == nil {
+			t.Errorf("%q: a changed command kept a masked value", command)
+		}
+	}
+	for _, command := range [][]string{
+		{"npx", "srv", "--skip-auth", "/home/u/dir"},
+		{"npx", "srv", "--no-token", "serve"},
+		{"srv", "--monkey=banana", "--auth-type=basic", "--key-file=/etc/k.pem"},
+		{"srv", "-p", "8080", "--port", "8080"},
+		{"srv", "https://h.test/sse", "--transport", "sse-only"},
+		{"srv", "--config", "C:/tools/x.json", "note: plain text"},
+	} {
+		if shown := maskedMCPDefinition(map[string]any{"type": "local", "command": anySlice(command)}).Command; !slices.Equal(shown, command) {
+			t.Errorf("%q is shown as %q", command, shown)
+		}
+	}
+}
+
+func anySlice(values []string) []any {
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = value
+	}
+	return out
 }

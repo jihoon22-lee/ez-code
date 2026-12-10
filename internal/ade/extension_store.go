@@ -40,6 +40,17 @@ var (
 	skillNamePattern  = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	envNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	headerNamePattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$")
+	// A flag, variable or header name is read as words. One of the first set
+	// anywhere in it names a secret value ("--token-file" too: showing less
+	// is the safe mistake). The second set does so only as the last word, so
+	// that "--auth-type", "--key-file" and "--monkey" stay readable.
+	secretNameWords     = regexp.MustCompile(`(?i)^(token|secret|secrets|password|passwd|pwd|credential|credentials|bearer|apikey|authtoken|cookie)$`)
+	secretNameLastWords = regexp.MustCompile(`(?i)^(key|auth|authorization|pass|pat|sig|signature)$`)
+	nameWordPattern     = regexp.MustCompile(`[A-Za-z0-9]+`)
+	// "Authorization: Bearer x" as one argument, as mcp-remote --header takes it.
+	headerArgPattern = regexp.MustCompile("^([A-Za-z0-9!#$%&'*+.^_`|~-]{1,128})\\s*:\\s*\\S")
+	// A credential scheme followed by its value, wherever it appears.
+	schemeArgPattern = regexp.MustCompile(`(?i)\b(bearer|basic|token)\s+\S`)
 )
 
 // extensionManagement is the single predicate deciding whether ez-code may
@@ -416,6 +427,17 @@ func buildMCPEntry(in mcpInput, existing map[string]any) (map[string]any, error)
 		if strings.TrimSpace(in.Command[0]) == "" {
 			return nil, errors.New("실행할 명령을 입력하세요.")
 		}
+		var storedCommand []string
+		if str(existing["type"]) == "local" {
+			for _, arg := range rows(existing["command"]) {
+				storedCommand = append(storedCommand, str(arg))
+			}
+		}
+		resolved, err := resolveMCPCommand(in.Command, storedCommand)
+		if err != nil {
+			return nil, err
+		}
+		in.Command = resolved
 		if in.URL != "" || in.Headers != nil {
 			return nil, errors.New("로컬 서버에는 URL이나 헤더를 지정할 수 없습니다.")
 		}
@@ -509,6 +531,23 @@ func urlOrigin(raw string) string {
 	return strings.ToLower(u.Scheme + "://" + u.Host)
 }
 
+// resolveMCPCommand keeps the stored command when the client sends back the
+// masked view of it, as an older web client does on every save. Like stored
+// environment values, a masked argument stays with the exact command it was
+// given to, so any other change requires the value to be entered again.
+func resolveMCPCommand(input, stored []string) ([]string, error) {
+	if len(stored) > 0 && slices.Equal(input, maskCommand(stored)) {
+		return stored, nil
+	}
+	if !slices.ContainsFunc(input, func(arg string) bool { return strings.Contains(arg, maskedValue) }) {
+		return input, nil
+	}
+	if len(stored) == 0 || !slices.Equal(input, maskCommand(stored)) {
+		return nil, errors.New("명령 인자의 " + maskedValue + "는 저장된 명령을 그대로 유지할 때만 쓸 수 있습니다. 값을 다시 입력하세요.")
+	}
+	return stored, nil
+}
+
 // resolveMCPURL turns an edited URL into the value to store. A query value
 // shown masked (•••) keeps the stored value for that key when the origin is
 // unchanged; the mask itself is never stored or sent. Removing a parameter
@@ -531,6 +570,15 @@ func resolveMCPURL(input, stored string) (string, error) {
 		return "", errors.New("서버 URL 형식을 확인하세요.")
 	}
 	old, _ := url.Parse(stored)
+	// A masked path segment or fragment keeps the stored one only while the
+	// masked form is unchanged. The origin was compared above, so a stored
+	// value is never put back into a URL that leads somewhere else.
+	if strings.Contains(u.Path, maskedValue) && u.Path == maskURLPath(old.Path) {
+		u.Path, u.RawPath = old.Path, old.RawPath
+	}
+	if u.Fragment == maskedValue && old.Fragment != "" {
+		u.Fragment, u.RawFragment = old.Fragment, old.RawFragment
+	}
 	if strings.Contains(u.Host+u.Path+u.RawPath+u.Fragment, maskedValue) {
 		return "", errors.New("URL의 " + maskedValue + "는 저장된 쿼리 값을 유지할 때만 쓸 수 있습니다.")
 	}
@@ -611,7 +659,8 @@ func mergeSecretMap(in map[string]*string, stored map[string]any, pattern *regex
 }
 
 // mcpDefinitionView is a definition with every environment and header value
-// removed. Query values in a URL are masked too.
+// removed. Secret-looking command arguments and the query values, fragment
+// and credential-like path segments of a URL are masked too.
 type mcpDefinitionView struct {
 	Type        string   `json:"type"`
 	Command     []string `json:"command,omitempty"`
@@ -636,6 +685,7 @@ func maskedMCPDefinition(entry map[string]any) *mcpDefinitionView {
 	for _, arg := range rows(entry["command"]) {
 		view.Command = append(view.Command, str(arg))
 	}
+	view.Command = maskCommand(view.Command)
 	for key := range object(entry["environment"]) {
 		view.Environment = append(view.Environment, key)
 	}
@@ -664,6 +714,12 @@ func maskURL(raw string) string {
 		return maskedValue
 	}
 	u.User = nil
+	if u.Fragment != "" {
+		u.Fragment, u.RawFragment = maskedValue, ""
+	}
+	if masked := maskURLPath(u.Path); masked != u.Path {
+		u.Path, u.RawPath = masked, ""
+	}
 	if u.RawQuery != "" {
 		query := u.Query()
 		for key := range query {
@@ -671,12 +727,118 @@ func maskURL(raw string) string {
 		}
 		u.RawQuery = strings.ReplaceAll(query.Encode(), "=x", "="+maskedValue)
 	}
-	return u.String()
+	return strings.ReplaceAll(u.String(), url.PathEscape(maskedValue), maskedValue)
+}
+
+// Most path segments are plain names a user needs to read, so only segments
+// shaped like a credential are masked: a long mix of letters and digits, or a
+// colon as in Telegram's /bot<id>:<token>/ form.
+func credentialSegment(segment string) bool {
+	if strings.Contains(segment, ":") {
+		return true
+	}
+	return len(segment) > 20 && strings.IndexFunc(segment, unicode.IsLetter) >= 0 && strings.IndexFunc(segment, unicode.IsDigit) >= 0
+}
+
+func maskURLPath(path string) string {
+	segments := strings.Split(path, "/")
+	for i, segment := range segments {
+		if credentialSegment(segment) {
+			segments[i] = maskedValue
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
+// secretName reports whether a flag, variable or header name says that its
+// value is a secret.
+func secretName(name string) bool {
+	words := nameWordPattern.FindAllString(name, -1)
+	for i, word := range words {
+		if secretNameWords.MatchString(word) || i == len(words)-1 && secretNameLastWords.MatchString(word) {
+			return true
+		}
+	}
+	return false
+}
+
+// A flag such as "--skip-auth" or "--no-token" switches something off; the
+// word after it is an ordinary argument.
+var switchFlagPattern = regexp.MustCompile(`(?i)^(no|skip|disable|disabled|without|enable|enabled|use|require|allow|with|ignore)$`)
+
+// maskedArgument returns command[i] as it may be shown and the parts of it
+// that must not be. It hides:
+//   - what follows "=" in "--token=v" and "API_KEY=v";
+//   - the word after a bare flag such as "--api-key";
+//   - the value of a header given as one argument ("Authorization: Bearer v");
+//   - a credential after "Bearer", "Basic" or "token" anywhere else;
+//   - the secret parts of an argument that is an http(s) URL.
+//
+// A single-letter flag ("-p v") says nothing about its value and is shown.
+func maskedArgument(command []string, i int) (string, []string) {
+	arg := command[i]
+	if name, value, found := strings.Cut(arg, "="); found && value != "" {
+		flag := strings.TrimLeft(name, "-")
+		if flag != "" && (flag != name || envNamePattern.MatchString(name)) && secretName(flag) {
+			return name + "=" + maskedValue, []string{value}
+		}
+		// A value after a bare flag may itself hold "=", as base64 does.
+	}
+	if i > 0 && arg != "" && !strings.HasPrefix(arg, "-") {
+		previous := command[i-1]
+		flag := strings.TrimLeft(previous, "-")
+		words := nameWordPattern.FindAllString(flag, -1)
+		if flag != previous && len(flag) > 1 && !strings.Contains(previous, "=") && secretName(flag) &&
+			(len(words) < 2 || !switchFlagPattern.MatchString(words[0])) {
+			return maskedValue, []string{arg}
+		}
+	}
+	if u, err := url.Parse(arg); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		masked := maskURL(arg)
+		if u.User != nil {
+			// maskURL drops the user and password. Here their place stays
+			// visible, so that saving the shown command cannot silently
+			// store it without them.
+			masked = strings.Replace(masked, "://", "://"+maskedValue+"@", 1)
+		}
+		if masked != arg {
+			return masked, urlSecrets(arg)
+		}
+		return arg, nil
+	}
+	if match := headerArgPattern.FindStringSubmatchIndex(arg); match != nil && secretName(arg[match[2]:match[3]]) {
+		at := match[1] - 1
+		return arg[:at] + maskedValue, []string{arg[at:]}
+	}
+	if match := schemeArgPattern.FindStringIndex(arg); match != nil {
+		at := match[1] - 1
+		return arg[:at] + maskedValue, []string{arg[at:]}
+	}
+	return arg, nil
+}
+
+func maskCommand(command []string) []string {
+	out := slices.Clone(command)
+	for i := range command {
+		out[i], _ = maskedArgument(command, i)
+	}
+	return out
 }
 
 // definitionSecrets lists values that must never leave the Daemon.
 func definitionSecrets(entry map[string]any) []string {
 	var out []string
+	var command []string
+	for _, arg := range rows(entry["command"]) {
+		command = append(command, str(arg))
+	}
+	for i := range command {
+		_, hidden := maskedArgument(command, i)
+		for _, value := range hidden {
+			// "Bearer <token>": scrub the token alone too.
+			out = append(out, secretTokens(strings.TrimSpace(value))...)
+		}
+	}
 	for _, value := range object(entry["environment"]) {
 		if text := str(value); len(text) >= 3 {
 			out = append(out, text)
@@ -691,18 +853,43 @@ func definitionSecrets(entry map[string]any) []string {
 			out = append(out, secret)
 		}
 	}
-	if u, err := url.Parse(str(entry["url"])); err == nil {
-		for _, values := range u.Query() {
-			for _, value := range values {
-				if len(value) >= 3 {
-					out = append(out, value)
-				}
+	return append(out, urlSecrets(str(entry["url"]))...)
+}
+
+// urlSecrets lists the parts of a URL that maskURL hides.
+func urlSecrets(raw string) []string {
+	var out []string
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	keep := func(value string) {
+		if len(value) >= 3 {
+			out = append(out, value)
+		}
+	}
+	for _, values := range u.Query() {
+		for _, value := range values {
+			keep(value)
+		}
+	}
+	if u.User != nil {
+		keep(u.User.Username())
+		if password, ok := u.User.Password(); ok {
+			keep(password)
+		}
+	}
+	keep(u.Fragment)
+	if values, err := url.ParseQuery(u.Fragment); err == nil {
+		for _, list := range values {
+			for _, value := range list {
+				keep(value)
 			}
 		}
-		if u.User != nil {
-			if password, ok := u.User.Password(); ok && len(password) >= 3 {
-				out = append(out, password)
-			}
+	}
+	for _, segment := range strings.Split(u.Path, "/") {
+		if credentialSegment(segment) {
+			keep(segment)
 		}
 	}
 	return out

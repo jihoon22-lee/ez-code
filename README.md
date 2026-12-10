@@ -171,7 +171,7 @@ make start
 
 - 새 인스턴스는 **localhost**에서 시작합니다. 휴대폰 접속을 추가하려면 WSL에서 `./scripts/dev access tailscale`을 실행하세요. `./scripts/dev access local`로 PC 전용 접속으로 돌아갑니다. 두 명령은 실행 중인 Gateway에만 적용하며 PC 포트와 진행 중인 Agent 작업을 보존합니다.
 - **휴대폰**에서 PC와 같은 사용자 계정으로 Tailscale을 연결하고 `status`에 표시된 HTTPS 주소를 엽니다. Gateway가 실제 TCP 상대에 대해 tailscaled의 WhoIs를 호출하고 최초 등록한 노드 소유자의 로그인명과 일치하는 요청을 허용합니다. 해당 포트로 연결할 수 있는 tailnet 접근 정책이 필요합니다.
-- **PC**에서 출력된 localhost 주소를 엽니다. 처음 연결하는 브라우저는 `./scripts/dev pair`로 발급한 코드를 10분 안에 한 번 입력합니다. **설정 → 로컬 브라우저 연결**에서 현재 PC 브라우저를 로그아웃하거나 선택한 브라우저의 연결만 해제할 수 있습니다. 다른 브라우저의 로그인은 Gateway 재시작 후에도 유지됩니다. 이전 버전에서 페어링한 브라우저들은 공유 연결 하나로 표시됩니다. 각 브라우저를 개별 관리하려면 새로 페어링하세요. 이전 인증 방식을 쓰는 Gateway 버전으로 되돌리면 PC 브라우저는 다시 페어링해야 합니다.
+- **PC**에서 출력된 localhost 주소를 엽니다. 처음 연결하는 브라우저는 `./scripts/dev pair`로 발급한 코드를 10분 안에 한 번 입력합니다. 틀린 코드가 20번 들어오면 그 코드를 폐기하므로 새로 발급합니다. **설정 → 로컬 브라우저 연결**에서 현재 PC 브라우저를 로그아웃하거나 선택한 브라우저의 연결만 해제할 수 있습니다. 다른 브라우저의 로그인은 Gateway 재시작 후에도 유지됩니다. 이전 버전에서 페어링한 브라우저들은 공유 연결 하나로 표시됩니다. 각 브라우저를 개별 관리하려면 새로 페어링하세요. 이전 인증 방식을 쓰는 Gateway 버전으로 되돌리면 PC 브라우저는 다시 페어링해야 합니다.
 - 사이드바의 **프로젝트 등록(+)**에서 WSL 폴더를 등록하거나 GitHub 저장소를 복제합니다. 공개 저장소는 로그인 없이 사용할 수 있습니다. 비공개 저장소는 체크박스로 이번 복제에 호스트의 GitHub CLI 자격 증명 사용을 선택합니다.
 - 같은 등록 화면에서 **새 폴더**를 만들 수 있습니다. **Native 가져오기**에서는 전용 Provider의 프로젝트·세션을 미리 보고 선택한 항목을 연결합니다. 새로 가져온 작업 경로에서는 선택한 세션과 이후 앱에서 만든 세션을 표시합니다. 이미 전체 세션을 표시하던 작업 경로는 기존 표시 범위를 유지합니다. 이동했거나 실제 경로를 확인할 수 없는 폴더는 선택할 수 없습니다.
 - **프로젝트 설정**에서 이름, 즐겨찾기, 표시 순서, 세션을 만들 때 쓸 기본 Provider·모델·Agent 모드를 지정합니다. 같은 Git 공통 디렉터리를 사용하는 Worktree는 작업 경로로 추가·해제할 수 있습니다. 한 경로를 해제해도 해당 폴더와 Native 이력은 남습니다. 기본 Provider가 정지됐거나 모델이 바뀌면 새 세션에서 사용할 항목을 직접 선택하세요.
@@ -187,7 +187,7 @@ make start
 |---|---|
 | `make restart` | Gateway만 다시 시작 |
 | `./scripts/dev provider list` | Provider ID, 상태 및 관측 결과 확인 |
-| `./scripts/dev provider start provider-v1` | 지정한 Provider 시작. 같은 형식으로 `restart`, `stop` 지원 |
+| `./scripts/dev provider start provider-v2` | 지정한 Provider 시작. 같은 형식으로 `restart`, `stop` 지원 |
 | `make stop` | Gateway 종료. 진행 중인 작업은 Daemon에서 계속 실행 |
 | `./scripts/dev stop-daemon` | Daemon과 해당 프로세스가 시작한 Provider 종료 |
 | `make stop-all` | Gateway, Daemon, 개발 Provider 종료 |
@@ -213,7 +213,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 - 다른 모델 구성을 사용하려면 해당 항목의 `nativeConfig`에 전용 프로필의 `config/` 아래 파일명을 지정하고 그 Provider를 재시작합니다. 파일은 해당 OpenCode 버전의 Native 설정 형식을 사용합니다. 앱은 V1의 연결된 모델과 V2의 활성 모델, 사용 가능한 기본 Agent 모드를 읽습니다. 설정·인증 파일은 전용 프로필에서 직접 관리합니다.
 - 화면이나 API로 지정하는 `nativeConfig`는 그 Provider 프로필의 `config/` 안에 있는 파일이거나, 인스턴스 폴더 밖에 있는 `.json`·`.jsonc` 일반 파일의 절대 경로여야 합니다. 심볼릭 링크와 그 밖의 파일은 거부합니다. `scripts/setup-dev-providers.py --config`로 이미 등록한 경로는 그대로 사용합니다.
 - Daemon과 Native 서버는 `scripts/dev`를 실행한 셸의 umask로 작업 트리의 파일을 만듭니다. 인스턴스 루트(`0700`)와 그 안의 DB·소켓·로그는 umask와 무관하게 소유자 전용입니다. 다른 값을 쓰려면 `EZ_CODE_USER_UMASK`(8진수, 예: `027`)를 지정합니다. `EZ_CODE_INSTANCE_ROOT`는 절대 경로여야 하며 상대 경로는 시작을 거부합니다.
-- Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 IP 주소에서만 수신합니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
+- Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 Tailscale 주소에서만 수신하고, 그 인터페이스에 주소가 없으면 켜져 있는 다른 인터페이스의 Tailscale 주소(100.64.0.0/10, fd7a:115c:a1e0::/48)에서 수신합니다. 그 밖의 주소에는 바인딩하지 않습니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
 - Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
 
 실행 상태와 이후 범위는 [로드맵](ROADMAP.md)에 기록합니다. 버전별 API 계약의 근거는 [OpenCode V1 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json), [V2 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json), [A2UI 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)입니다.
@@ -258,7 +258,7 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 
 워크플로 없이 손으로 만들 때는 `./scripts/dev release build <버전> --commit <커밋> --output <새 디렉터리>`로 빌드한 다음 `./scripts/package-release.py <빌드 디렉터리> <빈 출력 디렉터리>`를 실행합니다. 이미 준비된 고정 Native 런타임을 새 설치에 재사용하려면 `release install`에 `--runtimes <runtimes 경로>`를 추가합니다.
 
-이전 Daemon과 레지스트리로 돌아가려면 `./scripts/dev release rollback daemon`을 사용하세요. 새 버전이 추가 작업을 접수한 경우 자동 복원을 보류하고 현재 DB와 백업을 보존합니다. 업데이트 도중 중단된 경우 `./scripts/dev release recover`로 트랜잭션을 복구합니다. Native 프로필과 대화 이력은 별도로 유지합니다. 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
+이전 Daemon과 레지스트리로 돌아가려면 `./scripts/dev release rollback daemon`을 사용하세요. 새 버전이 추가 작업을 접수한 경우 자동 복원을 보류하고 현재 DB와 백업을 보존합니다. 전환 명령이 Ctrl-C, 터미널 종료(SIGHUP)나 SIGTERM으로 끝나면 이전 버전을 되돌린 뒤 종료합니다. 강제 종료(SIGKILL)나 전원 차단으로 중단된 경우 `./scripts/dev release recover`로 트랜잭션을 복구합니다. 복구는 Provider가 준비되지 않아도 끝나고, 준비되지 않은 Provider를 알립니다. 복구 자체가 중단됐으면 같은 명령을 다시 실행합니다. Native 프로필과 대화 이력은 별도로 유지합니다. 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
 
 `./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 단일·복수 Provider의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. CI는 이 검사를 직전 릴리스 아카이브로 실행합니다.
 

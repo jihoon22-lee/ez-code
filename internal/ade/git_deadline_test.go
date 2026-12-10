@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,6 +119,69 @@ func TestGitDeadlineIsNotHeldByAChildOfGit(t *testing.T) {
 	within(t, gitReadTimeout, "a Git command whose child outlives it", func() {
 		_, _ = readGit(ctx, dir, 1024, "-c", "alias.hang=!sleep 20", "hang")
 	})
+}
+
+// A wrapper whose child inherited stdout must not keep the version probe, and
+// the provider locks held around it, past the probe's deadline.
+func TestVersionProbeIsNotHeldByAChildOfTheExecutable(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "sleep.pid")
+	executable := filepath.Join(dir, "opencode")
+	script := "#!/bin/sh\nsleep 60 &\necho $! > '" + pidFile + "'\nwait\n"
+	if err := os.WriteFile(executable, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// Only the sleep this test started, by the PID it recorded.
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+				_ = unix.Kill(pid, unix.SIGKILL)
+			}
+		}
+	})
+	previous := versionProbeTimeout
+	versionProbeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { versionProbeTimeout = previous })
+	done := make(chan string, 1)
+	go func() { done <- detectOpenCodeVersion(context.Background(), executable) }()
+	select {
+	case got := <-done:
+		if got != "" {
+			t.Fatalf("a probe that ran out of time reported version %q", got)
+		}
+	case <-time.After(versionProbeTimeout + 2*time.Second):
+		t.Fatal("the version probe waited for a child that kept its output open")
+	}
+}
+
+// A wrapper that printed its version and ended has answered, whatever a child
+// it left behind still holds open.
+func TestVersionProbeTakesTheAnswerOfAnExecutableThatLeftAChild(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "sleep.pid")
+	executable := filepath.Join(dir, "opencode")
+	script := "#!/bin/sh\necho 2.4.3\nsleep 60 &\necho $! > '" + pidFile + "'\n"
+	if err := os.WriteFile(executable, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// Only the sleep this test started, by the PID it recorded.
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+				_ = unix.Kill(pid, unix.SIGKILL)
+			}
+		}
+	})
+	done := make(chan string, 1)
+	go func() { done <- detectOpenCodeVersion(context.Background(), executable) }()
+	select {
+	case got := <-done:
+		if got != "2.4.3" {
+			t.Fatalf("the probe reported %q for an executable that printed 2.4.3", got)
+		}
+	case <-time.After(versionProbeWaitDelay + 2*time.Second):
+		t.Fatal("the version probe waited for a child that kept its output open")
+	}
 }
 
 // A capture that runs out of time is recorded as such, not taken for a
