@@ -1,0 +1,138 @@
+// Static render (the web suite has no DOM): the list as the screen shows it,
+// and the dialog's helpers that keep choices to what the server reports.
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { blankForm, type Schedule, type ZoneSpec } from "../../lib/schedules";
+import type { Project, Provider, Session } from "../../lib/types";
+import { schedulableSessions, settleChoices } from "./ScheduleDialog";
+import { SchedulesList, type SchedulesListProps } from "./SchedulesList";
+
+const SEOUL: ZoneSpec = { name: "Asia/Seoul", offset: 540 };
+const NEW_YORK: ZoneSpec = { name: "America/New_York", offset: -300 };
+const NOW = Date.UTC(2026, 11, 10, 23, 0);
+
+const schedule = (over: Partial<Schedule> = {}): Schedule => ({
+  id: "sch_0123456789abcdef",
+  project: "proj",
+  workspace: "ws",
+  session: "p~s1",
+  provider: "",
+  agent: "",
+  model: "",
+  title: "아침 빌드 확인",
+  text: "빌드 상태를 확인해 줘",
+  repeat: "weekly",
+  days: (1 << 1) | (1 << 3),
+  minute: 7 * 60,
+  at: 0,
+  enabled: true,
+  next: Date.UTC(2026, 11, 13, 22, 0),
+  created: 1,
+  updated: 1,
+  lastAt: Date.UTC(2026, 11, 9, 22, 0),
+  lastStatus: "failed",
+  lastDetail: "대기열 한도에 도달했습니다.",
+  lastSession: "",
+  ...over,
+});
+
+const session = (over: Partial<Session> = {}): Session => ({
+  key: "p~s1",
+  native: "s1",
+  provider: "p",
+  project: "proj",
+  workspace: "ws",
+  title: "결제 리팩터링",
+  status: "idle",
+  updated: 1,
+  attention: { known: true, permissions: 0, questions: 0 },
+  ...over,
+});
+
+const project: Project = { id: "proj", name: "ez-code", directory: "/w/ez-code", workspaces: [{ id: "ws", directory: "/w/ez-code", primary: true }] };
+
+const noop = () => {};
+function render(over: Partial<SchedulesListProps> = {}) {
+  const html = renderToStaticMarkup(
+    <SchedulesList
+      schedules={[schedule()]}
+      daemon={SEOUL}
+      browser={SEOUL}
+      now={NOW}
+      sessionsByKey={{ "p~s1": session() }}
+      projects={[project]}
+      busy=""
+      onToggle={noop}
+      onRun={noop}
+      onEdit={noop}
+      onDelete={noop}
+      onOpenSession={noop}
+      {...over}
+    />,
+  );
+  return html.replace(/<!-- -->/g, "");
+}
+
+describe("the schedule list", () => {
+  it("shows the name, repeat, target, next run, last result and actions", () => {
+    const html = render();
+    for (const text of ["아침 빌드 확인", "매주 월·수 07:00", "세션 · 결제 리팩터링", "12월 14일 (월) 07:00", "실패", "대기열 한도에 도달했습니다.", "지금 실행", "편집", "삭제"]) {
+      expect(html).toContain(text);
+    }
+    expect(html).toContain('role="switch" aria-checked="true" aria-label="예약 끄기"');
+    // Same zone: no second time.
+    expect(html).not.toContain("Daemon 시간");
+  });
+
+  it("adds the Daemon's time when its clock reads differently", () => {
+    const html = render({ browser: NEW_YORK });
+    expect(html).toContain("12월 13일 (일) 17:00");
+    expect(html).toContain("Daemon 시간 12월 14일 07:00 (Asia/Seoul)");
+  });
+
+  it("shows an off schedule as off, and a new-session target", () => {
+    const html = render({
+      schedules: [schedule({ enabled: false, next: 0, session: "", provider: "p", model: "fixture/local", agent: "build", title: "", lastStatus: "", lastAt: 0, lastDetail: "" })],
+    });
+    expect(html).toContain("꺼짐");
+    expect(html).toContain('aria-label="예약 켜기"');
+    expect(html).toContain("새 세션 · ez-code · ez-code (기본) · fixture/local");
+    expect(html).toContain("빌드 상태를 확인해 줘");
+    expect(html).toContain("아직 실행하지 않음");
+  });
+
+  it("offers the session a run went to, when it is listed", () => {
+    expect(render({ schedules: [schedule({ lastStatus: "queued", lastDetail: "", lastSession: "p~s1" })] })).toContain("세션 열기");
+    expect(render({ schedules: [schedule({ lastStatus: "queued", lastDetail: "", lastSession: "p~gone" })] })).not.toContain("세션 열기");
+  });
+
+  it("says there are none", () => {
+    expect(render({ schedules: [] })).toContain("예약이 없습니다");
+  });
+});
+
+describe("the dialog's choices", () => {
+  const provider = (over: Partial<Provider>): Provider =>
+    ({ id: "p", name: "OpenCode", lifecycle: "running", health: { api: true }, models: ["a/one", "a/two"], agents: ["build", "plan"], epoch: "e", ...over }) as Provider;
+
+  it("only offers what the chosen Provider reports, the project's defaults first", () => {
+    const projects: Project[] = [{ ...project, defaultProvider: "q", defaultModel: "b/two", defaultAgent: "plan" }];
+    const providers = [provider({}), provider({ id: "q", models: ["b/one", "b/two"], agents: ["plan"] })];
+    const form = settleChoices({ ...blankForm(SEOUL, NOW), project: "", provider: "" }, providers, projects);
+    expect(form).toMatchObject({ project: "proj", workspace: "ws", provider: "q", model: "b/two", agent: "plan" });
+    // A model the Provider does not report is replaced.
+    expect(settleChoices({ ...form, provider: "p", model: "b/two", agent: "nope" }, providers, projects)).toMatchObject({ provider: "p", model: "a/one", agent: "plan" });
+    // A choice it reports is kept.
+    expect(settleChoices({ ...form, provider: "p", model: "a/two", agent: "plan" }, providers, projects)).toMatchObject({ model: "a/two", agent: "plan" });
+  });
+
+  it("targets root sessions that are not archived or read-only reviews", () => {
+    const keys = schedulableSessions([
+      session({ key: "a" }),
+      session({ key: "b", archived: true }),
+      session({ key: "c", readOnlyReview: true }),
+      session({ key: "d", parentNative: "s1" }),
+    ]).map((s) => s.key);
+    expect(keys).toEqual(["a"]);
+  });
+});

@@ -455,3 +455,33 @@ describe("대화 압축 in the session menus", () => {
     }
   });
 });
+
+describe("예약 만들기", () => {
+  it("is in a root session's menu only when the screen offers schedules", () => {
+    expect(ids(buildSessionMenu(state(), actions()))).not.toContain("schedule");
+    const calls: string[] = [];
+    const menu = buildSessionMenu(state(), { ...actions(), schedule: () => calls.push("schedule") });
+    const item = entry(menu, "schedule");
+    expect(item.label).toBe("예약 만들기");
+    expect(item.disabled).toBe(false);
+    item.onSelect?.();
+    expect(calls).toEqual(["schedule"]);
+    // Right after 협업.
+    const all = ids(menu);
+    expect(all.indexOf("schedule")).toBe(all.indexOf("collab-handoff") + 1);
+  });
+
+  it("is not in a sub-agent's menu, whose entries stay as they were", () => {
+    const menu = buildSessionMenu(state({ isChild: true, parent: session({ key: "p~root" }) }), { ...actions(), schedule: noop });
+    expect(ids(menu)).not.toContain("schedule");
+  });
+
+  it("says why an archived or read-only review session cannot be scheduled", () => {
+    const archived = entry(buildSessionMenu(state({ session: session({ archived: true }) }), { ...actions(), schedule: noop }), "schedule");
+    expect(archived.disabled).toBe(true);
+    expect(archived.reason).toBe("보관된 세션은 먼저 복원하세요");
+    const review = entry(buildSessionMenu(state({ session: session({ readOnlyReview: true }) }), { ...actions(), schedule: noop }), "schedule");
+    expect(review.disabled).toBe(true);
+    expect(review.reason).toBe("읽기 전용 리뷰 세션에는 예약할 수 없습니다");
+  });
+});

@@ -43,7 +43,7 @@ import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
-export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics";
+export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
 export type CollectionFilter = "running" | "attention" | "pinned";
 export type CollabAction = "review" | "compare" | "handoff" | "worktree";
 export type SidebarFilter = "all" | "archived";
@@ -120,6 +120,15 @@ interface UIState {
   openUsage: () => void;
   /** The diagnostics screen (only offered when the Daemon has `diagnostics-v1`). */
   openDiagnostics: () => void;
+  /**
+   * The scheduled prompts screen (only offered when the Daemon has
+   * `schedule-v1`). With a session key it opens the new-schedule dialog for
+   * that session.
+   */
+  openSchedules: (sessionKey?: string) => void;
+  /** Session whose new-schedule dialog the schedules screen opens next ("" none). */
+  scheduleFor: string;
+  clearScheduleFor: () => void;
   /**
    * Opens a session. Sub-agent sessions open inside their root's tab. A
    * session already shown in a pane is focused there, never duplicated.
@@ -471,6 +480,10 @@ export const useUI = create<UIState>()(
       openProviders: () => set({ mainView: "providers", settingsOpen: false, mobileNavOpen: false, mobileToolsOpen: false }),
       openUsage: () => set({ mainView: "usage", mobileNavOpen: false, mobileToolsOpen: false }),
       openDiagnostics: () => set({ mainView: "diagnostics", mobileNavOpen: false, mobileToolsOpen: false }),
+      scheduleFor: "",
+      openSchedules: (sessionKey) =>
+        set({ mainView: "schedules", scheduleFor: sessionKey ?? "", mobileNavOpen: false, mobileToolsOpen: false }),
+      clearScheduleFor: () => set({ scheduleFor: "" }),
 
       openSession: (key, target) =>
         set((s) => {
