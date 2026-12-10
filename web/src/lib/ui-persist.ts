@@ -77,6 +77,59 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   return out;
 }
 
+/**
+ * State that is one value for the user, not for a browser tab: a pin or a
+ * preference set in one tab holds in every other. Panes, the screen shown and
+ * the sidebars stay with the tab they belong to.
+ */
+export const SHARED_UI_KEYS = [
+  "theme",
+  "reducedMotion",
+  "desktopNotifications",
+  "collapsedProjects",
+  "pinnedSessions",
+  "expandedSessions",
+  "workspaceByProject",
+  "runningSendMode",
+] as const satisfies readonly (keyof PersistedUI)[];
+
+export type SharedUI = Pick<PersistedUI, (typeof SHARED_UI_KEYS)[number]>;
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => x[k] === y[k]);
+}
+
+/**
+ * The shared state in the stored payload (the v5 zustand envelope) that
+ * differs from this tab's, or null when there is none. Every tab stores the
+ * whole state, so a tab that did not take these over first would store its
+ * own older pins and preferences back over another tab's change.
+ */
+export function sharedUIChanges(current: SharedUI, raw: string | null): Partial<SharedUI> | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const state = parsed && typeof parsed === "object" ? (parsed as { state?: unknown }).state : undefined;
+  if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+  const stored = sanitizePersistedUI(state) as Record<string, unknown>;
+  const changes: Record<string, unknown> = {};
+  for (const key of SHARED_UI_KEYS) {
+    // A key the payload lacks (or has wrong) says nothing about the value.
+    if (!(key in state) || stored[key] === undefined) continue;
+    if (!sameValue(current[key], stored[key])) changes[key] = stored[key];
+  }
+  return Object.keys(changes).length > 0 ? (changes as Partial<SharedUI>) : null;
+}
+
 /** Converts a raw `ez-code-ui-v4` payload (zustand envelope) to the v5 state. */
 export function importLegacyUI(raw: unknown): Partial<PersistedUI> {
   const state = raw && typeof raw === "object" ? (raw as { state?: unknown }).state : undefined;

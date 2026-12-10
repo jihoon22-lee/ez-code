@@ -28,11 +28,12 @@ import {
 import { getSessionForest } from "../lib/session-forest";
 import { activeToolsScope, type ToolsScope } from "../lib/tools-scope";
 import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../lib/tools-workspace";
-import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
+import { migratePersistedUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { setOpenSessionCheck } from "./composer-memory";
+import { applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
 import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
@@ -233,15 +234,86 @@ function loadStoredDrafts(): Record<string, string> {
   return {};
 }
 
-function scheduleSaveDrafts(drafts: Record<string, string>) {
+// What this tab typed or cleared since it last saved (see draft-sync.ts).
+const draftChanges = new Map<string, string | null>();
+
+function readStoredDrafts(): Record<string, string> {
+  return parseDrafts(window.localStorage.getItem(DRAFTS_STORAGE_KEY));
+}
+
+/** Saves this tab's draft edits into what is stored now, other tabs' drafts included. */
+function flushDrafts() {
   if (typeof window === "undefined") return;
   if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
-  draftSaveTimer = window.setTimeout(() => {
-    draftSaveTimer = null;
-    try {
-      window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-    } catch { /* ignore quota errors */ }
-  }, 300);
+  draftSaveTimer = null;
+  if (draftChanges.size === 0) return;
+  try {
+    const stored = readStoredDrafts();
+    const merged = applyDraftChanges(stored, draftChanges);
+    if (!sameDrafts(stored, merged)) window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
+    draftChanges.clear();
+  } catch {
+    // Storage is full or unavailable: the edits stay for the next save.
+    return;
+  }
+  adoptStoredDrafts();
+}
+
+/** Shows the drafts other tabs stored; what this tab has not saved yet stays on top. */
+function adoptStoredDrafts() {
+  if (typeof window === "undefined") return;
+  let merged: Record<string, string>;
+  try {
+    merged = applyDraftChanges(readStoredDrafts(), draftChanges);
+  } catch {
+    return;
+  }
+  if (!sameDrafts(useUI.getState().drafts, merged)) useUI.setState({ drafts: merged });
+}
+
+function noteDraftChange(sessionKey: string, text: string | null) {
+  if (typeof window === "undefined") return;
+  // Re-inserting keeps the edits in the order they were made.
+  draftChanges.delete(sessionKey);
+  draftChanges.set(sessionKey, text);
+  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
+  draftSaveTimer = window.setTimeout(flushDrafts, 300);
+}
+
+// Every tab stores the whole UI state under one key. Two things keep a tab
+// from storing its own copy over another tab's change: it stores only when its
+// own stored part changed, and it takes over the shared part (pins,
+// preferences) as soon as another tab stores it, without storing in turn.
+let lastStoredUI: string | null = null;
+let adoptingStoredUI = false;
+
+function storeUI(name: string, value: string) {
+  if (name === UI_STORAGE_KEY) {
+    if (adoptingStoredUI) {
+      lastStoredUI = value;
+      return;
+    }
+    if (value === lastStoredUI) return;
+    lastStoredUI = value;
+  }
+  window.localStorage.setItem(name, value);
+}
+
+function adoptStoredUI() {
+  if (typeof window === "undefined") return;
+  let changes: ReturnType<typeof sharedUIChanges>;
+  try {
+    changes = sharedUIChanges(useUI.getState(), window.localStorage.getItem(UI_STORAGE_KEY));
+  } catch {
+    return;
+  }
+  if (!changes) return;
+  adoptingStoredUI = true;
+  try {
+    useUI.setState(changes);
+  } finally {
+    adoptingStoredUI = false;
+  }
 }
 
 function defaultReducedMotion(): boolean {
@@ -570,19 +642,20 @@ export const useUI = create<UIState>()(
           if (text) {
             next[sessionKey] = text;
             const keys = Object.keys(next);
-            if (keys.length > 40) {
+            if (keys.length > DRAFT_LIMIT) {
               delete next[keys[0]];
             }
           }
-          scheduleSaveDrafts(next);
+          noteDraftChange(sessionKey, text || null);
           return { drafts: next };
         }),
       clearDraft: (sessionKey) =>
         set((s) => {
+          // Noted even when this tab holds no draft: another tab may have stored one.
+          noteDraftChange(sessionKey, null);
           if (!(sessionKey in s.drafts)) return s;
           const next = { ...s.drafts };
           delete next[sessionKey];
-          scheduleSaveDrafts(next);
           return { drafts: next };
         }),
 
@@ -610,7 +683,7 @@ export const useUI = create<UIState>()(
       version: UI_STORAGE_VERSION,
       storage: createJSONStorage(() => ({
         getItem: (name) => (name === UI_STORAGE_KEY ? readPersistedUI(window.localStorage) : window.localStorage.getItem(name)),
-        setItem: (name, value) => window.localStorage.setItem(name, value),
+        setItem: storeUI,
         removeItem: (name) => window.localStorage.removeItem(name),
       })),
       migrate: (persisted, version) => migratePersistedUI(persisted, version) as unknown as UIState,
@@ -634,6 +707,32 @@ export const useUI = create<UIState>()(
     },
   ),
 );
+
+// Another tab stored something (`storage` fires only in the other tabs), or
+// this tab is looked at again: take over what is shared. Storage is read
+// again each time; the event's own value may already be out of date.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === UI_STORAGE_KEY || e.key === null) adoptStoredUI();
+    if (e.key === DRAFTS_STORAGE_KEY || e.key === null) adoptStoredDrafts();
+  });
+  window.addEventListener("focus", () => {
+    adoptStoredUI();
+    adoptStoredDrafts();
+  });
+  // A draft typed within the last 300 ms is saved before the page goes away.
+  window.addEventListener("pagehide", flushDrafts);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        flushDrafts();
+        return;
+      }
+      adoptStoredUI();
+      adoptStoredDrafts();
+    });
+  }
+}
 
 /** The session to put beside a single tab: recent first, then newest root. */
 function providerOf(key: string): string {

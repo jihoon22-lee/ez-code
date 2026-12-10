@@ -3,8 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // ui-store persists through window.localStorage; give it a counting stub.
 const storage = vi.hoisted(() => {
   const data = new Map<string, string>();
+  const listeners = new Map<string, ((event: unknown) => void)[]>();
   const s = {
     writes: 0,
+    /** Another browser tab stores a value (this tab's writes are not counted). */
+    put: (k: string, v: string) => void data.set(k, v),
+    /** Delivers a window event to the listeners the stores registered. */
+    fire: (type: string, event: unknown = {}) => {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    },
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => {
       s.writes++;
@@ -16,7 +23,9 @@ const storage = vi.hoisted(() => {
     localStorage: s,
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
-    addEventListener: () => {},
+    addEventListener: (type: string, fn: (event: unknown) => void) => {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    },
     removeEventListener: () => {},
   };
   return s;
@@ -221,5 +230,115 @@ describe("the tools' workspace", () => {
     const stored = JSON.parse(storage.getItem("ez-code-ui-v5") ?? "{}").state;
     expect(stored.workspaceByProject).toEqual({ p1: "b" });
     expect(stored.toolsPicked).toBeUndefined();
+  });
+});
+
+describe("two browser tabs", () => {
+  const UI_KEY = "ez-code-ui-v5";
+  const DRAFTS_KEY = "ez-code-drafts-v1";
+  const storedUI = () => JSON.parse(storage.getItem(UI_KEY) ?? "{}").state;
+  const storedDrafts = () => JSON.parse(storage.getItem(DRAFTS_KEY) ?? "{}");
+  /** Another tab stores its whole state: what this tab stored, with its own changes. */
+  const otherTabStores = (change: Record<string, unknown>) => {
+    storage.put(UI_KEY, JSON.stringify({ state: { ...storedUI(), ...change }, version: 1 }));
+    storage.fire("storage", { key: UI_KEY });
+  };
+  const otherTabStoresDrafts = (drafts: Record<string, string>, heard = true) => {
+    storage.put(DRAFTS_KEY, JSON.stringify(drafts));
+    if (heard) storage.fire("storage", { key: DRAFTS_KEY });
+  };
+
+  beforeEach(() => {
+    storage.fire("pagehide");
+    storage.put(DRAFTS_KEY, "{}");
+    seed([session("a~1"), session("a~2")], ["a"]);
+    useUI.setState({
+      layout: openTab(EMPTY_LAYOUT, "a~1"),
+      mainView: "session",
+      pinnedSessions: {},
+      leftSidebarOpen: true,
+      rightTab: "files",
+      drafts: {},
+    });
+    // Whatever the tests before left: storage now holds this tab's state.
+    useUI.getState().toggleLeftSidebar();
+    useUI.getState().toggleLeftSidebar();
+  });
+
+  it("keeps a pin made in another tab when this tab stores a change of its own", () => {
+    const mine = useUI.getState().layout;
+    const writes = storage.writes;
+    otherTabStores({ pinnedSessions: { "a~2": true }, layout: openTab(EMPTY_LAYOUT, "a~2"), leftSidebarOpen: false });
+    expect(useUI.getState().pinnedSessions).toEqual({ "a~2": true });
+    // The panes and sidebars of this tab stay, and taking the pin over stores nothing.
+    expect(useUI.getState().layout).toBe(mine);
+    expect(useUI.getState().leftSidebarOpen).toBe(true);
+    expect(storage.writes).toBe(writes);
+
+    useUI.getState().setRightTab("git");
+    expect(storedUI().rightTab).toBe("git");
+    expect(storedUI().pinnedSessions).toEqual({ "a~2": true });
+  });
+
+  it("does not undo an unpin made in another tab", () => {
+    useUI.getState().togglePinSession("a~1");
+    expect(storedUI().pinnedSessions).toEqual({ "a~1": true });
+    otherTabStores({ pinnedSessions: {} });
+    expect(useUI.getState().pinnedSessions).toEqual({});
+    useUI.getState().setRightTab("git");
+    expect(storedUI().pinnedSessions).toEqual({});
+  });
+
+  it("changes nothing when the other tab stored only its own panes", () => {
+    const before = useUI.getState();
+    otherTabStores({ layout: openTab(EMPTY_LAYOUT, "a~2"), rightTab: "terminal" });
+    expect(useUI.getState()).toBe(before);
+  });
+
+  it("stores nothing over another tab's state while only a draft is typed here", () => {
+    otherTabStores({ layout: openTab(EMPTY_LAYOUT, "a~2") });
+    const writes = storage.writes;
+    useUI.getState().setDraft("a~1", "typing");
+    useUI.getState().setCommandPaletteOpen(true);
+    useUI.getState().setCommandPaletteOpen(false);
+    expect(storage.writes).toBe(writes);
+    expect(storedUI().layout.left.tabs).toEqual(["a~2"]);
+  });
+
+  it("keeps a draft typed in another tab when this tab saves its own", () => {
+    // This tab never heard of the other tab's draft.
+    otherTabStoresDrafts({ "a~2": "from the other tab" }, false);
+    useUI.getState().setDraft("a~1", "mine");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "from the other tab", "a~1": "mine" });
+    expect(useUI.getState().drafts).toEqual({ "a~2": "from the other tab", "a~1": "mine" });
+  });
+
+  it("does not bring back a draft that another tab cleared by sending it", () => {
+    useUI.getState().setDraft("a~1", "hello");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~1": "hello" });
+    otherTabStoresDrafts({}, false);
+    useUI.getState().setDraft("a~2", "next");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "next" });
+    expect(useUI.getState().drafts).toEqual({ "a~2": "next" });
+  });
+
+  it("shows what another tab typed or sent, except in the session being typed in here", () => {
+    useUI.getState().setDraft("a~1", "typing here");
+    otherTabStoresDrafts({ "a~1": "older", "a~2": "theirs" });
+    expect(useUI.getState().drafts).toEqual({ "a~2": "theirs", "a~1": "typing here" });
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "theirs", "a~1": "typing here" });
+    otherTabStoresDrafts({ "a~1": "typing here" });
+    expect(useUI.getState().drafts).toEqual({ "a~1": "typing here" });
+  });
+
+  it("clears a draft that was sent here, also when this tab had not loaded it", () => {
+    otherTabStoresDrafts({ "a~1": "typed elsewhere", "a~2": "kept" }, false);
+    useUI.getState().clearDraft("a~1");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "kept" });
   });
 });

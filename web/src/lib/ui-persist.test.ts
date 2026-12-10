@@ -5,6 +5,7 @@ import {
   MAX_FLAG_ENTRIES,
   migratePersistedUI,
   readPersistedUI,
+  sharedUIChanges,
   UI_STORAGE_KEY,
   UI_STORAGE_VERSION,
 } from "./ui-persist";
@@ -123,5 +124,66 @@ describe("migratePersistedUI", () => {
     expect(s.layout?.left.tabs).toEqual(["a"]);
     expect(s.mainView).toBe("session");
     expect(s.expandedSessions).toEqual({ a: true });
+  });
+});
+
+describe("sharedUIChanges", () => {
+  const mine = {
+    theme: "dark" as const,
+    reducedMotion: false,
+    desktopNotifications: false,
+    collapsedProjects: { p1: true },
+    pinnedSessions: { "p~a": true },
+    expandedSessions: {},
+    workspaceByProject: { p1: "w1" },
+    runningSendMode: "queue" as const,
+  };
+  // What another tab stored: the whole state, with its own panes and sidebars.
+  const stored = (change: Record<string, unknown>) =>
+    JSON.stringify({
+      state: {
+        ...mine,
+        leftSidebarOpen: false,
+        rightSidebarOpen: true,
+        rightTab: "git",
+        terminalDockedBottom: true,
+        mainView: "session",
+        layout: { left: { tabs: ["p~z"], active: "p~z" }, right: null, focused: "left", views: {} },
+        ...change,
+      },
+      version: UI_STORAGE_VERSION,
+    });
+
+  it("takes a pin and a preference another tab stored, and nothing that belongs to a tab", () => {
+    expect(sharedUIChanges(mine, stored({ pinnedSessions: { "p~a": true, "p~b": true }, theme: "light" }))).toEqual({
+      pinnedSessions: { "p~a": true, "p~b": true },
+      theme: "light",
+    });
+  });
+
+  it("takes an unpin, an unfolded project and a worktree choice too", () => {
+    expect(sharedUIChanges(mine, stored({ pinnedSessions: {}, collapsedProjects: {}, workspaceByProject: { p1: "w2" } }))).toEqual({
+      pinnedSessions: {},
+      collapsedProjects: {},
+      workspaceByProject: { p1: "w2" },
+    });
+  });
+
+  it("is null when the shared state is the same, in whatever order it was stored", () => {
+    expect(sharedUIChanges(mine, stored({}))).toBeNull();
+    const two = { ...mine, pinnedSessions: { a: true, b: true } };
+    expect(sharedUIChanges(two, stored({ pinnedSessions: { b: true, a: true } }))).toBeNull();
+  });
+
+  it("keeps this tab's value for a key the stored state does not have or has wrong", () => {
+    const partial = JSON.stringify({ state: { theme: "light", runningSendMode: "nope" }, version: UI_STORAGE_VERSION });
+    expect(sharedUIChanges(mine, partial)).toEqual({ theme: "light" });
+  });
+
+  it("is null for missing or unreadable storage", () => {
+    expect(sharedUIChanges(mine, null)).toBeNull();
+    expect(sharedUIChanges(mine, "{not json")).toBeNull();
+    expect(sharedUIChanges(mine, "42")).toBeNull();
+    expect(sharedUIChanges(mine, JSON.stringify({ version: 1 }))).toBeNull();
   });
 });
