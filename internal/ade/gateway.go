@@ -39,8 +39,11 @@ type gate struct {
 }
 
 func equal(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
+// handler is the Gateway's request chain: failFast outermost, so a panic in
+// the access checks or the proxy ends the Gateway too (see failFast).
 func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return failFast(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
@@ -93,7 +96,7 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
-	})
+	}))
 }
 func daemonTransport() *http.Transport {
 	return &http.Transport{
@@ -110,7 +113,7 @@ const ipcVersion = 1
 
 // Keep legacy compatibility capability tokens in daemonFeatures so rolling upgrades
 // from v0.4.x / v0.5.x gateways succeed before gateway v0.6.0 activates.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -374,6 +377,7 @@ func Gateway(ctx context.Context, dist string) error {
 		return err
 	}
 	defer loopback.Close()
+	startCrashRecord()
 	var listeners []net.Listener
 	if cfg.Public != 0 {
 		listeners, err = tailnetListeners(cfg.Public)

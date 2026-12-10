@@ -116,8 +116,11 @@ func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, s
 	secret := token()
 	mux := http.NewServeMux()
 	mux.Handle("POST /native/surfaces", b.nativeHandler(p, secret))
+	// A panic here would be recovered by net/http like any other and could
+	// leave the state lock held, so it ends the Daemon as one in the main
+	// server does.
 	server := &http.Server{
-		Handler: mux, ConnContext: surfaceConnContext, ReadHeaderTimeout: 3 * time.Second,
+		Handler: failFast(mux), ConnContext: surfaceConnContext, ReadHeaderTimeout: 3 * time.Second,
 		IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4 << 10,
 	}
 	done := make(chan struct{})

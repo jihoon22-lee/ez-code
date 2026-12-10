@@ -490,6 +490,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		s.providerFileMu.Unlock()
 
 		s.mu.Lock()
+		ctrl.cancelRestart()
 		delete(s.controls, id)
 		delete(s.providers, id)
 		delete(s.health, id)

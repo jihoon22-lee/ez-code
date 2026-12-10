@@ -114,6 +114,9 @@ type State struct {
 	replayFloor uint64
 	broker      *sseBroker
 	requests    atomic.Uint64
+
+	// providersClosing is set under mu once the Daemon stops its Providers.
+	providersClosing bool
 }
 
 func newState() *State {
@@ -292,6 +295,13 @@ func (s *State) providerViews() []obj {
 			v["lifecycle"] = c.lifecycle
 			v["error"] = c.problem
 			v["lastSeen"] = c.lastSeen
+			// Added in v0.8.0 and only when set; older clients ignore them.
+			if n := c.recentRestarts(time.Now()); n > 0 {
+				v["restarts"] = n
+			}
+			if !c.nextRestart.IsZero() {
+				v["nextRestartAt"] = c.nextRestart.UnixMilli()
+			}
 		}
 		result = append(result, v)
 	}
@@ -612,6 +622,8 @@ type refreshQueue struct {
 	mu      sync.Mutex
 	pending refreshBatch
 	wake    chan struct{}
+	// hung tells monitor that the process stopped answering; nil disables it.
+	hung chan struct{}
 }
 
 func (q *refreshQueue) add(scope *Provider, health, resync bool) {
@@ -700,6 +712,9 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 	// not held back by the part that cannot be read.
 	owed := 0
 	var retryAt time.Time
+	// A hang is told apart from a slow answer by both a run of failed
+	// checks and the time since the last answer (see providerHangAfter).
+	failed, answered := 0, time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -715,12 +730,24 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 		healthBefore := s.health[p.ID]
 		s.mu.Unlock()
 		if batch.health {
-			_, err := p.health(ctx)
+			check, done := context.WithTimeout(ctx, providerHealthTimeout)
+			_, err := p.health(check)
+			done()
 			if ctx.Err() != nil {
 				return
 			}
 			online = err == nil
 			s.setHealth(p, func(h *Health) { h.API = online; h.Process = true })
+			if online {
+				failed, answered = 0, time.Now()
+			} else {
+				failed++
+				if queue.hung != nil && failed >= providerHangChecks && time.Since(answered) >= providerHangAfter && s.settledRunning(p) {
+					log.Printf("provider %s: no answer for %s, ending the process", p.ID, time.Since(answered).Round(time.Second))
+					queue.hung <- struct{}{}
+					return
+				}
+			}
 		}
 		if batch.resync || batch.health && online {
 			if p.NativeConfig != "" && (batch.resync || time.Now().After(nextDiscovery)) {
@@ -779,11 +806,14 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 // How often a failed resync is tried again before it is announced anyway.
 const resyncRetries = 3
 
-func (s *State) monitor(ctx context.Context, p *Provider) {
+// monitor follows one Native process until it exits or ctx ends. It reports
+// hung when the process is still there but stopped answering, so the caller
+// ends it.
+func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait() }()
-	queue := &refreshQueue{wake: make(chan struct{}, 1)}
+	queue := &refreshQueue{wake: make(chan struct{}, 1), hung: make(chan struct{}, 1)}
 	workers.Go(func() { s.refreshNative(ctx, p, queue) })
 	if p.recovery != nil {
 		workers.Go(func() { s.recoverExecutions(ctx, p) })
@@ -811,17 +841,19 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 			}
 		}
 	})
-	tick := time.NewTicker(5 * time.Second)
+	tick := time.NewTicker(providerHealthEvery)
 	defer tick.Stop()
 	seen := map[string]bool{}
 	var ids []string
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-p.exited:
 			s.setHealth(p, func(h *Health) { *h = Health{} })
-			return
+			return false
+		case <-queue.hung:
+			return true
 		case scope := <-p.refreshRequests:
 			queue.add(scope, false, false)
 		case <-tick.C:

@@ -107,7 +107,12 @@ func (s *State) allowCreatedSession(workspace, provider, native string) error {
 	if !restricted || scope[provider][native] {
 		return nil
 	}
-	_, err := s.registry.db.Exec(
+	// Under the state lock so the filter and its stored copy change together;
+	// bounded, so a registry that is busy fails this one request instead of
+	// holding every other one.
+	ctx, cancel := context.WithTimeout(context.Background(), stateLockSQLTimeout)
+	defer cancel()
+	_, err := s.registry.db.ExecContext(ctx,
 		"INSERT OR IGNORE INTO import_sessions(workspace,provider,native) VALUES(?,?,?)",
 		workspace, provider, native,
 	)

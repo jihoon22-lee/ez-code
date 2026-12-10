@@ -23,6 +23,15 @@ func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, p := range s.providerList() {
 		control := s.control(p.ID)
+		s.mu.Lock()
+		restarting := control != nil && control.autoRestart
+		s.mu.Unlock()
+		// Between automatic attempts, and during one, the Provider is
+		// neither settled nor stopped by the user.
+		if restarting {
+			blockers = append(blockers, p.Name+" 자동 재시작 중")
+			continue
+		}
 		if control == nil || !control.admission.TryRLock() {
 			blockers = append(blockers, p.Name+" 상태 변경 중")
 			continue
