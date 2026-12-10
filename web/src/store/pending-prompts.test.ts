@@ -11,6 +11,7 @@ function harness(responders: Responder[]) {
   const sleeps: number[] = [];
   let ids = 0;
   let seq = 100;
+  const control: { idError: Error | null } = { idError: null };
   const deps: PendingDeps = {
     async request<T>(url: string, options?: { method?: string; body?: unknown }) {
       const call = { url, method: options?.method ?? "GET", body: options?.body as Record<string, unknown> | undefined };
@@ -22,11 +23,14 @@ function harness(responders: Responder[]) {
     async sleep(ms: number) {
       sleeps.push(ms);
     },
-    newId: () => `req${++ids}`,
+    newId: () => {
+      if (control.idError) throw control.idError;
+      return `req${++ids}`;
+    },
     nextSeq: () => ++seq,
   };
   const store = createPendingStore(deps);
-  return { store, calls, sleeps };
+  return { store, calls, sleeps, control };
 }
 
 const target = { session: { key: "s1", project: "p", workspace: "w" }, epoch: "e", generation: "g" };
@@ -149,6 +153,39 @@ describe("pending prompt store", () => {
     expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
     expect(calls[3].body).toMatchObject({ requestId: "req2" });
     expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2" });
+  });
+
+  it("sends once when 다시 시도 is clicked twice before the fence answers", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", status: "abandoned" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    const first = store.retryPrompt(key, target, false);
+    // The bubble shows the retry at once, so the second click finds nothing to retry.
+    expect(entry(store, key)).toMatchObject({ state: "sending" });
+    const second = store.retryPrompt(key, target, false);
+    await Promise.all([first, second]);
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req2"]);
+    expect(calls.filter((c) => c.url.endsWith("/abandon"))).toHaveLength(1);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2" });
+  });
+
+  it("leaves the bubble failed, as it was, when the retry cannot be prepared", async () => {
+    const { store, control } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", status: "abandoned" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    control.idError = new Error("no entropy");
+    await expect(store.retryPrompt(key, target, false)).rejects.toThrow("no entropy");
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", error: "offline", requestId: "req1" });
   });
 
   it("falls back to the receipt read on a Daemon without the fence", async () => {

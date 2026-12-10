@@ -355,34 +355,44 @@ export function createPendingStore(deps: PendingDeps) {
     const sessionKey = target.session.key;
     const entry = find(sessionKey, key);
     if (!entry || entry.state !== "failed") return;
-    // A new request ID only when nothing can ever be dispatched under the old
-    // one: a definite failure, or the Daemon's fence (a plain "unseen" read
-    // is not enough: the original POST may still be on its way to the
-    // receipt INSERT). Otherwise the same ID and body are sent again.
-    let fresh = entry.failure !== "indeterminate";
-    if (!fresh) {
-      const result = await resolveIndeterminate(sessionKey, entry.requestId);
-      if (result.kind === "stored") {
-        update(sessionKey, key, { seq: deps.nextSeq(), steer: running });
-        adopt(sessionKey, key, entry.requestId, result.outcome);
-        return;
+    // In flight from here on, before anything is awaited: a second click (or
+    // the composer re-sending the restored draft) finds no failed bubble, so
+    // the prompt cannot go out twice under two request IDs.
+    update(sessionKey, key, { state: "sending" });
+    try {
+      // A new request ID only when nothing can ever be dispatched under the old
+      // one: a definite failure, or the Daemon's fence (a plain "unseen" read
+      // is not enough: the original POST may still be on its way to the
+      // receipt INSERT). Otherwise the same ID and body are sent again.
+      let fresh = entry.failure !== "indeterminate";
+      if (!fresh) {
+        const result = await resolveIndeterminate(sessionKey, entry.requestId);
+        if (result.kind === "stored") {
+          update(sessionKey, key, { seq: deps.nextSeq(), steer: running });
+          adopt(sessionKey, key, entry.requestId, result.outcome);
+          return;
+        }
+        fresh = result.kind === "absent";
       }
-      fresh = result.kind === "absent";
+      const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
+      update(sessionKey, key, {
+        requestId: fresh ? deps.newId() : entry.requestId,
+        sentBody: fresh ? undefined : entry.sentBody,
+        posts: fresh ? 0 : entry.posts,
+        state: "sending",
+        failure: undefined,
+        error: undefined,
+        stale: undefined,
+        messageId: fresh ? undefined : entry.messageId,
+        seq: deps.nextSeq(),
+        steer: running,
+        payload: { ...entry.payload, delivery },
+      });
+    } catch (err) {
+      // Nothing was sent: the bubble is failed again, as it was, and can be retried.
+      update(sessionKey, key, { state: "failed", failure: entry.failure, error: entry.error });
+      throw err;
     }
-    const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
-    update(sessionKey, key, {
-      requestId: fresh ? deps.newId() : entry.requestId,
-      sentBody: fresh ? undefined : entry.sentBody,
-      posts: fresh ? 0 : entry.posts,
-      state: "sending",
-      failure: undefined,
-      error: undefined,
-      stale: undefined,
-      messageId: fresh ? undefined : entry.messageId,
-      seq: deps.nextSeq(),
-      steer: running,
-      payload: { ...entry.payload, delivery },
-    });
     await submitPrompt(key, target);
   }
 
