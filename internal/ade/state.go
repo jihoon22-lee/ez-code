@@ -553,6 +553,7 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	}
 	return nil
 }
+
 // removeSession forgets a session in memory. Most callers only stop showing a
 // session that still exists in its Native (absent from a list, Project
 // unregistered, provider removed), so the stored rows stay; a proven deletion
