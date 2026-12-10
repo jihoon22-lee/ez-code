@@ -394,10 +394,21 @@ func TestFailedResyncIsRetriedBeforeItIsAnnounced(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+	s.mu.Lock()
+	s.sessions["v2~s"] = Session{Key: "v2~s", Native: "s", Provider: "v2", Project: "proj", Workspace: "ws"}
+	s.mu.Unlock()
 	queue.add(nil, false, true)
 	waitForRefresh(t, lists)
 	if n := resyncs(300 * time.Millisecond); n != 0 {
 		t.Fatalf("a failed reconcile was announced as a resync (%d)", n)
+	}
+	// Execution recovery reads histories on its own; it does not wait for
+	// the session list.
+	s.mu.Lock()
+	recovering := s.executions["v2~s"] != nil && s.executions["v2~s"].pending
+	s.mu.Unlock()
+	if !recovering {
+		t.Fatal("execution recovery was not queued by a resync whose reconcile failed")
 	}
 	// Still failing: the health tick retries, and still announces nothing.
 	queue.add(nil, true, false)

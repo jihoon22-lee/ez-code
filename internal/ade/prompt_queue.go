@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -255,24 +256,23 @@ func (s *State) drainQueue(ctx context.Context) {
 	// its send is still running. Shutdown waits for rows in flight, as it
 	// did when they ran on this goroutine.
 	//
-	// A pass that skips a session looks again when that session's row
-	// returns; one that finds no free slot looks again after the retry
-	// delay. Waking on every return would spin while one row hangs.
+	// See queueFlights for which sessions a pass starts.
 	var (
-		mu      sync.Mutex
 		items   sync.WaitGroup
-		flight  = map[string]bool{} // session -> skipped by a pass meanwhile
-		slots   = make(chan struct{}, queueDrainLimit)
-		starved bool
+		flights = queueFlights{flight: map[string]bool{}, owed: map[string]bool{}}
+		again   = make(chan struct{}, 1)
 	)
 	defer items.Wait()
 	s.notifyQueue()
 	sweep := true
 	for {
+		news := true
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wakeQueue:
+		case <-again:
+			news = false
 		case <-fallback.C:
 			sweep = true
 		}
@@ -294,42 +294,92 @@ func (s *State) drainQueue(ctx context.Context) {
 			}
 		}
 		rows.Close()
-		for _, q := range batch {
-			mu.Lock()
-			if _, busy := flight[q.Session]; busy {
-				flight[q.Session] = true
-				mu.Unlock()
-				continue
-			}
-			if len(slots) == cap(slots) {
-				if !starved {
-					starved = true
-					time.AfterFunc(queueRetryDelay, func() {
-						mu.Lock()
-						starved = false
-						mu.Unlock()
-						s.notifyQueue()
-					})
-				}
-				mu.Unlock()
-				continue
-			}
-			flight[q.Session] = false
-			slots <- struct{}{}
-			mu.Unlock()
+		for _, q := range flights.start(batch, news) {
 			items.Go(func() {
 				s.drainQueueItem(ctx, db, q)
-				mu.Lock()
-				skipped := flight[q.Session]
-				delete(flight, q.Session)
-				<-slots
-				mu.Unlock()
-				if skipped {
-					s.notifyQueue()
+				if flights.done(q.Session) {
+					select {
+					case again <- struct{}{}:
+					default:
+					}
 				}
 			})
 		}
 	}
+}
+
+// queueFlights decides which sessions a pass of the drain worker starts.
+//
+// A pass that news started (a wake, the slow sweep) looks at the head row of
+// every session. It may find a session in flight, or every slot taken; that
+// session has not had its look at the news and is owed one. It gets it when a
+// row returns, ahead of the others, in a pass that looks only at the sessions
+// owed a look. If that pass looked at every session, rows that make no
+// progress would start each other for ever.
+type queueFlights struct {
+	mu     sync.Mutex
+	flight map[string]bool // session in flight -> news arrived meanwhile
+	owed   map[string]bool // sessions owed a look
+	slots  int
+}
+
+// start returns the rows to dispatch now, from the head rows in queue order.
+func (f *queueFlights) start(heads []queueItem, news bool) []queueItem {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	listed := make(map[string]bool, len(heads))
+	for _, q := range heads {
+		listed[q.Session] = true
+	}
+	for session := range f.owed {
+		if !listed[session] {
+			delete(f.owed, session)
+		}
+	}
+	heads = slices.Clone(heads)
+	slices.SortStableFunc(heads, func(a, b queueItem) int {
+		switch {
+		case f.owed[a.Session] == f.owed[b.Session]:
+			return 0
+		case f.owed[a.Session]:
+			return -1
+		}
+		return 1
+	})
+	var now []queueItem
+	for _, q := range heads {
+		if !news && !f.owed[q.Session] {
+			continue
+		}
+		if _, busy := f.flight[q.Session]; busy {
+			if news {
+				f.flight[q.Session] = true
+			}
+			continue
+		}
+		if f.slots == queueDrainLimit {
+			f.owed[q.Session] = true
+			continue
+		}
+		delete(f.owed, q.Session)
+		f.flight[q.Session] = false
+		f.slots++
+		now = append(now, q)
+	}
+	return now
+}
+
+// done notes that the session's row returned and reports whether a session
+// is owed a look.
+func (f *queueFlights) done(session string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.flight[session] {
+		f.owed[session] = true
+	}
+	delete(f.flight, session)
+	f.slots--
+	return len(f.owed) > 0
 }
 
 // A row moves waiting -> sending -> (checking ->) gone, or stops as blocked.

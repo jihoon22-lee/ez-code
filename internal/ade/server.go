@@ -913,8 +913,8 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			writeJSON(w, rec)
 			return
 		}
+		turn := s.markSubmittingLocked(row.Key)
 		s.mu.Unlock()
-		turn := s.markSubmitting(row.Key)
 		untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
 		if err := p.prompt(ctx, row.Native, in.Text, row.Agent, row.Model); err != nil {
 			if status := nativeStatus(err); status >= 400 && status < 500 {
@@ -926,6 +926,8 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			nativeError(w, err)
 			return
 		}
+		followed := *p
+		go s.endSubmittingOnceIdle(&followed, row, "", turn)
 		if untitled {
 			s.nameSessionFromFirstPrompt(ctx, p, row, in.Text)
 		}

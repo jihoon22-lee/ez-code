@@ -736,10 +736,13 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			}
 			announce := false
 			switch {
-			case !resync:
-			case err == nil:
+			case err == nil && (resync || owed > 0):
+				// A reconcile for another reason settles what is owed too.
 				owed, announce = 0, true
-				s.nativeEventTest.reconciled(p)
+				if resync {
+					s.nativeEventTest.reconciled(p)
+				}
+			case !resync:
 			case owed >= resyncRetries:
 				log.Printf("provider %s: state announced as resynced although part of it could not be read: %v", p.ID, err)
 				owed, announce = 0, true

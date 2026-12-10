@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -105,6 +107,9 @@ func newQueueFixture(t *testing.T) *queueFixture {
 		}
 	}
 	s := newState()
+	lifetime, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	s.lifetime = lifetime
 	s.generation = "gen"
 	s.registry = registry
 	dir := filepath.Join(t.TempDir(), "workspace")
@@ -687,4 +692,225 @@ func TestRowInFlightDoesNotSpinTheQueue(t *testing.T) {
 	if n := checks.Load() - before; n > 2 {
 		t.Fatalf("one wake checked s2's row %d times", n)
 	}
+}
+
+// Two sessions whose rows stay unconfirmed are each looked at on their own
+// schedule. A row that returns must not start the other one again, or the
+// two would keep each other running.
+func TestUnconfirmedRowsOfTwoSessionsDoNotWakeEachOther(t *testing.T) {
+	f := newQueueFixture(t)
+	f.native.sessions["s2"] = true
+	f.native.status = http.StatusGatewayTimeout
+	other := f.row
+	other.Key, other.Native = "native~s2", "s2"
+	f.s.sessions[other.Key] = other
+
+	var checks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/message/") {
+			checks.Add(1)
+			time.Sleep(3 * time.Millisecond) // longer than a pass takes to read the queue
+		}
+		f.native.serve(w, r)
+	}))
+	defer srv.Close()
+	f.p.address, f.p.client = srv.URL, srv.Client()
+
+	f.insert(t, queueID(0), "waiting")
+	f.insertFor(t, queueID(1), "waiting", other.Key, "proj", "ws")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.s.drainQueue(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for f.state(t, queueID(0)) != "checking" || f.state(t, queueID(1)) != "checking" {
+		if time.Now().After(deadline) {
+			t.Fatalf("rows: %s, %s", f.state(t, queueID(0)), f.state(t, queueID(1)))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	before := checks.Load()
+	for range 10 {
+		f.s.notifyQueue()
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(time.Second)
+	// Ten wakes are at most ten looks at each row, and one more owed to
+	// each; the rows' own retries come every two seconds.
+	if n := checks.Load() - before; n > 30 {
+		t.Fatalf("ten wakes looked at two unconfirmed rows %d times", n)
+	}
+}
+
+// A session that found every slot taken gets the first one that frees, even
+// when the session that freed it has an older row waiting.
+func TestSessionWithoutASlotGoesFirstWhenOneFrees(t *testing.T) {
+	f := newQueueFixture(t)
+	release := map[string]chan struct{}{}
+	var started sync.WaitGroup
+	var once sync.Map
+	for i := 2; i <= queueDrainLimit+1; i++ {
+		native := "s" + strconv.Itoa(i)
+		f.native.sessions[native] = true
+		row := f.row
+		row.Key, row.Native = "native~"+native, native
+		f.s.sessions[row.Key] = row
+	}
+	for i := 1; i <= queueDrainLimit; i++ {
+		release["s"+strconv.Itoa(i)] = make(chan struct{})
+	}
+	started.Add(queueDrainLimit)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")
+		if gate := release[parts[0]]; r.Method == http.MethodPost && gate != nil {
+			if _, again := once.LoadOrStore(parts[0], true); !again {
+				started.Done()
+			}
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		f.native.serve(w, r)
+	}))
+	defer srv.Close()
+	f.p.address, f.p.client = srv.URL, srv.Client()
+
+	// The first sessions fill the slots and hang; s1 has a second row, older
+	// than the row of the session that finds no slot.
+	for i := 1; i <= queueDrainLimit; i++ {
+		f.insertFor(t, queueID(i), "waiting", "native~s"+strconv.Itoa(i), "proj", "ws")
+	}
+	f.insertFor(t, queueID(10), "waiting", "native~s1", "proj", "ws")
+	last := "native~s" + strconv.Itoa(queueDrainLimit+1)
+	f.insertFor(t, queueID(11), "waiting", last, "proj", "ws")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.s.drainQueue(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	started.Wait()
+	if got := f.state(t, queueID(11)); got != "waiting" {
+		t.Fatalf("the session without a slot: %s", got)
+	}
+	// s1's send ends as unconfirmed, so its first row stays and keeps
+	// coming back for a look.
+	f.native.mu.Lock()
+	f.native.status = http.StatusGatewayTimeout
+	f.native.mu.Unlock()
+	close(release["s1"])
+	deadline := time.Now().Add(3 * time.Second)
+	for f.state(t, queueID(11)) == "waiting" {
+		if time.Now().After(deadline) {
+			t.Fatal("the session that had no slot was not sent when one freed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 2; i <= queueDrainLimit; i++ {
+		close(release["s"+strconv.Itoa(i)])
+	}
+}
+
+func flightSessions(rows []queueItem) string {
+	var names []string
+	for _, q := range rows {
+		names = append(names, q.Session)
+	}
+	return strings.Join(names, " ")
+}
+
+func TestQueueFlights(t *testing.T) {
+	heads := func(sessions ...string) []queueItem {
+		var rows []queueItem
+		for _, session := range sessions {
+			rows = append(rows, queueItem{ID: "row-" + session, Session: session})
+		}
+		return rows
+	}
+	fresh := func() *queueFlights { return &queueFlights{flight: map[string]bool{}, owed: map[string]bool{}} }
+	expect := func(t *testing.T, what string, got []queueItem, want string) {
+		t.Helper()
+		if flightSessions(got) != want {
+			t.Fatalf("%s: started %q, want %q", what, flightSessions(got), want)
+		}
+	}
+
+	t.Run("news that arrives while a row is in flight is looked at when it returns", func(t *testing.T) {
+		f := fresh()
+		expect(t, "first pass", f.start(heads("a", "b"), true), "a b")
+		expect(t, "news, both in flight", f.start(heads("a", "b"), true), "")
+		if !f.done("a") {
+			t.Fatal("the session that missed the news is not owed a look")
+		}
+		// Only a: b is still in flight, and its own return brings its look.
+		expect(t, "after a returned", f.start(heads("a", "b"), false), "a")
+		if !f.done("b") {
+			t.Fatal("b missed the same news")
+		}
+		expect(t, "after b returned", f.start(heads("a", "b"), false), "b")
+		// Both have had their look; their returns start nothing more.
+		if f.done("a") || f.done("b") {
+			t.Fatal("rows that make no progress keep each other running")
+		}
+	})
+
+	t.Run("a row that returns without news starts nothing", func(t *testing.T) {
+		f := fresh()
+		expect(t, "first pass", f.start(heads("a", "b"), true), "a b")
+		if f.done("a") || f.done("b") {
+			t.Fatal("a look was owed although no news arrived")
+		}
+	})
+
+	t.Run("a session without a slot goes first and the others are not started again", func(t *testing.T) {
+		f := fresh()
+		var hung []string
+		for i := range queueDrainLimit - 1 {
+			hung = append(hung, "hung"+strconv.Itoa(i))
+		}
+		all := heads(append(slices.Clone(hung), "x", "y")...)
+		expect(t, "first pass", f.start(all, true), strings.Join(hung, " ")+" x")
+		if !f.done("x") {
+			t.Fatal("y found no slot and is not owed a look")
+		}
+		expect(t, "a slot freed", f.start(all, false), "y")
+		// x had its look; if y's return started it again, x and y would
+		// take turns for as long as the others hang.
+		if f.done("y") {
+			t.Fatal("two rows that return at once keep starting each other")
+		}
+		// The next news looks at everything again, the waiting one first.
+		expect(t, "news", f.start(all, true), "x")
+		if !f.done("x") {
+			t.Fatal("y found no slot again and is not owed a look")
+		}
+		expect(t, "a slot freed again", f.start(all, false), "y")
+	})
+
+	t.Run("news starts the session that waits for a slot before an older one", func(t *testing.T) {
+		f := fresh()
+		var hung []string
+		for i := range queueDrainLimit - 1 {
+			hung = append(hung, "hung"+strconv.Itoa(i))
+		}
+		all := heads(append(slices.Clone(hung), "x", "y")...)
+		expect(t, "first pass", f.start(all, true), strings.Join(hung, " ")+" x")
+		f.done("x")
+		expect(t, "news with one slot free", f.start(all, true), "y")
+	})
+
+	t.Run("a session whose rows are gone is no longer owed a look", func(t *testing.T) {
+		f := fresh()
+		expect(t, "first pass", f.start(heads("a"), true), "a")
+		expect(t, "news", f.start(heads("a"), true), "")
+		if !f.done("a") {
+			t.Fatal("a missed the news")
+		}
+		expect(t, "a has no rows left", f.start(heads("b"), false), "")
+		expect(t, "a queues again later", f.start(heads("a", "b"), false), "")
+	})
 }

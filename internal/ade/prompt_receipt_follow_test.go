@@ -23,9 +23,10 @@ type followNative struct {
 	stored map[string]string // message ID -> text held in history
 	inbox  map[string]string // message ID -> text waiting to run
 	// How the prompt POST ends: "" answers 502 and keeps nothing, "keep"
-	// answers 502 but stores the message, "drop" closes the connection
-	// without an answer, "ok" answers 200 without showing the message, and
-	// "hang" waits for release, then stores the message and shows it.
+	// answers 502 but stores the message, "wait" answers 502 but puts it in
+	// the inbox, "drop" closes the connection without an answer, "ok"
+	// answers 200 without showing the message, and "hang" waits for
+	// release, then stores the message and shows it.
 	post         string
 	release      chan struct{}
 	lookFail     bool
@@ -52,6 +53,9 @@ func (n *followNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch mode {
 		case "keep":
 			n.set(func() { n.stored[body.ID] = body.Text })
+			w.WriteHeader(502)
+		case "wait":
+			n.set(func() { n.inbox[body.ID] = body.Text })
 			w.WriteHeader(502)
 		case "drop":
 			conn, _, err := w.(http.Hijacker).Hijack()
@@ -128,8 +132,8 @@ func followSetup(t *testing.T) (*State, *Provider, Session, *followNative) {
 	lifetime, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	s.lifetime = lifetime
-	s.receiptAnswered = receiptPace{delays: []time.Duration{followTick, followTick, followTick}, need: 2, later: followTick}
-	s.receiptUnanswered = receiptPace{delays: []time.Duration{followTick, followTick, followTick, followTick, followTick, followTick}, need: 4, later: followTick}
+	s.receiptAnswered = receiptPace{delays: []time.Duration{followTick, followTick, followTick}, need: 2, later: followTick, patience: 4}
+	s.receiptUnanswered = receiptPace{delays: []time.Duration{followTick, followTick, followTick, followTick, followTick, followTick}, need: 4, later: followTick, patience: 4}
 	s.receiptIdle, s.receiptSweepGap = followTick, followTick
 	p := &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", workspace: initTestGitRepo(t), epoch: "first", client: native.Client(), address: native.URL, exited: make(chan struct{})}
 	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
@@ -231,20 +235,21 @@ func TestReceiptWaitsLongerWhenThePostWasNotAnswered(t *testing.T) {
 func TestReceiptFollowUpAcceptsWhatNativeStored(t *testing.T) {
 	s, p, row, native := followSetup(t)
 	// The message waits in the inbox; its run has not been reported yet.
-	native.set(func() { native.post = "ok" })
-	id := token()[:32]
-	rec, err := s.submitIdentifiedPrompt(context.Background(), p, row, id, "hello")
-	if err != nil || rec.Status != "uncertain" {
-		t.Fatalf("dispatch = %+v %v", rec, err)
-	}
-	native.set(func() { native.inbox[rec.Message] = "hello" })
+	native.set(func() { native.post = "wait" })
+	id := send(t, s, p, row)
 	eventually(t, "the waiting message was not found", func() bool { return receiptStatus(t, s, id) == "accepted" })
 	time.Sleep(6 * followTick)
 	if !sending(s, row.Key) || !followed(s, row.Key) {
 		t.Fatal("the mark ended while the message was still waiting in the inbox")
 	}
 	// It ran and nothing reported it: the mark ends once Native is idle.
-	native.set(func() { delete(native.inbox, rec.Message); native.stored[rec.Message] = "hello"; native.running = true })
+	native.set(func() {
+		for message, text := range native.inbox {
+			native.stored[message] = text
+		}
+		clear(native.inbox)
+		native.running = true
+	})
 	time.Sleep(6 * followTick)
 	if !sending(s, row.Key) {
 		t.Fatal("the mark ended while the session was running")
@@ -256,18 +261,44 @@ func TestReceiptFollowUpAcceptsWhatNativeStored(t *testing.T) {
 	}
 }
 
+// A prompt Native took normally ends its mark through the run's events. When
+// those are lost, the mark still ends once Native is idle.
+func TestSendingMarkOfATakenPromptEndsWithoutEvents(t *testing.T) {
+	for name, post := range map[string]string{"shown": "hang", "answered 200 without the message": "ok"} {
+		t.Run(name, func(t *testing.T) {
+			s, p, row, native := followSetup(t)
+			native.set(func() { native.post = post; native.running = true })
+			close(native.release)
+			id := token()[:32]
+			rec, err := s.submitIdentifiedPrompt(context.Background(), p, row, id, "hello")
+			if err != nil || rec.Status != "accepted" || followed(s, row.Key) {
+				t.Fatalf("dispatch = %+v %v, followed %v", rec, err, followed(s, row.Key))
+			}
+			time.Sleep(6 * followTick)
+			if !sending(s, row.Key) {
+				t.Fatal("the mark ended while the session was running")
+			}
+			native.set(func() { native.running = false })
+			eventually(t, "the mark stayed although Native is idle", func() bool { return !sending(s, row.Key) })
+			if got := receiptStatus(t, s, id); got != "accepted" {
+				t.Fatalf("receipt %s", got)
+			}
+		})
+	}
+}
+
 func TestReceiptStaysUncertainUntilNativeAnswers(t *testing.T) {
 	for name, c := range map[string]struct{ arrange, restore func(*followNative) }{
-		"lookups fail":    {func(n *followNative) { n.lookFail = true }, func(n *followNative) { n.lookFail = false }},
-		"activity fails":  {func(n *followNative) { n.activityFail = true }, func(n *followNative) { n.activityFail = false }},
-		"session running": {func(n *followNative) { n.running = true }, func(n *followNative) { n.running = false }},
+		"Native does not answer": {func(n *followNative) { n.lookFail, n.activityFail = true, true }, func(n *followNative) { n.lookFail, n.activityFail = false, false }},
+		"activity fails":         {func(n *followNative) { n.activityFail = true }, func(n *followNative) { n.activityFail = false }},
+		"session running":        {func(n *followNative) { n.running = true }, func(n *followNative) { n.running = false }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, p, row, native := followSetup(t)
 			native.set(func() { c.arrange(native) })
 			id := send(t, s, p, row)
 			// Well past the window: nothing is decided, and it is still followed.
-			time.Sleep(12 * followTick)
+			time.Sleep(15 * followTick)
 			if got := receiptStatus(t, s, id); got != "uncertain" || !sending(s, row.Key) || !followed(s, row.Key) {
 				t.Fatalf("receipt %s, sending %v, followed %v", got, sending(s, row.Key), followed(s, row.Key))
 			}
@@ -281,6 +312,53 @@ func TestReceiptStaysUncertainUntilNativeAnswers(t *testing.T) {
 	}
 }
 
+// Native answers, but never about this message (its lookups keep failing
+// while the rest works). The follow-up must not hold the session for ever:
+// it gives it back and leaves the receipt uncertain.
+func TestFollowUpGivesTheSessionBackWhenNativeCannotSay(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	native.set(func() { native.lookFail = true })
+	id := send(t, s, p, row)
+	settled(t, s, row.Key)
+	// The window (3 looks) and then the patience (4 undecided looks).
+	if got, looks := receiptStatus(t, s, id), native.looks.Load(); got != "uncertain" || sending(s, row.Key) || looks != 6 {
+		t.Fatalf("receipt %s, sending %v, after %d looks (want uncertain after 6)", got, sending(s, row.Key), looks)
+	}
+}
+
+func TestFollowUpEndsWithTheSession(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	native.set(func() { native.lookFail, native.activityFail = true, true })
+	id := send(t, s, p, row)
+	s.mu.Lock()
+	s.removeSession(row.Key)
+	s.mu.Unlock()
+	settled(t, s, row.Key)
+	if got := receiptStatus(t, s, id); got != "uncertain" {
+		t.Fatalf("receipt %s", got)
+	}
+}
+
+func TestAbsenceClosesOnlyAPlainPromptOutsideAReview(t *testing.T) {
+	plain := promptReceipt{bodyHash: handoffDigest("hello")}
+	other := promptReceipt{bodyHash: handoffDigest("hello") + ":" + handoffDigest("more")}
+	for name, c := range map[string]struct {
+		rec     promptReceipt
+		command string
+		review  bool
+		want    bool
+	}{
+		"plain prompt":           {plain, "", false, true},
+		"command":                {other, "review", false, false},
+		"attachment or steering": {other, "", false, false},
+		"read-only review":       {plain, "", true, false},
+	} {
+		if got := c.rec.absenceCloses(c.command, c.review); got != c.want {
+			t.Errorf("%s: absence closes = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // A send that is not a plain prompt was not observed to leave nothing behind
 // when Native does not take it. Its absence ends the sending mark but never
 // closes the receipt.
@@ -288,15 +366,6 @@ func TestOnlyAPlainPromptIsClosedAsRejected(t *testing.T) {
 	t.Run("attachment", func(t *testing.T) {
 		s, p, row, _ := followSetup(t)
 		id := send(t, s, p, row, promptAttachment{Name: "a.txt", Mime: "text/plain", Data: "aGk="})
-		settled(t, s, row.Key)
-		if got := receiptStatus(t, s, id); got != "uncertain" || sending(s, row.Key) {
-			t.Fatalf("receipt %s, sending %v", got, sending(s, row.Key))
-		}
-	})
-	t.Run("answered 200 without the message", func(t *testing.T) {
-		s, p, row, native := followSetup(t)
-		native.set(func() { native.post = "ok" })
-		id := send(t, s, p, row)
 		settled(t, s, row.Key)
 		if got := receiptStatus(t, s, id); got != "uncertain" || sending(s, row.Key) {
 			t.Fatalf("receipt %s, sending %v", got, sending(s, row.Key))
