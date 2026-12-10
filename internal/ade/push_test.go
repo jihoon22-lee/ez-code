@@ -631,6 +631,8 @@ func TestPushForgetsBrowsersTheirServiceNoLongerKnows(t *testing.T) {
 	if h.view().Devices[0]["label"] != "kept" || !slices.Contains(h.codes(), "info push.gone") {
 		t.Fatalf("devices %v notes %v", h.view().Devices, h.codes())
 	}
+	// The two deliveries run side by side: the other one may still be on its way.
+	pushEventually(t, "the other device's delivery", func() bool { return len(h.mock.received("kept")) > 0 })
 	if got := h.mock.received("kept"); len(got) != 1 || got[0].payload["body"] != "에이전트 질문이 도착했습니다." {
 		t.Fatalf("kept got %v", got)
 	}
