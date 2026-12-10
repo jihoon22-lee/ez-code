@@ -67,13 +67,55 @@ func (t *worktreeService) records(ctx context.Context, source string) ([]managed
 	}
 	return items, rows.Err()
 }
+
+// A reservation is abandoned when its create never produced a directory:
+// the row is all there is, with no checkout and no registered workspace. A
+// create that is still running holds the project lock and t.mu, so a caller
+// holding either never sees its reservation in this state.
+func abandonedReservation(item managedWorkspace) bool {
+	if item.Status != "creating" || item.Workspace != "" {
+		return false
+	}
+	_, err := os.Lstat(managedDir(item.ID, false))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// dropReservation removes a row that reserved a create and nothing else.
+// The same request ID can reserve again afterwards.
+func (t *worktreeService) dropReservation(id string) error {
+	_, err := t.state.registry.db.Exec("DELETE FROM managed_worktrees WHERE id=? AND status='creating' AND child=''", id)
+	return err
+}
+
+// liveRecords lists a source workspace's worktrees after clearing abandoned
+// reservations, which could otherwise never be reclaimed. keep names the
+// request that is about to retry its own reservation.
+func (t *worktreeService) liveRecords(ctx context.Context, source, keep string) ([]managedWorkspace, error) {
+	items, err := t.records(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	live := items[:0]
+	for _, item := range items {
+		if item.ID != keep && abandonedReservation(item) {
+			if err := t.dropReservation(item.ID); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		live = append(live, item)
+	}
+	return live, nil
+}
 func (t *worktreeService) list(w http.ResponseWriter, r *http.Request) {
 	_, ws, release, ok := t.state.acquireWorkspace(w, r)
 	if !ok {
 		return
 	}
 	defer release()
-	items, err := t.records(r.Context(), ws.ID)
+	t.mu.Lock()
+	items, err := t.liveRecords(r.Context(), ws.ID, "")
+	t.mu.Unlock()
 	if err != nil {
 		http.Error(w, "Worktree 목록을 읽을 수 없습니다.", 500)
 		return
@@ -106,7 +148,7 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	items, err := t.records(ctx, ws.ID)
+	items, err := t.liveRecords(ctx, ws.ID, in.RequestID)
 	if err != nil {
 		http.Error(w, "Worktree 등록 정보를 읽을 수 없습니다.", 500)
 		return
@@ -165,8 +207,19 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 func isHex(id string) bool {
 	return strings.IndexFunc(id, func(r rune) bool { return !(r >= 'a' && r <= 'f' || r >= '0' && r <= '9') }) < 0
 }
+
+// finishCreate completes a reservation, also when the same request retries
+// after a crash. A reservation whose directory exists is kept for that
+// retry. One that fails before any directory exists is released: nothing on
+// disk belongs to it, and a kept row could never be reclaimed.
 func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace, customBranch string) {
+	release := func() {
+		if abandonedReservation(item) {
+			_ = t.dropReservation(item.ID)
+		}
+	}
 	if err := checkManagedRepo(ctx, ws.Directory, item.Common); err != nil {
+		release()
 		http.Error(w, err.Error(), 409)
 		return
 	}
@@ -178,6 +231,7 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 			args = []string{"worktree", "add", "--detach", item.Directory, item.Base}
 		}
 		if _, err = managedGit(ctx, ws.Directory, "", 32<<10, args...); err != nil {
+			release()
 			http.Error(w, "Worktree를 만들지 못했습니다. 브랜치 중복 여부와 상태를 확인하세요.", 409)
 			return
 		}
@@ -267,7 +321,8 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	if !input(w, r, &in) {
 		return
 	}
-	if len(in.Revision) != 64 || !isHex(in.Revision) {
+	reviewed := len(in.Revision) == 64 && isHex(in.Revision)
+	if !reviewed && action != "reclaim" {
 		http.Error(w, "검토한 변경 버전이 필요합니다.", 400)
 		return
 	}
@@ -280,6 +335,20 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	defer t.mu.Unlock()
 	item, ok := t.find(w, r, source.ID)
 	if !ok {
+		return
+	}
+	if action == "reclaim" && abandonedReservation(item) {
+		// Nothing was created, so there is no change to review or keep.
+		if err := t.dropReservation(item.ID); err != nil {
+			http.Error(w, "Worktree 등록을 저장할 수 없습니다.", 500)
+			return
+		}
+		item.Status = "removed"
+		writeJSON(w, item)
+		return
+	}
+	if !reviewed {
+		http.Error(w, "검토한 변경 버전이 필요합니다.", 400)
 		return
 	}
 	if action == "repair-source" && (item.Status != "ready" || item.VerifiedSource) {
@@ -479,9 +548,32 @@ func (t *worktreeService) busy(workspace string) bool {
 	if t.state.registry == nil {
 		return false
 	}
-	var count int
-	err := t.state.registry.db.QueryRow("SELECT EXISTS(SELECT 1 FROM managed_worktrees WHERE (source=? OR child=?) AND status NOT IN ('removed','archived'))", workspace, workspace).Scan(&count)
-	return err != nil || count != 0
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rows, err := t.state.registry.db.Query("SELECT id,status,child FROM managed_worktrees WHERE (source=? OR child=?) AND status NOT IN ('removed','archived')", workspace, workspace)
+	if err != nil {
+		return true
+	}
+	var open []managedWorkspace
+	for rows.Next() {
+		var item managedWorkspace
+		if err = rows.Scan(&item.ID, &item.Status, &item.Workspace); err != nil {
+			break
+		}
+		open = append(open, item)
+	}
+	rows.Close()
+	if err != nil || rows.Err() != nil {
+		return true
+	}
+	for _, item := range open {
+		// An abandoned reservation holds nothing; clear it instead of
+		// asking the user to reclaim a worktree that was never made.
+		if !abandonedReservation(item) || t.dropReservation(item.ID) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *worktreeService) workspaceBusy(projectID, workspaceID string) bool {
