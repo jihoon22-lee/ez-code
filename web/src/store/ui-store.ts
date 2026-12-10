@@ -80,6 +80,13 @@ interface UIState {
   setMobileToolsOpen: (open: boolean) => void;
   openMobileTool: (tab: RightTab) => void;
   setRightTab: (tab: RightTab) => void;
+  /**
+   * Shows a tool where this screen has its tools: the right sidebar on
+   * desktop, the full-screen sheet below the desktop breakpoint.
+   */
+  openTool: (tab: RightTab, desktop: boolean) => void;
+  /** Opens or closes the tools this screen has (sidebar or sheet). */
+  toggleTools: (desktop: boolean) => void;
   setTerminalDockedBottom: (docked: boolean) => void;
   toggleTerminalDockedBottom: () => void;
 
@@ -273,6 +280,15 @@ export const useUI = create<UIState>()(
       setMobileToolsOpen: (mobileToolsOpen) => set({ mobileToolsOpen }),
       openMobileTool: (rightTab) => set({ rightTab, mobileToolsOpen: true, mobileNavOpen: false }),
       setRightTab: (rightTab) => set({ rightTab, rightSidebarOpen: true }),
+      openTool: (tab, desktop) =>
+        set((s) => {
+          if (!desktop) return { rightTab: tab, mobileToolsOpen: true, mobileNavOpen: false };
+          // The bottom dock is showing the terminal already.
+          if (tab === "terminal" && s.terminalDockedBottom) return s;
+          return { rightTab: tab, rightSidebarOpen: true };
+        }),
+      toggleTools: (desktop) =>
+        set((s) => (desktop ? { rightSidebarOpen: !s.rightSidebarOpen } : { mobileToolsOpen: !s.mobileToolsOpen, mobileNavOpen: false })),
       setTerminalDockedBottom: (terminalDockedBottom) => set({ terminalDockedBottom }),
       toggleTerminalDockedBottom: () =>
         set((s) => {

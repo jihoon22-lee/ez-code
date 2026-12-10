@@ -103,6 +103,43 @@ describe("pruneSessions", () => {
   });
 });
 
+describe("openTool", () => {
+  it("opens the tools sheet on a narrow screen, where the right sidebar does not exist", () => {
+    useUI.setState({ rightTab: "files", rightSidebarOpen: false, mobileToolsOpen: false, mobileNavOpen: true });
+    useUI.getState().openTool("git", false);
+    const s = useUI.getState();
+    expect(s).toMatchObject({ rightTab: "git", mobileToolsOpen: true, mobileNavOpen: false });
+    // The desktop sidebar's own flag is left as the user set it.
+    expect(s.rightSidebarOpen).toBe(false);
+  });
+
+  it("opens the right sidebar on desktop", () => {
+    useUI.setState({ rightTab: "files", rightSidebarOpen: false, mobileToolsOpen: false, terminalDockedBottom: false });
+    useUI.getState().openTool("terminal", true);
+    expect(useUI.getState()).toMatchObject({ rightTab: "terminal", rightSidebarOpen: true, mobileToolsOpen: false });
+  });
+
+  it("leaves the desktop layout alone when the terminal is already docked at the bottom", () => {
+    useUI.setState({ rightTab: "git", rightSidebarOpen: false, terminalDockedBottom: true });
+    useUI.getState().openTool("terminal", true);
+    expect(useUI.getState()).toMatchObject({ rightTab: "git", rightSidebarOpen: false });
+    // The sheet has its own terminal tab.
+    useUI.getState().openTool("terminal", false);
+    expect(useUI.getState()).toMatchObject({ rightTab: "terminal", mobileToolsOpen: true });
+    useUI.setState({ terminalDockedBottom: false, mobileToolsOpen: false });
+  });
+
+  it("toggles the tools the screen has", () => {
+    useUI.setState({ rightSidebarOpen: false, mobileToolsOpen: false });
+    useUI.getState().toggleTools(false);
+    expect(useUI.getState()).toMatchObject({ rightSidebarOpen: false, mobileToolsOpen: true });
+    useUI.getState().toggleTools(false);
+    useUI.getState().toggleTools(true);
+    expect(useUI.getState()).toMatchObject({ rightSidebarOpen: true, mobileToolsOpen: false });
+    useUI.setState({ rightSidebarOpen: false });
+  });
+});
+
 describe("openTerminalIn", () => {
   it("scopes the tools to the target workspace so a docked terminal serves the request", () => {
     useAppStore.setState({
