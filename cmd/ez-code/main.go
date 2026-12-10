@@ -11,7 +11,13 @@ import (
 )
 
 func main() {
-	syscall.Umask(0077)
+	role := ""
+	if len(os.Args) > 1 {
+		role = os.Args[1]
+	}
+	// Before anything is created or any child is started: the Daemon and its
+	// terminal helper run with the user's umask, every other role with 077.
+	ade.ApplyRoleUmask(role)
 	if len(os.Args) == 2 && os.Args[1] == "terminal-helper" {
 		os.Exit(ade.RunTerminalHelper())
 	}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -113,6 +114,44 @@ func prepareInstanceRoot() error {
 	return os.Chmod(root, 0o700)
 }
 
+// userUmaskEnv carries the mask the operator's shell had (octal) from a
+// launcher that tightened its own mask before starting a role.
+const userUmaskEnv = "EZ_CODE_USER_UMASK"
+
+// userUmask picks the mask for the user's working trees: the launcher's value
+// when it is a valid octal mask, otherwise the mask this process inherited.
+// Owner bits are never masked, because the Daemon must be able to use the
+// state it creates.
+func userUmask(launcher string, observed int) int {
+	mask := observed
+	if launcher != "" && strings.Trim(launcher, "01234567") == "" {
+		if value, err := strconv.ParseUint(launcher, 8, 16); err == nil && value <= 0o777 {
+			mask = int(value)
+		}
+	}
+	return mask & 0o077
+}
+
+// ApplyRoleUmask sets the process umask for a role, once, before it creates
+// anything or starts a thread that could spawn a child.
+//
+// The Daemon runs with the user's umask. Every child inherits it (Provider
+// processes, terminal shells, git and gh), and so do the files the Daemon
+// writes into a Workspace; otherwise an agent's files, a checkout or a
+// checkpoint restore would turn the user's 0644 files into 0600. What the
+// Daemon creates in the instance root is owner-only by explicit mode instead,
+// inside a root that prepareInstanceRoot keeps at 0700. The terminal helper is
+// started by that Daemon and keeps the mask for its shell. The Gateway and the
+// one-shot commands only create instance state and stay at 077.
+func ApplyRoleUmask(role string) {
+	observed := syscall.Umask(0o077)
+	launcher := os.Getenv(userUmaskEnv)
+	os.Unsetenv(userUmaskEnv)
+	if role == "daemon" || role == "terminal-helper" {
+		syscall.Umask(userUmask(launcher, observed))
+	}
+}
+
 func socket() string { return filepath.Join(Root(), "daemon.sock") }
 func writeJSON(w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -190,6 +229,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	demoDir := ""
 	if testModel {
 		demoDir = filepath.Join(Root(), "test-workspaces/demo")
+	}
+	// SQLite would create the registry 0644 under the user's umask.
+	if err := preparePrivateSQLite(filepath.Join(Root(), "projects.sqlite")); err != nil {
+		return err
 	}
 	registry, projects, err := openProjects(Root(), demoDir)
 	if err != nil {
