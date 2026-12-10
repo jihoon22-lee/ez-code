@@ -188,7 +188,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		logs: logs,
 		client: &http.Client{
-			Transport:     &http.Transport{MaxIdleConnsPerHost: 8},
+			Transport:     nativeTransport(c.ID),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}

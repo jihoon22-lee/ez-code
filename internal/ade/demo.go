@@ -14,9 +14,58 @@ import (
 
 // The acceptance runner holds the local model after its first chunk to make
 // overlapping native runs reproducible even on a slow CI host.
+// It can also fail the next model requests to reproduce a transient upstream
+// error on both Native binaries.
 type modelBarrier struct {
 	mu   sync.Mutex
 	held chan struct{}
+
+	failStatus, failRemaining int
+	failed                    uint64
+}
+
+// takeFailure consumes one armed failure and returns its status, or 0.
+func (b *modelBarrier) takeFailure() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.failRemaining == 0 {
+		return 0
+	}
+	b.failRemaining--
+	b.failed++
+	return b.failStatus
+}
+
+func (b *modelBarrier) failRoute(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		b.mu.Lock()
+		view := obj{"remaining": b.failRemaining, "failed": b.failed}
+		b.mu.Unlock()
+		writeJSON(w, view)
+		return
+	}
+	if r.Method == http.MethodDelete {
+		b.mu.Lock()
+		b.failRemaining = 0
+		b.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var in struct {
+		Status int `json:"status"`
+		Count  int `json:"count"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if in.Status < 400 || in.Status > 599 || in.Count < 1 || in.Count > 20 {
+		http.Error(w, "status must be 400-599 and count 1-20", http.StatusBadRequest)
+		return
+	}
+	b.mu.Lock()
+	b.failStatus, b.failRemaining = in.Status, in.Count
+	b.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (b *modelBarrier) hold() {
@@ -93,6 +142,12 @@ func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarri
 		}
 		requests.Add(1)
 		if barrier != nil {
+			if status := barrier.takeFailure(); status != 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				writeJSON(w, obj{"error": obj{"message": "Fixture upstream failure", "type": "server_error"}})
+				return
+			}
 			switch lastUserText(input.Messages) {
 			case "[ez-code fixture: reject model request]":
 				w.Header().Set("Content-Type", "application/json")

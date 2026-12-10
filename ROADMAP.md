@@ -818,7 +818,7 @@ v0.7.1 전체 검토에서 나온 결함과 구조적 약점을 모두 보완하
 
 | Phase | 범위 | 완료 기준 |
 |---|---|---|
-| 1 검증 기반 확장 | 모델 쪽 실패 주입(5xx 뒤 성공), Native가 Daemon에 주는 5xx·지연·응답 유실 주입, 릴리스 전환을 단계별로 끊는 주입, 롤백 시험의 "새 데이터" 자리, CI 작업 분리 | 각 주입이 두 바이너리에서 의도한 상태를 만드는 것을 CI가 확인한다. 만들 수 없는 조건은 한계로 적는다. |
+| 1 검증 기반 확장 | 모델 쪽 실패 주입(5xx 뒤 성공), Native가 Daemon에 주는 5xx·지연·응답 유실 주입, Native 이벤트 표본, 릴리스 전환을 단계별로 끊는 주입, CI 작업 분리 | 각 주입이 두 바이너리에서 의도한 상태를 만드는 것을 CI가 확인한다. 만들 수 없는 조건은 한계로 적는다. |
 | 2 전송·대기열 종결 | 전송 실패 뒤 잠긴 세션, 끝나지 않는 '불확실' 영수증, 대기열 막힘, 실패한 재동기화, 미리보기 구멍 | 주입한 장애 뒤 같은 세션에 다시 보낼 수 있고 모델 중복 호출이 0회다. 불확실한 전송을 종결해도 자동으로 다시 보내지 않는다. |
 | 3 Git·체크포인트 안전 | 저장소가 지정한 프로그램 미실행(캡처·복원·스테이지·커밋·stash), 다른 worktree의 gc에 지워지는 체크포인트, 하위 폴더 Workspace의 스테이지·stash 범위, 조용한 체크포인트 실패, 회수되지 않는 Worktree 예약, 시간 제한 없는 Git 호출 | 표식 파일 시험이 "프로그램 실행 0건"을 확인한다. 다른 worktree에서 `gc --prune=now` 뒤에도 복원된다. v0.7.1이 v0.8.0의 체크포인트를 복원한다. |
 | 4 업데이트 복구·운영 도구 | Provider 없이 실패하는 `recover`, 신호에 건너뛰는 복구, 복구 재진입, 롤백 가능 표시, PID 파일 fsync, 릴리스 워크플로 권한 분리, 페어링 속도 제한, 마스킹, README | 전환의 모든 단계에서 강제 종료한 뒤 `recover` 한 번으로 이전 버전이 돌아온다. 게시 없는 릴리스 워크플로 실행이 성공한다. |
@@ -838,3 +838,22 @@ v0.7.1 전체 검토에서 나온 결함과 구조적 약점을 모두 보완하
 - Git 2.53에서 Daemon과 같은 옵션으로 `git add -A`(임시 인덱스)를 실행하면 저장소 `.git/config`의 `filter.<이름>.clean`이 실행되고, `read-tree -u --reset`은 `smudge`를 실행한다. 프롬프트를 보낼 때마다 도는 체크포인트 캡처가 이 경로다. 전제는 저장소 설정에 필터가 들어 있는 것이며 복제로는 전달되지 않는다.
 - 두 고정 버전의 OpenAPI는 `session.retry.scheduled`, `session.tool.progress`, `session.compaction.*`, `session.usage.updated`, `mcp.status.changed`를 `/api/event`의 구독 값으로 선언한다. 2.2.5 스키마에는 내용 형태가 없다. 압축과 백그라운드 전환 요청은 두 버전에 모두 있다.
 - v0.7.1 웹은 이름 있는 SSE 이벤트를 `addEventListener`로만 받으므로 모르는 이벤트 이름은 전달되지 않는다. 새 이벤트 이름은 Daemon을 먼저 교체한 구간의 v0.7.1 화면에 영향을 주지 않는다. 알려진 이벤트 안의 새 값은 해당하지 않으므로 만들지 않는다.
+
+## v0.8.0 · 검증 기반 확장
+
+뒤 Phase가 고칠 결함을 실제 두 바이너리에서 일으킬 수 있도록 시험 전용 주입 지점을 먼저 만들었다. 모두 `EZ_CODE_TEST_MODEL_CONTROL=1`인 격리 인스턴스에서만 생기고, 운영 인스턴스에서는 Provider 클라이언트의 전송 계층과 경로 목록이 이전과 같다.
+
+- **모델 쪽 실패.** `POST /ipc/test-model/fail`이 시험 모델의 다음 요청 N개를 지정한 상태 코드로 실패시킨다. `GET`은 남은 횟수와 누적 실패 수를, `DELETE`는 남은 횟수를 지운다.
+- **Native 쪽 실패.** `POST /ipc/test-model/native-faults`가 Provider·메서드·경로 정규식에 맞는 Daemon의 Native 요청에 규칙을 건다. `reject`는 Native에 보내지 않고 상태 코드를 돌려주고, `replace`는 Native가 처리한 뒤 상태 코드로 바꾸고, `lose`는 Native가 처리한 뒤 전송 오류로 바꾸고, `delay`는 기다렸다가 그대로 보낸다. 규칙에 맞지 않는 요청과 이벤트 스트림은 버퍼 없이 지나간다.
+- **Native 이벤트 표본.** `GET /ipc/test-model/native-event-samples`가 Daemon 시작 뒤 각 Native가 보낸 이벤트를 종류별 횟수와 마지막 내용으로 돌려준다. 스키마에 형태가 없는 2.2.5의 이벤트를 실제 바이너리에서 확인하는 데 쓴다.
+- **릴리스 전환 중단.** `EZ_CODE_TEST_RELEASE_INTERRUPT=<역할>:<지점>:<KILL|TERM|HUP|INT>`가 격리 루트에서 전환 프로세스를 지정한 지점에서 끝낸다. 지점은 기록 단계(`prepared`, `draining`, `stopping`, `backed-up`, `starting`, `accept`)와 후보 Daemon이 뜬 직후인 `started`다. 기본(운영) 루트에서는 무시한다.
+- **CI.** Go 시험과 Native 스택을 다른 작업으로 나누고, 스택은 두 묶음으로 병렬 실행한다. 병합 전에는 Go와 Native 시험이 한 작업에서 약 16분(한도 30분)이었다.
+
+검증:
+
+- `scripts/test-stack faults`(OpenCode 2.2.5·2.4.3, 시험 모델)가 종료 코드 0이었다. 두 버전 모두 모델이 503을 두 번 돌려주자 `session.retry.scheduled`를 두 번 보내고 세 번째 요청에서 응답을 끝냈다. 이벤트 내용은 두 버전이 같은 형태(`assistantMessageID`, `attempt`, 다음 시도 시각 `at`, `error.status`)였다. `session.usage.updated`도 두 버전 모두 보냈다.
+- Native에 닿지 않은 프롬프트(`reject`)는 영수증이 `uncertain`으로 남고 모델 요청이 늘지 않았다. Native가 받은 뒤 Daemon이 503이나 전송 오류를 본 프롬프트(`replace`, `lose`)는 영수증이 `uncertain`으로 돌아왔고, 모델 요청은 한 번이었으며, 같은 요청을 다시 보내자 `accepted`가 되고 모델 요청은 늘지 않았다. 1.5초 늦은 응답은 `accepted`였다.
+- `scripts/release-smoke`(공개 이전 릴리스 없이)가 종료 코드 0이었다. `stopping` 단계에서 `KILL`로 끝난 전환은 기록이 그 단계로 남았고, `release recover`가 이전 Daemon과 레지스트리, 두 Native 타임라인을 그대로 되돌렸다.
+- `go vet`, `go test -race ./...` 통과.
+
+한계: 주입은 Daemon과 Native 사이의 HTTP 요청, 시험 모델의 응답, 전환 프로세스의 종료만 다룬다. Native 프로세스 내부의 지연이나 부분 기록은 만들지 못한다. `reject` 뒤 세션이 전송 중으로 남는 문제와 `started` 지점에서 끊긴 전환의 복구는 이 Phase에서 고치지 않았고, 재현 수단만 마련했다(Phase 2·4). v0.8.0만 쓰는 데이터를 남긴 뒤 롤백하는 시험은 그런 데이터를 만드는 Phase가 각자 더한다.
