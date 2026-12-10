@@ -35,10 +35,16 @@ export function queueItemView(item: QueueItem, ctx: QueueContext): QueueItemView
     return {
       phase: "sending",
       label: "보내는 중",
-      reason: item.state === "checking" ? "전달 여부를 확인하고 있습니다" : undefined,
+      reason:
+        item.state === "checking"
+          ? "전달 여부를 확인하고 있습니다. 지금 삭제해도 이미 전달된 프롬프트는 취소되지 않습니다."
+          : undefined,
       canResume: false,
+      // Never taken back into the composer: it may already have been sent.
       canEdit: false,
-      canRemove: false,
+      // The Daemon refuses only the row it is dispatching at this moment, so
+      // a row left in either state can always be cleared by the user.
+      canRemove: true,
       canMove: false,
     };
   }
@@ -49,7 +55,9 @@ export function queueItemView(item: QueueItem, ctx: QueueContext): QueueItemView
       reason:
         item.reason === "choices"
           ? "이 세션의 모델이나 Agent 모드를 더 이상 사용할 수 없어 보내지 못했습니다. 모드를 바꾼 뒤 편집해서 다시 보내거나 삭제하세요."
-          : "전달하지 못했습니다. 편집해서 다시 보내거나 삭제하세요.",
+          : item.reason === "workspace"
+            ? "이 세션의 작업 경로를 확인할 수 없어 보내지 못했습니다. 작업 경로 등록을 확인한 뒤 편집해서 다시 보내거나 삭제하세요."
+            : "전달하지 못했습니다. 편집해서 다시 보내거나 삭제하세요.",
       canResume: false,
       canEdit: true,
       canRemove: true,
