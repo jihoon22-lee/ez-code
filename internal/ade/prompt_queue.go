@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,6 +38,10 @@ var (
 	queueStallGrace = 30 * time.Second
 	queueRetryDelay = 2 * time.Second
 )
+
+// queueDrainLimit is how many sessions the drain worker dispatches at once.
+// It stays well under the registry's eight SQLite connections.
+const queueDrainLimit = 4
 
 // The drain worker keeps two facts per row in State.queueUnavailable, next
 // to the catalog times stored under the row ID itself: the row it is
@@ -243,6 +248,24 @@ func (s *State) drainQueue(ctx context.Context) {
 	fallback := time.NewTicker(30 * time.Second)
 	defer fallback.Stop()
 	db := s.registry.db
+	// Sessions drain side by side so that one session or Provider whose
+	// Native does not answer (a send waits up to 30 s, a recovery 20 s) does
+	// not hold back the others. A session has at most one row in flight: a
+	// later pass sees that row claimed and would otherwise recover it while
+	// its send is still running. Shutdown waits for rows in flight, as it
+	// did when they ran on this goroutine.
+	//
+	// A pass that skips a session looks again when that session's row
+	// returns; one that finds no free slot looks again after the retry
+	// delay. Waking on every return would spin while one row hangs.
+	var (
+		mu      sync.Mutex
+		items   sync.WaitGroup
+		flight  = map[string]bool{} // session -> skipped by a pass meanwhile
+		slots   = make(chan struct{}, queueDrainLimit)
+		starved bool
+	)
+	defer items.Wait()
 	s.notifyQueue()
 	sweep := true
 	for {
@@ -272,7 +295,39 @@ func (s *State) drainQueue(ctx context.Context) {
 		}
 		rows.Close()
 		for _, q := range batch {
-			s.drainQueueItem(ctx, db, q)
+			mu.Lock()
+			if _, busy := flight[q.Session]; busy {
+				flight[q.Session] = true
+				mu.Unlock()
+				continue
+			}
+			if len(slots) == cap(slots) {
+				if !starved {
+					starved = true
+					time.AfterFunc(queueRetryDelay, func() {
+						mu.Lock()
+						starved = false
+						mu.Unlock()
+						s.notifyQueue()
+					})
+				}
+				mu.Unlock()
+				continue
+			}
+			flight[q.Session] = false
+			slots <- struct{}{}
+			mu.Unlock()
+			items.Go(func() {
+				s.drainQueueItem(ctx, db, q)
+				mu.Lock()
+				skipped := flight[q.Session]
+				delete(flight, q.Session)
+				<-slots
+				mu.Unlock()
+				if skipped {
+					s.notifyQueue()
+				}
+			})
 		}
 	}
 }

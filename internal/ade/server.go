@@ -227,6 +227,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	s := newState()
+	s.lifetime = ctx
 	defer s.terminals.closeAll()
 	demoDir := ""
 	if testModel {
@@ -912,15 +913,16 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			writeJSON(w, rec)
 			return
 		}
-		s.submitting[row.Key] = true
 		s.mu.Unlock()
+		turn := s.markSubmitting(row.Key)
 		untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
 		if err := p.prompt(ctx, row.Native, in.Text, row.Agent, row.Model); err != nil {
-			s.mu.Lock()
 			if status := nativeStatus(err); status >= 400 && status < 500 {
-				delete(s.submitting, row.Key)
+				s.endSubmitting(row.Key, turn)
+			} else {
+				followed := *p
+				go s.endSubmittingAfterWindow(&followed, row, turn, status != 0)
 			}
-			s.mu.Unlock()
 			nativeError(w, err)
 			return
 		}

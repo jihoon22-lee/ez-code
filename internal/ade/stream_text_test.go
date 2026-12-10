@@ -117,3 +117,112 @@ func TestDeltaPayloadGrowsWithInput(t *testing.T) {
 		t.Fatalf("doubling content produced %d -> %d serialized bytes", short, long)
 	}
 }
+
+// Deltas that arrive while the Native event stream is down are lost. A
+// preview that began before the drop is marked on the drop; a preview that
+// begins after it (the session had no text yet, or a new assistant message
+// started during the gap) has lost its beginning and must be marked too.
+// A run whose start the reconnected stream reports is complete again.
+func TestPreviewStartedAfterAStreamGapIsUnverified(t *testing.T) {
+	s, key := streamFixture()
+	p := s.providers["p"]
+	s.appendLiveText(key, "before", "앞부분")
+	other := "p~other"
+	s.sessions[other] = Session{Key: other, Provider: p.ID, Status: "running"}
+	idle := "p~idle"
+	s.sessions[idle] = Session{Key: idle, Provider: p.ID, Status: "idle"}
+
+	s.setHealth(p, func(h *Health) { h.Stream = false })
+	s.setHealth(p, func(h *Health) { h.Stream = true })
+	if !s.live[key].unverified {
+		t.Fatal("the preview in flight at the drop was not marked")
+	}
+	s.appendLiveText(key, "after", "중간부터")
+	s.appendLiveText(other, "first", "중간부터")
+	for _, k := range []string{key, other} {
+		if preview := s.live[k]; !preview.unverified || !preview.message().Unverified {
+			t.Fatalf("%s: a preview begun after the gap is shown as complete", k)
+		}
+	}
+	var last textDelta
+	_ = json.Unmarshal(s.history[len(s.history)-1].Data, &last)
+	if !last.Unverified {
+		t.Fatalf("the delta does not carry the mark: %+v", last)
+	}
+
+	// A session idle at the drop whose run starts on the connected stream:
+	// its text is whole.
+	s.nativeEvent(context.Background(), p, obj{"type": "session.execution.started", "data": obj{"sessionID": "idle"}})
+	s.appendLiveText(idle, "next", "처음부터")
+	if s.live[idle].unverified {
+		t.Fatal("a run seen from its start was marked unverified")
+	}
+}
+
+// The live text pushed when a session is selected carries the revision it
+// was read at as its event id. It must reach the client in revision order:
+// a delta emitted just after the read and queued ahead of it would be
+// overwritten by the older text, and the id going back makes a reconnect
+// replay events the browser already applied.
+func TestSubscriptionTextPushKeepsRevisionOrder(t *testing.T) {
+	s, key := streamFixture()
+	s.mu.Lock()
+	s.appendLiveText(key, "m", "시작")
+	s.mu.Unlock()
+	client := newSSEClient("tab", false, "", "", true, true, map[string]bool{key: true})
+	s.broker.subscribe(client)
+	stop := make(chan struct{})
+	emitted := make(chan struct{})
+	go func() {
+		defer close(emitted)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			s.mu.Lock()
+			s.appendLiveText(key, "m", "x")
+			s.mu.Unlock()
+		}
+	}()
+	var last uint64
+	var regressed string
+	check := func() {
+		for {
+			select {
+			case ev := <-client.ch:
+				if ev.seq < last && regressed == "" {
+					regressed = fmt.Sprintf("%s id %d after %d", ev.kind, ev.seq, last)
+				}
+				last = max(last, ev.seq)
+			default:
+				return
+			}
+		}
+	}
+	for i := 0; i < 3000 && regressed == ""; i++ {
+		w := httptest.NewRecorder()
+		s.updateEventSubscription(w, httptest.NewRequest("PUT", "/api/events/subscription", strings.NewReader(`{"clientId":"tab","sessions":["`+key+`"]}`)))
+		if w.Code != 204 {
+			t.Fatal(w.Code, w.Body)
+		}
+		check()
+		if client.overflow.Swap(false) {
+			last = 0 // the stream would resync from a snapshot here
+		}
+		if i%500 == 499 {
+			// Keep the preview under its byte cap.
+			s.mu.Lock()
+			delete(s.live, key)
+			s.appendLiveText(key, fmt.Sprint(i), "시작")
+			s.mu.Unlock()
+		}
+	}
+	close(stop)
+	<-emitted
+	check()
+	if regressed != "" {
+		t.Fatalf("pushed text went back in revision order: %s", regressed)
+	}
+}

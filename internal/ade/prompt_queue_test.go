@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -578,5 +579,112 @@ func TestQueueRowsOfAGoneSessionDoNotBlockForever(t *testing.T) {
 	lines = queueBlockerLines(readinessBlockers(t, f.s))
 	if len(lines) != 2 || f.state(t, queueID(4)) != "waiting" {
 		t.Fatalf("an unreachable Provider proved a deletion: %v", lines)
+	}
+}
+
+// One session whose Native does not answer must not hold back another
+// session's queued prompt, and while its own send is in flight no later pass
+// may claim, observe or send that session's row a second time.
+func TestHungSessionDoesNotDelayAnotherSessionsQueue(t *testing.T) {
+	f := newQueueFixture(t)
+	f.native.sessions["s2"] = true
+	other := f.row
+	other.Key, other.Native, other.Title = "native~s2", "s2", "다른 세션"
+	f.s.sessions[other.Key] = other
+
+	var hungWrites atomic.Int32
+	hung, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/session/s1/") {
+			if hungWrites.Add(1) == 1 {
+				close(hung)
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		f.native.serve(w, r)
+	}))
+	defer srv.Close()
+	f.p.address, f.p.client = srv.URL, srv.Client()
+
+	f.insert(t, queueID(0), "waiting")
+	f.insertFor(t, queueID(1), "waiting", other.Key, "proj", "ws")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.s.drainQueue(ctx) }()
+	defer func() { cancel(); <-done; close(release) }()
+
+	waitForRefresh(t, hung)
+	deadline := time.Now().Add(3 * time.Second)
+	for f.state(t, queueID(1)) != "gone" {
+		if time.Now().After(deadline) {
+			t.Fatalf("a hung session held back another session's prompt: %s", f.state(t, queueID(1)))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Later passes see the hung row as "sending"; they must leave it alone.
+	for range 5 {
+		f.s.notifyQueue()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := f.state(t, queueID(0)); got != "sending" || hungWrites.Load() != 1 {
+		t.Fatalf("the row in flight was touched again: state %s, Native writes %d", got, hungWrites.Load())
+	}
+}
+
+// Skipping a session whose row is in flight must not turn into a busy loop:
+// another session's row that makes no progress is looked at again on its
+// own schedule, not every time a pass ends.
+func TestRowInFlightDoesNotSpinTheQueue(t *testing.T) {
+	f := newQueueFixture(t)
+	f.native.sessions["s2"] = true
+	f.native.status = http.StatusGatewayTimeout // s2's send is never confirmed
+	other := f.row
+	other.Key, other.Native = "native~s2", "s2"
+	f.s.sessions[other.Key] = other
+
+	var checks atomic.Int32
+	hung, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/session/s1/"):
+			close(hung)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/session/s2/message/"):
+			checks.Add(1)
+		}
+		f.native.serve(w, r)
+	}))
+	defer srv.Close()
+	f.p.address, f.p.client = srv.URL, srv.Client()
+
+	f.insert(t, queueID(0), "waiting")
+	f.insertFor(t, queueID(1), "waiting", other.Key, "proj", "ws")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.s.drainQueue(ctx) }()
+	defer func() { cancel(); <-done; close(release) }()
+
+	waitForRefresh(t, hung)
+	deadline := time.Now().Add(3 * time.Second)
+	for f.state(t, queueID(1)) != "checking" {
+		if time.Now().After(deadline) {
+			t.Fatalf("s2's row: %s", f.state(t, queueID(1)))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	before := checks.Load()
+	f.s.notifyQueue()
+	time.Sleep(300 * time.Millisecond)
+	if n := checks.Load() - before; n > 2 {
+		t.Fatalf("one wake checked s2's row %d times", n)
 	}
 }

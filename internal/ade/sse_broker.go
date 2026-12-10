@@ -190,9 +190,11 @@ func (s *State) updateEventSubscription(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Push any active live streaming snapshot for newly selected sessions onto the open stream.
+	// Each carries the revision it was read at, so it is queued under s.mu like
+	// every emitted event: a delta emitted in between would otherwise reach the
+	// client ahead of this older text, and the id would go back.
 	s.mu.Lock()
 	rev := s.revision
-	var toPush []wireEvent
 	for _, id := range in.Sessions {
 		if id == "" {
 			continue
@@ -202,12 +204,9 @@ func (s *State) updateEventSubscription(w http.ResponseWriter, r *http.Request) 
 		provider := s.providers[row.Provider]
 		if hasLive && exists && provider != nil && s.health[row.Provider].API {
 			raw, _ := json.Marshal(scopedText{msg.message(), id, provider.epoch})
-			toPush = append(toPush, wireEvent{seq: rev, kind: "text", data: raw})
+			c.enqueue(wireEvent{seq: rev, kind: "text", data: raw})
 		}
 	}
 	s.mu.Unlock()
-	for _, we := range toPush {
-		c.enqueue(we)
-	}
 	w.WriteHeader(http.StatusNoContent)
 }
