@@ -11,7 +11,7 @@ import { When } from "../diagnostics/parts";
 export const PUSH_SECTION_TITLE = "푸시 알림 (이 기기)";
 export const PUSH_SWITCH_LABEL = "이 기기로 푸시 알림 받기";
 export const PUSH_DESCRIPTION =
-  "ez-code 창을 닫아 두어도 응답 필요·작업 완료·작업 실패를 이 기기의 알림으로 받습니다. 알림은 암호화된 채로 브라우저 회사의 푸시 서비스를 거쳐 옵니다.";
+  "ez-code 창을 닫아 두어도 응답 필요·작업 완료·작업 실패·Provider 중단을 이 기기의 알림으로 받습니다. 알림은 암호화된 채로 브라우저 회사의 푸시 서비스를 거쳐 옵니다.";
 export const CONTACT_HELP =
   "푸시 서비스가 문제를 알릴 때 쓰는 연락처로, 비워 두면 보내지 않습니다. Safari·iOS의 푸시 서비스는 연락할 수 있는 mailto: 또는 https: 주소가 없으면 알림을 거절할 수 있으니, 그 기기에서 받으려면 실제 주소를 적으세요.";
 
