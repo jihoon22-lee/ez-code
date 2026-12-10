@@ -74,7 +74,13 @@ func checkManagedRepo(ctx context.Context, dir, common string) error {
 	if err != nil && !gitExit(err, 1) {
 		return err
 	}
-	return nil
+	// A filter of the user's own configuration (Git LFS installed for the
+	// account) is not in the repository's file, and does not run here either.
+	reason, err := gitBlocked(ctx, dir, gitGuard{whole: true})
+	if err == nil && reason != "" {
+		err = errors.New(reason)
+	}
+	return err
 }
 
 // Read the back-reference of an actual linked Worktree in this repository.
@@ -264,7 +270,8 @@ func reviewManaged(ctx context.Context, parent string, work managedWorkspace) (m
 	}
 	branch, branchErr := managedGitAt(ctx, source, "", 1024, "symbolic-ref", "--quiet", "HEAD")
 	status, err := managedGitAt(ctx, source, "", 1<<20, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
-	if err != nil {
+	// Only whether the source has changes matters, and a cut list has some.
+	if err != nil && !errors.Is(err, errGitOutputLimit) {
 		return review, err
 	}
 	sourceRef := strings.TrimSpace(string(branch))

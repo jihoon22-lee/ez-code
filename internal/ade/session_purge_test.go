@@ -128,6 +128,8 @@ func (f *purgeFixture) session(native string) Session {
 	old := "cp_" + fmt.Sprintf("%024x", len(native)*1000+int(native[len(native)-1]))
 	f.exec("INSERT INTO session_checkpoints(id,session,project,workspace,message_id,label,tree_oid,created) VALUES(?,?,?,?,?,?,?,1)", old, row.Key, "old-project", "old-ws", "msg_old", "old", tree)
 	f.git("update-ref", checkpointRefPrefix("old-project", "old-ws", row.Key)+old, tree)
+	f.s.recordCheckpointFailure(row, "msg_failed_"+native, "prompt", "Git 명령이 실패했습니다")
+	f.s.recordMixedRestore(row, old, old, "Git 명령이 실패했습니다")
 
 	tx, err := f.s.registry.db.Begin()
 	if err != nil {

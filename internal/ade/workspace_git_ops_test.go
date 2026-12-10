@@ -151,3 +151,20 @@ func TestBranchSwitchAcceptsExactlyTheListedBranches(t *testing.T) {
 		t.Fatalf("a branch was created for an unlisted name: %s", out)
 	}
 }
+
+// The author lookup reads the user's global identity, so it runs Git outside
+// the hardened wrapper. Reading configuration runs nothing it names.
+func TestGitAuthorIdentityRunsNoRepositoryProgram(t *testing.T) {
+	probes := t.TempDir()
+	marker := filepath.Join(probes, "ran")
+	dir := checkoutFixture(t)
+	fixtureGit(t, dir, "config", "core.fsmonitor", writeProbe(t, probes, "fsmonitor", marker))
+	fixtureGit(t, dir, "config", "core.hooksPath", probes)
+	writeProbe(t, probes, "reference-transaction", marker)
+	if name, email := gitAuthorIdentity(t.Context(), dir); name != "Test" || email != "test@example.invalid" {
+		t.Fatalf("identity = %q <%s>", name, email)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the author lookup ran a program the repository's configuration names")
+	}
+}

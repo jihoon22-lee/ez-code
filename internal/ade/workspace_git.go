@@ -28,6 +28,9 @@ const (
 	gitBlobLimit    = 512 << 10
 	gitDiffLimit    = 768 << 10
 	gitReadTimeout  = 8 * time.Second
+	// A program Git started can outlive it holding the output pipe. This is
+	// how long its output is waited for once Git itself is gone.
+	gitWaitDelay = time.Second
 )
 
 var errGitOutputLimit = errors.New("git output exceeded read limit")
@@ -67,10 +70,16 @@ type gitWorkspace struct {
 	head   string
 }
 
+// boundedGitOutput keeps the first `left` bytes a command prints. The buffer
+// is a field, not embedded: an embedded bytes.Buffer brings its ReadFrom, which
+// io.Copy prefers to Write, and nothing would be bounded.
 type boundedGitOutput struct {
-	bytes.Buffer
+	buffer    bytes.Buffer
 	left      int
 	truncated bool
+	// drain reads on past the limit. Without it the command is stopped
+	// there, which a command that changes the repository must not be.
+	drain bool
 }
 
 func (b *boundedGitOutput) Write(p []byte) (int, error) {
@@ -79,12 +88,33 @@ func (b *boundedGitOutput) Write(p []byte) (int, error) {
 		n = b.left
 		b.truncated = true
 	}
-	_, _ = b.Buffer.Write(p[:n])
+	_, _ = b.buffer.Write(p[:n])
 	b.left -= n
-	if b.truncated {
+	if b.truncated && !b.drain {
 		return n, errGitOutputLimit
 	}
-	return n, nil
+	return len(p), nil
+}
+
+func (b *boundedGitOutput) Bytes() []byte  { return b.buffer.Bytes() }
+func (b *boundedGitOutput) String() string { return b.buffer.String() }
+
+// gitChangesState reports whether the command writes to the repository or
+// the working tree. Its output is a report nobody reads; more of it than
+// the limit is neither an error nor a reason to stop the command half-way.
+func gitChangesState(args []string) bool {
+	i := gitSubcommand(args)
+	if i >= len(args) {
+		return false
+	}
+	switch args[i] {
+	case "stash":
+		return i+1 >= len(args) || args[i+1] != "list" && args[i+1] != "show"
+	case "add", "rm", "reset", "commit", "switch", "checkout", "clean", "apply", "merge",
+		"update-index", "update-ref", "read-tree", "worktree", "init":
+		return true
+	}
+	return false
 }
 
 func readGit(ctx context.Context, dir string, limit int, args ...string) ([]byte, error) {
@@ -95,30 +125,47 @@ func gitCommand(ctx context.Context, dir string, limit int, extraEnv []string, a
 }
 func gitCommandInput(ctx context.Context, dir string, limit int, extraEnv []string, input io.Reader, args ...string) ([]byte, error) {
 	options := []string{
-		"--no-optional-locks", "--literal-pathspecs",
+		"--no-optional-locks", "--literal-pathspecs", "--no-pager",
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
 		"-c", "core.attributesFile=/dev/null", "-c", "core.untrackedCache=false",
 		"-c", "core.excludesFile=/dev/null",
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(options, args...)...)
-	cmd.Dir = dir
-	cmd.Stdin = input
-	cmd.Env = []string{
+	env := []string{
 		"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C",
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=",
+		// No command here opens an editor. One that tried would stop.
+		"GIT_EDITOR=false",
 	}
-	cmd.Env = append(cmd.Env, extraEnv...)
+	env = append(env, extraEnv...)
 	if slices.Contains(args, "--no-index") {
-		cmd.Env = append(cmd.Env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
+		env = append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	}
-	output := &boundedGitOutput{left: limit}
+	// The programs the repository's configuration names are taken away
+	// before every command: see git_programs.go.
+	overrides, err := localGitOverrides(ctx, dir, env, args)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(options, withoutPrograms(args)...)...)
+	cmd.Dir = dir
+	cmd.Stdin = input
+	cmd.Env = append(env, overrides...)
+	cmd.WaitDelay = gitWaitDelay
+	output := &boundedGitOutput{left: limit, drain: gitChangesState(args)}
 	cmd.Stdout = output
-	err := cmd.Run()
-	if output.truncated {
+	// Killing Git at the deadline leaves a program it started holding the
+	// output pipe; WaitDelay stops waiting for it soon after, so the caller
+	// and any lock it holds are released.
+	err = cmd.Run()
+	if output.truncated && !output.drain {
 		return output.Bytes(), errGitOutputLimit
 	}
 	return output.Bytes(), err
+}
+
+func (g gitWorkspace) gitInput(ctx context.Context, limit int, input io.Reader, args ...string) ([]byte, error) {
+	return gitCommandInput(ctx, fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), g.root.Fd()), limit, nil, input, args...)
 }
 
 func (g gitWorkspace) git(ctx context.Context, limit int, args ...string) ([]byte, error) {
@@ -554,6 +601,9 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if approved.Action == "stage" {
+				if reason, err := g.blocked(ctx, gitGuard{}, path); gitRefused(w, reason, err) {
+					return
+				}
 				err = g.stagePath(ctx, path)
 			} else {
 				err = g.unstagePath(ctx, path)
@@ -603,6 +653,12 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 	diff.Staged = side == "staged"
 	diff.Reviewed = g.reviewToken(workspace.ID, diff)
 	if r.Method == http.MethodPost {
+		if side == "unstaged" {
+			// Staging takes content from the working tree, unfiltered.
+			if reason, err := g.blocked(ctx, gitGuard{}, path); gitRefused(w, reason, err) {
+				return
+			}
+		}
 		if err := g.applyReviewed(ctx, workspace.ID, diff, approved.Reviewed); err != nil {
 			http.Error(w, "변경 내용이나 Git 인덱스가 바뀌었습니다. Diff를 다시 확인하세요.", 409)
 			return

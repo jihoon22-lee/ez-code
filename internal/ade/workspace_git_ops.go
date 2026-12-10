@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -138,6 +139,10 @@ func readWorkspaceGitBranchUncached(dir string) string {
 
 func (g gitWorkspace) branches(ctx context.Context) []string {
 	out, err := g.git(ctx, 64<<10, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+	if errors.Is(err, errGitOutputLimit) {
+		// The most recently committed branches fit; a cut name is dropped.
+		out, err = out[:bytes.LastIndexByte(out, '\n')+1], nil
+	}
 	if err != nil {
 		return nil
 	}
@@ -189,6 +194,49 @@ func (g gitWorkspace) unstagePath(ctx context.Context, path string) error {
 	}
 	_, err := g.git(ctx, 16<<10, "reset", "-q", "HEAD", "--", path)
 	return err
+}
+
+// withinPrefix reports whether every path of a NUL-separated list, relative
+// to the repository's top, lies in the Workspace's folder.
+func (g gitWorkspace) withinPrefix(list []byte) bool {
+	for _, path := range strings.Split(strings.TrimSuffix(string(list), "\x00"), "\x00") {
+		if path != "" && !strings.HasPrefix(path, g.prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+// stagedOutside reports whether the index holds a change outside the
+// Workspace's folder. A commit takes the whole index, so in a sub-folder
+// Workspace it would also commit what was staged elsewhere in the repository.
+func (g gitWorkspace) stagedOutside(ctx context.Context) (bool, error) {
+	if g.prefix == "" {
+		return false, nil
+	}
+	// Without --relative the names are the repository's, whatever the cwd.
+	out, err := g.git(ctx, 1<<20, "diff", "--cached", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv")
+	if err != nil {
+		return false, err
+	}
+	return !g.withinPrefix(out), nil
+}
+
+// stashWithin reports whether applying or dropping the stash ref ("" is the
+// latest) changes only the Workspace's folder. Stashes belong to the whole
+// repository, so a sub-folder Workspace lists those made elsewhere too.
+func (g gitWorkspace) stashWithin(ctx context.Context, ref string) (bool, error) {
+	if g.prefix == "" {
+		return true, nil
+	}
+	if ref == "" {
+		ref = "stash@{0}"
+	}
+	out, err := g.git(ctx, 1<<20, "stash", "show", "--include-untracked", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", ref)
+	if err != nil {
+		return false, err
+	}
+	return g.withinPrefix(out), nil
 }
 
 func gitAuthorIdentity(ctx context.Context, dir string) (string, string) {
@@ -259,12 +307,17 @@ func (s *State) gitStageAll(w http.ResponseWriter, r *http.Request) {
 		gitUnavailable(w, err)
 		return
 	}
+	// "." is the Workspace's folder: without it `add -A` and `reset` act on
+	// the whole repository when the Workspace is one of its sub-folders.
 	if in.Action == "stage" {
-		_, err = g.git(ctx, 16<<10, "add", "-A")
+		if reason, err := g.blocked(ctx, gitGuard{}); gitRefused(w, reason, err) {
+			return
+		}
+		_, err = g.git(ctx, 16<<10, "add", "-A", "--", ".")
 	} else if g.head == "" {
 		_, err = g.git(ctx, 16<<10, "rm", "-r", "--cached", "-q", ".")
 	} else {
-		_, err = g.git(ctx, 16<<10, "reset", "-q", "HEAD")
+		_, err = g.git(ctx, 16<<10, "reset", "-q", "HEAD", "--", ".")
 	}
 	if err != nil {
 		http.Error(w, "스테이징을 변경하지 못했습니다.", http.StatusBadGateway)
@@ -304,9 +357,24 @@ func (s *State) gitCommit(w http.ResponseWriter, r *http.Request) {
 		gitUnavailable(w, err)
 		return
 	}
+	// Every command here pins commit.gpgSign off. A commit the repository or
+	// the user wants signed is refused, not made without its signature.
+	drivers, err := readGitDrivers(ctx, workspaceFDPath(root))
+	reason := ""
+	if drivers.signing {
+		reason = gitSigningReason
+	}
+	if gitRefused(w, reason, err) {
+		return
+	}
+	if outside, err := g.stagedOutside(ctx); err != nil {
+		gitUnavailable(w, err)
+		return
+	} else if outside {
+		http.Error(w, "작업 경로 밖에 스테이징된 변경이 있어 커밋하지 않았습니다. 저장소 루트에서 확인하세요.", http.StatusConflict)
+		return
+	}
 	authorName, authorEmail := gitAuthorIdentity(ctx, workspace.Directory)
-	dir := "/proc/self/fd/" + strings.TrimSpace(strings.TrimPrefix(root.Name(), "/"))
-	_ = dir
 	extraEnv := []string{
 		"GIT_AUTHOR_NAME=" + authorName,
 		"GIT_AUTHOR_EMAIL=" + authorEmail,
@@ -380,6 +448,12 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "브랜치를 찾을 수 없습니다. 목록을 새로고침한 뒤 다시 선택하세요.", http.StatusNotFound)
 		return
 	}
+	if !in.Create {
+		// A new branch starts at HEAD and writes no file.
+		if reason, err := g.blocked(ctx, gitGuard{whole: true}); gitRefused(w, reason, err) {
+			return
+		}
+	}
 	if _, err := g.git(ctx, 16<<10, args...); err != nil {
 		http.Error(w, "브랜치를 전환하지 못했습니다. 커밋되지 않은 변경을 확인하세요.", http.StatusConflict)
 		return
@@ -429,6 +503,9 @@ func (s *State) gitDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := tracked[in.Path]; ok {
+		if reason, err := g.blocked(ctx, gitGuard{}, in.Path); gitRefused(w, reason, err) {
+			return
+		}
 		if _, err := g.git(ctx, 16<<10, "checkout", "--", in.Path); err != nil {
 			http.Error(w, "변경 사항을 되돌리지 못했습니다.", http.StatusConflict)
 			return
@@ -485,7 +562,7 @@ func (s *State) gitCommitDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	const maxCommitDiff = 256 << 10
 	out, err := g.git(ctx, maxCommitDiff+1, "show", "--stat", "--patch", "--no-color", "--no-ext-diff", hash)
-	if err != nil {
+	if err != nil && !errors.Is(err, errGitOutputLimit) {
 		http.Error(w, "커밋 정보를 조회할 수 없습니다.", http.StatusNotFound)
 		return
 	}
@@ -543,6 +620,13 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !available {
 		gitUnavailable(w, err)
 		return
+	}
+	if in.Action != "unstage" {
+		// The patch was made from unfiltered content. Unstaging moves what
+		// the index already holds and needs no filter.
+		if reason, err := g.blocked(ctx, gitGuard{whole: true}); gitRefused(w, reason, err) {
+			return
+		}
 	}
 	file, err := os.CreateTemp("", "ez-hunk-*.patch")
 	if err != nil {
@@ -708,20 +792,21 @@ func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
 // through GIT_CONFIG_COUNT. They are read after the repository's file and
 // are inherited by every git a child (gh) starts.
 //
-// Not covered: settings whose names the repository chooses or that run no
-// program here. A filter or merge driver named by .gitattributes still runs
-// when a pull checks files out, and the remote URL, url.*.insteadOf and
-// http.* (proxy, sslVerify, extraHeader) still decide where a command
-// connects and what it sends. Hooks are off for the user's own hooks too,
-// so a Git LFS pre-push hook does not upload objects from here.
+// Not covered: settings that run no program here. The remote URL,
+// url.*.insteadOf and http.* (proxy, sslVerify, extraHeader) still decide
+// where a command connects and what it sends. Hooks are off for the user's
+// own hooks too, so a Git LFS pre-push hook does not upload objects from
+// here. A filter the user's own configuration defines still runs when a pull
+// checks files out; one that only the repository defines does not, and the
+// pull is refused when a path uses it (see gitWorkspace.blocked).
 
-// remoteGitPrograms are the single-valued settings naming a program Git may
-// run during fetch, pull or push. Each is pinned to the user's value, or to
-// Git's built-in default when the user has none. core.alternateRefsCommand
+// gitPrograms are the single-valued settings naming a program Git may run.
+// Each is pinned to the user's value, or to Git's built-in default when the
+// user has none or the command reads no configuration of the user. core.alternateRefsCommand
 // has no value that means "unset": without a user setting it lists no
 // alternate tips, which only costs a repository with alternates some
 // negotiation.
-var remoteGitPrograms = []struct {
+var gitPrograms = []struct {
 	key      string
 	synonyms []string
 	fallback string
@@ -735,68 +820,16 @@ var remoteGitPrograms = []struct {
 	{"gpg.ssh.defaultKeyCommand", nil, ""},
 }
 
-type gitConfigEntry struct{ scope, key, value string }
-
-// readGitConfigScopes lists the configuration Git would use in dir with the
-// scope each value comes from. Listing runs nothing the configuration names.
-func readGitConfigScopes(ctx context.Context, git, dir string, env []string) ([]gitConfigEntry, error) {
-	cmd := exec.CommandContext(ctx, git, "config", "--show-scope", "--includes", "-z", "--list")
-	cmd.Dir = dir
-	cmd.Env = env
-	output := &boundedGitOutput{left: 1 << 20}
-	cmd.Stdout = output
-	if err := cmd.Run(); err != nil || output.truncated {
-		return nil, errors.New("cannot read Git configuration")
-	}
-	// Each entry is "scope NUL key LF value NUL"; a key without "=" has no LF.
-	fields := strings.Split(output.String(), "\x00")
-	var entries []gitConfigEntry
-	for i := 0; i+1 < len(fields); i += 2 {
-		key, value, _ := strings.Cut(fields[i+1], "\n")
-		entries = append(entries, gitConfigEntry{fields[i], key, value})
-	}
-	return entries, nil
-}
-
 // repositoryConfigOverrides returns the GIT_CONFIG_* environment that takes
-// hooks, the filesystem monitor, program settings and credential helpers
-// away from the repository's own configuration while keeping the user's.
-// git is the program the command will run and env its environment.
+// hooks, the filesystem monitor, program settings, drivers and credential
+// helpers away from the repository's own configuration while keeping the
+// user's. git is the program the command will run and env its environment.
 func repositoryConfigOverrides(ctx context.Context, git, dir string, env []string) ([]string, error) {
 	entries, err := readGitConfigScopes(ctx, git, dir, env)
 	if err != nil {
 		return nil, err
 	}
-	var own []gitConfigEntry
-	for _, entry := range entries {
-		if entry.scope == "system" || entry.scope == "global" {
-			own = append(own, entry)
-		}
-	}
-	pairs := [][2]string{{"core.hooksPath", "/dev/null"}, {"core.fsmonitor", "false"}}
-	for _, program := range remoteGitPrograms {
-		value := program.fallback
-		for _, entry := range own {
-			if strings.EqualFold(entry.key, program.key) || slices.ContainsFunc(program.synonyms, func(name string) bool { return strings.EqualFold(entry.key, name) }) {
-				value = entry.value
-			}
-		}
-		pairs = append(pairs, [2]string{program.key, value})
-	}
-	// An empty helper clears the list built so far, including helpers the
-	// repository scoped to a URL. The user's helpers follow in their order,
-	// with their own resets and URL scopes.
-	pairs = append(pairs, [2]string{"credential.helper", ""})
-	for _, entry := range own {
-		section, name, ok := cutLast(entry.key, ".")
-		if ok && strings.EqualFold(name, "helper") && (strings.EqualFold(section, "credential") || len(section) > len("credential.") && strings.EqualFold(section[:len("credential.")], "credential.")) {
-			pairs = append(pairs, [2]string{entry.key, entry.value})
-		}
-	}
-	out := []string{"GIT_CONFIG_COUNT=" + itoa(len(pairs))}
-	for i, pair := range pairs {
-		out = append(out, "GIT_CONFIG_KEY_"+itoa(i)+"="+pair[0], "GIT_CONFIG_VALUE_"+itoa(i)+"="+pair[1])
-	}
+	out := gitConfigEnv(gitProgramPairs(entries, false))
 	// A Git older than 2.31 ignores GIT_CONFIG_COUNT without a word. Ask the
 	// same program, in the same place, what it will use before trusting it.
 	probe := exec.CommandContext(ctx, git, "config", "--get", "core.hooksPath")
@@ -894,6 +927,11 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		gitUnavailable(w, err)
 		return
 	}
+	if in.Action == "pull" {
+		if reason, err := gitBlocked(ctx, workspaceFDPath(root), gitGuard{remote: true, whole: true}); gitRefused(w, reason, err) {
+			return
+		}
+	}
 	env, err := remoteGitEnv(ctx, workspace.Directory)
 	if err != nil {
 		http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
@@ -909,6 +947,7 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--no-optional-locks"}, args...)...)
 	cmd.Dir = workspace.Directory
 	cmd.Env = env
+	cmd.WaitDelay = gitWaitDelay // ssh or a credential helper may outlive a killed Git.
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -967,6 +1006,9 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 	switch in.Action {
 	case "list":
 		out, err := g.git(ctx, 64<<10, "stash", "list", "--format=%gd%x1f%gs%x1f%ar")
+		if errors.Is(err, errGitOutputLimit) {
+			out, err = out[:bytes.LastIndexByte(out, '\n')+1], nil
+		}
 		if err != nil {
 			writeJSON(w, obj{"items": []obj{}})
 			return
@@ -984,6 +1026,10 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, obj{"items": items})
 		return
 	case "push":
+		// A stash of a sub-folder Workspace holds only that folder.
+		if reason, err := g.blocked(ctx, gitGuard{}); gitRefused(w, reason, err) {
+			return
+		}
 		authorName, authorEmail := gitAuthorIdentity(ctx, workspace.Directory)
 		extraEnv := []string{
 			"GIT_AUTHOR_NAME=" + authorName,
@@ -995,14 +1041,39 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 		if msg := strings.TrimSpace(in.Message); msg != "" {
 			args = append(args, "-m", msg)
 		}
-		if _, err := gitCommand(ctx, workspaceFDPath(root), 32<<10, extraEnv, args...); err != nil {
+		dir := workspaceFDPath(root)
+		if g.prefix != "" {
+			// Only the Workspace's folder. Stash hands its pathspec to Git
+			// commands that run at the repository's top, so from a sub-folder
+			// "." would mean the whole repository: name the folder from there.
+			cdup, err := g.git(ctx, 4096, "rev-parse", "--show-cdup")
+			if err != nil {
+				http.Error(w, "스태시 저장에 실패했습니다.", http.StatusConflict)
+				return
+			}
+			dir += "/" + strings.TrimSuffix(string(cdup), "\n")
+			args = append(args, "--", g.prefix)
+		}
+		if _, err := gitCommand(ctx, dir, 32<<10, extraEnv, args...); err != nil {
 			http.Error(w, "스태시 저장에 실패했습니다.", http.StatusConflict)
 			return
 		}
 	case "pop", "apply", "drop":
+		if in.Action != "drop" {
+			if reason, err := g.blocked(ctx, gitGuard{merge: true}); gitRefused(w, reason, err) {
+				return
+			}
+		}
 		args := []string{"stash", in.Action}
 		if in.Ref != "" {
 			args = append(args, in.Ref)
+		}
+		if within, err := g.stashWithin(ctx, in.Ref); err != nil {
+			http.Error(w, "스태시를 확인할 수 없습니다. 목록을 새로고침한 뒤 다시 시도하세요.", http.StatusConflict)
+			return
+		} else if !within {
+			http.Error(w, "이 스태시는 작업 경로 밖의 파일을 바꿉니다. 저장소 루트에서 처리하세요.", http.StatusConflict)
+			return
 		}
 		if _, err := g.git(ctx, 32<<10, args...); err != nil {
 			http.Error(w, "스태시 작업에 실패했습니다. 충돌 여부를 확인하세요.", http.StatusConflict)

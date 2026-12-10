@@ -280,6 +280,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err := s.recoverCheckpointRefs(ctx); err != nil {
 		return err
 	}
+	s.managedTrees.recoverReservations(ctx)
 	if s.watcher != nil {
 		s.watcher.sync(projects)
 	}

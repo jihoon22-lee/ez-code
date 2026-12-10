@@ -221,3 +221,106 @@ func (f managedFixture) projectID() string {
 	}
 	return ""
 }
+
+// leftReservation stands for a create an earlier Daemon did not finish: the
+// row is still `creating` and `git worktree add` made the directory.
+func (f managedFixture) leftReservation(t *testing.T, n int) (string, string) {
+	t.Helper()
+	head, err := managedOID(t.Context(), f.repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := managedRequestID(n)
+	if _, err := f.state.registry.db.Exec("INSERT INTO managed_worktrees(id,project,source,base,ref,common,status,verified_source) VALUES(?,?,?,?,?,?,'creating',1)",
+		id, f.projectID(), f.ws.ID, head, "refs/heads/main", commonGitDirectory(f.repo)); err != nil {
+		t.Fatal(err)
+	}
+	dir := managedDir(id, false)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lifecycleGit(t, "-C", f.repo, "worktree", "add", "-q", "--detach", dir, head)
+	return id, dir
+}
+
+// At startup, a reservation of an earlier Daemon whose directory is only
+// the start of its own checkout is reclaimed; one whose directory holds
+// anything else is kept with its files.
+func TestStartupReclaimsHalfMadeManagedWorktrees(t *testing.T) {
+	f := newManagedFixture(t)
+	// Stopped part-way through the checkout: a file is not written yet.
+	half, halfDir := f.leftReservation(t, 1)
+	if err := os.Remove(filepath.Join(halfDir, "code.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// Complete checkout, never registered.
+	whole, wholeDir := f.leftReservation(t, 2)
+	// Someone worked in this one: it must stay.
+	worked, workedDir := f.leftReservation(t, 3)
+	if err := os.WriteFile(filepath.Join(workedDir, "mine.txt"), []byte("user work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edited, editedDir := f.leftReservation(t, 4)
+	if err := os.WriteFile(filepath.Join(editedDir, "code.txt"), []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Only the directory was made.
+	empty := managedRequestID(5)
+	if _, err := f.state.registry.db.Exec("INSERT INTO managed_worktrees(id,project,source,base,ref,common,status,verified_source) SELECT ?,project,source,base,ref,common,status,1 FROM managed_worktrees WHERE id=?", empty, half); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(managedDir(empty, false), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	f.state.managedTrees.recoverReservations(t.Context())
+
+	rows := f.rows(t)
+	for _, id := range []string{half, whole, empty} {
+		if _, kept := rows[id]; kept {
+			t.Fatalf("reservation %s of an earlier Daemon was not reclaimed: %v", id, rows)
+		}
+		if _, err := os.Lstat(managedDir(id, false)); !os.IsNotExist(err) {
+			t.Fatalf("the reclaimed reservation %s left its directory: %v", id, err)
+		}
+	}
+	for _, id := range []string{worked, edited} {
+		if rows[id] != "creating" {
+			t.Fatalf("a reservation whose directory holds other files was dropped: %v", rows)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(workedDir, "mine.txt")); err != nil || string(data) != "user work\n" {
+		t.Fatalf("user work in a kept reservation: %q %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(editedDir, "code.txt")); err != nil || string(data) != "edited\n" {
+		t.Fatalf("user edit in a kept reservation: %q %v", data, err)
+	}
+	list := fixtureGitOutput(t, f.repo, "worktree", "list", "--porcelain")
+	if strings.Contains(list, halfDir) || strings.Contains(list, wholeDir) || !strings.Contains(list, workedDir) {
+		t.Fatalf("worktrees after recovery:\n%s", list)
+	}
+}
+
+// A create that registered its Workspace and stopped before recording it is
+// finished at startup instead of being removed.
+func TestStartupFinishesARegisteredManagedWorktree(t *testing.T) {
+	f := newManagedFixture(t)
+	id, dir := f.leftReservation(t, 1)
+	updated, err := f.state.registry.attachWorkspace(f.projectID(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.state.projects[updated.ID] = updated
+	f.state.managedTrees.recoverReservations(t.Context())
+	var child, status string
+	if err := f.state.registry.db.QueryRow("SELECT child,status FROM managed_worktrees WHERE id=?", id).Scan(&child, &status); err != nil {
+		t.Fatal(err)
+	}
+	ws, _ := updated.workspace(child)
+	if status != "ready" || ws.Directory != dir {
+		t.Fatalf("registered reservation after startup: status %q child %q", status, child)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "code.txt")); err != nil {
+		t.Fatalf("the registered worktree lost its checkout: %v", err)
+	}
+}

@@ -86,10 +86,14 @@ WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,
 
 // Only Git worktree roots with the same canonical common Git directory and inode
 // share a logical project. Separate clones and plain directories remain independent.
+//
+// Callers hold a project lock or a registry transaction, so a Git that hangs
+// (a lock or a stalled filesystem) gives up after gitReadTimeout and the
+// directory counts as no repository.
 func commonGitDirectory(dir string) string {
-	cmd := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "LANG=C.UTF-8"}
-	out, err := cmd.Output()
+	ctx, cancel := context.WithTimeout(context.Background(), gitReadTimeout)
+	defer cancel()
+	out, err := readGit(ctx, dir, 16<<10, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
 	if err != nil {
 		return ""
 	}
@@ -567,8 +571,11 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 	}
 	if _, err = os.Lstat(dest); !os.IsNotExist(err) {
 		if real, e := filepath.EvalSymlinks(dest); e == nil && real == dest {
-			cmd := exec.Command("git", "-C", dest, "config", "--local", "--get", "remote.origin.url")
-			if out, e := cmd.Output(); e == nil && strings.TrimSpace(string(out)) == "https://github.com/"+name+".git" {
+			// Bounded: cloneMu is held, and a hung Git would stop every clone.
+			check, cancel := context.WithTimeout(ctx, gitReadTimeout)
+			out, e := readGit(check, dest, 4096, "config", "--local", "--get", "remote.origin.url")
+			cancel()
+			if e == nil && strings.TrimSpace(string(out)) == "https://github.com/"+name+".git" {
 				return r.register(token()[:24], dest, name)
 			}
 		}

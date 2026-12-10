@@ -1,8 +1,12 @@
 package ade
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -244,4 +248,97 @@ func TestCheckpointRestoreKeepsIgnoredFileThatTheCheckpointOverwrites(t *testing
 	if got, ignore := f.read("local.env"), f.read(".gitignore"); got != "edited by hand\n" || ignore != "local.env\n" {
 		t.Fatalf("after undo local.env = %q, .gitignore = %q", got, ignore)
 	}
+}
+
+// A capture that fails leaves no checkpoint for the turn. The list says so
+// for that turn instead of leaving the user to find nothing there.
+func TestFailedCheckpointCaptureIsListedWithItsReason(t *testing.T) {
+	f := newCheckpointFixture(t)
+	f.write("ok.txt", "fine\n")
+	first := f.checkpoint("msg_1", "first prompt")
+	// Git cannot read this new file, so `git add -A` into the snapshot fails.
+	f.write("secret.txt", "unreadable\n")
+	if err := os.Chmod(filepath.Join(f.dir, "secret.txt"), 0); err != nil {
+		t.Fatal(err)
+	}
+	f.s.recordTurnCheckpoint(t.Context(), f.row, "msg_2", "second prompt")
+	var stored int
+	if err := f.s.registry.db.QueryRow("SELECT count(*) FROM session_checkpoints WHERE message_id='msg_2'").Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("checkpoint rows for the failed capture = %d, %v", stored, err)
+	}
+	list := f.list(http.StatusOK)
+	if len(list) != 2 || list[1].ID != first || list[1].Unavailable != "" {
+		t.Fatalf("list = %+v, want the failure and then the first checkpoint", list)
+	}
+	failed := list[0]
+	if failed.MessageID != "msg_2" || failed.Label != "second prompt" || failed.TreeOID != "" ||
+		!strings.HasPrefix(failed.Unavailable, "체크포인트를 저장하지 못했습니다: ") || failed.ID == "" || failed.ID == first {
+		t.Fatalf("failed capture is listed as %+v", failed)
+	}
+	// The entry is a report, not something to restore.
+	f.restore(failed.ID, http.StatusNotFound)
+}
+
+// A restore that fails part-way and cannot be put back leaves a working tree
+// that is neither state. The answer says so and names the pre-restore
+// snapshot, which still brings the user's state back.
+func TestCheckpointRestoreThatCannotBePutBackNamesTheSafetySnapshot(t *testing.T) {
+	f, checkpoint, _ := restorableFixture(t)
+	byHand := f.handEdits()
+	real := restoreCheckpointTree
+	t.Cleanup(func() { restoreCheckpointTree = real })
+	calls := 0
+	restoreCheckpointTree = func(ctx context.Context, dir, tree string, includeTracked bool) error {
+		calls++
+		if calls == 1 {
+			// The target is written, then Git fails: the tree is changed.
+			if err := real(ctx, dir, tree, includeTracked); err != nil {
+				return err
+			}
+			return errors.New("injected restore failure")
+		}
+		return errors.New("injected revert failure")
+	}
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/sessions/"+f.row.Key+"/checkpoints/"+checkpoint+"/restore", nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("restore = %d: %s", rec.Code, rec.Body)
+	}
+	var answer struct {
+		Message string `json:"message"`
+		Undo    string `json:"undo"`
+		Mixed   bool   `json:"mixed"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("the double failure is not reported with the snapshot to recover from: %v: %s", err, rec.Body)
+	}
+	rows := preRestoreRows(f)
+	if len(rows) != 1 || answer.Undo != rows[0].ID || !answer.Mixed ||
+		!strings.Contains(answer.Message, "섞여") || !strings.Contains(answer.Message, rows[0].ID) {
+		t.Fatalf("answer = %+v, pre-restore rows = %+v", answer, rows)
+	}
+	// The list keeps saying so after the answer is gone, until a restore succeeds.
+	if got := restoreFailureOf(f); got == nil || got["undo"] != answer.Undo || got["checkpoint"] != checkpoint ||
+		!strings.Contains(got["message"].(string), "섞여") {
+		t.Fatalf("listed restore failure = %v", got)
+	}
+	restoreCheckpointTree = real
+	f.restore(answer.Undo, http.StatusOK)
+	f.expect("after recovering from the safety snapshot", byHand)
+	if got := restoreFailureOf(f); got != nil {
+		t.Fatalf("a successful restore left the failure listed: %v", got)
+	}
+}
+
+func restoreFailureOf(f *checkpointFixture) map[string]any {
+	f.t.Helper()
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/sessions/"+f.row.Key+"/checkpoints", nil))
+	var out struct {
+		RestoreFailure map[string]any `json:"restoreFailure"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		f.t.Fatalf("checkpoint list = %d: %s", rec.Code, rec.Body)
+	}
+	return out.RestoreFailure
 }
