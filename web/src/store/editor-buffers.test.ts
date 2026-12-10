@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createEditorBuffers, EDITOR_ENTRY_LIMIT, type EditorFile } from "./editor-buffers";
+import { createEditorBuffers, EDITOR_ENTRY_LIMIT, unsavedLossNotice, type EditorFile } from "./editor-buffers";
 
 function file(path: string, content: string, etag = "e1"): EditorFile {
   return { path, content, size: content.length, etag };
@@ -111,5 +111,42 @@ describe("editor buffers", () => {
     // An empty or not-yet-loaded projects list never drops unsaved work.
     b.retain([]);
     expect(b.dirty()).toEqual([{ workspace: "kept", path: "a.txt" }]);
+  });
+});
+
+describe("unsavedLossNotice", () => {
+  const dirty = [
+    { workspace: "w1", path: "src/a.ts" },
+    { workspace: "w2", path: "README.md" },
+    { workspace: "other", path: "x.go" },
+  ];
+
+  it("names the unsaved files of the workspaces being unregistered or detached", () => {
+    expect(unsavedLossNotice(dirty, ["w1", "w2"])).toBe("저장하지 않은 편집 내용이 사라집니다: src/a.ts, README.md");
+    expect(unsavedLossNotice(dirty, ["w2"])).toBe("저장하지 않은 편집 내용이 사라집니다: README.md");
+  });
+
+  it("says nothing when those workspaces have no unsaved buffer", () => {
+    expect(unsavedLossNotice(dirty, ["w3"])).toBe("");
+    expect(unsavedLossNotice([], ["w1"])).toBe("");
+    expect(unsavedLossNotice(dirty, [])).toBe("");
+  });
+
+  it("adds the workspace when a label is given, so the same path in two worktrees is told apart", () => {
+    const both = [
+      { workspace: "w1", path: "a.ts" },
+      { workspace: "w2", path: "a.ts" },
+    ];
+    const label = (id: string) => (id === "w1" ? "main" : "feature");
+    expect(unsavedLossNotice(both, ["w1", "w2"], label)).toBe("저장하지 않은 편집 내용이 사라집니다: a.ts (main), a.ts (feature)");
+  });
+
+  it("follows the live buffers", () => {
+    const b = createEditorBuffers();
+    b.select("w1", "a.txt");
+    b.loaded("w1", file("a.txt", "x"));
+    expect(unsavedLossNotice(b.dirty(), ["w1"])).toBe("");
+    b.edit("w1", "a.txt", "y");
+    expect(unsavedLossNotice(b.dirty(), ["w1"])).toContain("a.txt");
   });
 });
