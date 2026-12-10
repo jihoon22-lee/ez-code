@@ -44,6 +44,7 @@ const ProviderManagerView = lazy(() =>
 );
 const UsageView = lazy(() => import("./usage/UsageView").then((m) => ({ default: m.UsageView })));
 const DiagnosticsView = lazy(() => import("./diagnostics/DiagnosticsView").then((m) => ({ default: m.DiagnosticsView })));
+const SchedulesView = lazy(() => import("./schedules/SchedulesView").then((m) => ({ default: m.SchedulesView })));
 const TerminalPanel = lazy(() => import("./tools/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const AddProjectModal = lazy(() => import("./modals/AddProjectModal").then((m) => ({ default: m.AddProjectModal })));
 const AttentionModal = lazy(() => import("./modals/AttentionModal").then((m) => ({ default: m.AttentionModal })));
@@ -310,6 +311,10 @@ export function AppShell() {
     ) : mainView === "diagnostics" ? (
       <Suspense fallback={<LazyFallback />}>
         <DiagnosticsView />
+      </Suspense>
+    ) : mainView === "schedules" ? (
+      <Suspense fallback={<LazyFallback />}>
+        <SchedulesView />
       </Suspense>
     ) : mainView === "draft" ? (
       <DraftSessionPane />

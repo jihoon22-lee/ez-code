@@ -46,6 +46,10 @@ var keptSessionTables = map[string]string{
 	// reportable after the session is deleted (see usage_query.go).
 	"usage_ledger":   "accounting record",
 	"usage_sessions": "accounting record",
+	// A schedule is the user's own setting. One whose session is gone turns
+	// itself off with the reason on its next run, where the user sees it and
+	// deletes or retargets it (see scheduler.target).
+	"prompt_schedules": "user setting, turned off with a reason",
 }
 
 func namedPurgeArgs(row Session, binding string) []any {

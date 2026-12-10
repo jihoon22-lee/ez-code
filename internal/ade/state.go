@@ -128,6 +128,8 @@ type State struct {
 	telemetry *telemetry
 	// push sends browser notifications to the browsers that asked for them.
 	push *pushService
+	// schedules queues scheduled prompts when they are due.
+	schedules *scheduler
 	// pushArmed holds the sessions whose run started on the live stream of
 	// a Provider process (its epoch); the end of that run is announced once.
 	pushArmed map[string]string
@@ -448,6 +450,11 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	next.Attention = old.Attention
 	if observation != nil {
 		next.Attention = *observation
+	}
+	// The queue sends only once a session's requests are known; a session
+	// just opened (by a schedule, say) becomes known on its first refresh.
+	if next.Attention.Known && !old.Attention.Known {
+		s.notifyQueue()
 	}
 	// Only a run in progress has a retry ahead. A compaction still running
 	// when a read finds the session settled ended unseen.

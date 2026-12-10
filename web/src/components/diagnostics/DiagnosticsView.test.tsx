@@ -257,6 +257,16 @@ describe("without diagnostics-v1", () => {
     expect(renderToStaticMarkup(<LeftSidebar mobile />)).toContain(">진단</span>");
   });
 
+  it("leaves 예약 out of the sidebar unless the Daemon has schedule-v1", () => {
+    useAppStore.setState({ features: ["usage-ledger"] });
+    expect(renderToStaticMarkup(<LeftSidebar />)).not.toContain(">예약</span>");
+    useAppStore.setState({ features: ["usage-ledger", "schedule-v1"] });
+    const withIt = renderToStaticMarkup(<LeftSidebar />);
+    const nav = withIt.slice(withIt.indexOf('aria-label="핵심 보기"'), withIt.indexOf("</nav>"));
+    expect(nav.indexOf(">사용량</span>")).toBeLessThan(nav.indexOf(">예약</span>"));
+    expect(renderToStaticMarkup(<LeftSidebar mobile />)).toContain(">예약</span>");
+  });
+
   it("shows no data, only that this Daemon has no diagnostics", async () => {
     await load();
     const html = render(["usage-ledger"]);

@@ -406,14 +406,23 @@ func (s *State) providerList() []*Provider {
 
 // Read locks only the selected provider while a submit is being accepted.
 func (s *State) admit(w http.ResponseWriter, id string) (*Provider, func()) {
-	c := s.control(id)
-	if c == nil {
-		http.Error(w, "등록된 Provider를 선택하세요.", 400)
+	p, release, refusal := s.admitProvider(id)
+	if refusal != nil {
+		http.Error(w, refusal.message, refusal.status)
 		return nil, nil
 	}
+	return p, release
+}
+
+// admitProvider is admit for callers without a response to write to (a
+// schedule opening a session); the refusal carries admit's status and text.
+func (s *State) admitProvider(id string) (*Provider, func(), *requestError) {
+	c := s.control(id)
+	if c == nil {
+		return nil, nil, refuse(400, "등록된 Provider를 선택하세요.")
+	}
 	if !c.admission.TryRLock() {
-		http.Error(w, "Provider 상태가 변경 중입니다.", 409)
-		return nil, nil
+		return nil, nil, refuse(409, "Provider 상태가 변경 중입니다.")
 	}
 	s.mu.Lock()
 	p := s.providers[id]
@@ -421,10 +430,9 @@ func (s *State) admit(w http.ResponseWriter, id string) (*Provider, func()) {
 	s.mu.Unlock()
 	if !ok {
 		c.admission.RUnlock()
-		http.Error(w, "Provider가 오프라인입니다. 설정에서 시작하세요.", 409)
-		return nil, nil
+		return nil, nil, refuse(409, "Provider가 오프라인입니다. 설정에서 시작하세요.")
 	}
-	return p, c.admission.RUnlock
+	return p, c.admission.RUnlock, nil
 }
 func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	s.mu.Lock()

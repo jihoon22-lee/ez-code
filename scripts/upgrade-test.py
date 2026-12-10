@@ -20,6 +20,7 @@ import signal
 import sqlite3
 import subprocess
 import threading
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -541,6 +542,21 @@ def main():
             code, content_type = served(path)
             assert code == 200 and content_type.startswith(kind), (path, code, content_type)
         assert b'rel="manifest"' in served_index()
+        # A scheduled prompt twelve hours ahead: it comes due under neither
+        # release, and the published release must leave its row as it is.
+        far = (int(time.time() // 60) + api("/api/schedules")["offset"] + 12 * 60) % (24 * 60)
+        planned = api(
+            "/api/schedules",
+            {
+                "project": again["id"],
+                "workspace": again["workspaces"][0]["id"],
+                "session": next(iter(paths)),
+                "text": "Scheduled by the candidate.",
+                "repeat": "daily",
+                "minute": far,
+            },
+        )
+        assert planned["enabled"] and planned["next"] > 0, planned
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
@@ -569,6 +585,8 @@ def main():
         assert served("/sw.js")[0] == 404
         assert ledger("SELECT count(*) FROM push_devices")[0][0] == 1 and (ROOT / "push.json").exists()
         assert len(pushes.got) == 1, "the published release sent a notification"
+        kept = ledger("SELECT id, next, last_at FROM prompt_schedules")
+        assert kept == [(planned["id"], planned["next"], 0)], kept
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
             timeout=60,
@@ -593,6 +611,12 @@ def main():
             assert request["path"] == "/push/upgrade" and request["encoding"] == "aes128gcm", request
             assert request["authorization"].startswith("vapid t="), request
         pushes.stop()
+        # The schedule is as it was made: the published release neither ran
+        # nor changed it, and the candidate did not count the time away as a
+        # missed run.
+        assert api("/api/schedules")["schedules"] == [planned], api("/api/schedules")
+        api("/api/schedules/" + planned["id"], method="DELETE")
+        assert ledger("SELECT count(*) FROM prompt_schedules")[0][0] == 0
         api(
             "/api/telemetry",
             {"enabled": False, "endpoint": endpoint, "headers": [{"name": "Authorization"}]},
@@ -602,8 +626,8 @@ def main():
         print(
             f"{new} -> {old} -> {new} without a restore: the published release ran on the "
             "candidate's ledger column, export records, settings, set-aside log, "
-            "diagnostics bundle and notification devices; the candidate sent only what it "
-            "had not sent and notified the same browser again",
+            "diagnostics bundle, notification devices and scheduled prompt; the candidate sent "
+            "only what it had not sent, notified the same browser again and kept the schedule",
             flush=True,
         )
         print(

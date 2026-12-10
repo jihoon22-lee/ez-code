@@ -5,6 +5,7 @@
 import {
   Archive,
   ArchiveRestore,
+  CalendarClock,
   ArrowLeftRight,
   Columns2,
   CornerLeftUp,
@@ -144,6 +145,8 @@ export interface SessionMenuActions {
   conversation?: ConversationExportActions;
   /** Asks to compact the conversation (the question comes first). */
   compact?: () => void;
+  /** "예약 만들기": only on a Daemon with scheduled prompts, and only for root sessions. */
+  schedule?: () => void;
 }
 
 /** The "대화 복사·내보내기" submenu when the caller supplied its state and actions. */
@@ -270,6 +273,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
     items.push({ id: "fork", label: "세션 분기", icon: <GitFork size={ICON} />, disabled: Boolean(forkBlock), reason: forkBlock, onSelect: a.fork });
   }
   if (!s.isChild) items.push(collabMenu(s, a));
+  if (!s.isChild && a.schedule) items.push(scheduleEntry(session, a.schedule));
   items.push("separator");
   if (s.childCount > 0) {
     items.push({
@@ -296,6 +300,16 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
     });
   }
   return items;
+}
+
+/** Opens the schedules screen with a new schedule for this session. */
+export function scheduleEntry(session: Session, onSelect: () => void): MenuNode {
+  const reason = session.readOnlyReview
+    ? "읽기 전용 리뷰 세션에는 예약할 수 없습니다"
+    : session.archived
+      ? "보관된 세션은 먼저 복원하세요"
+      : undefined;
+  return { id: "schedule", label: "예약 만들기", icon: <CalendarClock size={ICON} />, disabled: Boolean(reason), reason, onSelect };
 }
 
 function renameEntry(s: { session: Session; provider?: Provider; forms?: number }, onSelect: () => void): MenuNode {

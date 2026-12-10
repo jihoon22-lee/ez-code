@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -91,6 +92,41 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// errUpdateHeld is enter's answer while an update holds the Daemon.
+var errUpdateHeld = errors.New("Daemon 업데이트 중입니다.")
+
+// enter admits a change the Daemon starts on its own (a schedule firing) the
+// way wrap admits a request: not while an update holds the gate or a release
+// holds this Daemon, and only once the activity watermark that records it is
+// durable, so a rollback does not restore the registry over it. The gate
+// stays read-locked until release is called.
+func (a *releaseAdmission) enter(ctx context.Context) (release func(), err error) {
+	if !a.gate.TryRLock() {
+		return nil, errUpdateHeld
+	}
+	if a.holder != "" {
+		a.gate.RUnlock()
+		return nil, errUpdateHeld
+	}
+	a.watermark.Add(1)
+	if err := a.flushWatermark(ctx); err != nil {
+		a.gate.RUnlock()
+		return nil, err
+	}
+	return a.gate.RUnlock, nil
+}
+
+// held reports whether an update holds the Daemon right now. It changes
+// nothing, the watermark included.
+func (a *releaseAdmission) held() bool {
+	if !a.gate.TryRLock() {
+		return true
+	}
+	defer a.gate.RUnlock()
+	return a.holder != ""
+}
+
 func (a *releaseAdmission) status(w http.ResponseWriter, r *http.Request) {
 	a.gate.RLock()
 	defer a.gate.RUnlock()

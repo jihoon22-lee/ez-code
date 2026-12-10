@@ -292,10 +292,13 @@ func TestMCPStdioKillsWholeProcessGroup(t *testing.T) {
 	}
 	child, _ := strconv.Atoi(string(raw))
 	deadline := time.Now().Add(3 * time.Second)
-	for !processGone(child) && time.Now().Before(deadline) {
+	// The kill reaches the group at once, but each process ends on its own:
+	// either may be seen gone first.
+	gone := func() bool { return processGone(child) && processGone(conn.pgid) }
+	for !gone() && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !processGone(child) || !processGone(conn.pgid) {
+	if !gone() {
 		t.Fatalf("process group survived: leader %d child %d", conn.pgid, child)
 	}
 }

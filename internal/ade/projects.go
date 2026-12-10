@@ -195,6 +195,10 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
+	if err = initSchedules(db); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
 	// Ensure performance indexes exist without bumping PRAGMA user_version (keeps rollback compatibility).
 	_, _ = db.Exec(`
 		CREATE INDEX IF NOT EXISTS idx_workspaces_project ON workspaces(project);
