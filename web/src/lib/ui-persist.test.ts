@@ -5,6 +5,7 @@ import {
   MAX_FLAG_ENTRIES,
   migratePersistedUI,
   readPersistedUI,
+  sanitizePersistedUI,
   sharedUIChanges,
   UI_STORAGE_KEY,
   UI_STORAGE_VERSION,
@@ -185,5 +186,34 @@ describe("sharedUIChanges", () => {
     expect(sharedUIChanges(mine, "{not json")).toBeNull();
     expect(sharedUIChanges(mine, "42")).toBeNull();
     expect(sharedUIChanges(mine, JSON.stringify({ version: 1 }))).toBeNull();
+  });
+});
+
+describe("the screen to restore", () => {
+  const tabs = { left: { tabs: ["p~a"], active: "p~a" } };
+
+  it("restores a Project's new-session screen with its Project and workspace", () => {
+    const s = sanitizePersistedUI({ mainView: "draft", draftProjectId: "proj1", draftWorkspaceId: "ws2", layout: tabs });
+    expect(s).toMatchObject({ mainView: "draft", draftProjectId: "proj1", draftWorkspaceId: "ws2" });
+    expect(sanitizePersistedUI({ mainView: "draft", draftProjectId: "proj1" })).toMatchObject({
+      mainView: "draft",
+      draftProjectId: "proj1",
+      draftWorkspaceId: "",
+    });
+  });
+
+  it("starts on 전체 프로젝트 for a new-session screen that names no Project", () => {
+    for (const raw of [{ mainView: "draft" }, { mainView: "draft", draftProjectId: "" }, { mainView: "draft", draftProjectId: 7 }]) {
+      const s = sanitizePersistedUI(raw);
+      expect(s.mainView).toBe("overview");
+      expect(s.draftProjectId).toBeUndefined();
+    }
+  });
+
+  it("restores the last session, and no Project of an earlier new-session screen with it", () => {
+    const s = sanitizePersistedUI({ mainView: "session", draftProjectId: "proj1", layout: tabs });
+    expect(s.mainView).toBe("session");
+    expect(s.draftProjectId).toBeUndefined();
+    expect(sanitizePersistedUI({ mainView: "usage", layout: tabs }).mainView).toBe("overview");
   });
 });

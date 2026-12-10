@@ -113,6 +113,124 @@ describe("pruneSessions", () => {
   });
 });
 
+describe("a tab whose session is not listed", () => {
+  const GRACE = 30_000;
+  const up = (id: string, epoch = "e1") => ({ id, epoch, lifecycle: "running", health: { api: true } }) as Provider;
+  const tabsOf = () => useUI.getState().layout.left.tabs;
+  const withProviders = (sessions: Session[], providers: Provider[]) => {
+    seed(sessions, []);
+    useAppStore.setState({ providers });
+  };
+
+  beforeEach(() => {
+    useUI.setState({ layout: EMPTY_LAYOUT, pinnedSessions: {}, expandedSessions: {}, mainView: "session" });
+  });
+
+  it("is let go once its provider has been up with nothing listed for the grace period, and 전체 프로젝트 shows", () => {
+    // The remembered session was c's only one and was deleted while this
+    // browser was closed, so no remove event ever reached it.
+    withProviders([session("a~1")], [up("a"), up("c")]);
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "c~gone"), pinnedSessions: { "c~gone": true } });
+    const t0 = 1_000_000;
+    useUI.getState().pruneSessions(["a~1"], t0);
+    expect(tabsOf()).toEqual(["c~gone"]);
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE - 1);
+    expect(tabsOf()).toEqual(["c~gone"]);
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE);
+    expect(tabsOf()).toEqual([]);
+    expect(useUI.getState().mainView).toBe("overview");
+    // Only the tab: a pin costs nothing to keep and comes back with the session.
+    expect(useUI.getState().pinnedSessions).toEqual({ "c~gone": true });
+  });
+
+  it("leaves the other tabs and focuses a real one", () => {
+    withProviders([session("a~1")], [up("a"), up("d")]);
+    useUI.setState({ layout: normalizeLayout({ ...EMPTY_LAYOUT, left: { tabs: ["a~1", "d~gone"], active: "d~gone" } }) });
+    useUI.getState().pruneSessions(["a~1"], 0);
+    useUI.getState().pruneSessions(["a~1"], GRACE);
+    expect(useUI.getState().layout.left).toMatchObject({ tabs: ["a~1"], active: "a~1" });
+    expect(useUI.getState().mainView).toBe("session");
+  });
+
+  it("is held for as long as its provider is not up, or has just restarted", () => {
+    withProviders([session("a~1")], [up("a"), { ...up("e"), lifecycle: "starting" } as Provider]);
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "e~1") });
+    useUI.getState().pruneSessions(["a~1"], 0);
+    useUI.getState().pruneSessions(["a~1"], GRACE * 3);
+    expect(tabsOf()).toEqual(["e~1"]);
+    // Up now: the wait starts here, and starts again with a new epoch.
+    useAppStore.setState({ providers: [up("a"), up("e")] });
+    useUI.getState().pruneSessions(["a~1"], GRACE * 3 + 1);
+    useAppStore.setState({ providers: [up("a"), up("e", "e2")] });
+    useUI.getState().pruneSessions(["a~1"], GRACE * 4 + 2);
+    expect(tabsOf()).toEqual(["e~1"]);
+    useUI.getState().pruneSessions(["a~1"], GRACE * 5 + 2);
+    expect(tabsOf()).toEqual([]);
+  });
+
+  it("is let go the same way when no provider lists any session, and nothing else is touched", () => {
+    withProviders([], [up("f")]);
+    useUI.setState({
+      layout: openTab(EMPTY_LAYOUT, "f~gone"),
+      mainView: "overview",
+      pinnedSessions: { "f~gone": true, "x~1": true },
+      expandedSessions: { "x~1": true },
+    });
+    useUI.getState().pruneSessions([], 0);
+    expect(tabsOf()).toEqual(["f~gone"]);
+    useUI.getState().pruneSessions([], GRACE);
+    expect(tabsOf()).toEqual([]);
+    expect(useUI.getState().pinnedSessions).toEqual({ "f~gone": true, "x~1": true });
+    expect(useUI.getState().expandedSessions).toEqual({ "x~1": true });
+  });
+});
+
+describe("the new-session screen of a Project", () => {
+  const stored = () => JSON.parse(storage.getItem("ez-code-ui-v5") ?? "{}").state;
+  const projects = [
+    { id: "p1", workspaces: [{ id: "a" }, { id: "b" }] },
+    { id: "p2", workspaces: [{ id: "c" }] },
+  ] as never;
+
+  it("is stored with its Project, so a reload comes back to it", () => {
+    useUI.getState().openDraftSession("p1", "b");
+    expect(stored()).toMatchObject({ mainView: "draft", draftProjectId: "p1", draftWorkspaceId: "b" });
+    useUI.getState().openOverview();
+    expect(stored().mainView).toBe("overview");
+    expect(stored().draftProjectId).toBeUndefined();
+  });
+
+  it("is not stored when it names no Project", () => {
+    useUI.setState({ draftProjectId: "", draftWorkspaceId: "" });
+    useUI.getState().openDraftSession();
+    expect(stored().mainView).toBe("overview");
+  });
+
+  it("stays when its Project is still registered", () => {
+    useUI.getState().openDraftSession("p1", "b");
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState()).toMatchObject({ mainView: "draft", draftProjectId: "p1", draftWorkspaceId: "b" });
+  });
+
+  it("gives way to 전체 프로젝트 when its Project is no longer registered", () => {
+    useUI.getState().openDraftSession("gone", "w");
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState()).toMatchObject({ mainView: "overview", draftProjectId: "", draftWorkspaceId: "" });
+  });
+
+  it("keeps the Project and forgets a workspace that was detached", () => {
+    useUI.getState().openDraftSession("p1", "detached");
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState()).toMatchObject({ mainView: "draft", draftProjectId: "p1", draftWorkspaceId: "" });
+  });
+
+  it("leaves every other screen alone", () => {
+    useUI.setState({ mainView: "usage", draftProjectId: "gone" });
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState().mainView).toBe("usage");
+  });
+});
+
 describe("openTool", () => {
   it("opens the tools sheet on a narrow screen, where the right sidebar does not exist", () => {
     useUI.setState({ rightTab: "files", rightSidebarOpen: false, mobileToolsOpen: false, mobileNavOpen: true });

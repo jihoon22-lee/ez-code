@@ -10,6 +10,7 @@ export const UI_STORAGE_KEY = "ez-code-ui-v5";
 export const LEGACY_UI_STORAGE_KEY = "ez-code-ui-v4";
 export const UI_STORAGE_VERSION = 1;
 export const MAX_FLAG_ENTRIES = 200;
+const MAX_ID_LENGTH = 200;
 
 export type PersistedTheme = "system" | "dark" | "light";
 export type PersistedRightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
@@ -22,7 +23,10 @@ export interface PersistedUI {
   rightSidebarOpen: boolean;
   rightTab: PersistedRightTab;
   terminalDockedBottom: boolean;
-  mainView: "overview" | "session";
+  mainView: "overview" | "session" | "draft";
+  /** The Project (and workspace) of the new-session screen; only with `mainView: "draft"`. */
+  draftProjectId?: string;
+  draftWorkspaceId?: string;
   layout: PaneLayout;
   collapsedProjects: Record<string, boolean>;
   pinnedSessions: Record<string, boolean>;
@@ -74,6 +78,14 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   out.workspaceByProject = strings(s.workspaceByProject);
   out.layout = layout ?? sanitizeLayout(s.layout);
   out.mainView = s.mainView === "session" && out.layout.left.tabs.length > 0 ? "session" : "overview";
+  // The new-session screen is restored as the screen of a Project. Whether
+  // that Project is still registered is known only after the first snapshot.
+  const id = (v: unknown) => (typeof v === "string" && v.length <= MAX_ID_LENGTH ? v : "");
+  if (s.mainView === "draft" && id(s.draftProjectId)) {
+    out.mainView = "draft";
+    out.draftProjectId = id(s.draftProjectId);
+    out.draftWorkspaceId = id(s.draftWorkspaceId);
+  }
   return out;
 }
 

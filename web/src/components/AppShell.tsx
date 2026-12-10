@@ -160,12 +160,33 @@ export function AppShell() {
   // Only an authenticated snapshot is authoritative.
   useEffect(() => {
     if (authState !== "authenticated") return;
-    if (sessions.length === 0) {
-      if (mainView === "session") openOverview();
-      return;
-    }
+    if (sessions.length === 0 && mainView === "session") openOverview();
     pruneSessions(sessions.map((s) => s.key));
   }, [authState, sessions, mainView, openOverview, pruneSessions]);
+
+  // A tab whose session is not listed is held while its provider may still be
+  // listing, and let go after a grace period. Nothing else runs the check
+  // again when the list stays as it is, so it is repeated while such a tab is open.
+  const hasUnlistedTab = useMemo(() => {
+    const listed = new Set(sessions.map((s) => s.key));
+    return [...layout.left.tabs, ...(layout.right?.tabs ?? [])].some((key) => !listed.has(key));
+  }, [sessions, layout]);
+  useEffect(() => {
+    if (authState !== "authenticated" || !hasUnlistedTab) return;
+    const timer = window.setInterval(() => {
+      pruneSessions(useAppStore.getState().sessions.map((s) => s.key));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [authState, hasUnlistedTab, pruneSessions]);
+
+  // An existing browser comes back to its last session or Project. The Project
+  // of a restored new-session screen is checked once, against the first snapshot.
+  const restoreSettled = useRef(false);
+  useEffect(() => {
+    if (authState !== "authenticated" || restoreSettled.current) return;
+    restoreSettled.current = true;
+    useUI.getState().settleRestoredDraft(useAppStore.getState().projects);
+  }, [authState]);
 
   // One multiplexed SSE stream scoped to the conversations on screen: the shown
   // session (root or selected sub-agent) of each visible pane.

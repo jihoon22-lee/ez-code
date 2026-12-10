@@ -26,6 +26,7 @@ import {
   type PaneLayout,
 } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
+import type { Project } from "../lib/types";
 import { activeToolsScope, type ToolsScope } from "../lib/tools-scope";
 import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../lib/tools-workspace";
 import { migratePersistedUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
@@ -34,6 +35,7 @@ import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { setOpenSessionCheck } from "./composer-memory";
 import { applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
+import { createEmptyProviderWatch } from "./empty-providers";
 import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
@@ -135,8 +137,17 @@ interface UIState {
   selectSubAgent: (rootKey: string, childKey: string | null) => void;
   startRename: (key: string) => void;
   stopRename: () => void;
-  /** Drops persisted keys of sessions missing from an authoritative snapshot. */
-  pruneSessions: (existing: string[]) => void;
+  /**
+   * Drops persisted keys of sessions missing from an authoritative snapshot.
+   * A tab is also let go when its provider has been up with nothing listed
+   * for a grace period (see empty-providers.ts); `now` is for tests.
+   */
+  pruneSessions: (existing: string[], now?: number) => void;
+  /**
+   * After the first snapshot of a page load: a restored new-session screen
+   * whose Project is no longer registered gives way to 전체 프로젝트.
+   */
+  settleRestoredDraft: (projects: Pick<Project, "id" | "workspaces">[]) => void;
 
   // Sidebar search, filters, pins & collapse
   sidebarQuery: string;
@@ -210,6 +221,8 @@ interface UIState {
 }
 
 let jumpSeq = 0;
+
+const emptyProviders = createEmptyProviderWatch();
 
 const DRAFTS_STORAGE_KEY = "ez-code-drafts-v1";
 let draftSaveTimer: number | null = null;
@@ -481,13 +494,16 @@ export const useUI = create<UIState>()(
       selectSubAgent: (rootKey, childKey) => set((s) => ({ layout: selectView(s.layout, rootKey, childKey) })),
       startRename: (key) => set({ renamingKey: key }),
       stopRename: () => set({ renamingKey: "" }),
-      pruneSessions: (existing) => {
+      pruneSessions: (existing, now = Date.now()) => {
         // Runs on every session update. persist writes localStorage on every
         // set() call, so compute first and only set when something changed.
         const s = get();
-        if (existing.length === 0) return;
         const known = new Set(existing);
         const { sessions, providers } = useAppStore.getState();
+        // An empty list is no snapshot to prune by. The one thing it can still
+        // tell: a provider that stays up and lists nothing has no session.
+        const emptied = emptyProviders.observe(providers, new Set(existing.map(providerOf)), now);
+        if (existing.length === 0 && emptied.size === 0) return;
         // A provider whose rows have not arrived yet (for example an invalid
         // cached summary right after a Daemon restart) keeps its keys until it
         // has listed; keys of unregistered providers are dropped. A key the
@@ -498,9 +514,13 @@ export const useUI = create<UIState>()(
         const listed = new Set(existing.map(providerOf));
         const exists = (k: string) =>
           known.has(k) || (registered.has(providerOf(k)) && !listed.has(providerOf(k)) && !wasSessionRemoved(k));
+        // A tab is held for a provider that may still be listing, not for one
+        // that has had its time. Pins and unfolded rows are kept either way.
+        const held = (k: string) => known.has(k) || !emptied.has(providerOf(k));
+        const open = existing.length === 0 ? held : (k: string) => exists(k) && held(k);
         const forest = getSessionForest(sessions);
         const pruned = retainViews(
-          rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k)),
+          rehomeTabs(pruneLayout(s.layout, open), (k) => (known.has(k) ? forest.rootOf(k) : k)),
           (child, root) => !known.has(child) || forest.rootOf(child) === root,
         );
         const layout = JSON.stringify(pruned) === JSON.stringify(s.layout) ? s.layout : pruned;
@@ -513,8 +533,8 @@ export const useUI = create<UIState>()(
           }
           return changed ? next : flags;
         };
-        const pinnedSessions = keep(s.pinnedSessions);
-        const expandedSessions = keep(s.expandedSessions);
+        const pinnedSessions = existing.length === 0 ? s.pinnedSessions : keep(s.pinnedSessions);
+        const expandedSessions = existing.length === 0 ? s.expandedSessions : keep(s.expandedSessions);
         const mainView = layout.left.tabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
         if (
           layout === s.layout &&
@@ -526,6 +546,14 @@ export const useUI = create<UIState>()(
         }
         set({ layout, pinnedSessions, expandedSessions, mainView });
       },
+      settleRestoredDraft: (projects) =>
+        set((s) => {
+          if (s.mainView !== "draft" || !s.draftProjectId) return s;
+          const project = projects.find((p) => p.id === s.draftProjectId);
+          if (!project) return { mainView: "overview", draftProjectId: "", draftWorkspaceId: "" };
+          if (s.draftWorkspaceId && !project.workspaces.some((w) => w.id === s.draftWorkspaceId)) return { draftWorkspaceId: "" };
+          return s;
+        }),
 
       sidebarQuery: "",
       sidebarFilter: "all",
@@ -696,7 +724,10 @@ export const useUI = create<UIState>()(
         rightSidebarOpen: s.rightSidebarOpen,
         rightTab: s.rightTab,
         terminalDockedBottom: s.terminalDockedBottom,
-        mainView: s.mainView === "session" ? "session" : "overview",
+        // What a reload comes back to: the last session, or the new-session
+        // screen of a Project. Every other screen starts on 전체 프로젝트.
+        mainView: s.mainView === "session" ? "session" : s.mainView === "draft" && s.draftProjectId ? "draft" : "overview",
+        ...(s.mainView === "draft" && s.draftProjectId ? { draftProjectId: s.draftProjectId, draftWorkspaceId: s.draftWorkspaceId } : {}),
         layout: s.layout,
         collapsedProjects: s.collapsedProjects,
         pinnedSessions: s.pinnedSessions,
