@@ -28,6 +28,7 @@ import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Button, Input } from "../../ui/primitives";
+import { fileEditBlock } from "./files-state";
 
 interface TreeEntry {
   name: string;
@@ -82,7 +83,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   const [deleteTarget, setDeleteTarget] = useState<TreeEntry | null>(null);
   const [pendingOpen, setPendingOpen] = useState<{ path: string; line?: number } | null>(null);
 
-  // Editor state: always editable for non-binary, non-truncated files (Cmd/Ctrl+S saves cleanly)
+  // Editor state: editable when the whole text came with its ETag (see fileEditBlock); Cmd/Ctrl+S saves
   const [recentFiles, setRecentFiles] = useState<string[]>(restored.entry?.recent ?? []);
   const [dirty, setDirty] = useState(restored.dirty);
   const [saving, setSaving] = useState(false);
@@ -381,10 +382,11 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       const themeComp = new Compartment();
       const initialLight = resolveLight(themeRef.current);
 
-      const canEdit = !file!.binary && !file!.truncated;
+      const canEdit = !fileEditBlock(file!);
       // The unsaved buffer belongs to exactly this baseline object.
       const kept = editorBuffers.get(workspaceId);
-      const doc = kept && kept.saved === file && kept.buffer !== null ? kept.buffer : file!.content;
+      // Over the read limit the Daemon sends no text at all.
+      const doc = kept && kept.saved === file && kept.buffer !== null ? kept.buffer : (file!.content ?? "");
       const path = file!.path;
       const state = EditorState.create({
         doc,
@@ -467,6 +469,13 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     if (kept?.saved && savedFile.current && kept.saved.path === savedFile.current.path) savedFile.current = kept.saved;
     const baseline = savedFile.current;
     if (!editor || !baseline || saving) return;
+    // Never a save without the ETag the file was opened with: it would
+    // replace whatever is on disk now.
+    const blocked = fileEditBlock(baseline);
+    if (blocked || !baseline.etag) {
+      toast("파일을 저장하지 않았습니다", "error", blocked);
+      return;
+    }
     const request = fileRequest.current;
     const currentText = editor.view.state.doc.toString();
     setSaving(true);
@@ -475,7 +484,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
         `/api/workspaces/${encodeURIComponent(workspaceId)}/file`,
         {
           method: "PUT",
-          body: { path: baseline.path, content: currentText, etag: baseline.etag ?? "" },
+          body: { path: baseline.path, content: currentText, etag: baseline.etag },
         },
       );
       const stored = { ...baseline, ...res, content: currentText };
@@ -491,6 +500,8 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       setDirty(editor.view.state.doc.toString() !== currentText);
       toast(`${baseline.path} 저장 완료`, "success");
     } catch (err) {
+      // A 409 (the file changed, was removed or has no matching ETag) keeps
+      // the buffer unsaved; the Daemon's reason says what happened.
       toast("파일 저장 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
       if (request === fileRequest.current) setSaving(false);
@@ -499,7 +510,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
 
   // Cmd/Ctrl+S saves active edited file
   useEffect(() => {
-    if (!file || file.binary || file.truncated) return;
+    if (!file || fileEditBlock(file)) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -660,6 +671,8 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   });
 
   const showMobileViewer = mobile && Boolean(selectedPath);
+  // Shown above the editor; a binary file has its own message in the viewer.
+  const readOnlyReason = file && !file.binary ? fileEditBlock(file) : undefined;
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -977,7 +990,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                 >
                   <Copy size={12} />
                 </Button>
-                {file && !file.binary && !file.truncated && dirty && (
+                {file && !file.binary && dirty && (
                   <>
                     <Button
                       size="xs"
@@ -998,13 +1011,20 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                     >
                       되돌리기
                     </Button>
-                    <Button size="xs" variant="primary" disabled={saving} onClick={() => void saveEditedFile()}>
-                      <Save size={12} /> {saving ? "저장…" : "저장*"}
-                    </Button>
+                    {!readOnlyReason && (
+                      <Button size="xs" variant="primary" disabled={saving} onClick={() => void saveEditedFile()}>
+                        <Save size={12} /> {saving ? "저장…" : "저장*"}
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
             </div>
+            {readOnlyReason && !loadingFile && (
+              <div role="note" className="px-2.5 py-1 text-[11.5px] leading-snug text-warning bg-warning/10 border-b border-border shrink-0">
+                {readOnlyReason}
+              </div>
+            )}
             <div className="flex-1 min-h-0 relative overflow-hidden">
               {loadingFile ? (
                 <div className="p-4 text-[12px] text-faint">파일 불러오는 중…</div>
