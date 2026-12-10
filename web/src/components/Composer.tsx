@@ -25,6 +25,7 @@ import {
   settleEditRemove,
   type QueueDeps,
 } from "../lib/queue-state";
+import { splitSlashCommand } from "../lib/slash-command";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
@@ -538,12 +539,13 @@ export function Composer({
       // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
       const refsToSend: { kind: "file" | "agent" | "skill" | "command"; value: string }[] = [...pendingRefs];
       let promptText = text;
-      if (!session.readOnlyReview && !running && text.startsWith("/")) {
-        const [cmdToken, ...rest] = text.slice(1).split(/\s+/);
-        const matchedCmd = catalog.commands.find((c) => c.id === cmdToken || c.name === cmdToken);
+      const slash = !session.readOnlyReview && !running ? splitSlashCommand(text) : null;
+      if (slash) {
+        const matchedCmd = catalog.commands.find((c) => c.id === slash.name || c.name === slash.name);
         if (matchedCmd) {
           refsToSend.push({ kind: "command", value: matchedCmd.id });
-          promptText = rest.join(" ").trim() || text;
+          // The argument goes out as typed: line breaks and indentation are part of it.
+          promptText = slash.args.trim() ? slash.args : text;
         }
       }
 
