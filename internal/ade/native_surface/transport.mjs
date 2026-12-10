@@ -54,7 +54,9 @@ async function callNativeBroker(path, unavailable, origin, document, signal) {
         });
       });
       call.on("error", reject);
-      call.setTimeout(10 * 60 * 1000, () => call.destroy());
+      // Idle socket timeout. The Daemon keeps a form for 30 minutes
+      // (surfaceFormLifetime); stay connected a little longer than that.
+      call.setTimeout(31 * 60 * 1000, () => call.destroy());
       call.end(payload);
     });
   } catch {
