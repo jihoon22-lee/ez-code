@@ -144,11 +144,17 @@ func checkIPC(ctx context.Context, tr *http.Transport) error {
 	return errors.New("호환되지 않는 Daemon입니다. 활성 작업 종료 후 Daemon을 업데이트하세요.")
 }
 func CheckIPC(ctx context.Context) error {
+	if _, err := instanceRoot(); err != nil {
+		return err
+	}
 	tr := daemonTransport()
 	defer tr.CloseIdleConnections()
 	return checkIPC(ctx, tr)
 }
 func Gateway(ctx context.Context, dist string) error {
+	if err := prepareInstanceRoot(); err != nil {
+		return err
+	}
 	var cfg Access
 	b, err := os.ReadFile(filepath.Join(Root(), "access.json"))
 	if err != nil {

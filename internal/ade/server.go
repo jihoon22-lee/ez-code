@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -19,16 +20,99 @@ import (
 	"time"
 )
 
-func Root() string {
-	if dir := os.Getenv("EZ_CODE_INSTANCE_ROOT"); dir != "" && filepath.IsAbs(dir) {
-		return dir
-	}
+const instanceRootEnv = "EZ_CODE_INSTANCE_ROOT"
+
+func defaultInstanceRoot() (string, error) {
 	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local/share/ez-code-dev"), nil
+}
+
+// instanceRoot resolves the instance root. Only an unset variable selects the
+// default root: a relative value is an operator mistake, and falling back
+// would point a test or a second instance at the operating one.
+func instanceRoot() (string, error) {
+	dir := os.Getenv(instanceRootEnv)
+	if dir == "" {
+		return defaultInstanceRoot()
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%s 값 %q 은(는) 절대 경로가 아닙니다. 절대 경로로 지정하거나 변수를 해제하세요.", instanceRootEnv, dir)
+	}
+	return dir, nil
+}
+
+// Root returns the instance root. Every role validates it with
+// prepareInstanceRoot or instanceRoot before doing any work, so the panic is
+// only a backstop against silently using another root.
+func Root() string {
+	dir, err := instanceRoot()
 	if err != nil {
 		panic(err)
 	}
-	return filepath.Join(home, ".local/share/ez-code-dev")
+	return dir
 }
+
+// resolveExistingPath resolves symlinks in the longest existing prefix of an
+// absolute path, so two spellings of one location compare equal even before
+// the location exists.
+func resolveExistingPath(path string) string {
+	path = filepath.Clean(path)
+	rest := ""
+	for current := path; ; {
+		if real, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
+}
+
+// isolatedInstanceRoot reports whether this process runs on a dedicated root
+// rather than the default operating one. Operators are told to export the
+// default path, so the variable being set proves nothing by itself.
+func isolatedInstanceRoot() bool {
+	if os.Getenv(instanceRootEnv) == "" {
+		return false
+	}
+	root, err := instanceRoot()
+	if err != nil {
+		return false
+	}
+	standard, err := defaultInstanceRoot()
+	if err != nil {
+		return false
+	}
+	return resolveExistingPath(root) != resolveExistingPath(standard)
+}
+
+// prepareInstanceRoot validates the root and keeps it owner-only. The Daemon
+// runs with the user's umask, so the directory mode is what keeps its sockets,
+// databases and profiles private.
+func prepareInstanceRoot() error {
+	root, err := instanceRoot()
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("인스턴스 경로 %s 이(가) 폴더가 아닙니다.", root)
+	}
+	if info.Mode().Perm() == 0o700 {
+		return nil
+	}
+	return os.Chmod(root, 0o700)
+}
+
 func socket() string { return filepath.Join(Root(), "daemon.sock") }
 func writeJSON(w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -74,6 +158,16 @@ func Daemon(parent context.Context) error {
 func daemonWithModel(parent context.Context, startModel func(context.Context, *atomic.Uint64, *modelBarrier) (string, error)) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	if err := prepareInstanceRoot(); err != nil {
+		return err
+	}
+	// The test model registers a demo project and an unauthenticated loopback
+	// model. Refuse it before touching the lock or the socket of an operating
+	// instance.
+	testModel := os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1"
+	if testModel && !isolatedInstanceRoot() {
+		return errors.New("EZ_CODE_TEST_MODEL_CONTROL은 기본 경로가 아닌 전용 EZ_CODE_INSTANCE_ROOT 테스트 인스턴스에서만 사용할 수 있습니다. 운영 인스턴스에서는 이 변수를 해제하세요.")
+	}
 	lock, err := os.OpenFile(filepath.Join(Root(), "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -93,9 +187,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s := newState()
 	defer s.terminals.closeAll()
-	testDemoMode := os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" || os.Getenv("EZ_CODE_DEMO_MODE") == "1"
 	demoDir := ""
-	if testDemoMode {
+	if testModel {
 		demoDir = filepath.Join(Root(), "test-workspaces/demo")
 	}
 	registry, projects, err := openProjects(Root(), demoDir)
@@ -148,7 +241,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	var barrier *modelBarrier
-	if os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" && os.Getenv("EZ_CODE_INSTANCE_ROOT") != "" {
+	if testModel {
 		barrier = &modelBarrier{}
 		if dedicatedNativeEventTestEnabled() {
 			s.nativeEventTest = &nativeEventTestControl{providers: make(map[string]*nativeEventTestProbe)}
@@ -156,7 +249,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		defer barrier.release()
 	}
 	var model string
-	if testDemoMode {
+	if testModel {
 		model, err = startModel(ctx, &s.requests, barrier)
 		if err != nil {
 			return err
