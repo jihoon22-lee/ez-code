@@ -357,11 +357,28 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "유효하지 않은 Git 브랜치 이름입니다.", http.StatusBadRequest)
 		return
 	}
-	args := []string{"checkout"}
-	if in.Create {
-		args = append(args, "-b")
+	// The name is a local branch and nothing else. `git checkout <name>`
+	// restores the path <name> when no branch has that name, discarding an
+	// uncommitted edit; `git switch` takes no paths, and the branch list the
+	// client chooses from holds exactly refs/heads, so no remote-tracking
+	// guess is needed either.
+	_, err = g.git(ctx, 256, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+branch)
+	exists := err == nil
+	if err != nil && !gitExit(err, 1) {
+		gitUnavailable(w, err)
+		return
 	}
-	args = append(args, branch)
+	args := []string{"switch", "--no-guess", branch}
+	switch {
+	case in.Create && exists:
+		http.Error(w, "이미 있는 브랜치입니다. 다른 이름을 입력하세요.", http.StatusConflict)
+		return
+	case in.Create:
+		args = []string{"switch", "--no-guess", "-c", branch}
+	case !exists:
+		http.Error(w, "브랜치를 찾을 수 없습니다. 목록을 새로고침한 뒤 다시 선택하세요.", http.StatusNotFound)
+		return
+	}
 	if _, err := g.git(ctx, 16<<10, args...); err != nil {
 		http.Error(w, "브랜치를 전환하지 못했습니다. 커밋되지 않은 변경을 확인하세요.", http.StatusConflict)
 		return
