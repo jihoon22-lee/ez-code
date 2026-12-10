@@ -349,10 +349,14 @@ func submoduleConfig(ctx context.Context, git, dir string, env []string) ([]gitC
 				return err
 			}
 			for _, entry := range list {
-				// What the submodule's own files say is not the user's.
-				if !entry.own() {
-					entry.scope = "submodule"
+				// The user's files are in the listing of the repository
+				// above already: counted again, a credential helper would
+				// be asked once more for every submodule.
+				if entry.own() {
+					continue
 				}
+				// What the submodule's own files say is not the user's.
+				entry.scope = "submodule"
 				entries = append(entries, entry)
 			}
 			if err := visit(inner, inside); err != nil {

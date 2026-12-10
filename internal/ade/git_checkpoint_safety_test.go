@@ -619,8 +619,10 @@ func TestCheckpointOfAnEarlierVersionIsNotRestoredWhereOnlyItsTreeHasAFilteredPa
 // A pull or a checkout of a pull request reports the changes of a submodule
 // that is checked out, which starts a Git there with its own filters.
 func TestRemoteCommandsRunNoFilterOfACheckedOutSubmodule(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
+	makeGitFile(t, home, ".gitconfig", "[credential]\n\thelper = store\n")
 	r := newHostileRepo(t, false)
 	run := func(env []string, args ...string) {
 		t.Helper()
@@ -647,6 +649,17 @@ func TestRemoteCommandsRunNoFilterOfACheckedOutSubmodule(t *testing.T) {
 	env, err := remoteGitEnv(context.Background(), r.dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The user's files are read once, not once more for every submodule:
+	// the helper list is the reset and the user's one helper.
+	helpers := 0
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "GIT_CONFIG_KEY_") && strings.HasSuffix(entry, "=credential.helper") {
+			helpers++
+		}
+	}
+	if helpers != 2 {
+		t.Fatalf("credential.helper is set %d times in a remote command's environment, want the reset and the user's helper", helpers)
 	}
 	run(env, "checkout", "other")
 	run(env, "merge", "--ff-only", "other")
