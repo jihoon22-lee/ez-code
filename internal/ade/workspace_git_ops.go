@@ -363,7 +363,7 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 	// uncommitted edit; `git switch` takes no paths, and the branch list the
 	// client chooses from holds exactly refs/heads, so no remote-tracking
 	// guess is needed either.
-	_, err = g.git(ctx, 256, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+branch)
+	_, err = g.git(ctx, 256, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	exists := err == nil
 	if err != nil && !gitExit(err, 1) {
 		gitUnavailable(w, err)
