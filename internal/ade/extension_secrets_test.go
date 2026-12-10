@@ -347,3 +347,28 @@ func TestAllowEnvSecretsByName(t *testing.T) {
 		t.Fatalf("proxy: %q", text)
 	}
 }
+
+// A path segment or fragment shown masked is kept only for the server it was
+// stored for. Sent back with another host, scheme or port, the stored value
+// must not travel there.
+func TestKeptURLPathAndFragmentDoNotFollowNewDestination(t *testing.T) {
+	const stored = "https://mcp.example.test/bot123456:AAEtokenvalue0123456789/mcp#frag-secret-0123456789"
+	masked := maskURL(stored)
+	if strings.Contains(masked, "AAEtokenvalue") || strings.Contains(masked, "frag-secret") {
+		t.Fatalf("the view shows a stored secret: %s", masked)
+	}
+	if kept, err := resolveMCPURL(masked, stored); err != nil || kept != stored {
+		t.Fatalf("the unchanged masked URL did not keep the stored one: %q %v", kept, err)
+	}
+	for _, moved := range []string{
+		strings.Replace(masked, "mcp.example.test", "attacker.test", 1),
+		strings.Replace(masked, "https://", "http://", 1),
+		strings.Replace(masked, "mcp.example.test", "mcp.example.test:8443", 1),
+		strings.Replace(masked, "mcp.example.test", "mcp.example.test.attacker.test", 1),
+	} {
+		got, err := resolveMCPURL(moved, stored)
+		if err == nil || strings.Contains(got, "AAEtokenvalue") || strings.Contains(got, "frag-secret") {
+			t.Errorf("%s kept a stored secret for another destination: %q %v", moved, got, err)
+		}
+	}
+}

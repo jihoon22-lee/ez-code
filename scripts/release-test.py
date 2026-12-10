@@ -698,13 +698,14 @@ def main():
             assert not journal.exists()
             assert_daemon_version(baseline)
             assert sqlite_state() == schema
+            assert api("/ipc/update/admission")["frozen"] is False
+            # A command ended by a signal does not stay to see the Providers
+            # come up; the timelines and the next switch need them.
+            wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
             assert all(
                 gateway_json(path)["messages"] == messages
                 for path, messages in timeline.items()
             )
-            assert api("/ipc/update/admission")["frozen"] is False
-            # A recovery does not wait for the Providers; the next switch does.
-            wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
 
         # A switch that is told to end puts the previous Daemon back before it
         # does, and reports the signal as the reason it ended.
@@ -724,7 +725,9 @@ def main():
         print("A switch ended by SIGTERM or SIGHUP left one complete release running.", flush=True)
 
         # A signal that arrives inside a recovery waits until it is complete.
-        assert interrupt("daemon:stopping:KILL", "activate", "daemon", candidate).returncode == -9
+        # (Killed at "starting", the previous Daemon is down and the recovery
+        # has to start it; at "stopping" it would still be running.)
+        assert interrupt("daemon:starting:KILL", "activate", "daemon", candidate).returncode == -9
         ended = interrupt("daemon:restored:TERM", "recover")
         assert ended.returncode == 128 + signal.SIGTERM, ended
         previous_daemon_is_back()

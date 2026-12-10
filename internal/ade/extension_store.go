@@ -559,7 +559,8 @@ func resolveMCPURL(input, stored string) (string, error) {
 	}
 	old, _ := url.Parse(stored)
 	// A masked path segment or fragment keeps the stored one only while the
-	// masked form is unchanged.
+	// masked form is unchanged. The origin was compared above, so a stored
+	// value is never put back into a URL that leads somewhere else.
 	if strings.Contains(u.Path, maskedValue) && u.Path == maskURLPath(old.Path) {
 		u.Path, u.RawPath = old.Path, old.RawPath
 	}
