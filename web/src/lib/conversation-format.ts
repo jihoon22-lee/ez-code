@@ -254,7 +254,29 @@ function summaryLine(part: ConversationPart, dir?: string) {
   return quote(part.name ? `**파일** ${inlineCode(relative(part.name, dir))}` : "**파일**");
 }
 
+// What Native calls the error of a reply that was stopped: "aborted" is the
+// type of V2's Session.StructuredError (message "Step interrupted"),
+// "MessageAbortedError" the error class V1 names. Exact names only: any other
+// error stays an error. The Daemon's export matches the same two
+// (exportInterruptNames).
+const INTERRUPT_NAMES = new Set(["aborted", "MessageAbortedError"]);
+
+/** A reply's error part that only says the run was stopped (the user pressed 중단). */
+export function isInterruptPart(part: ConversationPart): boolean {
+  return part.kind === "error" && INTERRUPT_NAMES.has(part.name ?? "");
+}
+
+/** How a stop is shown, in the transcript and in exported Markdown: a state, not a failure. */
+export const INTERRUPTED = { label: "중단됨", text: "사용자가 중단했습니다" } as const;
+
+/** Whether a part reads as a failure in the transcript. A stop the user asked for does not. */
+export function partFailed(part: ConversationPart): boolean {
+  if (isInterruptPart(part)) return false;
+  return part.kind === "error" || part.status === "error" || part.status === "failed" || Boolean(part.error);
+}
+
 function errorBlock(part: ConversationPart) {
+  if (isInterruptPart(part)) return quote(`**${INTERRUPTED.label}** ${INTERRUPTED.text}`);
   const detail = firstLine(part.detail || part.error || "");
   const text = [part.name, detail].filter(Boolean).join(": ");
   return quote(`**오류** ${clip(text, 500)}`);
