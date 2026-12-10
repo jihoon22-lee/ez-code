@@ -49,7 +49,7 @@ const (
 var (
 	pushTimeout = 10 * time.Second
 	pushDelays  = []time.Duration{time.Second, 4 * time.Second}
-	pushEvents  = []string{"attention", "completed", "failed"}
+	pushEvents  = []string{"attention", "completed", "failed", "provider"}
 )
 
 type pushSettings struct {
@@ -634,7 +634,7 @@ func clip(s string, n int) string {
 
 func (m pushMessage) headers() (ttl int, urgency string) {
 	switch m.Kind {
-	case "attention":
+	case "attention", "provider":
 		return 86400, "high"
 	case "test":
 		return 60, "normal"
@@ -820,6 +820,18 @@ func attentionPush(entry inboxEntry, sessionTitle string) pushMessage {
 		Kind: "attention", Title: "ez-code 응답 필요", Body: body, Tag: "ez-att-" + entry.ID, Session: entry.Session,
 		Marker: pushMarker("att", entry.Provider, entry.Session, entry.Kind, entry.ID),
 	}
+}
+
+// providerPush tells that a Provider ended and its automatic restarts gave
+// up: nothing runs on it until someone starts it again. It names the
+// Provider and the limit only, never the cause.
+func providerPush(cfg Config, restarts int) pushMessage {
+	name := strings.TrimSpace(cfg.Name)
+	if name == "" {
+		name = cfg.ID
+	}
+	body := fmt.Sprintf("%s · %d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요.", clip(name, 60), int(providerRestartWindow.Minutes()), restarts)
+	return pushMessage{Kind: "provider", Title: "ez-code Provider 중단", Body: body, Tag: "ez-provider-" + cfg.ID}
 }
 
 func turnEndPush(row Session, failed bool) pushMessage {

@@ -128,6 +128,9 @@ func (s *State) planRestart(ctx context.Context, c *providerControl, gen uint64,
 		c.lifecycle = "failed"
 		c.problem = fmt.Sprintf("%d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요. (%s)", int(providerRestartWindow.Minutes()), n, cause)
 		s.note("error", "provider.restart.limit", diagEvent{Provider: cfg.ID, Message: fmt.Sprintf("%d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다.", int(providerRestartWindow.Minutes()), n)})
+		// Once per give-up: only a Start, Restart or Stop by the user clears
+		// the count, and post never blocks under State.mu.
+		s.push.post(providerPush(cfg, n))
 	default:
 		delay := restartDelay(n)
 		s.note("info", "provider.restart", diagEvent{Provider: cfg.ID, Message: fmt.Sprintf("%s 뒤 다시 시작합니다 (%d분 안 %d번째).", delay.Round(time.Millisecond), int(providerRestartWindow.Minutes()), n+1)})

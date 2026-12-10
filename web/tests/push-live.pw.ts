@@ -295,7 +295,7 @@ test.describe("푸시 알림", () => {
     expect(await registrations(page)).toEqual([`${base}/`]);
     const on = await pushState(page, base);
     expect(on.publicKey).not.toBe("");
-    expect(on.devices.find((d) => d.id === id)).toMatchObject({ events: ["attention", "completed", "failed"], origin: mock!.origin });
+    expect(on.devices.find((d) => d.id === id)).toMatchObject({ events: ["attention", "completed", "failed", "provider"], origin: mock!.origin });
     // The stand-in was asked with the Daemon's key; the browser's own subscribe() never ran.
     expect((await heldSubscription(page))?.key).toBe(on.publicKey.replace(/=+$/, ""));
     expect(puts).toHaveLength(1);
@@ -318,10 +318,10 @@ test.describe("푸시 알림", () => {
     const completed = mine().getByRole("checkbox", { name: "작업 완료" });
     await completed.click();
     await expect(completed).not.toBeChecked();
-    await expect.poll(async () => (await row(page, base, id))?.events).toEqual(["attention", "failed"]);
+    await expect.poll(async () => (await row(page, base, id))?.events).toEqual(["attention", "failed", "provider"]);
     await completed.click();
     await expect(completed).toBeChecked();
-    await expect.poll(async () => (await row(page, base, id))?.events).toEqual(["attention", "completed", "failed"]);
+    await expect.poll(async () => (await row(page, base, id))?.events).toEqual(["attention", "completed", "failed", "provider"]);
 
     // Renamed.
     await mine().getByRole("button", { name: "이름 바꾸기" }).click();

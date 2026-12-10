@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
   ALL_PUSH_EVENTS,
+  PUSH_EVENTS,
   availability,
   base64urlDecode,
   base64urlEncode,
@@ -35,7 +36,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const DEVICE = {
   id: "3mJr7AoUXx2Wqd4SqXF4tw",
   label: "Chrome · Windows",
-  events: ["attention", "completed", "failed"],
+  events: ["attention", "completed", "failed", "provider"],
   origin: "https://fcm.googleapis.com",
   created: 1765400000000,
   lastSuccess: 1765400100000,
@@ -91,6 +92,12 @@ describe("the push API", () => {
     expect(init.body).toBeUndefined();
     stubFetch(() => json(200, { publicKey: "" }));
     await expect(createKey()).rejects.toThrow("푸시 알림 키를 받지 못했습니다.");
+  });
+
+  it("offers the four event kinds in the Daemon's canonical order", () => {
+    expect(PUSH_EVENTS.map((e) => e.kind)).toEqual(["attention", "completed", "failed", "provider"]);
+    expect(PUSH_EVENTS.at(-1)?.label).toBe("Provider 중단");
+    expect(ALL_PUSH_EVENTS).toEqual(["attention", "completed", "failed", "provider"]);
   });
 
   it("registers with PUT /api/push/devices, body as given", async () => {

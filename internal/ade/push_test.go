@@ -368,8 +368,12 @@ func TestPushDeviceValidation(t *testing.T) {
 	}
 	id := str(device["id"])
 	var patched obj
+	h.call("PATCH", "/api/push/devices/"+id, obj{"events": []string{"provider", "failed", "attention"}}, 200, &patched)
+	if got, _ := json.Marshal(patched["events"]); string(got) != `["attention","failed","provider"]` || patched["label"] != "renamed" {
+		t.Fatalf("patched %v", patched)
+	}
 	h.call("PATCH", "/api/push/devices/"+id, obj{"events": []string{"failed", "attention"}}, 200, &patched)
-	if got, _ := json.Marshal(patched["events"]); string(got) != `["attention","failed"]` || patched["label"] != "renamed" {
+	if got, _ := json.Marshal(patched["events"]); string(got) != `["attention","failed"]` {
 		t.Fatalf("patched %v", patched)
 	}
 	h.call("PATCH", "/api/push/devices/"+id, obj{"label": "\u0007 Phone  "}, 200, &patched)
@@ -423,12 +427,14 @@ func TestPushSendsEncryptedSignedMessagesToTheBrowsersThatWantThem(t *testing.T)
 	all := h.register("all", "attention", "completed", "failed")
 	h.register("attention-only", "attention")
 	h.register("none")
+	h.register("provider-only", "provider")
 
 	long := strings.Repeat("긴 세션 제목 ", 400)
 	h.p.post(turnEndPush(Session{Key: "p~ses_1", Title: long}, false))
 	h.p.post(attentionPush(inboxEntry{AttentionRequest: AttentionRequest{ID: "per_1", Kind: "permission"}, Session: "p~ses 2/x", Provider: "p"}, "Fix the build"))
 	h.p.post(turnEndPush(Session{Key: "p~ses_3"}, true))
-	pushEventually(t, "four pushes", func() bool { return len(h.mock.received("")) == 4 })
+	h.p.post(providerPush(Config{ID: "provider-v2", Name: "OpenCode 2.4.3"}, 5))
+	pushEventually(t, "five pushes", func() bool { return len(h.mock.received("")) == 5 })
 	time.Sleep(50 * time.Millisecond)
 	if n := len(h.mock.received("none")); n != 0 {
 		t.Fatalf("a browser that wants nothing got %d", n)
@@ -439,6 +445,20 @@ func TestPushSendsEncryptedSignedMessagesToTheBrowsersThatWantThem(t *testing.T)
 	byKind := map[string]mockPush{}
 	for _, push := range h.mock.received("all") {
 		byKind[str(push.payload["kind"])] = push
+	}
+	if _, ok := byKind["provider"]; ok || len(byKind) != 3 {
+		t.Fatalf("the browser that did not choose provider got %v", byKind)
+	}
+	// A Provider that gave up: its name and the limit, opening the app.
+	gaveUp := h.mock.received("provider-only")
+	if len(gaveUp) != 1 {
+		t.Fatalf("provider-only got %d", len(gaveUp))
+	}
+	if got := gaveUp[0]; got.payload["kind"] != "provider" || got.payload["title"] != "ez-code Provider 중단" ||
+		got.payload["body"] != "OpenCode 2.4.3 · 10분 안에 자동 재시작을 5회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요." ||
+		got.payload["tag"] != "ez-provider-provider-v2" || got.payload["session"] != "" || got.payload["url"] != "/" ||
+		got.header.Get("Urgency") != "high" || got.header.Get("TTL") != "86400" {
+		t.Fatalf("provider push %v %v", got.payload, got.header)
 	}
 	attention := byKind["attention"]
 	if attention.payload["title"] != "ez-code 응답 필요" || attention.payload["body"] != "Fix the build · 권한 승인 요청이 도착했습니다." ||
@@ -480,7 +500,7 @@ func TestPushSendsEncryptedSignedMessagesToTheBrowsersThatWantThem(t *testing.T)
 		}
 		return false
 	})
-	if status := h.p.status(context.Background()); status["sent"] != int64(5) || status["devices"] != 3 || status["failed"] != int64(0) {
+	if status := h.p.status(context.Background()); status["sent"] != int64(6) || status["devices"] != 4 || status["failed"] != int64(0) {
 		t.Fatalf("status %v", status)
 	}
 }
@@ -712,5 +732,24 @@ func TestStatePostsAttentionAndRunEnds(t *testing.T) {
 	s.mu.Unlock()
 	if len(fresh) != 0 {
 		t.Fatalf("a changed request was announced again: %+v", fresh)
+	}
+}
+
+func TestProviderPushNamesTheProviderAndNothingElse(t *testing.T) {
+	msg := providerPush(Config{ID: "native", Name: "  "}, providerRestartLimit)
+	if msg.Kind != "provider" || msg.Tag != "ez-provider-native" || msg.Session != "" || msg.Marker != "" || msg.Device != "" ||
+		msg.Body != "native · 10분 안에 자동 재시작을 5회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요." {
+		t.Fatalf("unnamed Provider: %+v", msg)
+	}
+	if ttl, urgency := msg.headers(); ttl != 86400 || urgency != "high" {
+		t.Fatalf("headers %d %s", ttl, urgency)
+	}
+	if link := msg.payload()["url"]; link != "/" {
+		t.Fatalf("url %v", link)
+	}
+	long := providerPush(Config{ID: "x", Name: strings.Repeat("가", 100)}, 5)
+	name, _, _ := strings.Cut(long.Body, " · ")
+	if utf8.RuneCountInString(name) != 60 || !strings.HasSuffix(name, "…") {
+		t.Fatalf("long name %q", name)
 	}
 }

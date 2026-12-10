@@ -34,7 +34,7 @@ function device(id: string, patch: Partial<PushDevice> = {}): PushDevice {
   return {
     id,
     label: "Firefox · Linux",
-    events: ["attention", "completed", "failed"],
+    events: ["attention", "completed", "failed", "provider"],
     origin: "https://updates.push.services.mozilla.com",
     created: NOW - 86_400_000,
     lastSuccess: 0,
@@ -174,6 +174,9 @@ describe("PushSection", () => {
     expect(checkbox(first, "응답 필요")).toContain('checked=""');
     expect(checkbox(first, "작업 완료")).toContain('checked=""');
     expect(checkbox(first, "작업 실패")).not.toContain("checked");
+    expect(checkbox(first, "Provider 중단")).toContain("<input");
+    expect(checkbox(first, "Provider 중단")).not.toContain("checked");
+    expect(checkbox(second, "Provider 중단")).toContain("checked");
     expect(first).toContain('role="group" aria-label="알릴 일"');
     expect(text(first)).toContain("마지막 성공 3분 전");
     expect(text(first)).not.toContain("마지막 실패");

@@ -128,6 +128,20 @@ describe("sw.js", () => {
     });
   });
 
+  it("shows a provider push with no session, and a click opens /", async () => {
+    const { scope, fire } = load([]);
+    const body = "OpenCode · 10분 안에 자동 재시작을 5회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요.";
+    await fire("push", pushOf({ v: 1, kind: "provider", title: "ez-code Provider 중단", body, tag: "ez-provider-opencode", session: "", url: "/" }));
+    expect(scope.registration.showNotification).toHaveBeenCalledWith("ez-code Provider 중단", {
+      body,
+      tag: "ez-provider-opencode",
+      data: { url: "/", session: "" },
+      icon: "/icon-192.png",
+    });
+    await fire("notificationclick", click({ url: "/", session: "" }));
+    expect(scope.clients.openWindow).toHaveBeenCalledWith("/");
+  });
+
   it("still shows a notification for a push it cannot read", async () => {
     const unreadable = [
       { data: null },

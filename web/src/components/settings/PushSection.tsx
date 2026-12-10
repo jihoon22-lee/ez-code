@@ -228,7 +228,7 @@ function DeviceRow({
         )}
       </div>
 
-      <div role="group" aria-label="알릴 일" className="flex flex-wrap gap-x-3 gap-y-1">
+      <div role="group" aria-label="알릴 일" className="flex flex-wrap gap-x-3.5 gap-y-1.5">
         {PUSH_EVENTS.map(({ kind, label }) => (
           <label key={kind} className={cn("inline-flex items-center gap-1.5", busy ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
             <input

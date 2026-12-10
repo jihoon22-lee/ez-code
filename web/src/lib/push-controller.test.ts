@@ -122,7 +122,7 @@ function device(id: string, patch: Partial<PushDevice> = {}): PushDevice {
   return {
     id,
     label: "Firefox · Linux",
-    events: ["attention", "completed", "failed"],
+    events: ["attention", "completed", "failed", "provider"],
     origin: "https://updates.push.services.mozilla.com",
     created: NOW - 86_400_000,
     lastSuccess: 0,
@@ -293,7 +293,7 @@ describe("turning push on", () => {
       endpoint: "https://fcm.googleapis.com/fcm/send/first",
       keys: { p256dh: P256DH, auth: AUTH },
       label: "Chrome · Linux",
-      events: ["attention", "completed", "failed"],
+      events: ["attention", "completed", "failed", "provider"],
     });
     const id = await deviceId("https://fcm.googleapis.com/fcm/send/first");
     expect(c.getSnapshot()).toMatchObject({ current: id, publicKey: KEY, staleKey: false, busy: "", error: "", notice: "이 기기에서 푸시 알림을 켰습니다." });
@@ -513,6 +513,8 @@ describe("each device", () => {
     await expect(c.setEvents(id, ["failed", "attention"])).resolves.toBe(true);
     expect(daemon.bodies).toEqual([{ method: "PATCH", url: `/api/push/devices/${id}`, body: { events: ["attention", "failed"] } }]);
     expect(c.getSnapshot().devices.find((d) => d.id === id)?.events).toEqual(["attention", "failed"]);
+    await expect(c.setEvents(id, ["provider", "completed"])).resolves.toBe(true);
+    expect(daemon.bodies.at(-1)?.body).toEqual({ events: ["completed", "provider"] });
     await c.setEvents("other", []);
     expect(daemon.bodies.at(-1)).toEqual({ method: "PATCH", url: "/api/push/devices/other", body: { events: [] } });
   });

@@ -22,6 +22,7 @@ import importlib.util
 import json
 import os
 import secrets
+import signal
 import sqlite3
 import subprocess
 import tarfile
@@ -52,12 +53,15 @@ def load(name, file):
 # the direct Native client, as the attention and usage checks use them.
 attention_test = load("attention_test", "attention-test.py")
 history_test = load("history_test", "history-test.py")
+# Signals only a Provider process this instance recorded (PID, start time and
+# profile checked first), as the self-recovery check does.
+recovery = load("recovery", "self-recovery-test.py")
 
 MARKER = "ez push fixture"
 SCENARIOS = ("permission", "complete", "fail", "hold")
 REPLY = "The push fixture finished."
 TERMINAL = ("succeeded", "failed", "interrupted")
-ALL_EVENTS = ["attention", "completed", "failed"]
+ALL_EVENTS = ["attention", "completed", "failed", "provider"]
 # A second push of the same message would follow the first within
 # milliseconds; this is how long each check waits for one.
 SETTLE = 2.0
@@ -68,11 +72,15 @@ TITLES = {
     "completed": "ez-code 작업 완료",
     "failed": "ez-code 작업 실패",
     "test": "ez-code 알림 시험",
+    "provider": "ez-code Provider 중단",
 }
 TEST_BODY = "이 기기로 알림이 도착했습니다."
 PERMISSION_BODY = "권한 승인 요청이 도착했습니다."
 # TTL and Urgency of each kind.
-DELIVERY = {"attention": (86400, "high"), "completed": (3600, "normal"), "failed": (3600, "normal"), "test": (60, "normal")}
+DELIVERY = {"attention": (86400, "high"), "completed": (3600, "normal"), "failed": (3600, "normal"), "test": (60, "normal"), "provider": (86400, "high")}
+# The Daemon's automatic restarts: this many within 10 minutes, then the
+# Provider is left failed.
+RESTART_LIMIT = 5
 PAYLOAD_KEYS = {"v", "kind", "title", "body", "tag", "session", "url"}
 DEVICE_KEYS = {"id", "label", "events", "origin", "created", "lastSuccess", "lastFailure", "failureStatus", "failure"}
 
@@ -866,6 +874,48 @@ def check_service_answers(ctx):
     )
 
 
+def check_provider_gives_up(ctx):
+    """A Provider that keeps ending is restarted RESTART_LIMIT times, then left
+    failed and announced once, to the devices that chose provider. The
+    decision is the Daemon's and the same for every version, so one Provider
+    is enough."""
+    provider = ctx.providers[-1]
+    ident, version = provider["id"], provider["version"]
+    name = (ctx.configs[ident].get("name") or "").strip() or ident
+    mark = ctx.devices.mark()
+    previous, kills = None, 0
+    while True:
+        view = recovery.running(ident, other_than=previous, timeout=90)
+        recovery.signal_provider(ident, signal.SIGKILL)
+        kills += 1
+        previous = view["pid"]
+        # Decided: the next attempt planned, or no more.
+        def decided():
+            v = recovery.providers()[ident]
+            return v if v["lifecycle"] == "failed" or (v["lifecycle"] == "restarting" and v.get("nextRestartAt")) else None
+
+        state = wait_until(decided, timeout=30, message=f"{version}: nothing was decided after the Provider ended")
+        if state["lifecycle"] == "failed":
+            break
+        assert kills <= RESTART_LIMIT, f"{version}: restarted again after {kills} ends: {state}"
+    assert kills == RESTART_LIMIT + 1, (kills, state)
+    assert "자동 재시작" in state["error"] and f"{RESTART_LIMIT}회" in state["error"], state["error"]
+    new = ctx.devices.expect(mark, {"A": 1}, f"{version}: the restarts gave up")
+    body = f"{name[:59] + '…' if len(name) > 60 else name} · 10분 안에 자동 재시작을 {RESTART_LIMIT}회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요."
+    check_push(ctx, new["A"][0], "provider", "ez-provider-" + ident, "", body)
+    event = wait_until(lambda: next(iter(diagnostic_events("provider.restart.limit")), None), timeout=15, message="no provider.restart.limit event")
+    assert event["level"] == "error", event
+    # Started by hand, it runs again for the browser step.
+    api(f"/api/providers/{ident}/start", {"epoch": state["epoch"]}, timeout=80)
+    recovery.running(ident, other_than=None, timeout=90)
+    wait_until(attention_test.providers_ready, timeout=90, message="The Providers were not ready after the start")
+    print(
+        f"{version}: ended {kills} times -> restarted {RESTART_LIMIT} times, then left failed with one provider push "
+        f"(tag ez-provider-<id>, Urgency high, TTL 86400, url /) on the device that chose it only; started again by hand",
+        flush=True,
+    )
+
+
 def diagnose_bundle():
     out = ROOT / "push-diagnose"
     done = subprocess.run(
@@ -1004,6 +1054,7 @@ def run(mock, fixture):
     check_filters(ctx)
     check_restart(ctx)
     check_service_answers(ctx)
+    check_provider_gives_up(ctx)
     check_privacy(ctx)
     clean_up(ctx)
 
