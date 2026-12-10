@@ -28,6 +28,8 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-me
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
 import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
+import { commitDrafts } from "./git-panel-state";
+import { latestRequests } from "./terminal-state";
 
 interface GitChange {
   path: string;
@@ -54,7 +56,24 @@ interface GitDiffResponse {
   binary?: boolean;
 }
 
-export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId: string; mobile?: boolean; quoteSessionKey?: string }) {
+interface GitPanelProps {
+  workspaceId: string;
+  mobile?: boolean;
+  quoteSessionKey?: string;
+}
+
+/**
+ * One mount per workspace. Status, stash list, selection, diff and every open
+ * confirmation belong to the workspace they were loaded for: switching the
+ * workspace starts a new panel, so "삭제"/"복원"/"되돌리기" can only act on what
+ * the list on screen shows, and a late answer for the previous workspace has
+ * nowhere to land.
+ */
+export function GitPanel(props: GitPanelProps) {
+  return <WorkspaceGitPanel key={props.workspaceId} {...props} />;
+}
+
+function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelProps) {
   const fileTarget = useUI((s) => s.fileTarget);
   const clearFileTarget = useUI((s) => s.clearFileTarget);
   const jumpToFile = useUI((s) => s.jumpToFile);
@@ -67,7 +86,15 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<{ path: string; staged: boolean; commitHash?: string } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
-  const [commitMsg, setCommitMsg] = useState("");
+  // An unfinished message stays with its workspace (see git-panel-state.ts).
+  const [commitMsg, setCommitMsgState] = useState(() => commitDrafts.get(workspaceId));
+  const setCommitMsg = useCallback(
+    (message: string) => {
+      commitDrafts.set(workspaceId, message);
+      setCommitMsgState(message);
+    },
+    [workspaceId],
+  );
   const [committing, setCommitting] = useState(false);
   const [remoteBusy, setRemoteBusy] = useState<"" | "fetch" | "pull" | "push">("");
   const [stashItems, setStashItems] = useState<{ ref: string; message: string; date: string }[]>([]);
@@ -80,9 +107,13 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
 
   const statusAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
+  // False once this workspace's panel is gone: an action that finishes later
+  // reloads nothing and writes nothing.
+  const aliveRef = useRef(true);
+  const [stashRequests] = useState(latestRequests);
 
   const loadStatus = useCallback(async () => {
-    if (!workspaceId) return;
+    if (!workspaceId || !aliveRef.current) return;
     statusAbortRef.current?.abort();
     const ac = new AbortController();
     statusAbortRef.current = ac;
@@ -100,14 +131,15 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
   }, [workspaceId]);
 
   useEffect(() => {
-    setSelected(null);
-    setDiff(null);
+    aliveRef.current = true;
     void loadStatus();
     return () => {
+      aliveRef.current = false;
       statusAbortRef.current?.abort();
       diffAbortRef.current?.abort();
+      stashRequests.begin();
     };
-  }, [workspaceId, loadStatus]);
+  }, [loadStatus, stashRequests]);
 
   // Real-time fsnotify / mutation auto-refresh via SSE workspace-changed
   useEffect(() => {
@@ -145,20 +177,22 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
         `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit-message`,
         { method: "POST", body: {} },
       );
-      if (res.message) setCommitMsg(res.message);
+      if (res.message && aliveRef.current) setCommitMsg(res.message);
     } catch { /* ignore */ }
   }
 
   const loadStash = useCallback(async () => {
-    if (!workspaceId) return;
+    if (!workspaceId || !aliveRef.current) return;
+    // Stash refs are positions (stash@{0}): only the newest list may be shown.
+    const request = stashRequests.begin();
     try {
       const res = await api<{ items?: { ref: string; message: string; date: string }[] }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`,
         { method: "POST", body: { action: "list" } },
       );
-      setStashItems(res.items ?? []);
+      if (stashRequests.isLatest(request)) setStashItems(res.items ?? []);
     } catch { /* ignore */ }
-  }, [workspaceId]);
+  }, [workspaceId, stashRequests]);
 
   async function runStash(action: "push" | "pop" | "drop", ref = "") {
     try {
