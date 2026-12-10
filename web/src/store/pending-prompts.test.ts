@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "../lib/api";
+import { ApiError, ApiTimeoutError } from "../lib/api";
 import type { Message } from "../lib/types";
 import { createPendingStore, type PendingDeps } from "./pending-prompts";
 
@@ -153,6 +153,34 @@ describe("pending prompt store", () => {
     expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
     expect(calls[3].body).toMatchObject({ requestId: "req2" });
     expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2" });
+  });
+
+  it("a prompt POST that timed out may have been delivered: the receipt decides, a retry keeps the ID", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiTimeoutError()), // the POST stalled; the Daemon may have stored it
+      throwing(new ApiTimeoutError()), // the receipt read stalled too
+      throwing(new ApiTimeoutError()), // retry: the fence call stalls
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // same ID, same body: the Daemon replays the receipt
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiTimeoutError);
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "req1" });
+    await store.retryPrompt(key, target, false);
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req1"]);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "req1" });
+  });
+
+  it("adopts the receipt of a prompt POST that timed out after the Daemon stored it", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiTimeoutError()),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+    expect(calls).toHaveLength(2);
   });
 
   it("sends once when 다시 시도 is clicked twice before the fence answers", async () => {

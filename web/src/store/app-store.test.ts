@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/api";
 import {
   deleteCachedSessionDetail,
   getCachedSessionDetail,
@@ -119,6 +120,55 @@ describe("app-store v0.6.0 M2 hardening", () => {
 
     useAppStore.getState().removeSessionLocal("listed~kept");
     unsettledAdds.remove("listed~kept", "add-listed~kept");
+  });
+
+  describe("a REST 401 while the page believes it is signed in", () => {
+    const text = (status: number, body: string) => new Response(body, { status });
+    const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("signs out once the state read confirms the browser session ended", async () => {
+      useAppStore.setState({ authState: "authenticated" });
+      const fetch = vi.fn(async (_url: string) => text(401, "로그인이 필요합니다."));
+      vi.stubGlobal("fetch", fetch);
+      // Two panes fail at once: one check.
+      await Promise.all([
+        api("/api/sessions/pv~s1/messages").catch(() => undefined),
+        api("/api/sessions/pv~s1/surfaces").catch(() => undefined),
+      ]);
+      await settle();
+      expect(useAppStore.getState().authState).toBe("unauthenticated");
+      expect(fetch.mock.calls.map((c) => c[0]).filter((url) => url === "/api/state")).toHaveLength(1);
+    });
+
+    it("stays signed in when the 401 was a Provider's: the state read still answers", async () => {
+      useAppStore.setState({ authState: "authenticated" });
+      const fetch = vi.fn(async (url: string) =>
+        url === "/api/state"
+          ? new Response(JSON.stringify({ generation: "g2" }), { status: 200, headers: { "content-type": "application/json" } })
+          : text(401, "Provider 오류: invalid api key"),
+      );
+      vi.stubGlobal("fetch", fetch);
+      await expect(api("/api/sessions/pv~s1/prompt", { body: {} })).rejects.toMatchObject({ status: 401 });
+      await settle();
+      expect(useAppStore.getState().authState).toBe("authenticated");
+      // The answer is trusted for a moment: a second Provider 401 does not read the state again.
+      await expect(api("/api/sessions/pv~s1/prompt", { body: {} })).rejects.toMatchObject({ status: 401 });
+      await settle();
+      expect(fetch.mock.calls.map((c) => c[0]).filter((url) => url === "/api/state")).toHaveLength(1);
+    });
+
+    it("does nothing before sign-in", async () => {
+      useAppStore.setState({ authState: "unauthenticated" });
+      const fetch = vi.fn(async (_url: string) => text(401, "로그인이 필요합니다."));
+      vi.stubGlobal("fetch", fetch);
+      await api("/api/attention").catch(() => undefined);
+      await settle();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("upsertSession normalizes missing attention from minimal POST /api/sessions payloads", () => {

@@ -1,3 +1,5 @@
+import { reportUnauthorized } from "./auth-events";
+
 export class ApiError extends Error {
   status: number;
   payload?: unknown;
@@ -8,22 +10,105 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = unknown>(
-  url: string,
-  options?: {
-    method?: string;
-    body?: unknown;
-    signal?: AbortSignal;
-  },
-): Promise<T> {
+/**
+ * No answer within the limit. Status 0, like a lost connection: the request
+ * may or may not have reached the Daemon, so callers that must not repeat a
+ * write (prompts, queue adds) treat it as an unknown outcome, never as a
+ * rejection.
+ */
+export class ApiTimeoutError extends ApiError {
+  constructor() {
+    super(0, "서버 응답이 없어 요청을 중단했습니다. 네트워크 상태를 확인한 뒤 다시 시도하세요.");
+  }
+}
+
+/** Longer than anything the Daemon bounds on its side (a Native call is cut at 20 s, a few may follow each other). */
+export const DEFAULT_TIMEOUT_MS = 60_000;
+
+// Calls with their own limit, decided per endpoint here because most callers
+// only know `api(url)`.
+const CALL_LIMITS: { method: string; path: RegExp; ms: number }[] = [
+  // Registering a project may clone its repository (5 minutes on the Daemon).
+  { method: "POST", path: /^\/api\/projects(\/new)?$/, ms: 330_000 },
+  // Start, stop and restart wait for the Native process (40 s to be ready).
+  { method: "POST", path: /^\/api\/providers\/[^/]+\/[^/]+$/, ms: 120_000 },
+  // Push, pull and fetch talk to a remote (45 s on the Daemon).
+  { method: "POST", path: /^\/api\/workspaces\/[^/]+\/git\/remote$/, ms: 90_000 },
+  // A prompt: the user is watching "보내는 중…". Giving up early is safe, the
+  // Daemon keeps a receipt per request ID and the client reads it afterwards.
+  { method: "POST", path: /^\/api\/sessions\/[^/]+\/prompt$/, ms: 30_000 },
+  // Reading or fencing that receipt is a local lookup on the Daemon.
+  { method: "GET", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+$/, ms: 15_000 },
+  { method: "POST", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+\/abandon$/, ms: 15_000 },
+];
+
+/** A body is allowed 1 ms per 64 bytes on top: a 16 MB attachment still goes out over a slow uplink. */
+const UPLOAD_BYTES_PER_MS = 64;
+
+/**
+ * How long a call may take before it is given up. A stalled request (sleep,
+ * roaming, a half-open connection) otherwise never settles, and whatever
+ * waits for it ("보내는 중…") waits forever.
+ */
+export function timeoutFor(method: string, url: string, bodyBytes: number): number {
+  const path = url.split(/[?#]/, 1)[0];
+  const own = CALL_LIMITS.find((c) => c.method === method && c.path.test(path));
+  return (own?.ms ?? DEFAULT_TIMEOUT_MS) + Math.ceil(bodyBytes / UPLOAD_BYTES_PER_MS);
+}
+
+export interface ApiOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+  /** Limit in ms instead of `timeoutFor`'s; `false` for none. */
+  timeoutMs?: number | false;
+  /** "caller": this call handles its own 401 (the sign-in check itself). */
+  unauthorized?: "caller";
+}
+
+export async function api<T = unknown>(url: string, options?: ApiOptions): Promise<T> {
   const method = options?.method ?? (options?.body !== undefined ? "POST" : "GET");
-  const init: RequestInit = {
-    method,
-    credentials: "same-origin",
-    signal: options?.signal,
-    headers: options?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
-  };
+  const body = options?.body !== undefined ? JSON.stringify(options.body) : undefined;
+  const limit = options?.timeoutMs ?? timeoutFor(method, url, body?.length ?? 0);
+
+  // One signal for the whole exchange, headers and body: the caller's abort
+  // and the time limit both end it.
+  const controller = new AbortController();
+  const caller = options?.signal;
+  const onCallerAbort = () => controller.abort(caller?.reason);
+  if (caller?.aborted) onCallerAbort();
+  else caller?.addEventListener("abort", onCallerAbort, { once: true });
+  let timedOut = false;
+  const timer =
+    limit !== false && Number.isFinite(limit) && limit > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, limit)
+      : undefined;
+
+  try {
+    return await exchange<T>(url, {
+      method,
+      credentials: "same-origin",
+      signal: controller.signal,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body,
+    });
+  } catch (err) {
+    // An answer that did arrive keeps its status; anything else cut by the limit is a timeout.
+    if (timedOut && !(err instanceof ApiError && err.status > 0)) throw new ApiTimeoutError();
+    if (err instanceof ApiError && err.status === 401 && options?.unauthorized !== "caller" && url.startsWith("/api/")) {
+      reportUnauthorized();
+    }
+    throw err;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    caller?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
+async function exchange<T>(url: string, init: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, init);
