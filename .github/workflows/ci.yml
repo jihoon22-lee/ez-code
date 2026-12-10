@@ -41,19 +41,32 @@ jobs:
           EZ_SHELL_SCREENSHOTS: ${{ runner.temp }}/shell-review
           EZ_CODE_SMOKE_DOWNLOAD: '1'
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
+          EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
         run: make smoke
+      # Screenshots taken before a failure are what a reviewer needs most, so
+      # they are kept whatever the outcome. A passing run must still produce them.
       - name: Keep Milestone 1 review screenshots
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: milestone-1-screenshots
           path: ${{ runner.temp }}/shell-review/*.png
-          if-no-files-found: error
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep conversation and workflow review screenshots
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: experience-review
           path: ${{ runner.temp }}/experience-review/*.png
-          if-no-files-found: error
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+      - name: Keep logs and browser traces of a failed run
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smoke-diagnostics
+          path: ${{ runner.temp }}/smoke-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
 
   frontend:
     name: Web build and tests
@@ -89,10 +102,32 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/ez-release-tools" pnpm@9.15.9
           echo "$RUNNER_TEMP/ez-release-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Fetch the published release that operators upgrade from
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_RELEASE: v0.7.0
+          PREVIOUS_SHA256: 6e3d6e8843e368dc0dff6c82502a9c7f650ed9adbcdd527e49e6b33e841db5d8
+        run: |
+          previous="$RUNNER_TEMP/previous-release"
+          mkdir "$previous"
+          archive="ez-code-$PREVIOUS_RELEASE-linux-amd64.tar.gz"
+          gh release download "$PREVIOUS_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir "$previous"
+          echo "$PREVIOUS_SHA256  $previous/$archive" | sha256sum -c -
+          tar -xzf "$previous/$archive" -C "$previous"
+          echo "PREVIOUS_BUNDLE=$previous/${archive%.tar.gz}" >> "$GITHUB_ENV"
       - name: Exercise release packages in private instances
         env:
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
+          EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
         run: |
           fixtures=$(mktemp -d)
           EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers dual-v2
-          ./scripts/release-smoke --runtimes "$fixtures/runtimes"
+          ./scripts/release-smoke --runtimes "$fixtures/runtimes" --previous-bundle "$PREVIOUS_BUNDLE"
+      - name: Keep role logs of a failed release check
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-diagnostics
+          path: ${{ runner.temp }}/smoke-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
