@@ -4,7 +4,7 @@ import { createStreamSupervisor, type StreamView } from "../lib/stream-superviso
 import { editorBuffers } from "./editor-buffers";
 import { unsettledAdds } from "./unsettled-queue";
 import { forgetComposerMemory } from "./composer-memory";
-import { noteSessionRemoved } from "./removed-sessions";
+import { noteSessionRemoved, sessionSurvival } from "./removed-sessions";
 import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
@@ -223,8 +223,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!snap || typeof snap !== "object") return;
     const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
     if (Array.isArray(snap.sessions)) {
-      prunePendingPrompts(sessions.map((s) => s.key));
-      unsettledAdds.retainSessions(sessions.map((s) => s.key));
+      // A key missing from the snapshot is not proof of removal: a provider
+      // whose list has not loaded has no rows. Pending bubbles and unsettled
+      // queue adds hold the only copy of what the user sent, so they go only
+      // when the session is provably gone (the rule ui-store prunes tabs by).
+      const keys = sessions.map((s) => s.key);
+      const providers = Array.isArray(snap.providers) ? snap.providers : get().providers;
+      const survives = sessionSurvival(keys, providers.map((p) => p.id));
+      prunePendingPrompts(survives);
+      unsettledAdds.retainSessions([...keys, ...unsettledAdds.sessions().filter(survives)]);
     }
     if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
     set({

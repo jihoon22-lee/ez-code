@@ -136,10 +136,13 @@ export function createPendingStore(deps: PendingDeps) {
     write(sessionKey, EMPTY);
   }
 
-  /** Removes state of sessions that no longer exist. */
-  function pruneSessions(existing: Iterable<string>) {
-    const keep = new Set(existing);
-    for (const key of [...sessions.keys()]) if (!keep.has(key)) dropSession(key);
+  /**
+   * Removes state of sessions that no longer exist. `exists` decides: a
+   * session missing from a snapshot is not gone for that alone (see
+   * `sessionSurvival`), and its bubbles are the only copy of what was typed.
+   */
+  function pruneSessions(exists: (sessionKey: string) => boolean) {
+    for (const key of [...sessions.keys()]) if (!exists(key)) dropSession(key);
   }
 
   /**

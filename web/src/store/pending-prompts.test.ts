@@ -379,7 +379,7 @@ describe("pending prompt store", () => {
     store.beginPrompt("s2", { text: "x", payload, parts: [], steer: false, command: false, baselineUserIds: [] });
     let notified = 0;
     const off = store.subscribe("s1", () => notified++);
-    store.pruneSessions(["s2"]);
+    store.pruneSessions((key) => key === "s2");
     expect(store.read("s1").pending).toEqual([]);
     expect(store.read("s2").pending).toHaveLength(1);
     expect(notified).toBe(1);
