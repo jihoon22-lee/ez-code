@@ -15,7 +15,9 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
-os.umask(0o077)
+# Everything this launcher writes stays owner-only. The mask the caller had is
+# kept for the Daemon, whose children create files in the user's working trees.
+USER_UMASK = os.umask(0o077)
 repo = Path(__file__).resolve().parents[1]
 import release
 from instance import ISOLATED, daemon_json, daemon_request
@@ -177,6 +179,35 @@ def role_log(role):
     return path.open("ab")
 
 
+def user_umask(environ, observed):
+    """Return the mask for the user's working trees.
+
+    A caller that already tightened its own mask passes the original in
+    EZ_CODE_USER_UMASK (octal); otherwise it is the mask this launcher saw.
+    """
+    value = environ.get("EZ_CODE_USER_UMASK", "")
+    if value and len(value) <= 4 and set(value) <= set("01234567"):
+        mask = int(value, 8)
+        if mask <= 0o777:
+            return mask
+    return observed
+
+
+def role_environment(source, *, isolated, umask, hold=None):
+    """Build the environment of a role from the caller's environment."""
+    env = dict(source)
+    env.pop("EZ_CODE_RELEASE_HOLD", None)
+    if not isolated:
+        # Test hooks exported in the operator's shell must never reach the
+        # operating instance.
+        for key in [key for key in env if key.startswith("EZ_CODE_TEST_")]:
+            del env[key]
+    if hold is not None:
+        env["EZ_CODE_RELEASE_HOLD"] = hold
+    env["EZ_CODE_USER_UMASK"] = f"{umask:03o}"
+    return env
+
+
 def start(role, cfg, *, hold=None, version=release.SELECTED):
     if owned(role):
         return
@@ -184,10 +215,12 @@ def start(role, cfg, *, hold=None, version=release.SELECTED):
     args = [executable, role]
     if role == "gateway":
         args.append(dist)
-    env = os.environ.copy()
-    env.pop("EZ_CODE_RELEASE_HOLD", None)
-    if hold is not None:
-        env["EZ_CODE_RELEASE_HOLD"] = hold
+    env = role_environment(
+        os.environ,
+        isolated=ISOLATED,
+        umask=user_umask(os.environ, USER_UMASK),
+        hold=hold,
+    )
     with role_log(role) as log:
         proc = subprocess.Popen(
             args,
