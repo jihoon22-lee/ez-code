@@ -6,6 +6,8 @@
 export const DIAGNOSTICS_FEATURE = "diagnostics-v1";
 /** `GET`/`PUT /api/telemetry`: the experimental usage export. */
 export const TELEMETRY_FEATURE = "telemetry-otlp-v1";
+/** The export's second stage: a turn span, a response span and tool call spans (without it, one span per response). */
+export const TELEMETRY_SPANS_FEATURE = "telemetry-otlp-v2";
 
 export function hasDiagnostics(features: readonly string[]): boolean {
   return features.includes(DIAGNOSTICS_FEATURE);
@@ -13,4 +15,8 @@ export function hasDiagnostics(features: readonly string[]): boolean {
 
 export function hasTelemetry(features: readonly string[]): boolean {
   return features.includes(TELEMETRY_FEATURE);
+}
+
+export function hasTelemetrySpans(features: readonly string[]): boolean {
+  return features.includes(TELEMETRY_SPANS_FEATURE);
 }
