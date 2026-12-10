@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { openPrivateBrowser } from "./private-browser";
@@ -27,23 +27,32 @@ function recordSends(page: Page) {
   return { prompts, creates };
 }
 
-async function openSession(page: Page, key: string) {
+/**
+ * Picks a row of the command palette. The list is drawn again when the
+ * conversation search answers, and a click that lands during that is lost
+ * (seen on WebKit), so the pick is repeated until what it opens is there.
+ */
+async function pick(page: Page, query: string, row: (page: Page) => Locator, opened: Locator) {
+  if (await opened.isVisible()) return;
   await page.keyboard.press("Control+k");
-  await page.locator("[cmdk-input]").fill(key);
-  await page.locator("[cmdk-item]").first().click();
+  await page.locator("[cmdk-input]").fill(query);
+  await expect(async () => {
+    if (!(await opened.isVisible())) await row(page).click({ timeout: 2000 });
+    await expect(opened).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
+}
+
+async function openSession(page: Page, key: string) {
   const pane = page.locator(`[data-session-key="${key}"]`);
-  await expect(pane).toBeVisible();
+  await pick(page, key, (p) => p.locator("[cmdk-item]").first(), pane);
   return pane;
 }
 
 /** The new-session screen of a Project, the one a reload comes back to. */
 async function openNewSession(page: Page, project: Project) {
-  await page.keyboard.press("Control+k");
-  await page.locator("[cmdk-input]").fill(project.name);
-  // The Project's row (its meta counts workspaces), not a session named after it.
-  await page.locator("[cmdk-item]").filter({ hasText: project.name }).filter({ hasText: "개 워크스페이스" }).first().click();
   const draft = page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
-  await expect(draft).toBeVisible();
+  // The Project's row (its meta counts workspaces), not a session named after it.
+  await pick(page, project.name, (p) => p.locator("[cmdk-item]").filter({ hasText: project.name }).filter({ hasText: "개 워크스페이스" }).first(), draft);
   return draft;
 }
 
@@ -170,6 +179,17 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
     expect(key).toBeTruthy();
     const composer = page.locator(`[data-session-key="${key}"] textarea`);
     await expect(composer).toHaveValue("새로고침 뒤에도 남는 요청");
+    // For review: the failed first prompt with its text kept, on a desktop and a phone.
+    const shots = process.env.EZ_EXPERIENCE_SHOTS;
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `input-kept-desktop-${browserName}.png`) });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(composer).toBeVisible();
+      await page.screenshot({ path: join(shots, `input-kept-mobile-${browserName}.png`) });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(composer).toBeVisible();
+    }
     await page.unroute(FAILING_PROMPT);
     const before = sends.prompts.length;
 
