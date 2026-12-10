@@ -385,6 +385,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.telemetry.routes(mux)
 	s.push.routes(mux)
 	s.schedules.routes(mux)
+	s.a2a.version = releaseVersion()
+	s.a2aRoutes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
 	s.fileRoutes(mux)

@@ -110,6 +110,13 @@ func (t *executionTracker) put(next ExecutionItem) bool {
 	}
 	if old := t.row(next.ID); old != nil {
 		changed := false
+		// A tool call's start is the earliest time it was seen at, whatever
+		// the order its events and REST replays arrive in (OpenTelemetry
+		// tool spans start there).
+		if old.Kind == "tool" && next.Observed > 0 && (old.Started == 0 || next.Observed < old.Started) {
+			old.Started = next.Observed
+			changed = true
+		}
 		if old.Title == "" && next.Title != "" {
 			old.Title = next.Title
 			changed = true
@@ -140,6 +147,11 @@ func (t *executionTracker) put(next ExecutionItem) bool {
 
 	if next.Epoch == "" {
 		next.Epoch = t.epoch
+	}
+	if next.Kind == "tool" && next.Started == 0 {
+		// First sighting. Items v0.7.1 stored have no start; theirs is the
+		// time they were last observed at.
+		next.Started = next.Observed
 	}
 	t.rows = append(t.rows, executionEntry{ExecutionItem: next})
 	if len(t.rows) <= executionHistoryLimit {

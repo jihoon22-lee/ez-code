@@ -160,7 +160,13 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 
 ### 사용량 내보내기 (실험)
 
-진단 화면에서 켜면, 켠 뒤에 완료된 응답마다 토큰 사용량을 OpenTelemetry 추론 span 하나로 지정한 수신기(OTLP/HTTP JSON, 예: `http://127.0.0.1:4318`)에 보냅니다. 기본으로 꺼져 있습니다. 프롬프트와 응답 내용, 도구 입력·출력은 보내지 않습니다. span은 OpenTelemetry GenAI 시맨틱 규약 v0.1.0의 `gen_ai.client.inference`(`chat <모델>`)를 따르며, 속성은 `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.conversation.id`(Native 세션 ID), `gen_ai.usage.input_tokens`(캐시 포함), `gen_ai.usage.output_tokens`(추론 포함), `gen_ai.request.stream`(항상 참)과 0이 아닐 때의 추론·캐시 읽기·캐시 쓰기 토큰뿐입니다. 같은 사용자 질문에 대한 응답은 같은 trace에 들어갑니다.
+진단 화면에서 켜면, 켠 뒤에 끝난 실행을 OpenTelemetry span으로 지정한 수신기(OTLP/HTTP JSON, 예: `http://127.0.0.1:4318`)에 보냅니다. 기본으로 꺼져 있습니다. 프롬프트와 응답 내용, 도구 입력·출력·오류 문구, 세션 제목, 파일 경로는 보내지 않습니다. span은 OpenTelemetry GenAI 시맨틱 규약 v0.1.0을 따르고, 사용자 질문 하나(턴)가 trace 하나입니다.
+
+- **턴** (`invoke_agent <에이전트>`, 종류 INTERNAL, trace의 뿌리): 첫 응답의 시작부터 마지막 응답의 끝까지. 속성은 `gen_ai.operation.name`(`invoke_agent`), `gen_ai.conversation.id`(Native 세션 ID)와, 턴의 모든 응답이 같은 에이전트를 적었을 때만 `gen_ai.agent.name`입니다(그렇지 않으면 이름이 `invoke_agent`). 턴의 응답이 모두 끝나고 30초 동안 새로 끝난 응답이 없을 때 한 번 보냅니다.
+- **응답** (`chat <모델>`, 종류 CLIENT, 턴의 자식): 완료된 응답마다. 속성은 `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.conversation.id`, `gen_ai.usage.input_tokens`(캐시 포함), `gen_ai.usage.output_tokens`(추론 포함), `gen_ai.request.stream`(항상 참)과 0이 아닐 때의 추론·캐시 읽기·캐시 쓰기 토큰뿐입니다.
+- **도구 호출** (`execute_tool <도구>`, 종류 INTERNAL, 턴의 자식): Daemon이 호출을 처음 본 때부터 끝난 때까지, 턴을 보낸 뒤에 보냅니다. 속성은 `gen_ai.operation.name`(`execute_tool`), `gen_ai.tool.name`, `gen_ai.tool.call.id`(Native가 알려 준 호출 ID)이고, 실패한 호출은 상태 ERROR와 `error.type`(`tool_error`)을 더합니다.
+
+span ID는 세션과 메시지·호출 ID에서 만들어 같은 span을 다시 보내도 ID가 같습니다. 각 span은 한 번만 보내며 Daemon을 다시 시작해도 다시 보내지 않습니다. 턴을 보낸 뒤 같은 턴에 응답이 더 생기면(OpenCode 2.4.3에서 하위 에이전트의 결과가 실행을 한 번 더 시작할 때) 그 응답과 도구 호출은 이미 보낸 턴 아래에 들어가고 턴은 다시 보내지 않습니다.
 
 - 인증 헤더는 최대 8개까지 지정합니다. 값은 `<인스턴스 루트>/telemetry.json`(소유자만 읽기)에만 저장되고 내보내기 설정 칸에는 이름만 나옵니다. 진단 응답·진단 묶음·로그에는 주소와 헤더 이름 없이 주소를 정했는지와 헤더 개수만 들어갑니다. 주소의 호스트·포트·스킴을 바꾸면 저장된 값을 다시 입력해야 합니다. 주소에는 사용자 정보, 쿼리, `#`을 넣을 수 없습니다.
 - 수신기가 잠시 받을 수 없다고 답하거나(408·429·502·503·504) 연결되지 않으면 1초부터 두 배씩 최대 5분 간격으로 다시 보내고 `Retry-After`를 따릅니다. 그 밖의 거절은 다시 보내지 않습니다. 리디렉션은 따르지 않습니다. 실패는 진단 화면에 ez-code의 문장으로 나오며 수신기가 보낸 문구는 옮기지 않습니다.
@@ -191,6 +197,23 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 - Daemon이 꺼져 있는 동안 지난 실행 시각은 Daemon이 켜질 때 2분 넘게 지났으면 실행하지 않고 **놓침**으로 남긴 뒤 다음 실행 시각으로 넘어갑니다(한 번 예약은 꺼짐). Daemon 업데이트가 진행 중이면 실행을 **연기됨**으로 두었다가 업데이트가 끝나면 실행합니다(업데이트로 Daemon이 바뀌는 동안 지난 시각도 위의 2분 규칙을 따릅니다). Provider가 시작 중이거나 세션 목록을 아직 읽지 못했으면 기다리되 10분이 지나면 그 회차를 놓침으로 남깁니다. Provider가 중지돼 있거나 대기열이 가득 차면(세션당 32개, 전체 512개) 그 회차는 **실패**입니다.
 - 대상 세션이 삭제됐거나, 작업 경로나 Provider의 등록이 해제됐으면 예약을 끄고 이유를 남깁니다. 예약이 남아 있는 프로젝트와 작업 경로는 등록을 해제할 수 없으며, 예약을 지운 뒤 해제합니다.
 - 예약은 64개, 메시지는 48,000바이트, 이름은 240자까지입니다. 예약은 `projects.sqlite`의 새 표에 저장되며 v0.7.1로 되돌리면 실행되지 않고, 다시 올리면 그대로 남아 있습니다(그동안 지난 시각은 놓침). 진단에는 `schedule.fired`·`schedule.missed`·`schedule.failed` 사건이 예약 ID와 함께 남고 프롬프트 내용은 들어가지 않습니다.
+
+## A2A (실험적, 읽기 전용)
+
+다른 Agent가 [A2A 프로토콜 v1.0.1](https://github.com/a2aproject/A2A/tree/v1.0.1)의 JSON-RPC로 한 Project의 세션 상태를 조회할 수 있습니다. 기본으로 꺼져 있고, Project마다 운영 명령으로만 켭니다(화면에서는 켤 수 없습니다). A2A 표준에는 읽기 전용 프로필이 없어 엄밀한 준수는 아닙니다.
+
+```sh
+./scripts/dev a2a enable <Project ID>    # 켜거나 토큰을 새로 발급하고 토큰과 주소를 한 번 출력
+./scripts/dev a2a disable <Project ID>   # 끄기, 토큰이 바로 무효가 됨
+./scripts/dev a2a status                 # 켜진 Project의 ID, 이름, 켠 시각(토큰은 보여 주지 않음)
+```
+
+- 토큰은 켤 때 **한 번만** 출력합니다. Daemon은 SHA-256 값만 `projects.sqlite`에 저장하므로 다시 볼 수 없고, 잃어버리면 `enable`을 다시 실행해 새로 받습니다(이전 토큰은 그 즉시 무효). 토큰은 로그, 진단, 화면 상태에 남지 않습니다.
+- 클라이언트는 `Authorization: Bearer <토큰>`과 `A2A-Version: 1.0`을 보냅니다. Agent Card는 `/a2a/<Project ID>/.well-known/agent-card.json`, JSON-RPC 주소는 `/a2a/<Project ID>`입니다. 한 호스트가 여러 Project를 제공하므로 Card는 도메인 루트(`/.well-known/agent-card.json`)가 아니라 Project 경로 아래에 있습니다. Card도 토큰이 있어야 읽을 수 있습니다(공식 Python SDK 1.4.1은 Card를 읽을 때 인증 헤더를 스스로 붙이지 않으므로 `resolver_http_kwargs`로 넘깁니다).
+- 주소는 `localhost` 포트와, 설정했다면 Tailscale 주소입니다. Tailscale로 접속하는 클라이언트도 화면과 같이 소유자 계정이어야 합니다. 다른 사이트의 브라우저 페이지(다른 `Origin`)는 거절합니다. 토큰이 틀리거나, 다른 Project의 토큰이거나, 꺼졌거나 없는 Project이면 모두 같은 401을 받고, 한 Project 경로에서 1분에 20번을 넘게 실패하면 그 분이 끝날 때까지 실패한 요청은 429를 받습니다. 올바른 토큰은 그동안에도 통과합니다.
+- 제공하는 것: `ListTasks`(상태·`contextId`·시각 필터와 페이지)와 `GetTask`. 그 Project에 등록된 모든 작업 경로(Worktree 포함)의 세션이 Task 하나씩이며 세션 키, 상태(실행 중 `WORKING`, 응답 필요 `INPUT_REQUIRED`, 실패 `FAILED`, 중단 `CANCELED`, 그 밖 `COMPLETED`), 마지막 변경 시각, 세션 제목, Provider ID만 담습니다. 보관한 세션은 빠집니다.
+- 제공하지 않는 것: 메시지와 프롬프트 본문, 파일, 경로, 대화 이력, 산출물(artifact), 메시지 보내기(`SendMessage`)·취소, 스트리밍과 구독, 푸시 알림 설정. 이 요청에는 A2A 오류(지원하지 않는 작업)로 답합니다.
+- A2A 조회는 읽기만 하므로 Daemon 활동으로 기록되지 않습니다. 업데이트 뒤 A2A 클라이언트가 조회해도 이전 버전으로의 롤백을 막지 않고, Daemon을 교체하는 동안에도 교체 직전까지 답합니다. 토큰을 켜고 끄는 명령은 설정을 바꾸므로 활동으로 기록됩니다.
 
 ## 확장 관리
 

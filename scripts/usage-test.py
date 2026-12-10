@@ -47,7 +47,7 @@ class Collector:
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 with outer.lock:
-                    outer.requests.append({"path": self.path, "headers": self.headers, "body": json.loads(raw)})
+                    outer.requests.append({"path": self.path, "headers": self.headers, "body": json.loads(raw), "raw": raw})
                 answer = b"{}"
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -78,6 +78,8 @@ class Collector:
 
 
 SPAN_KEYS = {"traceId", "spanId", "name", "kind", "startTimeUnixNano", "endTimeUnixNano", "attributes"}
+TOOL_MARKER = "[ez-code fixture: read file] "
+TURN_SETTLE = 30  # seconds without a newly completed response before a turn span goes out
 
 
 def otlp_id(size, kind, *parts):
@@ -87,17 +89,67 @@ def otlp_id(size, kind, *parts):
     return digest.hex()
 
 
-def exportable_rows(since):
-    """Ledger rows the export owes the collector, read the way the Daemon selects them."""
+def registry_rows(query, *args):
     source = (ROOT / "projects.sqlite").as_uri() + "?mode=ro"
     with contextlib.closing(sqlite3.connect(source, uri=True)) as db:
-        return db.execute(
-            """SELECT session, message_id, parent_message, native, model, created, completed,
-            input, output, reasoning, cache_read, cache_write FROM usage_ledger
-            WHERE completed >= ? AND completed > 0
-            AND (input+output+reasoning+cache_read+cache_write > 0 OR cost > 0)""",
-            (since,),
-        ).fetchall()
+        return db.execute(query, args).fetchall()
+
+
+def exportable_rows(since):
+    """Ledger rows the export owes the collector, read the way the Daemon selects them."""
+    return registry_rows(
+        """SELECT session, message_id, parent_message, native, model, created, completed,
+        input, output, reasoning, cache_read, cache_write FROM usage_ledger
+        WHERE completed >= ? AND completed > 0
+        AND (input+output+reasoning+cache_read+cache_write > 0 OR cost > 0)""",
+        since,
+    )
+
+
+def turn_of(parent, message):
+    return parent or message
+
+
+def expected_turns(rows):
+    """The invoke_agent span of every turn with an exportable response, from all of its ledger rows."""
+    owed = {(row[0], turn_of(row[2], row[1])) for row in rows}
+    turns = {}
+    for session in {session for session, _ in owed}:
+        grouped = {}
+        for message, parent, native, agent, created, completed in registry_rows(
+            "SELECT message_id, parent_message, native, agent, created, completed FROM usage_ledger WHERE session = ?", session
+        ):
+            grouped.setdefault(turn_of(parent, message), []).append((native, agent, created, completed))
+        for turn, members in grouped.items():
+            if (session, turn) not in owed:
+                continue
+            assert all(completed > 0 for *_, completed in members), (session, turn, members)
+            agents = {agent for _, agent, _, _ in members}
+            natives = {native for native, *_ in members}
+            agent = agents.pop() if len(agents) == 1 else ""
+            attributes = {"gen_ai.operation.name": "invoke_agent", "gen_ai.conversation.id": max(natives)}
+            name = "invoke_agent"
+            if agent:
+                name += " " + agent
+                attributes["gen_ai.agent.name"] = agent
+            span_id = otlp_id(8, "turn", session, turn)
+            turns[span_id] = {
+                "traceId": otlp_id(16, "trace", session, turn),
+                "spanId": span_id,
+                "name": name,
+                "kind": 1,
+                "startTimeUnixNano": str(min(m[2] for m in members) * 1_000_000),
+                "endTimeUnixNano": str(max(max(m[3] for m in members), min(m[2] for m in members)) * 1_000_000),
+                "attributes": attributes,
+            }
+    return turns
+
+
+def tool_turn(session, message):
+    """The turn a tool call's response belongs to, from the ledger."""
+    rows = registry_rows("SELECT parent_message FROM usage_ledger WHERE session = ? AND message_id = ?", session, message)
+    assert rows, ("the tool call's response is not in the ledger", session, message)
+    return turn_of(rows[0][0], message)
 
 
 def expected_span(row):
@@ -118,6 +170,7 @@ def expected_span(row):
     return {
         "traceId": otlp_id(16, "trace", session, parent or message),
         "spanId": otlp_id(8, "span", session, message),
+        "parentSpanId": otlp_id(8, "turn", session, parent or message),
         "name": "chat " + model_id,
         "kind": 3,
         "startTimeUnixNano": str(created * 1_000_000),
@@ -127,7 +180,9 @@ def expected_span(row):
 
 
 def received_span(span):
-    assert set(span) == SPAN_KEYS, span
+    keys = set(span) - {"parentSpanId", "status"}
+    assert keys == SPAN_KEYS, span
+    assert "status" not in span or span["name"].startswith("execute_tool "), span
     attributes = {}
     for item in span["attributes"]:
         value = item["value"]
@@ -147,16 +202,43 @@ def telemetry_status():
     return daemon_json("/api/diagnostics")["telemetry"]
 
 
-def check_export(collectors, authorization, since):
-    """Every exportable ledger row reached a collector exactly once, as the GenAI inference span."""
-    wait_until(lambda: telemetry_status()["pending"] == 0, timeout=60, message="Usage was still waiting to be exported")
+def check_export(collectors, authorization, since, tools, hidden):
+    """Every exportable ledger row reached a collector exactly once, as the GenAI
+    inference span, under the invoke_agent span of its turn, which arrived once;
+    every tool call the fixture model made arrived once as an execute_tool span
+    under its turn; no request carried a prompt, a tool argument or a path."""
+    wait_until(
+        lambda: telemetry_status()["pending"] == 0,
+        timeout=60 + 2 * TURN_SETTLE,
+        message="Usage was still waiting to be exported",
+    )
     rows = exportable_rows(since)
     assert rows and all(row[4] == "demo/demo" for row in rows), rows
-    expected = {span["spanId"]: span for span in map(expected_span, rows)}
+    chats = {span["spanId"]: span for span in map(expected_span, rows)}
+    turns = expected_turns(rows)
+    expected_tools = {}
+    for tool in tools:
+        turn = tool_turn(tool["session"], tool["message"])
+        attributes = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": tool["name"],
+            "gen_ai.tool.call.id": tool["call"],
+        }
+        if tool["failed"]:
+            attributes["error.type"] = "tool_error"
+        span_id = otlp_id(8, "tool", tool["session"], tool["call"])
+        expected_tools[span_id] = {
+            "traceId": otlp_id(16, "trace", tool["session"], turn),
+            "parentSpanId": otlp_id(8, "turn", tool["session"], turn),
+            "name": "execute_tool " + tool["name"],
+            "kind": 1,
+            "attributes": attributes,
+            "failed": tool["failed"],
+        }
     received = [item for collector in collectors for item in collector.spans()]
     ids = [span["spanId"] for _, span in received]
     assert len(ids) == len(set(ids)), "a span was sent twice"
-    assert set(ids) == set(expected), (sorted(ids), sorted(expected))
+    by_kind = {"chat": set(), "turn": set(), "tool": set()}
     for request, span in received:
         assert request["path"] == "/v1/traces", request["path"]
         headers = request["headers"]
@@ -166,17 +248,46 @@ def check_export(collectors, authorization, since):
         names = {a["key"]: a["value"]["stringValue"] for a in resource["resource"]["attributes"]}
         assert names["service.name"] == "ez-code" and set(names) == {"service.name", "service.version"}, names
         assert resource["scopeSpans"][0]["scope"]["name"] == "ez-code", resource["scopeSpans"][0]["scope"]
+        for secret in hidden:
+            assert secret.encode() not in request["raw"], ("conversation content reached the collector", secret)
         got = received_span(span)
-        assert got == expected[span["spanId"]], (got, expected[span["spanId"]])
         assert len(got["traceId"]) == 32 and len(got["spanId"]) == 16, got
+        if got["name"].startswith("chat "):
+            by_kind["chat"].add(got["spanId"])
+            # Stage 1's span, now a child of its turn's span (checked below).
+            assert got == chats[got["spanId"]], (got, chats.get(got["spanId"]))
+        elif got["name"].startswith("invoke_agent"):
+            by_kind["turn"].add(got["spanId"])
+            assert "parentSpanId" not in got, got
+            assert got == turns[got["spanId"]], (got, turns.get(got["spanId"]))
+        else:
+            assert got["name"].startswith("execute_tool "), got
+            by_kind["tool"].add(got["spanId"])
+            want = expected_tools[got["spanId"]]
+            status = got.pop("status", None)
+            assert status == ({"code": 2} if want["failed"] else None), (got, status)
+            assert int(got["startTimeUnixNano"]) <= int(got["endTimeUnixNano"]), got
+            for key in ("traceId", "parentSpanId", "name", "kind", "attributes"):
+                assert got[key] == want[key], (key, got, want)
+    assert by_kind["chat"] == set(chats), (sorted(by_kind["chat"]), sorted(chats))
+    assert by_kind["turn"] == set(turns), (sorted(by_kind["turn"]), sorted(turns))
+    assert by_kind["tool"] == set(expected_tools), (sorted(by_kind["tool"]), sorted(expected_tools))
+    # Every chat span's parent is a turn span that arrived, in the same trace.
+    turn_traces = {span_id: span["traceId"] for span_id, span in turns.items()}
+    for span_id in by_kind["chat"]:
+        assert turn_traces.get(chats[span_id]["parentSpanId"]) == chats[span_id]["traceId"], chats[span_id]
+    for span_id in by_kind["tool"]:
+        assert turn_traces.get(expected_tools[span_id]["parentSpanId"]) == expected_tools[span_id]["traceId"], expected_tools[span_id]
     # The fixture's numbers as both pinned binaries report them.
     for _, span in received:
+        if not span["name"].startswith("chat "):
+            continue
         attributes = received_span(span)["attributes"]
         assert attributes["gen_ai.usage.input_tokens"] == 1200 and attributes["gen_ai.usage.output_tokens"] == 340, attributes
         assert attributes["gen_ai.usage.reasoning.output_tokens"] == 60, attributes
         assert attributes["gen_ai.usage.cache_read.input_tokens"] == 800, attributes
         assert "gen_ai.usage.cache_write.input_tokens" not in attributes, attributes
-    return len(ids)
+    return {kind: len(spans) for kind, spans in by_kind.items()}
 
 
 def native_tokens(item):
@@ -270,6 +381,74 @@ def fixture_run(provider, project, native):
         flush=True,
     )
     return key, expected
+
+
+def tool_run(provider, project, native, workspace):
+    """A turn in which the fixture model calls Native's read tool once on a file
+    of the workspace, then answers. A permission request, if Native asks one,
+    is answered once through the Daemon. Returns the call as Native reports it
+    and the strings that must never reach the collector."""
+    target = workspace / "telemetry-tool-fixture.txt"
+    target.write_text("usage-test tool fixture\n")
+    key = daemon_json(
+        "/api/sessions",
+        {
+            "provider": provider["id"],
+            "project": project["id"],
+            "workspace": project["workspaces"][0]["id"],
+            "agent": "build",
+            "model": "demo/demo",
+            "title": "Usage tool run",
+        },
+    )["key"]
+    text = TOOL_MARKER + str(target)
+    daemon_json("/api/sessions/" + quote(key, safe="") + "/prompt", {"text": text})
+    sid = key.split("~", 1)[1]
+    answered = []
+
+    def finished():
+        for item in daemon_json("/api/attention?" + urlencode({"session": key}))["items"]:
+            if item["kind"] == "permission" and item["id"] not in answered and item["status"] == "pending" and "once" in item["decisions"]:
+                path = f"/api/sessions/{quote(key, safe='')}/attention/permission/{quote(item['id'], safe='')}"
+                daemon_json(path, {"epoch": item["epoch"], "version": item["version"], "action": "once"})
+                answered.append(item["id"])
+        items = native.request("GET", native.messages(sid) + "?limit=100&order=desc")
+        calls = [
+            (message["id"], part)
+            for message in items
+            if message.get("type") == "assistant"
+            for part in message.get("content") or []
+            if part.get("type") == "tool"
+        ]
+        answers = [
+            m for m in items if m.get("type") == "assistant" and m.get("time", {}).get("completed") and m.get("finish") == "stop"
+        ]
+        status = session_status(key)
+        idle = status and status["status"] not in ("running", "busy", "retry")
+        ended = calls and all((part.get("state") or {}).get("status") in ("completed", "error") for _, part in calls)
+        completed = {m["id"] for m in items if m.get("type") == "assistant" and m.get("time", {}).get("completed")}
+        return idle and ended and answers and (calls, completed)
+
+    calls, completed = wait_until(finished, timeout=90, message=f"{provider['version']}: the fixture's read call did not end")
+    assert len(calls) == 1, calls
+    # The turn is in the ledger before the export is checked: until then the
+    # Daemon does not count its spans as owed.
+    wait_until(
+        lambda: completed
+        <= {row[0] for row in registry_rows("SELECT message_id FROM usage_ledger WHERE session = ? AND completed > 0", key)},
+        timeout=30,
+        message=f"{provider['version']}: the tool turn did not reach the ledger",
+    )
+    message, part = calls[0]
+    assert part["name"] == "read", part
+    status = part["state"]["status"]
+    print(
+        f"{provider['version']}: the fixture model called read once ({status}; permission answered {len(answered)} time(s); "
+        f"Native call ID {'is' if part['id'].startswith('call_ezfixture_') else 'is not'} the model's)",
+        flush=True,
+    )
+    tool = {"session": key, "message": message, "call": part["id"], "name": "read", "failed": status == "error"}
+    return tool, [text, str(target), str(workspace)]
 
 
 def import_session(native, template, workspace, title, messages, parent=None):
@@ -430,7 +609,7 @@ def main():
     configs = json.loads((ROOT / "providers.json").read_text())
     configs.sort(key=lambda c: tuple(int(p) for p in c["version"].split(".")))
     providers = {p["id"]: p for p in daemon_json("/api/state")["providers"]}
-    projects, browser = [], []
+    projects, browser, tools, hidden = [], [], [], []
     # Usage from here on is sent to a local collector. Imported history below
     # completed before this and must not be sent.
     collector = Collector()
@@ -455,6 +634,9 @@ def main():
         print(f"{provider['version']}: coverage {c['sessionsIngested']}/{c['sessionsTotal']}", flush=True)
         fork = forked_history(provider, project, native, key, expected)
         zones_agree(project)
+        tool, secrets_ = tool_run(provider, project, native, workspace)
+        tools.append(tool)
+        hidden += secrets_
         projects.append(project)
         browser.append({"project": project["id"], "fixture": key, "parent": keys["parent"], "child": keys["child"], "deleted": keys["deleted"], "fork": fork})
         # A browser reads the fixture session's history before the restart.
@@ -463,8 +645,13 @@ def main():
     today = datetime.now(timezone.utc).date()
     start, end = (today - timedelta(days=6)).isoformat(), today.isoformat()
     before = {p["id"]: usage_sessions(p["id"], start, end) for p in projects}
-    sent = check_export([collector], authorization, since)
-    print(f"OTLP export: {sent} completed messages after it was turned on, one GenAI inference span each; imported history not sent", flush=True)
+    sent = check_export([collector], authorization, since, tools, hidden)
+    print(
+        f"OTLP export: {sent['chat']} completed messages after it was turned on, one GenAI inference span each, "
+        f"under {sent['turn']} invoke_agent turn span(s) sent once each; {sent['tool']} read call(s) as execute_tool spans "
+        "under their turns; no prompt, path or tool argument in any request; imported history not sent",
+        flush=True,
+    )
     subprocess.run(["scripts/dev", "stop-all"], check=True)
     subprocess.run(["scripts/dev", "start"], check=True)
     wait_until(
@@ -497,9 +684,13 @@ def main():
             if other != key:
                 assert same(rows.get(other), kept), (other, kept, rows.get(other))
     print("Re-walk after restart: one new turn added once, every other session unchanged", flush=True)
-    after_restart = check_export([collector], authorization, since)
-    assert after_restart > sent, (sent, after_restart)
-    print(f"OTLP export after the Daemon restart: settings kept, {after_restart - sent} new span(s), nothing sent twice", flush=True)
+    after_restart = check_export([collector], authorization, since, tools, hidden)
+    assert after_restart["chat"] > sent["chat"] and after_restart["turn"] > sent["turn"], (sent, after_restart)
+    print(
+        f"OTLP export after the Daemon restart: settings kept, {after_restart['chat'] - sent['chat']} new response span(s) "
+        f"and {after_restart['turn'] - sent['turn']} new turn span(s), nothing sent twice",
+        flush=True,
+    )
 
     # The collector goes away: turns still complete, the failure shows in
     # diagnostics, and the span goes out once the collector is back.
@@ -523,10 +714,16 @@ def main():
     events = [e for e in daemon_json("/api/diagnostics")["events"] if e["code"] == "telemetry.export"]
     assert events and events[0]["message"] == "사용량 내보내기: 수신기에 연결하지 못했습니다.", events
     back = Collector(port)
-    total = check_export([collector, back], authorization, since)
-    assert len(back.spans()) == 1 and total == after_restart + 1, (total, back.spans())
+    total = check_export([collector, back], authorization, since, tools, hidden)
+    late = [span for _, span in back.spans()]
+    names = sorted(span["name"].split(" ")[0] for span in late)
+    assert names == ["chat", "invoke_agent"], late
+    assert total == {**after_restart, "chat": after_restart["chat"] + 1, "turn": after_restart["turn"] + 1}, (total, after_restart)
+    chat = next(span for span in late if span["name"].startswith("chat "))
+    turn = next(span for span in late if span["name"].startswith("invoke_agent"))
+    assert chat["parentSpanId"] == turn["spanId"] and chat["traceId"] == turn["traceId"], late
     back.stop()
-    print("Collector down: the turn completed, diagnostics showed the failure, the span was sent once it came back", flush=True)
+    print("Collector down: the turn completed, diagnostics showed the failure, its response and turn spans were sent once it came back", flush=True)
     daemon_json("/api/telemetry", {"enabled": False, "endpoint": f"http://127.0.0.1:{port}", "headers": [{"name": "Authorization"}]}, method="PUT")
     fd = os.open(ROOT / "usage-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as output:

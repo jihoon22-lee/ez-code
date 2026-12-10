@@ -67,7 +67,7 @@ func validReleaseToken(token string) bool {
 // any handler can change state, including when a handler loses a Native reply.
 func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" || r.URL.Path == "/ipc/update/admission" || releaseReadOnlyLookup(r) {
+		if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" || r.URL.Path == "/ipc/update/admission" || releaseReadOnlyLookup(r) || a2aLookup(next, r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -176,6 +176,19 @@ func releaseReadOnlyLookup(r *http.Request) bool {
 	}
 	parts := strings.Split(r.URL.EscapedPath(), "/")
 	return len(parts) == 6 && parts[1] == "api" && parts[2] == "workspaces" && parts[3] != "" && parts[4] == "github" && (parts[5] == "issues" || parts[5] == "pulls")
+}
+
+// a2aLookup reports a request to the read-only A2A endpoint. It reads the
+// session list and writes nothing, so like a GET it is not Daemon activity:
+// an A2A client that polls after an update must not stand in the way of a
+// rollback.
+func a2aLookup(next http.Handler, r *http.Request) bool {
+	mux, ok := next.(*http.ServeMux)
+	if !ok || r.Method != http.MethodPost {
+		return false
+	}
+	_, pattern := mux.Handler(r)
+	return pattern == "POST /a2a/{project}"
 }
 
 func volatileTerminalIO(next http.Handler, r *http.Request) bool {

@@ -106,7 +106,9 @@ def prompt(path, text):
 
 
 class Collector:
-    """A local OTLP/HTTP receiver that records the span IDs it was sent."""
+    """A local OTLP/HTTP receiver that records the IDs of the response (chat)
+    spans it was sent: one per ledger row, as usage_export records them.
+    Turn and tool spans are checked by usage-test.py."""
 
     def __init__(self):
         self.ids = []
@@ -120,6 +122,7 @@ class Collector:
                     for resource in body["resourceSpans"]
                     for scope in resource["scopeSpans"]
                     for span in scope["spans"]
+                    if span["name"].startswith("chat ")
                 ]
                 self.send_response(200)
                 self.send_header("Content-Length", "2")
@@ -180,11 +183,11 @@ PUSH_KEYS = {
 }
 
 
-def served(path):
+def served(path, headers=None):
     """Status and Content-Type of a Gateway path, without a session cookie."""
     connection = gateway()
     try:
-        connection.request("GET", path)
+        connection.request("GET", path, headers=headers or {})
         response = connection.getresponse()
         response.read()
         return response.status, response.getheader("Content-Type") or ""
@@ -542,6 +545,13 @@ def main():
             code, content_type = served(path)
             assert code == 200 and content_type.startswith(kind), (path, code, content_type)
         assert b'rel="manifest"' in served_index()
+        # The export's second stage has recorded the turns it sent, in a
+        # table the published release has never seen.
+        wait_until(
+            lambda: ledger("SELECT count(*) FROM usage_turn_export")[0][0] >= 1,
+            timeout=90,
+            message="The candidate recorded no exported turn",
+        )
         # A scheduled prompt twelve hours ahead: it comes due under neither
         # release, and the published release must leave its row as it is.
         far = (int(time.time() // 60) + api("/api/schedules")["offset"] + 12 * 60) % (24 * 60)
@@ -557,6 +567,14 @@ def main():
             },
         )
         assert planned["enabled"] and planned["next"] > 0, planned
+        # The read-only A2A endpoint, turned on for this Project: the token's
+        # row is in a table the published release has never seen.
+        shown = run(new_control, "a2a", "enable", again["id"])
+        token = dict(line.split(": ", 1) for line in shown.splitlines() if ": " in line)["token"]
+        card = "/a2a/" + quote(again["id"], safe="") + "/.well-known/agent-card.json"
+        bearer = {"Authorization": "Bearer " + token}
+        assert served(card, bearer) == (200, "application/json"), served(card, bearer)
+        assert served(card)[0] == 401
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
@@ -587,6 +605,10 @@ def main():
         assert len(pushes.got) == 1, "the published release sent a notification"
         kept = ledger("SELECT id, next, last_at FROM prompt_schedules")
         assert kept == [(planned["id"], planned["next"], 0)], kept
+        # The published release has no A2A route: the token opens nothing
+        # there, and its row is left alone.
+        assert not served(card, bearer)[1].startswith("application/json"), served(card, bearer)
+        assert ledger("SELECT project FROM a2a_tokens") == [(again["id"],)]
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
             timeout=60,
@@ -615,6 +637,9 @@ def main():
         # nor changed it, and the candidate did not count the time away as a
         # missed run.
         assert api("/api/schedules")["schedules"] == [planned], api("/api/schedules")
+        assert served(card, bearer) == (200, "application/json"), "the A2A token did not survive the round trip"
+        run(new_control, "a2a", "disable", again["id"])
+        assert served(card, bearer)[0] == 401 and ledger("SELECT count(*) FROM a2a_tokens")[0][0] == 0
         api("/api/schedules/" + planned["id"], method="DELETE")
         assert ledger("SELECT count(*) FROM prompt_schedules")[0][0] == 0
         api(
@@ -626,8 +651,9 @@ def main():
         print(
             f"{new} -> {old} -> {new} without a restore: the published release ran on the "
             "candidate's ledger column, export records, settings, set-aside log, "
-            "diagnostics bundle, notification devices and scheduled prompt; the candidate sent "
-            "only what it had not sent, notified the same browser again and kept the schedule",
+            "diagnostics bundle, notification devices, scheduled prompt and A2A token; the "
+            "candidate sent only what it had not sent, notified the same browser again and "
+            "kept the schedule and the token",
             flush=True,
         )
         print(

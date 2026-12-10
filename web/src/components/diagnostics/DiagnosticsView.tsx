@@ -20,7 +20,7 @@ import {
   type DiagnosticsProvider,
   type LevelFilter,
 } from "../../lib/diagnostics";
-import { hasDiagnostics, hasTelemetry } from "../../lib/diagnostics-features";
+import { hasDiagnostics, hasTelemetry, hasTelemetrySpans } from "../../lib/diagnostics-features";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -121,7 +121,7 @@ export function DiagnosticsView() {
             <CrashesSection crashes={data.crashes ?? []} now={daemonClock} />
           </div>
         </div>
-        {hasTelemetry(features) && <TelemetrySection status={data.telemetry} now={daemonClock} onSaved={retry} />}
+        {hasTelemetry(features) && <TelemetrySection status={data.telemetry} now={daemonClock} spans={hasTelemetrySpans(features)} onSaved={retry} />}
       </div>
     );
   }

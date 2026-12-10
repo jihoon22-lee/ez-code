@@ -45,12 +45,13 @@ import { useAppStore } from "../../store/app-store";
 import { LeftSidebar } from "../LeftSidebar";
 import { DiagnosticsView } from "./DiagnosticsView";
 import telemetrySource from "../../lib/diagnostics-fixture/telemetry.json?raw";
-import { EXPORT_DESCRIPTION } from "./TelemetrySection";
+import { EXPORT_DESCRIPTION, EXPORT_DESCRIPTION_V1 } from "./TelemetrySection";
 import { diagnosticsLoader, telemetrySettingsLoader } from "./use-diagnostics";
 
 const sample = JSON.parse(diagnosticsSource) as Diagnostics;
 const settings = JSON.parse(telemetrySource) as TelemetrySettings;
-const BOTH = ["usage-ledger", "diagnostics-v1", "telemetry-otlp-v1"];
+const STAGE1 = ["usage-ledger", "diagnostics-v1", "telemetry-otlp-v1"];
+const BOTH = [...STAGE1, "telemetry-otlp-v2"];
 
 /** Loads the sample through the loader, as the screen does when it opens. */
 async function load(data: unknown = sample) {
@@ -176,6 +177,35 @@ describe("DiagnosticsView with the recorded sample", () => {
     expect(html).toMatch(/role="switch" aria-checked="true"/);
     // Nothing changed yet: nothing to save.
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>저장<\/button>/);
+  });
+
+  it("words the export for response spans only when the Daemon lacks telemetry-otlp-v2", async () => {
+    await load();
+    const html = render(STAGE1);
+    const exported = region(html, "사용량 내보내기 (실험)");
+    expect(exported).toContain(EXPORT_DESCRIPTION_V1);
+    expect(exported).not.toContain(EXPORT_DESCRIPTION);
+    expect(html).toContain('title="수신기가 받은 span 수 (응답 1개가 span 1개)"');
+    expect(html).not.toContain("턴, 응답, 도구 호출마다 1개");
+    expect(html).not.toContain("도구 입력·출력은 보내지 않고");
+  });
+
+  it("words the export for turn, response and tool call spans with telemetry-otlp-v2", async () => {
+    await load();
+    const html = render(BOTH);
+    const exported = region(html, "사용량 내보내기 (실험)");
+    expect(exported).toContain(EXPORT_DESCRIPTION);
+    expect(exported).not.toContain(EXPORT_DESCRIPTION_V1);
+    expect(html).toContain('title="수신기가 받은 span 수 (턴, 응답, 도구 호출마다 1개)"');
+    expect(html).not.toContain("응답 1개가 span 1개");
+  });
+
+  it("titles the pending counter by stage", async () => {
+    await load({ ...sample, telemetry: { ...sample.telemetry!, pending: 3 } });
+    expect(render(STAGE1)).toContain('title="켠 뒤 완료되어 아직 보내지 않은 응답 수"');
+    const v2 = render(BOTH);
+    expect(v2).toContain("켠 뒤 끝나서 아직 보내지 않은 span 수 (턴은 마지막 응답 30초 뒤에 보냄)");
+    expect(v2).not.toContain("켠 뒤 완료되어 아직 보내지 않은 응답 수");
   });
 
   it("shows the export's status without any address or header name when only the diagnostics are given", async () => {

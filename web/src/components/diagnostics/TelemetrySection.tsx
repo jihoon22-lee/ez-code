@@ -20,9 +20,22 @@ import { Field, Section, Until, When } from "./parts";
 import { telemetrySettingsLoader, useTelemetrySettings } from "./use-diagnostics";
 
 // Every attribute of a span (see usageSpan in telemetry.go): token counts,
-// Provider, model, Native session ID and the response's times.
-export const EXPORT_DESCRIPTION =
+// Provider, model, Native session ID and the response's times. This is all a
+// Daemon without telemetry-otlp-v2 sends.
+export const EXPORT_DESCRIPTION_V1 =
   "완료된 응답마다 토큰 수와 Provider·모델·세션 ID·시각만 OpenTelemetry(OTLP/HTTP JSON)로 보내며, 프롬프트와 응답 내용은 보내지 않고 켠 뒤에 완료된 사용량만 보냅니다.";
+
+// Every attribute of the spans (see turnSpan, usageSpan and toolSpan in
+// telemetry.go): token counts, Provider, model, agent and tool names, Native
+// session and tool call IDs, the outcome and times.
+export const EXPORT_DESCRIPTION =
+  "사용자 요청 한 번(턴), 완료된 응답, 끝난 도구 호출마다 시각과 토큰 수, Provider·모델·에이전트·도구 이름, 세션·호출 ID, 성공 여부만 OpenTelemetry(OTLP/HTTP JSON)로 보내며, 프롬프트와 응답, 도구 입력·출력은 보내지 않고 켠 뒤에 끝난 것만 보냅니다.";
+
+// The titles of the two counters, for each stage of the export.
+const EXPORTED_TITLE_V1 = "수신기가 받은 span 수 (응답 1개가 span 1개)";
+const EXPORTED_TITLE = "수신기가 받은 span 수 (턴, 응답, 도구 호출마다 1개)";
+const PENDING_TITLE_V1 = "켠 뒤 완료되어 아직 보내지 않은 응답 수";
+const PENDING_TITLE = "켠 뒤 끝나서 아직 보내지 않은 span 수 (턴은 마지막 응답 30초 뒤에 보냄)";
 
 let rowSeq = 0;
 
@@ -40,11 +53,14 @@ function count(n: number | undefined): string {
 export function TelemetrySection({
   status,
   now,
+  spans,
   onSaved,
 }: {
   status: TelemetryStatus | undefined;
   /** The Daemon's clock (see daemonNow). */
   now: number;
+  /** The Daemon announced telemetry-otlp-v2: turn, response and tool call spans. */
+  spans: boolean;
   onSaved: () => void;
 }) {
   return (
@@ -53,11 +69,11 @@ export function TelemetrySection({
       label="사용량 내보내기 (실험)"
       badge={<Badge className="text-violet border-violet/35 bg-violet/10">실험</Badge>}
     >
-      <p className="-mt-1 mb-3 max-w-3xl text-[12px] leading-relaxed text-dim">{EXPORT_DESCRIPTION}</p>
+      <p className="-mt-1 mb-3 max-w-3xl text-[12px] leading-relaxed text-dim">{spans ? EXPORT_DESCRIPTION : EXPORT_DESCRIPTION_V1}</p>
       {/* Status beside the form only where the card itself is wide. */}
       <div className="@container">
         <div className="grid gap-4 @min-[760px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <ExportStatus status={status} now={now} />
+          <ExportStatus status={status} now={now} spans={spans} />
           <ExportForm onSaved={onSaved} />
         </div>
       </div>
@@ -65,7 +81,7 @@ export function TelemetrySection({
   );
 }
 
-function ExportStatus({ status, now }: { status: TelemetryStatus | undefined; now: number }) {
+function ExportStatus({ status, now, spans }: { status: TelemetryStatus | undefined; now: number; spans: boolean }) {
   if (!status) {
     return <p className="text-[12.5px] text-faint">내보내기 상태를 읽지 못했습니다.</p>;
   }
@@ -86,14 +102,14 @@ function ExportStatus({ status, now }: { status: TelemetryStatus | undefined; no
             <Badge>꺼짐</Badge>
           )}
         </Field>
-        <Field label="보낸 span" title="수신기가 받은 span 수 (응답 1개가 span 1개)">
+        <Field label="보낸 span" title={spans ? EXPORTED_TITLE : EXPORTED_TITLE_V1}>
           <span className="tabular-nums">{count(status.exported)}</span>
         </Field>
         <Field label="거절된 span" title="수신기가 받지 않았거나 버린 span 수">
           <span className="tabular-nums">{count(status.rejected)}</span>
         </Field>
         {status.pending !== undefined && (
-          <Field label="보낼 span" title="켠 뒤 완료되어 아직 보내지 않은 응답 수">
+          <Field label="보낼 span" title={spans ? PENDING_TITLE : PENDING_TITLE_V1}>
             <span className="tabular-nums">{count(status.pending)}</span>
           </Field>
         )}

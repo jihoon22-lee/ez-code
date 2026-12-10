@@ -20,12 +20,21 @@ import (
 	"time"
 )
 
-// OpenTelemetry, stage 1 (experimental, off by default). Once an assistant
-// message's usage is complete, it is sent as one GenAI inference span
-// (semantic-conventions-genai v0.1.0) over OTLP/HTTP JSON (OTLP 1.12.0) to the
-// endpoint the user sets. Nothing of the conversation is sent: no prompt,
-// answer, tool input, title or path. Only messages completed after the
-// export was turned on are sent, each once.
+// OpenTelemetry (experimental, off by default), over OTLP/HTTP JSON
+// (OTLP 1.12.0) to the endpoint the user sets, following
+// semantic-conventions-genai v0.1.0. Three kinds of span:
+//
+//   - invoke_agent (INTERNAL): one per user turn, the root of its trace. It is
+//     sent once the turn has settled: every ledger row of the turn is
+//     completed and none completed in the last telemetrySettle.
+//   - chat {model} (CLIENT): one per assistant message with usage, sent once
+//     its usage is complete (stage 1), a child of its turn's span.
+//   - execute_tool {tool} (INTERNAL): one per tool call the execution tracker
+//     saw end, a child of the turn span, sent once its turn has been sent.
+//
+// Nothing of the conversation is sent: no prompt, answer, tool input or
+// output, title or path. Only what completed after the export was turned on
+// is sent, each span once (also across restarts).
 
 const (
 	telemetryFile     = "telemetry.json"
@@ -33,9 +42,17 @@ const (
 	telemetryIdle     = 15 * time.Second
 	telemetryMaxDelay = 5 * time.Minute
 	telemetryHeaders  = 8
+	// Tool calls waiting for their turn longer than this are dropped.
+	telemetryToolKeep = 7 * 24 * time.Hour
+	// At most this many queued tool calls are looked at in one round.
+	telemetryToolScan = 5000
 )
 
 var telemetryTimeout = 10 * time.Second
+
+// telemetrySettle is how long a turn must go without a newly completed
+// response before its span is sent (a variable for tests).
+var telemetrySettle = 30 * time.Second
 
 type telemetrySettings struct {
 	Enabled  bool              `json:"enabled"`
@@ -66,9 +83,22 @@ type telemetry struct {
 }
 
 func openTelemetry(root, version string, db *sql.DB, note func(level, code string, e diagEvent)) (*telemetry, error) {
+	// usage_export: chat spans sent. usage_turn_export: turn spans sent.
+	// usage_tool_export: tool calls that ended while the export was on; a row
+	// with exported=0 is still to be sent. All are additive tables v0.7.1
+	// does not read.
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS usage_export(
 		session TEXT NOT NULL, message_id TEXT NOT NULL, exported INTEGER NOT NULL,
-		accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, message_id))`); err != nil {
+		accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, message_id));
+	CREATE TABLE IF NOT EXISTS usage_turn_export(
+		session TEXT NOT NULL, turn TEXT NOT NULL, exported INTEGER NOT NULL,
+		accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, turn));
+	CREATE TABLE IF NOT EXISTS usage_tool_export(
+		session TEXT NOT NULL, call_id TEXT NOT NULL, message_id TEXT NOT NULL,
+		name TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL,
+		exported INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(session, call_id));
+	CREATE INDEX IF NOT EXISTS idx_usage_tool_export_queue ON usage_tool_export(exported, ended);`); err != nil {
 		return nil, err
 	}
 	t := &telemetry{
@@ -266,12 +296,42 @@ func (t *telemetry) status(ctx context.Context) obj {
 	}
 	t.mu.Unlock()
 	if settings.Enabled {
-		var pending int64
-		if t.db.QueryRowContext(ctx, `SELECT count(*) FROM usage_ledger l WHERE `+telemetryPendingSQL, settings.Since).Scan(&pending) == nil {
+		if pending, err := t.owed(ctx, settings.Since); err == nil {
 			view["pending"] = pending
 		}
 	}
 	return view
+}
+
+// owed counts the spans still to be sent: completed responses (chat), turns
+// whose responses have all completed, including those still settling, and
+// tool calls whose turn is sent or owed.
+func (t *telemetry) owed(ctx context.Context, since int64) (int64, error) {
+	var chats int64
+	if err := t.db.QueryRowContext(ctx, `SELECT count(*) FROM usage_ledger l WHERE `+telemetryPendingSQL, since).Scan(&chats); err != nil {
+		return 0, err
+	}
+	turns, err := t.turnsOwed(ctx, since)
+	if err != nil {
+		return 0, err
+	}
+	complete := map[[2]string]bool{}
+	for _, turn := range turns {
+		if turn.complete {
+			complete[[2]string{turn.Session, turn.Turn}] = true
+		}
+	}
+	tools, err := t.toolsOwed(ctx, since)
+	if err != nil {
+		return 0, err
+	}
+	owed := chats + int64(len(complete))
+	for _, tool := range tools {
+		if tool.turnSent || complete[[2]string{tool.Session, tool.Turn}] {
+			owed++
+		}
+	}
+	return owed, nil
 }
 
 // Completed rows with usage, completed since the export was turned on and
@@ -299,6 +359,45 @@ type telemetryRow struct {
 	Input, Output, Reasoning, CacheRead, Write int64
 }
 
+// telemetryTurn is a user turn of a session: the ledger rows answering one
+// user message (or a row whose user message is unknown, alone).
+type telemetryTurn struct {
+	Session, Turn, Native, Agent string
+	Created, Completed           int64 // earliest created, latest completed
+	complete                     bool  // every row of the turn is completed
+}
+
+// telemetryTool is a tool call that ended while the export was on.
+type telemetryTool struct {
+	Session, Call, Turn, Name, Status string
+	Started, Ended                    int64
+	turnSent                          bool // its turn's span was sent
+}
+
+// telemetryWork is one batch: at most telemetryBatch spans in all.
+type telemetryWork struct {
+	chats []telemetryRow
+	turns []telemetryTurn
+	tools []telemetryTool
+	full  bool // more was waiting than fit
+}
+
+func (w telemetryWork) size() int { return len(w.chats) + len(w.turns) + len(w.tools) }
+
+func (w telemetryWork) spans() []otlpSpan {
+	spans := make([]otlpSpan, 0, w.size())
+	for _, turn := range w.turns {
+		spans = append(spans, turnSpan(turn))
+	}
+	for _, row := range w.chats {
+		spans = append(spans, usageSpan(row))
+	}
+	for _, tool := range w.tools {
+		spans = append(spans, toolSpan(tool))
+	}
+	return spans
+}
+
 // round sends one batch and says how long to wait before the next.
 func (t *telemetry) round(ctx context.Context) time.Duration {
 	t.mu.Lock()
@@ -310,15 +409,14 @@ func (t *telemetry) round(ctx context.Context) time.Duration {
 	if wait := time.Until(retryAt); wait > 0 {
 		return wait
 	}
-	rows, err := t.pending(ctx, settings.Since)
-	if err != nil || len(rows) == 0 {
+	work, next, err := t.collect(ctx, settings.Since, time.Now())
+	if err != nil {
 		return telemetryIdle
 	}
-	spans := make([]otlpSpan, 0, len(rows))
-	for _, row := range rows {
-		spans = append(spans, usageSpan(row))
+	if work.size() == 0 {
+		return next
 	}
-	body, err := encodeTraces(t.version, spans)
+	body, err := encodeTraces(t.version, work.spans())
 	if err != nil {
 		return telemetryIdle
 	}
@@ -329,12 +427,12 @@ func (t *telemetry) round(ctx context.Context) time.Duration {
 		// after the next start.
 		if !outcome.retry {
 			record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			t.settle(record, rows, outcome)
+			t.settle(record, work, outcome)
 			cancel()
 		}
 		return 0
 	}
-	if !t.settle(ctx, rows, outcome) {
+	if !t.settle(ctx, work, outcome) {
 		// Sending again at once would repeat the same batch.
 		return telemetryIdle
 	}
@@ -344,10 +442,192 @@ func (t *telemetry) round(ctx context.Context) time.Duration {
 		t.mu.Unlock()
 		return max(wait, 0)
 	}
-	if len(rows) == telemetryBatch {
+	if work.full {
 		return 0
 	}
-	return telemetryIdle
+	return next
+}
+
+// collect gathers the next batch: completed responses first, then settled
+// turns, then the tool calls of turns that are sent or in this batch. next
+// is how long until a turn that is still settling may be sent (at most
+// telemetryIdle).
+func (t *telemetry) collect(ctx context.Context, since int64, now time.Time) (telemetryWork, time.Duration, error) {
+	var work telemetryWork
+	next := telemetryIdle
+	chats, err := t.pending(ctx, since)
+	if err != nil {
+		return work, next, err
+	}
+	work.chats = chats
+	work.full = len(chats) == telemetryBatch
+	room := telemetryBatch - len(chats)
+	turns, err := t.turnsOwed(ctx, since)
+	if err != nil {
+		return work, next, err
+	}
+	cutoff := now.Add(-telemetrySettle).UnixMilli()
+	batched := map[[2]string]bool{}
+	for _, turn := range turns {
+		if !turn.complete {
+			continue
+		}
+		if turn.Completed > cutoff {
+			// A millisecond past the boundary, so that the turn has settled
+			// when the wait ends.
+			next = min(next, time.Duration(turn.Completed-cutoff+1)*time.Millisecond)
+			continue
+		}
+		if room == 0 {
+			work.full = true
+			continue
+		}
+		work.turns = append(work.turns, turn)
+		batched[[2]string{turn.Session, turn.Turn}] = true
+		room--
+	}
+	tools, err := t.toolsOwed(ctx, since)
+	if err != nil {
+		return work, next, err
+	}
+	for _, tool := range tools {
+		if !tool.turnSent && !batched[[2]string{tool.Session, tool.Turn}] {
+			continue
+		}
+		if room == 0 {
+			work.full = true
+			break
+		}
+		work.tools = append(work.tools, tool)
+		room--
+	}
+	return work, next, nil
+}
+
+// telemetryTurnOf is the turn a ledger row (alias a) belongs to: the user
+// message it answers, or the row itself when that is not known. usageSpan
+// derives the trace the same way.
+func telemetryTurnOf(a string) string {
+	return "CASE WHEN " + a + ".parent_message<>'' THEN " + a + ".parent_message ELSE " + a + ".message_id END"
+}
+
+// turnsOwed lists the turns with a response owed or sent since the export was
+// turned on (the stage-1 predicate) whose span was not sent, with all their
+// rows, oldest last completion first.
+func (t *telemetry) turnsOwed(ctx context.Context, since int64) ([]telemetryTurn, error) {
+	result, err := t.db.QueryContext(ctx, `WITH owed AS (
+		SELECT DISTINCT l.session AS session, `+telemetryTurnOf("l")+` AS turn FROM usage_ledger l
+		WHERE l.completed >= ? AND l.completed > 0 AND (l.input+l.output+l.reasoning+l.cache_read+l.cache_write>0 OR l.cost>0)
+		AND NOT EXISTS (SELECT 1 FROM usage_turn_export x WHERE x.session=l.session AND x.turn=`+telemetryTurnOf("l")+`))
+	SELECT o.session, o.turn, max(r.native), CASE WHEN min(r.agent)=max(r.agent) THEN min(r.agent) ELSE '' END,
+		min(r.created), max(r.completed), min(r.completed)
+	FROM owed o JOIN usage_ledger r ON r.session=o.session AND `+telemetryTurnOf("r")+`=o.turn
+	GROUP BY o.session, o.turn ORDER BY max(r.completed), o.session, o.turn`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	turns := []telemetryTurn{}
+	for result.Next() {
+		var turn telemetryTurn
+		var earliest int64
+		if err := result.Scan(&turn.Session, &turn.Turn, &turn.Native, &turn.Agent, &turn.Created, &turn.Completed, &earliest); err != nil {
+			return nil, err
+		}
+		turn.complete = earliest > 0
+		turns = append(turns, turn)
+	}
+	return turns, result.Err()
+}
+
+// toolsOwed lists queued tool calls that ended since the export was turned
+// on, whose response is in the ledger (which names their turn) and whose
+// turn is sent or has completed with a response owed. Tool calls of a turn
+// that is still running wait.
+func (t *telemetry) toolsOwed(ctx context.Context, since int64) ([]telemetryTool, error) {
+	turn := telemetryTurnOf("l")
+	result, err := t.db.QueryContext(ctx, `SELECT q.session, q.call_id, `+turn+`, q.name, q.status, q.started, q.ended,
+		EXISTS (SELECT 1 FROM usage_turn_export x WHERE x.session=q.session AND x.turn=`+turn+`)
+	FROM usage_tool_export q JOIN usage_ledger l ON l.session=q.session AND l.message_id=q.message_id
+	WHERE q.exported=0 AND q.ended >= ?
+	ORDER BY q.ended, q.session, q.call_id LIMIT ?`, since, telemetryToolScan)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	tools := []telemetryTool{}
+	for result.Next() {
+		var tool telemetryTool
+		if err := result.Scan(&tool.Session, &tool.Call, &tool.Turn, &tool.Name, &tool.Status, &tool.Started, &tool.Ended, &tool.turnSent); err != nil {
+			return nil, err
+		}
+		tools = append(tools, tool)
+	}
+	return tools, result.Err()
+}
+
+var (
+	// A tool name or call ID as Native gives it: printable ASCII, no spaces.
+	telemetryToolName = regexp.MustCompile(`^[!-~]{1,128}$`)
+	telemetryToolCall = regexp.MustCompile(`^[!-~]{1,256}$`)
+	// An agent name low in cardinality: a short identifier.
+	telemetryAgentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
+
+// queueTools records the tool calls of changed execution trackers that ended
+// while the export is on, so they are sent once their turn is: a tracker
+// keeps only its newest items and is not kept as history. A call ended
+// before the export was turned on, still running, or without a name or call
+// ID is not queued. Only names, IDs, outcome and times are kept.
+func (t *telemetry) queueTools(ctx context.Context, changes map[string][]ExecutionItem) {
+	if t == nil || len(changes) == 0 {
+		return
+	}
+	t.mu.Lock()
+	settings := t.settings
+	t.mu.Unlock()
+	if !settings.Enabled || settings.Endpoint == "" {
+		return
+	}
+	tx, err := t.db.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	queued := false
+	for session, items := range changes {
+		for _, item := range items {
+			if item.Kind != "tool" || !executionTerminal(item.Status) || item.Observed < settings.Since || item.Observed <= 0 ||
+				!telemetryToolName.MatchString(item.Title) || !telemetryToolCall.MatchString(item.Part) ||
+				item.Message == "" || item.ID != "tool:"+item.Message+":"+item.Part {
+				continue
+			}
+			started := item.Started
+			if started <= 0 || started > item.Observed {
+				started = item.Observed
+			}
+			// A call still queued takes the latest outcome; a sent one is left.
+			result, err := tx.ExecContext(ctx, `INSERT INTO usage_tool_export(session,call_id,message_id,name,status,started,ended)
+				VALUES(?,?,?,?,?,?,?) ON CONFLICT(session,call_id) DO UPDATE SET message_id=excluded.message_id,name=excluded.name,
+				status=excluded.status,started=excluded.started,ended=excluded.ended
+				WHERE usage_tool_export.exported=0 AND (usage_tool_export.status<>excluded.status OR usage_tool_export.name<>excluded.name
+				OR usage_tool_export.started<>excluded.started OR usage_tool_export.ended<>excluded.ended OR usage_tool_export.message_id<>excluded.message_id)`,
+				session, item.Part, item.Message, item.Title, item.Status, started, item.Observed)
+			if err != nil {
+				return
+			}
+			if n, _ := result.RowsAffected(); n > 0 {
+				queued = true
+			}
+		}
+	}
+	// Calls whose response never reached the ledger are not kept for ever.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM usage_tool_export WHERE exported=0 AND ended < ?", time.Now().Add(-telemetryToolKeep).UnixMilli()); err != nil {
+		return
+	}
+	if tx.Commit() == nil && queued {
+		t.poke()
+	}
 }
 
 func (t *telemetry) pending(ctx context.Context, since int64) ([]telemetryRow, error) {
@@ -437,11 +717,11 @@ func retryAfter(value string) time.Duration {
 // settle records the outcome of a batch. A batch the receiver took, or
 // refused for good, is not sent again; one that may succeed later is. It
 // reports false when that record could not be kept.
-func (t *telemetry) settle(ctx context.Context, rows []telemetryRow, outcome telemetryOutcome) bool {
+func (t *telemetry) settle(ctx context.Context, work telemetryWork, outcome telemetryOutcome) bool {
 	now := time.Now()
 	recorded := true
 	if !outcome.retry {
-		if err := t.markExported(ctx, rows, now.UnixMilli(), outcome.delivered); err != nil {
+		if err := t.markExported(ctx, work, now.UnixMilli(), outcome.delivered); err != nil {
 			recorded = false
 			outcome.problem = "보낸 기록을 저장하지 못했습니다. 같은 span을 다시 보낼 수 있습니다."
 		}
@@ -451,7 +731,7 @@ func (t *telemetry) settle(ctx context.Context, rows []telemetryRow, outcome tel
 	previous := t.lastError
 	switch {
 	case outcome.delivered:
-		t.exported += int64(len(rows)) - outcome.rejected
+		t.exported += int64(work.size()) - outcome.rejected
 		t.rejected += outcome.rejected
 		t.lastExport = now.UnixMilli()
 		t.retryAt, t.delay = time.Time{}, 0
@@ -459,7 +739,7 @@ func (t *telemetry) settle(ctx context.Context, rows []telemetryRow, outcome tel
 		t.delay = min(max(2*t.delay, time.Second), telemetryMaxDelay)
 		t.retryAt = now.Add(max(t.delay, outcome.retryIn))
 	default:
-		t.rejected += int64(len(rows))
+		t.rejected += int64(work.size())
 		t.retryAt, t.delay = time.Time{}, 0
 	}
 	if outcome.problem == "" {
@@ -479,7 +759,7 @@ func (t *telemetry) settle(ctx context.Context, rows []telemetryRow, outcome tel
 	return recorded
 }
 
-func (t *telemetry) markExported(ctx context.Context, rows []telemetryRow, at int64, delivered bool) error {
+func (t *telemetry) markExported(ctx context.Context, work telemetryWork, at int64, delivered bool) error {
 	accepted := 0
 	if delivered {
 		accepted = 1
@@ -489,19 +769,36 @@ func (t *telemetry) markExported(ctx context.Context, rows []telemetryRow, at in
 		return err
 	}
 	defer tx.Rollback()
-	for _, row := range rows {
+	for _, row := range work.chats {
 		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO usage_export(session, message_id, exported, accepted) VALUES(?,?,?,?)",
 			row.Session, row.Message, at, accepted); err != nil {
+			return err
+		}
+	}
+	for _, turn := range work.turns {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO usage_turn_export(session, turn, exported, accepted) VALUES(?,?,?,?)",
+			turn.Session, turn.Turn, at, accepted); err != nil {
+			return err
+		}
+	}
+	for _, tool := range work.tools {
+		if _, err := tx.ExecContext(ctx, "UPDATE usage_tool_export SET exported=?, accepted=? WHERE session=? AND call_id=? AND exported=0",
+			at, accepted, tool.Session, tool.Call); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// usageSpan is the inference span of one assistant message. Its IDs are
-// derived from the session and messages, so a span sent again carries the
-// same IDs. The trace is the user's turn: every response to the same user
-// message shares it, and a span for the whole turn can join it later.
+// The IDs of a turn's spans are derived from the session and the user
+// message, so a span sent again (after a rollback restores the registry)
+// carries the same IDs and a receiver can tell it is the same one.
+func turnTraceID(session, turn string) string { return otlpID(16, "trace", session, turn) }
+func turnSpanID(session, turn string) string  { return otlpID(8, "turn", session, turn) }
+
+// usageSpan is the inference span of one assistant message. Its trace is the
+// user's turn: every response to the same user message shares it, as a
+// child of the turn's invoke_agent span.
 func usageSpan(row telemetryRow) otlpSpan {
 	providerID, model := splitModel(row.Model)
 	turn := row.Parent
@@ -538,9 +835,10 @@ func usageSpan(row telemetryRow) otlpSpan {
 		attributes = append(attributes, otlpInt("gen_ai.usage.cache_write.input_tokens", row.Write))
 	}
 	return otlpSpan{
-		TraceID: otlpID(16, "trace", row.Session, turn),
-		SpanID:  otlpID(8, "span", row.Session, row.Message),
-		Name:    name, Kind: otlpSpanKindClient,
+		TraceID:      turnTraceID(row.Session, turn),
+		SpanID:       otlpID(8, "span", row.Session, row.Message),
+		ParentSpanID: turnSpanID(row.Session, turn),
+		Name:         name, Kind: otlpSpanKindClient,
 		Start:      strconv.FormatInt(row.Created*int64(time.Millisecond), 10),
 		End:        strconv.FormatInt(max(row.Completed, row.Created)*int64(time.Millisecond), 10),
 		Attributes: attributes,
@@ -553,4 +851,61 @@ func usageSpan(row telemetryRow) otlpSpan {
 // is their sum).
 func genAITokens(row telemetryRow) (input, output int64) {
 	return row.Input + row.CacheRead + row.Write, row.Output + row.Reasoning
+}
+
+// turnSpan is the span of one user turn (gen_ai.invoke_agent.internal): from
+// the first response's start to the last one's end. The agent is named when
+// every response of the turn names the same one, as Native reports it on
+// each assistant message.
+func turnSpan(turn telemetryTurn) otlpSpan {
+	name := "invoke_agent"
+	attributes := []otlpAttribute{otlpString("gen_ai.operation.name", "invoke_agent")}
+	if turn.Native != "" {
+		attributes = append(attributes, otlpString("gen_ai.conversation.id", turn.Native))
+	}
+	if telemetryAgentName.MatchString(turn.Agent) {
+		name += " " + turn.Agent
+		attributes = append(attributes, otlpString("gen_ai.agent.name", turn.Agent))
+	}
+	return otlpSpan{
+		TraceID: turnTraceID(turn.Session, turn.Turn),
+		SpanID:  turnSpanID(turn.Session, turn.Turn),
+		Name:    name, Kind: otlpSpanKindInternal,
+		Start:      strconv.FormatInt(turn.Created*int64(time.Millisecond), 10),
+		End:        strconv.FormatInt(max(turn.Completed, turn.Created)*int64(time.Millisecond), 10),
+		Attributes: attributes,
+	}
+}
+
+// toolSpan is the span of one tool call (gen_ai.execute_tool), from when the
+// Daemon first saw the call to when it saw it end, a child of its turn. A
+// failed call has status ERROR and error.type "tool_error"; its message,
+// arguments and result are never sent. The call ID is the one Native reports
+// for the call, which is the model's. gen_ai.tool.type is left out: Native
+// does not say whether a tool is a function, an extension or a datastore.
+func toolSpan(tool telemetryTool) otlpSpan {
+	attributes := []otlpAttribute{
+		otlpString("gen_ai.operation.name", "execute_tool"),
+		otlpString("gen_ai.tool.name", tool.Name),
+		otlpString("gen_ai.tool.call.id", tool.Call),
+	}
+	var status *otlpStatus
+	if tool.Status == "failed" {
+		attributes = append(attributes, otlpString("error.type", "tool_error"))
+		status = &otlpStatus{Code: otlpStatusCodeError}
+	}
+	started := tool.Started
+	if started <= 0 || started > tool.Ended {
+		started = tool.Ended
+	}
+	return otlpSpan{
+		TraceID:      turnTraceID(tool.Session, tool.Turn),
+		SpanID:       otlpID(8, "tool", tool.Session, tool.Call),
+		ParentSpanID: turnSpanID(tool.Session, tool.Turn),
+		Name:         "execute_tool " + tool.Name, Kind: otlpSpanKindInternal,
+		Start:      strconv.FormatInt(started*int64(time.Millisecond), 10),
+		End:        strconv.FormatInt(tool.Ended*int64(time.Millisecond), 10),
+		Attributes: attributes,
+		Status:     status,
+	}
 }

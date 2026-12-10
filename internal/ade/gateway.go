@@ -74,7 +74,15 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 			return
 		}
 		isWS := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-		if (r.Method != "GET" && r.Method != "HEAD" || isWS) && r.Header.Get("Origin") != origin {
+		if a2aPath(r.URL.Path) && !isWS {
+			// A2A clients are servers and send no Origin; a page in a browser
+			// always does, so another site stays blocked. The bearer token,
+			// checked by the Daemon, is the credential: no pairing cookie.
+			if sources := r.Header.Values("Origin"); len(sources) > 1 || len(sources) == 1 && sources[0] != origin {
+				http.Error(w, "요청 출처를 확인하세요.", 403)
+				return
+			}
+		} else if (r.Method != "GET" && r.Method != "HEAD" || isWS) && r.Header.Get("Origin") != origin {
 			http.Error(w, "요청 출처를 확인하세요.", 403)
 			return
 		}
@@ -113,7 +121,7 @@ const ipcVersion = 1
 
 // Keep legacy compatibility capability tokens in daemonFeatures so rolling upgrades
 // from v0.4.x / v0.5.x gateways succeed before gateway v0.6.0 activates.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1", "telemetry-otlp-v2", "a2a-v1"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -300,13 +308,74 @@ func (h *staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(noStoreErrors{w}, r, info.Name(), info.ModTime(), file)
 }
 
-// gatewayMux routes the Gateway: /api/ to the Daemon, everything else to the
-// built web client.
-func gatewayMux(api http.Handler, dist string) *http.ServeMux {
+// a2aPath reports whether a path is a clean path under /a2a/, the way the
+// mux would route it unchanged. Anything else (a dot segment, a double
+// slash) goes through the ordinary checks and is redirected by the mux.
+func a2aPath(p string) bool {
+	if !strings.HasPrefix(p, "/a2a/") {
+		return false
+	}
+	clean := path.Clean(p)
+	if strings.HasSuffix(p, "/") && clean != "/" {
+		clean += "/"
+	}
+	return clean == p
+}
+
+// gatewayMux routes the Gateway: /api/ and /a2a/ to the Daemon, everything
+// else to the built web client.
+func gatewayMux(api, agents http.Handler, dist string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api)
+	if agents != nil {
+		mux.Handle("/a2a/", agents)
+	}
 	mux.Handle("/", newStaticAssets(dist))
 	return mux
+}
+
+// daemonProxies forwards the browser API and the A2A endpoint to the Daemon.
+// The browser API never carries the Gateway's credentials or the Tailscale
+// identity on; the A2A route keeps Authorization, its bearer token, and only
+// it, and tells the Daemon the scheme and the Host the client used (already
+// checked by the gate) so the Agent Card can name its own address.
+func daemonProxies(tr http.RoundTripper, target *url.URL) (api, agents *httputil.ReverseProxy) {
+	failed := func(w http.ResponseWriter, r *http.Request, err error) {
+		if r.Context().Err() != nil {
+			return
+		}
+		noteDaemonUnreachable(r)
+		if strings.HasPrefix(r.URL.Path, "/a2a/") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, `{"error":"daemon unreachable"}`+"\n")
+			return
+		}
+		http.Error(w, "Daemon에 연결할 수 없습니다. 잠시 후 다시 시도하세요.", http.StatusBadGateway)
+	}
+	api = &httputil.ReverseProxy{
+		Transport:     tr,
+		FlushInterval: -1,
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.SetURL(target)
+			p.Out.Header.Del("Authorization")
+			p.Out.Header.Del("Cookie")
+			p.Out.Header.Del("Tailscale-User-Login")
+		},
+		ErrorHandler: failed,
+	}
+	agents = &httputil.ReverseProxy{
+		Transport: tr,
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.SetURL(target)
+			p.Out.Header.Del("Cookie")
+			p.Out.Header.Del("Tailscale-User-Login")
+			// Rewrite has removed what the client sent under these names.
+			p.SetXForwarded()
+		},
+		ErrorHandler: failed,
+	}
+	return api, agents
 }
 
 func checkIPC(ctx context.Context, tr *http.Transport) error {
@@ -366,9 +435,12 @@ func noteDaemonUnreachable(r *http.Request) {
 	}
 	daemonUnreachable.last = now
 	daemonUnreachable.Unlock()
-	// The first segment after /api only: later ones are IDs.
+	// The first segment after /api only: later ones are IDs. Under /a2a
+	// every segment is a Project ID or the card's fixed name.
 	area := "/api"
-	if rest, ok := strings.CutPrefix(r.URL.Path, "/api/"); ok {
+	if strings.HasPrefix(r.URL.Path, "/a2a/") {
+		area = "/a2a"
+	} else if rest, ok := strings.CutPrefix(r.URL.Path, "/api/"); ok {
 		if word, _, _ := strings.Cut(rest, "/"); nativeRouteWords[word] || gatewayAreas[word] {
 			area += "/" + word
 		}
@@ -404,24 +476,8 @@ func Gateway(ctx context.Context, dist string) error {
 		return err
 	}
 	target, _ := url.Parse("http://daemon")
-	proxy := &httputil.ReverseProxy{
-		Transport:     tr,
-		FlushInterval: -1,
-		Rewrite: func(p *httputil.ProxyRequest) {
-			p.SetURL(target)
-			p.Out.Header.Del("Authorization")
-			p.Out.Header.Del("Cookie")
-			p.Out.Header.Del("Tailscale-User-Login")
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if r.Context().Err() != nil {
-				return
-			}
-			noteDaemonUnreachable(r)
-			http.Error(w, "Daemon에 연결할 수 없습니다. 잠시 후 다시 시도하세요.", http.StatusBadGateway)
-		},
-	}
-	mux := gatewayMux(proxy, dist)
+	proxy, agents := daemonProxies(tr, target)
+	mux := gatewayMux(proxy, agents, dist)
 	loopback, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.Local))
 	if err != nil {
 		return err

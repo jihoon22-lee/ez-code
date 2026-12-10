@@ -126,6 +126,18 @@ func newReceiver(t *testing.T, answer func(w http.ResponseWriter, n int)) (*rece
 	return rec, server
 }
 
+// named are the spans whose name starts with prefix ("chat ", "invoke_agent",
+// "execute_tool ").
+func (r *receiver) named(prefix string) []otlpSpan {
+	out := []otlpSpan{}
+	for _, span := range r.spans() {
+		if strings.HasPrefix(span.Name, prefix) {
+			out = append(out, span)
+		}
+	}
+	return out
+}
+
 func (r *receiver) spans() []otlpSpan {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -146,7 +158,8 @@ func TestUsageSpanFollowsTheGenAIConventions(t *testing.T) {
 		Created: 1_765_000_000_000, Completed: 1_765_000_004_500, Input: 400, Output: 280, Reasoning: 60, CacheRead: 800, Write: 11,
 	}
 	span := usageSpan(row)
-	if span.Name != "chat claude-sonnet-4-5" || span.Kind != 3 || span.ParentSpanID != "" || span.Status != nil {
+	// A child of its turn's span, in the turn's trace.
+	if span.Name != "chat claude-sonnet-4-5" || span.Kind != 3 || span.ParentSpanID != otlpID(8, "turn", "provider-v2~ses_1", "msg_u") || span.Status != nil {
 		t.Fatalf("span %+v", span)
 	}
 	if span.Start != "1765000000000000000" || span.End != "1765000004500000000" {
@@ -384,9 +397,10 @@ func TestTelemetrySendsEachCompletedMessageOnceAfterItWasTurnedOn(t *testing.T) 
 	if wait := h.tel.round(context.Background()); wait != telemetryIdle {
 		t.Fatalf("wait %v", wait)
 	}
-	spans := rec.spans()
-	if len(spans) != 2 {
-		t.Fatalf("%d spans", len(spans))
+	// Two responses; msg_b's turn has settled too, msg_a's waits for msg_open.
+	spans := rec.named("chat ")
+	if len(spans) != 2 || len(rec.named("invoke_agent")) != 1 {
+		t.Fatalf("%d chat spans of %d", len(spans), len(rec.spans()))
 	}
 	if got := h.exported(); !slices.Equal(got, []string{"msg_a:1", "msg_b:1"}) {
 		t.Fatalf("exported %v", got)
@@ -396,18 +410,18 @@ func TestTelemetrySendsEachCompletedMessageOnceAfterItWasTurnedOn(t *testing.T) 
 	}
 	// Nothing is sent twice; a message completed later is.
 	h.tel.round(context.Background())
-	if len(rec.spans()) != 2 {
+	if len(rec.spans()) != 3 {
 		t.Fatal("a message was sent again")
 	}
 	if _, err := h.db.Exec("UPDATE usage_ledger SET completed=? WHERE message_id='msg_open'", since+9); err != nil {
 		t.Fatal(err)
 	}
 	h.tel.round(context.Background())
-	if len(rec.spans()) != 3 {
+	if len(rec.named("chat ")) != 3 || len(rec.named("invoke_agent")) != 2 {
 		t.Fatalf("%d spans after the message completed", len(rec.spans()))
 	}
 	status := h.tel.status(context.Background())
-	if status["exported"] != int64(3) || status["pending"] != int64(0) || status["lastExportAt"] == nil {
+	if status["exported"] != int64(5) || status["pending"] != int64(0) || status["lastExportAt"] == nil {
 		t.Fatalf("status %v", status)
 	}
 }
@@ -442,12 +456,13 @@ func TestTelemetryRetriesOnlyWhatMaySucceedLater(t *testing.T) {
 	h.tel.retryAt = before
 	h.tel.mu.Unlock()
 	// A partial success is not sent again; the refused span is counted.
+	// The batch held two responses and their two turns.
 	h.tel.round(context.Background())
 	if got := h.exported(); len(got) != 2 {
 		t.Fatalf("after a partial success: %v", got)
 	}
 	status := h.tel.status(context.Background())
-	if status["exported"] != int64(1) || status["rejected"] != int64(1) {
+	if status["exported"] != int64(3) || status["rejected"] != int64(1) || status["pending"] != int64(0) {
 		t.Fatalf("status %v", status)
 	}
 	// A 400 is not retried: the batch is dropped and said so.
@@ -535,7 +550,8 @@ func TestTelemetryDownReceiverIsReportedNotLogged(t *testing.T) {
 		t.Fatalf("wait %v exported %v", wait, h.exported())
 	}
 	status := h.tel.status(context.Background())
-	if status["lastError"] == nil || status["retryAt"] == nil || status["pending"] != int64(1) {
+	// The response and its turn are owed.
+	if status["lastError"] == nil || status["retryAt"] == nil || status["pending"] != int64(2) {
 		t.Fatalf("status %v", status)
 	}
 	// The failure is reported in ez-code's words, where a header value or
@@ -619,13 +635,16 @@ func TestTelemetryDoesNotRepeatABatchItCouldNotRecord(t *testing.T) {
 	if again != 1 {
 		t.Fatalf("%d events for one reason", again)
 	}
-	// Once the record can be kept the batch is not sent a third time.
+	// Once the record can be kept the batch is not sent a third time; the
+	// turn they answer follows on its own.
 	if _, err := h.db.Exec(`DROP TRIGGER refuse_export`); err != nil {
 		t.Fatal(err)
 	}
 	h.tel.round(context.Background())
 	h.tel.round(context.Background())
-	if n := len(rec.requests); n != 3 || len(h.exported()) != telemetryBatch {
+	h.tel.round(context.Background())
+	if n := len(rec.requests); n != 4 || len(h.exported()) != telemetryBatch || len(rec.named("chat ")) != 3*telemetryBatch ||
+		len(rec.named("invoke_agent")) != 1 {
 		t.Fatalf("%d requests, %d recorded", n, len(h.exported()))
 	}
 }

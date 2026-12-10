@@ -28,7 +28,7 @@ import {
   type TelemetryForm,
   type TelemetrySettings,
 } from "./diagnostics";
-import { DIAGNOSTICS_FEATURE, hasDiagnostics, hasTelemetry, TELEMETRY_FEATURE } from "./diagnostics-features";
+import { DIAGNOSTICS_FEATURE, hasDiagnostics, hasTelemetry, hasTelemetrySpans, TELEMETRY_FEATURE, TELEMETRY_SPANS_FEATURE } from "./diagnostics-features";
 import diagnosticsSource from "./diagnostics-fixture/diagnostics.json?raw";
 import telemetrySource from "./diagnostics-fixture/telemetry.json?raw";
 
@@ -121,6 +121,13 @@ describe("feature gates", () => {
     expect(hasTelemetry([DIAGNOSTICS_FEATURE])).toBe(false);
     expect(hasTelemetry([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE])).toBe(true);
     expect([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE]).toEqual(["diagnostics-v1", "telemetry-otlp-v1"]);
+  });
+
+  it("offers the turn and tool call spans only with telemetry-otlp-v2", () => {
+    expect(hasTelemetrySpans([])).toBe(false);
+    expect(hasTelemetrySpans([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE])).toBe(false);
+    expect(hasTelemetrySpans([TELEMETRY_FEATURE, TELEMETRY_SPANS_FEATURE])).toBe(true);
+    expect(TELEMETRY_SPANS_FEATURE).toBe("telemetry-otlp-v2");
   });
 });
 
