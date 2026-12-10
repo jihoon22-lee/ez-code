@@ -169,3 +169,68 @@ export function closeOthersDescription(all: TerminalRecord[], others: TerminalRe
   const base = `터미널 ${names}에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.`;
   return ended > 0 ? `${base} 종료된 터미널 ${ended}개도 함께 닫습니다.` : base;
 }
+
+// --- Output stream -----------------------------------------------------------
+//
+// A terminal's output comes over a WebSocket, or over SSE where WebSockets do
+// not pass. Either can drop (a Gateway restart, a sleeping laptop): the panel
+// then reconnects from the byte offset it has, with a growing delay, and says
+// so when it gives up. These functions decide; TerminalPanel does the I/O.
+
+export type StreamTransport = "ws" | "sse";
+
+export interface StreamLink {
+  /** Transport of the current attempt (or of the next one, in a retry step). */
+  transport: StreamTransport;
+  /** Attempts in a row that ended without a stream, since one last opened. */
+  failures: number;
+  /** A WebSocket has opened for this terminal, so the path to the Daemon carries them. */
+  wsWorked: boolean;
+}
+
+/** Retries after the stream is lost before the panel shows "연결 끊김". */
+export const STREAM_RETRY_LIMIT = 10;
+export const STREAM_RETRY_BASE_MS = 1000;
+export const STREAM_RETRY_MAX_MS = 15000;
+/** After this many failures in a row the terminal list is checked: the terminal itself may be gone. */
+export const STREAM_RECHECK_AFTER = 3;
+
+export const initialStreamLink: StreamLink = { transport: "ws", failures: 0, wsWorked: false };
+
+/** The attempt opened. */
+export function streamOpened(link: StreamLink): StreamLink {
+  return { transport: link.transport, failures: 0, wsWorked: link.wsWorked || link.transport === "ws" };
+}
+
+export type StreamStep =
+  | { kind: "retry"; link: StreamLink; delayMs: number }
+  | { kind: "give-up"; link: StreamLink };
+
+/**
+ * The attempt failed or the open stream dropped. Whether that attempt ever
+ * opened makes no difference: every loss schedules the next attempt until
+ * the limit. Until a WebSocket has opened once, the two transports alternate
+ * (the first switch to SSE is immediate, as a proxy may refuse WebSockets).
+ */
+export function streamLost(link: StreamLink): StreamStep {
+  const failures = link.failures + 1;
+  if (failures > STREAM_RETRY_LIMIT) return { kind: "give-up", link: { ...link, failures } };
+  const transport: StreamTransport = link.wsWorked || link.transport === "sse" ? "ws" : "sse";
+  const immediate = failures === 1 && !link.wsWorked && link.transport === "ws";
+  const delayMs = immediate ? 0 : Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_BASE_MS * 2 ** (failures - 1));
+  return { kind: "retry", link: { transport, failures, wsWorked: link.wsWorked }, delayMs };
+}
+
+/** "다시 연결": the count starts over. */
+export function streamReconnect(link: StreamLink): StreamLink {
+  return { transport: "ws", failures: 0, wsWorked: link.wsWorked };
+}
+
+/**
+ * A failed reload of the terminal list keeps the tabs when nothing answered
+ * (network error, Gateway or Daemon down): the shells are most likely still
+ * running. An answer from the Daemon (4xx) is final and clears them.
+ */
+export function keepTabsOnListFailure(status: number): boolean {
+  return status === 0 || status >= 500;
+}
