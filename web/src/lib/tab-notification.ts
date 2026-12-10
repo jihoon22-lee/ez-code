@@ -39,14 +39,18 @@ export function showTabNotification(title: string, options: NotificationOptions,
     return;
   }
   void found
-    .then(async (registration) => {
-      if (!registration) return construct(title, options, env);
-      try {
-        await registration.showNotification(title, options);
-      } catch {
-        construct(title, options, env);
-      }
-    })
+    .then(
+      async (registration) => {
+        if (!registration) return construct(title, options, env);
+        try {
+          await registration.showNotification(title, options);
+        } catch {
+          construct(title, options, env);
+        }
+      },
+      // getRegistration rejected: the constructor is all that is left.
+      () => construct(title, options, env),
+    )
     .catch(() => {});
 }
 

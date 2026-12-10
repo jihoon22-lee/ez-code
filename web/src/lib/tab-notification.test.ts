@@ -3,7 +3,7 @@ import { showTabNotification, type TabNotificationEnv } from "./tab-notification
 
 const OPTIONS: NotificationOptions = { body: "본문", tag: "ez-att-1" };
 
-function setup(opts: { throws?: boolean; registration?: "none" | "ok" | "rejects" | "getThrows" } = {}) {
+function setup(opts: { throws?: boolean; registration?: "none" | "ok" | "rejects" | "getThrows" | "getRejects" } = {}) {
   const constructed: [string, NotificationOptions | undefined][] = [];
   const show = vi.fn(async (_t: string, _o?: NotificationOptions) => {
     if (opts.registration === "rejects") throw new Error("denied");
@@ -17,7 +17,12 @@ function setup(opts: { throws?: boolean; registration?: "none" | "ok" | "rejects
   }
   const env: TabNotificationEnv = {
     Notification: Fake,
-    serviceWorker: opts.registration === "getThrows" ? { getRegistration: () => { throw new Error("boom"); } } : { getRegistration },
+    serviceWorker:
+      opts.registration === "getThrows"
+        ? { getRegistration: () => { throw new Error("boom"); } }
+        : opts.registration === "getRejects"
+          ? { getRegistration: () => Promise.reject(new Error("SecurityError")) }
+          : { getRegistration },
   };
   return { env, constructed, show, getRegistration };
 }
@@ -52,6 +57,14 @@ describe("showTabNotification", () => {
     expect(() => showTabNotification("제목", OPTIONS, { ...s.env, serviceWorker: undefined })).not.toThrow();
     await flush();
     expect(s.constructed).toEqual([["제목", OPTIONS], ["제목", OPTIONS]]);
+  });
+
+  it("uses the constructor when getRegistration rejects", async () => {
+    const s = setup({ registration: "getRejects" });
+    expect(() => showTabNotification("제목", OPTIONS, s.env)).not.toThrow();
+    await flush();
+    expect(s.show).not.toHaveBeenCalled();
+    expect(s.constructed).toEqual([["제목", OPTIONS]]);
   });
 
   it("falls back to the constructor when the registration rejects", async () => {
