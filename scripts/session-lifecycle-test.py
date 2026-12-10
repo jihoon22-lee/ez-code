@@ -7,6 +7,7 @@ import os
 import sqlite3
 import subprocess
 import uuid
+from pathlib import Path
 from urllib.parse import quote
 
 from instance import ISOLATED, ROOT, daemon_request, wait_until
@@ -16,6 +17,13 @@ REPLY = "완료했습니다."
 RUNNING = ("running", "busy", "retry", "queued")
 # Rows the Daemon derives from a session and keeps in its own registry.
 DERIVED = ("session_checkpoints", "prompt_queue", "session_archives", "session_plans")
+
+
+def umask_of(pid):
+    for line in (Path("/proc") / str(pid) / "status").read_text().splitlines():
+        if line.startswith("Umask:"):
+            return int(line.split()[1], 8)
+    raise AssertionError(f"no umask for process {pid}")
 
 
 def derived_rows(key):
@@ -51,6 +59,15 @@ def main():
         timeout=80,
         message="Native model and agent catalogs were not ready",
     )
+    # The roles write the user's files with the mask of the shell that started
+    # them, not owner-only: the Daemon, and each native server it started.
+    mask = umask_of(os.getpid())
+    assert umask_of(api("/ipc")["pid"]) == mask, oct(umask_of(api("/ipc")["pid"]))
+    for provider in providers:
+        assert umask_of(provider["pid"]) == mask, (provider["id"], oct(umask_of(provider["pid"])))
+    assert (ROOT.stat().st_mode & 0o777) == 0o700, oct(ROOT.stat().st_mode)
+    for name in ("projects.sqlite", "daemon.sock", "daemon.log"):
+        assert (ROOT / name).stat().st_mode & 0o077 == 0, (name, oct((ROOT / name).stat().st_mode))
     repo = ROOT / "test-workspaces" / "session-lifecycle"
     repo.mkdir(parents=True)
     git_env = {
@@ -151,6 +168,8 @@ def main():
         restored = api(path + f"/checkpoints/{target['id']}/restore", {})
         assert restored["ok"] and restored["id"] == target["id"], restored
         assert note.read_text() == "one\n" and not extra.exists()
+        # The file the restore wrote back is as readable as one the user makes.
+        assert note.stat().st_mode & 0o777 == 0o666 & ~mask, oct(note.stat().st_mode)
         undo = restored["undo"]
         after = api(path + "/checkpoints")["checkpoints"]
         assert [item["id"] for item in after] == [item["id"] for item in listed], after

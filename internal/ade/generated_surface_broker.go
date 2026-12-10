@@ -106,6 +106,13 @@ func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, s
 		os.RemoveAll(dir)
 		return "", "", err
 	}
+	// The folder is owner-only already; the socket does not take the user's
+	// umask either.
+	if err := os.Chmod(path, 0o600); err != nil {
+		listener.Close()
+		os.RemoveAll(dir)
+		return "", "", err
+	}
 	secret := token()
 	mux := http.NewServeMux()
 	mux.Handle("POST /native/surfaces", b.nativeHandler(p, secret))
