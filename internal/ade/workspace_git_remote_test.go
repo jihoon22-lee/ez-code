@@ -246,6 +246,52 @@ func TestRemoteCommandsUseOnlyTheUsersCredentialHelpers(t *testing.T) {
 	}
 }
 
+// A repository with alternates may name a program that lists their tips.
+// The repository's is not run, and the commands still work without one.
+func TestRemoteCommandsIgnoreTheRepositoryAlternateRefsCommand(t *testing.T) {
+	f := newRemoteFixture(t)
+	want := f.upstreamCommit(t, "two\n")
+	info := filepath.Join(f.work, ".git", "objects", "info")
+	if err := os.MkdirAll(info, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.Join(f.bare, "objects")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, f.work, "config", "core.alternateRefsCommand", writeScript(t, filepath.Join(f.work, ".git", "alternate-refs"), "touch "+f.mark("alternate-refs")+"\n"))
+
+	for _, action := range []string{"fetch", "pull"} {
+		w := f.remote(t, action)
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "error") || strings.Contains(w.Body.String(), "cannot run") {
+			t.Fatalf("%s returned %d: %s", action, w.Code, w.Body)
+		}
+	}
+	makeGitFile(t, f.work, "code.txt", "three\n")
+	fixtureGit(t, f.work, "commit", "-qam", "three")
+	if w := f.remote(t, "push"); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "cannot run") {
+		t.Fatalf("push returned %d: %s", w.Code, w.Body)
+	}
+	if got := f.marked(t); len(got) != 0 {
+		t.Fatalf("the repository's core.alternateRefsCommand ran: %v", got)
+	}
+	if got := fixtureGitOutput(t, f.work, "rev-parse", "HEAD~1"); got != want {
+		t.Fatalf("pull did not arrive: %s != %s", got, want)
+	}
+}
+
+// A Git that ignores GIT_CONFIG_COUNT (older than 2.31) would run the
+// command with the repository's settings. The overrides are refused instead.
+func TestRepositoryConfigOverridesAreRefusedWhenGitIgnoresThem(t *testing.T) {
+	f := newRemoteFixture(t)
+	old := writeScript(t, filepath.Join(f.home, "bin", "old-git"), "case \"$*\" in *--show-scope*) exit 0 ;; esac\nGIT_CONFIG_COUNT= exec /usr/bin/git \"$@\"\n")
+	if _, err := repositoryConfigOverrides(t.Context(), old, f.work, []string{"HOME=" + f.home, "PATH=/usr/bin:/bin"}); err == nil {
+		t.Fatal("overrides were accepted from a Git that does not apply them")
+	}
+	if _, err := repositoryConfigOverrides(t.Context(), "/usr/bin/git", f.work, []string{"HOME=" + f.home, "PATH=/usr/bin:/bin"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // gh starts git for its fetch and push. The same repository settings must
 // not reach that git either.
 func TestGitHubCLICommandsIgnoreRepositoryPrograms(t *testing.T) {

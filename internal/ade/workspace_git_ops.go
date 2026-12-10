@@ -717,7 +717,10 @@ func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
 
 // remoteGitPrograms are the single-valued settings naming a program Git may
 // run during fetch, pull or push. Each is pinned to the user's value, or to
-// Git's built-in default when the user has none.
+// Git's built-in default when the user has none. core.alternateRefsCommand
+// has no value that means "unset": without a user setting it lists no
+// alternate tips, which only costs a repository with alternates some
+// negotiation.
 var remoteGitPrograms = []struct {
 	key      string
 	synonyms []string
@@ -725,7 +728,7 @@ var remoteGitPrograms = []struct {
 }{
 	{"core.sshCommand", nil, "ssh"},
 	{"core.askPass", nil, ""},
-	{"core.alternateRefsCommand", nil, ""},
+	{"core.alternateRefsCommand", nil, "true"},
 	{"gpg.program", []string{"gpg.openpgp.program"}, "gpg"},
 	{"gpg.ssh.program", nil, "ssh-keygen"},
 	{"gpg.x509.program", nil, "gpgsm"},
@@ -736,8 +739,8 @@ type gitConfigEntry struct{ scope, key, value string }
 
 // readGitConfigScopes lists the configuration Git would use in dir with the
 // scope each value comes from. Listing runs nothing the configuration names.
-func readGitConfigScopes(ctx context.Context, dir string, env []string) ([]gitConfigEntry, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/git", "config", "--show-scope", "--includes", "-z", "--list")
+func readGitConfigScopes(ctx context.Context, git, dir string, env []string) ([]gitConfigEntry, error) {
+	cmd := exec.CommandContext(ctx, git, "config", "--show-scope", "--includes", "-z", "--list")
 	cmd.Dir = dir
 	cmd.Env = env
 	output := &boundedGitOutput{left: 1 << 20}
@@ -758,8 +761,9 @@ func readGitConfigScopes(ctx context.Context, dir string, env []string) ([]gitCo
 // repositoryConfigOverrides returns the GIT_CONFIG_* environment that takes
 // hooks, the filesystem monitor, program settings and credential helpers
 // away from the repository's own configuration while keeping the user's.
-func repositoryConfigOverrides(ctx context.Context, dir string, env []string) ([]string, error) {
-	entries, err := readGitConfigScopes(ctx, dir, env)
+// git is the program the command will run and env its environment.
+func repositoryConfigOverrides(ctx context.Context, git, dir string, env []string) ([]string, error) {
+	entries, err := readGitConfigScopes(ctx, git, dir, env)
 	if err != nil {
 		return nil, err
 	}
@@ -793,6 +797,14 @@ func repositoryConfigOverrides(ctx context.Context, dir string, env []string) ([
 	for i, pair := range pairs {
 		out = append(out, "GIT_CONFIG_KEY_"+itoa(i)+"="+pair[0], "GIT_CONFIG_VALUE_"+itoa(i)+"="+pair[1])
 	}
+	// A Git older than 2.31 ignores GIT_CONFIG_COUNT without a word. Ask the
+	// same program, in the same place, what it will use before trusting it.
+	probe := exec.CommandContext(ctx, git, "config", "--get", "core.hooksPath")
+	probe.Dir = dir
+	probe.Env = append(slices.Clone(env), out...)
+	if effective, err := probe.Output(); err != nil || string(effective) != "/dev/null\n" {
+		return nil, errors.New("Git does not apply configuration overrides")
+	}
 	return out, nil
 }
 
@@ -819,7 +831,7 @@ func remoteGitEnv(ctx context.Context, dir string) ([]string, error) {
 			env = append(env, key+"="+v)
 		}
 	}
-	overrides, err := repositoryConfigOverrides(ctx, dir, env)
+	overrides, err := repositoryConfigOverrides(ctx, "/usr/bin/git", dir, env)
 	if err != nil {
 		return nil, err
 	}

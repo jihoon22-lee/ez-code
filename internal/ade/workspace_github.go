@@ -63,7 +63,12 @@ func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*e
 	if err != nil {
 		return nil, err
 	}
-	overrides, err := repositoryConfigOverrides(ctx, dir, cmd.Env)
+	// gh runs the git it finds on PATH; read and check with that one.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		git = "/usr/bin/git"
+	}
+	overrides, err := repositoryConfigOverrides(ctx, git, dir, cmd.Env)
 	if err != nil {
 		return nil, errors.New("Git 설정을 확인할 수 없어 GitHub CLI를 실행하지 않았습니다.")
 	}
