@@ -8,11 +8,11 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { activeToolsScope } from "../lib/tools-scope";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useDirtyEditors } from "../store/editor-buffers";
-import { getFocusedSessionKey, useUI, type RightTab } from "../store/ui-store";
+import { useUI, type RightTab } from "../store/ui-store";
+import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { Select } from "../ui/primitives";
 
 const ExtensionsPanel = lazy(() => import("./tools/ExtensionsPanel").then((m) => ({ default: m.ExtensionsPanel })));
@@ -24,15 +24,13 @@ const UsageLoadPanel = lazy(() => import("./tools/UsageLoadPanel").then((m) => (
 
 export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }) {
   const projects = useAppStore((s) => s.projects);
-  const sessions = useAppStore((s) => s.sessions);
 
-  const focusedKey = useUI(getFocusedSessionKey);
+  // The project and workspace follow the focused pane (see lib/tools-workspace.ts).
+  const { project, workspace, focusedSession } = useToolsWorkspace();
+  const pickToolsWorkspace = useUI((s) => s.pickToolsWorkspace);
   const rightTab = useUI((s) => s.rightTab);
   const setRightTab = useUI((s) => s.setRightTab);
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
-  const workspaceByProject = useUI((s) => s.workspaceByProject);
-  const toolsScope = useUI((s) => activeToolsScope(s.toolsScope, getFocusedSessionKey(s)));
-  const setProjectWorkspace = useUI((s) => s.setProjectWorkspace);
   const unsaved = useDirtyEditors();
   const unsavedTitle = useMemo(() => {
     if (unsaved.length === 0) return undefined;
@@ -45,46 +43,6 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     };
     return `저장 안 됨: ${unsaved.map((u) => `${u.path} (${label(u.workspace)})`).join(", ")}`;
   }, [unsaved, projects]);
-
-  const focusedSession = useMemo(
-    () => sessions.find((s) => s.key === focusedKey),
-    [sessions, focusedKey],
-  );
-
-  // Sync project & workspace automatically with whichever session pane is focused!
-  const project = useMemo(() => {
-    const scoped = toolsScope && projects.find((p) => p.id === toolsScope.projectId);
-    if (scoped) return scoped;
-    if (focusedSession) {
-      return projects.find((p) => p.id === focusedSession.project);
-    }
-    return projects[0];
-  }, [projects, focusedSession, toolsScope]);
-
-  // Scope manual worktree overrides per focused session so switching to a session
-  // on a different worktree never gets stuck showing the previous session's worktree.
-  const scopeKey = `${project?.id ?? ""}::${focusedSession?.key ?? ""}`;
-  const [manualOverride, setManualOverride] = useState<Record<string, string>>({});
-
-  const workspace = useMemo(() => {
-    if (!project) return undefined;
-    const scopedWs = toolsScope && project.workspaces.find((w) => w.id === toolsScope.workspaceId);
-    if (scopedWs) return scopedWs;
-    const sessionManual = manualOverride[scopeKey];
-    if (sessionManual) {
-      const matched = project.workspaces.find((w) => w.id === sessionManual);
-      if (matched) return matched;
-    }
-    if (focusedSession && focusedSession.project === project.id) {
-      return project.workspaces.find((w) => w.id === focusedSession.workspace) ?? project.workspaces[0];
-    }
-    const projOverride = workspaceByProject[project.id];
-    if (projOverride) {
-      const matched = project.workspaces.find((w) => w.id === projOverride);
-      if (matched) return matched;
-    }
-    return project.workspaces[0];
-  }, [project, focusedSession, workspaceByProject, manualOverride, scopeKey, toolsScope]);
 
   const tabs: { id: RightTab; label: string; icon: React.ReactNode }[] = [
     { id: "files", label: "파일", icon: <FileCode2 size={13} /> },
@@ -146,12 +104,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
           {project && project.workspaces.length > 1 && workspace && (
             <Select
               value={workspace.id}
-              onChange={(e) => {
-                const picked = e.target.value;
-                useUI.setState((st) => (st.toolsScope ? { toolsScope: { ...st.toolsScope, workspaceId: picked } } : st));
-                setManualOverride((prev) => ({ ...prev, [scopeKey]: e.target.value }));
-                setProjectWorkspace(project.id, e.target.value);
-              }}
+              onChange={(e) => pickToolsWorkspace(project.id, e.target.value)}
               className="mt-1 h-6.5 w-full text-[11.5px] font-mono"
             >
               {project.workspaces.map((w) => (

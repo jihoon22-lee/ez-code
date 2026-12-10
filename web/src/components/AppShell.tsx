@@ -23,6 +23,7 @@ import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
 import { CopyDialogs } from "./CopyDialogs";
+import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
@@ -215,7 +216,7 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isDesktop, setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
-  // Sync focused workspace for bottom-docked terminal
+  // The bottom-docked terminal works in the workspace the tools sidebar shows.
   const rawToolsScope = useUI((s) => s.toolsScope);
   const clearToolsScope = useUI((s) => s.clearToolsScope);
   // The scope belongs to the session that was focused when a menu set it, and to
@@ -228,13 +229,7 @@ export function AppShell() {
   useEffect(() => {
     if (rawToolsScope && !scopeValid) clearToolsScope();
   }, [rawToolsScope, scopeValid, clearToolsScope]);
-  const toolsScope = scopeValid ? rawToolsScope : null;
-  const focusedWorkspaceId = useMemo(() => {
-    if (toolsScope) return toolsScope.workspaceId;
-    const sess = sessions.find((s) => s.key === focusedKey);
-    if (sess) return sess.workspace;
-    return projects[0]?.workspaces[0]?.id ?? "";
-  }, [sessions, focusedKey, projects, toolsScope]);
+  const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
 
   // Preserve mobile RightSidebar state once opened instead of unmounting terminals/files on close
   const [mobileToolsVisited, setMobileToolsVisited] = useState(false);

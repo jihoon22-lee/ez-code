@@ -26,7 +26,8 @@ import {
   type PaneLayout,
 } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
-import type { ToolsScope } from "../lib/tools-scope";
+import { activeToolsScope, type ToolsScope } from "../lib/tools-scope";
+import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../lib/tools-workspace";
 import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
@@ -70,6 +71,13 @@ interface UIState {
    * holds only while the same session stays focused (see lib/tools-scope.ts).
    */
   toolsScope: ToolsScope | null;
+  /**
+   * Worktrees picked by hand in the tools header, per project and focused
+   * session (see lib/tools-workspace.ts). They belong to this tab.
+   */
+  toolsPicked: Record<string, string>;
+  /** The tools header's worktree choice for the project it shows. */
+  pickToolsWorkspace: (projectId: string, workspaceId: string) => void;
   /** Opens a tool for a project/workspace instead of the focused session's. */
   openToolFor: (projectId: string, workspaceId: string, tab: RightTab) => void;
   setLeftSidebarOpen: (open: boolean) => void;
@@ -148,11 +156,10 @@ interface UIState {
   togglePinSession: (key: string) => void;
   toggleSessionExpanded: (key: string) => void;
 
-  // Right sidebar workspace override & file/diff jump
+  // The worktree last picked for each project & file/diff jump
   workspaceByProject: Record<string, string>;
-  setProjectWorkspace: (projectId: string, workspaceId: string) => void;
   fileTarget: FileFocusTarget | null;
-  /** Retargets the tools at `workspaceId` when a pointed-at project holds another one. */
+  /** Makes the tools show `workspaceId`, so the panel of that workspace serves the request. */
   jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
   clearFileTarget: () => void;
 
@@ -247,6 +254,31 @@ function scopeFor(scope: ToolsScope | null, workspaceId: string): ToolsScope | n
   return scope && scope.workspaceId === workspaceId ? scope : null;
 }
 
+/** What lib/tools-workspace.ts resolves from, as the two stores are now. */
+export function toolsWorkspaceInput(
+  s: Pick<UIState, "mainView" | "layout" | "toolsScope" | "toolsPicked" | "workspaceByProject">,
+): ToolsWorkspaceInput {
+  const app = useAppStore.getState();
+  const focusedKey = getFocusedSessionKey(s);
+  return {
+    projects: app.projects,
+    focusedKey,
+    session: focusedKey ? app.sessionsByKey[focusedKey] : undefined,
+    toolsScope: s.toolsScope,
+    picked: s.toolsPicked,
+    workspaceByProject: s.workspaceByProject,
+  };
+}
+
+/**
+ * A panel ignores a request for a workspace it is not showing. This makes the
+ * tools show the workspace the request is for.
+ */
+function aimedAt(s: UIState, workspaceId: string): Pick<UIState, "toolsScope" | "toolsPicked"> {
+  const aimed = aimToolsAt(toolsWorkspaceInput(s), workspaceId);
+  return { toolsScope: aimed.toolsScope, toolsPicked: aimed.picked };
+}
+
 export const useUI = create<UIState>()(
   persist(
     (set, get) => ({
@@ -264,6 +296,18 @@ export const useUI = create<UIState>()(
       rightTab: "files",
       terminalDockedBottom: false,
       toolsScope: null,
+      toolsPicked: {},
+      pickToolsWorkspace: (projectId, workspaceId) =>
+        set((s) => {
+          const input = toolsWorkspaceInput(s);
+          const scope = activeToolsScope(s.toolsScope, input.focusedKey);
+          return {
+            // A menu's pointer at this project wins over a pick, so it moves with the choice.
+            toolsScope: scope && scope.projectId === projectId ? { ...scope, workspaceId } : s.toolsScope,
+            toolsPicked: withToolsPick(s.toolsPicked, toolsPickKey(projectId, input.session?.key ?? ""), workspaceId),
+            workspaceByProject: { ...s.workspaceByProject, [projectId]: workspaceId },
+          };
+        }),
       openToolFor: (projectId, workspaceId, tab) =>
         set((s) => ({
           toolsScope: { projectId, workspaceId, forKey: getFocusedSessionKey(s) },
@@ -466,18 +510,12 @@ export const useUI = create<UIState>()(
         }),
 
       workspaceByProject: {},
-      setProjectWorkspace: (projectId, workspaceId) =>
-        set((s) => ({
-          workspaceByProject: { ...s.workspaceByProject, [projectId]: workspaceId },
-        })),
 
       fileTarget: null,
       jumpToFile: (workspaceId, path, opts) =>
         set((s) => ({
           fileTarget: { workspaceId, path, line: opts?.line, diff: opts?.diff, seq: ++jumpSeq },
-          // The panels ignore a request for a workspace they are not showing:
-          // when the tools point elsewhere, hand them back to the session.
-          toolsScope: scopeFor(s.toolsScope, workspaceId),
+          ...aimedAt(s, workspaceId),
           rightTab: opts?.diff ? "git" : "files",
           rightSidebarOpen: true,
           mobileToolsOpen: true,
@@ -499,7 +537,7 @@ export const useUI = create<UIState>()(
         }
         set((s) => ({
           pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq, at: Date.now() },
-          toolsScope: scopeFor(s.toolsScope, workspaceId),
+          ...aimedAt(s, workspaceId),
           rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
           rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
           mobileToolsOpen: true,

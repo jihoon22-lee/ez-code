@@ -25,7 +25,8 @@ import { EMPTY_LAYOUT, normalizeLayout, openTab } from "../lib/pane-layout";
 import type { Provider, Session } from "../lib/types";
 import { useAppStore } from "./app-store";
 import { noteSessionRemoved } from "./removed-sessions";
-import { useUI } from "./ui-store";
+import { resolveToolsWorkspace } from "../lib/tools-workspace";
+import { toolsWorkspaceInput, useUI } from "./ui-store";
 
 const session = (key: string, opts: Partial<Session> = {}): Session => ({
   key,
@@ -153,5 +154,72 @@ describe("openTerminalIn", () => {
     const s = useUI.getState();
     expect(s.toolsScope).toMatchObject({ projectId: "p2", workspaceId: "w2" });
     expect(s.pendingTerminalOpen).toMatchObject({ workspaceId: "w2", cwd: "src" });
+  });
+});
+
+describe("the tools' workspace", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      projects: [
+        { id: "p1", workspaces: [{ id: "a" }, { id: "b" }] },
+        { id: "p2", workspaces: [{ id: "c" }] },
+      ] as never,
+    });
+    seed([session("x~1", { project: "p1", workspace: "a" })], ["x"]);
+    useUI.setState({
+      layout: openTab(EMPTY_LAYOUT, "x~1"),
+      mainView: "session",
+      toolsScope: null,
+      toolsPicked: {},
+      workspaceByProject: {},
+      fileTarget: null,
+      pendingTerminalCommand: null,
+    });
+  });
+  // What the right sidebar, the docked terminal and the command palette all show.
+  const shown = () => resolveToolsWorkspace(toolsWorkspaceInput(useUI.getState())).workspace?.id;
+
+  it("follows the focused session, then the worktree picked in the tools header", () => {
+    expect(shown()).toBe("a");
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    expect(shown()).toBe("b");
+    expect(useUI.getState().workspaceByProject).toEqual({ p1: "b" });
+  });
+
+  it("goes back to the session's workspace for a file link of that workspace, so the Files panel serves it", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    useUI.getState().jumpToFile("a", "src/x.ts");
+    expect(useUI.getState().fileTarget).toMatchObject({ workspaceId: "a", path: "src/x.ts" });
+    expect(shown()).toBe("a");
+  });
+
+  it("keeps the picked worktree when the file is in it", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    useUI.getState().jumpToFile("b", "src/x.ts");
+    expect(shown()).toBe("b");
+    expect(useUI.getState().toolsScope).toBeNull();
+  });
+
+  it("shows the workspace a command is run in, also when it is another project's", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    useUI.getState().runInTerminal("a", "ls");
+    expect(shown()).toBe("a");
+    useUI.getState().runInTerminal("c", "ls");
+    expect(useUI.getState().pendingTerminalCommand).toMatchObject({ workspaceId: "c", command: "ls" });
+    expect(shown()).toBe("c");
+  });
+
+  it("moves a sidebar menu's pointer with the header choice", () => {
+    useUI.getState().openToolFor("p1", "a", "files");
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    expect(shown()).toBe("b");
+    expect(useUI.getState().toolsScope).toMatchObject({ projectId: "p1", workspaceId: "b" });
+  });
+
+  it("keeps the header choice to this tab: only the project's last worktree is stored", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    const stored = JSON.parse(storage.getItem("ez-code-ui-v5") ?? "{}").state;
+    expect(stored.workspaceByProject).toEqual({ p1: "b" });
+    expect(stored.toolsPicked).toBeUndefined();
   });
 });

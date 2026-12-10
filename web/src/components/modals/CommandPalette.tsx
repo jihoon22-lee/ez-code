@@ -31,7 +31,8 @@ import { api } from "../../lib/api";
 import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
 import { useAppStore } from "../../store/app-store";
-import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { useUI } from "../../store/ui-store";
+import { useToolsWorkspace } from "../../store/use-tools-workspace";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
@@ -55,7 +56,6 @@ export function CommandPalette() {
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
 
-  const focusedKey = useUI(getFocusedSessionKey);
   const openOverview = useUI((s) => s.openOverview);
   const openSession = useUI((s) => s.openSession);
   const openDraftSession = useUI((s) => s.openDraftSession);
@@ -88,11 +88,8 @@ export function CommandPalette() {
   const [fileHits, setFileHits] = useState<QuickFileHit[]>([]);
   const [messageHits, setMessageHits] = useState<{ session: string; project: string; title?: string; snippet: string }[]>([]);
 
-  const focusedWorkspaceId = useMemo(() => {
-    const sess = sessions.find((s) => s.key === focusedKey);
-    if (sess) return sess.workspace;
-    return projects[0]?.workspaces[0]?.id ?? "";
-  }, [sessions, focusedKey, projects]);
+  // File search runs in the workspace the tools show, which is where a hit opens.
+  const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   const activeSessions = useMemo(() => sessions.filter((s) => !s.archived).slice(0, 200), [sessions]);
