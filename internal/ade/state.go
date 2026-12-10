@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"log"
 	"maps"
 	"net/http"
 	"os"
@@ -83,26 +84,44 @@ type State struct {
 	scopeLocks      map[string]*scopeRefresh
 	projectLife     map[string]*sync.RWMutex
 	submitting      map[string]bool
-	mu              sync.Mutex
-	generation      string
-	projects        map[string]Project
-	registry        *projectRegistry
-	providers       map[string]*Provider
-	health          map[string]Health
-	live            map[string]*textPreview
-	liveReasoning   map[string]*textPreview
-	textParts       map[string]string
-	sessions        map[string]Session
-	revision        uint64
-	history         []Event
-	replayBytes     int
-	replayFloor     uint64
-	broker          *sseBroker
-	requests        atomic.Uint64
+	// submitTurns names the dispatch that set each mark; dispatches lists the
+	// requests this process is sending or still following (see openDispatch).
+	submitTurns       map[string]uint64
+	submitTurn        uint64
+	dispatches        map[string]*openDispatch
+	receiptAnswered   receiptPace
+	receiptUnanswered receiptPace
+	receiptIdle       time.Duration
+	receiptSweepGap   time.Duration
+	resyncRetryDelay  time.Duration
+	// lifetime ends when the Daemon stops; work that outlives a request uses it.
+	lifetime      context.Context
+	mu            sync.Mutex
+	generation    string
+	projects      map[string]Project
+	registry      *projectRegistry
+	providers     map[string]*Provider
+	health        map[string]Health
+	live          map[string]*textPreview
+	liveReasoning map[string]*textPreview
+	// liveGap marks runs that may have streamed text while the stream was down.
+	liveGap     map[string]bool
+	textParts   map[string]string
+	sessions    map[string]Session
+	revision    uint64
+	history     []Event
+	replayBytes int
+	replayFloor uint64
+	broker      *sseBroker
+	requests    atomic.Uint64
 }
 
 func newState() *State {
 	s := &State{archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
+	s.lifetime = context.Background()
+	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
+	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
+	s.resyncRetryDelay = 5 * time.Second
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
@@ -297,6 +316,17 @@ func (s *State) setHealth(p *Provider, change func(*Health)) {
 				s.emit(key, "text-delta", textDelta{ID: preview.id, Offset: preview.body.Len(), Unverified: true, Truncated: preview.truncated})
 			}
 		}
+		// A run in progress may stream text that never arrives, and a run
+		// may start unseen. Its next preview lacks its start; it is marked
+		// until a run is seen starting on the connected stream, or ends.
+		if s.liveGap == nil {
+			s.liveGap = map[string]bool{}
+		}
+		for key, row := range s.sessions {
+			if row.Provider == p.ID {
+				s.liveGap[key] = true
+			}
+		}
 	}
 	if h != s.health[p.ID] {
 		s.health[p.ID] = h
@@ -368,6 +398,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		s.usage.markDirty(key)
 		delete(s.live, key)
 		delete(s.liveReasoning, key)
+		delete(s.liveGap, key)
 		delete(s.textParts, key)
 		s.notifyQueue()
 	}
@@ -565,8 +596,10 @@ func (s *State) removeSession(key string) {
 	delete(s.sessions, key)
 	delete(s.live, key)
 	delete(s.liveReasoning, key)
+	delete(s.liveGap, key)
 	delete(s.textParts, key)
 	delete(s.submitting, key)
+	delete(s.submitTurns, key)
 	s.emit("", "remove", key)
 }
 
@@ -657,6 +690,16 @@ func (s *State) pollScopes(p *Provider, scopes map[string]*Provider, tick uint32
 func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQueue) {
 	var nextDiscovery time.Time
 	var tick uint32
+	// Once per Native process, after its sessions are known.
+	receiptsSwept := false
+	// Browsers take "resync" as "the state is canonical again" and refetch.
+	// A resync whose reconcile failed is owed instead of announced: it is
+	// tried again on later health ticks, further apart each time. When it
+	// keeps failing (one workspace that Native cannot list is enough), it is
+	// announced after resyncRetries tries, so that the rest of the state is
+	// not held back by the part that cannot be read.
+	owed := 0
+	var retryAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -684,9 +727,42 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 				nextDiscovery = time.Now().Add(s.refreshCatalog(ctx, p))
 			}
 		}
-		if batch.resync || batch.health && online && (!healthBefore.Stream || !healthBefore.API) {
-			if err := s.reconcile(ctx, p); err == nil && batch.resync && ctx.Err() == nil {
-				s.nativeEventTest.reconciled(p)
+		retry := owed > 0 && batch.health && online && !time.Now().Before(retryAt)
+		resync := batch.resync || retry
+		if resync || batch.health && online && (!healthBefore.Stream || !healthBefore.API) {
+			err := s.reconcile(ctx, p)
+			if ctx.Err() != nil {
+				return
+			}
+			announce := false
+			switch {
+			case err == nil && (resync || owed > 0):
+				// A reconcile for another reason settles what is owed too.
+				owed, announce = 0, true
+				if resync {
+					s.nativeEventTest.reconciled(p)
+				}
+			case !resync:
+			case owed >= resyncRetries:
+				log.Printf("provider %s: state announced as resynced although part of it could not be read: %v", p.ID, err)
+				owed, announce = 0, true
+			default:
+				retryAt = time.Now().Add(s.resyncRetryDelay << owed)
+				owed++
+			}
+			if batch.resync || announce {
+				// Execution recovery reads histories and retries on its
+				// own, so it starts even if the reconcile failed.
+				s.mu.Lock()
+				s.queueExecutionRecovery(p)
+				if announce {
+					s.emit("", "resync", nil)
+				}
+				s.mu.Unlock()
+			}
+			if !receiptsSwept && (err == nil || announce) {
+				receiptsSwept = true
+				go s.settleStaleReceipts(p)
 			}
 		} else {
 			if batch.health && online {
@@ -697,14 +773,12 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 				s.reconcileProject(ctx, scope)
 			}
 		}
-		if batch.resync && ctx.Err() == nil {
-			s.mu.Lock()
-			s.queueExecutionRecovery(p)
-			s.emit("", "resync", nil)
-			s.mu.Unlock()
-		}
 	}
 }
+
+// How often a failed resync is tried again before it is announced anyway.
+const resyncRetries = 3
+
 func (s *State) monitor(ctx context.Context, p *Provider) {
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
@@ -891,6 +965,8 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	switch typ {
 	case "session.execution.started":
 		status = "running"
+		// This run began on the connected stream; its text is whole.
+		delete(s.liveGap, key)
 	case "session.execution.succeeded":
 		status = "succeeded"
 	case "session.execution.failed", "session.error":
@@ -907,6 +983,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	if status == "idle" || status == "succeeded" || status == "interrupted" || status == "failed" {
 		delete(s.live, key)
 		delete(s.liveReasoning, key)
+		delete(s.liveGap, key)
 		delete(s.textParts, key)
 		s.notifyQueue()
 	}

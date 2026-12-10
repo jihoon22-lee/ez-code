@@ -58,7 +58,11 @@ func (s *State) sessionIdleForChange(ctx context.Context, row Session, p *Provid
 	s.mu.Lock()
 	current, ok := s.sessions[row.Key]
 	busy := !ok || current.Project != row.Project || current.Workspace != row.Workspace || s.submitting[row.Key] || executing(current.Status)
+	following := s.dispatchOpen(row.Key)
 	s.mu.Unlock()
+	if following {
+		return errors.New("전송 결과를 확인하는 중입니다. 잠시 후 다시 시도하세요.")
+	}
 	active, err := p.activity(ctx)
 	if err != nil || busy || executing(active[row.Native]) {
 		return errors.New("실행 상태를 확인하고 작업이 끝난 뒤 다시 시도하세요.")
@@ -78,13 +82,15 @@ func (s *State) sessionIdleForChange(ctx context.Context, row Session, p *Provid
 	if busy {
 		return errors.New("입력 양식이 응답을 기다리고 있습니다.")
 	}
-	var waiting int
-	bind, err := promptBinding(p, row.Native)
-	if err != nil {
+	// A request still being sent or followed was refused above. A receipt
+	// that stayed uncertain after its follow-up ended, or was left by an
+	// earlier Daemon, has nothing in flight and holds nothing back.
+	if _, err := promptBinding(p, row.Native); err != nil {
 		return err
 	}
-	if err := s.registry.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE session=?) OR EXISTS(SELECT 1 FROM prompt_receipts WHERE binding=? AND status='uncertain')", row.Key, bind).Scan(&waiting); err != nil || waiting != 0 {
-		return errors.New("프롬프트 대기열이나 미확인 전송을 먼저 확인하세요.")
+	var waiting int
+	if err := s.registry.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE session=?)", row.Key).Scan(&waiting); err != nil || waiting != 0 {
+		return errors.New("프롬프트 대기열을 먼저 확인하세요.")
 	}
 	if deleting {
 		if slices.ContainsFunc(s.terminals.active(row.Workspace), func(t terminalView) bool { return t.Session == row.Key }) {

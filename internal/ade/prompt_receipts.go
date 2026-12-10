@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -179,29 +182,458 @@ func (rec *promptReceipt) inboxMatch(session string, item obj) bool {
 		handoffDigest(str(object(item["payload"])["text"])) == rec.textHash()
 }
 
+// What one look at Native says about a receipt.
+type receiptSight int
+
+const (
+	// The lookups failed or disagreed; nothing is known.
+	receiptUnknown receiptSight = iota
+	// Native has the message in its history or inbox; the receipt is accepted.
+	receiptSeen
+	// Native answered both lookups and has it in neither place.
+	receiptAbsent
+	// The receipt was closed before this look; Native was not asked.
+	receiptClosed
+)
+
 func (rec *promptReceipt) observe(ctx context.Context, db *sql.DB, p *Provider, session string) error {
+	_, err := rec.look(ctx, db, p, session)
+	return err
+}
+
+// look settles an uncertain receipt that Native has, and otherwise reports
+// whether Native answered that it is absent. One absent answer proves nothing
+// while the POST may still be read; followReceipt and settleStaleReceipts
+// decide when absence does.
+func (rec *promptReceipt) look(ctx context.Context, db *sql.DB, p *Provider, session string) (receiptSight, error) {
 	if rec.Status != "uncertain" {
-		return nil
+		return receiptClosed, nil
 	}
 	item, err := p.nativeMessage(ctx, session, rec.Message)
 	if err == nil {
 		msg, ok := p.messageProjection(item)
 		if ok && msg.Role == "user" && handoffDigest(msg.Text) == rec.textHash() {
-			return rec.settle(ctx, db, "accepted")
+			return receiptSeen, rec.settle(ctx, db, "accepted")
 		}
-	} else if nativeStatus(err) == http.StatusNotFound {
-		value, err := p.call(ctx, http.MethodGet, p.sessionPath(session)+"/inbox", nil)
-		if err == nil {
-			for _, item := range rows(p.unwrap(value)) {
-				if rec.inboxMatch(session, object(item)) {
-					return rec.settle(ctx, db, "accepted")
-				}
+		return receiptUnknown, nil
+	}
+	if nativeStatus(err) != http.StatusNotFound {
+		// HTTP failures leave the operation uncertain. A later look can
+		// still settle it.
+		return receiptUnknown, nil
+	}
+	value, err := p.call(ctx, http.MethodGet, p.sessionPath(session)+"/inbox", nil)
+	if err != nil {
+		return receiptUnknown, nil
+	}
+	for _, item := range rows(p.unwrap(value)) {
+		if rec.inboxMatch(session, object(item)) {
+			return receiptSeen, rec.settle(ctx, db, "accepted")
+		}
+	}
+	// A queue-to-message transition between the two reads also lands here.
+	return receiptAbsent, nil
+}
+
+// plain reports a prompt of text alone. Only such a prompt was observed, on
+// both pinned Native versions, to leave nothing behind when Native did not
+// take it, so only its absence can close a receipt as rejected. A command
+// never carries the message ID to Native; steering, references and
+// attachments were not observed and stay uncertain.
+func (rec *promptReceipt) plain() bool { return !strings.Contains(rec.bodyHash, ":") }
+
+// A receiptPace is how long absence is watched before it counts.
+type receiptPace struct {
+	// The window: one look after each delay.
+	delays []time.Duration
+	// Looks in a row, the last ones of the window or later, that must find
+	// the message absent.
+	need int
+	// Between looks once the window is over without a verdict.
+	later time.Duration
+	// Looks after the window that Native may leave undecided although it
+	// answers otherwise, before the follow-up gives the session back.
+	patience int
+}
+
+// After an answer from Native its handling of the request is over, and a few
+// looks decide. Without one (a deadline, a request its sender gave up, a
+// broken connection) Native may still be reading the prompt, so absence has
+// to last minutes before it means anything.
+var (
+	receiptAnsweredPace   = receiptPace{delays: []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 6 * time.Second, 8 * time.Second}, need: 2, later: 30 * time.Second, patience: 10}
+	receiptUnansweredPace = receiptPace{delays: slices.Repeat([]time.Duration{15 * time.Second}, 12), need: 8, later: 30 * time.Second, patience: 10}
+)
+
+// How a failed dispatch ended, for its follow-up.
+type receiptFollow struct {
+	// Native answered the POST with a status.
+	answered bool
+	// Absence may close the receipt as rejected (see absenceCloses).
+	// Otherwise the follow-up only accepts what it finds and ends the
+	// sending mark.
+	rejectable bool
+}
+
+// absenceCloses reports a send whose absence from Native means it was not
+// taken: a plain prompt, not a command, to a session that is not a read-only
+// review (whose prompt carries the evidence as an attachment).
+func (rec *promptReceipt) absenceCloses(command string, review bool) bool {
+	return command == "" && rec.plain() && !review
+}
+
+// An openDispatch is a request this process is sending or still following.
+// It is noted before the receipt row is written, so that nothing else takes
+// the row for a leftover while its POST can still be read, and it keeps the
+// session from being archived or deleted meanwhile.
+type openDispatch struct {
+	session, epoch string
+	holds          int
+}
+
+func (s *State) holdDispatch(id, key, epoch string) (release func()) {
+	s.mu.Lock()
+	if s.dispatches == nil {
+		s.dispatches = map[string]*openDispatch{}
+	}
+	d := s.dispatches[id]
+	if d == nil {
+		// A second holder is the same request arriving again; an ID reused
+		// for another session never gets as far as its own POST.
+		d = &openDispatch{session: key, epoch: epoch}
+		s.dispatches[id] = d
+	}
+	d.holds++
+	s.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			if d.holds--; d.holds == 0 && s.dispatches[id] == d {
+				delete(s.dispatches, id)
+			}
+			s.mu.Unlock()
+		})
+	}
+}
+
+// dispatchOpen reports a request to the session that is still being sent or
+// followed. The caller holds s.mu.
+func (s *State) dispatchOpen(key string) bool {
+	for _, d := range s.dispatches {
+		if d.session == key {
+			return true
+		}
+	}
+	return false
+}
+
+// markSubmitting notes a dispatch in flight and returns its turn, so that a
+// follow-up of an earlier dispatch cannot clear a later one.
+func (s *State) markSubmitting(key string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.markSubmittingLocked(key)
+}
+
+func (s *State) markSubmittingLocked(key string) uint64 {
+	s.submitting[key] = true
+	s.submitTurn++
+	if s.submitTurns == nil {
+		s.submitTurns = map[string]uint64{}
+	}
+	s.submitTurns[key] = s.submitTurn
+	return s.submitTurn
+}
+
+// endSubmitting clears the mark of the given turn if no later dispatch or
+// execution replaced it, and tells the queue and the lists.
+func (s *State) endSubmitting(key string, turn uint64) {
+	s.mu.Lock()
+	row, ok := s.sessions[key]
+	cleared := s.submitting[key] && s.submitTurns[key] == turn
+	if cleared {
+		delete(s.submitting, key)
+		delete(s.submitTurns, key)
+		if ok {
+			s.emit("", "session", row)
+		}
+	}
+	s.mu.Unlock()
+	if cleared {
+		s.notifyQueue()
+	}
+}
+
+func (s *State) holdsSubmitting(key string, turn uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.submitting[key] && s.submitTurns[key] == turn
+}
+
+// followPause waits between two looks. It reports false when there is
+// nothing left to follow: the Native process the request went to has exited,
+// or the Daemon is stopping.
+func (s *State) followPause(p *Provider, d time.Duration) bool {
+	wait := time.NewTimer(d)
+	defer wait.Stop()
+	select {
+	case <-wait.C:
+		return true
+	case <-p.exited:
+	case <-s.lifetime.Done():
+	}
+	return false
+}
+
+// followEnded is the exit of a follow-up that could not finish. When the
+// Native process is gone, nothing of the dispatch is in flight any more and
+// nothing else would end its mark; the receipt waits for the next process,
+// whose history decides it (settleStaleReceipts).
+func (s *State) followEnded(p *Provider, key string, turn uint64) {
+	select {
+	case <-p.exited:
+		s.endSubmitting(key, turn)
+	default:
+	}
+}
+
+// followReceipt ends the wait that a dispatch without a usable answer starts.
+// The Daemon's own request is over by now. It looks for the message until
+// Native has it (accepted), or, for a send whose absence closes it, until
+// Native has answered for long enough that it has the message neither in
+// history nor in its inbox and is not running the session: then the prompt
+// did not arrive, the receipt closes as rejected and the session stops
+// counting as sending. Nothing is sent again here or anywhere else on that
+// result; a client offers the text back to the user.
+//
+// While Native does not answer at all, nothing is decided and the looks go on
+// at a slower pace. When Native answers but cannot say anything about this
+// message (the session is gone from it, the stored text differs), the
+// follow-up gives the session back after a while and leaves the receipt
+// uncertain. It also ends with the session and with the Native process.
+func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn uint64, how receiptFollow, release func()) {
+	defer release()
+	db := s.registry.db
+	pace := s.receiptUnanswered
+	if how.answered {
+		pace = s.receiptAnswered
+	}
+	absent, undecided := 0, 0
+	for i := 0; ; i++ {
+		delay := pace.later
+		if i < len(pace.delays) {
+			delay = pace.delays[i]
+		}
+		if !s.followPause(p, delay) {
+			s.followEnded(p, row.Key, turn)
+			return
+		}
+		s.mu.Lock()
+		_, known := s.sessions[row.Key]
+		s.mu.Unlock()
+		if !known {
+			// Removed, and its mark with it.
+			return
+		}
+		ctx, cancel := context.WithTimeout(s.lifetime, 10*time.Second)
+		sight, _ := rec.look(ctx, db, p, row.Native)
+		cancel()
+		switch sight {
+		case receiptSeen:
+			// Its run normally reports the session's state from here.
+			s.endSubmittingOnceIdle(p, row, rec.Message, turn)
+			return
+		case receiptAbsent:
+			absent++
+		default:
+			absent = 0
+		}
+		if i+1 < len(pace.delays) {
+			continue
+		}
+		ctx, cancel = context.WithTimeout(s.lifetime, 10*time.Second)
+		active, err := p.activity(ctx)
+		if err != nil || executing(active[row.Native]) {
+			// Native does not answer, or is at work on the session.
+			cancel()
+			continue
+		}
+		switch {
+		case sight != receiptAbsent:
+			cancel()
+			if undecided++; undecided < pace.patience {
+				continue
+			}
+			log.Printf("prompt receipt %s: Native answers but not about this message; left uncertain", rec.ID)
+		case absent < pace.need:
+			cancel()
+			continue
+		case how.rejectable:
+			err = rec.settle(ctx, db, "rejected")
+			cancel()
+			if err != nil {
+				continue
+			}
+			if rec.Status == "rejected" {
+				log.Printf("prompt receipt %s: Native answered that it does not have the message; closed as rejected", rec.ID)
+			}
+		default:
+			cancel()
+		}
+		s.endSubmitting(row.Key, turn)
+		return
+	}
+}
+
+// endSubmittingOnceIdle ends the sending mark of a dispatch when no event
+// did: once Native, on two checks in a row, is not running the session and
+// no longer holds the message in its inbox. A dispatch without a message to
+// look for passes "".
+func (s *State) endSubmittingOnceIdle(p *Provider, row Session, message string, turn uint64) {
+	quiet := 0
+	for i := 0; s.holdsSubmitting(row.Key, turn); i++ {
+		delay := s.receiptIdle
+		if i >= 10 {
+			delay = s.receiptAnswered.later
+		}
+		if !s.followPause(p, delay) {
+			s.followEnded(p, row.Key, turn)
+			return
+		}
+		ctx, cancel := context.WithTimeout(s.lifetime, 10*time.Second)
+		active, err := p.activity(ctx)
+		idle := err == nil && !executing(active[row.Native])
+		if idle && message != "" {
+			value, err := p.call(ctx, http.MethodGet, p.sessionPath(row.Native)+"/inbox", nil)
+			idle = err == nil && !slices.ContainsFunc(rows(p.unwrap(value)), func(item any) bool { return object(item)["id"] == message })
+		}
+		cancel()
+		if !idle {
+			quiet = 0
+			continue
+		}
+		if quiet++; quiet >= 2 {
+			s.endSubmitting(row.Key, turn)
+			return
+		}
+	}
+}
+
+// endSubmittingAfterWindow is the follow-up of a prompt sent without a
+// request ID. It has no receipt and no message to look for, so the mark ends
+// when Native, after the same wait as a receipt's, is not running the session.
+func (s *State) endSubmittingAfterWindow(p *Provider, row Session, turn uint64, answered bool) {
+	pace := s.receiptUnanswered
+	if answered {
+		pace = s.receiptAnswered
+	}
+	var window time.Duration
+	for _, delay := range pace.delays {
+		window += delay
+	}
+	if !s.followPause(p, window) {
+		s.followEnded(p, row.Key, turn)
+		return
+	}
+	s.endSubmittingOnceIdle(p, row, "", turn)
+}
+
+// settleStaleReceipts closes the uncertain receipts that a newly started
+// Native finds for its sessions. Whatever an earlier Native process had in
+// flight ended with that process, so the history decides: what it holds is
+// accepted, and a plain prompt that it answers twice, some seconds apart, it
+// does not hold is rejected. Other kinds of send stay uncertain when absent
+// (see absenceCloses). Requests sent to this process are left to their
+// follow-up.
+// It runs once per Native process, on its own goroutine.
+func (s *State) settleStaleReceipts(p *Provider) {
+	if s.registry == nil {
+		return
+	}
+	db := s.registry.db
+	ctx, cancel := context.WithCancel(s.lifetime)
+	defer cancel()
+	defer s.notifyQueue()
+	var open int
+	if db.QueryRowContext(ctx, "SELECT count(*) FROM prompt_receipts WHERE status='uncertain'").Scan(&open) != nil || open == 0 {
+		return
+	}
+	type leftover struct {
+		scoped     *Provider
+		session    string
+		rejectable bool
+		rec        promptReceipt
+	}
+	var targets []leftover
+	s.mu.Lock()
+	for _, row := range s.sessions {
+		if row.Provider != p.ID {
+			continue
+		}
+		if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok {
+			review := row.ReadOnlyReview || s.reviews[archiveKey{row.Project, row.Workspace, row.Key}]
+			targets = append(targets, leftover{scoped: p.inWorkspace(row.Project, ws), session: row.Native, rejectable: !review})
+		}
+	}
+	s.mu.Unlock()
+	// Sent to this very process: a follow-up owns it.
+	current := func(id string) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		d := s.dispatches[id]
+		return d != nil && d.epoch == p.epoch
+	}
+	var absent []leftover
+	for _, t := range targets {
+		binding, err := promptBinding(t.scoped, t.session)
+		if err != nil {
+			continue
+		}
+		found, err := db.QueryContext(ctx, "SELECT request_id,body_hash,message_id FROM prompt_receipts WHERE binding=? AND status='uncertain'", binding)
+		if err != nil {
+			return
+		}
+		var stale []promptReceipt
+		for found.Next() {
+			rec := promptReceipt{binding: binding, Status: "uncertain"}
+			if found.Scan(&rec.ID, &rec.bodyHash, &rec.Message) == nil {
+				stale = append(stale, rec)
+			}
+		}
+		found.Close()
+		for _, rec := range stale {
+			if current(rec.ID) {
+				continue
+			}
+			look, done := context.WithTimeout(ctx, 10*time.Second)
+			sight, _ := rec.look(look, db, t.scoped, t.session)
+			done()
+			if sight == receiptAbsent && t.rejectable && rec.plain() {
+				t.rec = rec
+				absent = append(absent, t)
 			}
 		}
 	}
-	// HTTP failures, a missing item, and a queue-to-message transition leave
-	// the operation uncertain. A later observation can still settle it.
-	return nil
+	if len(absent) == 0 || !s.followPause(p, s.receiptSweepGap) {
+		return
+	}
+	check, done := context.WithTimeout(ctx, 10*time.Second)
+	active, err := p.activity(check)
+	done()
+	if err != nil {
+		return
+	}
+	for _, t := range absent {
+		look, done := context.WithTimeout(ctx, 10*time.Second)
+		sight, _ := t.rec.look(look, db, t.scoped, t.session)
+		if sight == receiptAbsent && !executing(active[t.session]) && !current(t.rec.ID) {
+			if t.rec.settle(look, db, "rejected") == nil && t.rec.Status == "rejected" {
+				log.Printf("prompt receipt %s: left by an earlier Native process and absent from the history; closed as rejected", t.rec.ID)
+			}
+		}
+		done()
+	}
 }
 
 func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Session, id, text string, files ...promptAttachment) (promptReceipt, error) {
@@ -248,6 +680,14 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		return rec, err
 	}
 	rec.Message = fmt.Sprintf("msg_%012x%s", (uint64(time.Now().UnixMilli())<<12)&((1<<48)-1), token()[:14])
+	// Noted before the row exists; see openDispatch.
+	release := s.holdDispatch(id, row.Key, p.epoch)
+	following := false
+	defer func() {
+		if !following {
+			release()
+		}
+	}()
 	insert, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain') ON CONFLICT(request_id) DO NOTHING`, id, binding, rec.bodyHash, rec.Message)
 	if err != nil {
 		return rec, err
@@ -267,25 +707,32 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		err = old.observe(ctx, db, p, row.Native)
 		return old, err
 	}
-	s.mu.Lock()
-	s.submitting[row.Key] = true
-	s.mu.Unlock()
+	turn := s.markSubmitting(row.Key)
 	if opt.Delivery != "steer" && !row.ReadOnlyReview {
 		s.recordTurnCheckpoint(ctx, row, rec.Message, text)
 	}
 	value, err := p.dispatchNativeInput(ctx, row.Native, text, row.Agent, row.Model, row.Variant, rec.Message, body, command, files...)
-	status := "accepted"
-	if err != nil {
-		if !errors.Is(handoffWriteError(err), errHandoffRejected) {
-			return rec, nil
-		}
-		s.mu.Lock()
-		delete(s.submitting, row.Key)
-		s.mu.Unlock()
-		status = "rejected"
-	} else if command == "" && !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
+	// The Provider value belongs to the request; what follows outlives it.
+	followed := *p
+	if err != nil && !errors.Is(handoffWriteError(err), errHandoffRejected) {
+		following = true
+		go s.followReceipt(&followed, row, rec, turn, receiptFollow{answered: nativeStatus(err) != 0, rejectable: rec.absenceCloses(command, row.ReadOnlyReview)}, release)
 		return rec, nil
 	}
-	err = rec.settle(ctx, db, status)
+	if err != nil {
+		s.endSubmitting(row.Key, turn)
+		err = rec.settle(ctx, db, "rejected")
+		return rec, err
+	}
+	// Native answered that it took the request. Its events normally end the
+	// sending mark within moments; the watch covers the ones that get lost.
+	message := rec.Message
+	if command != "" {
+		message = "" // a command does not carry the ID
+	} else if !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
+		log.Printf("prompt receipt %s: Native took the prompt without showing the message it made", rec.ID)
+	}
+	go s.endSubmittingOnceIdle(&followed, row, message, turn)
+	err = rec.settle(ctx, db, "accepted")
 	return rec, err
 }

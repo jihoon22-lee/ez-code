@@ -25,6 +25,9 @@ func promptTestState(t *testing.T, file string) *State {
 		t.Fatal(err)
 	}
 	s := newState()
+	lifetime, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	s.lifetime = lifetime
 	s.registry = &projectRegistry{db: db}
 	return s
 }

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Inject model and Native faults on two pinned V2 servers and follow each prompt receipt."""
 
+import contextlib
 import json
 import os
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -26,6 +28,16 @@ def clear_faults():
     for path in ("/ipc/test-model/fail", "/ipc/test-model/native-faults"):
         code, detail = daemon_request(path, method="DELETE")
         assert code == 204, (path, code, detail)
+
+
+def stored_status(request_id):
+    """The receipt as the Daemon stored it. Reading it over HTTP would itself look at Native."""
+    source = (ROOT / "projects.sqlite").as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(source, uri=True)) as db:
+        row = db.execute(
+            "SELECT status FROM prompt_receipts WHERE request_id=?", (request_id,)
+        ).fetchone()
+    return row[0] if row else None
 
 
 def event_types(provider):
@@ -131,6 +143,37 @@ def main():
             assert len(rows) == 1, (version, mode, rows)
             return rows[0]
 
+        def restart():
+            def ask(confirmation):
+                current = next(
+                    p for p in api("/api/state")["providers"] if p["id"] == provider["id"]
+                )
+                return daemon_request(
+                    f"/api/providers/{provider['id']}/restart",
+                    {"epoch": current["epoch"], "confirmation": confirmation},
+                    timeout=90,
+                )
+
+            code, data = ask("")
+            if code == 409:
+                # A session that is still sending counts as affected work.
+                code, data = ask(json.loads(data)["confirmation"])
+            assert code == 200, (version, code, data)
+            wait_until(
+                ready_providers, timeout=80, message=f"{version}: no provider after its restart"
+            )
+
+        def settles(request_id, expected, timeout, what):
+            """Wait for the stored receipt; it may not pass through any other closed status."""
+            seen = set()
+
+            def check():
+                seen.add(stored_status(request_id))
+                return expected in seen
+
+            wait_until(check, timeout=timeout, message=f"{version}: {what}: stored receipt {seen}")
+            assert seen <= {"uncertain", expected}, (version, what, seen)
+
         def unchanged_after_wait(expected, what):
             time.sleep(3)
             count = model_requests()
@@ -196,7 +239,33 @@ def main():
             unchanged_after_wait(before, "a rejected prompt reached the model")
         finally:
             clear_faults()
-        print(f"{version}: a prompt Native never saw stays uncertain and never reaches the model", flush=True)
+        # The Daemon closes the receipt itself once Native keeps answering
+        # that it has no such message, and sends nothing on that result.
+        lost = path + "/prompt-receipts/" + receipt["requestID"]
+        wait_until(
+            lambda: api(lost)["status"] == "rejected",
+            timeout=45,
+            message=f"{version}: the receipt of a prompt Native never saw stayed uncertain",
+        )
+        assert model_requests() == before, (version, model_requests() - before)
+        assert REPLY not in transcript(path), f"{version}: the lost prompt was answered"
+        # The session is usable again: a new prompt runs, and it can be removed.
+        receipt, _ = post(path, body("Fault after reject"))
+        assert receipt["status"] == "accepted", (version, receipt)
+        wait_until(
+            lambda: REPLY in transcript(path) and ended(path),
+            timeout=60,
+            message=f"{version}: the session did not run a prompt after the lost one was closed",
+        )
+        assert model_requests() == before + 1, (version, model_requests() - before)
+        code, detail = daemon_request(
+            path + "/manage", {**owner(), "action": "delete", "title": "Fault reject"}
+        )
+        assert 200 <= code < 300, (version, code, detail)
+        print(
+            f"{version}: a prompt Native never saw is closed as rejected without a resend, and the session runs and can be removed",
+            flush=True,
+        )
 
         # 4 and 5. Native takes the prompt, the Daemon sees a 503 or no answer.
         for mode, extra, label in (
@@ -224,13 +293,19 @@ def main():
                 message=f"{version}: {mode}: the turn did not settle with the fixture reply",
             )
             assert model_requests() == before + 1, (version, mode, model_requests() - before)
+            # The Daemon's own follow-up finds the message; nothing asked for it.
+            settles(receipt["requestID"], "accepted", 60, f"{mode}: the follow-up")
             repeat, _ = post(path, sent)
             assert repeat["requestID"] == receipt["requestID"], (version, mode, repeat, receipt)
             assert repeat["messageID"] == receipt["messageID"], (version, mode, repeat, receipt)
-            assert repeat["status"] != "rejected", (version, mode, repeat)
+            assert repeat["status"] == "accepted", (version, mode, repeat)
             unchanged_after_wait(before + 1, f"{mode}: the repeated POST called the model again")
+            code, detail = daemon_request(
+                path + "/manage", {**owner(), "action": "delete", "title": f"Fault {mode}"}
+            )
+            assert 200 <= code < 300, (version, mode, code, detail)
             print(
-                f"{version}: {label} -> receipt uncertain, one model request, repeat POST reports {repeat['status']}",
+                f"{version}: {label} -> receipt uncertain, one model request, accepted by the follow-up, repeat POST reports accepted",
                 flush=True,
             )
 
@@ -251,7 +326,42 @@ def main():
         )
         print(f"{version}: a {elapsed:.1f}s Native answer -> receipt accepted, turn settled", flush=True)
 
-        # 7. The Native event types this provider sent since the Daemon started.
+        # 7. Native restarts while a receipt is uncertain. Its follow-up ends
+        # with the old process; the new one's history closes what was left.
+        path = fresh("restart reject")
+        try:
+            arm("reject", status=503)
+            before = model_requests()
+            receipt, _ = post(path, body("Fault restart reject"))
+            assert receipt["status"] == "uncertain", (version, receipt)
+        finally:
+            clear_faults()
+        restart()
+        settles(receipt["requestID"], "rejected", 60, "a prompt Native never saw, after a restart")
+        assert model_requests() == before, (version, model_requests() - before)
+        assert REPLY not in transcript(path), f"{version}: the lost prompt was answered"
+        again, _ = post(path, body("Fault after restart"))
+        assert again["status"] == "accepted", (version, again)
+        wait_until(
+            lambda: REPLY in transcript(path) and ended(path),
+            timeout=60,
+            message=f"{version}: the session did not run a prompt after the restart",
+        )
+        path = fresh("restart lose")
+        try:
+            arm("lose")
+            receipt, _ = post(path, body("Fault restart lose"))
+            assert receipt["status"] == "uncertain", (version, receipt)
+        finally:
+            clear_faults()
+        restart()
+        settles(receipt["requestID"], "accepted", 60, "a prompt Native took, after a restart")
+        print(
+            f"{version}: after a Native restart, a prompt it never saw is closed as rejected and one it took as accepted",
+            flush=True,
+        )
+
+        # 8. The Native event types this provider sent since the Daemon started.
         types = event_types(provider)
         print(f"{version} native event types: " + ", ".join(sorted(types)), flush=True)
         target = os.environ.get("EZ_FAULT_EVENT_SAMPLES")

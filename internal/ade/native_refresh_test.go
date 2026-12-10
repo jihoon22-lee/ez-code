@@ -336,3 +336,161 @@ func TestBackgroundRefreshPreservesSessionsOfUnavailableWorkspace(t *testing.T) 
 		})
 	}
 }
+
+// Browsers take "resync" to mean the state is canonical again and stop
+// waiting. A resync whose reconcile failed is not announced; a later health
+// tick that finds the Provider online tries it again, and the success is
+// announced, once.
+func TestFailedResyncIsRetriedBeforeItIsAnnounced(t *testing.T) {
+	s := newState()
+	s.resyncRetryDelay = time.Millisecond
+	ws := Workspace{ID: "ws", Directory: t.TempDir()}
+	s.projects["proj"] = Project{ID: "proj", Directory: ws.Directory, Workspaces: []Workspace{ws}}
+	var failing atomic.Bool
+	failing.Store(true)
+	lists := make(chan struct{}, 16)
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/info":
+			writeJSON(w, obj{"data": obj{}})
+		case "/api/session":
+			defer func() { lists <- struct{}{} }()
+			if failing.Load() {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			writeJSON(w, obj{"data": []obj{}})
+		case "/api/session/active":
+			writeJSON(w, obj{"data": obj{}})
+		case "/api/permission/request", "/api/form":
+			writeJSON(w, obj{"data": []obj{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer native.Close()
+	p := &Provider{Config: Config{ID: "v2", Protocol: "v2"}, address: native.URL, client: native.Client()}
+	s.providers[p.ID] = p
+	queue := &refreshQueue{wake: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.refreshNative(ctx, p, queue) }()
+	defer func() { cancel(); <-done }()
+
+	resyncs := func(wait time.Duration) int {
+		deadline := time.Now().Add(wait)
+		for {
+			s.mu.Lock()
+			n := 0
+			for _, event := range s.history {
+				if event.Kind == "resync" {
+					n++
+				}
+			}
+			s.mu.Unlock()
+			if n > 0 || time.Now().After(deadline) {
+				return n
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	s.mu.Lock()
+	s.sessions["v2~s"] = Session{Key: "v2~s", Native: "s", Provider: "v2", Project: "proj", Workspace: "ws"}
+	s.mu.Unlock()
+	queue.add(nil, false, true)
+	waitForRefresh(t, lists)
+	if n := resyncs(300 * time.Millisecond); n != 0 {
+		t.Fatalf("a failed reconcile was announced as a resync (%d)", n)
+	}
+	// Execution recovery reads histories on its own; it does not wait for
+	// the session list.
+	s.mu.Lock()
+	recovering := s.executions["v2~s"] != nil && s.executions["v2~s"].pending
+	s.mu.Unlock()
+	if !recovering {
+		t.Fatal("execution recovery was not queued by a resync whose reconcile failed")
+	}
+	// Still failing: the health tick retries, and still announces nothing.
+	queue.add(nil, true, false)
+	waitForRefresh(t, lists)
+	if n := resyncs(300 * time.Millisecond); n != 0 {
+		t.Fatalf("a failed retry was announced as a resync (%d)", n)
+	}
+	failing.Store(false)
+	queue.add(nil, true, false)
+	waitForRefresh(t, lists)
+	if n := resyncs(3 * time.Second); n != 1 {
+		t.Fatalf("the reconcile that succeeded was announced %d times", n)
+	}
+	// The retry is settled: a later tick of a healthy Provider is a plain poll.
+	queue.add(nil, true, false)
+	select {
+	case <-lists:
+	case <-time.After(300 * time.Millisecond):
+	}
+	if n := resyncs(300 * time.Millisecond); n != 1 {
+		t.Fatalf("resync announced again after it was settled (%d)", n)
+	}
+}
+
+// One workspace that Native cannot list must not hold back the rest for
+// good: after resyncRetries failed tries the resync is announced as it is,
+// once, and the ticks go back to plain polls.
+func TestResyncThatKeepsFailingIsAnnouncedAfterItsRetries(t *testing.T) {
+	s := newState()
+	s.resyncRetryDelay = time.Millisecond
+	ws := Workspace{ID: "ws", Directory: t.TempDir()}
+	s.projects["proj"] = Project{ID: "proj", Directory: ws.Directory, Workspaces: []Workspace{ws}}
+	lists := make(chan struct{}, 64)
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/info":
+			writeJSON(w, obj{"data": obj{}})
+		case "/api/session":
+			defer func() { lists <- struct{}{} }()
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		default:
+			writeJSON(w, obj{"data": obj{}})
+		}
+	}))
+	defer native.Close()
+	p := &Provider{Config: Config{ID: "v2", Protocol: "v2"}, address: native.URL, client: native.Client()}
+	s.providers[p.ID] = p
+	queue := &refreshQueue{wake: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.refreshNative(ctx, p, queue) }()
+	defer func() { cancel(); <-done }()
+	resyncs := func() int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		n := 0
+		for _, event := range s.history {
+			if event.Kind == "resync" {
+				n++
+			}
+		}
+		return n
+	}
+	queue.add(nil, false, true)
+	waitForRefresh(t, lists)
+	for try := 1; try <= resyncRetries; try++ {
+		time.Sleep(50 * time.Millisecond) // past the retry delay; the reconcile of the last try has ended
+		if n := resyncs(); n != 0 {
+			t.Fatalf("announced before retry %d of %d", try, resyncRetries)
+		}
+		queue.add(nil, true, false)
+		waitForRefresh(t, lists)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for resyncs() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	for range 3 {
+		queue.add(nil, true, false)
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := resyncs(); n != 1 {
+		t.Fatalf("a resync that kept failing was announced %d times, want once", n)
+	}
+}

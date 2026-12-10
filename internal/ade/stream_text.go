@@ -43,7 +43,7 @@ func (s *State) appendLiveText(key, id, chunk string) {
 	}
 	p := s.live[key]
 	if p == nil || p.id != id {
-		p = &textPreview{id: id}
+		p = &textPreview{id: id, unverified: s.liveGap[key]}
 		s.live[key] = p
 	}
 	if p.truncated {
