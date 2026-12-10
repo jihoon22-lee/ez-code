@@ -716,3 +716,16 @@ v0.7.0 배포 뒤 유지보수 점검에서 찾은 결함을 고치기 전에, �
 검증: 루트 변수를 지우고 `go vet ./... && go test -race ./...`를 실행해 통과했고, 실행 전후로 운영 루트의 `projects.sqlite` 수정 시각이 같았으며 `/tmp`에 시험 루트가 남지 않았다. 고정한 OpenCode 2.2.5·2.4.3 실행 파일과 공개 v0.7.0 아카이브(SHA-256 `6e3d6e88…41db5d8`)로 `scripts/upgrade-test.py`를 격리 루트에서 실행해 종료 코드 0이었다.
 
 한계: 업그레이드 시험의 대화는 시험 모델(`EZ_CODE_TEST_MODEL_CONTROL`)로 만든 짧은 두 세션이다. 실행 중인 작업·열린 터미널·대기 중인 양식을 유지한 채 바꾸는 경로는 기존 `release-test.py`가 시험 대상 커밋끼리만 확인한다. 고정한 이전 릴리스는 릴리스할 때마다 손으로 올려야 한다. trace 기록이 화면 위치를 재는 실시간 스펙의 시간에 미치는 영향은 CI 결과로만 확인한다.
+
+## v0.7.1 · 릴리스와 운영
+
+- **릴리스 워크플로**: v0.7.0까지는 유지보수자 PC에서 빌드해 올렸고, `SHA256SUMS`는 아카이브와 같은 곳에서 받는 파일이라 출처를 증명하지 못했다. `v<버전>` 태그를 푸시하면 `.github/workflows/release.yml`이 러너에서 `scripts/dev release build`와 `scripts/package-release.py`로 아카이브를 만들고, 빌드 출처 증명(`actions/attest-build-provenance`)을 기록한 뒤 `release-notes/v<버전>.md`를 본문으로 게시한다. 태그 커밋이 `main`에 없거나 그 커밋의 CI가 성공하지 않았거나 `web/package.json` 버전이 다르면 게시하지 않는다. 수동 실행은 게시 없이 아카이브만 만든다.
+- **CI**: `main`에 들어간 커밋도 CI를 실행한다. 릴리스 워크플로가 태그 커밋의 결과를 조회하므로 `main`의 실행은 뒤이은 푸시로 취소하지 않는다. 릴리스 빌드 태그(`sqlite_fts5`)로는 `TestSearch`만 실행하던 것을 전체 Go 시험으로 바꿨다. `govulncheck`는 별도 워크플로로 `main` 푸시와 매주 실행한다. 새 권고가 무관한 PR의 병합을 막지 않게 CI와 분리했다.
+- **롤백 가능 여부**: `release status`의 `rollbackAvailable`은 교체가 있었다는 저장값이었다. 이전 릴리스 디렉터리를 지운 뒤에도 `true`였고 롤백을 시도해야 실패를 알았다. 이제 이전 릴리스 디렉터리, Daemon 롤백 영수증의 백업 파일, 실행 중인 Daemon의 활동 워터마크를 확인해 계산하고 막는 이유를 `rollbackBlocked`로 보여준다. 디렉터리가 없을 때의 롤백은 다시 올리는 방법을 알려주며 거부한다.
+- **백업과 로그**: Daemon을 교체할 때마다 쌓이던 레지스트리 백업은 교체가 끝난 뒤 현재 롤백 영수증이 가리키는 한 개와 그 밖의 최근 3개만 남긴다. 중단된 교체가 있으면 지우지 않는다. 역할 로그는 역할을 시작할 때 16 MiB를 넘으면 `<역할>.log.1`로 옮긴다.
+- **정리**: `scripts/workflow-test.py`와 `scripts/parallel-worktree-test.py`는 없어진 `/api/workflows`와 존재하지 않는 Playwright 스펙을 호출했다. 두 러너와 `test-stack`의 `workflows`·`dual-workflows`·`parallel` 구성을 지웠다. Daemon이 읽지 않는 `proof=release` 질의도 지웠다. `scripts/check-dev-providers.py`는 시험 인스턴스의 픽스처 Workspace를 전제로 임시 세션을 만들고 지우므로 운영 기본 루트에서는 실행을 거부한다.
+- **자동 시작**: 유닛을 설치하지 않고 README에 systemd 사용자 유닛 예시를 넣었다.
+
+검증: `scripts/upgrade-test.py`를 이 변경이 들어간 제어 프로그램으로 다시 실행했다(공개 v0.7.0 아카이브, OpenCode 2.2.5·2.4.3, 격리 루트, 종료 코드 0). 활성화 직후 두 역할의 `rollbackAvailable`이 `true`이고, 새 활동을 기록한 뒤 Daemon은 `false`와 "Newer activity" 이유를 보이며, Daemon을 세 번 교체한 뒤 백업이 영수증의 것을 포함해 4개 이하임을 확인한다. `release-test.py`의 `check_backup_retention`은 가장 오래된 백업이 영수증의 것일 때도 남고, 중단된 교체가 있으면 아무것도 지우지 않으며, 릴리스 디렉터리와 백업 유무에 따라 판정이 바뀌는지 확인한다. 이 시험이 백업 파일이 없을 때 판정 함수가 예외로 끝나는 결함을 찾아 고쳤다. 로그 옮기기는 임시 루트에서 17 MiB 파일로 확인했다. 자동 시작 예시는 격리 루트를 일회성 사용자 유닛(`systemd-run --user`, `Type=oneshot`, `RemainAfterExit=yes`, `ExecStop=… stop-all`)으로 시작해 두 역할이 뜨고, 유닛을 멈추면 프로세스가 남지 않는 것을 확인했다. `go test -tags sqlite_fts5 ./...`와 `govulncheck ./...`(v1.10.0, 호출되는 취약점 0건)는 로컬에서 통과했다.
+
+한계: 릴리스 워크플로는 `main`에 들어간 뒤에야 실행할 수 있어 이 PR에서는 YAML 구문만 확인했다. 병합 뒤 수동 실행으로 빌드 경로를 확인하고, 게시 경로는 v0.7.1 태그에서 처음 실행된다. 자동 시작 유닛은 재부팅과 영구 유닛 파일로는 시험하지 않았다. 로그는 역할을 시작할 때만 옮기므로 오래 실행 중인 역할의 로그 크기는 제한하지 않는다. `ipcVersion`을 올리는 릴리스의 교체 경로(양쪽 역할 모두 먼저 활성화할 수 없음)와 역할이 꺼진 상태의 롤백은 바꾸지 않았다. v0.7.1은 `ipcVersion`을 올리지 않는다.

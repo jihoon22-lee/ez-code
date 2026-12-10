@@ -179,7 +179,7 @@ make start
 | `make stop-all` | Gateway, Daemon, 개발 Provider 종료 |
 | `make build` | Go 실행 파일, TypeScript 검사, Vite 정적 번들 생성 |
 | `make test` | Go race 테스트와 Vitest 실행 |
-| `./scripts/check-dev-providers.py` | 실행 파일·열린 DB·로그·Workspace를 점검하고 임시 세션 CRUD 및 목록 격리 확인 |
+| `./scripts/check-dev-providers.py` | 전용 시험 인스턴스에서 실행 파일·열린 DB·로그·Workspace를 점검하고 임시 세션 CRUD 및 목록 격리 확인. 운영 기본 루트에서는 실행을 거부 |
 | `make smoke` | 단독·동시 실행, 시작 실패 복구, Gateway 강제 종료 및 브라우저 조작을 전용 인스턴스에서 검증 |
 
 Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright install chromium`으로 사용자 브라우저 캐시에 설치합니다. 스모크 테스트는 데모 세션을 만들고 임시 Gateway와 Daemon의 재시작, 실제 GitHub 복제와 프로젝트 필터를 검증한 뒤 임시 인스턴스를 정리합니다. 운영 인스턴스의 버전 교체에는 아래 로컬 릴리스 절차를 사용합니다.
@@ -229,11 +229,48 @@ Gateway만 교체할 때는 활성 터미널이나 Agent 작업이 계속 진행
 ./scripts/dev release rollback daemon
 ```
 
-소스 체크아웃에서 다음 버전을 준비할 때는 `./scripts/dev release build <버전> --commit <커밋> --output <새 디렉터리>`로 빌드한 다음 `./scripts/package-release.py <빌드 디렉터리> <빈 출력 디렉터리>`를 실행합니다. 이미 준비된 고정 Native 런타임을 새 설치에 재사용하려면 `release install`에 `--runtimes <runtimes 경로>`를 추가합니다.
+`./scripts/dev release status`의 `rollbackAvailable`은 지금 되돌릴 수 있는지를 나타냅니다. 이전 릴리스 디렉터리를 지웠거나, Daemon 롤백에 필요한 백업이 없거나, 업데이트 뒤 새 활동이 기록됐다면 `false`가 되고 `rollbackBlocked`에 이유가 나옵니다. 지운 릴리스는 해당 아카이브를 다시 받아 `release stage`로 올리면 됩니다. Daemon을 교체할 때마다 만드는 레지스트리 백업(`release-backups/`)은 현재 롤백 영수증이 가리키는 한 개와 그 밖의 최근 3개만 남기고 교체가 끝난 뒤 지웁니다.
+
+**릴리스 만들기.** `main`의 CI가 통과한 커밋에 `v<버전>` 태그를 푸시하면 `.github/workflows/release.yml`이 깨끗한 러너에서 아카이브를 빌드하고, 빌드 출처 증명을 기록한 뒤 `release-notes/v<버전>.md`를 본문으로 GitHub 릴리스를 게시합니다. 태그의 커밋이 `main`에 없거나, 그 커밋의 CI가 통과하지 않았거나, `web/package.json`의 버전이 태그와 다르면 게시하지 않습니다. 같은 워크플로를 수동 실행하면 게시 없이 아카이브만 만들어 실행 결과에 첨부합니다. 받은 아카이브는 다음처럼 확인합니다.
+
+```sh
+sha256sum -c SHA256SUMS
+gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/ez-code
+```
+
+`SHA256SUMS`는 아카이브와 같은 곳에서 받으므로 전송 중 손상만 걸러냅니다. 이 저장소의 워크플로가 어느 커밋에서 만든 파일인지는 두 번째 명령이 확인합니다. v0.7.0까지의 릴리스에는 출처 증명이 없습니다.
+
+워크플로 없이 손으로 만들 때는 `./scripts/dev release build <버전> --commit <커밋> --output <새 디렉터리>`로 빌드한 다음 `./scripts/package-release.py <빌드 디렉터리> <빈 출력 디렉터리>`를 실행합니다. 이미 준비된 고정 Native 런타임을 새 설치에 재사용하려면 `release install`에 `--runtimes <runtimes 경로>`를 추가합니다.
 
 이전 Daemon과 레지스트리로 돌아가려면 `./scripts/dev release rollback daemon`을 사용하세요. 새 버전이 추가 작업을 접수한 경우 자동 복원을 보류하고 현재 DB와 백업을 보존합니다. 업데이트 도중 중단된 경우 `./scripts/dev release recover`로 트랜잭션을 복구합니다. Native 프로필과 대화 이력은 별도로 유지합니다. 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
 
-`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 단일·복수 Provider의 설치, 역할별 업데이트 및 롤백을 검사합니다.
+`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 단일·복수 Provider의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. CI는 이 검사를 직전 릴리스 아카이브로 실행합니다.
+
+### 로그와 자동 시작
+
+`daemon.log`와 `gateway.log`는 인스턴스 루트에 이어 씁니다. 역할을 시작할 때 파일이 16 MiB를 넘으면 `<역할>.log.1`로 옮기고 새 파일에 씁니다. 이전 파일은 하나만 남습니다.
+
+재부팅 뒤 자동으로 시작하려면 systemd 사용자 유닛을 직접 등록합니다. ez-code는 유닛을 설치하지 않습니다. WSL에서는 `/etc/wsl.conf`의 `systemd=true`와 `loginctl enable-linger`가 필요합니다.
+
+```ini
+# ~/.config/systemd/user/ez-code.service
+[Unit]
+Description=ez-code Daemon and Gateway
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=EZ_CODE_INSTANCE_ROOT=%h/.local/share/ez-code-dev
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/절대/경로/scripts/dev start
+ExecStop=/절대/경로/scripts/dev stop-all
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user enable --now ez-code`로 켭니다. `systemctl --user stop ez-code`는 Daemon과 Provider까지 종료하므로 실행 중인 작업이 있으면 먼저 `./scripts/dev check-idle`로 확인합니다. 버전을 교체하는 `release activate`는 유닛과 무관하게 그대로 사용합니다.
 
 ## 오픈소스 고지
 
