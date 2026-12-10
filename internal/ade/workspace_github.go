@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,31 @@ func workspaceRepository(ctx context.Context, ws Workspace) (string, error) {
 		return "", errors.New("GitHub origin이 설정되어 있지 않습니다.")
 	}
 	return githubOrigin(string(raw))
+}
+
+// workspaceGitHubCommand is a host gh command that works on a workspace's
+// repository. gh starts git for its fetch, checkout and push, and that git
+// would honour hooks, core.sshCommand and credential helpers written into
+// the repository's config. The overrides reach it through the environment,
+// as they do for Pull and Push (see repositoryConfigOverrides).
+func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
+	cmd, err := hostGitHubCommand(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	// gh runs the git it finds on PATH; read and check with that one.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		git = "/usr/bin/git"
+	}
+	overrides, err := repositoryConfigOverrides(ctx, git, dir, cmd.Env)
+	if err != nil {
+		return nil, errors.New("Git 설정을 확인할 수 없어 GitHub CLI를 실행하지 않았습니다.")
+	}
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh")
+	cmd.Env = append(cmd.Env, overrides...)
+	return cmd, nil
 }
 
 type githubRecord struct {
@@ -255,12 +281,11 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		defer release()
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		cmd, err := hostGitHubCommand(ctx, "pr", "checkout", strconv.Itoa(in.Number))
+		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, "pr", "checkout", strconv.Itoa(in.Number))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		cmd.Dir = ws.Directory
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			msg := strings.TrimSpace(string(out))
@@ -309,12 +334,11 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		if in.Draft {
 			args = append(args, "--draft")
 		}
-		cmd, err := hostGitHubCommand(ctx, args...)
+		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, args...)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		cmd.Dir = ws.Directory
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			msg := strings.TrimSpace(string(out))

@@ -48,9 +48,9 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "파일 경로와 내용 크기(최대 1 MiB UTF-8)를 확인하세요.", http.StatusBadRequest)
 		return
 	}
-	// Reject writes into .git metadata
-	firstSeg, _, _ := strings.Cut(in.Path, "/")
-	if firstSeg == ".git" {
+	// Reject writes into Git metadata at any depth, as create, rename and
+	// delete do: a nested repository's config and hooks are executable too.
+	if isGitMetadataPath(in.Path) {
 		http.Error(w, ".git 내부 파일은 직접 수정할 수 없습니다.", http.StatusForbidden)
 		return
 	}
@@ -67,8 +67,21 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer root.Close()
 
-	// Optimistic concurrency check if ETag was supplied
-	if in.ETag != "" {
+	// The ETag names the content this save replaces. A save without one has
+	// not read the file (a preview over the read limit carries no ETag), so
+	// it may only create a file that is not there yet.
+	creating := in.ETag == ""
+	if creating {
+		info, statErr := workspaceLstat(root, in.Path)
+		if statErr == nil && info.Mode&unix.S_IFMT != unix.S_IFLNK {
+			http.Error(w, "이미 있는 파일입니다. 최신 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
+			return
+		}
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			writeWorkspaceFileError(w, statErr)
+			return
+		}
+	} else {
 		existing, _, readErr := readWorkspaceBytes(root, in.Path, maxWorkspaceWriteBytes)
 		if readErr != nil {
 			if errors.Is(readErr, unix.ENOENT) {
@@ -98,14 +111,17 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	parentFile := os.NewFile(uintptr(parentFD), "workspace parent")
 	defer parentFile.Close()
 
-	// Preserve existing mode if file exists, otherwise 0644
-	mode := os.FileMode(0644)
+	// A new file gets what the user's umask leaves of 0666, as an editor
+	// would give it. An existing file keeps its mode exactly.
+	mode := os.FileMode(0666)
+	existing := false
 	if info, statErr := workspaceLstat(root, in.Path); statErr == nil {
 		if info.Mode&unix.S_IFMT == unix.S_IFLNK {
 			http.Error(w, "심볼릭 링크는 편집할 수 없습니다.", http.StatusBadRequest)
 			return
 		}
 		mode = os.FileMode(info.Mode & 0777)
+		existing = true
 	}
 
 	// Atomic write via temp file in the pinned parent directory + renameat
@@ -117,6 +133,16 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 	}
 	tmpFile := os.NewFile(uintptr(tmpFD), tmpName)
 	data := []byte(in.Content)
+	if existing {
+		// The umask applied to the temporary file. A 0664 file saved under
+		// 022 must not come back as 0644.
+		if err := unix.Fchmod(tmpFD, uint32(mode)); err != nil {
+			_ = tmpFile.Close()
+			_ = unix.Unlinkat(parentFD, tmpName, 0)
+			http.Error(w, "임시 파일을 생성할 수 없습니다.", http.StatusInternalServerError)
+			return
+		}
+	}
 	_, writeErr := tmpFile.Write(data)
 	syncErr := tmpFile.Sync()
 	closeErr := tmpFile.Close()
@@ -125,7 +151,21 @@ func (s *State) writeWorkspaceFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "파일을 저장하지 못했습니다.", http.StatusInternalServerError)
 		return
 	}
-	if err := unix.Renameat(parentFD, tmpName, parentFD, basePart); err != nil {
+	err = unix.ENOSYS
+	if creating {
+		// Never replace a file that appeared after the check above.
+		err = unix.Renameat2(parentFD, tmpName, parentFD, basePart, unix.RENAME_NOREPLACE)
+		if errors.Is(err, unix.EEXIST) {
+			_ = unix.Unlinkat(parentFD, tmpName, 0)
+			http.Error(w, "이미 있는 파일입니다. 최신 내용을 다시 불러온 뒤 저장하세요.", http.StatusConflict)
+			return
+		}
+	}
+	// A filesystem without RENAME_NOREPLACE falls back to the plain rename.
+	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOTSUP) {
+		err = unix.Renameat(parentFD, tmpName, parentFD, basePart)
+	}
+	if err != nil {
 		_ = unix.Unlinkat(parentFD, tmpName, 0)
 		http.Error(w, "파일을 교체하지 못했습니다.", http.StatusInternalServerError)
 		return
@@ -264,7 +304,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 				writeWorkspaceFileError(w, openErr)
 				return
 			}
-			errMk := unix.Mkdirat(parentFD, seg, 0o755)
+			errMk := unix.Mkdirat(parentFD, seg, 0o777)
 			_ = unix.Close(parentFD)
 			if errMk != nil && !errors.Is(errMk, unix.EEXIST) {
 				writeWorkspaceFileError(w, errMk)
@@ -287,7 +327,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 	defer parentFile.Close()
 
 	if in.Kind == "directory" {
-		if err := unix.Mkdirat(parentFD, basePart, 0o755); err != nil {
+		if err := unix.Mkdirat(parentFD, basePart, 0o777); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				http.Error(w, "같은 이름의 폴더 또는 파일이 이미 존재합니다.", http.StatusConflict)
 				return
@@ -300,7 +340,7 @@ func (s *State) createWorkspaceEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fd, err := unix.Openat(parentFD, basePart, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o644)
+	fd, err := unix.Openat(parentFD, basePart, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o666)
 	if err != nil {
 		if errors.Is(err, unix.EEXIST) {
 			http.Error(w, "같은 이름의 파일이 이미 존재합니다.", http.StatusConflict)

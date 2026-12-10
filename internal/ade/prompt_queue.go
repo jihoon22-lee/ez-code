@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -28,6 +29,22 @@ type queueItem struct {
 // from a freshly read catalog before its queued item is blocked. A catalog
 // right after a Provider restart can be briefly incomplete.
 var queueBlockGrace = 15 * time.Second
+
+// queueStallGrace is how long a row may fail to be sent, for a reason that
+// proves it never reached Native, before it stops as "blocked". Until then
+// it is retried every queueRetryDelay.
+var (
+	queueStallGrace = 30 * time.Second
+	queueRetryDelay = 2 * time.Second
+)
+
+// The drain worker keeps two facts per row in State.queueUnavailable, next
+// to the catalog times stored under the row ID itself: the row it is
+// dispatching right now, and when a row first failed to make progress.
+type (
+	queueFlight string
+	queueStall  string
+)
 
 const queueColumns = "id,session,project,workspace,epoch,generation,text,state,revision"
 
@@ -156,7 +173,12 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				http.NotFound(w, r)
 				return
 			}
-			if q.Revision != in.Revision || q.State == "sending" || q.State != "waiting" && in.Action != "remove" {
+			// Only a waiting row can be changed. Any row can be removed,
+			// except the one the worker is dispatching at this moment: a
+			// claimed row it is not dispatching is being recovered from
+			// its receipt, and recovery never sends.
+			_, dispatching := s.queueUnavailable.Load(queueFlight(q.ID))
+			if q.Revision != in.Revision || dispatching || q.State != "waiting" && in.Action != "remove" {
 				http.Error(w, "대기 항목이 변경되었습니다.", 409)
 				return
 			}
@@ -165,6 +187,10 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				_, err = tx.Exec("UPDATE prompt_queue SET text=?,revision=revision+1 WHERE id=?", in.Text, q.ID)
 			case "remove":
 				_, err = tx.Exec("DELETE FROM prompt_queue WHERE id=?", q.ID)
+				if err == nil {
+					s.queueUnavailable.Delete(q.ID)
+					s.queueUnavailable.Delete(queueStall(q.ID))
+				}
 			case "resume":
 				_, err = tx.Exec("UPDATE prompt_queue SET epoch=?,generation=?,revision=revision+1 WHERE id=?", p.epoch, s.generation, q.ID)
 			case "up", "down":
@@ -218,12 +244,20 @@ func (s *State) drainQueue(ctx context.Context) {
 	defer fallback.Stop()
 	db := s.registry.db
 	s.notifyQueue()
+	sweep := true
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wakeQueue:
 		case <-fallback.C:
+			sweep = true
+		}
+		if sweep {
+			// Rows whose owner is gone can never be drained or removed
+			// through their session; clear them on the slow sweep.
+			sweep = false
+			_, _ = s.queueBlockers(ctx, "", "")
 		}
 		rows, err := db.QueryContext(ctx, "SELECT "+queueColumns+" FROM prompt_queue q WHERE NOT EXISTS(SELECT 1 FROM prompt_queue older WHERE older.session=q.session AND older.position<q.position) ORDER BY position")
 		if err != nil {
@@ -243,13 +277,26 @@ func (s *State) drainQueue(ctx context.Context) {
 	}
 }
 
+// A row moves waiting -> sending -> (checking ->) gone, or stops as blocked.
+//
+//   - waiting: not sent. Only this state can cause a Native write.
+//   - sending: claimed. Its receipt, stored before the Native write, says
+//     what became of it; without a receipt it was never sent.
+//   - checking: sent, and Native has not confirmed it yet.
+//   - blocked: provably not delivered and not going to be. The client
+//     offers the text for editing and sending again, so a row whose
+//     delivery is merely unconfirmed must never end up here.
+//
+// No state is a dead end: every row can be removed unless it is being
+// dispatched at that moment, and a row that cannot make progress either
+// returns to waiting, stops as blocked, or stays checking where the user
+// can remove it.
 func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 	s.mu.Lock()
 	row, ok := s.sessions[q.Session]
 	p := s.providers[row.Provider]
 	project, hasProject := s.projects[row.Project]
 	healthy := p != nil && s.health[row.Provider].API && s.health[row.Provider].Stream
-	idle := !executing(row.Status) && !s.submitting[row.Key] && row.Attention.Known && row.Attention.Permissions+row.Attention.Questions == 0
 	s.mu.Unlock()
 	if !ok || !healthy || !hasProject || row.Project != q.Project || row.Workspace != q.Workspace {
 		return
@@ -279,66 +326,183 @@ func (s *State) drainQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 		}
 	}
 	scoped := p.inWorkspace(row.Project, ws)
+	switch q.State {
+	case "waiting":
+		s.sendQueueItem(ctx, db, p, scoped, row.Key, q)
+	case "sending", "checking":
+		s.recoverQueueItem(ctx, db, scoped, row, q)
+	}
+}
 
-	if q.State == "waiting" {
-		if !idle || q.Generation != s.generation || q.Epoch != p.epoch {
-			return
-		}
-		if !sessionChoicesAvailable(p, row) {
-			s.holdOrBlockQueueItem(ctx, db, p, row, q)
-			return
-		}
-		s.queueUnavailable.Delete(q.ID)
-		res, e := db.ExecContext(ctx, "UPDATE prompt_queue SET state='sending', revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
-		if e != nil {
-			return
-		}
-		n, _ := res.RowsAffected()
-		if n != 1 {
-			return
-		}
-		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		_, err := s.submitNativePrompt(callCtx, scoped, row, q.ID, q.Text, nativePromptOptions{})
-		if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) || errors.Is(err, errNativeInput) {
-			_, _ = db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
-		} else {
-			time.AfterFunc(500*time.Millisecond, s.notifyQueue)
-		}
+// sendQueueItem sends a waiting row if its session is idle right now. p is
+// the registered Provider, whose catalog a refresh updates; scoped is the
+// same Provider bound to the row's workspace.
+func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provider, key string, q queueItem) {
+	if q.Generation != s.generation || q.Epoch != p.epoch {
 		return
 	}
-	if q.State != "sending" && q.State != "checking" {
+	// Read the session again now that the project lock and the Provider's
+	// admission are held. Waiting for them can take as long as a file save
+	// or a worktree operation, and a prompt sent directly in that time has
+	// made the session busy. Both sides hold the lock shared, so a direct
+	// send that starts after this read is still possible; the window is the
+	// few statements up to the receipt, no longer the wait for the lock.
+	s.mu.Lock()
+	row, ok := s.sessions[key]
+	idle := ok && row.Project == q.Project && row.Workspace == q.Workspace && !executing(row.Status) && !s.submitting[key] &&
+		row.Attention.Known && row.Attention.Permissions+row.Attention.Questions == 0
+	s.mu.Unlock()
+	if !idle {
 		return
 	}
-	binding, err := promptBinding(scoped, row.Native)
-	if err != nil {
-		time.AfterFunc(2*time.Second, s.notifyQueue)
+	if !sessionChoicesAvailable(p, row) {
+		s.holdOrBlockQueueItem(ctx, db, p, row, q)
 		return
 	}
+	s.queueUnavailable.Delete(q.ID)
+	// Bind before claiming. A workspace that cannot be bound (deleted, or
+	// replaced by a link) cannot be sent to, and a row claimed for it would
+	// have nothing to recover from.
+	if _, err := promptBinding(scoped, row.Native); err != nil {
+		s.stallQueueItem(ctx, db, q)
+		return
+	}
+	// The mark comes before the claim so that a claimed row is never seen
+	// without it while its dispatch can still happen.
+	s.queueUnavailable.Store(queueFlight(q.ID), true)
+	defer s.queueUnavailable.Delete(queueFlight(q.ID))
+	res, e := db.ExecContext(ctx, "UPDATE prompt_queue SET state='sending', revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
+	if e != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err := s.submitNativePrompt(callCtx, scoped, row, q.ID, q.Text, nativePromptOptions{})
+	switch {
+	case errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) || errors.Is(err, errNativeInput):
+		// Definite: this ID or input can never be sent as it is.
+		_, _ = db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
+		s.queueUnavailable.Delete(queueStall(q.ID))
+	case err != nil:
+		s.releaseQueueClaim(ctx, db, q)
+	default:
+		s.queueUnavailable.Delete(queueStall(q.ID))
+		time.AfterFunc(500*time.Millisecond, s.notifyQueue)
+	}
+}
+
+// releaseQueueClaim handles a send that returned an error. The receipt row
+// commits before the Native write, so a claimed row without one was never
+// sent: it goes back to waiting and is tried again, or stops once the
+// failure has lasted. With a receipt, or when that cannot be read, the row
+// stays claimed and the next pass recovers it from the receipt.
+func (s *State) releaseQueueClaim(ctx context.Context, db *sql.DB, q queueItem) {
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var stored int
+	err := db.QueryRowContext(readCtx, "SELECT 1 FROM prompt_receipts WHERE request_id=?", q.ID).Scan(&stored)
+	if !errors.Is(err, sql.ErrNoRows) {
+		time.AfterFunc(queueRetryDelay, s.notifyQueue)
+		return
+	}
+	q.State, q.Revision = "sending", q.Revision+1 // as the claim left it
+	s.stallQueueItem(readCtx, db, q)
+}
+
+// queueStalledFor notes that a row made no progress on this pass and returns
+// how long that has lasted. Passes follow each other within the retry delay
+// or the slow sweep; a longer gap means the row did progress in between
+// (its session ran, the Provider was away), and the count starts over.
+func (s *State) queueStalledFor(id string) time.Duration {
+	type streak struct{ first, last time.Time }
+	now := time.Now()
+	current, _ := s.queueUnavailable.Load(queueStall(id))
+	run, _ := current.(streak)
+	if run.first.IsZero() || now.Sub(run.last) > queueStallGrace+10*queueRetryDelay+time.Minute {
+		run.first = now
+	}
+	run.last = now
+	s.queueUnavailable.Store(queueStall(id), run)
+	return now.Sub(run.first)
+}
+
+// stallQueueItem handles a row that could not be sent for a reason that
+// proves it never reached Native. It stays (or becomes) waiting and is
+// retried until the failure has lasted queueStallGrace; then it stops as
+// blocked, where the user sees it and can edit or remove it.
+func (s *State) stallQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
+	next := "waiting"
+	if s.queueStalledFor(q.ID) >= queueStallGrace {
+		next = "blocked"
+	}
+	if next != q.State {
+		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state=?,revision=revision+1 WHERE id=? AND state=? AND revision=?", next, q.ID, q.State, q.Revision)
+	}
+	if next == "blocked" {
+		s.queueUnavailable.Delete(queueStall(q.ID))
+		s.notifyQueue()
+		return
+	}
+	time.AfterFunc(queueRetryDelay, s.notifyQueue)
+}
+
+// recoverQueueItem settles a claimed row from its receipt. It never sends.
+func (s *State) recoverQueueItem(ctx context.Context, db *sql.DB, p *Provider, row Session, q queueItem) {
 	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	rec, err := findPromptReceipt(callCtx, db, q.ID, binding)
-	if errors.Is(err, sql.ErrNoRows) {
-		rec = promptReceipt{ID: q.ID, Status: "unseen"}
-		err = nil
-	} else if err == nil {
-		err = rec.observe(callCtx, db, scoped, row.Native)
-	}
-	if err != nil || rec.ID != q.ID {
-		time.AfterFunc(2*time.Second, s.notifyQueue)
+	// The receipt is read by its ID alone. Requiring today's binding to
+	// match would strand a row whose workspace was replaced or removed
+	// after the send; the stored text and the session's own history decide.
+	rec := promptReceipt{ID: q.ID}
+	err := db.QueryRowContext(callCtx, `SELECT binding,body_hash,message_id,status FROM prompt_receipts WHERE request_id=?`, q.ID).
+		Scan(&rec.binding, &rec.bodyHash, &rec.Message, &rec.Status)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) && q.State == "sending":
+		// Claimed, and nothing was ever written for it: sendable again.
+		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='waiting',revision=revision+1 WHERE id=? AND state='sending' AND revision=?", q.ID, q.Revision)
+		s.notifyQueue()
+		return
+	case errors.Is(err, sql.ErrNoRows):
+		// A checked row had a receipt. Without it nothing can be confirmed.
+		s.blockQueueItem(ctx, db, q)
+		return
+	case err != nil:
+		time.AfterFunc(queueRetryDelay, s.notifyQueue)
 		return
 	}
-	if rec.Status == "accepted" {
-		_, _ = db.ExecContext(ctx, "DELETE FROM prompt_queue WHERE id=?", q.ID)
-		s.notifyQueue()
-	} else if rec.Status == "uncertain" && q.State == "sending" {
-		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='checking',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
-		time.AfterFunc(1*time.Second, s.notifyQueue)
-	} else if rec.Status == "uncertain" {
-		time.AfterFunc(2*time.Second, s.notifyQueue)
-	} else if rec.Status == "rejected" || rec.Status == "unseen" {
-		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=?", q.ID)
+	if rec.bodyHash != handoffDigest(q.Text) {
+		// The ID was fenced or belongs to another message: this row was
+		// never sent and cannot be under this ID.
+		s.blockQueueItem(ctx, db, q)
+		return
 	}
+	// A failed observation leaves the receipt uncertain for the next pass.
+	_ = rec.observe(callCtx, db, p, row.Native)
+	switch rec.Status {
+	case "accepted":
+		_, _ = db.ExecContext(ctx, "DELETE FROM prompt_queue WHERE id=?", q.ID)
+		s.queueUnavailable.Delete(queueStall(q.ID))
+		s.notifyQueue()
+	case "rejected":
+		s.blockQueueItem(ctx, db, q)
+	default:
+		// Uncertain: it may have arrived. Keep observing, quickly at first
+		// and then on the slow sweep, and leave the row removable.
+		if q.State == "sending" {
+			_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='checking',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
+		}
+		if s.queueStalledFor(q.ID) < queueStallGrace {
+			time.AfterFunc(queueRetryDelay, s.notifyQueue)
+		}
+	}
+}
+
+func (s *State) blockQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
+	_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state=?", q.ID, q.State)
+	s.queueUnavailable.Delete(queueStall(q.ID))
 }
 
 // holdOrBlockQueueItem handles a waiting item whose session's model or agent
@@ -373,10 +537,108 @@ func (s *State) holdOrBlockQueueItem(ctx context.Context, db *sql.DB, p *Provide
 	s.notifyQueue()
 }
 
-// queueBlockReason says why a blocked item cannot be sent, when known.
+// queueBlockReason says why a blocked item cannot be sent, when known:
+// "choices" when the session's model or agent mode is no longer offered,
+// "workspace" when the workspace directory can no longer be bound.
 func queueBlockReason(p *Provider, row Session, q queueItem) string {
-	if q.State == "blocked" && catalogLoaded(p.choices()) && !catalogAllows(p.choices(), row) {
+	if q.State != "blocked" {
+		return ""
+	}
+	if catalogLoaded(p.choices()) && !catalogAllows(p.choices(), row) {
 		return "choices"
 	}
+	if _, err := promptBinding(p, row.Native); err != nil {
+		return "workspace"
+	}
 	return ""
+}
+
+// queueBlockers names the sessions whose queued prompts hold back a Daemon
+// update (project and workspace empty) or the unregister of one workspace,
+// each as "title (대기 프롬프트 N개)".
+//
+// Rows whose owner is provably gone are deleted instead of reported: no
+// session route reaches them, so they would block forever.
+func (s *State) queueBlockers(ctx context.Context, project, workspace string) ([]string, error) {
+	db := s.registry.db
+	query := "SELECT session,project,workspace,count(*) FROM prompt_queue"
+	var args []any
+	if project != "" || workspace != "" {
+		query += " WHERE project=? AND workspace=?"
+		args = []any{project, workspace}
+	}
+	rows, err := db.QueryContext(ctx, query+" GROUP BY session,project,workspace ORDER BY min(position)", args...)
+	if err != nil {
+		return nil, err
+	}
+	type owner struct {
+		session, project, workspace string
+		count                       int
+	}
+	var owners []owner
+	for rows.Next() {
+		var o owner
+		if err = rows.Scan(&o.session, &o.project, &o.workspace, &o.count); err != nil {
+			break
+		}
+		owners = append(owners, o)
+	}
+	rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var blockers []string
+	for _, o := range owners {
+		if s.queueOwnerGone(probeCtx, o.session, o.project, o.workspace) {
+			if _, err := db.ExecContext(ctx, "DELETE FROM prompt_queue WHERE session=? AND project=? AND workspace=?", o.session, o.project, o.workspace); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		s.mu.Lock()
+		name := s.sessions[o.session].Title
+		s.mu.Unlock()
+		if name == "" {
+			name = o.session
+		}
+		blockers = append(blockers, fmt.Sprintf("%s (대기 프롬프트 %d개)", name, o.count))
+	}
+	return blockers, nil
+}
+
+// queueOwnerGone reports proof that a queue row's session will not come
+// back: its workspace is no longer registered, its Provider is no longer
+// configured, or Native itself answers that the session does not exist.
+// A session that is only missing from State is no proof: a Provider whose
+// session list has not loaded, or that is stopped, has no rows either.
+func (s *State) queueOwnerGone(ctx context.Context, session, project, workspace string) bool {
+	providerID, native, _ := strings.Cut(session, "~")
+	s.mu.Lock()
+	_, loaded := s.sessions[session]
+	ws, registered := s.projects[project].workspace(workspace)
+	p := s.providers[providerID]
+	control := s.controls[providerID]
+	reachable := p != nil && s.health[providerID].API && (control == nil || control.lifecycle == "running")
+	s.mu.Unlock()
+	if !registered {
+		// State mirrors the registry. Before a user's queued text is
+		// deleted, the registry itself must say the workspace is gone.
+		var listed int
+		err := s.registry.db.QueryRowContext(ctx, "SELECT 1 FROM workspaces WHERE id=? AND project=?", workspace, project).Scan(&listed)
+		return errors.Is(err, sql.ErrNoRows)
+	}
+	if p == nil {
+		return true
+	}
+	if loaded || !reachable || native == "" {
+		return false
+	}
+	scoped := p.inWorkspace(project, ws)
+	_, err := scoped.call(ctx, http.MethodGet, scoped.sessionPath(native), nil)
+	return nativeStatus(err) == http.StatusNotFound
 }

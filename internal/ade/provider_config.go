@@ -12,6 +12,109 @@ import (
 
 const maxProviderConfigBytes = 256 << 10
 
+var (
+	errNativeConfigScope   = errors.New("설정 파일은 Provider 프로필의 config 폴더 안의 파일이거나, 인스턴스 폴더 밖에 있는 .json 또는 .jsonc 파일의 절대 경로여야 합니다.")
+	errNativeConfigMissing = errors.New("지정한 설정 파일을 찾을 수 없습니다.")
+	errNativeConfigKind    = errors.New("심볼릭 링크나 일반 파일이 아닌 경로는 설정 파일로 지정할 수 없습니다.")
+)
+
+// insideRealDirectory reports whether path, with every symlink resolved, lies
+// below base with every symlink resolved.
+func insideRealDirectory(base, path string) bool {
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return false
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(realBase, realPath)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
+// apiNativeConfig validates a nativeConfig that arrived through the HTTP API
+// and returns the value to store. The config routes read and overwrite
+// whatever file this names, so a client may name only
+//
+//   - an existing regular file inside <profile>/config, by a name relative to
+//     that folder or by its absolute path, never through "..", a symlink or a
+//     linked folder; or
+//   - a team or user config kept outside the instance root, by its clean
+//     absolute path: an existing regular file, not a symlink, named *.json
+//     or *.jsonc.
+//
+// The second form is what "+ Provider 추가" registers. Its name rule keeps
+// keys, shell profiles and other non-config files out of the config routes;
+// it does not tell one JSON file of the user from another.
+//
+// An external Provider is started with an absolute config path, so its value
+// is stored resolved; other Providers keep a name relative to their folder.
+func apiNativeConfig(cfg Config, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(cfg.Profile) {
+		return "", errNativeConfigScope
+	}
+	base := filepath.Join(cfg.Profile, "config")
+	rel := value
+	if filepath.IsAbs(value) {
+		if filepath.Clean(value) != value {
+			return "", errNativeConfigScope
+		}
+		inside, err := filepath.Rel(base, value)
+		if err != nil || inside != "." && !filepath.IsLocal(inside) {
+			return outsideNativeConfig(value)
+		}
+		rel = inside
+	} else if strings.Contains(value, "..") {
+		return "", errNativeConfigScope
+	}
+	rel = filepath.Clean(rel)
+	if rel == "." || !filepath.IsLocal(rel) {
+		return "", errNativeConfigScope
+	}
+	target := filepath.Join(base, rel)
+	info, err := os.Lstat(target)
+	if err != nil {
+		return "", errNativeConfigMissing
+	}
+	if !info.Mode().IsRegular() {
+		return "", errNativeConfigKind
+	}
+	if !insideRealDirectory(base, target) {
+		return "", errNativeConfigScope
+	}
+	if cfg.Management == "external" {
+		return target, nil
+	}
+	return rel, nil
+}
+
+// outsideNativeConfig accepts a config file kept outside the profile.
+func outsideNativeConfig(path string) (string, error) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json", ".jsonc":
+	default:
+		return "", errNativeConfigScope
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", errNativeConfigMissing
+	}
+	if !info.Mode().IsRegular() {
+		return "", errNativeConfigKind
+	}
+	// The instance root holds the Daemon's own state: the Provider registry,
+	// access settings and every profile.
+	if insideRealDirectory(Root(), path) {
+		return "", errNativeConfigScope
+	}
+	return path, nil
+}
+
 // resolveProviderConfigPath returns the provider-scoped opencode.json file path.
 // Relative NativeConfig names (e.g. "opencode.json") resolve inside <profile>/config/
 // matching native.go, and never escape via ".." or symlinks.
@@ -36,6 +139,22 @@ func resolveProviderConfigPath(cfg Config) (string, error) {
 	}
 	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
 		return "", errors.New("올바른 설정 파일 경로가 아닙니다.")
+	}
+	// A file addressed inside the profile's config folder must really be
+	// there: whatever runs in the profile can swap one of its folders for a
+	// link after the value was stored.
+	if filepath.IsAbs(cfg.Profile) {
+		base := filepath.Join(cfg.Profile, "config")
+		if rel, err := filepath.Rel(base, target); err == nil && filepath.IsLocal(rel) {
+			parent := filepath.Dir(target)
+			if _, err := os.Stat(parent); err == nil {
+				if parent != base && !insideRealDirectory(base, parent) {
+					return "", errNativeConfigScope
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
 	}
 	info, err := os.Lstat(target)
 	if err == nil {

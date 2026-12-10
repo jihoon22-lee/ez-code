@@ -427,3 +427,33 @@ func TestPanelBindingsAndChoiceAnswers(t *testing.T) {
 		t.Fatal("form validation failed")
 	}
 }
+
+// The larger retention bound belongs to one Project. A Project that keeps
+// producing surfaces must not discard what another Project still shows.
+func TestGeneratedSurfaceRetentionStaysInsideTheProject(t *testing.T) {
+	f := createSurfaceFixture(t, "v2")
+	owner, _, unlock, ok := f.b.acquireOwner("provider~ses_owner")
+	if !ok {
+		t.Fatal("fixture owner missing")
+	}
+	unlock()
+	now := time.Now().UnixMilli()
+	for index := range surfaceRetained {
+		if _, err := f.s.registry.db.Exec(`INSERT INTO generated_surfaces
+(id,project,workspace,provider,native,epoch,message,call_id,created,document)
+VALUES(?,?,?,?,?,?,?,?,?,?)`, fmt.Sprintf("other-%03d", index), "other-project", "other-workspace", "provider", fmt.Sprintf("ses_other_%03d", index), "epoch", "msg", fmt.Sprintf("call-%03d", index), now, "{}"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, pending, err := f.b.admit(context.Background(), f.p, f.p.epoch, owner, surfaceTableRequest("report"))
+	if err != nil || pending != nil || got.ID == "" {
+		t.Fatalf("admission: %+v %v", got, err)
+	}
+	var others int
+	if err := f.s.registry.db.QueryRow("SELECT count(*) FROM generated_surfaces WHERE project='other-project'").Scan(&others); err != nil {
+		t.Fatal(err)
+	}
+	if others != surfaceRetained {
+		t.Fatalf("another Project kept %d of its %d surfaces", others, surfaceRetained)
+	}
+}

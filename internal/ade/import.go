@@ -318,6 +318,11 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "선택한 작업 경로가 변경되었습니다. 목록을 다시 확인하세요.", http.StatusConflict)
 		return
 	}
+	var overlap *workspaceOverlapError
+	if errors.As(err, &overlap) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, "선택한 세션과 프로젝트를 저장할 수 없습니다.", http.StatusInternalServerError)
 		return

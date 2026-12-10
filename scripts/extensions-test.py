@@ -287,7 +287,11 @@ def check_provider(item):
 
 def check_external():
     binary = ROOT / "runtimes" / "opencode-v2.4.3" / "opencode"
-    owned = ROOT / "user-opencode.json"
+    # The user's own config lives outside the instance: the Daemon refuses to
+    # take one of its own files as a Provider config. Beside the root, where
+    # test-stack removes it with the suite; it must outlive this script
+    # because the Provider is left running for the browser spec.
+    owned = Path(tempfile.mkdtemp(prefix="user-opencode-", dir=ROOT.parent)) / "opencode.json"
     owned.write_text('{"mcp":{"servers":{"mine":{"type":"local","command":["true"]}}}}\n')
     before = hashlib.sha256(owned.read_bytes()).hexdigest()
     api(

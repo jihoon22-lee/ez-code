@@ -2,7 +2,9 @@ package ade
 
 import (
 	"database/sql"
+	"errors"
 	"net/url"
+	"os"
 )
 
 // sqliteDSN builds a file URI with connection-level pragmas so every pooled
@@ -17,6 +19,35 @@ func sqliteDSN(path string) string {
 		"_txlock":       {"immediate"},
 	}
 	return "file:" + path + "?" + q.Encode()
+}
+
+// preparePrivateSQLite makes sure a database exists owner-only before SQLite
+// opens it. SQLite creates a missing database 0644 minus the umask, and gives
+// its -wal and -shm files the mode of the database, so creating the main file
+// 0600 first keeps all three private whatever umask the process runs with.
+func preparePrivateSQLite(path string) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	for _, name := range []string{path, path + "-wal", path + "-shm"} {
+		info, err := os.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+			if err := os.Chmod(name, 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // configureSQLite applies WAL journaling, NORMAL synchronous mode, busy_timeout,

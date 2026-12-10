@@ -106,6 +106,13 @@ func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, s
 		os.RemoveAll(dir)
 		return "", "", err
 	}
+	// The folder is owner-only already; the socket does not take the user's
+	// umask either.
+	if err := os.Chmod(path, 0o600); err != nil {
+		listener.Close()
+		os.RemoveAll(dir)
+		return "", "", err
+	}
 	secret := token()
 	mux := http.NewServeMux()
 	mux.Handle("POST /native/surfaces", b.nativeHandler(p, secret))
@@ -494,9 +501,11 @@ VALUES(?,?,?,?,?,?,?,?,?,?)`,
 )`, owner.Project, owner.Workspace, owner.Provider, owner.Native, surfaceSessionRetained); err != nil {
 		return err
 	}
+	// The larger bound is per Project. Counted over the whole instance, a
+	// busy Project would discard the surfaces other Projects still show.
 	if _, err := tx.Exec(`DELETE FROM generated_surfaces WHERE id IN (
- SELECT id FROM generated_surfaces ORDER BY rowid DESC LIMIT -1 OFFSET ?
-)`, surfaceRetained); err != nil {
+ SELECT id FROM generated_surfaces WHERE project=? ORDER BY rowid DESC LIMIT -1 OFFSET ?
+)`, owner.Project, surfaceRetained); err != nil {
 		return err
 	}
 	return tx.Commit()

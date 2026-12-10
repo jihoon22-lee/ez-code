@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -13,22 +14,146 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf16"
 )
 
-func Root() string {
-	if dir := os.Getenv("EZ_CODE_INSTANCE_ROOT"); dir != "" && filepath.IsAbs(dir) {
-		return dir
-	}
+const instanceRootEnv = "EZ_CODE_INSTANCE_ROOT"
+
+func defaultInstanceRoot() (string, error) {
 	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local/share/ez-code-dev"), nil
+}
+
+// instanceRoot resolves the instance root. Only an unset variable selects the
+// default root: a relative value is an operator mistake, and falling back
+// would point a test or a second instance at the operating one.
+func instanceRoot() (string, error) {
+	dir := os.Getenv(instanceRootEnv)
+	if dir == "" {
+		return defaultInstanceRoot()
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%s 값 %q 은(는) 절대 경로가 아닙니다. 절대 경로로 지정하거나 변수를 해제하세요.", instanceRootEnv, dir)
+	}
+	return dir, nil
+}
+
+// Root returns the instance root. Every role validates it with
+// prepareInstanceRoot or instanceRoot before doing any work, so the panic is
+// only a backstop against silently using another root.
+func Root() string {
+	dir, err := instanceRoot()
 	if err != nil {
 		panic(err)
 	}
-	return filepath.Join(home, ".local/share/ez-code-dev")
+	return dir
 }
+
+// resolveExistingPath resolves symlinks in the longest existing prefix of an
+// absolute path, so two spellings of one location compare equal even before
+// the location exists.
+func resolveExistingPath(path string) string {
+	path = filepath.Clean(path)
+	rest := ""
+	for current := path; ; {
+		if real, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
+}
+
+// isolatedInstanceRoot reports whether this process runs on a dedicated root
+// rather than the default operating one. Operators are told to export the
+// default path, so the variable being set proves nothing by itself.
+func isolatedInstanceRoot() bool {
+	if os.Getenv(instanceRootEnv) == "" {
+		return false
+	}
+	root, err := instanceRoot()
+	if err != nil {
+		return false
+	}
+	standard, err := defaultInstanceRoot()
+	if err != nil {
+		return false
+	}
+	return resolveExistingPath(root) != resolveExistingPath(standard)
+}
+
+// prepareInstanceRoot validates the root and keeps it owner-only. The Daemon
+// runs with the user's umask, so the directory mode is what keeps its sockets,
+// databases and profiles private.
+func prepareInstanceRoot() error {
+	root, err := instanceRoot()
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("인스턴스 경로 %s 이(가) 폴더가 아닙니다.", root)
+	}
+	if info.Mode().Perm() == 0o700 {
+		return nil
+	}
+	return os.Chmod(root, 0o700)
+}
+
+// userUmaskEnv carries the mask the operator's shell had (octal) from a
+// launcher that tightened its own mask before starting a role.
+const userUmaskEnv = "EZ_CODE_USER_UMASK"
+
+// userUmask picks the mask for the user's working trees: the launcher's value
+// when it is a valid octal mask, otherwise the mask this process inherited.
+// Owner bits are never masked, because the Daemon must be able to use the
+// state it creates.
+func userUmask(launcher string, observed int) int {
+	mask := observed
+	if launcher != "" && strings.Trim(launcher, "01234567") == "" {
+		if value, err := strconv.ParseUint(launcher, 8, 16); err == nil && value <= 0o777 {
+			mask = int(value)
+		}
+	}
+	return mask & 0o077
+}
+
+// ApplyRoleUmask sets the process umask for a role, once, before it creates
+// anything or starts a thread that could spawn a child.
+//
+// The Daemon runs with the user's umask. Every child inherits it (Provider
+// processes, terminal shells, git and gh), and so do the files the Daemon
+// writes into a Workspace; otherwise an agent's files, a checkout or a
+// checkpoint restore would turn the user's 0644 files into 0600. What the
+// Daemon creates in the instance root is owner-only by explicit mode instead,
+// inside a root that prepareInstanceRoot keeps at 0700. The terminal helper is
+// started by that Daemon and keeps the mask for its shell. The Gateway and the
+// one-shot commands only create instance state and stay at 077.
+func ApplyRoleUmask(role string) {
+	observed := syscall.Umask(0o077)
+	launcher := os.Getenv(userUmaskEnv)
+	os.Unsetenv(userUmaskEnv)
+	if role == "daemon" || role == "terminal-helper" {
+		syscall.Umask(userUmask(launcher, observed))
+	}
+}
+
 func socket() string { return filepath.Join(Root(), "daemon.sock") }
 func writeJSON(w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -74,6 +199,16 @@ func Daemon(parent context.Context) error {
 func daemonWithModel(parent context.Context, startModel func(context.Context, *atomic.Uint64, *modelBarrier) (string, error)) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	if err := prepareInstanceRoot(); err != nil {
+		return err
+	}
+	// The test model registers a demo project and an unauthenticated loopback
+	// model. Refuse it before touching the lock or the socket of an operating
+	// instance.
+	testModel := os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1"
+	if testModel && !isolatedInstanceRoot() {
+		return errors.New("EZ_CODE_TEST_MODEL_CONTROL은 기본 경로가 아닌 전용 EZ_CODE_INSTANCE_ROOT 테스트 인스턴스에서만 사용할 수 있습니다. 운영 인스턴스에서는 이 변수를 해제하세요.")
+	}
 	lock, err := os.OpenFile(filepath.Join(Root(), "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -93,10 +228,13 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s := newState()
 	defer s.terminals.closeAll()
-	testDemoMode := os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" || os.Getenv("EZ_CODE_DEMO_MODE") == "1"
 	demoDir := ""
-	if testDemoMode {
+	if testModel {
 		demoDir = filepath.Join(Root(), "test-workspaces/demo")
+	}
+	// SQLite would create the registry 0644 under the user's umask.
+	if err := preparePrivateSQLite(filepath.Join(Root(), "projects.sqlite")); err != nil {
+		return err
 	}
 	registry, projects, err := openProjects(Root(), demoDir)
 	if err != nil {
@@ -148,7 +286,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	var barrier *modelBarrier
-	if os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1" && os.Getenv("EZ_CODE_INSTANCE_ROOT") != "" {
+	if testModel {
 		barrier = &modelBarrier{}
 		if dedicatedNativeEventTestEnabled() {
 			s.nativeEventTest = &nativeEventTestControl{providers: make(map[string]*nativeEventTestProbe)}
@@ -156,7 +294,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		defer barrier.release()
 	}
 	var model string
-	if testDemoMode {
+	if testModel {
 		model, err = startModel(ctx, &s.requests, barrier)
 		if err != nil {
 			return err
@@ -342,26 +480,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		s.save(p, m, "", nil)
 		writeJSON(w, obj{"key": p.ID + "~" + str(m["id"]), "readOnlyReview": reviewID != ""})
 	})
-	lookup := func(w http.ResponseWriter, r *http.Request) (Session, *Provider) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		row, ok := s.sessions[r.PathValue("key")]
-		if !ok {
-			http.NotFound(w, r)
-			return row, nil
-		}
-		ws, ok := s.projects[row.Project].workspace(row.Workspace)
-		if !ok {
-			http.NotFound(w, r)
-			return row, nil
-		}
-		prov := s.providers[row.Provider]
-		if prov == nil {
-			http.NotFound(w, r)
-			return row, nil
-		}
-		return row, prov.inWorkspace(row.Project, ws)
-	}
+	lookup := s.sessionLookup
 	s.queueRoutes(mux, lookup)
 	s.composerRoutes(mux, lookup)
 	s.managementRoutes(mux, lookup)
@@ -455,122 +574,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		writeJSON(w, rec)
 	})
 	mux.HandleFunc("GET /api/sessions/{key}/native-choices", s.nativeComposerCatalog)
-	mux.HandleFunc("POST /api/sessions/{key}/prompt", func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		projectID := s.sessions[r.PathValue("key")].Project
-		s.mu.Unlock()
-		lock := s.projectLock(projectID)
-		if lock == nil {
-			http.NotFound(w, r)
-			return
-		}
-		lock.RLock()
-		defer lock.RUnlock()
-		row, p := lookup(w, r)
-		if p == nil {
-			return
-		}
-		var in struct {
-			Text, Epoch, Generation, RequestID, Project, Workspace string
-			Queued                                                 bool
-			Attachments                                            []promptAttachment
-			Native                                                 nativePromptOptions
-		}
-		if !inputLimit(w, r, &in, 16<<20) {
-			return
-		}
-		if row.ReadOnlyReview && in.RequestID == "" {
-			http.Error(w, "읽기 전용 리뷰는 전송 ID를 포함해야 합니다.", http.StatusBadRequest)
-			return
-		}
-		structured := len(in.Native.References) > 0 || in.Native.Delivery != ""
-		if structured && (in.RequestID == "" || in.Project == "" || in.Workspace == "" || in.Epoch == "" || in.Generation == "" || in.Queued) {
-			http.Error(w, errNativeInput.Error(), 400)
-			return
-		}
-		if !validAttachments(in.Attachments) || len(in.Text) > 256<<10 || len(in.Attachments) > 0 && in.RequestID == "" {
-			http.Error(w, "메시지와 첨부 크기 또는 형식을 확인하세요.", 400)
-			return
-		}
-		current, release := s.admit(w, p.ID)
-		if current == nil {
-			return
-		}
-		defer release()
-		if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
-			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
-			return
-		}
-		if in.RequestID != "" && !validPromptID(in.RequestID) {
-			http.Error(w, "전송 ID를 확인하세요.", 400)
-			return
-		}
-		if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
-			http.Error(w, "메시지를 입력하세요.", 400)
-			return
-		}
-		s.mu.Lock()
-		row, ok := s.sessions[row.Key]
-		if !ok {
-			s.mu.Unlock()
-			http.NotFound(w, r)
-			return
-		}
-		if in.Queued && (executing(row.Status) || s.submitting[row.Key] || !row.Attention.Known || row.Attention.Permissions+row.Attention.Questions != 0) {
-			s.mu.Unlock()
-			http.Error(w, "세션 실행 상태가 바뀌었습니다.", 409)
-			return
-		}
-		if !sessionChoicesAvailable(p, row) {
-			s.mu.Unlock()
-			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
-			return
-		}
-		if in.RequestID != "" {
-			s.mu.Unlock()
-			// Earlier receipt-aware clients supplied only the session key.
-			// New clients also pin their visible owner during admission.
-			explicitOwner := in.Project != "" || in.Workspace != ""
-			if (explicitOwner && (in.Project != row.Project || in.Workspace != row.Workspace)) ||
-				p.projectID != row.Project || p.workspaceID != row.Workspace {
-				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
-				return
-			}
-			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
-			if errors.Is(err, errReadOnlyReview) {
-				http.Error(w, err.Error(), 409)
-				return
-			}
-			if errors.Is(err, errNativeInput) {
-				http.Error(w, err.Error(), 400)
-				return
-			}
-			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
-				http.Error(w, err.Error(), 409)
-				return
-			}
-			if err != nil {
-				http.Error(w, "전송 상태를 저장하거나 확인할 수 없습니다.", 503)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusAccepted)
-			writeJSON(w, rec)
-			return
-		}
-		s.submitting[row.Key] = true
-		s.mu.Unlock()
-		if err := p.prompt(ctx, row.Native, in.Text, row.Agent, row.Model); err != nil {
-			s.mu.Lock()
-			if status := nativeStatus(err); status >= 400 && status < 500 {
-				delete(s.submitting, row.Key)
-			}
-			s.mu.Unlock()
-			nativeError(w, err)
-			return
-		}
-		w.WriteHeader(202)
-	})
+	mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(ctx, lookup))
 	mux.HandleFunc("POST /api/sessions/{key}/jobs/{job}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)
 		if p == nil {
@@ -665,6 +669,256 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	return err
 }
+
+// defaultSessionTitle is the title of a session opened without a first prompt.
+const defaultSessionTitle = "새 세션"
+
+// firstPromptHistoryLimit bounds the history read that decides whether a
+// prompt is the first one of its session.
+const firstPromptHistoryLimit = 20
+
+// firstPromptTitle derives a session title from a prompt with the rule the web
+// client applies when it creates a session together with its first prompt:
+// the first 60 UTF-16 code units of the trimmed text. A surrogate pair is
+// never split, and control characters such as line breaks become spaces so
+// the result is a title the rename action itself accepts.
+func firstPromptTitle(prompt string) string {
+	var title strings.Builder
+	units := 0
+	for _, r := range strings.TrimSpace(prompt) {
+		width := utf16.RuneLen(r)
+		if width < 1 {
+			width = 1
+		}
+		if units+width > 60 {
+			break
+		}
+		units += width
+		if unicode.IsControl(r) {
+			r = ' '
+		}
+		title.WriteRune(r)
+	}
+	return strings.TrimSpace(title.String())
+}
+
+// awaitsFirstPromptTitle reports, before a prompt is dispatched, whether the
+// session still has the default title and Native holds no user message for
+// it. The title is the main signal; the short history read keeps a session
+// the user deliberately left as "새 세션" from being renamed later on.
+func (s *State) awaitsFirstPromptTitle(ctx context.Context, p *Provider, row Session, prompt string) bool {
+	if row.Title != defaultSessionTitle || row.ReadOnlyReview || row.ParentNative != "" || !p.manageSessions || firstPromptTitle(prompt) == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	value, err := p.call(ctx, "GET", p.sessionPath(row.Native)+"/message?limit="+strconv.Itoa(firstPromptHistoryLimit)+"&order=desc", nil)
+	if err != nil {
+		return false
+	}
+	items, ok := p.unwrap(value).([]any)
+	if !ok || len(items) >= firstPromptHistoryLimit {
+		return false
+	}
+	for _, item := range items {
+		if object(item)["type"] == "user" {
+			return false
+		}
+	}
+	return true
+}
+
+// nameSessionFromFirstPrompt renames a session after its first prompt was
+// accepted, through the Native call the rename action uses. The caller holds
+// the project's read lock, which the rename action takes exclusively, and the
+// Native title is read again first, so a name the user chose is never
+// replaced. A failure is only logged: the prompt has already been accepted.
+func (s *State) nameSessionFromFirstPrompt(ctx context.Context, p *Provider, row Session, prompt string) {
+	title := firstPromptTitle(prompt)
+	if title == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	path := p.sessionPath(row.Native)
+	read := func() (obj, error) {
+		raw, err := p.call(ctx, "GET", path, nil)
+		if err != nil {
+			return nil, err
+		}
+		m := object(p.unwrap(raw))
+		if str(m["id"]) != row.Native || p.sessionDirectory(m) != p.workspace {
+			return nil, errors.New("Native session scope changed")
+		}
+		return m, nil
+	}
+	m, err := read()
+	if err == nil && str(m["title"]) != defaultSessionTitle {
+		return
+	}
+	if err == nil {
+		if _, err = p.call(ctx, "PATCH", path, obj{"title": title}); err == nil {
+			m, err = read()
+		}
+	}
+	if err != nil {
+		log.Printf("first prompt title: %v", err)
+		return
+	}
+	s.save(p, m, "", nil)
+}
+
+// sessionLookup resolves the session a request names to its row and to its
+// Provider scoped to the session's workspace. It answers 404 itself.
+func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, *Provider) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.sessions[r.PathValue("key")]
+	if !ok {
+		http.NotFound(w, r)
+		return row, nil
+	}
+	ws, ok := s.projects[row.Project].workspace(row.Workspace)
+	if !ok {
+		http.NotFound(w, r)
+		return row, nil
+	}
+	prov := s.providers[row.Provider]
+	if prov == nil {
+		http.NotFound(w, r)
+		return row, nil
+	}
+	return row, prov.inWorkspace(row.Project, ws)
+}
+
+// promptRoute accepts a prompt for a session and hands it to Native.
+func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		projectID := s.sessions[r.PathValue("key")].Project
+		s.mu.Unlock()
+		lock := s.projectLock(projectID)
+		if lock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		lock.RLock()
+		defer lock.RUnlock()
+		row, p := lookup(w, r)
+		if p == nil {
+			return
+		}
+		var in struct {
+			Text, Epoch, Generation, RequestID, Project, Workspace string
+			Queued                                                 bool
+			Attachments                                            []promptAttachment
+			Native                                                 nativePromptOptions
+		}
+		if !inputLimit(w, r, &in, 16<<20) {
+			return
+		}
+		if row.ReadOnlyReview && in.RequestID == "" {
+			http.Error(w, "읽기 전용 리뷰는 전송 ID를 포함해야 합니다.", http.StatusBadRequest)
+			return
+		}
+		structured := len(in.Native.References) > 0 || in.Native.Delivery != ""
+		if structured && (in.RequestID == "" || in.Project == "" || in.Workspace == "" || in.Epoch == "" || in.Generation == "" || in.Queued) {
+			http.Error(w, errNativeInput.Error(), 400)
+			return
+		}
+		if !validAttachments(in.Attachments) || len(in.Text) > 256<<10 || len(in.Attachments) > 0 && in.RequestID == "" {
+			http.Error(w, "메시지와 첨부 크기 또는 형식을 확인하세요.", 400)
+			return
+		}
+		current, release := s.admit(w, p.ID)
+		if current == nil {
+			return
+		}
+		defer release()
+		if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
+			http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+			return
+		}
+		if in.RequestID != "" && !validPromptID(in.RequestID) {
+			http.Error(w, "전송 ID를 확인하세요.", 400)
+			return
+		}
+		if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
+			http.Error(w, "메시지를 입력하세요.", 400)
+			return
+		}
+		s.mu.Lock()
+		row, ok := s.sessions[row.Key]
+		if !ok {
+			s.mu.Unlock()
+			http.NotFound(w, r)
+			return
+		}
+		if in.Queued && (executing(row.Status) || s.submitting[row.Key] || !row.Attention.Known || row.Attention.Permissions+row.Attention.Questions != 0) {
+			s.mu.Unlock()
+			http.Error(w, "세션 실행 상태가 바뀌었습니다.", 409)
+			return
+		}
+		if !sessionChoicesAvailable(p, row) {
+			s.mu.Unlock()
+			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
+			return
+		}
+		if in.RequestID != "" {
+			s.mu.Unlock()
+			// Earlier receipt-aware clients supplied only the session key.
+			// New clients also pin their visible owner during admission.
+			explicitOwner := in.Project != "" || in.Workspace != ""
+			if (explicitOwner && (in.Project != row.Project || in.Workspace != row.Workspace)) ||
+				p.projectID != row.Project || p.workspaceID != row.Workspace {
+				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
+				return
+			}
+			untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
+			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
+			if errors.Is(err, errReadOnlyReview) {
+				http.Error(w, err.Error(), 409)
+				return
+			}
+			if errors.Is(err, errNativeInput) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
+				http.Error(w, err.Error(), 409)
+				return
+			}
+			if err != nil {
+				http.Error(w, "전송 상태를 저장하거나 확인할 수 없습니다.", 503)
+				return
+			}
+			if untitled && rec.Status == "accepted" {
+				s.nameSessionFromFirstPrompt(ctx, p, row, in.Text)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			writeJSON(w, rec)
+			return
+		}
+		s.submitting[row.Key] = true
+		s.mu.Unlock()
+		untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
+		if err := p.prompt(ctx, row.Native, in.Text, row.Agent, row.Model); err != nil {
+			s.mu.Lock()
+			if status := nativeStatus(err); status >= 400 && status < 500 {
+				delete(s.submitting, row.Key)
+			}
+			s.mu.Unlock()
+			nativeError(w, err)
+			return
+		}
+		if untitled {
+			s.nameSessionFromFirstPrompt(ctx, p, row, in.Text)
+		}
+		w.WriteHeader(202)
+	}
+}
+
 func nativeError(w http.ResponseWriter, err error) {
 	log.Printf("native API: %v", err)
 	status, detail := nativeErrorDetail(err)

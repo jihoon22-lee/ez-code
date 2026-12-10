@@ -3,9 +3,11 @@ package ade
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 )
 
 type archiveKey struct{ Project, Workspace, Session string }
@@ -214,7 +216,14 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 				s.removeSession(row.Key)
 			}
 			s.mu.Unlock()
-			if err = s.archiveSession(ctx, row, false); err != nil {
+			// The Native session is gone. What was derived from it goes too,
+			// even when the client has stopped waiting for this answer.
+			binding, _ := promptBinding(p, row.Native)
+			purge, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			err = s.purgeSession(purge, row, binding)
+			cancel()
+			if err != nil {
+				log.Printf("could not remove the stored data of a deleted session: %v", err)
 				http.Error(w, "삭제 결과를 새로고침해 확인하세요.", 500)
 				return
 			}

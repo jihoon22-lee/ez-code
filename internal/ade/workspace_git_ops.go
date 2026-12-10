@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -357,11 +358,28 @@ func (s *State) gitCheckout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "유효하지 않은 Git 브랜치 이름입니다.", http.StatusBadRequest)
 		return
 	}
-	args := []string{"checkout"}
-	if in.Create {
-		args = append(args, "-b")
+	// The name is a local branch and nothing else. `git checkout <name>`
+	// restores the path <name> when no branch has that name, discarding an
+	// uncommitted edit; `git switch` takes no paths, and the branch list the
+	// client chooses from holds exactly refs/heads, so no remote-tracking
+	// guess is needed either.
+	_, err = g.git(ctx, 256, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	exists := err == nil
+	if err != nil && !gitExit(err, 1) {
+		gitUnavailable(w, err)
+		return
 	}
-	args = append(args, branch)
+	args := []string{"switch", "--no-guess", branch}
+	switch {
+	case in.Create && exists:
+		http.Error(w, "이미 있는 브랜치입니다. 다른 이름을 입력하세요.", http.StatusConflict)
+		return
+	case in.Create:
+		args = []string{"switch", "--no-guess", "-c", branch}
+	case !exists:
+		http.Error(w, "브랜치를 찾을 수 없습니다. 목록을 새로고침한 뒤 다시 선택하세요.", http.StatusNotFound)
+		return
+	}
 	if _, err := g.git(ctx, 16<<10, args...); err != nil {
 		http.Error(w, "브랜치를 전환하지 못했습니다. 커밋되지 않은 변경을 확인하세요.", http.StatusConflict)
 		return
@@ -678,7 +696,167 @@ func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
 	return ahead, behind
 }
 
-// gitRemote runs fetch / pull (--ff-only) / push with host credentials and restricted https/ssh protocols.
+// Remote Git commands need the user's own configuration: credential helpers,
+// ssh settings and proxies from the system and global files. They must not
+// take the same settings from the repository's config file, which anything
+// that can write into the workspace (an agent following an injected prompt)
+// can change: a hook, core.sshCommand, core.fsmonitor or credential.helper
+// there would run inside the Daemon with the user's SSH agent and GitHub
+// login the next time the user clicks Pull or Push.
+//
+// Git has no switch that ignores one scope, so the commands get overrides
+// through GIT_CONFIG_COUNT. They are read after the repository's file and
+// are inherited by every git a child (gh) starts.
+//
+// Not covered: settings whose names the repository chooses or that run no
+// program here. A filter or merge driver named by .gitattributes still runs
+// when a pull checks files out, and the remote URL, url.*.insteadOf and
+// http.* (proxy, sslVerify, extraHeader) still decide where a command
+// connects and what it sends. Hooks are off for the user's own hooks too,
+// so a Git LFS pre-push hook does not upload objects from here.
+
+// remoteGitPrograms are the single-valued settings naming a program Git may
+// run during fetch, pull or push. Each is pinned to the user's value, or to
+// Git's built-in default when the user has none. core.alternateRefsCommand
+// has no value that means "unset": without a user setting it lists no
+// alternate tips, which only costs a repository with alternates some
+// negotiation.
+var remoteGitPrograms = []struct {
+	key      string
+	synonyms []string
+	fallback string
+}{
+	{"core.sshCommand", nil, "ssh"},
+	{"core.askPass", nil, ""},
+	{"core.alternateRefsCommand", nil, "true"},
+	{"gpg.program", []string{"gpg.openpgp.program"}, "gpg"},
+	{"gpg.ssh.program", nil, "ssh-keygen"},
+	{"gpg.x509.program", nil, "gpgsm"},
+	{"gpg.ssh.defaultKeyCommand", nil, ""},
+}
+
+type gitConfigEntry struct{ scope, key, value string }
+
+// readGitConfigScopes lists the configuration Git would use in dir with the
+// scope each value comes from. Listing runs nothing the configuration names.
+func readGitConfigScopes(ctx context.Context, git, dir string, env []string) ([]gitConfigEntry, error) {
+	cmd := exec.CommandContext(ctx, git, "config", "--show-scope", "--includes", "-z", "--list")
+	cmd.Dir = dir
+	cmd.Env = env
+	output := &boundedGitOutput{left: 1 << 20}
+	cmd.Stdout = output
+	if err := cmd.Run(); err != nil || output.truncated {
+		return nil, errors.New("cannot read Git configuration")
+	}
+	// Each entry is "scope NUL key LF value NUL"; a key without "=" has no LF.
+	fields := strings.Split(output.String(), "\x00")
+	var entries []gitConfigEntry
+	for i := 0; i+1 < len(fields); i += 2 {
+		key, value, _ := strings.Cut(fields[i+1], "\n")
+		entries = append(entries, gitConfigEntry{fields[i], key, value})
+	}
+	return entries, nil
+}
+
+// repositoryConfigOverrides returns the GIT_CONFIG_* environment that takes
+// hooks, the filesystem monitor, program settings and credential helpers
+// away from the repository's own configuration while keeping the user's.
+// git is the program the command will run and env its environment.
+func repositoryConfigOverrides(ctx context.Context, git, dir string, env []string) ([]string, error) {
+	entries, err := readGitConfigScopes(ctx, git, dir, env)
+	if err != nil {
+		return nil, err
+	}
+	var own []gitConfigEntry
+	for _, entry := range entries {
+		if entry.scope == "system" || entry.scope == "global" {
+			own = append(own, entry)
+		}
+	}
+	pairs := [][2]string{{"core.hooksPath", "/dev/null"}, {"core.fsmonitor", "false"}}
+	for _, program := range remoteGitPrograms {
+		value := program.fallback
+		for _, entry := range own {
+			if strings.EqualFold(entry.key, program.key) || slices.ContainsFunc(program.synonyms, func(name string) bool { return strings.EqualFold(entry.key, name) }) {
+				value = entry.value
+			}
+		}
+		pairs = append(pairs, [2]string{program.key, value})
+	}
+	// An empty helper clears the list built so far, including helpers the
+	// repository scoped to a URL. The user's helpers follow in their order,
+	// with their own resets and URL scopes.
+	pairs = append(pairs, [2]string{"credential.helper", ""})
+	for _, entry := range own {
+		section, name, ok := cutLast(entry.key, ".")
+		if ok && strings.EqualFold(name, "helper") && (strings.EqualFold(section, "credential") || len(section) > len("credential.") && strings.EqualFold(section[:len("credential.")], "credential.")) {
+			pairs = append(pairs, [2]string{entry.key, entry.value})
+		}
+	}
+	out := []string{"GIT_CONFIG_COUNT=" + itoa(len(pairs))}
+	for i, pair := range pairs {
+		out = append(out, "GIT_CONFIG_KEY_"+itoa(i)+"="+pair[0], "GIT_CONFIG_VALUE_"+itoa(i)+"="+pair[1])
+	}
+	// A Git older than 2.31 ignores GIT_CONFIG_COUNT without a word. Ask the
+	// same program, in the same place, what it will use before trusting it.
+	probe := exec.CommandContext(ctx, git, "config", "--get", "core.hooksPath")
+	probe.Dir = dir
+	probe.Env = append(slices.Clone(env), out...)
+	if effective, err := probe.Output(); err != nil || string(effective) != "/dev/null\n" {
+		return nil, errors.New("Git does not apply configuration overrides")
+	}
+	return out, nil
+}
+
+func cutLast(s, sep string) (string, string, bool) {
+	i := strings.LastIndex(s, sep)
+	if i < 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+len(sep):], true
+}
+
+// remoteGitEnv is the environment of a fetch, pull or push in dir: the
+// user's credentials and network settings, https and ssh only, and the
+// overrides above. Without the overrides the command must not run.
+func remoteGitEnv(ctx context.Context, dir string) ([]string, error) {
+	env := []string{
+		"PATH=/usr/bin:/bin:/usr/local/bin",
+		"LANG=C", "LC_ALL=C",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_ALLOW_PROTOCOL=https:ssh",
+	}
+	for _, key := range []string{"HOME", "USER", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
+		if v := os.Getenv(key); v != "" {
+			env = append(env, key+"="+v)
+		}
+	}
+	overrides, err := repositoryConfigOverrides(ctx, "/usr/bin/git", dir, env)
+	if err != nil {
+		return nil, err
+	}
+	return append(env, overrides...), nil
+}
+
+// hasPrePushHook reports whether Git, left to the repository's and the
+// user's configuration, would run a pre-push hook in dir. Only the path is
+// resolved and examined; nothing the configuration names is run.
+func hasPrePushHook(ctx context.Context, dir string, env []string) bool {
+	plain := slices.DeleteFunc(slices.Clone(env), func(entry string) bool { return strings.HasPrefix(entry, "GIT_CONFIG_") })
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
+	cmd.Dir = dir
+	cmd.Env = plain
+	raw, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(strings.TrimSuffix(string(raw), "\n"))
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0
+}
+
+// gitRemote runs fetch / pull (--ff-only) / push with host credentials,
+// restricted https/ssh protocols and the repository's own hooks, program
+// settings and credential helpers overridden (see remoteGitEnv).
 func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action string `json:"action"`
@@ -716,16 +894,17 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		gitUnavailable(w, err)
 		return
 	}
-	env := []string{
-		"PATH=/usr/bin:/bin:/usr/local/bin",
-		"LANG=C", "LC_ALL=C",
-		"GIT_TERMINAL_PROMPT=0",
-		"GIT_ALLOW_PROTOCOL=https:ssh",
+	env, err := remoteGitEnv(ctx, workspace.Directory)
+	if err != nil {
+		http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
+		return
 	}
-	for _, key := range []string{"HOME", "USER", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
-		if v := os.Getenv(key); v != "" {
-			env = append(env, key+"="+v)
-		}
+	if in.Action == "push" && hasPrePushHook(ctx, workspace.Directory, env) {
+		// Hooks are off for remote commands. A push that skipped this one
+		// without a word would leave Git LFS objects behind or go around a
+		// check the user installed.
+		http.Error(w, "이 저장소에는 pre-push 훅이 있습니다. ez-code의 Push는 저장소 훅을 실행하지 않으므로, 훅이 필요한 Push(Git LFS, 푸시 전 검사 등)는 터미널에서 git push로 실행하세요.", http.StatusConflict)
+		return
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--no-optional-locks"}, args...)...)
 	cmd.Dir = workspace.Directory

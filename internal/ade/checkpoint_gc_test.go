@@ -58,7 +58,7 @@ func TestCheckpointGCRetentionAndLegacyRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := s.syncCheckpointRefs(ctx, "p", "w", row.Key, dir)
+	list, err := s.syncCheckpointRefs(ctx, "p", "w", row.Key, dir, true)
 	if err != nil || len(list) != 50 || list[0].Unavailable == "" {
 		t.Fatal("missing object must be visible as unavailable", err)
 	}

@@ -48,7 +48,7 @@ func TestImportedWorkspaceSelectionsPersistAndUnlink(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	registry, projects, err := openProjects(root, root)
+	registry, projects, err := openProjects(root, lifecycleDirectory(t, filepath.Join(root, "demo")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestImportRejectsReplacedDirectoryAndPreservesExistingWorkspacePolicy(t *te
 			t.Fatal(err)
 		}
 	}
-	registry, projects, err := openProjects(root, root)
+	registry, projects, err := openProjects(root, lifecycleDirectory(t, filepath.Join(root, "demo")))
 	if err != nil {
 		t.Fatal(err)
 	}

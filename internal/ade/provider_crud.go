@@ -131,16 +131,6 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, "지정한 실행 파일을 찾을 수 없습니다.", 400)
 			return
 		}
-		if in.NativeConfig != "" {
-			if !filepath.IsAbs(in.NativeConfig) {
-				http.Error(w, "설정 파일(opencode.json)의 절대 경로를 입력하세요.", 400)
-				return
-			}
-			if info, err := os.Stat(in.NativeConfig); err != nil || !info.Mode().IsRegular() {
-				http.Error(w, "지정한 설정 파일을 찾을 수 없습니다.", 400)
-				return
-			}
-		}
 		if in.Profile == "" {
 			in.Profile = filepath.Join(Root(), "profiles", in.ID)
 		}
@@ -173,10 +163,15 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			PluginPolicy:        in.PluginPolicy,
 			StartupPolicy:       in.StartupPolicy,
 			AllowEnv:            in.AllowEnv,
-			NativeConfig:        in.NativeConfig,
 			InheritPath:         in.InheritPath,
 			EnableProjectConfig: in.EnableProjectConfig,
 		}
+		nativeConfig, err := apiNativeConfig(cfg, in.NativeConfig)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		cfg.NativeConfig = nativeConfig
 		if _, err := externalEnvironment(cfg); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
@@ -275,7 +270,25 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			}
 		}
 		if in.NativeConfig != nil {
-			next.NativeConfig = strings.TrimSpace(*in.NativeConfig)
+			// Clients send the value they were shown back with every edit. A
+			// value that is already stored, such as an operator-owned path
+			// registered with setup-dev-providers.py --config, stays as it is;
+			// only a new value is validated, exactly like one given to POST.
+			value := strings.TrimSpace(*in.NativeConfig)
+			s.mu.Lock()
+			shown := ""
+			if p := s.providers[id]; p != nil {
+				shown = p.NativeConfig
+			}
+			s.mu.Unlock()
+			if value != next.NativeConfig && (value == "" || value != shown) {
+				stored, err := apiNativeConfig(next, value)
+				if err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				next.NativeConfig = stored
+			}
 		}
 		if in.PluginPolicy != nil {
 			next.PluginPolicy = strings.TrimSpace(*in.PluginPolicy)

@@ -132,8 +132,9 @@ func TestProjectManagementPatchAndNewDirectory(t *testing.T) {
 	if created.ID == "" || created.Order != 8 || created.Directory != newPath || len(created.Workspaces) != 1 || created.Workspaces[0].Directory != newPath {
 		t.Fatalf("new folder = %+v", created)
 	}
+	// The folder is the user's own, so it gets what their umask leaves.
 	info, err := os.Stat(newPath)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.IsDir() || info.Mode().Perm() != os.FileMode(0777&^currentUmask()) {
 		t.Fatalf("new folder permissions = %v, error = %v", info, err)
 	}
 	call("POST", "/api/projects/new", newBody, 400)

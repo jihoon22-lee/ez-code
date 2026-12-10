@@ -1,0 +1,236 @@
+package ade
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// purgedSessionTables lists every table that stores rows for one Native
+// session and how the session is named there. A session key is
+// "provider~nativeID" and is unique in the instance, so rows are selected by
+// it alone: a path that was unregistered and registered again leaves rows
+// under project and workspace IDs that no longer exist.
+//
+// The order matters only for session_messages_index, whose full-text rows are
+// removed first (see purgeSession).
+var purgedSessionTables = []struct{ name, where string }{
+	{"session_checkpoints", "session=:key"},
+	{"session_messages_index", "session=:key"},
+	{"message_index_progress", "session=:key"},
+	{"session_plans", "session=:key"},
+	{"prompt_queue", "session=:key"},
+	{"session_archives", "session=:key"},
+	{"read_only_reviews", "session=:key"},
+	{"execution_summary", "id=:provider AND session=:key"},
+	{"attention_delivery", "provider=:provider AND session=:key"},
+	{"generated_surfaces", "provider=:provider AND native=:native"},
+	// The allow-list entry of an imported session names a Native ID that no
+	// longer exists. The Workspace stays restricted to its remaining entries.
+	{"import_sessions", "provider=:provider AND native=:native"},
+	// Receipts are keyed by a digest of the provider scope and Native ID. Only
+	// the current registration's digest can be computed; receipts of an
+	// earlier registration of the path hold hashes and IDs, no prompt text.
+	{"prompt_receipts", "binding=:binding"},
+}
+
+// keptSessionTables are session-keyed tables a purge leaves alone, with the reason.
+var keptSessionTables = map[string]string{
+	// Usage is an accounting record: tokens and cost spent by a session stay
+	// reportable after the session is deleted (see usage_query.go).
+	"usage_ledger":   "accounting record",
+	"usage_sessions": "accounting record",
+}
+
+func namedPurgeArgs(row Session, binding string) []any {
+	return []any{sql.Named("key", row.Key), sql.Named("provider", row.Provider), sql.Named("native", row.Native), sql.Named("binding", binding)}
+}
+
+// purgeSession removes what ez-code derived from a Native session that has
+// been deleted for good: its checkpoints and their Git refs, indexed message
+// text, plan, generated surfaces, queued prompts and the smaller records in
+// purgedSessionTables. The rows go in one transaction.
+//
+// Call it only on proof that the Native session is gone: after the Native
+// accepted the delete, or after it reported the deletion and confirmed it
+// (purgeDeletedSession). A session missing from a list is no proof, since a
+// provider whose list has not loaded has no rows either; unregistering a
+// Project or removing a provider keeps the Native session and so keeps these.
+//
+// binding is the session's prompt_receipts key, or "" when it is unknown.
+func (s *State) purgeSession(ctx context.Context, row Session, binding string) error {
+	if s.registry == nil || s.registry.db == nil || row.Key == "" {
+		return nil
+	}
+	// Serialized with checkpoint writers so a ref is not recreated from a
+	// row this transaction deletes.
+	s.checkpointMu.Lock()
+	defer s.checkpointMu.Unlock()
+	tx, err := s.registry.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	exists := func(table string) (bool, error) {
+		var found bool
+		err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)", table).Scan(&found)
+		return found, err
+	}
+	// Each earlier registration of the path has its own ref prefix.
+	owners := [][2]string{{row.Project, row.Workspace}}
+	if found, err := exists("session_checkpoints"); err != nil {
+		return err
+	} else if found {
+		rows, err := tx.Query("SELECT DISTINCT project,workspace FROM session_checkpoints WHERE session=?", row.Key)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var owner [2]string
+			if err = rows.Scan(&owner[0], &owner[1]); err != nil {
+				rows.Close()
+				return err
+			}
+			owners = append(owners, owner)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+	}
+	args := namedPurgeArgs(row, binding)
+	for _, table := range purgedSessionTables {
+		if table.name == "prompt_receipts" && binding == "" {
+			continue
+		}
+		found, err := exists(table.name)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		if table.name == "session_messages_index" {
+			// The full-text table shares rowids with the index. Without the
+			// FTS5 module it cannot be written; the next start with the
+			// module rebuilds it from the index (initMessageSearchIndex).
+			var terms bool
+			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_search_terms')
+				AND EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&terms); err != nil {
+				return err
+			}
+			if terms {
+				if _, err = tx.Exec("DELETE FROM message_search_terms WHERE rowid IN (SELECT rowid FROM session_messages_index WHERE session=?)", row.Key); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err = tx.Exec("DELETE FROM "+table.name+" WHERE "+table.where, args...); err != nil {
+			return fmt.Errorf("purge %s: %w", table.name, err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	for _, set := range []map[archiveKey]bool{s.archives, s.reviews} {
+		for k := range set {
+			if k.Session == row.Key {
+				delete(set, k)
+			}
+		}
+	}
+	for k := range s.deliveries {
+		if k.Session == row.Key {
+			delete(s.deliveries, k)
+		}
+	}
+	for _, filter := range s.imports.filters {
+		delete(filter[row.Provider], row.Native)
+	}
+	dir := ""
+	if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok && row.Workspace != "" {
+		dir = ws.Directory
+	}
+	s.mu.Unlock()
+
+	// The rows are gone, so no later sync would find these refs. Removing
+	// them is best effort and bounded: a ref left behind only delays Git's
+	// collection of the trees in the user's repository.
+	if dir != "" {
+		git, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointGitTimeout)
+		defer cancel()
+		if err := removeCheckpointRefs(git, dir, row.Key, owners); err != nil {
+			log.Printf("could not remove the checkpoint refs of a deleted session: %v", err)
+		}
+	}
+	return nil
+}
+
+func removeCheckpointRefs(ctx context.Context, dir, key string, owners [][2]string) error {
+	if !checkpointRoot(ctx, dir) {
+		return nil
+	}
+	var edits strings.Builder
+	seen := map[string]bool{}
+	for _, owner := range owners {
+		prefix := checkpointRefPrefix(owner[0], owner[1], key)
+		if seen[prefix] {
+			continue
+		}
+		seen[prefix] = true
+		refs, err := checkpointRefs(ctx, dir, prefix)
+		if err != nil {
+			return err
+		}
+		for ref, oid := range refs {
+			fmt.Fprintf(&edits, "delete %s %s\n", ref, oid)
+		}
+	}
+	if edits.Len() == 0 {
+		return nil
+	}
+	_, err := gitCommandInput(ctx, dir, 1024, nil, strings.NewReader(edits.String()), "update-ref", "--stdin")
+	return err
+}
+
+// purgeDeletedSession handles a Native `session.deleted` event for a session
+// ez-code tracked. The caller holds State.mu, so the work is handed off.
+//
+// The event alone is not taken as proof: the purge is irreversible, and what
+// the event means is fixed by the Native version, not by this repository. The
+// Native is asked for the session, and only its 404 purges. An unreachable
+// Native, another answer, or a provider restarted meanwhile leaves the rows.
+func (s *State) purgeDeletedSession(ctx context.Context, p *Provider, row Session) {
+	if s.registry == nil || s.registry.db == nil || p == nil || row.Native == "" {
+		return
+	}
+	ws, ok := s.projects[row.Project].workspace(row.Workspace)
+	if !ok || row.Workspace == "" {
+		return
+	}
+	scoped := p.inWorkspace(row.Project, ws)
+	go func() {
+		check, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if _, err := scoped.call(check, http.MethodGet, scoped.sessionPath(row.Native), nil); nativeStatus(err) != http.StatusNotFound {
+			return
+		}
+		s.mu.Lock()
+		_, back := s.sessions[row.Key]
+		s.mu.Unlock()
+		if back {
+			return
+		}
+		binding, _ := promptBinding(scoped, row.Native)
+		if err := s.purgeSession(check, row, binding); err != nil {
+			log.Printf("could not remove the stored data of a deleted session: %v", err)
+		}
+	}()
+}

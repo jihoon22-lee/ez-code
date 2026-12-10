@@ -16,6 +16,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -89,7 +90,9 @@ def texts(path):
 
 def prompt(path, text):
     seen = texts(path).count(REPLY)
-    api(path + "/prompt", {"text": text})
+    # With a receipt ID, as the web client sends it: that is the prompt that
+    # records a checkpoint of the working tree.
+    api(path + "/prompt", {"text": text, "requestId": uuid.uuid4().hex})
     wait_until(
         lambda: texts(path).count(REPLY) > seen,
         timeout=40,
@@ -184,6 +187,11 @@ def main():
             paths[row["key"]] = path
         assert len(paths) == 2
         before = {key: texts(path) for key, path in paths.items()}
+        recorded = {
+            key: [row["id"] for row in api(path + "/checkpoints")["checkpoints"]]
+            for key, path in paths.items()
+        }
+        assert all(len(rows) == 1 for rows in recorded.values()), recorded
         left_by_previous = registry()
 
         # The documented operator steps, from the candidate bundle.
@@ -261,9 +269,43 @@ def main():
         receipt = json.loads((ROOT / "release-daemon.json").read_text())["rollback"]
         copies = sorted(item.name for item in (ROOT / "release-backups").iterdir())
         assert receipt["backup"] in copies and len(copies) <= KEPT_BACKUPS + 1, copies
+
+        # A path the published release registered is unregistered and
+        # registered again. It gets new Project and Workspace IDs; the
+        # checkpoints the published release recorded stay listed and restorable.
+        wait_until(
+            lambda: api("/ipc/update-readiness")["ready"],
+            timeout=60,
+            message="The candidate never became idle",
+        )
+        api("/api/projects/" + quote(project["id"], safe=""), method="DELETE")
+        again = api("/api/projects", {"directory": str(directory)})
+        assert again["id"] != project["id"], again["id"]
+        wait_until(
+            lambda: {
+                row["key"]
+                for row in api("/api/state")["sessions"]
+                if row["project"] == again["id"]
+            }
+            >= set(paths),
+            timeout=60,
+            message="Sessions did not come back with the re-registered path",
+        )
+        note = directory / "note.txt"
+        for key, path in paths.items():
+            listed = [row["id"] for row in api(path + "/checkpoints")["checkpoints"]]
+            assert recorded[key][0] in listed and len(listed) == 2, (recorded[key], listed)
+            note.write_text("changed by hand after the upgrade\n")
+            restored = api(path + f"/checkpoints/{recorded[key][0]}/restore", {})
+            assert restored["ok"] and restored["undo"], restored
+            assert note.read_text() == "written before the upgrade\n"
+            assert api(path + f"/checkpoints/{restored['undo']}/restore", {})["ok"]
+            assert note.read_text() == "changed by hand after the upgrade\n"
+            note.write_text("written before the upgrade\n")
         print(
             f"{old} -> {new}: sessions, timelines and checkpoints of the published "
-            "release survived activation, rollback and reactivation.",
+            "release survived activation, rollback, reactivation and a "
+            "re-registration of their path.",
             flush=True,
         )
     finally:
