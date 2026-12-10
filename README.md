@@ -198,7 +198,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 - 실행 파일과 설치 영수증은 `~/.local/share/ez-code-dev/runtimes/`, 전용 HOME·XDG·임시 경로는 `profiles/`, 데모 Git 저장소는 `test-workspaces/demo/`에 있습니다. 기존 OpenCode 바이너리, 프로필, 인증 파일은 개발 스택에서 사용하지 않습니다.
 - `providers.json`에 Provider ID, 표시 이름, 버전, 프로토콜, 실행 파일과 프로필 경로를 저장합니다. 각 요청은 선택한 등록 경로를 사용하며 두 프로필은 별도의 OpenCode DB를 사용합니다. 이 구조는 사용자 계정 내 저장 경로 격리입니다.
 - 다른 모델 구성을 사용하려면 해당 항목의 `nativeConfig`에 전용 프로필의 `config/` 아래 파일명을 지정하고 그 Provider를 재시작합니다. 파일은 해당 OpenCode 버전의 Native 설정 형식을 사용합니다. 앱은 V1의 연결된 모델과 V2의 활성 모델, 사용 가능한 기본 Agent 모드를 읽습니다. 설정·인증 파일은 전용 프로필에서 직접 관리합니다.
-- 화면이나 API로 `nativeConfig`를 바꿀 때는 그 Provider 프로필의 `config/` 안에 있는 일반 파일만 지정할 수 있습니다. 프로필 밖의 운영자 파일은 `scripts/setup-dev-providers.py --config`로 등록하며, 이미 등록한 경로는 그대로 사용합니다.
+- 화면이나 API로 지정하는 `nativeConfig`는 그 Provider 프로필의 `config/` 안에 있는 파일이거나, 인스턴스 폴더 밖에 있는 `.json`·`.jsonc` 일반 파일의 절대 경로여야 합니다. 심볼릭 링크와 그 밖의 파일은 거부합니다. `scripts/setup-dev-providers.py --config`로 이미 등록한 경로는 그대로 사용합니다.
 - Daemon과 Native 서버는 `scripts/dev`를 실행한 셸의 umask로 작업 트리의 파일을 만듭니다. 인스턴스 루트(`0700`)와 그 안의 DB·소켓·로그는 umask와 무관하게 소유자 전용입니다. 다른 값을 쓰려면 `EZ_CODE_USER_UMASK`(8진수, 예: `027`)를 지정합니다. `EZ_CODE_INSTANCE_ROOT`는 절대 경로여야 하며 상대 경로는 시작을 거부합니다.
 - Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 IP 주소에서만 수신합니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
 - Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.

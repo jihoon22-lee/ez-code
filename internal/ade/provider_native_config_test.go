@@ -88,7 +88,7 @@ func (f *nativeConfigFixture) stored() string {
 	return configs[0].NativeConfig
 }
 
-func TestProviderPatchRefusesANativeConfigOutsideTheProfile(t *testing.T) {
+func TestProviderPatchRefusesANativeConfigThatIsNotAConfigFile(t *testing.T) {
 	for _, management := range []string{"", "managed", "external"} {
 		t.Run("management "+management, func(t *testing.T) {
 			f := newNativeConfigFixture(t, Config{Management: management})
@@ -188,13 +188,13 @@ func TestStoredAbsoluteNativeConfigKeepsWorking(t *testing.T) {
 	if raw, err := os.ReadFile(external); err != nil || !strings.Contains(string(raw), "team/next") {
 		t.Fatalf("the operator-owned config was not written: %s %v", raw, err)
 	}
-	// Moving it to another outside path through the API is refused.
+	// Moving it to a file that is no config is refused.
 	if w := f.call("PATCH", "/api/providers/p1", obj{"nativeConfig": f.secret}); w.Code != http.StatusBadRequest || f.stored() != external {
 		t.Fatalf("PATCH to another outside path: %d %s, stored %q", w.Code, w.Body.String(), f.stored())
 	}
 }
 
-func TestProviderCreateRefusesANativeConfigOutsideTheProfile(t *testing.T) {
+func TestProviderCreateRefusesANativeConfigThatIsNotAConfigFile(t *testing.T) {
 	f := newNativeConfigFixture(t, Config{Management: "managed"})
 	executable := filepath.Join(t.TempDir(), "opencode")
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\necho 2.4.3\n"), 0o755); err != nil {
@@ -254,5 +254,60 @@ func TestProviderConfigRouteDoesNotFollowADirectorySwappedForALink(t *testing.T)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(outside, "opencode.json")); !strings.Contains(string(raw), "PRIVATE-KEY-SENTINEL") {
 		t.Fatal("a file outside the profile was overwritten")
+	}
+}
+
+func TestProviderAcceptsATeamConfigOutsideTheProfile(t *testing.T) {
+	f := newNativeConfigFixture(t, Config{Management: "external"})
+	team := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(team, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	config := write("opencode.json", `{"model":"team/model"}`)
+	commented := write("opencode.JSONC", "{ /* team */ }")
+	plain := write("notes.txt", "PRIVATE-KEY-SENTINEL")
+	link := filepath.Join(team, "link.json")
+	if err := os.Symlink(f.secret, link); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(team, "folder.json")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// What is not a config file by name or kind is refused wherever it is.
+	for _, value := range []string{plain, link, folder, filepath.Join(team, "missing.json"), team + "/./opencode.json", team + "//opencode.json", filepath.Join(team, "sub", "..", "opencode.json") + "/"} {
+		if w := f.call("PATCH", "/api/providers/p1", obj{"nativeConfig": value}); w.Code != http.StatusBadRequest || f.stored() != "" {
+			t.Fatalf("PATCH nativeConfig %q: %d %s, stored %q", value, w.Code, w.Body.String(), f.stored())
+		}
+		if got := f.call("GET", "/api/providers/p1/config", nil); strings.Contains(got.Body.String(), "PRIVATE-KEY-SENTINEL") {
+			t.Fatalf("after PATCH nativeConfig %q the config route returned a file that is no config", value)
+		}
+	}
+	for _, value := range []string{config, commented} {
+		if w := f.call("PATCH", "/api/providers/p1", obj{"nativeConfig": value}); w.Code != http.StatusOK || f.stored() != value {
+			t.Fatalf("PATCH nativeConfig %q: %d %s, stored %q", value, w.Code, w.Body.String(), f.stored())
+		}
+	}
+	if w := f.call("PATCH", "/api/providers/p1", obj{"nativeConfig": config}); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := f.call("GET", "/api/providers/p1/config", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "team/model") {
+		t.Fatalf("GET team config: %d %s", w.Code, w.Body.String())
+	}
+	// "+ Provider 추가" registers a new Provider with such a file.
+	executable := filepath.Join(t.TempDir(), "opencode")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\necho 2.4.3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.call("POST", "/api/providers", obj{"id": "team", "version": "2.4.3", "executable": executable, "nativeConfig": config, "management": "external", "startupPolicy": "manual"}); w.Code != http.StatusOK {
+		t.Fatalf("POST with a team config: %d %s", w.Code, w.Body.String())
+	}
+	configs, err := readProvidersJSON()
+	if err != nil || len(configs) != 2 || configs[1].NativeConfig != config {
+		t.Fatalf("registered %+v %v", configs, err)
 	}
 }

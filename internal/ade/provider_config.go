@@ -13,7 +13,7 @@ import (
 const maxProviderConfigBytes = 256 << 10
 
 var (
-	errNativeConfigScope   = errors.New("설정 파일은 Provider 프로필의 config 폴더 안에 있어야 합니다. 폴더 밖의 파일은 scripts/setup-dev-providers.py --config 로 등록하세요.")
+	errNativeConfigScope   = errors.New("설정 파일은 Provider 프로필의 config 폴더 안의 파일이거나, 인스턴스 폴더 밖에 있는 .json 또는 .jsonc 파일의 절대 경로여야 합니다.")
 	errNativeConfigMissing = errors.New("지정한 설정 파일을 찾을 수 없습니다.")
 	errNativeConfigKind    = errors.New("심볼릭 링크나 일반 파일이 아닌 경로는 설정 파일로 지정할 수 없습니다.")
 )
@@ -35,30 +35,44 @@ func insideRealDirectory(base, path string) bool {
 
 // apiNativeConfig validates a nativeConfig that arrived through the HTTP API
 // and returns the value to store. The config routes read and overwrite
-// whatever file this names, so a client may only name an existing regular
-// file inside <profile>/config, by a name relative to that folder or by its
-// absolute path, never through "..", a symlink or a linked folder. An
-// operator-owned file elsewhere is registered locally with
-// scripts/setup-dev-providers.py --config and is never validated here.
+// whatever file this names, so a client may name only
+//
+//   - an existing regular file inside <profile>/config, by a name relative to
+//     that folder or by its absolute path, never through "..", a symlink or a
+//     linked folder; or
+//   - a team or user config kept outside the instance root, by its clean
+//     absolute path: an existing regular file, not a symlink, named *.json
+//     or *.jsonc.
+//
+// The second form is what "+ Provider 추가" registers. Its name rule keeps
+// keys, shell profiles and other non-config files out of the config routes;
+// it does not tell one JSON file of the user from another.
 //
 // An external Provider is started with an absolute config path, so its value
-// is stored resolved; other Providers keep the name relative to the folder.
+// is stored resolved; other Providers keep a name relative to their folder.
 func apiNativeConfig(cfg Config, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", nil
 	}
-	if !filepath.IsAbs(cfg.Profile) || strings.Contains(value, "..") {
+	if !filepath.IsAbs(cfg.Profile) {
 		return "", errNativeConfigScope
 	}
 	base := filepath.Join(cfg.Profile, "config")
-	rel := filepath.Clean(value)
-	if filepath.IsAbs(rel) {
-		var err error
-		if rel, err = filepath.Rel(base, rel); err != nil {
+	rel := value
+	if filepath.IsAbs(value) {
+		if filepath.Clean(value) != value {
 			return "", errNativeConfigScope
 		}
+		inside, err := filepath.Rel(base, value)
+		if err != nil || inside != "." && !filepath.IsLocal(inside) {
+			return outsideNativeConfig(value)
+		}
+		rel = inside
+	} else if strings.Contains(value, "..") {
+		return "", errNativeConfigScope
 	}
+	rel = filepath.Clean(rel)
 	if rel == "." || !filepath.IsLocal(rel) {
 		return "", errNativeConfigScope
 	}
@@ -77,6 +91,28 @@ func apiNativeConfig(cfg Config, value string) (string, error) {
 		return target, nil
 	}
 	return rel, nil
+}
+
+// outsideNativeConfig accepts a config file kept outside the profile.
+func outsideNativeConfig(path string) (string, error) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json", ".jsonc":
+	default:
+		return "", errNativeConfigScope
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", errNativeConfigMissing
+	}
+	if !info.Mode().IsRegular() {
+		return "", errNativeConfigKind
+	}
+	// The instance root holds the Daemon's own state: the Provider registry,
+	// access settings and every profile.
+	if insideRealDirectory(Root(), path) {
+		return "", errNativeConfigScope
+	}
+	return path, nil
 }
 
 // resolveProviderConfigPath returns the provider-scoped opencode.json file path.
