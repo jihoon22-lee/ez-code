@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openPrivateBrowser } from "./private-browser";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dockTerm } from "../src/lib/pane-terms";
 
@@ -134,4 +135,48 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
   await tabs().first().click();
   await expect(tabs()).toHaveCount(0);
   await expect.poll(async () => (await list()).length).toBe(0);
+});
+
+test("1 MiB 붙여넣기는 한 바이트도 빠지지 않고 순서대로 셸에 도착한다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
+  test.setTimeout(120000);
+  const { root, base, post } = await openPrivateBrowser(page);
+  const dir = mkdtempSync(join(root, "test-workspaces/terminal-paste-"));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const project = await post("/api/projects", { directory: dir });
+  const title = "터미널 붙여넣기 " + project.id;
+  const { providers } = await (await page.request.get(base + "/api/state")).json();
+  await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
+  await page.getByText(title, { exact: true }).first().click();
+  const panel = page.locator("#right-sidebar");
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+  await panel.getByRole("tab", { name: "터미널", exact: true }).click();
+  await panel.getByRole("button", { name: "새 터미널 열기" }).click();
+  const tabs = () => page.getByRole("button", { name: /^터미널 \d+ 닫기$/ });
+  await expect(tabs()).toHaveCount(1);
+
+  // ASCII and Korean, a little over 1 MiB, without a newline: xterm sends a
+  // pasted newline as a carriage return, which would change the bytes.
+  const unit = "paste 붙여넣기 한글 확인 0123456789 ";
+  const paste = unit.repeat(Math.ceil((1 << 20) / Buffer.byteLength(unit)));
+  const size = Buffer.byteLength(paste);
+  const want = createHash("sha256").update(paste, "utf8").digest("hex");
+  // Raw mode without echo (a canonical line stops at 4096 bytes) and bracketed
+  // paste off in xterm, so the shell's file holds exactly the pasted bytes.
+  await type(page, `stty raw -echo; printf '\\033[?2004lpas%s\\n' te-ready; head -c ${size} > paste.bin; sha256sum paste.bin > paste.sum; stty sane`);
+  await expect(panel.locator(".xterm:visible .xterm-rows")).toContainText("paste-ready", { timeout: 15000 });
+
+  // A real paste event: xterm hands the whole text over as one input.
+  await panel.locator(".xterm:visible textarea").first().evaluate((textarea, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, paste);
+
+  const sum = join(dir, "paste.sum");
+  await expect.poll(() => (existsSync(sum) ? readFileSync(sum, "utf8").split(" ")[0] : ""), { timeout: 60000 }).toBe(want);
+  await expect(page.getByText("터미널 입력을 전달하지 못했습니다")).toHaveCount(0);
+
+  await type(page, "exit 0");
+  await expect(tabs()).toHaveCount(0);
 });

@@ -3,12 +3,14 @@ package ade
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +28,9 @@ type fakeTerminalProcess struct {
 	mu      sync.Mutex
 	input   []byte
 	size    terminalSize
+	// accept, when set, decides how much of each write the shell takes, as a
+	// slow reader would: a short count or a deadline instead of all of it.
+	accept func(data []byte) (int, error)
 }
 
 func fakeTerminal(cols, rows uint16) *fakeTerminalProcess {
@@ -39,8 +44,18 @@ func (p *fakeTerminalProcess) Read(data []byte) (int, error) {
 func (p *fakeTerminalProcess) Write(data []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.input = append(p.input, data...)
-	return len(data), nil
+	n, err := len(data), error(nil)
+	if p.accept != nil {
+		n, err = p.accept(data)
+	}
+	p.input = append(p.input, data[:n]...)
+	return n, err
+}
+
+func (p *fakeTerminalProcess) received() []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return bytes.Clone(p.input)
 }
 func (p *fakeTerminalProcess) Resize(cols, rows uint16) error {
 	p.mu.Lock()
@@ -418,4 +433,167 @@ func TestTerminalWebSocketClosesNormallyWhenCleanupFailed(t *testing.T) {
 	if status := websocket.CloseStatus(err); status != websocket.StatusNormalClosure {
 		t.Fatalf("close status %v (%v), want normal closure for a failed terminal", status, err)
 	}
+}
+
+// terminalPaste is a paste of n bytes mixing ASCII, Korean and an emoji, so
+// 16 KiB frames cut through multi-byte characters as a byte split would.
+func terminalPaste(n int) []byte {
+	line := []byte("paste 붙여넣기 한글 확인 🙂 0123456789\n")
+	return bytes.Repeat(line, n/len(line)+1)[:n]
+}
+
+// slowTerminalReader takes a little of each write and sometimes nothing
+// before its deadline, as a shell that reads slowly does.
+func slowTerminalReader() func([]byte) (int, error) {
+	calls := 0
+	return func(data []byte) (int, error) {
+		calls++
+		switch calls % 3 {
+		case 0:
+			return min(len(data), 700), os.ErrDeadlineExceeded
+		case 1:
+			return min(len(data), 1000), nil
+		default:
+			return 0, os.ErrDeadlineExceeded
+		}
+	}
+}
+
+func dialTerminal(t *testing.T, mux *http.ServeMux, view terminalView) (*websocket.Conn, context.Context) {
+	t.Helper()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/workspaces/a/terminals/" + view.ID + "/ws?epoch=daemon-epoch"
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	conn, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.CloseNow() })
+	return conn, ctx
+}
+
+func settleFakeTerminal(t *testing.T, s *State, view terminalView, process *fakeTerminalProcess) {
+	t.Helper()
+	_ = process.Close()
+	process.wait <- 0
+	waitForTerminal(t, s.terminals.lookup("a", view.ID))
+}
+
+func TestTerminalWebSocketDeliversLargePasteThroughSlowReader(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	process.mu.Lock()
+	process.accept = slowTerminalReader()
+	process.mu.Unlock()
+	conn, ctx := dialTerminal(t, mux, view)
+
+	paste := terminalPaste(1 << 20)
+	for rest := paste; len(rest) > 0; {
+		frame := rest[:min(len(rest), terminalInputLimit)]
+		if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {
+			t.Fatalf("socket refused input after %d bytes: %v", len(paste)-len(rest), err)
+		}
+		rest = rest[len(frame):]
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for len(process.received()) < len(paste) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := process.received(); sha256.Sum256(got) != sha256.Sum256(paste) {
+		t.Fatalf("the shell received %d of %d bytes, or out of order", len(got), len(paste))
+	}
+	settleFakeTerminal(t, s, view, process)
+}
+
+func TestTerminalWebSocketRefusesOversizedFrame(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	conn, ctx := dialTerminal(t, mux, view)
+
+	if err := conn.Write(ctx, websocket.MessageBinary, terminalPaste(terminalInputLimit+1)); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := conn.Read(ctx)
+	if status := websocket.CloseStatus(err); status != websocket.StatusMessageTooBig {
+		t.Fatalf("close status %v (%v), want an explicit refusal of the oversized frame", status, err)
+	}
+	if got := process.received(); len(got) != 0 {
+		t.Fatalf("an oversized frame must not reach the shell in part: %d bytes written", len(got))
+	}
+	settleFakeTerminal(t, s, view, process)
+}
+
+func TestTerminalWebSocketClosesWithReasonWhenShellStopsReading(t *testing.T) {
+	patience := terminalInputPatience
+	terminalInputPatience = 300 * time.Millisecond
+	t.Cleanup(func() { terminalInputPatience = patience })
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	process.mu.Lock()
+	process.accept = func([]byte) (int, error) {
+		time.Sleep(10 * time.Millisecond)
+		return 0, os.ErrDeadlineExceeded
+	}
+	process.mu.Unlock()
+	conn, ctx := dialTerminal(t, mux, view)
+
+	if err := conn.Write(ctx, websocket.MessageBinary, []byte("ls\n")); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := conn.Read(ctx)
+	var closed websocket.CloseError
+	if !errors.As(err, &closed) || closed.Code != websocket.StatusTryAgainLater || closed.Reason == "" {
+		t.Fatalf("close %v, want try-again-later with a reason the panel can show", err)
+	}
+	settleFakeTerminal(t, s, view, process)
+}
+
+func TestTerminalInputRouteWritesWholeBodiesOrFails(t *testing.T) {
+	s, mux, processes := setupTerminalRoutes(t)
+	view := createFixtureTerminal(t, mux)
+	process := <-processes
+	process.mu.Lock()
+	process.accept = slowTerminalReader()
+	process.mu.Unlock()
+	target := "/api/workspaces/a/terminals/" + view.ID + "/input"
+	body := func(data []byte) string {
+		encoded, _ := json.Marshal(map[string]string{"epoch": "daemon-epoch", "data": base64.StdEncoding.EncodeToString(data)})
+		return string(encoded)
+	}
+
+	// More than the old 16 KiB limit in total, sent as the panel splits it.
+	paste := terminalPaste(4*terminalInputLimit + 123)
+	for rest := paste; len(rest) > 0; {
+		chunk := rest[:min(len(rest), terminalInputLimit)]
+		terminalRequest(t, mux, "POST", target, body(chunk), 204)
+		rest = rest[len(chunk):]
+	}
+	if got := process.received(); !bytes.Equal(got, paste) {
+		t.Fatalf("the shell received %d of %d bytes, or out of order", len(got), len(paste))
+	}
+
+	response := terminalRequest(t, mux, "POST", target, body(terminalPaste(terminalInputLimit+1)), 400)
+	if !strings.Contains(response.Body.String(), "16 KiB") || len(process.received()) != len(paste) {
+		t.Fatalf("an oversized body must be refused whole: %q", response.Body)
+	}
+
+	patience := terminalInputPatience
+	terminalInputPatience = 300 * time.Millisecond
+	t.Cleanup(func() { terminalInputPatience = patience })
+	process.mu.Lock()
+	process.accept = func([]byte) (int, error) {
+		time.Sleep(10 * time.Millisecond)
+		return 0, os.ErrDeadlineExceeded
+	}
+	process.mu.Unlock()
+	response = terminalRequest(t, mux, "POST", target, body([]byte("ls\n")), 503)
+	if !strings.Contains(response.Body.String(), "입력을 받지 않") {
+		t.Fatalf("a stalled shell needs a reason: %q", response.Body)
+	}
+	settleFakeTerminal(t, s, view, process)
 }

@@ -3,9 +3,10 @@ import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, Refr
 import { api, ApiError } from "../../lib/api";
 import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
 import { commandRefusal, normalizeCommand } from "../../lib/terminal-command";
+import { createTerminalInputQueue, terminalInputCloseMessage, type TerminalInputQueue } from "../../lib/terminal-input";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
-import { toast } from "../../store/toast-store";
+import { toast, useToasts } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -126,6 +127,7 @@ function TerminalInstance({
     let cleanupTerm: (() => void) | null = null;
     let removeFontListener: (() => void) | null = null;
     let reconnectTimer: number | null = null;
+    let inputQueue: TerminalInputQueue | null = null;
     // Absolute offset in the terminal's output of the last byte written to xterm.
     let byteOffset = 0;
     // The WebSocket does not say where its replay starts: a terminal that has
@@ -320,10 +322,17 @@ function TerminalInstance({
             term.write(ev.data);
           }
         };
-        sock.onerror = failed;
+        sock.onerror = () => {
+          inputQueue?.lost(sock);
+          failed();
+        };
         sock.onclose = (ev) => {
           if (ev.code === 1000 && ev.reason === "terminal exited") exited();
-          else failed();
+          else {
+            // The Daemon closes with a reason when it could not take input.
+            inputQueue?.lost(sock, terminalInputCloseMessage(ev.code, ev.reason));
+            failed();
+          }
         };
       };
 
@@ -341,19 +350,28 @@ function TerminalInstance({
 
       connect(link.transport);
 
-      const sendInput = (data: string) => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(new TextEncoder().encode(data));
-          return;
-        }
-        const bytes = new TextEncoder().encode(data);
-        let bin = "";
-        for (const b of bytes) bin += String.fromCharCode(b);
-        void api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/input`, {
-          method: "POST",
-          body: { epoch, data: btoa(bin) },
-        }).catch(() => {});
-      };
+      // One queue for typing, pastes and commands: the Daemon takes 16 KiB a
+      // message, so a paste goes in parts, and nothing may overtake them.
+      const queue = createTerminalInputQueue({
+        route: () => {
+          const sock = ws;
+          if (sock && sock.readyState === WebSocket.OPEN) return { socket: sock };
+          return {
+            post: async (chunk) => {
+              let bin = "";
+              for (const b of chunk) bin += String.fromCharCode(b);
+              await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/input`, {
+                method: "POST",
+                body: { epoch, data: btoa(bin) },
+              });
+            },
+          };
+        },
+        onError: (detail) =>
+          useToasts.getState().push({ kind: "error", title: "터미널 입력을 전달하지 못했습니다", detail, key: `terminal-input:${terminalId}` }),
+      });
+      inputQueue = queue;
+      const sendInput = (data: string) => queue.write(data);
 
       const readRecentOutput = (maxLines = 30) => {
         const buf = term.buffer?.active;
@@ -403,6 +421,8 @@ function TerminalInstance({
       observer.observe(container);
 
       cleanupTerm = () => {
+        queue.dispose();
+        inputQueue = null;
         onRegister(terminalId, null);
         termRef.current = null;
         fitRef.current = null;

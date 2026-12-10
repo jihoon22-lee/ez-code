@@ -2,9 +2,12 @@ package ade
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"golang.org/x/sys/unix"
 )
 
@@ -356,5 +360,73 @@ func TestTerminalCleanupWithoutScanIsUnconfirmable(t *testing.T) {
 	// Scan succeeded and found nothing: gone.
 	if err := (&workspacePTY{}).Cleanup(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A paste much larger than the PTY holds reaches a real shell whole and in
+// order, even when the shell only starts reading after the first writes
+// have blocked past their deadline.
+func TestTerminalWebSocketPasteReachesShellByteForByte(t *testing.T) {
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newState()
+	s.projects["project-a"] = Project{ID: "project-a", Workspaces: []Workspace{{ID: "a", Directory: workspace}}}
+	s.terminals = newTerminalRegistry("daemon-epoch", func(ws Workspace, cwd string, cols, rows uint16) (terminalProcess, error) {
+		return startWorkspacePTYCommand(ws, cwd, cols, rows, terminalHelperCommand(ws.Directory))
+	})
+	t.Cleanup(s.terminals.closeAll)
+	mux := http.NewServeMux()
+	s.terminalRoutes(mux)
+	var view terminalView
+	if err := json.Unmarshal(terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{"cols":80,"rows":24}`, 201).Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	conn, ctx := dialTerminal(t, mux, view)
+	var outputMu sync.Mutex
+	var output bytes.Buffer
+	go func() {
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			outputMu.Lock()
+			output.Write(data)
+			outputMu.Unlock()
+		}
+	}()
+	expect := func(text string) {
+		t.Helper()
+		terminalFixtureWait(t, func() bool {
+			outputMu.Lock()
+			defer outputMu.Unlock()
+			return strings.Contains(output.String(), text)
+		}, "missing terminal output: "+text)
+	}
+
+	paste := terminalPaste(1 << 20)
+	// Raw mode without echo: a canonical PTY cuts lines at 4096 bytes and an
+	// echo would fill the output. The sleep outlasts one write deadline.
+	command := fmt.Sprintf("stty raw -echo; printf 'pas%%s\\n' te-ready; sleep 1; head -c %d > paste.bin; printf 'pas%%s\\n' te-done\n", len(paste))
+	if err := conn.Write(ctx, websocket.MessageBinary, []byte(command)); err != nil {
+		t.Fatal(err)
+	}
+	expect("paste-ready")
+	for rest := paste; len(rest) > 0; {
+		frame := rest[:min(len(rest), terminalInputLimit)]
+		if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {
+			t.Fatalf("socket refused input after %d bytes: %v", len(paste)-len(rest), err)
+		}
+		rest = rest[len(frame):]
+	}
+	expect("paste-done")
+	got, err := os.ReadFile(filepath.Join(workspace, "paste.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha256.Sum256(got) != sha256.Sum256(paste) {
+		t.Fatalf("the shell received %d of %d bytes, or out of order", len(got), len(paste))
 	}
 }
