@@ -553,6 +553,10 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 	}
 	return nil
 }
+// removeSession forgets a session in memory. Most callers only stop showing a
+// session that still exists in its Native (absent from a list, Project
+// unregistered, provider removed), so the stored rows stay; a proven deletion
+// calls purgeSession as well.
 func (s *State) removeSession(key string) {
 	s.removeAttention(key)
 	delete(s.executions, key)
@@ -771,7 +775,7 @@ func (s *State) monitor(ctx context.Context, p *Provider) {
 		}
 	}
 }
-func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
+func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	typ := str(e["type"])
 	data := object(e["data"])
 	id := str(data["sessionID"])
@@ -812,6 +816,7 @@ func (s *State) nativeEvent(_ context.Context, p *Provider, e obj) *Provider {
 		s.markNativeChange(p.ID, row.Workspace, id)
 		if typ == "session.deleted" {
 			s.removeSession(key)
+			s.purgeDeletedSession(ctx, p, row)
 			return nil
 		}
 		next := row
