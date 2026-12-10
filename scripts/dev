@@ -2,14 +2,23 @@
 """Manage only the local ez-code development processes and their own Serve route."""
 
 import argparse
+import datetime
+import errno
 import fcntl
+import gzip
+import http.client
+import io
 import json
+import math
 import os
+import re
 import secrets
 import signal
 import socket
+import stat
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.request
 from pathlib import Path
@@ -664,6 +673,855 @@ def supervisor_unit():
     )
 
 
+# The diagnostics bundle is made to be attached to a report, so it holds
+# ez-code's own words, codes, counts, times and versions only. Files are
+# opened from a list of names: the registry, providers.json, access.json,
+# pair-code, profiles/, supervisor.env, telemetry.json and the browser
+# sessions are never opened, and no command line or environment is read.
+# The Daemon is sent GET requests only: any other method counts as activity
+# after an update and would hold back an automatic rollback.
+DIAGNOSE_TIMEOUT = 5.0
+EVENT_LOGS = ("daemon.log.1", "daemon.log", "gateway.log.1", "gateway.log")
+CRASH_RECORDS = ("daemon-crash.log", "daemon-crash.log.1", "gateway-crash.log", "gateway-crash.log.1")
+DIAGNOSE_READABLE = frozenset(
+    (
+        *EVENT_LOGS,
+        *CRASH_RECORDS,
+        SUPERVISOR,
+        INTENT,
+        "daemon.pid",
+        "gateway.pid",
+        "daemon.ended.json",
+        "gateway.ended.json",
+        "native-processes.json",
+        "release-daemon.json",
+        "release-gateway.json",
+        release.JOURNAL,
+    )
+)
+BUNDLE_MEMBERS = (
+    "manifest.json",
+    "diagnostics.json",
+    "ipc.json",
+    "release.json",
+    "supervisor.json",
+    "processes.json",
+    "events.jsonl",
+    "crashes.json",
+)
+EVENT_KEYS = ("time", "level", "msg", "role", "event", "provider", "session", "status")
+EVENT_LIMIT = 500
+EVENT_CODE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+LOG_CHUNK = 64 * 1024
+# No event line is this long. A longer line is passed over.
+LOG_LINE_LIMIT = 64 * 1024
+LOG_SCAN_LIMIT = 4 * LOG_LIMIT
+RECORD_LIMIT = 1024 * 1024
+ANSWER_LIMIT = 8 * 1024 * 1024
+JOURNAL_PHASE = re.compile(r"[a-z-]{1,32}\Z")
+BACKUP_NAME = re.compile(r"[0-9a-f]{32}\.sqlite\Z")
+RFC3339 = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)\Z")
+
+
+class Unreadable(Exception):
+    """An instance file diagnose reads that cannot be used. The message is
+    in ez-code's own words."""
+
+
+class Missing(Unreadable):
+    pass
+
+
+class TooLarge(Exception):
+    pass
+
+
+class NotSocket(OSError):
+    pass
+
+
+def failure(error):
+    """Fixed words for why a request or a file failed. The error's own text
+    is never used: it can name paths or repeat what was received."""
+    if isinstance(error, NotSocket):
+        return "daemon.sock is not a socket"
+    if isinstance(error, TimeoutError):
+        return "timed out"
+    if isinstance(error, FileNotFoundError):
+        return "not present"
+    if isinstance(error, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(error, (ConnectionResetError, BrokenPipeError)):
+        return "connection closed"
+    if isinstance(error, PermissionError):
+        return "permission denied"
+    if isinstance(error, http.client.IncompleteRead):
+        return "answer cut short"
+    if isinstance(error, (http.client.HTTPException, ValueError)):
+        # http.client raises ValueError for a chunk size it cannot read.
+        return "not an HTTP answer"
+    if isinstance(error, OSError) and error.errno == errno.ELOOP:
+        return "a symbolic link"
+    if isinstance(error, OSError) and error.errno in errno.errorcode:
+        return errno.errorcode[error.errno]
+    return type(error).__name__
+
+
+def no_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def finite(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("a number out of range")
+    return value
+
+
+def strict_json(data):
+    """JSON without NaN or infinities, which no member could be written with."""
+    return json.loads(data, parse_constant=no_constant, parse_float=finite)
+
+
+def read_bounded(fd, limit):
+    chunks, size = [], 0
+    while size <= limit:
+        chunk = os.read(fd, min(64 * 1024, limit + 1 - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    if size > limit:
+        raise Unreadable("too large")
+    return b"".join(chunks)
+
+
+def open_instance(name):
+    """A descriptor of an instance file that diagnose reads.
+
+    Only names on the list are opened, never through a symbolic link, and
+    only regular files: a link in place of a log would otherwise lead to a
+    file that is not to be opened at all.
+    """
+    if name not in DIAGNOSE_READABLE:
+        raise ValueError(f"diagnose does not read {name}")
+    try:
+        fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        raise Missing("not present") from None
+    except OSError as error:
+        raise Unreadable(failure(error)) from None
+    try:
+        regular = stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        os.close(fd)
+        raise Unreadable("not a regular file")
+    return fd
+
+
+def instance_json(name):
+    fd = open_instance(name)
+    try:
+        data = read_bounded(fd, RECORD_LIMIT)
+    except OSError as error:
+        raise Unreadable(failure(error)) from None
+    finally:
+        os.close(fd)
+    try:
+        return strict_json(data)
+    except (ValueError, RecursionError):
+        raise Unreadable("not JSON") from None
+
+
+def optional_json(name):
+    """An instance record, or None when it is absent or cannot be read."""
+    try:
+        return instance_json(name)
+    except Unreadable:
+        return None
+
+
+class DeadlineSocket(socket.socket):
+    """A socket whose every step ends by one deadline, so that a Daemon that
+    answers a little at a time cannot stretch a request."""
+
+    deadline = 0.0
+
+    def _wait(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("timed out")
+        self.settimeout(left)
+
+    def connect(self, address):
+        self._wait()
+        return super().connect(address)
+
+    def sendall(self, data, flags=0):
+        self._wait()
+        return super().sendall(data, flags)
+
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        self._wait()
+        return super().recv_into(buffer, nbytes, flags)
+
+
+class DiagnoseConnection(http.client.HTTPConnection):
+    """HTTP over this instance's daemon.sock, named when it connects."""
+
+    def __init__(self, deadline):
+        super().__init__("daemon")
+        self.deadline = deadline
+
+    def connect(self):
+        sock = DeadlineSocket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.deadline = self.deadline
+        try:
+            sock.connect(os.fspath(root / "daemon.sock"))
+        except BaseException:
+            sock.close()
+            raise
+        self.sock = sock
+
+
+def daemon_get(path):
+    """GET path from the Daemon: (status, body), within DIAGNOSE_TIMEOUT."""
+    if not stat.S_ISSOCK(os.lstat(root / "daemon.sock").st_mode):
+        raise NotSocket()
+    connection = DiagnoseConnection(time.monotonic() + DIAGNOSE_TIMEOUT)
+    try:
+        connection.request("GET", path)
+        with connection.getresponse() as response:
+            body = bytearray()
+            while chunk := response.read(64 * 1024):
+                body += chunk
+                if len(body) > ANSWER_LIMIT:
+                    raise TooLarge()
+            return response.status, bytes(body)
+    finally:
+        connection.close()
+
+
+class DaemonQuestions:
+    """The GET requests diagnose sends, and what became of each.
+
+    Once a request gets no answer the Daemon is not asked again: a Daemon
+    that is down or hung would only add another wait.
+    """
+
+    def __init__(self):
+        self.requests = []
+        self.silent = None
+
+    def get(self, path):
+        """The JSON object the Daemon answered, or None and why not."""
+        entry = {"method": "GET", "path": path}
+        self.requests.append(entry)
+        if self.silent is not None:
+            entry["result"] = "not sent"
+            return None, f"daemon not answering: {self.silent}"
+        began = time.monotonic()
+        try:
+            status, body = daemon_get(path)
+        except TooLarge:
+            entry.update(result="answer too large", ms=int((time.monotonic() - began) * 1000))
+            return None, "daemon answer too large"
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            self.silent = "no daemon.sock" if isinstance(error, FileNotFoundError) else failure(error)
+            entry.update(result=self.silent, ms=int((time.monotonic() - began) * 1000))
+            return None, f"daemon not answering: {self.silent}"
+        entry.update(status=status, ms=int((time.monotonic() - began) * 1000))
+        if status != 200:
+            entry["result"] = f"HTTP {status}"
+            return None, f"daemon answered HTTP {status}"
+        try:
+            answer = strict_json(body)
+        except (ValueError, RecursionError):
+            answer = None
+        if not isinstance(answer, dict):
+            entry["result"] = "not a JSON object"
+            return None, "daemon answer was not a JSON object"
+        entry["result"] = "answered"
+        return answer, None
+
+
+class Pseudonyms:
+    """Provider IDs are chosen by the user and can read like an account
+    name. Each one known is replaced by provider-N throughout the bundle."""
+
+    def __init__(self):
+        self.names = {}
+
+    def add(self, value):
+        if isinstance(value, str) and value and value not in self.names:
+            self.names[value] = f"provider-{len(self.names) + 1}"
+
+    def add_session(self, key):
+        # A session key is <Provider ID>~<Native session ID>.
+        if isinstance(key, str) and "~" in key:
+            self.add(key.split("~", 1)[0])
+
+
+class Scrub:
+    """The privacy pass over every member, keys and values alike: the
+    instance root becomes <root>, the home directory ~ (the longer path
+    first), then every known Provider ID its pseudonym, the longest ID first
+    and in one pass, so that no replacement is replaced again."""
+
+    def __init__(self, pseudonyms):
+        labels = {os.fspath(root): "<root>"}
+        home = os.path.expanduser("~")
+        for form in (os.path.normpath(home), os.path.realpath(home)):
+            if form not in ("", ".", "/", "~"):
+                labels.setdefault(form, "~")
+        self.paths = sorted(labels.items(), key=lambda item: len(item[0]), reverse=True)
+        self.names = dict(pseudonyms.names)
+        ordered = sorted(self.names, key=len, reverse=True)
+        self.pattern = re.compile("|".join(map(re.escape, ordered))) if ordered else None
+
+    def text(self, value):
+        for path, label in self.paths:
+            value = value.replace(path, label)
+        if self.pattern:
+            value = self.pattern.sub(lambda match: self.names[match.group()], value)
+        return value
+
+    def __call__(self, value):
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, dict):
+            return {self(key): self(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self(item) for item in value]
+        return value
+
+
+def tool_version():
+    """The release these scripts came with, from the manifest the release
+    archive keeps in app/ beside scripts/; "development" otherwise (a
+    checkout, or the copy supervisor-unit keeps in the instance)."""
+    try:
+        fd = os.open(repo / "app" / "manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return "development"
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return "development"
+        version = strict_json(read_bounded(fd, RECORD_LIMIT)).get("version")
+    except (OSError, Unreadable, ValueError, RecursionError, AttributeError):
+        return "development"
+    finally:
+        os.close(fd)
+    return version if isinstance(version, str) and release.VERSION.fullmatch(version) else "development"
+
+
+def shareable_diagnostics(answer, pseudonyms):
+    """GET /api/diagnostics without the collector's address or the names of
+    the headers sent to it: collector hosts and paths often hold tenant or
+    account IDs."""
+    telemetry = answer.get("telemetry")
+    if isinstance(telemetry, dict):
+        if "endpoint" in telemetry:
+            telemetry["endpoint"] = "configured" if telemetry["endpoint"] else "not configured"
+        if "headers" in telemetry:
+            headers = telemetry["headers"]
+            telemetry["headers"] = len(headers) if isinstance(headers, (list, dict)) else 0
+    for provider in answer.get("providers") if isinstance(answer.get("providers"), list) else []:
+        if isinstance(provider, dict):
+            pseudonyms.add(provider.get("id"))
+    for event in answer.get("events") if isinstance(answer.get("events"), list) else []:
+        if isinstance(event, dict):
+            pseudonyms.add(event.get("provider"))
+            pseudonyms.add_session(event.get("session"))
+    return answer
+
+
+def version_or_none(value):
+    return value if isinstance(value, str) and release.VERSION.fullmatch(value) else None
+
+
+def rollback_blocked(role, selection, admission):
+    """Why a rollback of the role cannot start now, as rollback_outlook in
+    release.py says it; that asks the Daemon over its own connection, so the
+    file checks are repeated here and the Daemon is asked through diagnose.
+    None: no rollback was recorded. "": a rollback can start."""
+    previous = selection.get("previous")
+    if not selection.get("rollbackAvailable") and previous is None:
+        return None
+    if previous is not None and not (root / "releases" / previous).is_dir():
+        return (
+            f"Release {previous} is no longer installed. Stage it again with "
+            "scripts/dev release stage before rolling back."
+        )
+    if role != "daemon":
+        return ""
+    receipt = selection.get("rollback")
+    name = receipt.get("backup") if isinstance(receipt, dict) else None
+    if not (isinstance(name, str) and BACKUP_NAME.fullmatch(name)):
+        return "No compatible rollback checkpoint"
+    # Looked at, never opened.
+    backup = root / "release-backups" / name
+    if backup.is_symlink() or not backup.is_file():
+        return "The registry backup of the rollback checkpoint is missing"
+    live = admission()
+    if live is None:
+        return "Activity since the checkpoint could not be checked: GET /ipc/update/admission had no answer."
+    if live.get("watermark") != receipt.get("watermark"):
+        return "Newer activity was recorded. Keep this release and apply a forward fix."
+    return ""
+
+
+def release_state(admission):
+    """Selected and previous versions, whether a rollback can start, and an
+    unfinished switch or installation. Never a path or the switch token."""
+    state = {}
+    for role in ("daemon", "gateway"):
+        try:
+            selection = instance_json(f"release-{role}.json")
+        except Missing:
+            selection = {}
+        except Unreadable:
+            selection = None
+        if not isinstance(selection, dict) or any(
+            selection.get(field) is not None and version_or_none(selection.get(field)) is None
+            for field in ("current", "previous")
+        ):
+            state[role] = {"unreadable": True}
+            continue
+        blocked = rollback_blocked(role, selection, admission)
+        entry = {"current": selection.get("current"), "previous": selection.get("previous")}
+        entry["rollbackAvailable"] = blocked == ""
+        if blocked:
+            entry["rollbackBlocked"] = blocked
+        state[role] = entry
+    try:
+        journal = instance_json(release.JOURNAL)
+    except Missing:
+        state["journal"] = None
+    except Unreadable:
+        state["journal"] = {"unreadable": True}
+    else:
+        if isinstance(journal, dict):
+            phase = journal.get("phase")
+            old = journal.get("old")
+            state["journal"] = {
+                "role": journal.get("role") if journal.get("role") in ("daemon", "gateway") else None,
+                "phase": phase if isinstance(phase, str) and JOURNAL_PHASE.fullmatch(phase) else None,
+                "from": version_or_none(old.get("current")) if isinstance(old, dict) else None,
+                "to": version_or_none(journal.get("new")),
+            }
+        else:
+            state["journal"] = {"unreadable": True}
+    # Its presence is what matters; it names a directory, so it is not read.
+    state["installPending"] = os.path.lexists(root / "release-install.json")
+    return state
+
+
+def process_start(pid):
+    """When the process with this PID started, in clock ticks since boot."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def recorded_pid(value):
+    return value if type(value) is int and value > 0 else None
+
+
+def still_running(pid, start):
+    """Whether the process a record names is the one running with its PID."""
+    return isinstance(start, (str, int)) and not isinstance(start, bool) and process_start(pid) == str(start)
+
+
+def same_process(ended, record):
+    try:
+        return (ended["pid"], ended["start"]) == (record["pid"], record["start"])
+    except (KeyError, TypeError):
+        return False
+
+
+def process_report(boot, pseudonyms):
+    """The recorded Daemon, Gateway and Provider processes: PID, whether it
+    still runs, and for the roles what the operator wants and whether the
+    last process was told to end. No command line or environment."""
+    intent = optional_json(INTENT)
+    report = {}
+    for role in ("daemon", "gateway"):
+        wanted = intent.get(role) if isinstance(intent, dict) else None
+        entry = {"pid": None, "alive": False, "endRequested": False, "intent": wanted if wanted in ("running", "stopped") else None}
+        record = optional_json(role + ".pid")
+        if isinstance(record, dict) and recorded_pid(record.get("pid")):
+            entry["pid"] = record["pid"]
+            entry["alive"] = still_running(record["pid"], record.get("start"))
+            # As ended_on_request reads it: told to end in this boot, and the
+            # process the record names.
+            ended = optional_json(role + ".ended.json")
+            entry["endRequested"] = bool(
+                isinstance(ended, dict) and boot is not None and ended.get("boot") == boot and same_process(ended, record)
+            )
+        report[role] = entry
+    providers = []
+    native = optional_json("native-processes.json")
+    if isinstance(native, dict) and isinstance(native.get("processes"), list):
+        earlier = boot is None or native.get("boot") != boot
+        for item in native["processes"]:
+            if not isinstance(item, dict):
+                continue
+            provider = item.get("provider") if isinstance(item.get("provider"), str) else None
+            pseudonyms.add(provider)
+            pid = recorded_pid(item.get("pid"))
+            row = {"provider": provider, "pid": pid, "alive": bool(pid) and not earlier and still_running(pid, item.get("start"))}
+            if earlier:
+                row["earlierBoot"] = True
+            providers.append(row)
+    report["providers"] = providers
+    return report
+
+
+def supervisor_summary():
+    """supervisor.json as GET /api/diagnostics gives it: allow-listed keys."""
+    report = instance_json(SUPERVISOR)
+    if not isinstance(report, dict):
+        raise Unreadable("not a JSON object")
+    updated = report.get("updated")
+    out = {"updated": 0}
+    if isinstance(updated, (int, float)) and not isinstance(updated, bool):
+        try:
+            out["updated"] = int(updated * 1000)
+        except (ValueError, OverflowError):
+            pass
+    roles = report.get("roles")
+    out["roles"] = {
+        role: note for role, note in (roles.items() if isinstance(roles, dict) else ()) if role in ("daemon", "gateway") and isinstance(note, str)
+    }
+    if isinstance(report.get("standingBy"), str) and report["standingBy"]:
+        out["standingBy"] = report["standingBy"]
+    if isinstance(report.get("daemonAnswers"), bool):
+        out["daemonAnswers"] = report["daemonAnswers"]
+    return out
+
+
+def lines_from_end(fd):
+    """The lines of an open log, the last first.
+
+    Read backwards in LOG_CHUNK pieces and at most LOG_SCAN_LIMIT bytes, so a
+    16 MiB log is never held whole. A line longer than LOG_LINE_LIMIT is
+    passed over.
+    """
+    end = os.fstat(fd).st_size
+    floor = max(0, end - LOG_SCAN_LIMIT)
+    position = end
+    carry = b""  # The start of a line whose end has been read.
+    overlong = False
+    while position > floor:
+        size = min(LOG_CHUNK, position - floor)
+        position -= size
+        data = os.pread(fd, size, position)
+        if len(data) != size:
+            # The file was cut short meanwhile; what was read stands.
+            return
+        pieces = data.split(b"\n")
+        if len(pieces) == 1:
+            if not overlong:
+                carry = data + carry
+                if len(carry) > LOG_LINE_LIMIT:
+                    carry, overlong = b"", True
+            continue
+        if not overlong:
+            line = pieces[-1] + carry
+            if len(line) <= LOG_LINE_LIMIT:
+                yield line
+        for line in reversed(pieces[1:-1]):
+            if len(line) <= LOG_LINE_LIMIT:
+                yield line
+        carry, overlong = pieces[0], len(pieces[0]) > LOG_LINE_LIMIT
+        if overlong:
+            carry = b""
+    # At the start of the file the carried piece is the first line. Where
+    # the scan stopped earlier it is part of a line and is dropped.
+    if position == 0 and not overlong:
+        yield carry
+
+
+def event_of(line):
+    """The allow-listed keys of a diagnostics event line, or None.
+
+    The logs also hold plain text (a runtime crash) and JSON lines that are
+    not events, and their text can come from outside ez-code.
+    """
+    if b'"event"' not in line:
+        return None
+    try:
+        item = strict_json(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(item, dict):
+        return None
+    code = item.get("event")
+    if not (isinstance(code, str) and EVENT_CODE.match(code)):
+        return None
+    return {key: item[key] for key in EVENT_KEYS if isinstance(item.get(key), (str, int, float))}
+
+
+def recent_events(sources):
+    """The last EVENT_LIMIT events of the role logs, the oldest first, as if
+    daemon.log.1, daemon.log, gateway.log.1 and gateway.log followed each
+    other."""
+    found = []
+    for name in reversed(EVENT_LOGS):
+        if len(found) >= EVENT_LIMIT:
+            sources[name] = "not read: later events filled the limit"
+            continue
+        try:
+            fd = open_instance(name)
+        except Unreadable as reason:
+            sources[name] = str(reason)
+            continue
+        taken = 0
+        try:
+            for line in lines_from_end(fd):
+                event = event_of(line)
+                if event is not None:
+                    found.append(event)
+                    taken += 1
+                    if len(found) >= EVENT_LIMIT:
+                        break
+            sources[name] = f"events: {taken}"
+        except OSError as error:
+            sources[name] = f"events: {taken}, then {failure(error)}"
+        finally:
+            os.close(fd)
+    found.reverse()
+    return found
+
+
+def rfc3339_ms(text):
+    """Milliseconds since the epoch of an RFC 3339 time, or None."""
+    match = RFC3339.match(text)
+    if not match:
+        return None
+    year, month, day, hour, minute, second, fraction, zone = match.groups()
+    try:
+        moment = datetime.datetime(int(year), int(month), int(day), int(hour), int(minute), int(second), tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    offset = 0
+    if zone != "Z":
+        offset = (int(zone[1:3]) * 60 + int(zone[4:6])) * (-1 if zone[0] == "-" else 1)
+    return (int(moment.timestamp()) - offset * 60) * 1000 + int((fraction or "").ljust(3, "0")[:3])
+
+
+def crash_records():
+    """Role, time and kind of each crash record, the newest first, read as
+    readCrashRecord in the Daemon reads them. The reason itself (a panic
+    value, a stack) can hold text from outside ez-code and is never kept."""
+    records = []
+    for name in CRASH_RECORDS:
+        role = name.split("-", 1)[0]
+        try:
+            fd = open_instance(name)
+        except Unreadable:
+            continue
+        try:
+            info = os.fstat(fd)
+            head = os.pread(fd, LOG_LINE_LIMIT, 0) if info.st_size else b""
+        except OSError:
+            continue
+        finally:
+            os.close(fd)
+        if not head:
+            continue
+        line = head.split(b"\n", 1)[0].decode("utf-8", "replace")
+        record = {"role": role, "at": info.st_mtime_ns // 1_000_000, "kind": "runtime"}
+        # recordFatal writes "<RFC 3339 time> pid <n>: <reason>".
+        stamp, found, rest = line.partition(" pid ")
+        if found:
+            at = rfc3339_ms(stamp)
+            if at is not None:
+                record["at"] = at
+            reason = rest.partition(": ")[2]
+            if reason.startswith("handler panic"):
+                record["kind"] = "handler-panic"
+            elif " held for " in reason:
+                record["kind"] = "lock-stall"
+        records.append(record)
+    records.sort(key=lambda record: record["at"], reverse=True)
+    return records
+
+
+def bundle_directory(output):
+    """Open the directory the bundle is written to, and give its path.
+
+    <root>/diagnostics unless another is named. A missing one is created
+    for the owner only; an existing one is used as it is, and a symbolic
+    link is refused rather than followed.
+    """
+    if output is None:
+        parent, name = os.fspath(root), "diagnostics"
+    else:
+        if not output:
+            raise RuntimeError("--output needs a directory")
+        parent, name = os.path.split(os.path.abspath(output))
+        if not name:
+            raise RuntimeError("Choose a directory below / for the bundle")
+    folder = os.path.join(parent, name)
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        created = False
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent_fd)
+            created = True
+        except FileExistsError:
+            pass
+        kind = os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode
+        if stat.S_ISLNK(kind):
+            raise RuntimeError(f"{folder} is a symbolic link; the bundle is not written through it")
+        if not stat.S_ISDIR(kind):
+            raise RuntimeError(f"{folder} is not a directory")
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+    if created:
+        # Whatever the umask, a directory made here is the owner's alone.
+        os.fchmod(fd, 0o700)
+    return fd, folder
+
+
+def json_member(value):
+    return (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
+
+
+def write_bundle(folder_fd, manifest, members):
+    """Write the archive with a new name in the directory; return the name.
+
+    Every member is owner-only and carries no user or group name.
+    """
+    for attempt in range(3):
+        moment = int(time.time())
+        name = time.strftime("ez-code-diagnostics-%Y%m%dT%H%M%SZ.tar.gz", time.gmtime(moment))
+        try:
+            fd = os.open(
+                name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+                dir_fd=folder_fd,
+            )
+            break
+        except FileExistsError:
+            if attempt == 2:
+                raise RuntimeError(f"{name} already exists; run diagnose again") from None
+            # A bundle from this second is there: the next second gives a new name.
+            time.sleep(1.05 - time.time() % 1)
+    try:
+        with os.fdopen(fd, "wb") as raw:
+            # Whatever the umask, the bundle is the owner's alone.
+            os.fchmod(raw.fileno(), 0o600)
+            manifest["createdAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
+            contents = [("manifest.json", json_member(manifest)), *members]
+            with gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=moment) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                    for member, data in contents:
+                        info = tarfile.TarInfo(member)
+                        info.type = tarfile.REGTYPE
+                        info.size = len(data)
+                        info.mode = 0o600
+                        info.mtime = moment
+                        info.uid = info.gid = 0
+                        info.uname = info.gname = ""
+                        archive.addfile(info, io.BytesIO(data))
+            raw.flush()
+            os.fsync(raw.fileno())
+    except BaseException:
+        os.unlink(name, dir_fd=folder_fd)
+        raise
+    return name
+
+
+def diagnose(output=None):
+    """Write a diagnostics bundle that can be shared, and return its path."""
+    folder_fd, folder = bundle_directory(output)
+    try:
+        daemon = DaemonQuestions()
+        pseudonyms = Pseudonyms()
+        data, reasons, notes = {}, {}, {}
+        ipc, why = daemon.get("/ipc")
+        if ipc is None:
+            reasons["ipc.json"] = why
+        else:
+            data["ipc.json"] = {key: ipc[key] for key in ("version", "features", "epoch", "pid") if key in ipc}
+        features = ipc.get("features") if ipc is not None else None
+        if isinstance(features, list) and "diagnostics-v1" not in features:
+            reasons["diagnostics.json"] = "the running Daemon offers no diagnostics (no diagnostics-v1)"
+        else:
+            answer, why = daemon.get("/api/diagnostics")
+            if answer is None:
+                if ipc is not None and daemon.silent == "timed out":
+                    # GET /ipc takes no lock; a Daemon that answers it and
+                    # not this may be held up by its state lock.
+                    why += " (GET /ipc answered, so its state may be locked)"
+                reasons["diagnostics.json"] = why
+            else:
+                data["diagnostics.json"] = shareable_diagnostics(answer, pseudonyms)
+        data["release.json"] = release_state(lambda: daemon.get("/ipc/update/admission")[0])
+        try:
+            data["supervisor.json"] = supervisor_summary()
+        except Missing:
+            reasons["supervisor.json"] = "no supervisor.json: no supervisor has run in this instance"
+        except Unreadable as reason:
+            reasons["supervisor.json"] = f"supervisor.json is {reason}"
+        try:
+            boot = boot_id()
+        except OSError:
+            boot = None
+        data["processes.json"] = process_report(boot, pseudonyms)
+        sources = {}
+        events = recent_events(sources)
+        for event in events:
+            pseudonyms.add(event.get("provider"))
+            pseudonyms.add_session(event.get("session"))
+        notes["events.jsonl"] = f"events: {len(events)} (at most {EVENT_LIMIT})"
+        data["crashes.json"] = crash_records()
+        notes["crashes.json"] = f"crash records: {len(data['crashes.json'])}"
+        scrub = Scrub(pseudonyms)
+        members = []
+        for name in BUNDLE_MEMBERS[1:]:
+            if name == "events.jsonl":
+                lines = [json.dumps(scrub(event), ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n" for event in events]
+                members.append((name, "".join(lines).encode()))
+            elif name in data:
+                members.append((name, json_member(scrub(data[name]))))
+        manifest = {
+            "bundle": "ez-code diagnostics",
+            "format": 1,
+            "toolVersion": tool_version(),
+            "createdAt": None,
+            "requests": daemon.requests,
+            "members": {
+                name: {"included": False, "reason": reasons[name]}
+                if name in reasons
+                else {"included": True, **({"note": notes[name]} if name in notes else {})}
+                for name in BUNDLE_MEMBERS
+            },
+            "logs": {name: sources[name] for name in EVENT_LOGS if name in sources},
+            "replaced": (
+                f"Provider IDs replaced: {len(pseudonyms.names)}, shown as provider-1, provider-2, ...; "
+                "the instance root appears as <root> and the home directory as ~."
+            ),
+        }
+        name = write_bundle(folder_fd, scrub(manifest), members)
+    finally:
+        os.close(folder_fd)
+    for member in BUNDLE_MEMBERS:
+        if member in reasons:
+            print(f"{member} left out: {reasons[member]}")
+    path = os.path.join(folder, name)
+    print(path)
+    return path
+
+
 def provider_control(args):
     providers = daemon_json("/api/state", timeout=5)["providers"]
     if args.action == "list":
@@ -728,6 +1586,8 @@ def main():
         commands.add_parser(name)
     commands.add_parser("supervise", help="keep the roles the operator started running")
     commands.add_parser("supervisor-unit", help="copy the control scripts into the instance and print a systemd user unit")
+    diagnose_cmd = commands.add_parser("diagnose", help="write a diagnostics bundle to share, without keys, account names, paths or prompt text")
+    diagnose_cmd.add_argument("--output", metavar="DIR", help="directory for the bundle (default: <instance root>/diagnostics)")
     access_cmd = commands.add_parser("access", help="select localhost or optional Tailscale HTTPS")
     access_cmd.add_argument("mode", choices=("local", "tailscale"))
     provider = commands.add_parser(
@@ -774,14 +1634,25 @@ def main():
         except (OSError, RuntimeError, EOFError) as error:
             parser.exit(1, f"{error}\n")
         return
-    if command in ("supervise", "supervisor-unit") and not root.is_dir():
-        # Neither creates an instance: release install wants an empty root.
+    if command in ("supervise", "supervisor-unit", "diagnose") and not root.is_dir():
+        # None creates an instance: release install wants an empty root.
+        parser.exit(1, f"There is no instance in {root}\n")
+    if command == "diagnose" and not any(
+        os.path.lexists(root / name) for name in (*DIAGNOSE_READABLE, "daemon.sock", "access.json")
+    ):
+        # Nothing to report, and a bundle directory in an empty root would
+        # keep release install from using it.
         parser.exit(1, f"There is no instance in {root}\n")
     root.mkdir(parents=True, exist_ok=True)
     if command == "supervise":
         # Takes the control lock itself, one look at a time, and never waits
         # for it: a command that holds it owns the processes meanwhile.
         supervise()
+        return
+    if command == "diagnose":
+        # Reads only and never waits for the control lock: a command that is
+        # stuck holding it is when a bundle is wanted.
+        diagnose(args.output)
         return
     lock = (root / "control.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX)

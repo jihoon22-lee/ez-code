@@ -216,4 +216,12 @@ describe("the screen to restore", () => {
     expect(s.draftProjectId).toBeUndefined();
     expect(sanitizePersistedUI({ mainView: "usage", layout: tabs }).mainView).toBe("overview");
   });
+
+  it("starts on 전체 프로젝트 for a screen only a newer web knows, such as 진단", () => {
+    // A web rolled back from v0.8 may find the newer screen's name stored.
+    for (const mainView of ["diagnostics", "providers", "collection", "something-later"]) {
+      expect(sanitizePersistedUI({ mainView, layout: tabs }).mainView, mainView).toBe("overview");
+    }
+    expect(migratePersistedUI({ mainView: "diagnostics", layout: tabs }, 0).mainView).toBe("overview");
+  });
 });

@@ -12,6 +12,7 @@ import (
 // Native has no total; it is the sum of the five token counts.
 type usageRecord struct {
 	Message   string
+	Parent    string // the user message it answers, when Native says
 	Model     string
 	Variant   string
 	Agent     string
@@ -35,6 +36,11 @@ type usageLedger struct {
 	forks map[string]usageFork
 	wake  chan struct{}
 	reads chan struct{}
+	// onSave, when set, is told that rows were written (the exporter).
+	onSave func()
+	// onUnreadable, when set, is told of a session whose reads have just
+	// failed usageUnreadableAfter times in a row.
+	onUnreadable func(key string)
 }
 
 type usageProgress struct {
@@ -109,6 +115,20 @@ func initUsageLedger(db *sql.DB) (*usageLedger, error) {
 			}
 		}
 	}
+	// v0.8.0: the user message a response answers, which names its turn in
+	// exported traces; and an index for the exporter's "completed since".
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM pragma_table_info('usage_ledger') WHERE name='parent_message'").Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		if _, err := db.Exec("ALTER TABLE usage_ledger ADD COLUMN parent_message TEXT NOT NULL DEFAULT ''"); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_usage_ledger_completed ON usage_ledger(completed)"); err != nil {
+		return nil, err
+	}
 	return &usageLedger{db: db, ctx: context.Background(), dirty: map[string]bool{}, failed: map[string]usageFailure{}, forks: map[string]usageFork{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
 }
 
@@ -151,15 +171,20 @@ func (l *usageLedger) retryLater(key string, now time.Time) bool {
 
 func (l *usageLedger) noteResult(key string, err error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if err == nil {
 		delete(l.failed, key)
+		l.mu.Unlock()
 		return
 	}
 	f := l.failed[key]
 	f.count++
 	f.until = time.Now().Add(min(usageRetryMax, usageRetryBase<<min(f.count-1, 20)))
 	l.failed[key] = f
+	unreadable := l.onUnreadable
+	l.mu.Unlock()
+	if f.count == usageUnreadableAfter && unreadable != nil {
+		unreadable(key)
+	}
 }
 
 // unreadable lists sessions whose reads keep failing.
@@ -202,18 +227,42 @@ func nativeUsageRecord(item obj) (usageRecord, bool) {
 		model = str(item["providerID"]) + "/" + str(item["modelID"])
 	}
 	return usageRecord{
-		Message: id, Model: model, Variant: str(object(item["model"])["variant"]), Agent: str(item["agent"]),
+		Message: id, Parent: nativeParentMessage(item), Model: model, Variant: str(object(item["model"])["variant"]), Agent: str(item["agent"]),
 		Created: int64(created), Completed: int64(completed), messageUsage: usage,
 	}, true
 }
 
+// nativeParentMessage is the user message an assistant message answers,
+// when Native names it. The V2 messages of 2.2.5 and 2.4.3 do not;
+// nativeUsageRecords takes it from the order of the history instead.
+func nativeParentMessage(item obj) string {
+	if parent := str(item["parentID"]); historyMessageID(parent) {
+		return parent
+	}
+	return ""
+}
+
+// nativeUsageRecords reads a page of history in its order, oldest first. An
+// assistant message answers the user message before it on the page; one
+// whose user message is on an earlier page is left without (and a row that
+// has one keeps it).
 func nativeUsageRecords(items []obj) []usageRecord {
 	out := make([]usageRecord, 0, len(items))
 	positions := map[string]int{}
+	turn := ""
 	for _, item := range items {
+		if str(item["type"]) == "user" || str(item["role"]) == "user" {
+			if id := str(item["id"]); historyMessageID(id) {
+				turn = id
+			}
+			continue
+		}
 		record, ok := nativeUsageRecord(item)
 		if !ok {
 			continue
+		}
+		if record.Parent == "" {
+			record.Parent = turn
 		}
 		if i, found := positions[record.Message]; found {
 			out[i] = record
@@ -280,15 +329,16 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 			continue
 		}
 		_, err = tx.Exec(`INSERT INTO usage_ledger(session,message_id,project,workspace,provider,native,parent_native,
-			model,variant,agent,created,completed,input,output,reasoning,cache_read,cache_write,cost)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
+			model,variant,agent,created,completed,input,output,reasoning,cache_read,cache_write,cost,parent_message)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
 			project=excluded.project,workspace=excluded.workspace,provider=excluded.provider,native=excluded.native,
 			parent_native=excluded.parent_native,model=excluded.model,variant=excluded.variant,agent=excluded.agent,
 			created=excluded.created,completed=excluded.completed,input=excluded.input,output=excluded.output,
-			reasoning=excluded.reasoning,cache_read=excluded.cache_read,cache_write=excluded.cache_write,cost=excluded.cost
+			reasoning=excluded.reasoning,cache_read=excluded.cache_read,cache_write=excluded.cache_write,cost=excluded.cost,
+			parent_message=CASE WHEN excluded.parent_message<>'' THEN excluded.parent_message ELSE usage_ledger.parent_message END
 			WHERE usage_ledger.completed=0 OR excluded.completed>0`,
 			row.Key, r.Message, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative,
-			r.Model, r.Variant, r.Agent, r.Created, r.Completed, r.Input, r.Output, r.Reasoning, r.CacheRead, r.CacheWrite, r.Cost)
+			r.Model, r.Variant, r.Agent, r.Created, r.Completed, r.Input, r.Output, r.Reasoning, r.CacheRead, r.CacheWrite, r.Cost, r.Parent)
 		if err != nil {
 			return err
 		}
@@ -312,6 +362,9 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if l.onSave != nil && len(records) > 0 {
+		l.onSave()
 	}
 	if progress != nil && progress.Fork.Known {
 		l.mu.Lock()

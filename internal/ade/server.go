@@ -217,7 +217,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("daemon already running")
 	}
-	startCrashRecord()
+	crashed := startCrashRecord()
 	// Before anything is started: a Daemon that was killed may have left its
 	// Providers running on the profiles this one is about to use.
 	ctx = withNativeRecords(ctx, openNativeRecords(Root()))
@@ -232,6 +232,21 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	s := newState()
 	s.lifetime = ctx
+	s.startedAt = time.Now().UnixMilli()
+	runningDaemon.Store(s)
+	defer runningDaemon.CompareAndSwap(s, nil)
+	if crashed {
+		kind := "런타임 오류"
+		if record, ok := readCrashRecord(filepath.Join(Root(), "daemon-crash.log.1"), "daemon"); ok {
+			switch record.Kind {
+			case "handler-panic":
+				kind = "요청 처리 중 panic"
+			case "lock-stall":
+				kind = "상태 잠금 정체"
+			}
+		}
+		s.note("error", "daemon.crashed", diagEvent{Message: "이전 Daemon이 비정상 종료됐습니다 (" + kind + "). 기록: daemon-crash.log.1"})
+	}
 	defer s.terminals.closeAll()
 	demoDir := ""
 	if testModel {
@@ -269,6 +284,13 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	if s.usage != nil {
 		s.usage.ctx = ctx
+	}
+	if s.telemetry, err = openTelemetry(Root(), releaseVersion(), registry.db, s.note); err != nil {
+		return err
+	}
+	s.usage.onSave = s.telemetry.poke
+	s.usage.onUnreadable = func(key string) {
+		s.note("warn", "usage.unreadable", diagEvent{Session: key, Message: fmt.Sprintf("세션의 사용량을 %d번 연속 읽지 못했습니다. 간격을 늘려 계속 다시 시도합니다.", usageUnreadableAfter)})
 	}
 	if ww, err := newWorkspaceWatcher(s); err == nil {
 		s.watcher = ww
@@ -355,6 +377,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.surfaces.routes(mux)
 	s.insightRoutes(mux)
 	s.usageRoutes(mux)
+	s.diagnosticsRoutes(mux)
+	s.telemetry.routes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
 	s.fileRoutes(mux)
@@ -677,6 +701,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.drainQueue(ctx) })
 	s.background.Go(func() { s.backfillMessages(ctx) })
 	s.background.Go(func() { s.backfillUsage(ctx) })
+	s.background.Go(func() { s.telemetry.run(ctx) })
+	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
 	// rather than leaving it answering only GET /ipc (see watchLock).
 	watchdog := make(chan struct{})
@@ -948,6 +974,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 
 func nativeError(w http.ResponseWriter, err error) {
 	log.Printf("native API: %v", err)
+	noteNativeFailure(err)
 	status, detail := nativeErrorDetail(err)
 	if detail != "" {
 		code := http.StatusBadGateway

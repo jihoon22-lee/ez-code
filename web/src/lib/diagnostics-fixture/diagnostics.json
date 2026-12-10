@@ -1,0 +1,111 @@
+{
+  "activity": {
+    "attention": {
+      "permissions": 0,
+      "questions": 0
+    },
+    "jobs": 0,
+    "queue": {},
+    "sessions": {},
+    "surfaceInput": false,
+    "terminals": 0
+  },
+  "crashes": [
+    {
+      "at": 1796905299696,
+      "kind": "lock-stall",
+      "role": "daemon"
+    }
+  ],
+  "daemon": {
+    "goVersion": "go1.27.4",
+    "isolated": true,
+    "pid": 1906233,
+    "startedAt": 1796901699696,
+    "version": "development"
+  },
+  "events": [
+    {
+      "at": 1796912499696,
+      "code": "native.request",
+      "level": "error",
+      "message": "Provider 요청이 실패했습니다: POST /api/session/{}/message (HTTP 500)",
+      "provider": "provider-v2",
+      "status": 500
+    },
+    {
+      "at": 1796912499696,
+      "code": "receipt.unconfirmed",
+      "level": "warn",
+      "message": "프롬프트 전달을 확인하지 못했습니다.",
+      "provider": "provider-v2",
+      "session": "provider-v2~ses_abc"
+    },
+    {
+      "at": 1796912499696,
+      "code": "provider.restart",
+      "level": "info",
+      "message": "4s 뒤 다시 시작합니다 (10분 안 2번째).",
+      "provider": "provider-v2-225"
+    },
+    {
+      "at": 1796912499696,
+      "code": "provider.ended",
+      "level": "warn",
+      "message": "Provider가 예기치 않게 종료되었습니다.",
+      "provider": "provider-v2-225"
+    }
+  ],
+  "generatedAt": 1796912499697,
+  "providers": [
+    {
+      "catalogState": "empty",
+      "health": {
+        "api": true,
+        "process": true,
+        "stream": true
+      },
+      "id": "provider-v2",
+      "lastSeen": 1796912497696,
+      "lifecycle": "running",
+      "restarts": 1,
+      "version": "2.4.3"
+    },
+    {
+      "catalogState": "unavailable",
+      "health": {
+        "api": false,
+        "process": false,
+        "stream": false
+      },
+      "id": "provider-v2-225",
+      "lastSeen": 1796912459696,
+      "lifecycle": "restarting",
+      "nextRestartAt": 1796912503696,
+      "restarts": 2,
+      "version": "2.2.5"
+    }
+  ],
+  "supervisor": {
+    "daemonAnswers": true,
+    "roles": {
+      "daemon": "running",
+      "gateway": "running"
+    },
+    "updated": 1796912499500
+  },
+  "telemetry": {
+    "configured": true,
+    "enabled": true,
+    "experimental": true,
+    "exported": 42,
+    "headerCount": 1,
+    "lastError": "수신기에 연결하지 못했습니다.",
+    "lastErrorAt": 1796912494696,
+    "lastExportAt": 1796912469696,
+    "pending": 0,
+    "rejected": 0,
+    "retryAt": 1796912509696,
+    "since": 1796908899696
+  }
+}

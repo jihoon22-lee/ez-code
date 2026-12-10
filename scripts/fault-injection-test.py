@@ -2,10 +2,13 @@
 """Inject model and Native faults on two pinned V2 servers and follow each prompt receipt."""
 
 import contextlib
+import io
 import json
 import os
 import secrets
 import sqlite3
+import subprocess
+import tarfile
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -18,6 +21,16 @@ RUNNING = ("running", "busy", "retry", "queued")
 TERMINAL = ("succeeded", "failed", "interrupted")
 PROMPT_PATH = "^/api/session/[^/]+/prompt$"
 RETRY_EVENT = "session.retry.scheduled"
+
+# Text that only reaches ez-code from outside: a prompt, a key in a Native
+# error, an account name, and a collector path that names a tenant. The
+# diagnostics bundle may hold none of it.
+TAG = secrets.token_hex(4)
+SECRET_PROMPT = f"PROMPT-SENTINEL-{TAG} please refactor the billing module"
+SECRET_KEY = "sk-faults" + secrets.token_hex(12)
+SECRET_ACCOUNT = f"someone.{TAG}@example.com"
+SECRET_TENANT = f"acme-tenant-{TAG}"
+COLLECTOR = f"http://127.0.0.1:9/{SECRET_TENANT}/v1/traces"
 
 
 def model_requests():
@@ -43,6 +56,126 @@ def stored_status(request_id):
 def event_types(provider):
     query = urlencode({"provider": provider["id"]})
     return api("/ipc/test-model/native-event-samples?" + query)["types"]
+
+
+def telemetry(enabled, value=None):
+    header = {"name": "Authorization"}
+    if value is not None:
+        header["value"] = value
+    return api("/api/telemetry", {"enabled": enabled, "endpoint": COLLECTOR, "headers": [header]}, method="PUT")
+
+
+def diagnostic_events():
+    return api("/api/diagnostics")["events"]
+
+
+def log_events(role):
+    """The diagnostic event lines of a role's log. Other lines are skipped."""
+    found = []
+    for name in (role + ".log.1", role + ".log"):
+        path = ROOT / name
+        if not path.exists():
+            continue
+        for line in path.read_text(errors="replace").splitlines():
+            if not line.startswith("{"):
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict) and "event" in item:
+                found.append(item)
+    return found
+
+
+def secrets_in(text, provider_ids):
+    words = [SECRET_PROMPT, "PROMPT-SENTINEL", SECRET_KEY, SECRET_ACCOUNT, SECRET_TENANT, str(Path.home()), str(ROOT)]
+    return [w for w in words + list(provider_ids) if w in text]
+
+
+def check_diagnostics(providers):
+    """Injected faults show with their reasons in the log, the API and the bundle; outside text does not.
+
+    The scans for outside text run first, so that a change of wording or
+    level elsewhere can never hide a leak.
+    """
+    ids = [p["id"] for p in providers]
+    wanted = {(p["id"], "native.request") for p in providers} | {("", "telemetry.export")}
+
+    def shown():
+        events = diagnostic_events()
+        seen = {(e.get("provider", ""), e["code"]) for e in events}
+        return events if wanted <= seen else None
+
+    events = wait_until(shown, timeout=60, message="the injected faults did not reach the diagnostics events")
+    report = api("/api/diagnostics")
+    leaked = secrets_in(json.dumps(report, ensure_ascii=False), [])
+    assert not leaked, f"GET /api/diagnostics holds {leaked}"
+    lines = log_events("daemon") + log_events("gateway")
+    leaked = secrets_in(json.dumps(lines, ensure_ascii=False), [])
+    assert not leaked, f"event lines of the role logs hold {leaked}"
+
+    # The bundle, read member by member after unpacking.
+    out = ROOT / "diagnose-out"
+    done = subprocess.run(
+        [str(Path(__file__).with_name("dev")), "diagnose", "--output", str(out)],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert done.returncode == 0, (done.returncode, done.stdout, done.stderr)
+    bundle = Path(done.stdout.strip().splitlines()[-1])
+    assert bundle.parent == out and bundle.stat().st_mode & 0o777 == 0o600, bundle
+    members = {}
+    with tarfile.open(bundle, "r:gz") as archive:
+        for member in archive.getmembers():
+            assert member.isfile() and not member.uname and not member.gname, member.name
+            members[member.name] = archive.extractfile(member).read().decode()
+    for name in ("manifest.json", "diagnostics.json", "events.jsonl"):
+        assert name in members, (name, sorted(members))
+    for name, text in members.items():
+        leaked = secrets_in(text, ids)
+        assert not leaked, f"{name} in the bundle holds {leaked}"
+    # The scan finds the same text where it really is, so its silence above means something.
+    sources = {
+        "the prompt in a transcript": (SECRET_PROMPT, RECORDED["transcript"]),
+        "the account in the Native error the client saw": (SECRET_ACCOUNT, RECORDED["error"]),
+        "the key in the collector settings": (SECRET_KEY, (ROOT / "telemetry.json").read_text()),
+        "the tenant in the collector address": (SECRET_TENANT, json.dumps(api("/api/telemetry"))),
+        "a Provider ID in the API": (ids[0], json.dumps(report, ensure_ascii=False)),
+    }
+    for what, (word, text) in sources.items():
+        assert word in secrets_in(text, ids), f"the scan does not find {what}"
+    print(f"diagnostics API, log event lines and bundle ({len(members)} members): no prompt, key, account, tenant, path or Provider ID", flush=True)
+
+    # Each fault with its reason, in the API and in the Daemon's log.
+    picked = []
+    for provider_id, code in sorted(wanted):
+        event = next(e for e in events if e["code"] == code and e.get("provider", "") == provider_id)
+        if code == "native.request":
+            assert event["status"] == 500 and event["level"] == "error", event
+            assert event["message"] == "Provider 요청이 실패했습니다: POST /api/session (HTTP 500)", event
+        else:
+            assert event["message"] == "사용량 내보내기: 수신기에 연결하지 못했습니다.", event
+        picked.append({"code": code, "message": event["message"]})
+    telemetry = report["telemetry"]
+    assert telemetry["lastError"] == "수신기에 연결하지 못했습니다.", telemetry
+    assert telemetry["configured"] is True and telemetry["headerCount"] == 1, telemetry
+    assert "endpoint" not in telemetry and "headers" not in telemetry, telemetry
+    daemon_lines = log_events("daemon")
+    for provider_id, code in wanted:
+        assert any(
+            line["event"] == code and line.get("provider", "") == provider_id and line.get("msg") in [p["message"] for p in picked]
+            for line in daemon_lines
+        ), (provider_id, code, [line for line in daemon_lines if line["event"] == code])
+    bundled = [json.loads(line) for line in members["events.jsonl"].splitlines() if line]
+    assert {e["event"] for e in bundled} >= {"native.request", "telemetry.export"}, bundled
+    print("each injected fault is an event with its reason in the API, daemon.log and the bundle", flush=True)
+
+    (ROOT / "diagnostics-browser.json").write_text(
+        json.dumps({"events": picked, "absent": [SECRET_PROMPT, SECRET_KEY, SECRET_ACCOUNT]}, ensure_ascii=False)
+    )
+
+
+RECORDED = {"transcript": "", "error": ""}
 
 
 def main():
@@ -361,7 +494,50 @@ def main():
             flush=True,
         )
 
-        # 8. The Native event types this provider sent since the Daemon started.
+        # 8. A Native error whose answer holds outside text, and a prompt that
+        # holds it, while usage is sent to a collector that does not answer.
+        code, detail = daemon_request(
+            "/ipc/test-model/native-faults",
+            {
+                "provider": provider["id"],
+                "method": "POST",
+                "path": "^/api/session$",
+                "mode": "reject",
+                "status": 500,
+                "body": json.dumps({"error": {"message": f"{SECRET_PROMPT} {SECRET_KEY} {SECRET_ACCOUNT}"}}),
+            },
+        )
+        assert code == 204, (version, code, detail)
+        try:
+            code, detail = daemon_request(
+                "/api/sessions",
+                {
+                    "project": project["id"],
+                    "workspace": workspace,
+                    "provider": provider["id"],
+                    "model": "demo/demo",
+                    "agent": "build",
+                    "title": "Fault diagnostics",
+                },
+            )
+        finally:
+            clear_faults()
+        assert code == 502 and SECRET_ACCOUNT in detail.decode(), (version, code, detail)
+        RECORDED["error"] += detail.decode()
+        if not api("/api/telemetry")["enabled"]:
+            telemetry(True, "Bearer " + SECRET_KEY)
+        path = fresh("diagnostics")
+        receipt, _ = post(path, body(SECRET_PROMPT))
+        assert receipt["status"] == "accepted", (version, receipt)
+        wait_until(
+            lambda: REPLY in transcript(path) and ended(path),
+            timeout=60,
+            message=f"{version}: the turn with the prompt sentinel did not settle",
+        )
+        RECORDED["transcript"] += transcript(path)
+        print(f"{version}: a Native error with outside text and a prompt sentinel were sent", flush=True)
+
+        # 9. The Native event types this provider sent since the Daemon started.
         types = event_types(provider)
         print(f"{version} native event types: " + ", ".join(sorted(types)), flush=True)
         target = os.environ.get("EZ_FAULT_EVENT_SAMPLES")
@@ -370,6 +546,14 @@ def main():
                 json.dumps(types, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
             )
 
+    try:
+        check_diagnostics(providers)
+    except BaseException:
+        if api("/api/telemetry")["enabled"]:
+            telemetry(False)
+        raise
+    # The export stays on with usage it could not send: the browser step
+    # (diagnostics-live.pw.ts) sees it fail again after saving, then turns it off.
     print("Fault injection reached both pinned providers.", flush=True)
 
 

@@ -193,10 +193,25 @@ func (c *providerControl) readLaunchConfig() (Config, error) {
 	}
 	return next, nil
 }
+
+// providerStartProblems are the events of a Provider that did not start, in
+// ez-code's words: the published problem can end with the Provider's own
+// last output line, which an event never carries.
+var providerStartProblems = map[string]string{
+	"provider.config":        "Provider 설정을 읽지 못해 시작하지 않았습니다.",
+	"provider.start":         "OpenCode를 시작하지 못했습니다. Provider 관리 화면의 진단 로그를 확인하세요.",
+	"provider.start.missing": "실행 파일 또는 프로필 설정 파일을 찾을 수 없어 시작하지 못했습니다.",
+	"provider.start.exited":  "OpenCode가 준비 중 종료되었습니다.",
+	"provider.catalog":       "Native 모델·Agent 목록을 조회하지 못해 시작을 마치지 못했습니다.",
+}
+
 func (s *State) launch(ctx context.Context, c *providerControl, workspace, model string) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	cfg := c.config
-	fail := func(p *Provider, msg string) error {
+	fail := func(p *Provider, code, msg string) error {
+		// Ended from outside (the Daemon stopping): the start was given up,
+		// the Provider did not fail. Read before cancel, which ends runCtx.
+		stopping := ctx.Err() != nil
 		cancel()
 		if p != nil {
 			<-p.exited
@@ -210,15 +225,18 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		}
 		s.mu.Unlock()
 		s.publish(c, inactiveProvider(cfg), phase, msg, Health{})
+		if code != "" && !stopping {
+			s.note("error", code, diagEvent{Provider: cfg.ID, Message: providerStartProblems[code]})
+		}
 		return errors.New(msg)
 	}
 	if c.invalid != "" {
-		return fail(nil, c.invalid)
+		return fail(nil, "provider.config", c.invalid)
 	}
 	var err error
 	cfg, err = c.readLaunchConfig()
 	if err != nil {
-		return fail(nil, err.Error())
+		return fail(nil, "provider.config", err.Error())
 	}
 	if c.logs == nil {
 		c.logs = newNativeLogBuffer()
@@ -226,13 +244,13 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	p, err := startProviderWithLogs(runCtx, cfg, workspace, model, s.surfaces, c.logs)
 	if err != nil {
 		_, _ = c.logs.Write([]byte("[ez-code] provider start error: " + sanitizeSecrets(err.Error()) + "\n"))
-		msg := "OpenCode를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요."
+		msg, code := "OpenCode를 시작할 수 없습니다. 실행 파일, 프로필 설정과 버전을 확인하세요.", "provider.start"
 		if errors.Is(err, os.ErrNotExist) {
-			msg = "실행 파일 또는 프로필 설정 파일을 찾을 수 없습니다."
+			msg, code = "실행 파일 또는 프로필 설정 파일을 찾을 수 없습니다.", "provider.start.missing"
 		} else if detail := c.logs.LastLine(); detail != "" {
 			msg = msg + " (" + detail + ")"
 		}
-		return fail(nil, msg)
+		return fail(nil, code, msg)
 	}
 	ready, finish := context.WithTimeout(runCtx, 40*time.Second)
 	// V2 may report an empty catalog before applying the profile. Custom
@@ -247,10 +265,10 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		select {
 		case <-ready.Done():
 			finish()
-			return fail(p, "Native 모델·Agent 목록을 조회하지 못했습니다.")
+			return fail(p, "provider.catalog", "Native 모델·Agent 목록을 조회하지 못했습니다.")
 		case <-p.exited:
 			finish()
-			return fail(p, "OpenCode가 준비 중 종료되었습니다.")
+			return fail(p, "provider.start.exited", "OpenCode가 준비 중 종료되었습니다.")
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -263,16 +281,16 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	// workspace can be reconciled later without taking healthy workspaces down.
 	_ = s.reconcile(runCtx, p)
 	if runCtx.Err() != nil {
-		return fail(p, "Provider 시작이 중단되었습니다.")
+		return fail(p, "", "Provider 시작이 중단되었습니다.")
 	}
 	c.cancel = cancel
 	c.done = make(chan struct{})
 	done := c.done
 	s.publish(c, p, "running", "", Health{Process: true, API: true})
 	go func() {
-		cause := "OpenCode가 예기치 않게 종료되었습니다."
+		cause, code := "OpenCode가 예기치 않게 종료되었습니다.", "provider.ended"
 		if s.monitor(runCtx, p) {
-			cause = "OpenCode가 응답하지 않아 종료했습니다."
+			cause, code = "OpenCode가 응답하지 않아 종료했습니다.", "provider.hung"
 		}
 		s.mu.Lock()
 		// A stop or restart by the user cancels runCtx, or has already
@@ -280,6 +298,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		unexpected := runCtx.Err() == nil && s.providers[p.ID] == p && c.lifecycle == "running"
 		gen := c.restartGen
 		if unexpected {
+			s.note("warn", code, diagEvent{Provider: p.ID, Message: cause})
 			// "restarting" right away, so that nothing (an update check
 			// included) sees this Provider settled while it is down.
 			c.lifecycle, c.problem = "failed", cause

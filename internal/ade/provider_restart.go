@@ -118,12 +118,19 @@ func (s *State) planRestart(ctx context.Context, c *providerControl, gen uint64,
 	case err != nil || stopped || !s.restartAllowed(ctx, c):
 		c.autoRestart = false
 		c.lifecycle, c.problem = "failed", cause
+		reason := "자동 재시작 대상이 아니어서 다시 시작하지 않습니다."
+		if stopped {
+			reason = "사용자가 중지한 Provider라 다시 시작하지 않습니다."
+		}
+		s.note("info", "provider.restart.off", diagEvent{Provider: cfg.ID, Message: reason})
 	case n >= providerRestartLimit:
 		c.autoRestart = false
 		c.lifecycle = "failed"
 		c.problem = fmt.Sprintf("%d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요. (%s)", int(providerRestartWindow.Minutes()), n, cause)
+		s.note("error", "provider.restart.limit", diagEvent{Provider: cfg.ID, Message: fmt.Sprintf("%d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다.", int(providerRestartWindow.Minutes()), n)})
 	default:
 		delay := restartDelay(n)
+		s.note("info", "provider.restart", diagEvent{Provider: cfg.ID, Message: fmt.Sprintf("%s 뒤 다시 시작합니다 (%d분 안 %d번째).", delay.Round(time.Millisecond), int(providerRestartWindow.Minutes()), n+1)})
 		c.autoRestart = true
 		c.lifecycle, c.problem = "restarting", cause
 		c.nextRestart = now.Add(delay)

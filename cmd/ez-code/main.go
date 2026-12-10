@@ -30,9 +30,11 @@ func main() {
 	case len(os.Args) == 2 && os.Args[1] == "check-ipc":
 		err = ade.CheckIPC(ctx)
 	case len(os.Args) == 2 && os.Args[1] == "daemon":
+		ade.SetupRoleLogging("daemon")
 		ade.RecordCrashes("daemon")
 		err = ade.Daemon(ctx)
 	case len(os.Args) == 3 && os.Args[1] == "gateway":
+		ade.SetupRoleLogging("gateway")
 		ade.RecordCrashes("gateway")
 		err = ade.Gateway(ctx, os.Args[2])
 	default:

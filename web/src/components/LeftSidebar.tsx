@@ -15,9 +15,11 @@ import {
   Plus,
   Search,
   Settings2,
+  Stethoscope,
   X,
 } from "lucide-react";
 import { copyText } from "../lib/clipboard";
+import { hasDiagnostics } from "../lib/diagnostics-features";
 import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock } from "../lib/menus/project-menus";
 import { buildSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
 import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
@@ -69,6 +71,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
   const attention = useAppStore((s) => s.attention);
+  const diagnostics = useAppStore((s) => hasDiagnostics(s.features));
 
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
@@ -82,6 +85,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const openOverview = useUI((s) => s.openOverview);
   const openCollection = useUI((s) => s.openCollection);
   const openUsage = useUI((s) => s.openUsage);
+  const openDiagnostics = useUI((s) => s.openDiagnostics);
   const openSession = useUI((s) => s.openSession);
   const setSidebarQuery = useUI((s) => s.setSidebarQuery);
   const setSidebarFilter = useUI((s) => s.setSidebarFilter);
@@ -409,6 +413,10 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           onClick={() => openCollection("pinned")}
         />
         <NavButton active={mainView === "usage"} icon={<BarChart3 size={14} />} label="사용량" onClick={openUsage} />
+        {/* A Daemon from before diagnostics has no screen to open. */}
+        {diagnostics && (
+          <NavButton active={mainView === "diagnostics"} icon={<Stethoscope size={14} />} label="진단" onClick={openDiagnostics} />
+        )}
       </nav>
 
       {/* Compact Project Header + Search + Active/Archived Toggle */}

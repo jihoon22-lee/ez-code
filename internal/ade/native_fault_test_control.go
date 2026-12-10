@@ -93,6 +93,7 @@ type nativeFaultRule struct {
 	provider, method, path, mode string
 	pattern                      *regexp.Regexp
 	status                       int
+	body                         string // replaces the fixed answer of reject and replace
 	delay                        time.Duration
 	remaining, hits              int
 }
@@ -144,7 +145,7 @@ func (t *nativeFaultTransport) RoundTrip(req *http.Request) (*http.Response, err
 		if req.Body != nil {
 			req.Body.Close()
 		}
-		return nativeFaultResponse(req, rule.status), nil
+		return nativeFaultResponse(req, rule.status, rule.body), nil
 	case nativeFaultDelay:
 		timer := time.NewTimer(rule.delay)
 		defer timer.Stop()
@@ -167,13 +168,15 @@ func (t *nativeFaultTransport) RoundTrip(req *http.Request) (*http.Response, err
 	_, _ = io.Copy(io.Discard, response.Body)
 	response.Body.Close()
 	if rule.mode == nativeFaultReplace {
-		return nativeFaultResponse(req, rule.status), nil
+		return nativeFaultResponse(req, rule.status, rule.body), nil
 	}
 	return nil, errors.New("fixture fault: connection lost after Native answered")
 }
 
-func nativeFaultResponse(req *http.Request, status int) *http.Response {
-	const body = `{"error":"fixture fault"}`
+func nativeFaultResponse(req *http.Request, status int, body string) *http.Response {
+	if body == "" {
+		body = `{"error":"fixture fault"}`
+	}
 	return &http.Response{
 		Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), StatusCode: status,
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
@@ -194,6 +197,7 @@ func (c *nativeFaultControl) arm(w http.ResponseWriter, r *http.Request, known f
 		Count    int    `json:"count"`
 		Status   int    `json:"status"`
 		DelayMs  int    `json:"delayMs"`
+		Body     string `json:"body"`
 	}
 	if !input(w, r, &in) {
 		return
@@ -238,8 +242,16 @@ func (c *nativeFaultControl) arm(w http.ResponseWriter, r *http.Request, known f
 			invalid("delayMs applies only to delay")
 			return
 		}
-		rule.status = in.Status
+		if len(in.Body) > 4096 {
+			invalid("body is limited to 4096 bytes")
+			return
+		}
+		rule.status, rule.body = in.Status, in.Body
 	case nativeFaultLose, nativeFaultDelay:
+		if in.Body != "" {
+			invalid("body applies only to reject and replace")
+			return
+		}
 		if in.Status != 0 {
 			invalid("status applies only to reject and replace")
 			return

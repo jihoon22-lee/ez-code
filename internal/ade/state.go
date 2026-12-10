@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -117,6 +118,13 @@ type State struct {
 
 	// providersClosing is set under mu once the Daemon stops its Providers.
 	providersClosing bool
+
+	// diag holds the latest diagnostics events (see note). It has its own lock.
+	diag diagEvents
+	// telemetry sends usage as OpenTelemetry spans when the user turns it on.
+	telemetry *telemetry
+	// startedAt is when this Daemon process began serving, in ms.
+	startedAt int64
 }
 
 func newState() *State {
@@ -201,6 +209,31 @@ func (s *State) emit(key, kind string, data any) {
 		s.broker.publish(entry, currentEpoch)
 	}
 }
+
+var nativeErrorName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{0,63}$`)
+
+// nativeFailureKind reads the kind of error a failed run reports: Native's
+// error class name and an HTTP status, never its message, which can repeat
+// the prompt or a path.
+func nativeFailureKind(data obj) (string, int) {
+	failure := object(data["error"])
+	name := str(failure["name"])
+	if name == "" {
+		name = str(failure["type"])
+	}
+	if !nativeErrorName.MatchString(name) {
+		name = ""
+	}
+	code := 0
+	for _, value := range []any{object(failure["data"])["statusCode"], failure["statusCode"]} {
+		if n, ok := value.(float64); ok && n >= 100 && n <= 599 && n == float64(int(n)) {
+			code = int(n)
+			break
+		}
+	}
+	return name, code
+}
+
 func (s *State) summaries() []Session {
 	all := make([]Session, 0, len(s.sessions))
 	for _, session := range s.sessions {
@@ -772,6 +805,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			case !resync:
 			case owed >= resyncRetries:
 				log.Printf("provider %s: state announced as resynced although part of it could not be read: %v", p.ID, err)
+				s.note("warn", "provider.resync", diagEvent{Provider: p.ID, Message: "이벤트 연결이 끊긴 뒤 상태를 다시 읽었지만 일부를 읽지 못했습니다."})
 				owed, announce = 0, true
 			default:
 				retryAt = time.Now().Add(s.resyncRetryDelay << owed)
@@ -1020,6 +1054,17 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		s.notifyQueue()
 	}
 	if status != "" && status != row.Status {
+		if status == "failed" {
+			name, code := nativeFailureKind(data)
+			message := "세션 실행이 실패했습니다."
+			switch {
+			case name != "" && code != 0:
+				message = fmt.Sprintf("세션 실행이 실패했습니다 (%s, HTTP %d).", name, code)
+			case name != "":
+				message = fmt.Sprintf("세션 실행이 실패했습니다 (%s).", name)
+			}
+			s.note("warn", "session.failed", diagEvent{Provider: p.ID, Session: key, Status: code, Message: message})
+		}
 		if executing(row.Status) && !executing(status) {
 			s.usage.markDirty(key)
 		}

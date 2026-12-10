@@ -403,6 +403,7 @@ func checkpointFailureReason(ctx context.Context, err error) string {
 // that does not know them reads session_checkpoints as before.
 func (s *State) recordCheckpointFailure(row Session, messageID, label, reason string) {
 	log.Printf("could not capture the checkpoint of session %s before message %s: %s", row.Key, messageID, reason)
+	s.note("warn", "checkpoint.capture", diagEvent{Provider: row.Provider, Session: row.Key, Message: "이 턴 전의 체크포인트를 만들지 못했습니다. 이유는 대화의 체크포인트 목록에 있습니다."})
 	// The capture may have failed because the request ended; the record must not.
 	ctx, cancel := context.WithTimeout(context.Background(), checkpointGitTimeout)
 	defer cancel()
@@ -1095,6 +1096,7 @@ func (s *State) checkpointRoutes(mux *http.ServeMux) {
 			// reachable only by its ID, so the answer carries it: restoring
 			// it is how the user gets their files back.
 			log.Printf("checkpoint %s of session %s: restore failed and the working tree could not be put back; pre-restore snapshot %s: %v", cp.ID, key, undo, err)
+			s.note("error", "checkpoint.restore", diagEvent{Provider: row.Provider, Session: key, Message: "체크포인트 복원이 실패했고 작업 트리를 되돌리지 못했습니다. 대화 위의 안내로 복원을 취소할 수 있습니다."})
 			s.recordMixedRestore(row, cp.ID, undo, err.Error())
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
