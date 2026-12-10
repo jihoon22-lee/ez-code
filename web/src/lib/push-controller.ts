@@ -142,12 +142,18 @@ export const emptyPush: PushSnapshot = {
 export interface PushControllerOptions {
   /** How long turning push on waits for the service worker to become active. */
   readyTimeoutMs?: number;
+  /** How long turning push on waits for the permission prompt to be answered. */
+  permissionTimeoutMs?: number;
   /** When the outcome of a test push is read back, each wait after the one before. */
   testFollowUps?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
 }
 
 const READY_TIMEOUT_MS = 30_000;
+// Firefox leaves the request open when its doorhanger is dismissed by clicking elsewhere.
+const PERMISSION_TIMEOUT_MS = 60_000;
+const PERMISSION_UNANSWERED = "알림 권한 요청에 답하지 않았습니다. 주소창의 알림 아이콘에서 허용한 뒤 다시 켜세요.";
+const SUBSCRIPTION_LOST = "이 기기의 푸시 등록이 없어져 알림을 껐습니다. 다시 켜면 이 기기로 알림이 옵니다.";
 // The Daemon tries a push up to three times, 1 s and 4 s apart, before it
 // writes a failure on the row: read back at 1.5, 4.5, 9.5 and 17.5 s.
 const TEST_FOLLOW_UPS = [1500, 3000, 5000, 8000];
@@ -310,6 +316,7 @@ export class PushController {
     const [settings, subscription] = await Promise.all([getPush(), this.subscription()]);
     let current = "";
     let staleKey = false;
+    let notice: string | undefined;
     if (subscription) {
       const id = await deviceId(subscription.endpoint);
       if (settings.devices.some((d) => d.id === id)) {
@@ -319,9 +326,10 @@ export class PushController {
       } else {
         // No row on the Daemon: push is off here. Never registered again by itself.
         await subscription.unsubscribe().catch(() => false);
+        notice = SUBSCRIPTION_LOST;
       }
     }
-    this.set({ unavailable: null, loaded: true, loadError: "", ...settings, current, staleKey });
+    this.set({ unavailable: null, loaded: true, loadError: "", ...settings, current, staleKey, ...(notice ? { notice } : {}) });
   }
 
   /**
@@ -340,65 +348,80 @@ export class PushController {
     // A prompt can stay open for as long as the user leaves it: it is answered
     // before this joins the queue, so reads (here and in other tabs) never wait on it.
     this.set({ busy: "enable", target: "", error: "", notice: "" });
-    const answered = permission.then(
-      (answer) => ({ answer, failure: undefined as unknown }),
-      (failure: unknown) => ({ answer: "default" as NotificationPermission, failure: failure ?? new Error(DENIED) }),
-    );
-    return answered.then(({ answer, failure }) => this.action("enable", "", async () => {
-      if (failure) throw failure;
-      if (answer !== "granted") {
-        // Blocked for good: the section says what to do instead.
-        if (answer === "denied") this.set({ unavailable: this.browser.availability() });
-        throw new Error(answer === "denied" ? DENIED : "알림을 허용해야 푸시 알림을 켤 수 있습니다.");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unanswered = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), this.options.permissionTimeoutMs ?? PERMISSION_TIMEOUT_MS);
+    });
+    const answered = Promise.race([
+      permission.then(
+        (answer) => ({ answer, failure: undefined as unknown }),
+        (failure: unknown) => ({ answer: "default" as NotificationPermission, failure: failure ?? new Error(DENIED) }),
+      ),
+      unanswered,
+    ]).finally(() => clearTimeout(timer));
+    return answered.then((outcome) => {
+      if (outcome === "timeout") {
+        // Nothing was started and nothing is queued; an answer that comes later is ignored.
+        this.set({ busy: "", target: "", error: PERMISSION_UNANSWERED });
+        return false;
       }
-      const publicKey = await createKey();
-      const container = this.browser.serviceWorker();
-      await container.register(SERVICE_WORKER_URL);
-      // subscribe() needs an active worker; `ready` settles once it is.
-      const registration = await within(
-        container.ready,
-        this.options.readyTimeoutMs ?? READY_TIMEOUT_MS,
-        "알림 서비스 워커가 시작되지 않았습니다. 화면을 새로 고친 뒤 다시 켜세요.",
-      );
-      let devices = this.snapshot.devices;
-      let subscription = await registration.pushManager.getSubscription();
-      if (subscription && subscribedKey(subscription) !== plainKey(publicKey)) {
-        // Made with another key: the push service would refuse the Daemon's pushes.
-        const stale = await deviceId(subscription.endpoint);
-        await subscription.unsubscribe();
-        if (devices.some((d) => d.id === stale)) {
-          await deleteDevice(stale).catch(unlessGone);
-          devices = devices.filter((d) => d.id !== stale);
-          this.set({ devices, current: "", staleKey: false });
+      const { answer, failure } = outcome;
+      return this.action("enable", "", async () => {
+        if (failure) throw failure;
+        if (answer !== "granted") {
+          // Blocked for good: the section says what to do instead.
+          if (answer === "denied") this.set({ unavailable: this.browser.availability() });
+          throw new Error(answer === "denied" ? DENIED : "알림을 허용해야 푸시 알림을 켤 수 있습니다.");
         }
-        subscription = null;
-      }
-      subscription ??= await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: base64urlDecode(publicKey),
-      });
-      let device: PushDevice;
-      try {
-        device = await putDevice({
-          endpoint: subscription.endpoint,
-          keys: { p256dh: keyOf(subscription, "p256dh"), auth: keyOf(subscription, "auth") },
-          label: clipLabel(this.browser.label()),
-          events: [...ALL_PUSH_EVENTS],
+        const publicKey = await createKey();
+        const container = this.browser.serviceWorker();
+        await container.register(SERVICE_WORKER_URL);
+        // subscribe() needs an active worker; `ready` settles once it is.
+        const registration = await within(
+          container.ready,
+          this.options.readyTimeoutMs ?? READY_TIMEOUT_MS,
+          "알림 서비스 워커가 시작되지 않았습니다. 화면을 새로 고친 뒤 다시 켜세요.",
+        );
+        let devices = this.snapshot.devices;
+        let subscription = await registration.pushManager.getSubscription();
+        if (subscription && subscribedKey(subscription) !== plainKey(publicKey)) {
+          // Made with another key: the push service would refuse the Daemon's pushes.
+          const stale = await deviceId(subscription.endpoint);
+          await subscription.unsubscribe();
+          if (devices.some((d) => d.id === stale)) {
+            await deleteDevice(stale).catch(unlessGone);
+            devices = devices.filter((d) => d.id !== stale);
+            this.set({ devices, current: "", staleKey: false });
+          }
+          subscription = null;
+        }
+        subscription ??= await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: base64urlDecode(publicKey),
         });
-      } catch (err) {
-        // Without a row the subscription is of no use; it would be dropped at the next read anyway.
-        await subscription.unsubscribe().catch(() => false);
-        throw err;
-      }
-      const id = await deviceId(subscription.endpoint);
-      this.set({
-        publicKey,
-        devices: upsert(devices, device),
-        current: id,
-        staleKey: false,
-        notice: "이 기기에서 푸시 알림을 켰습니다.",
+        let device: PushDevice;
+        try {
+          device = await putDevice({
+            endpoint: subscription.endpoint,
+            keys: { p256dh: keyOf(subscription, "p256dh"), auth: keyOf(subscription, "auth") },
+            label: clipLabel(this.browser.label()),
+            events: [...ALL_PUSH_EVENTS],
+          });
+        } catch (err) {
+          // Without a row the subscription is of no use; it would be dropped at the next read anyway.
+          await subscription.unsubscribe().catch(() => false);
+          throw err;
+        }
+        const id = await deviceId(subscription.endpoint);
+        this.set({
+          publicKey,
+          devices: upsert(devices, device),
+          current: id,
+          staleKey: false,
+          notice: "이 기기에서 푸시 알림을 켰습니다.",
+        });
       });
-    }));
+    });
   }
 
   /** Turns push off in this browser: the Daemon's row first, then the subscription. */

@@ -1,14 +1,21 @@
-// A notification from the open tab. `new Notification()` is not allowed
-// everywhere: on Android Chrome the constructor throws `TypeError: Illegal
-// constructor` and only ServiceWorkerRegistration.showNotification() works.
-// This tries the constructor, falls back to the registration, and never lets a
-// failure escape into the caller (a React effect).
+// A notification from the open tab. It goes through the service worker
+// registration when there is one: desktop Chromium keeps those notifications
+// apart from `new Notification()` ones, so only they merge (same tag) with a
+// push for the same event, and they carry `data` for the worker's
+// notificationclick. `new Notification()` is the fallback (no service worker,
+// no registration, or a registration that refuses; on Android Chrome it throws
+// `Illegal constructor` anyway). A failure never escapes into the caller (a
+// React effect).
+
+interface RegistrationLike {
+  showNotification: (title: string, options?: NotificationOptions) => Promise<void>;
+}
 
 export interface TabNotificationEnv {
   /** The page's Notification constructor, when the browser has one. */
   Notification?: (new (title: string, options?: NotificationOptions) => unknown) | undefined;
   /** The page's service worker container, when there is one. */
-  serviceWorker?: { getRegistration?: () => Promise<{ showNotification: (title: string, options?: NotificationOptions) => Promise<void> } | undefined> } | undefined;
+  serviceWorker?: { getRegistration?: () => Promise<RegistrationLike | undefined> } | undefined;
 }
 
 function browserEnv(): TabNotificationEnv {
@@ -20,20 +27,34 @@ function browserEnv(): TabNotificationEnv {
 
 /** Shows a notification from the tab; does nothing, and throws nothing, when it cannot. */
 export function showTabNotification(title: string, options: NotificationOptions, env: TabNotificationEnv = browserEnv()): void {
+  let found: Promise<RegistrationLike | undefined> | undefined;
+  try {
+    const pending = env.serviceWorker?.getRegistration?.();
+    if (pending) found = Promise.resolve(pending);
+  } catch {
+    // getRegistration threw: the constructor is all that is left.
+  }
+  if (!found) {
+    construct(title, options, env);
+    return;
+  }
+  void found
+    .then(async (registration) => {
+      if (!registration) return construct(title, options, env);
+      try {
+        await registration.showNotification(title, options);
+      } catch {
+        construct(title, options, env);
+      }
+    })
+    .catch(() => {});
+}
+
+function construct(title: string, options: NotificationOptions, env: TabNotificationEnv): void {
   if (!env.Notification) return;
   try {
     new env.Notification(title, options);
-    return;
   } catch {
-    // Illegal constructor: fall through to the registration.
-  }
-  try {
-    const found = env.serviceWorker?.getRegistration?.();
-    if (!found) return;
-    void Promise.resolve(found)
-      .then((registration) => registration?.showNotification(title, options))
-      .catch(() => {});
-  } catch {
-    // getRegistration threw: nothing more to try.
+    // Illegal constructor: nothing more to try.
   }
 }

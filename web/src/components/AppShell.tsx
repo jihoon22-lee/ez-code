@@ -135,6 +135,7 @@ export function AppShell() {
           showTabNotification("ez-code 응답 필요", {
             body: item.title || (item.kind === "permission" ? "권한 승인 요청이 도착했습니다." : "에이전트 질문이 도착했습니다."),
             tag: `ez-att-${item.id}`,
+            data: { url: `/?session=${encodeURIComponent(item.session)}`, session: item.session },
           });
         }
       }
@@ -154,6 +155,7 @@ export function AppShell() {
             showTabNotification("ez-code 작업 완료", {
               body: `"${done.title || done.key}" 세션의 실행이 완료되었습니다.`,
               tag: `ez-done-${key}`,
+              data: { url: `/?session=${encodeURIComponent(key)}`, session: key },
             });
           }
         }

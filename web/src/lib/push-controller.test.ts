@@ -244,12 +244,23 @@ describe("opening the settings", () => {
     const c = controller();
     await c.load();
     expect(c.getSnapshot().current).toBe("");
+    expect(c.getSnapshot().notice).toBe("이 기기의 푸시 등록이 없어져 알림을 껐습니다. 다시 켜면 이 기기로 알림이 옵니다.");
     expect(c.getSnapshot().devices.map((d) => d.id)).toEqual(["other"]);
     expect(subscription.unsubscribed).toBe(true);
     expect(world.log).toEqual(["GET /api/push", "getRegistration", "getSubscription", "unsubscribe https://fcm.googleapis.com/fcm/send/mine"]);
     expect(sent("PUT")).toEqual([]);
     expect(sent("POST")).toEqual([]);
     expect(daemon.devices.some((d) => d.id === mine)).toBe(false);
+  });
+
+  it("says nothing on a plain off: no subscription, or one with its row", async () => {
+    const c = controller();
+    await c.load();
+    expect(c.getSnapshot().notice).toBe("");
+    await subscribed("https://fcm.googleapis.com/fcm/send/mine", KEY, true);
+    daemon.publicKey = KEY;
+    await c.load();
+    expect(c.getSnapshot().notice).toBe("");
   });
 
   it("drops nothing when the Daemon's devices could not be read", async () => {
@@ -447,6 +458,53 @@ describe("turning push on", () => {
     expect(c.getSnapshot().loaded).toBe(true);
     expect(world.log).toEqual(["GET /api/push", "getRegistration"]);
     void enabling;
+  });
+
+  describe("a permission prompt nobody answers", () => {
+    const MESSAGE = "알림 권한 요청에 답하지 않았습니다. 주소창의 알림 아이콘에서 허용한 뒤 다시 켜세요.";
+
+    /** A browser whose prompt stays open until `answer` is called. */
+    function hung() {
+      let answer: (p: NotificationPermission) => void = () => {};
+      const browser = fakeBrowser(world);
+      const c = new PushController(
+        { ...browser, requestPermission: () => new Promise<NotificationPermission>((resolve) => (answer = resolve)) },
+        { sleep: async () => {}, permissionTimeoutMs: 20 },
+      );
+      return { c, answer: (p: NotificationPermission) => answer(p) };
+    }
+
+    it("ends after the limit: controls free, an error, nothing created", async () => {
+      const { c } = hung();
+      const enabling = c.enable();
+      expect(c.getSnapshot().busy).toBe("enable");
+      await expect(enabling).resolves.toBe(false);
+      expect(c.getSnapshot()).toMatchObject({ busy: "", target: "", error: MESSAGE });
+      expect(world.log).toEqual([]);
+      expect(world.registered).toBe(false);
+      expect(sent("PUT")).toEqual([]);
+      expect(sent("POST")).toEqual([]);
+    });
+
+    it("ignores an answer that comes after the limit, and leaves the queue free", async () => {
+      const { c, answer } = hung();
+      await c.enable();
+      answer("granted");
+      await new Promise((r) => setTimeout(r, 5));
+      expect(world.log).toEqual([]);
+      expect(c.getSnapshot()).toMatchObject({ busy: "", error: MESSAGE, current: "" });
+      await expect(c.load()).resolves.toBeUndefined();
+      expect(c.getSnapshot().loaded).toBe(true);
+    });
+
+    it("does not time out an answer given in time", async () => {
+      const { c, answer } = hung();
+      const enabling = c.enable();
+      answer("granted");
+      await expect(enabling).resolves.toBe(true);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(c.getSnapshot().error).toBe("");
+    });
   });
 });
 

@@ -28,35 +28,46 @@ const proc = (globalThis as unknown as { process: { on(e: string, f: () => void)
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe("showTabNotification", () => {
-  it("uses the constructor once and leaves the service worker alone", async () => {
+  it("goes through the registration, so it merges with a push and carries its data", async () => {
     const s = setup({ registration: "ok" });
+    const options = { ...OPTIONS, data: { url: "/?session=a", session: "a" } };
+    showTabNotification("제목", options, s.env);
+    await flush();
+    expect(s.show).toHaveBeenCalledTimes(1);
+    expect(s.show).toHaveBeenCalledWith("제목", options);
+    expect(s.constructed).toEqual([]);
+  });
+
+  it("uses the constructor when there is no registration", async () => {
+    const s = setup({ registration: "none" });
     showTabNotification("제목", OPTIONS, s.env);
     await flush();
     expect(s.constructed).toEqual([["제목", OPTIONS]]);
-    expect(s.getRegistration).not.toHaveBeenCalled();
     expect(s.show).not.toHaveBeenCalled();
   });
 
-  it("falls back to the registration when the constructor throws", async () => {
-    const s = setup({ throws: true, registration: "ok" });
+  it("uses the constructor when there is no service worker API, or getRegistration throws", async () => {
+    const s = setup({ registration: "getThrows" });
     expect(() => showTabNotification("제목", OPTIONS, s.env)).not.toThrow();
+    expect(() => showTabNotification("제목", OPTIONS, { ...s.env, serviceWorker: undefined })).not.toThrow();
     await flush();
-    expect(s.constructed).toEqual([]);
-    expect(s.show).toHaveBeenCalledTimes(1);
-    expect(s.show).toHaveBeenCalledWith("제목", OPTIONS);
+    expect(s.constructed).toEqual([["제목", OPTIONS], ["제목", OPTIONS]]);
   });
 
-  it("does nothing, and does not throw, when it throws and there is no registration", async () => {
+  it("falls back to the constructor when the registration rejects", async () => {
+    const s = setup({ registration: "rejects" });
+    expect(() => showTabNotification("제목", OPTIONS, s.env)).not.toThrow();
+    await flush();
+    expect(s.show).toHaveBeenCalledTimes(1);
+    expect(s.constructed).toEqual([["제목", OPTIONS]]);
+  });
+
+  it("does nothing, and does not throw, when there is no registration and the constructor throws", async () => {
     const s = setup({ throws: true, registration: "none" });
     expect(() => showTabNotification("제목", OPTIONS, s.env)).not.toThrow();
     await flush();
     expect(s.show).not.toHaveBeenCalled();
-  });
-
-  it("does not throw when getRegistration itself throws, or there is no service worker", async () => {
-    const s = setup({ throws: true, registration: "getThrows" });
-    expect(() => showTabNotification("제목", OPTIONS, s.env)).not.toThrow();
-    expect(() => showTabNotification("제목", OPTIONS, { ...s.env, serviceWorker: undefined })).not.toThrow();
+    expect(s.constructed).toEqual([]);
   });
 
   it("leaves no unhandled rejection when showNotification rejects", async () => {
@@ -74,11 +85,10 @@ describe("showTabNotification", () => {
     }
   });
 
-  it("does nothing without the Notification API", async () => {
-    const s = setup({ registration: "ok" });
-    showTabNotification("제목", OPTIONS, { ...s.env, Notification: undefined });
+  it("does nothing without the Notification API and without a registration", async () => {
+    const s = setup({ registration: "none" });
+    expect(() => showTabNotification("제목", OPTIONS, { ...s.env, Notification: undefined })).not.toThrow();
     await flush();
-    expect(s.getRegistration).not.toHaveBeenCalled();
     expect(s.show).not.toHaveBeenCalled();
   });
 });
