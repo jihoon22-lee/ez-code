@@ -196,7 +196,7 @@ make start
 | `./scripts/check-dev-providers.py` | 전용 시험 인스턴스에서 실행 파일·열린 DB·로그·Workspace를 점검하고 임시 세션 CRUD 및 목록 격리 확인. 운영 기본 루트에서는 실행을 거부 |
 | `make smoke` | 단독·동시 실행, 시작 실패 복구, Gateway 강제 종료 및 브라우저 조작을 전용 인스턴스에서 검증 |
 
-Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright install chromium`으로 사용자 브라우저 캐시에 설치합니다. 스모크 테스트는 데모 세션을 만들고 임시 Gateway와 Daemon의 재시작, 실제 GitHub 복제와 프로젝트 필터를 검증한 뒤 임시 인스턴스를 정리합니다. 운영 인스턴스의 버전 교체에는 아래 로컬 릴리스 절차를 사용합니다.
+Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright install chromium`으로 사용자 브라우저 캐시에 설치합니다. `experience` 묶음은 입력 보존 시나리오를 WebKit에서도 실행하므로 `pnpm -C web exec playwright install webkit`이 필요합니다. WebKit을 설치할 수 없는 개발 환경에서는 `EZ_SKIP_WEBKIT=1`로 그 실행만 건너뜁니다(CI는 항상 실행). 스모크 테스트는 데모 세션을 만들고 임시 Gateway와 Daemon의 재시작, 실제 GitHub 복제와 프로젝트 필터를 검증한 뒤 임시 인스턴스를 정리합니다. 운영 인스턴스의 버전 교체에는 아래 로컬 릴리스 절차를 사용합니다.
 
 등록 목록은 전용 루트의 projects.sqlite, 복제본은 projects/소유자/저장소에 저장합니다. 기존 데모 세션은 demo 프로젝트에서 확인할 수 있습니다.
 
