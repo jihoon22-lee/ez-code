@@ -1,0 +1,27 @@
+name: Vulnerabilities
+
+# Reported apart from CI: a newly published advisory should be seen within a
+# week and on every change to main, without failing unrelated pull requests.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: Known vulnerabilities reachable from Go code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Install the pinned scanner in the runner temporary directory
+        run: GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - run: '"$RUNNER_TEMP/bin/govulncheck" -tags sqlite_fts5 ./...'

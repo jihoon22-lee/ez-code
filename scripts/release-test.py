@@ -27,7 +27,16 @@ from instance import (
     wait_until,
 )
 from instance import daemon_json as api
-from release import PROVIDER_VERSIONS, digest, restore, sqlite_copy, verify
+from release import (
+    KEPT_BACKUPS,
+    PROVIDER_VERSIONS,
+    digest,
+    prune_backups,
+    restore,
+    rollback_outlook,
+    sqlite_copy,
+    verify,
+)
 
 CONTROL = Path(__file__).with_name("dev")
 
@@ -333,6 +342,50 @@ def check_runtime_checksum(artifact):
         assert not (target / "runtimes" / pinned.name).exists()
 
 
+def check_backup_retention():
+    with tempfile.TemporaryDirectory(prefix="ez-release-backups-") as directory:
+        root = Path(directory)
+        folder = root / "release-backups"
+        folder.mkdir()
+        names = [f"{index:032x}.sqlite" for index in range(KEPT_BACKUPS + 4)]
+        for age, name in enumerate(names):
+            (folder / name).write_bytes(b"registry")
+            os.utime(folder / name, ns=(age * 10**9, age * 10**9))
+        (folder / "notes.txt").write_text("not a backup")
+        referenced = names[0]  # The oldest copy is the one a rollback needs.
+        (root / "release-daemon.json").write_text(
+            json.dumps(
+                {
+                    "current": "new",
+                    "previous": "old",
+                    "rollbackAvailable": True,
+                    "rollback": {"backup": referenced, "watermark": 3},
+                }
+            )
+        )
+        # An interrupted switch may still need any copy.
+        (root / "release-transaction.json").write_text("{}")
+        assert prune_backups(root) == []
+        (root / "release-transaction.json").unlink()
+        removed = prune_backups(root)
+        assert sorted(removed) == names[1:4], removed
+        assert sorted(item.name for item in folder.iterdir()) == sorted(
+            [referenced, *names[4:], "notes.txt"]
+        )
+        assert prune_backups(root) == []
+
+        # What status reports follows the release directory and the backup.
+        selection = json.loads((root / "release-daemon.json").read_text())
+        assert "no longer installed" in rollback_outlook(root, "daemon", selection)
+        assert "no longer installed" in rollback_outlook(root, "gateway", selection)
+        (root / "releases" / "old").mkdir(parents=True)
+        assert rollback_outlook(root, "gateway", selection) == ""
+        assert rollback_outlook(root, "daemon", selection) == ""
+        (folder / referenced).unlink()
+        assert "backup" in rollback_outlook(root, "daemon", selection)
+        assert rollback_outlook(root, "daemon", {"current": "new", "previous": None}) is None
+
+
 def check_single_provider(args):
     protocol = args.providers
     version = PROVIDER_VERSIONS[protocol]
@@ -396,7 +449,7 @@ def check_single_provider(args):
             lambda: "완료했습니다." in str(gateway_json(path)["messages"]), timeout=30
         )
         wait_until(
-            lambda: api("/ipc/update-readiness?proof=release")["ready"], timeout=60
+            lambda: api("/ipc/update-readiness")["ready"], timeout=60
         )
         timeline = gateway_json(path)["messages"]
         connection = identities()
@@ -443,6 +496,7 @@ def main():
         for path in (args.baseline, args.candidate, args.incompatible, args.failed)
     )
     check_wal_backup()
+    check_backup_retention()
     check_runtime_checksum(args.baseline)
     if args.previous_control:
         subprocess.run(
@@ -567,7 +621,7 @@ def main():
             timeout=30,
         )
         wait_until(
-            lambda: api("/ipc/update-readiness?proof=release")["ready"], timeout=60
+            lambda: api("/ipc/update-readiness")["ready"], timeout=60
         )
         timeline = {path: gateway_json(path)["messages"] for path in (v1_path, v2_path)}
         schema = sqlite_state()

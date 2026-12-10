@@ -663,7 +663,7 @@ def checkpoint():
 
 
 def update_ready():
-    ready = daemon_json("/ipc/update-readiness?proof=release", timeout=25)
+    ready = daemon_json("/ipc/update-readiness", timeout=25)
     if not ready["ready"]:
         raise RuntimeError("Daemon update blocked: " + "; ".join(ready["blockers"]))
     return True
@@ -724,6 +724,76 @@ def backup_path(root, name):
         "Invalid registry backup name",
     )
     return root / "release-backups" / name
+
+
+KEPT_BACKUPS = 3
+
+
+def prune_backups(root):
+    """Delete registry backups that no receipt or journal can use any more.
+
+    Every Daemon switch adds one copy of the registry. The copy named by the
+    current rollback receipt or by an interrupted switch is never touched, and
+    the newest KEPT_BACKUPS of the rest stay for manual recovery.
+    """
+    folder = root / "release-backups"
+    if pending(root) or not folder.is_dir():
+        return []
+    receipt = role_selection(root, "daemon").get("rollback")
+    referenced = receipt.get("backup") if isinstance(receipt, dict) else None
+    candidates = sorted(
+        (
+            item
+            for item in folder.iterdir()
+            if re.fullmatch(r"[0-9a-f]{32}\.sqlite", item.name)
+            and item.name != referenced
+            and regular(item)
+        ),
+        key=lambda item: (item.stat().st_mtime_ns, item.name),
+        reverse=True,
+    )
+    removed = []
+    for item in candidates[KEPT_BACKUPS:]:
+        item.unlink()
+        removed.append(item.name)
+    if removed:
+        sync_directory(folder)
+    return removed
+
+
+def rollback_outlook(root, role, selection):
+    """Whether a rollback of this role can start, and what stops it if not.
+
+    The stored flag only says that a switch happened. The release it would
+    return to may have been removed since, and a Daemon rollback also needs its
+    registry backup and an unchanged activity watermark.
+    """
+    previous = selection.get("previous")
+    if not selection.get("rollbackAvailable") and previous is None:
+        return None
+    if previous is not None and not (root / "releases" / previous).is_dir():
+        return (
+            f"Release {previous} is no longer installed. Stage it again with "
+            "scripts/dev release stage before rolling back."
+        )
+    if role != "daemon":
+        return ""
+    receipt = selection.get("rollback")
+    if not isinstance(receipt, dict):
+        return "No compatible rollback checkpoint"
+    try:
+        backup = backup_path(root, receipt["backup"])
+    except (KeyError, RuntimeError):
+        return "No compatible rollback checkpoint"
+    if backup.is_symlink() or not backup.is_file():
+        return "The registry backup of the rollback checkpoint is missing"
+    try:
+        live = daemon_json("/ipc/update/admission", timeout=4)
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    if live.get("watermark") != receipt.get("watermark"):
+        return "Newer activity was recorded. Keep this release and apply a forward fix."
+    return ""
 
 
 def start_held(dev, cfg, version, token, watermark, ipc):
@@ -990,15 +1060,17 @@ def add_commands(commands):
 def run(dev, args):
     root = dev.root
     if args.action == "status":
-        print(
-            json.dumps(
-                {
-                    role: {**role_selection(root, role), "pid": dev.owned(role)}
-                    for role in ("daemon", "gateway")
-                },
-                indent=2,
-            )
-        )
+        report = {}
+        for role in ("daemon", "gateway"):
+            selection = role_selection(root, role)
+            blocked = rollback_outlook(root, role, selection)
+            report[role] = {**selection, "pid": dev.owned(role)}
+            # The stored flag records that a switch happened, not that going
+            # back is still possible.
+            report[role]["rollbackAvailable"] = blocked == ""
+            if blocked:
+                report[role]["rollbackBlocked"] = blocked
+        print(json.dumps(report, indent=2))
         if pending(root):
             print(
                 "An incomplete release switch requires scripts/dev release recover.",
@@ -1030,10 +1102,23 @@ def run(dev, args):
             previous.get("rollbackAvailable") or version is not None,
             "No previous role release",
         )
+        require(
+            version is None or (root / "releases" / version).is_dir(),
+            f"Release {version} is no longer installed. Stage it again with "
+            "scripts/dev release stage before rolling back.",
+        )
     else:
         version = safe_version(args.version)
     if args.role == "gateway":
         gateway_switch(dev, version)
     else:
         activate_daemon(dev, version, rollback)
+        try:
+            removed = prune_backups(root)
+        except OSError as error:
+            # The switch is complete. Old copies only cost disk space.
+            print(f"Old registry backups were not removed: {error}", flush=True)
+        else:
+            if removed:
+                print(f"Removed {len(removed)} superseded registry backup(s)")
     print(f"{args.role}: {version or 'legacy development build'}")
