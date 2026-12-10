@@ -625,7 +625,14 @@ func (s *State) queueOwnerGone(ctx context.Context, session, project, workspace 
 	control := s.controls[providerID]
 	reachable := p != nil && s.health[providerID].API && (control == nil || control.lifecycle == "running")
 	s.mu.Unlock()
-	if !registered || p == nil {
+	if !registered {
+		// State mirrors the registry. Before a user's queued text is
+		// deleted, the registry itself must say the workspace is gone.
+		var listed int
+		err := s.registry.db.QueryRowContext(ctx, "SELECT 1 FROM workspaces WHERE id=? AND project=?", workspace, project).Scan(&listed)
+		return errors.Is(err, sql.ErrNoRows)
+	}
+	if p == nil {
 		return true
 	}
 	if loaded || !reachable || native == "" {

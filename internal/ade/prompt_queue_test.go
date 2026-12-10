@@ -91,29 +91,21 @@ func newQueueFixture(t *testing.T) *queueFixture {
 	native := &queueNative{stored: map[string]obj{}, sessions: map[string]bool{"s1": true}}
 	srv := httptest.NewServer(http.HandlerFunc(native.serve))
 	t.Cleanup(srv.Close)
-	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "queue.sqlite"))
+	// The real registry schema: queue, managed worktrees and workspaces.
+	registry, _, err := openProjects(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	db := registry.db
 	t.Cleanup(func() { db.Close() })
-	for _, init := range []func(*sql.DB) error{initQueue, initPromptReceipts, initCheckpoints} {
+	for _, init := range []func(*sql.DB) error{initPromptReceipts, initCheckpoints} {
 		if err := init(db); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := initManagedWorktrees(tx); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 	s := newState()
 	s.generation = "gen"
-	s.registry = &projectRegistry{db: db}
+	s.registry = registry
 	dir := filepath.Join(t.TempDir(), "workspace")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -562,6 +554,20 @@ func TestQueueRowsOfAGoneSessionDoNotBlockForever(t *testing.T) {
 		if got := f.state(t, queueID(n)); got != want {
 			t.Fatalf("row %d is %s, want %s", n, got, want)
 		}
+	}
+
+	// A workspace State does not hold but the registry still lists is not
+	// proof either: the registry decides.
+	if _, err := f.db.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES('unloaded-ws','proj','/elsewhere','')"); err != nil {
+		t.Fatal(err)
+	}
+	f.insertFor(t, queueID(5), "waiting", "native~s1", "proj", "unloaded-ws")
+	readinessBlockers(t, f.s)
+	if got := f.state(t, queueID(5)); got != "waiting" {
+		t.Fatalf("rows of a workspace the registry lists were removed: %s", got)
+	}
+	if _, err := f.db.Exec("DELETE FROM prompt_queue WHERE id=?", queueID(5)); err != nil {
+		t.Fatal(err)
 	}
 
 	// While Native cannot be asked, nothing is proven and nothing is removed.
