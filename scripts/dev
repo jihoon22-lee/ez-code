@@ -159,6 +159,24 @@ def change_access(mode):
     urls(updated)
 
 
+LOG_LIMIT = 16 * 1024 * 1024
+
+
+def role_log(role):
+    """Open a role's log for appending, setting a large one aside first.
+
+    A role writes to the file it was started with, so the size is only checked
+    when the role starts. One earlier file is kept as <role>.log.1.
+    """
+    path = root / (role + ".log")
+    try:
+        if not path.is_symlink() and path.stat().st_size > LOG_LIMIT:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except FileNotFoundError:
+        pass
+    return path.open("ab")
+
+
 def start(role, cfg, *, hold=None, version=release.SELECTED):
     if owned(role):
         return
@@ -170,7 +188,7 @@ def start(role, cfg, *, hold=None, version=release.SELECTED):
     env.pop("EZ_CODE_RELEASE_HOLD", None)
     if hold is not None:
         env["EZ_CODE_RELEASE_HOLD"] = hold
-    with (root / (role + ".log")).open("ab") as log:
+    with role_log(role) as log:
         proc = subprocess.Popen(
             args,
             start_new_session=True,

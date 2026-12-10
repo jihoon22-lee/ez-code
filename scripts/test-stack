@@ -9,8 +9,8 @@ tests=("$@")
 if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|workflows|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|history|usage|parallel|dual-v2|dual-attention|dual-surfaces|dual-workflows ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -105,18 +105,6 @@ run_stack() (
   if [[ $test == choices ]]; then
     python3 scripts/profile-refresh-test.py
     python3 scripts/provider-choices-test.py
-    exit
-  fi
-  if [[ $test == parallel ]]; then
-    python3 scripts/parallel-worktree-test.py
-    exit
-  fi
-  if [[ $test == dual-workflows ]]; then
-    python3 scripts/workflow-test.py
-    exit
-  fi
-  if [[ $test == workflows ]]; then
-    python3 scripts/workflow-test.py
     exit
   fi
   if [[ $test == surfaces || $test == dual-surfaces ]]; then

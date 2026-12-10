@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+from instance import ISOLATED
 from instance import ROOT as root
 from instance import daemon_json, wait_until
 
@@ -16,6 +17,14 @@ def sha(path):
 
 
 def main():
+    if not ISOLATED:
+        # The checks below expect the fixture workspace of a test instance and
+        # create and delete Native sessions through /ipc/check.
+        raise SystemExit(
+            "check-dev-providers.py verifies a private test instance. "
+            "Set EZ_CODE_INSTANCE_ROOT to one; use scripts/dev provider list "
+            "for the operating instance."
+        )
     configs = {p["id"]: p for p in json.loads((root / "providers.json").read_text())}
 
     def settled_state():
