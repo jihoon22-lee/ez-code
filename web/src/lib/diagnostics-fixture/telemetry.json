@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "endpoint": "http://127.0.0.1:4318/v1/traces",
+  "experimental": true,
+  "headers": [
+    "Authorization"
+  ],
+  "since": 1796908899696
+}

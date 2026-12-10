@@ -43,7 +43,7 @@ import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
-export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage";
+export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics";
 export type CollectionFilter = "running" | "attention" | "pinned";
 export type CollabAction = "review" | "compare" | "handoff" | "worktree";
 export type SidebarFilter = "all" | "archived";
@@ -118,6 +118,8 @@ interface UIState {
   openDraftSession: (projectId?: string, workspaceId?: string) => void;
   openProviders: () => void;
   openUsage: () => void;
+  /** The diagnostics screen (only offered when the Daemon has `diagnostics-v1`). */
+  openDiagnostics: () => void;
   /**
    * Opens a session. Sub-agent sessions open inside their root's tab. A
    * session already shown in a pane is focused there, never duplicated.
@@ -468,6 +470,7 @@ export const useUI = create<UIState>()(
         })),
       openProviders: () => set({ mainView: "providers", settingsOpen: false, mobileNavOpen: false, mobileToolsOpen: false }),
       openUsage: () => set({ mainView: "usage", mobileNavOpen: false, mobileToolsOpen: false }),
+      openDiagnostics: () => set({ mainView: "diagnostics", mobileNavOpen: false, mobileToolsOpen: false }),
 
       openSession: (key, target) =>
         set((s) => {
@@ -779,7 +782,9 @@ export const useUI = create<UIState>()(
         rightTab: s.rightTab,
         terminalDockedBottom: s.terminalDockedBottom,
         // What a reload comes back to: the last session, or the new-session
-        // screen of a Project. Every other screen starts on 전체 프로젝트.
+        // screen of a Project. Every other screen starts on 전체 프로젝트, so
+        // an older web reading this after a rollback never meets a screen it
+        // does not know (사용량, 진단).
         mainView: s.mainView === "session" ? "session" : s.mainView === "draft" && s.draftProjectId ? "draft" : "overview",
         ...(s.mainView === "draft" && s.draftProjectId ? { draftProjectId: s.draftProjectId, draftWorkspaceId: s.draftWorkspaceId } : {}),
         layout: s.layout,

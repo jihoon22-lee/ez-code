@@ -289,6 +289,27 @@ describe("the new-session screen of a Project", () => {
   });
 });
 
+describe("the diagnostics screen", () => {
+  const stored = () => JSON.parse(storage.getItem("ez-code-ui-v5") ?? "{}").state;
+
+  it("opens like 사용량, closing the mobile drawer and tools sheet", () => {
+    useUI.setState({ mainView: "overview", mobileNavOpen: true, mobileToolsOpen: true });
+    useUI.getState().openDiagnostics();
+    expect(useUI.getState()).toMatchObject({ mainView: "diagnostics", mobileNavOpen: false, mobileToolsOpen: false });
+  });
+
+  it("is never stored as the screen to come back to, so an older web after a rollback never reads it", () => {
+    useUI.setState({ mainView: "session", layout: openTab(EMPTY_LAYOUT, "a~1") });
+    expect(stored().mainView).toBe("session");
+    useUI.getState().openDiagnostics();
+    expect(useUI.getState().mainView).toBe("diagnostics");
+    expect(stored().mainView).toBe("overview");
+    // The tabs stay for the next visit to the session view.
+    expect(stored().layout.left.tabs).toEqual(["a~1"]);
+    useUI.setState({ layout: EMPTY_LAYOUT, mainView: "overview" });
+  });
+});
+
 describe("openTool", () => {
   it("opens the tools sheet on a narrow screen, where the right sidebar does not exist", () => {
     useUI.setState({ rightTab: "files", rightSidebarOpen: false, mobileToolsOpen: false, mobileNavOpen: true });
