@@ -1,0 +1,1242 @@
+package ade
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// scheduleFixture is the queue fixture (one idle session native~s1 whose
+// Native records what it is sent) with a running Provider control, a Native
+// that also opens sessions, a release admission, and the schedule routes on
+// the fixture's mux. The scheduler's clock is the fixture's, in Asia/Seoul.
+type scheduleFixture struct {
+	*queueFixture
+	c    *scheduler
+	gate *releaseAdmission
+	loc  *time.Location
+
+	mu    sync.Mutex
+	clock time.Time
+
+	// What POST /api/session was sent, and what it answers (0 opens one).
+	created      []obj
+	createStatus int
+}
+
+const scheduleText = "매일 아침 빌드 상태를 확인해 줘 sched-marker-7f3a"
+
+func newScheduleFixture(t *testing.T) *scheduleFixture {
+	t.Helper()
+	q := newQueueFixture(t)
+	f := &scheduleFixture{queueFixture: q}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/session" {
+			f.openNative(w, r)
+			return
+		}
+		q.native.serve(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	q.p.address, q.p.client = srv.URL, srv.Client()
+	q.s.controls = map[string]*providerControl{q.p.ID: {config: q.p.Config, lifecycle: "running"}}
+	gate, err := openReleaseAdmission(q.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.loc, err = time.LoadLocation("Asia/Seoul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock = time.Date(2026, 12, 11, 8, 0, 0, 0, f.loc)
+	f.gate = gate
+	f.c = f.scheduler(f.clock)
+	q.s.schedules = f.c
+	f.c.routes(q.mux)
+	return f
+}
+
+// scheduler is a scheduler on the fixture's registry, as a Daemon started at
+// started would have it.
+func (f *scheduleFixture) scheduler(started time.Time) *scheduler {
+	c := newScheduler(f.s, f.db, f.gate)
+	c.loc, c.zone, c.now, c.started = f.loc, "Asia/Seoul", f.now, started
+	return c
+}
+
+func (f *scheduleFixture) now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.clock
+}
+
+func (f *scheduleFixture) at(t time.Time) {
+	f.mu.Lock()
+	f.clock = t
+	f.mu.Unlock()
+}
+
+func (f *scheduleFixture) openNative(w http.ResponseWriter, r *http.Request) {
+	var body obj
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	if f.createStatus != 0 {
+		w.WriteHeader(f.createStatus)
+		return
+	}
+	f.created = append(f.created, body)
+	id := fmt.Sprintf("ses_new%d", len(f.created))
+	f.native.sessions[id] = true
+	body["id"] = id
+	_ = json.NewEncoder(w).Encode(obj{"data": body})
+}
+
+func (f *scheduleFixture) opened() []obj {
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	return append([]obj(nil), f.created...)
+}
+
+func (f *scheduleFixture) call(t *testing.T, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = strings.NewReader(string(raw))
+	}
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(method, path, reader))
+	return w
+}
+
+func (f *scheduleFixture) create(t *testing.T, body obj) schedule {
+	t.Helper()
+	w := f.call(t, http.MethodPost, "/api/schedules", body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", w.Code, w.Body)
+	}
+	var sc schedule
+	if err := json.Unmarshal(w.Body.Bytes(), &sc); err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
+
+func (f *scheduleFixture) row(t *testing.T, id string) schedule {
+	t.Helper()
+	sc, err := f.c.get(context.Background(), id)
+	if err != nil {
+		t.Fatalf("schedule %s: %v", id, err)
+	}
+	return sc
+}
+
+func (f *scheduleFixture) queueRows(t *testing.T) []queueItem {
+	t.Helper()
+	rows, err := f.db.Query("SELECT " + queueColumns + " FROM prompt_queue ORDER BY position,session,id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []queueItem
+	for rows.Next() {
+		q, err := scanQueue(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, q)
+	}
+	return out
+}
+
+func (f *scheduleFixture) events(code string) []diagEvent {
+	var out []diagEvent
+	for _, e := range f.s.diag.recent(diagEventLimit) {
+		if e.Code == code {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (f *scheduleFixture) watermark() int64 { return f.gate.watermark.Load() }
+
+func (f *scheduleFixture) freeze(t *testing.T) {
+	t.Helper()
+	f.gate.gate.Lock()
+	f.gate.holder = strings.Repeat("ab", 32)
+	f.gate.gate.Unlock()
+}
+
+func (f *scheduleFixture) thaw(t *testing.T) {
+	t.Helper()
+	f.gate.gate.Lock()
+	f.gate.holder = ""
+	f.gate.gate.Unlock()
+}
+
+func (f *scheduleFixture) lifecycle(phase string) {
+	f.s.mu.Lock()
+	f.s.controls[f.p.ID].lifecycle = phase
+	f.s.mu.Unlock()
+}
+
+// sessionSchedule is a daily 09:00 schedule for native~s1, with extra fields.
+func sessionSchedule(extra obj) obj {
+	body := obj{"project": "proj", "workspace": "ws", "session": "native~s1", "text": scheduleText, "repeat": "daily", "minute": 9 * 60}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return body
+}
+
+// newSessionSchedule opens a session of its own on every run.
+func newSessionSchedule(extra obj) obj {
+	body := obj{"project": "proj", "workspace": "ws", "provider": "native", "agent": "build", "model": "demo/demo", "title": "야간 점검", "text": scheduleText, "repeat": "daily", "minute": 9 * 60}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return body
+}
+
+func seoul(t *testing.T, f *scheduleFixture, day, hour, minute, second int) time.Time {
+	t.Helper()
+	return time.Date(2026, 12, day, hour, minute, second, 0, f.loc)
+}
+
+// ---- next run ----
+
+func TestScheduleNextRunFollowsTheRepeat(t *testing.T) {
+	seoul, err := time.LoadLocation("Asia/Seoul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2026-12-11 is a Friday.
+	friday := func(hour, minute int) time.Time { return time.Date(2026, 12, 11, hour, minute, 0, 0, seoul) }
+	day := func(d, hour, minute int) time.Time { return time.Date(2026, 12, d, hour, minute, 0, 0, seoul) }
+	const mon, wed, sun = 1 << time.Monday, 1 << time.Wednesday, 1 << time.Sunday
+	for _, tc := range []struct {
+		name          string
+		repeat        string
+		days, minute  int
+		after, expect time.Time
+	}{
+		{"daily, later today", repeatDaily, 0, 9 * 60, friday(8, 0), day(11, 9, 0)},
+		{"daily, the time itself is not after", repeatDaily, 0, 9 * 60, friday(9, 0), day(12, 9, 0)},
+		{"daily at midnight", repeatDaily, 0, 0, friday(23, 59), day(12, 0, 0)},
+		{"daily at the last minute", repeatDaily, 0, 23*60 + 59, friday(23, 59), day(12, 23, 59)},
+		{"weekdays from Friday evening skip the weekend", repeatWeekdays, 0, 18*60 + 30, friday(18, 30), day(14, 18, 30)},
+		{"weekdays on a weekday morning", repeatWeekdays, 0, 18*60 + 30, friday(7, 0), day(11, 18, 30)},
+		{"weekly Monday and Wednesday from Friday", repeatWeekly, mon | wed, 7 * 60, friday(12, 0), day(14, 7, 0)},
+		{"weekly Monday and Wednesday from Monday after the time", repeatWeekly, mon | wed, 7 * 60, day(14, 8, 0), day(16, 7, 0)},
+		{"weekly Sunday from Sunday after the time is a week away", repeatWeekly, sun, 9 * 60, day(13, 9, 30), day(20, 9, 0)},
+		{"weekly Friday from Friday after the time is a week away", repeatWeekly, 1 << time.Friday, 9 * 60, friday(9, 0), day(18, 9, 0)},
+		{"weekly every day is daily", repeatWeekly, 1<<7 - 1, 9 * 60, friday(10, 0), day(12, 9, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextRun(tc.repeat, tc.days, tc.minute, tc.after, seoul); !got.Equal(tc.expect) {
+				t.Fatalf("nextRun = %s, want %s", got, tc.expect)
+			}
+		})
+	}
+	if got := nextRun("hourly", 0, 0, friday(8, 0), seoul); !got.IsZero() {
+		t.Fatalf("an unknown repeat ran at %s", got)
+	}
+	c := &scheduler{loc: seoul}
+	if next, on := c.following(schedule{Repeat: repeatOnce, At: friday(9, 0).UnixMilli()}, friday(9, 1)); next != 0 || on {
+		t.Fatalf("a once schedule after its run = %d %v, want done", next, on)
+	}
+}
+
+// Every calendar day has one candidate time, so DST neither skips nor
+// doubles a day: the clocks skip 02:30 on 2026-03-08 and repeat 01:30 on
+// 2026-11-01 in New York.
+func TestScheduleNextRunKeepsOneRunPerLocalDayAcrossDST(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		repeat string
+		days   int
+		minute int
+		from   time.Time
+		dates  []string
+	}{
+		{"spring forward, a skipped time", repeatDaily, 0, 2*60 + 30, time.Date(2026, 3, 6, 12, 0, 0, 0, ny),
+			[]string{"2026-03-07", "2026-03-08", "2026-03-09", "2026-03-10"}},
+		{"spring forward, an ordinary time", repeatDaily, 0, 9 * 60, time.Date(2026, 3, 6, 12, 0, 0, 0, ny),
+			[]string{"2026-03-07", "2026-03-08", "2026-03-09"}},
+		{"fall back, a repeated time", repeatDaily, 0, 60 + 30, time.Date(2026, 10, 30, 12, 0, 0, 0, ny),
+			[]string{"2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"}},
+		{"weekly Sunday over both changes", repeatWeekly, 1 << time.Sunday, 2*60 + 30, time.Date(2026, 3, 2, 12, 0, 0, 0, ny),
+			[]string{"2026-03-08", "2026-03-15"}},
+		{"weekdays over the spring change", repeatWeekdays, 0, 2*60 + 30, time.Date(2026, 3, 6, 12, 0, 0, 0, ny),
+			[]string{"2026-03-09", "2026-03-10"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after := tc.from
+			for _, want := range tc.dates {
+				next := nextRun(tc.repeat, tc.days, tc.minute, after, ny)
+				if !next.After(after) {
+					t.Fatalf("nextRun(%s) = %s, not after", after, next)
+				}
+				if got := next.In(ny).Format(time.DateOnly); got != want {
+					t.Fatalf("after %s the run is on %s (%s), want %s", after.In(ny), got, next.In(ny), want)
+				}
+				t.Logf("%s -> %s", after.In(ny).Format(time.DateTime+" MST"), next.In(ny).Format(time.DateTime+" MST"))
+				after = next
+			}
+		})
+	}
+	// The pinned instants: time.Date puts the skipped 02:30 on its EST side
+	// (01:30 EST, 06:30Z) and the repeated 01:30 on its first, EDT side.
+	if got := nextRun(repeatDaily, 0, 2*60+30, time.Date(2026, 3, 7, 12, 0, 0, 0, ny), ny); !got.Equal(time.Date(2026, 3, 8, 6, 30, 0, 0, time.UTC)) {
+		t.Fatalf("the skipped 02:30 ran at %s", got.UTC())
+	}
+	first := nextRun(repeatDaily, 0, 60+30, time.Date(2026, 10, 31, 12, 0, 0, 0, ny), ny)
+	if !first.Equal(time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)) {
+		t.Fatalf("the repeated 01:30 ran at %s", first.UTC())
+	}
+	// Between the two 01:30s (a schedule made at 01:45 EDT) the next run is
+	// the next day's, never the second 01:30 of the same day.
+	between := time.Date(2026, 11, 1, 5, 45, 0, 0, time.UTC)
+	if got := nextRun(repeatDaily, 0, 60+30, between, ny); got.In(ny).Format(time.DateOnly) != "2026-11-02" {
+		t.Fatalf("from between the two 01:30s the run is at %s", got.In(ny))
+	}
+}
+
+func TestScheduleRunIDsAreStableQueueIDs(t *testing.T) {
+	a := scheduleRunID("sch_0123456789abcdef", 1_765_000_000_000)
+	if !validPromptID(a) || a != scheduleRunID("sch_0123456789abcdef", 1_765_000_000_000) {
+		t.Fatalf("run ID %q is not a stable queue ID", a)
+	}
+	if a == scheduleRunID("sch_0123456789abcdef", 1_765_000_060_000) || a == scheduleRunID("sch_0123456789abcdee", 1_765_000_000_000) {
+		t.Fatal("two runs share an ID")
+	}
+}
+
+func TestScheduleZoneNameIsTheHostZoneWhenItMatches(t *testing.T) {
+	// The zone Go reads from the host is called "Local"; only the host can
+	// say its name.
+	local := time.FixedZone("Local", 9*3600)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	t.Setenv("TZ", "Asia/Seoul")
+	if got := zoneName(local, now); got != "Asia/Seoul" {
+		t.Fatalf("zone name = %q", got)
+	}
+	t.Setenv("TZ", ":/usr/share/zoneinfo/Asia/Seoul")
+	if got := zoneName(local, now); got != "Asia/Seoul" {
+		t.Fatalf("zone name from a path = %q", got)
+	}
+	// A name whose offsets differ from the zone in use is not given.
+	t.Setenv("TZ", "America/New_York")
+	if got := zoneName(local, now); got != "" {
+		t.Fatalf("a mismatching zone was named %q", got)
+	}
+	t.Setenv("TZ", "../../etc/passwd")
+	if got := zoneName(local, now); got != "" {
+		t.Fatalf("a malformed TZ was named %q", got)
+	}
+	t.Setenv("TZ", "")
+	if got := zoneName(time.UTC, now); got != "UTC" {
+		t.Fatalf("an empty TZ named %q", got)
+	}
+	// A zone that has a name of its own keeps it.
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TZ", "Asia/Seoul")
+	if got := zoneName(ny, now); got != "America/New_York" {
+		t.Fatalf("a named zone = %q", got)
+	}
+}
+
+// ---- API ----
+
+func TestScheduleAPICreatesListsEditsAndDeletes(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(obj{"title": "  아침 빌드 확인  "}))
+	if !scheduleIDPattern.MatchString(sc.ID) || sc.Title != "아침 빌드 확인" || !sc.Enabled || sc.Repeat != repeatDaily || sc.Provider != "" {
+		t.Fatalf("created %+v", sc)
+	}
+	if want := seoul(t, f, 11, 9, 0, 0).UnixMilli(); sc.Next != want {
+		t.Fatalf("next = %d, want %d", sc.Next, want)
+	}
+	w := f.call(t, http.MethodGet, "/api/schedules", nil)
+	var list struct {
+		Timezone  string     `json:"timezone"`
+		Offset    int        `json:"offset"`
+		Now       int64      `json:"now"`
+		Schedules []schedule `json:"schedules"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 {
+		t.Fatalf("list = %d %s", w.Code, w.Body)
+	}
+	if list.Timezone != "Asia/Seoul" || list.Offset != 540 || list.Now != f.now().UnixMilli() || len(list.Schedules) != 1 || list.Schedules[0] != sc {
+		t.Fatalf("list = %+v", list)
+	}
+
+	// Editing the text keeps the due time; the time of day moves it.
+	w = f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"text": "바뀐 메시지"})
+	if w.Code != 200 || f.row(t, sc.ID).Next != sc.Next || f.row(t, sc.ID).Text != "바뀐 메시지" {
+		t.Fatalf("text edit = %d %s", w.Code, w.Body)
+	}
+	if w = f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"minute": 7 * 60}); w.Code != 200 {
+		t.Fatalf("time edit = %d %s", w.Code, w.Body)
+	}
+	if got, want := f.row(t, sc.ID).Next, seoul(t, f, 12, 7, 0, 0).UnixMilli(); got != want {
+		t.Fatalf("after the time edit next = %d, want %d", got, want)
+	}
+	// Off has no due time; on again counts from now.
+	if w = f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"enabled": false}); w.Code != 200 || f.row(t, sc.ID).Next != 0 || f.row(t, sc.ID).Enabled {
+		t.Fatalf("turning off = %d %s", w.Code, w.Body)
+	}
+	f.at(seoul(t, f, 12, 7, 30, 0))
+	if w = f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"enabled": true}); w.Code != 200 || f.row(t, sc.ID).Next != seoul(t, f, 13, 7, 0, 0).UnixMilli() {
+		t.Fatalf("turning on = %d %s", w.Code, w.Body)
+	}
+	// Weekly with days, then a once schedule.
+	if w = f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"repeat": "weekly", "days": 1 << time.Wednesday}); w.Code != 200 || f.row(t, sc.ID).Next != seoul(t, f, 16, 7, 0, 0).UnixMilli() {
+		t.Fatalf("weekly = %d %s %+v", w.Code, w.Body, f.row(t, sc.ID))
+	}
+	at := seoul(t, f, 24, 9, 0, 0).UnixMilli()
+	if w = f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"repeat": "once", "at": at}); w.Code != 200 {
+		t.Fatalf("once = %d %s", w.Code, w.Body)
+	}
+	if got := f.row(t, sc.ID); got.Next != at || got.Days != 0 || got.Minute != 0 {
+		t.Fatalf("once = %+v", got)
+	}
+	if w = f.call(t, http.MethodDelete, "/api/schedules/"+sc.ID, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", w.Code, w.Body)
+	}
+	for _, method := range []string{http.MethodDelete, http.MethodPatch} {
+		if w = f.call(t, method, "/api/schedules/"+sc.ID, obj{"text": "x"}); w.Code != 404 || !strings.Contains(w.Body.String(), "예약을 찾을 수 없습니다.") {
+			t.Fatalf("%s of a deleted schedule = %d %s", method, w.Code, w.Body)
+		}
+	}
+	if w = f.call(t, http.MethodPost, "/api/schedules/../run", nil); w.Code == 200 {
+		t.Fatal("a malformed ID ran")
+	}
+}
+
+func TestScheduleAPIValidation(t *testing.T) {
+	f := newScheduleFixture(t)
+	past := seoul(t, f, 11, 7, 0, 0).UnixMilli()
+	for _, tc := range []struct {
+		name    string
+		body    obj
+		status  int
+		message string
+	}{
+		{"unknown field", sessionSchedule(obj{"cron": "* * * * *"}), 400, "요청 형식을 확인하세요."},
+		{"blank text", sessionSchedule(obj{"text": " \n "}), 400, "예약할 메시지 길이를 확인하세요."},
+		{"text too long", sessionSchedule(obj{"text": strings.Repeat("a", scheduleTextBytes+1)}), 400, "예약할 메시지 길이를 확인하세요."},
+		{"title too long", sessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleRunes+1)}), 400, "예약 이름을 240자 이내로 줄여 주세요."},
+		{"title with a line break", sessionSchedule(obj{"title": "첫 줄\n둘째 줄"}), 400, "예약 이름은 한 줄로 입력하세요."},
+		{"unknown repeat", sessionSchedule(obj{"repeat": "hourly"}), 400, "반복 방식을 확인하세요."},
+		{"minute out of the day", sessionSchedule(obj{"minute": 24 * 60}), 400, "실행 시각을 확인하세요."},
+		{"negative minute", sessionSchedule(obj{"minute": -1}), 400, "실행 시각을 확인하세요."},
+		{"weekly without days", sessionSchedule(obj{"repeat": "weekly", "days": 0}), 400, "요일을 하나 이상 고르세요."},
+		{"weekly with a day past Saturday", sessionSchedule(obj{"repeat": "weekly", "days": 1 << 7}), 400, "요일을 하나 이상 고르세요."},
+		{"once in the past", sessionSchedule(obj{"repeat": "once", "at": past}), 400, "실행 시각이 이미 지났습니다. 앞으로의 시각을 고르세요."},
+		{"once without a time", sessionSchedule(obj{"repeat": "once"}), 400, "실행 시각을 확인하세요."},
+		{"once far away", sessionSchedule(obj{"repeat": "once", "at": f.now().AddDate(11, 0, 0).UnixMilli()}), 400, "실행 시각을 확인하세요."},
+		{"unknown project", sessionSchedule(obj{"project": "other"}), 400, "등록된 프로젝트와 작업 경로를 선택하세요."},
+		{"unknown workspace", sessionSchedule(obj{"workspace": "other"}), 400, "등록된 프로젝트와 작업 경로를 선택하세요."},
+		{"unknown session", sessionSchedule(obj{"session": "native~gone"}), 400, "예약할 세션을 찾을 수 없습니다."},
+		{"session and new-session settings", sessionSchedule(obj{"model": "demo/demo"}), 400, "대상 세션과 새 세션 설정을 함께 지정할 수 없습니다."},
+		{"unknown provider", newSessionSchedule(obj{"provider": "other"}), 400, "등록된 Provider를 선택하세요."},
+		{"model not offered", newSessionSchedule(obj{"model": "demo/other"}), 400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."},
+		{"agent not offered", newSessionSchedule(obj{"agent": "plan"}), 400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := f.call(t, http.MethodPost, "/api/schedules", tc.body)
+			if w.Code != tc.status || strings.TrimSpace(w.Body.String()) != tc.message {
+				t.Fatalf("= %d %q, want %d %q", w.Code, w.Body, tc.status, tc.message)
+			}
+		})
+	}
+	// The session's own project and workspace.
+	f.s.mu.Lock()
+	f.s.projects["proj"] = Project{ID: "proj", Directory: f.dir, Workspaces: []Workspace{{ID: "ws", Directory: f.dir}, {ID: "ws2", Directory: f.dir}}}
+	f.s.mu.Unlock()
+	if w := f.call(t, http.MethodPost, "/api/schedules", sessionSchedule(obj{"workspace": "ws2"})); w.Code != 400 || !strings.Contains(w.Body.String(), "세션의 프로젝트와 작업 경로를 확인하세요.") {
+		t.Fatalf("a session of another workspace = %d %s", w.Code, w.Body)
+	}
+	// A read-only review session takes no prompts of its own.
+	f.s.mu.Lock()
+	review := f.s.sessions["native~s1"]
+	review.ReadOnlyReview = true
+	f.s.sessions[review.Key] = review
+	f.s.mu.Unlock()
+	if w := f.call(t, http.MethodPost, "/api/schedules", sessionSchedule(nil)); w.Code != 400 || strings.TrimSpace(w.Body.String()) != "읽기 전용 리뷰 세션에는 예약할 수 없습니다." {
+		t.Fatalf("a read-only review session = %d %s", w.Code, w.Body)
+	}
+	review.ReadOnlyReview = false
+	f.s.mu.Lock()
+	f.s.sessions[review.Key] = review
+	f.s.mu.Unlock()
+	// Without a catalog there is nothing to check a model against.
+	f.p.catalog.Store(&nativeCatalog{})
+	if w := f.call(t, http.MethodPost, "/api/schedules", newSessionSchedule(nil)); w.Code != 409 || !strings.Contains(w.Body.String(), "Provider가 실행 중이어야") {
+		t.Fatalf("without a catalog = %d %s", w.Code, w.Body)
+	}
+	// But a schedule whose target is unchanged can still be edited.
+	f.p.catalog.Store(&nativeCatalog{agents: []string{"build"}, listedAgents: []string{"build"}, models: []string{"demo/demo"}})
+	sc := f.create(t, newSessionSchedule(nil))
+	f.p.catalog.Store(&nativeCatalog{})
+	if w := f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"minute": 10 * 60}); w.Code != 200 {
+		t.Fatalf("a time edit while the Provider is away = %d %s", w.Code, w.Body)
+	}
+	// Turning a once schedule back on needs a time ahead.
+	once := f.create(t, sessionSchedule(obj{"repeat": "once", "at": seoul(t, f, 11, 9, 0, 0).UnixMilli()}))
+	f.call(t, http.MethodPatch, "/api/schedules/"+once.ID, obj{"enabled": false})
+	f.at(seoul(t, f, 11, 10, 0, 0))
+	if w := f.call(t, http.MethodPatch, "/api/schedules/"+once.ID, obj{"enabled": true}); w.Code != 400 || !strings.Contains(w.Body.String(), "이미 지났습니다") {
+		t.Fatalf("turning on a past once schedule = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestScheduleLimits(t *testing.T) {
+	f := newScheduleFixture(t)
+	if sc := f.create(t, sessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleRunes), "text": strings.Repeat("a", scheduleTextBytes)})); sc.Title == "" {
+		t.Fatal("the longest title and text were refused")
+	}
+	for range scheduleLimit - 1 {
+		f.create(t, sessionSchedule(nil))
+	}
+	w := f.call(t, http.MethodPost, "/api/schedules", sessionSchedule(nil))
+	if w.Code != 409 || strings.TrimSpace(w.Body.String()) != "예약은 64개까지 만들 수 있습니다." {
+		t.Fatalf("the 65th schedule = %d %s", w.Code, w.Body)
+	}
+}
+
+// ---- runs ----
+
+// The plain path: a due schedule's text goes into the session's queue once,
+// and the queue sends it once.
+func TestScheduledPromptGoesThroughTheQueueOnce(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(nil))
+	if wait := f.c.step(t.Context()); wait != time.Hour && wait > scheduleTimerCap {
+		t.Fatalf("wait = %s", wait)
+	}
+	if rows := f.queueRows(t); len(rows) != 0 {
+		t.Fatalf("queued before it was due: %+v", rows)
+	}
+	f.at(seoul(t, f, 11, 8, 59, 30))
+	if wait := f.c.step(t.Context()); wait != 30*time.Second {
+		t.Fatalf("wait before the due time = %s, want 30s", wait)
+	}
+	before := f.watermark()
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	rows := f.queueRows(t)
+	id := scheduleRunID(sc.ID, sc.Next)
+	if len(rows) != 1 || rows[0].ID != id || rows[0].Session != "native~s1" || rows[0].Text != scheduleText || rows[0].State != "waiting" || rows[0].Epoch != "ep" || rows[0].Generation != "gen" {
+		t.Fatalf("queue = %+v", rows)
+	}
+	if f.watermark() != before+1 {
+		t.Fatalf("a run did not record activity: watermark %d -> %d", before, f.watermark())
+	}
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "queued" || got.LastAt != sc.Next || got.LastSession != "native~s1" || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() || !got.Enabled {
+		t.Fatalf("after the run %+v", got)
+	}
+	if events := f.events("schedule.fired"); len(events) != 1 || events[0].Session != "native~s1" || strings.Contains(events[0].Message, "sched-marker") {
+		t.Fatalf("fired events %+v", events)
+	}
+	f.c.step(t.Context())
+	if rows := f.queueRows(t); len(rows) != 1 {
+		t.Fatalf("a second step queued again: %+v", rows)
+	}
+	// The queue sends it, records the receipt and lets it go.
+	f.drain(t, id)
+	f.drain(t, id)
+	if f.native.sent() != 1 || f.receipts(t) != 1 || len(f.queueRows(t)) != 0 {
+		t.Fatalf("Native writes %d, receipts %d, queue %+v", f.native.sent(), f.receipts(t), f.queueRows(t))
+	}
+}
+
+// The row and the schedule's next due time commit together, and the run's ID
+// is fixed by its due time: a Daemon that comes back to a due time it already
+// queued, or already delivered, queues nothing.
+func TestScheduledRunIsQueuedOnceAcrossRestarts(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(nil))
+	id := scheduleRunID(sc.ID, sc.Next)
+	// A Daemon restarted before the due time runs it after the restart, once.
+	f.at(seoul(t, f, 11, 8, 59, 50))
+	restarted := f.scheduler(f.now())
+	f.at(seoul(t, f, 11, 9, 0, 5))
+	restarted.step(t.Context())
+	restarted.step(t.Context())
+	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != id {
+		t.Fatalf("after the restart the queue holds %+v", rows)
+	}
+	again := func(step *scheduler) {
+		t.Helper()
+		if _, err := f.db.Exec("UPDATE prompt_schedules SET next=?,enabled=1 WHERE id=?", sc.Next, sc.ID); err != nil {
+			t.Fatal(err)
+		}
+		step.step(t.Context())
+	}
+	// The due time once more, while the row waits.
+	again(f.scheduler(f.now()))
+	if rows := f.queueRows(t); len(rows) != 1 {
+		t.Fatalf("a due time already queued was queued again: %+v", rows)
+	}
+	// And after the queue delivered it: the row is gone, its receipt stays.
+	f.drain(t, id)
+	f.drain(t, id)
+	again(f.scheduler(f.now()))
+	f.drain(t, id)
+	if rows := f.queueRows(t); len(rows) != 0 || f.native.sent() != 1 {
+		t.Fatalf("a delivered due time ran again: queue %+v, Native writes %d", rows, f.native.sent())
+	}
+	if got := f.row(t, sc.ID); got.LastStatus != "queued" || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
+		t.Fatalf("the schedule after the repeat %+v", got)
+	}
+}
+
+func TestScheduleMissedWhileTheDaemonWasDown(t *testing.T) {
+	f := newScheduleFixture(t)
+	daily := f.create(t, sessionSchedule(nil))
+	once := f.create(t, sessionSchedule(obj{"repeat": "once", "at": seoul(t, f, 11, 9, 30, 0).UnixMilli()}))
+	recent := f.create(t, sessionSchedule(obj{"minute": 10*60 + 58}))
+	// The Daemon comes back at 11:00: 09:00 and 09:30 passed long before,
+	// 10:58 only two minutes before.
+	f.at(seoul(t, f, 11, 11, 0, 0))
+	f.c = f.scheduler(f.now())
+	// A release starts the Daemon held: nothing is recorded until the thaw.
+	f.freeze(t)
+	f.c.step(t.Context())
+	if got := f.row(t, daily.ID); got.LastStatus != "deferred" || got.Next != daily.Next {
+		t.Fatalf("while held %+v", got)
+	}
+	f.thaw(t)
+	f.at(seoul(t, f, 11, 11, 5, 0))
+	f.c.step(t.Context())
+	if got := f.row(t, daily.ID); got.LastStatus != "missed" || got.LastDetail != "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다." ||
+		got.LastAt != daily.Next || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
+		t.Fatalf("daily %+v", got)
+	}
+	if got := f.row(t, once.ID); got.LastStatus != "missed" || got.Enabled || got.Next != 0 {
+		t.Fatalf("once %+v", got)
+	}
+	rows := f.queueRows(t)
+	if len(rows) != 1 || rows[0].ID != scheduleRunID(recent.ID, recent.Next) {
+		t.Fatalf("queue %+v", rows)
+	}
+	events := f.events("schedule.missed")
+	if len(events) != 2 {
+		t.Fatalf("missed events %+v", events)
+	}
+	for _, e := range events {
+		if e.Level != "warn" || strings.Contains(e.Message, "sched-marker") || !strings.Contains(e.Message, "Daemon이 꺼져 있던 동안") {
+			t.Fatalf("missed event %+v", e)
+		}
+	}
+}
+
+// An update holding the Daemon leaves a due run due, however long it takes,
+// without recording activity; the run follows the thaw.
+func TestScheduleWaitsForAnUpdateAndThenRuns(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(nil))
+	before := f.watermark()
+	f.freeze(t)
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	if wait := f.c.step(t.Context()); wait != scheduleRetry {
+		t.Fatalf("wait while held = %s", wait)
+	}
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "deferred" || got.LastDetail != scheduleUpdateWait || got.Next != sc.Next || len(f.queueRows(t)) != 0 || f.watermark() != before {
+		t.Fatalf("while held: %+v, queue %+v, watermark %d -> %d", got, f.queueRows(t), before, f.watermark())
+	}
+	// Longer than a run waits for anything else.
+	f.at(seoul(t, f, 11, 9, 20, 0))
+	f.c.step(t.Context())
+	if got := f.row(t, sc.ID); got.LastStatus != "deferred" || len(f.queueRows(t)) != 0 || f.watermark() != before {
+		t.Fatalf("a long hold: %+v", got)
+	}
+	// A request holding the gate (a freeze in progress) holds it back too.
+	f.thaw(t)
+	f.gate.gate.Lock()
+	f.c.step(t.Context())
+	f.gate.gate.Unlock()
+	if len(f.queueRows(t)) != 0 {
+		t.Fatal("ran while the gate was taken")
+	}
+	f.c.step(t.Context())
+	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != scheduleRunID(sc.ID, sc.Next) {
+		t.Fatalf("after the thaw the queue holds %+v", rows)
+	}
+	if got := f.row(t, sc.ID); got.LastStatus != "queued" || got.LastDetail != "" || f.watermark() != before+1 {
+		t.Fatalf("after the thaw: %+v, watermark %d -> %d", got, before, f.watermark())
+	}
+}
+
+func TestScheduleThatIsOffOrDeletedDoesNotRun(t *testing.T) {
+	f := newScheduleFixture(t)
+	off := f.create(t, sessionSchedule(obj{"enabled": false}))
+	deleted := f.create(t, sessionSchedule(nil))
+	if off.Next != 0 {
+		t.Fatalf("an off schedule has a due time: %+v", off)
+	}
+	if w := f.call(t, http.MethodDelete, "/api/schedules/"+deleted.ID, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d", w.Code)
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	f.at(seoul(t, f, 12, 9, 0, 1))
+	f.c.step(t.Context())
+	if rows := f.queueRows(t); len(rows) != 0 {
+		t.Fatalf("queued %+v", rows)
+	}
+	if got := f.row(t, off.ID); got.LastStatus != "" || got.LastAt != 0 {
+		t.Fatalf("an off schedule recorded %+v", got)
+	}
+	// Turned off while a run waits: the run does not happen after all.
+	waiting := f.create(t, sessionSchedule(obj{"minute": 9*60 + 10}))
+	f.lifecycle("starting")
+	f.at(seoul(t, f, 12, 9, 10, 1))
+	f.c.step(t.Context())
+	f.call(t, http.MethodPatch, "/api/schedules/"+waiting.ID, obj{"enabled": false})
+	f.lifecycle("running")
+	f.c.step(t.Context())
+	if rows := f.queueRows(t); len(rows) != 0 {
+		t.Fatalf("a schedule turned off while it waited ran: %+v", rows)
+	}
+}
+
+func TestScheduleWithAGoneTargetTurnsItselfOff(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(f *scheduleFixture)
+		detail string
+	}{
+		{"the session is deleted", func(f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.sessions, "native~s1")
+			f.s.mu.Unlock()
+			f.native.mu.Lock()
+			delete(f.native.sessions, "s1")
+			f.native.mu.Unlock()
+		}, "대상 세션이 삭제되어 예약을 껐습니다."},
+		{"the workspace is no longer registered", func(f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.projects, "proj")
+			f.s.mu.Unlock()
+		}, "프로젝트 또는 작업 경로의 등록이 해제되어 예약을 껐습니다."},
+		{"the Provider is no longer registered", func(f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.controls, "native")
+			f.s.mu.Unlock()
+		}, "Provider가 더 이상 등록되어 있지 않아 예약을 껐습니다."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			sc := f.create(t, sessionSchedule(nil))
+			tc.damage(f)
+			f.at(seoul(t, f, 11, 9, 0, 1))
+			f.c.step(t.Context())
+			got := f.row(t, sc.ID)
+			if got.Enabled || got.Next != 0 || got.LastStatus != "failed" || got.LastDetail != tc.detail || len(f.queueRows(t)) != 0 {
+				t.Fatalf("after the run %+v, queue %+v", got, f.queueRows(t))
+			}
+			events := f.events("schedule.failed")
+			if len(events) != 1 || !strings.Contains(events[0].Message, tc.detail) || strings.Contains(events[0].Message, "sched-marker") {
+				t.Fatalf("failed events %+v", events)
+			}
+		})
+	}
+	// A session that is only missing from the Daemon's list is waited for.
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(nil))
+	f.s.mu.Lock()
+	delete(f.s.sessions, "native~s1")
+	f.s.mu.Unlock()
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	if wait := f.c.step(t.Context()); wait != scheduleRetry {
+		t.Fatalf("wait = %s", wait)
+	}
+	if got := f.row(t, sc.ID); !got.Enabled || got.LastStatus != "deferred" || got.LastDetail != "세션 목록을 기다리고 있습니다." {
+		t.Fatalf("an unlisted session %+v", got)
+	}
+}
+
+func TestScheduleWaitsForAProviderThatStartsAndSkipsOneThatIsStopped(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(nil))
+	f.lifecycle("starting")
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	if got := f.row(t, sc.ID); got.LastStatus != "deferred" || got.LastDetail != "Provider가 준비되기를 기다리고 있습니다." || got.Next != sc.Next {
+		t.Fatalf("while starting %+v", got)
+	}
+	before := f.watermark()
+	f.c.step(t.Context())
+	if f.watermark() != before {
+		t.Fatal("waiting for the Provider recorded activity")
+	}
+	f.lifecycle("running")
+	f.at(seoul(t, f, 11, 9, 1, 0))
+	f.c.step(t.Context())
+	if rows := f.queueRows(t); len(rows) != 1 {
+		t.Fatalf("after the start: %+v", rows)
+	}
+	// Ten minutes of waiting is the limit.
+	late := f.create(t, sessionSchedule(obj{"minute": 9*60 + 30}))
+	f.lifecycle("restarting")
+	f.at(seoul(t, f, 11, 9, 30, 1))
+	f.c.step(t.Context())
+	f.at(seoul(t, f, 11, 9, 40, 2))
+	f.c.step(t.Context())
+	if got := f.row(t, late.ID); got.LastStatus != "missed" || got.LastDetail != "10분 동안 실행하지 못했습니다. Provider가 준비되기를 기다리고 있습니다." || got.Next != seoul(t, f, 12, 9, 30, 0).UnixMilli() {
+		t.Fatalf("after ten minutes %+v", got)
+	}
+	// A stopped Provider fails this run; the schedule stays on.
+	stopped := f.create(t, sessionSchedule(obj{"minute": 10 * 60}))
+	f.lifecycle("stopped")
+	f.at(seoul(t, f, 11, 10, 0, 1))
+	f.c.step(t.Context())
+	if got := f.row(t, stopped.ID); got.LastStatus != "failed" || got.LastDetail != "Provider가 실행 중이 아니라 실행하지 못했습니다." || !got.Enabled || got.Next != seoul(t, f, 12, 10, 0, 0).UnixMilli() {
+		t.Fatalf("with the Provider stopped %+v", got)
+	}
+	if rows := f.queueRows(t); len(rows) != 1 {
+		t.Fatalf("queue %+v", rows)
+	}
+}
+
+func TestScheduleFailsARunWhenTheQueueIsFull(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(nil))
+	for i := range 32 {
+		f.insert(t, fmt.Sprintf("%032x", i+1), "waiting")
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "failed" || got.LastDetail != "대기열 한도에 도달했습니다." || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
+		t.Fatalf("with a full queue %+v", got)
+	}
+	if rows := f.queueRows(t); len(rows) != 32 {
+		t.Fatalf("queue holds %d rows", len(rows))
+	}
+}
+
+// A schedule without a session opens one of its own on each run, through the
+// same checks as POST /api/sessions, and opens it once per due time.
+func TestScheduleOpensANewSessionForEachRun(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	untitled := f.create(t, newSessionSchedule(obj{"title": "", "minute": 9*60 + 1}))
+	if sc.Provider != "native" || sc.Agent != "build" || sc.Model != "demo/demo" || sc.Session != "" {
+		t.Fatalf("created %+v", sc)
+	}
+	f.at(seoul(t, f, 11, 9, 1, 1))
+	f.c.step(t.Context())
+	opened := f.opened()
+	if len(opened) != 2 || opened[0]["title"] != "야간 점검" || opened[0]["agent"] != "build" ||
+		fmt.Sprint(opened[0]["model"]) != fmt.Sprint(map[string]any{"id": "demo", "providerID": "demo"}) ||
+		fmt.Sprint(opened[0]["location"]) != fmt.Sprint(map[string]any{"directory": f.dir}) {
+		t.Fatalf("opened %+v", opened)
+	}
+	// Without a title the start of the text names it, as a first prompt does.
+	if opened[1]["title"] != firstPromptTitle(scheduleText) {
+		t.Fatalf("an untitled schedule opened %q", opened[1]["title"])
+	}
+	rows := f.queueRows(t)
+	if len(rows) != 2 || rows[0].Session != "native~ses_new1" || rows[1].Session != "native~ses_new2" || rows[0].ID != scheduleRunID(sc.ID, sc.Next) {
+		t.Fatalf("queue %+v", rows)
+	}
+	f.s.mu.Lock()
+	_, listed := f.s.sessions["native~ses_new1"]
+	f.s.mu.Unlock()
+	if got := f.row(t, sc.ID); got.LastSession != "native~ses_new1" || !listed {
+		t.Fatalf("the run's session %+v (listed %v)", got, listed)
+	}
+	if got := f.row(t, untitled.ID); got.LastSession != "native~ses_new2" {
+		t.Fatalf("the untitled run's session %+v", got)
+	}
+	// The due time once more: no second session for a run that happened.
+	if _, err := f.db.Exec("UPDATE prompt_schedules SET next=?,enabled=1 WHERE id=?", sc.Next, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.c.step(t.Context())
+	if len(f.opened()) != 2 || len(f.queueRows(t)) != 2 {
+		t.Fatalf("the repeat opened %d sessions, queue %+v", len(f.opened()), f.queueRows(t))
+	}
+	// The next day, a new session again.
+	f.at(seoul(t, f, 12, 9, 0, 1))
+	f.c.step(t.Context())
+	if len(f.opened()) != 3 {
+		t.Fatalf("the next day opened %d sessions in all", len(f.opened()))
+	}
+	// The queue sends it once the new session's requests are known.
+	id := scheduleRunID(sc.ID, seoul(t, f, 12, 9, 0, 0).UnixMilli())
+	f.drain(t, id)
+	if f.native.sent() != 0 {
+		t.Fatal("sent to a session whose requests are not known yet")
+	}
+	f.s.mu.Lock()
+	row := f.s.sessions["native~ses_new3"]
+	row.Attention.Known = true
+	f.s.sessions[row.Key] = row
+	f.s.mu.Unlock()
+	f.drain(t, id)
+	if f.native.sent() != 1 {
+		t.Fatalf("Native writes %d", f.native.sent())
+	}
+}
+
+// A run whose queue row could not be written is tried again; the session it
+// opened the first time is used, not one more for every attempt.
+func TestScheduleRetryUsesTheSessionItOpened(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	if _, err := f.db.Exec("CREATE TRIGGER refuse_queue BEFORE INSERT ON prompt_queue BEGIN SELECT RAISE(ABORT,'refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	for range 3 {
+		f.c.step(t.Context())
+	}
+	if got := f.row(t, sc.ID); got.Next != sc.Next || got.LastStatus != "deferred" {
+		t.Fatalf("a run whose row was refused: %+v", got)
+	}
+	if n := len(f.opened()); n != 1 {
+		t.Fatalf("three attempts opened %d sessions", n)
+	}
+	if _, err := f.db.Exec("DROP TRIGGER refuse_queue"); err != nil {
+		t.Fatal(err)
+	}
+	f.c.step(t.Context())
+	rows := f.queueRows(t)
+	if len(rows) != 1 || rows[0].Session != "native~ses_new1" || len(f.opened()) != 1 {
+		t.Fatalf("queue %+v, opened %d", rows, len(f.opened()))
+	}
+	if len(f.c.opened) != 0 {
+		t.Fatalf("kept after the run was queued: %v", f.c.opened)
+	}
+}
+
+func TestScheduleRecordsASessionThatCouldNotBeOpened(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	f.native.mu.Lock()
+	f.createStatus = http.StatusInternalServerError
+	f.native.mu.Unlock()
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "failed" || got.LastDetail != "Provider가 새 세션을 만들지 못했습니다 (HTTP 500)." || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() || len(f.queueRows(t)) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	// A model the Provider stopped offering is refused by the session checks.
+	f.native.mu.Lock()
+	f.createStatus = 0
+	f.native.mu.Unlock()
+	f.p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"demo/other"}})
+	f.at(seoul(t, f, 12, 9, 0, 1))
+	f.c.step(t.Context())
+	if got := f.row(t, sc.ID); got.LastDetail != "새 세션을 만들지 못했습니다. 사용 가능한 모델과 Agent 모드를 다시 선택하세요." || len(f.opened()) != 0 {
+		t.Fatalf("%+v, opened %d", got, len(f.opened()))
+	}
+	for _, e := range f.events("schedule.failed") {
+		if strings.Contains(e.Message, "sched-marker") || strings.Contains(e.Message, "야간 점검") {
+			t.Fatalf("an event carries the schedule's text: %+v", e)
+		}
+	}
+}
+
+func TestScheduleRunNowQueuesWithoutMovingTheDueTime(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, sessionSchedule(obj{"enabled": false}))
+	for range 2 {
+		w := f.call(t, http.MethodPost, "/api/schedules/"+sc.ID+"/run", nil)
+		var out struct {
+			Schedule schedule `json:"schedule"`
+			Session  string   `json:"session"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || out.Session != "native~s1" || out.Schedule.LastStatus != "queued" {
+			t.Fatalf("run = %d %s", w.Code, w.Body)
+		}
+	}
+	rows := f.queueRows(t)
+	if len(rows) != 2 || rows[0].ID == rows[1].ID || !validPromptID(rows[0].ID) || !validPromptID(rows[1].ID) {
+		t.Fatalf("queue %+v", rows)
+	}
+	if got := f.row(t, sc.ID); got.Enabled || got.Next != 0 || got.LastAt != f.now().UnixMilli() {
+		t.Fatalf("after two runs %+v", got)
+	}
+	// A Provider that is starting: nothing is recorded, the answer says why.
+	f.lifecycle("starting")
+	w := f.call(t, http.MethodPost, "/api/schedules/"+sc.ID+"/run", nil)
+	if w.Code != 409 || strings.TrimSpace(w.Body.String()) != "Provider가 준비되기를 기다리고 있습니다." || f.row(t, sc.ID).LastStatus != "queued" {
+		t.Fatalf("run while starting = %d %s", w.Code, w.Body)
+	}
+	// A stopped one: the failure is recorded as well.
+	f.lifecycle("stopped")
+	w = f.call(t, http.MethodPost, "/api/schedules/"+sc.ID+"/run", nil)
+	if w.Code != 409 || f.row(t, sc.ID).LastStatus != "failed" {
+		t.Fatalf("run while stopped = %d %s", w.Code, w.Body)
+	}
+	if w = f.call(t, http.MethodPost, "/api/schedules/sch_0000000000000000/run", nil); w.Code != 404 {
+		t.Fatalf("run of an unknown schedule = %d", w.Code)
+	}
+}
+
+// ---- around the scheduler ----
+
+// The new table leaves the registry readable by v0.7.1: no other table and
+// no user_version changes, and adding it again changes nothing.
+func TestScheduleTableIsAdditive(t *testing.T) {
+	registry, _, err := openProjects(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := registry.db
+	t.Cleanup(func() { db.Close() })
+	if _, err = db.Exec("DROP TABLE prompt_schedules"); err != nil {
+		t.Fatal(err)
+	}
+	schema := func() (string, int) {
+		t.Helper()
+		var version int
+		if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.Query("SELECT type||' '||name||' '||coalesce(sql,'') FROM sqlite_master WHERE tbl_name<>'prompt_schedules' ORDER BY name")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, line)
+		}
+		return strings.Join(out, "\n"), version
+	}
+	beforeSchema, beforeVersion := schema()
+	for range 2 {
+		if err = initSchedules(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	afterSchema, afterVersion := schema()
+	if afterSchema != beforeSchema || afterVersion != beforeVersion || afterVersion != 6 {
+		t.Fatalf("existing schema changed (user_version %d -> %d):\n%s\n---\n%s", beforeVersion, afterVersion, beforeSchema, afterSchema)
+	}
+	var columns int
+	if err = db.QueryRow("SELECT count(*) FROM pragma_table_info('prompt_schedules')").Scan(&columns); err != nil || columns != 21 {
+		t.Fatalf("prompt_schedules has %d columns: %v", columns, err)
+	}
+}
+
+func TestUnregisterWaitsUntilTheSchedulesAreDeleted(t *testing.T) {
+	root := t.TempDir()
+	demo := lifecycleDirectory(t, filepath.Join(root, "demo"))
+	reg, initial, err := openProjects(root, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reg.db.Close() })
+	state := newState()
+	state.registry = reg
+	project := initial[0]
+	other := Workspace{ID: "other", Directory: lifecycleDirectory(t, filepath.Join(root, "other"))}
+	project.Workspaces = append(project.Workspaces, other)
+	state.projects[project.ID] = project
+	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /api/projects/{project}", state.unregister)
+	mux.HandleFunc("DELETE /api/projects/{project}/workspaces/{workspace}", state.unregister)
+	add := func(id, workspace string, enabled int) {
+		t.Helper()
+		if _, err := reg.db.Exec("INSERT INTO prompt_schedules(id,project,workspace,text,repeat,enabled,created,updated) VALUES(?,?,?,'x','daily',?,1,1)", id, project.ID, workspace, enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("sch_0000000000000001", project.Workspaces[0].ID, 1)
+	add("sch_0000000000000002", project.Workspaces[0].ID, 0)
+	call := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, path, nil))
+		return w
+	}
+	// Both, the one that is off included.
+	if w := call("/api/projects/" + project.ID); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "예약 2개를 지운 뒤 등록을 해제하세요." {
+		t.Fatalf("unregister = %d %s", w.Code, w.Body)
+	}
+	if w := call("/api/projects/" + project.ID + "/workspaces/" + project.Workspaces[0].ID); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "예약 2개를 지운 뒤 등록을 해제하세요." {
+		t.Fatalf("workspace unregister = %d %s", w.Code, w.Body)
+	}
+	// The other workspace has none of them.
+	if w := call("/api/projects/" + project.ID + "/workspaces/other"); strings.Contains(w.Body.String(), "예약") {
+		t.Fatalf("a workspace without schedules was held by them: %d %s", w.Code, w.Body)
+	}
+	if _, err := reg.db.Exec("DELETE FROM prompt_schedules"); err != nil {
+		t.Fatal(err)
+	}
+	state.projects[project.ID] = initial[0]
+	if w := call("/api/projects/" + project.ID); w.Code != http.StatusNoContent {
+		t.Fatalf("unregister after deleting the schedules = %d %s", w.Code, w.Body)
+	}
+}
+
+// POST /api/sessions answers as it did before its checks moved into
+// createSession, which schedules share.
+func TestSessionRouteKeepsItsAnswers(t *testing.T) {
+	f := newScheduleFixture(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/sessions", f.s.createSessionRoute(context.Background()))
+	call := func(body obj) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/sessions", strings.NewReader(string(raw))))
+		return w
+	}
+	ok := obj{"provider": "native", "project": "proj", "workspace": "ws", "agent": "build", "model": "demo/demo", "title": "새 작업"}
+	with := func(extra obj) obj {
+		body := obj{}
+		for k, v := range ok {
+			body[k] = v
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return body
+	}
+	for _, tc := range []struct {
+		name    string
+		body    obj
+		status  int
+		message string
+	}{
+		{"unknown field", with(obj{"variant": "high"}), 400, "요청 형식을 확인하세요."},
+		{"unknown project", with(obj{"project": "other"}), 400, "등록된 프로젝트를 선택하세요."},
+		{"unknown provider", with(obj{"provider": "other"}), 400, "등록된 Provider를 선택하세요."},
+		{"model not offered", with(obj{"model": "demo/other"}), 400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요."},
+		{"title too long", with(obj{"title": strings.Repeat("a", 241)}), 400, "세션 이름을 줄여 주세요."},
+		{"unknown workspace", with(obj{"workspace": "other"}), 400, "프로젝트에 속한 작업 경로를 선택하세요."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if w := call(tc.body); w.Code != tc.status || strings.TrimSpace(w.Body.String()) != tc.message {
+				t.Fatalf("= %d %q, want %d %q", w.Code, w.Body, tc.status, tc.message)
+			}
+		})
+	}
+	w := call(with(obj{"title": "  "}))
+	var created struct {
+		Key            string `json:"key"`
+		ReadOnlyReview bool   `json:"readOnlyReview"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || w.Code != 200 || created.Key != "native~ses_new1" || created.ReadOnlyReview {
+		t.Fatalf("create = %d %s", w.Code, w.Body)
+	}
+	if opened := f.opened(); len(opened) != 1 || opened[0]["title"] != defaultSessionTitle {
+		t.Fatalf("opened %+v", opened)
+	}
+	f.native.mu.Lock()
+	f.createStatus = http.StatusInternalServerError
+	f.native.mu.Unlock()
+	if w = call(ok); w.Code != http.StatusBadGateway {
+		t.Fatalf("a Native failure = %d %s", w.Code, w.Body)
+	}
+	f.lifecycle("stopped")
+	if w = call(ok); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "Provider가 오프라인입니다. 설정에서 시작하세요." {
+		t.Fatalf("an offline Provider = %d %s", w.Code, w.Body)
+	}
+	if err := os.Remove(f.dir); err != nil {
+		t.Fatal(err)
+	}
+	f.lifecycle("running")
+	if w = call(ok); w.Code != 409 || strings.TrimSpace(w.Body.String()) != "프로젝트 폴더를 찾을 수 없습니다." {
+		t.Fatalf("a missing folder = %d %s", w.Code, w.Body)
+	}
+}
+
+// The queue sends to a session only once its requests are known; the moment
+// they become known wakes it, so a session a schedule just opened does not
+// wait for the queue's slow sweep.
+func TestSessionWhoseRequestsBecomeKnownWakesTheQueue(t *testing.T) {
+	s := newState()
+	p := &Provider{Config: Config{ID: "p"}, projectID: "proj", workspaceID: "ws"}
+	drain := func() bool {
+		select {
+		case <-s.wakeQueue:
+			return true
+		default:
+			return false
+		}
+	}
+	s.mu.Lock()
+	s.saveSession(p, "p~ses_1", obj{"id": "ses_1", "title": "t"}, "idle", nil)
+	s.mu.Unlock()
+	drain()
+	s.mu.Lock()
+	s.saveSession(p, "p~ses_1", obj{"id": "ses_1", "title": "t"}, "idle", &Attention{Known: true})
+	s.mu.Unlock()
+	if !drain() {
+		t.Fatal("the queue was not woken when the session's requests became known")
+	}
+	s.mu.Lock()
+	s.saveSession(p, "p~ses_1", obj{"id": "ses_1", "title": "t"}, "idle", &Attention{Known: true})
+	s.mu.Unlock()
+	if drain() {
+		t.Fatal("the queue was woken again with nothing new")
+	}
+}
+
+func TestReleaseAdmissionEnterRecordsActivityAndHonoursTheHold(t *testing.T) {
+	registry, _, err := openProjects(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { registry.db.Close() })
+	a, err := openReleaseAdmission(registry.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := func() int64 {
+		var n int64
+		if err := registry.db.QueryRow("SELECT watermark FROM release_activity WHERE id=1").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	release, err := a.enter(context.Background())
+	if err != nil || stored() != 1 || a.held() {
+		t.Fatalf("enter = %v, watermark %d", err, stored())
+	}
+	// A freeze waits for what was admitted.
+	if a.gate.TryLock() {
+		t.Fatal("the gate was free while a run was admitted")
+	}
+	release()
+	a.holder = strings.Repeat("cd", 32)
+	if _, err := a.enter(context.Background()); err != errUpdateHeld || stored() != 1 || !a.held() {
+		t.Fatalf("enter while held = %v, watermark %d", err, stored())
+	}
+}

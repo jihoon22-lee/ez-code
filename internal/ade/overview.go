@@ -103,6 +103,15 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A schedule would be left pointing at a workspace that is no longer
+	// registered; the user deletes it first, on or off.
+	if n, err := scheduleCount(r.Context(), s.registry.db, project.ID, target); err != nil {
+		http.Error(w, "예약을 확인한 뒤 등록을 해제하세요.", http.StatusConflict)
+		return
+	} else if n > 0 {
+		http.Error(w, fmt.Sprintf("예약 %d개를 지운 뒤 등록을 해제하세요.", n), http.StatusConflict)
+		return
+	}
 	var shells []runningShell
 	for _, p := range s.providerList() {
 		if c := s.control(p.ID); c != nil {

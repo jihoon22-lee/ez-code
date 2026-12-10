@@ -113,7 +113,7 @@ const ipcVersion = 1
 
 // Keep legacy compatibility capability tokens in daemonFeatures so rolling upgrades
 // from v0.4.x / v0.5.x gateways succeed before gateway v0.6.0 activates.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -383,7 +383,8 @@ func noteDaemonUnreachable(r *http.Request) {
 
 // gatewayAreas are the first words of the Daemon's browser API.
 var gatewayAreas = map[string]bool{"state": true, "events": true, "projects": true, "workspaces": true, "sessions": true,
-	"providers": true, "attention": true, "usage": true, "search": true, "diagnostics": true, "telemetry": true, "terminals": true}
+	"providers": true, "attention": true, "usage": true, "search": true, "diagnostics": true, "telemetry": true, "terminals": true,
+	"schedules": true}
 
 func Gateway(ctx context.Context, dist string) error {
 	if err := prepareInstanceRoot(); err != nil {

@@ -303,6 +303,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err != nil {
 		return err
 	}
+	s.schedules = newScheduler(s, registry.db, admission)
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
@@ -383,6 +384,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.diagnosticsRoutes(mux)
 	s.telemetry.routes(mux)
 	s.push.routes(mux)
+	s.schedules.routes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
 	s.fileRoutes(mux)
@@ -415,118 +417,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	})
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("PUT /api/events/subscription", s.updateEventSubscription)
-	mux.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Provider, Title, Agent, Model, Project, Workspace, ReviewSource string }
-		if !input(w, r, &in) {
-			return
-		}
-		if strings.TrimSpace(in.Title) == "" {
-			in.Title = "새 세션"
-		}
-		if in.Project == "" {
-			in.Project = "demo"
-		}
-		in.Project, in.Workspace = s.resolveProjectRef(in.Project, in.Workspace)
-		lock := s.projectLock(in.Project)
-		if lock == nil {
-			http.Error(w, "등록된 프로젝트를 선택하세요.", 400)
-			return
-		}
-		lock.RLock()
-		defer lock.RUnlock()
-		s.mu.Lock()
-		project, ok := s.projects[in.Project]
-		s.mu.Unlock()
-		if !ok {
-			http.Error(w, "등록된 프로젝트를 선택하세요.", 400)
-			return
-		}
-		if in.Provider == "" {
-			in.Provider = project.DefaultProvider
-		}
-		defaults := in.Provider != "" && in.Provider == project.DefaultProvider
-		if defaults {
-			if in.Model == "" {
-				in.Model = project.DefaultModel
-			}
-			if in.Agent == "" {
-				in.Agent = project.DefaultAgent
-			}
-		}
-		p, release := s.admit(w, in.Provider)
-		if p == nil {
-			return
-		}
-		defer release()
-		choices := p.choices()
-		if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) {
-			http.Error(w, "사용 가능한 모델과 Agent 모드를 다시 선택하세요.", 400)
-			return
-		}
-		if len(in.Title) > 240 {
-			http.Error(w, "세션 이름을 줄여 주세요.", 400)
-			return
-		}
-		workspace, ok := project.workspace(in.Workspace)
-		if !ok {
-			http.Error(w, "프로젝트에 속한 작업 경로를 선택하세요.", 400)
-			return
-		}
-		if _, err := os.Stat(workspace.Directory); err != nil {
-			http.Error(w, "프로젝트 폴더를 찾을 수 없습니다.", 409)
-			return
-		}
-		p = p.inWorkspace(project.ID, workspace)
-		reviewID := ""
-		if in.ReviewSource != "" {
-			s.mu.Lock()
-			source, ok := s.sessions[in.ReviewSource]
-			s.mu.Unlock()
-			if !ok || source.Project != project.ID || source.Workspace != workspace.ID {
-				http.Error(w, "원본 리뷰 세션의 작업 경로가 다릅니다.", 409)
-				return
-			}
-			if !p.supportsReadOnlyReview() {
-				http.Error(w, errReadOnlyReview.Error(), 409)
-				return
-			}
-			if commonGitDirectory(workspace.Directory) == "" {
-				http.Error(w, "Git 리뷰를 시작할 Git 작업 경로를 선택하세요.", http.StatusConflict)
-				return
-			}
-			reviewID = "ses_" + token()[:26]
-			if err := s.reserveReview(ctx, archiveKey{project.ID, workspace.ID, p.ID + "~" + reviewID}); err != nil {
-				http.Error(w, "리뷰 권한을 기록할 수 없습니다.", 503)
-				return
-			}
-		}
-		m, err := p.createSession(ctx, in.Title, in.Agent, in.Model, reviewID)
-		if errors.Is(err, errReadOnlyReview) {
-			http.Error(w, err.Error(), 409)
-			return
-		}
-		if err != nil {
-			nativeError(w, err)
-			return
-		}
-		if str(m["id"]) == "" {
-			nativeError(w, errors.New("missing native session id"))
-			return
-		}
-		if str(m["agent"]) == "" {
-			m["agent"] = in.Agent
-		}
-		if nativeModel(m) == "" {
-			provider, model, _ := strings.Cut(in.Model, "/")
-			m["model"] = obj{"providerID": provider, "id": model}
-		}
-		if err = s.allowCreatedSession(workspace.ID, p.ID, str(m["id"])); err != nil {
-			http.Error(w, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.", 500)
-			return
-		}
-		s.save(p, m, "", nil)
-		writeJSON(w, obj{"key": p.ID + "~" + str(m["id"]), "readOnlyReview": reviewID != ""})
-	})
+	mux.HandleFunc("POST /api/sessions", s.createSessionRoute(ctx))
 	lookup := s.sessionLookup
 	s.queueRoutes(mux, lookup)
 	s.composerRoutes(mux, lookup)
@@ -708,6 +599,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.backfillUsage(ctx) })
 	s.background.Go(func() { s.telemetry.run(ctx) })
 	s.background.Go(func() { s.push.run(ctx) })
+	s.background.Go(func() { s.schedules.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
 	// rather than leaving it answering only GET /ipc (see watchLock).
@@ -845,6 +737,142 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 		return row, nil
 	}
 	return row, prov.inWorkspace(row.Project, ws)
+}
+
+// sessionRequest is what POST /api/sessions accepts, and what a schedule
+// asks for when it opens a session of its own.
+type sessionRequest struct{ Provider, Title, Agent, Model, Project, Workspace, ReviewSource string }
+
+// requestError is a refusal with the status and the text a route answers
+// with. An error that is not one came from Native (see nativeError).
+type requestError struct {
+	status  int
+	message string
+}
+
+func (e *requestError) Error() string { return e.message }
+
+func refuse(status int, message string) *requestError { return &requestError{status, message} }
+
+// createSessionRoute is POST /api/sessions. ctx is the Daemon's lifetime.
+func (s *State) createSessionRoute(ctx context.Context) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in sessionRequest
+		if !input(w, r, &in) {
+			return
+		}
+		key, readOnlyReview, err := s.createSession(ctx, in)
+		var refusal *requestError
+		if errors.As(err, &refusal) {
+			http.Error(w, refusal.message, refusal.status)
+			return
+		}
+		if err != nil {
+			nativeError(w, err)
+			return
+		}
+		writeJSON(w, obj{"key": key, "readOnlyReview": readOnlyReview})
+	}
+}
+
+// createSession opens a Native session in a registered workspace and returns
+// its key, with the checks and the messages of POST /api/sessions. ctx is
+// the Daemon's lifetime: the session and its review reservation outlive the
+// request that asked for them. The project stays read-locked throughout, as
+// for every other change in the project.
+func (s *State) createSession(ctx context.Context, in sessionRequest) (string, bool, error) {
+	if strings.TrimSpace(in.Title) == "" {
+		in.Title = defaultSessionTitle
+	}
+	if in.Project == "" {
+		in.Project = "demo"
+	}
+	in.Project, in.Workspace = s.resolveProjectRef(in.Project, in.Workspace)
+	lock := s.projectLock(in.Project)
+	if lock == nil {
+		return "", false, refuse(400, "등록된 프로젝트를 선택하세요.")
+	}
+	lock.RLock()
+	defer lock.RUnlock()
+	s.mu.Lock()
+	project, ok := s.projects[in.Project]
+	s.mu.Unlock()
+	if !ok {
+		return "", false, refuse(400, "등록된 프로젝트를 선택하세요.")
+	}
+	if in.Provider == "" {
+		in.Provider = project.DefaultProvider
+	}
+	defaults := in.Provider != "" && in.Provider == project.DefaultProvider
+	if defaults {
+		if in.Model == "" {
+			in.Model = project.DefaultModel
+		}
+		if in.Agent == "" {
+			in.Agent = project.DefaultAgent
+		}
+	}
+	p, release, refusal := s.admitProvider(in.Provider)
+	if refusal != nil {
+		return "", false, refusal
+	}
+	defer release()
+	choices := p.choices()
+	if !slices.Contains(choices.agents, in.Agent) || !slices.Contains(choices.models, in.Model) {
+		return "", false, refuse(400, "사용 가능한 모델과 Agent 모드를 다시 선택하세요.")
+	}
+	if len(in.Title) > 240 {
+		return "", false, refuse(400, "세션 이름을 줄여 주세요.")
+	}
+	workspace, ok := project.workspace(in.Workspace)
+	if !ok {
+		return "", false, refuse(400, "프로젝트에 속한 작업 경로를 선택하세요.")
+	}
+	if _, err := os.Stat(workspace.Directory); err != nil {
+		return "", false, refuse(409, "프로젝트 폴더를 찾을 수 없습니다.")
+	}
+	p = p.inWorkspace(project.ID, workspace)
+	reviewID := ""
+	if in.ReviewSource != "" {
+		s.mu.Lock()
+		source, ok := s.sessions[in.ReviewSource]
+		s.mu.Unlock()
+		if !ok || source.Project != project.ID || source.Workspace != workspace.ID {
+			return "", false, refuse(409, "원본 리뷰 세션의 작업 경로가 다릅니다.")
+		}
+		if !p.supportsReadOnlyReview() {
+			return "", false, refuse(409, errReadOnlyReview.Error())
+		}
+		if commonGitDirectory(workspace.Directory) == "" {
+			return "", false, refuse(http.StatusConflict, "Git 리뷰를 시작할 Git 작업 경로를 선택하세요.")
+		}
+		reviewID = "ses_" + token()[:26]
+		if err := s.reserveReview(ctx, archiveKey{project.ID, workspace.ID, p.ID + "~" + reviewID}); err != nil {
+			return "", false, refuse(503, "리뷰 권한을 기록할 수 없습니다.")
+		}
+	}
+	m, err := p.createSession(ctx, in.Title, in.Agent, in.Model, reviewID)
+	if errors.Is(err, errReadOnlyReview) {
+		return "", false, refuse(409, err.Error())
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if str(m["id"]) == "" {
+		return "", false, errors.New("missing native session id")
+	}
+	if str(m["agent"]) == "" {
+		m["agent"] = in.Agent
+	}
+	if nativeModel(m) == "" {
+		provider, model, _ := strings.Cut(in.Model, "/")
+		m["model"] = obj{"providerID": provider, "id": model}
+	}
+	if err = s.allowCreatedSession(workspace.ID, p.ID, str(m["id"])); err != nil {
+		return "", false, refuse(500, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.")
+	}
+	s.save(p, m, "", nil)
+	return p.ID + "~" + str(m["id"]), reviewID != "", nil
 }
 
 // promptRoute accepts a prompt for a session and hands it to Native.
