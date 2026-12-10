@@ -35,6 +35,9 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
     (await (await page.request.get(base + "/api/workspaces/" + terminals + "/terminals")).json()).items as { status: string }[];
   const tabs = () => page.getByRole("button", { name: /^터미널 \d+ 닫기$/ });
   const empty = () => page.getByText("열려 있는 터미널이 없습니다.");
+  // Closing a running shell asks first; an ended tab closes at once.
+  const closeConfirm = page.getByRole("dialog", { name: "실행 중인 터미널 닫기" });
+  const confirmClose = () => closeConfirm.getByRole("button", { name: "터미널 닫기", exact: true }).click();
 
   const openTerminalTab = async () => {
     if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
@@ -66,8 +69,17 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
   await expect(tabs()).toHaveCount(1);
   await expect.poll(async () => (await list()).map((t) => t.status)).toEqual(["running"]);
 
-  // The close button removes a running tab immediately and it stays gone after reload.
+  // The close button of a running tab asks first and names the terminal; cancelling keeps the shell.
   await tabs().first().click();
+  await expect(closeConfirm).toContainText("터미널 1에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+  await shot(page, "desktop-close-confirm");
+  await closeConfirm.getByRole("button", { name: "취소" }).click();
+  await expect(tabs()).toHaveCount(1);
+  await expect.poll(async () => (await list()).map((t) => t.status)).toEqual(["running"]);
+  // Confirmed (one Enter: the focus is on the confirm button), the tab goes at once and stays gone after reload.
+  await tabs().first().click();
+  await expect(closeConfirm.getByRole("button", { name: "터미널 닫기", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(tabs()).toHaveCount(0);
   await expect.poll(async () => (await list()).length).toBe(0);
   await page.reload();
@@ -96,12 +108,14 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
   await page.getByRole("button", { name: dockTerm(false) }).click();
   await expect(tabs()).toHaveCount(2);
   await tabs().first().click();
+  await confirmClose();
   await expect(tabs()).toHaveCount(1);
   await expect.poll(async () => (await list()).length).toBe(1);
   await page.getByRole("button", { name: dockTerm(true) }).click();
   await openTerminalTab();
   await expect(tabs()).toHaveCount(1);
   await tabs().first().click();
+  await confirmClose();
   await expect(tabs()).toHaveCount(0);
   await expect.poll(async () => (await list()).length).toBe(0);
 

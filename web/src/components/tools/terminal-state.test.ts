@@ -2,7 +2,9 @@ import { shouldRetryAtRoot } from "./terminal-state";
 import { describe, expect, it } from "vitest";
 import {
   autoDismissTargets,
+  closeNeedsConfirm,
   closeOthersDescription,
+  closeTerminalDescription,
   canRunInTerminal,
   dismissFailureAction,
   exitedCleanly,
@@ -161,5 +163,25 @@ describe("latestRequests", () => {
     expect(a.isLatest(two)).toBe(true);
     expect(b.isLatest(b.begin())).toBe(true);
     expect(a.isLatest(two)).toBe(true);
+  });
+});
+
+describe("closing one terminal", () => {
+  it("asks before a running shell is closed, and only then", () => {
+    // A shell at its prompt is running too: closing it ends whatever it holds.
+    expect(closeNeedsConfirm(make("a", "running"))).toBe(true);
+    // An ended or failed tab has nothing left to lose and disappears at once.
+    expect(closeNeedsConfirm(make("a", "exited", 3))).toBe(false);
+    expect(closeNeedsConfirm(make("a", "exited", 0))).toBe(false);
+    expect(closeNeedsConfirm(make("a", "failed"))).toBe(false);
+    // Already being closed: the request is the same one again.
+    expect(closeNeedsConfirm(make("a", "closing"))).toBe(false);
+    expect(closeNeedsConfirm(undefined)).toBe(false);
+  });
+
+  it("names the terminal and its folder in the confirmation", () => {
+    expect(closeTerminalDescription(2)).toBe("터미널 2에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+    expect(closeTerminalDescription(1, "web/src")).toBe("터미널 1 (web/src)에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+    expect(closeTerminalDescription(1, "")).toBe("터미널 1에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
   });
 });

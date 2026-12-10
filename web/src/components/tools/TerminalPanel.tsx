@@ -13,7 +13,9 @@ import { Button } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import {
   autoDismissTargets,
+  closeNeedsConfirm,
   closeOthersDescription,
+  closeTerminalDescription,
   canRunInTerminal,
   dismissedTerminals,
   dismissFailureAction,
@@ -354,6 +356,9 @@ function TerminalInstance({
 // within this time is dropped, so it can never fire in a later, different context.
 const REQUEST_TTL_MS = 8000;
 
+// Not "닫기" (the dialog's own X) and not a tab's "터미널 N 닫기".
+const CLOSE_CONFIRM_LABEL = "터미널 닫기";
+
 export function TerminalPanel({
   workspaceId,
   dockedBottom,
@@ -497,6 +502,36 @@ export function TerminalPanel({
     },
     [workspaceId, loadList],
   );
+
+  // The user's close (X, middle click, menu). A running shell asks first; an
+  // ended or failed tab disappears at once.
+  // The target outlives the open flag so the text does not blank while closing.
+  const [closeTarget, setCloseTarget] = useState<{ id: string; description: string } | null>(null);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const requestClose = useCallback(
+    (id: string) => {
+      const index = terminals.findIndex((t) => t.id === id);
+      const terminal = terminals[index];
+      if (!closeNeedsConfirm(terminal)) {
+        void dismissTerminal(id);
+        return;
+      }
+      setCloseTarget({ id, description: closeTerminalDescription(index + 1, terminal.cwd) });
+      setCloseOpen(true);
+    },
+    [terminals, dismissTerminal],
+  );
+  // The confirmation is one Enter: the focus goes to its confirm button (the
+  // dialog itself starts on its header's X).
+  useEffect(() => {
+    if (!closeOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+      const buttons = Array.from(dialogs[dialogs.length - 1]?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+      buttons.find((b) => b.textContent?.trim() === CLOSE_CONFIRM_LABEL)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [closeOpen]);
 
   // A shell that ended with exit code 0 (`exit`, Ctrl+D) closes its own tab.
   useEffect(() => {
@@ -646,7 +681,7 @@ export function TerminalPanel({
         dockAvailable: isDesktop,
       },
       {
-        close: () => void dismissTerminal(t.id),
+        close: () => requestClose(t.id),
         closeOthers: () => setCloseOthersFor(t.id),
         restart: () => void restartTerminal(t.id),
         quoteOutput: () => {
@@ -683,7 +718,7 @@ export function TerminalPanel({
                   if (e.button === 1) e.preventDefault();
                 }}
                 onAuxClick={(e) => {
-                  if (e.button === 1) void dismissTerminal(t.id);
+                  if (e.button === 1) requestClose(t.id);
                 }}
                 className={cn(
                   "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-[11.5px] shrink-0",
@@ -702,7 +737,7 @@ export function TerminalPanel({
                 <button
                   type="button"
                   aria-label={`터미널 ${idx + 1} 닫기`}
-                  onClick={() => void dismissTerminal(t.id)}
+                  onClick={() => requestClose(t.id)}
                   className="h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
                 >
                   <X size={11} />
@@ -842,6 +877,17 @@ export function TerminalPanel({
         danger={runningOthers.length > 0}
         onConfirm={() => {
           for (const other of others) void dismissTerminal(other.id);
+        }}
+      />
+      <ConfirmDialog
+        open={closeOpen}
+        onOpenChange={setCloseOpen}
+        title="실행 중인 터미널 닫기"
+        description={closeTarget?.description ?? ""}
+        confirmLabel={CLOSE_CONFIRM_LABEL}
+        danger
+        onConfirm={() => {
+          if (closeTarget) void dismissTerminal(closeTarget.id);
         }}
       />
     </div>

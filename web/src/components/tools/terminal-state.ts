@@ -145,6 +145,21 @@ export function shouldRetryAtRoot(cwd: string, error: { status?: number; message
   return status === 400 && message.includes("터미널을 열 폴더를 확인하세요");
 }
 
+/**
+ * Whether closing this terminal ends a live shell, so the user is asked
+ * first. A shell idle at its prompt counts: its history and whatever it
+ * started go with it. Ended and failed tabs close at once, and so does one
+ * that is already being closed.
+ */
+export function closeNeedsConfirm(terminal: TerminalRecord | undefined): boolean {
+  return terminal !== undefined && terminalPhase(terminal) === "running";
+}
+
+/** What the confirmation says before one running terminal is closed (`position` is 1-based, as in its tab). */
+export function closeTerminalDescription(position: number, cwd?: string): string {
+  return `터미널 ${position}${cwd ? ` (${cwd})` : ""}에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.`;
+}
+
 /** What "다른 터미널 닫기" tells the user before it closes `others` (positions come from `all`). */
 export function closeOthersDescription(all: TerminalRecord[], others: TerminalRecord[]): string {
   const running = others.filter((t) => !isEnded(t));
