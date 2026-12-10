@@ -303,8 +303,16 @@ def main():
             return record["pid"] != killed["pid"] and Path(f"/proc/{record['pid']}").exists()
 
         wait_until(replaced, timeout=60, message="The supervisor did not start the killed Gateway again")
+
+        def serving():
+            # The record is written before the Gateway listens.
+            try:
+                return served_index() == (candidate / "app/web/index.html").read_bytes()
+            except (OSError, AssertionError):
+                return False
+
+        wait_until(serving, timeout=60, message="The restarted Gateway does not serve the candidate")
         assert running_release("gateway") == new
-        assert served_index() == (candidate / "app/web/index.html").read_bytes()
         report = supervisor_rounds()
         assert report["roles"]["gateway"] in ("running", "restarted"), report
         inspect()

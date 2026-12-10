@@ -301,7 +301,19 @@ def await_role(role, cfg, proc, earlier, record, hold):
             time.sleep(0.15)
     if hold is None:
         stop(role)
+        # Ended by this launcher, not by the operator: what the role wrote on
+        # its way out must not keep the supervisor from trying again.
+        forget_ended(role, proc.pid)
     raise RuntimeError(f"{role} readiness timed out")
+
+
+def forget_ended(role, pid):
+    """Remove the record of a requested end that names the given process."""
+    try:
+        if read(role + ".ended.json").get("pid") == pid:
+            (root / (role + ".ended.json")).unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def occupied(role, cfg):

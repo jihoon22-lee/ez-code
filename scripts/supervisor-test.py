@@ -109,6 +109,35 @@ with instance() as (root, roles, watch):
     assert roles.started == ["daemon"], roles.started
     assert "not started" in watch.notes["gateway"], watch.notes
 
+# A role that never became ready is ended by the launcher. The record it
+# leaves on its way out is not an operator's stop: the supervisor tries again.
+with instance() as (root, roles, watch):
+
+    class Started:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+    def ended(role, hard=False):
+        (root / f"{role}.ended.json").write_text(json.dumps({"pid": Started.pid, "start": "1", "boot": "b"}))
+
+    def unanswered(*_, **__):
+        raise OSError("not listening yet")
+
+    with patch.dict(scope, stop=ended, daemon_json=unanswered, time=type("T", (), {"sleep": staticmethod(lambda _: None)})):
+        try:
+            scope["await_role"]("daemon", {}, Started(), None, root / "daemon.pid", None)
+        except RuntimeError as error:
+            assert "readiness" in str(error), error
+        else:
+            raise AssertionError("a role that never answered was accepted")
+    assert not (root / "daemon.ended.json").exists(), "the launcher's own stop was kept as the operator's"
+    # A record of another process is left alone.
+    (root / "daemon.ended.json").write_text(json.dumps({"pid": 7, "start": "1", "boot": "b"}))
+    scope["forget_ended"]("daemon", Started.pid)
+    assert (root / "daemon.ended.json").exists()
+
 # A command that is at work owns the processes: the supervisor does not wait
 # for it and does not act.
 with instance() as (root, roles, watch):
