@@ -117,6 +117,9 @@ describe("restoreWithUndo", () => {
       detail: "이 작업 경로에서 실행 중인 작업을 중단한 뒤 복원하세요.",
     });
     expect(h.last().item.action).toBeUndefined();
+    // Toasts of one key replace each other: this one must not take the place
+    // of an earlier restore's offer to undo, which is still good.
+    expect(h.last().item.key).toBeUndefined();
   });
 
   test("a failed 복원 취소 says why and can be tried again", async () => {

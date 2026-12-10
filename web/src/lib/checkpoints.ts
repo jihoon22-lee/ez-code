@@ -140,7 +140,8 @@ export async function restoreWithUndo(deps: RestoreDeps, checkpointId: string, k
     answer = await deps.restore(checkpointId);
   } catch (err) {
     deps.changed();
-    deps.notify({ kind: "error", title: RESTORE_TEXT.failed, detail: reason(err), key });
+    // No key: an earlier restore's offer to undo is still good and stays.
+    deps.notify({ kind: "error", title: RESTORE_TEXT.failed, detail: reason(err) });
     return false;
   }
   deps.changed();
