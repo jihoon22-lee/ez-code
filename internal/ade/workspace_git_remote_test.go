@@ -181,6 +181,19 @@ func TestRemoteCommandsRunNoRepositoryHooks(t *testing.T) {
 			}
 			makeGitFile(t, f.work, "code.txt", "three\n")
 			fixtureGit(t, f.work, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "commit", "-qam", "three")
+			// A push would skip the pre-push hook, so it is refused and says
+			// so: the hook may upload Git LFS objects or be a check.
+			before := fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main")
+			if w := f.remote(t, "push"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "pre-push") {
+				t.Fatalf("push with a pre-push hook returned %d: %s", w.Code, w.Body)
+			}
+			if after := fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main"); after != before {
+				t.Fatal("a refused push reached the remote")
+			}
+			// A hook file that is not executable is one Git would not run.
+			if err := os.Chmod(filepath.Join(hooks, "pre-push"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			if w := f.remote(t, "push"); w.Code != http.StatusOK {
 				t.Fatalf("push returned %d: %s", w.Code, w.Body)
 			}

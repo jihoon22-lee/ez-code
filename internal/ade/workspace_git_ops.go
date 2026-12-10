@@ -838,6 +838,22 @@ func remoteGitEnv(ctx context.Context, dir string) ([]string, error) {
 	return append(env, overrides...), nil
 }
 
+// hasPrePushHook reports whether Git, left to the repository's and the
+// user's configuration, would run a pre-push hook in dir. Only the path is
+// resolved and examined; nothing the configuration names is run.
+func hasPrePushHook(ctx context.Context, dir string, env []string) bool {
+	plain := slices.DeleteFunc(slices.Clone(env), func(entry string) bool { return strings.HasPrefix(entry, "GIT_CONFIG_") })
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
+	cmd.Dir = dir
+	cmd.Env = plain
+	raw, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(strings.TrimSuffix(string(raw), "\n"))
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0
+}
+
 // gitRemote runs fetch / pull (--ff-only) / push with host credentials,
 // restricted https/ssh protocols and the repository's own hooks, program
 // settings and credential helpers overridden (see remoteGitEnv).
@@ -881,6 +897,13 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 	env, err := remoteGitEnv(ctx, workspace.Directory)
 	if err != nil {
 		http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
+		return
+	}
+	if in.Action == "push" && hasPrePushHook(ctx, workspace.Directory, env) {
+		// Hooks are off for remote commands. A push that skipped this one
+		// without a word would leave Git LFS objects behind or go around a
+		// check the user installed.
+		http.Error(w, "이 저장소에는 pre-push 훅이 있습니다. ez-code의 Push는 저장소 훅을 실행하지 않으므로, 훅이 필요한 Push(Git LFS, 푸시 전 검사 등)는 터미널에서 git push로 실행하세요.", http.StatusConflict)
 		return
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--no-optional-locks"}, args...)...)

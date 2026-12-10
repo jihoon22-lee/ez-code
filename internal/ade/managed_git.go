@@ -63,7 +63,8 @@ func managedGitAt(ctx context.Context, root *os.File, index string, limit int, a
 // Managed mutations use a full worktree root, preserve all source indexes and
 // reject configurations that could spawn repository-specified programs.
 func checkManagedRepo(ctx context.Context, dir, common string) error {
-	if actual := commonGitDirectory(dir); actual == "" || common != "" && actual != common {
+	// The stored key may carry the device number of an earlier mount.
+	if actual := commonGitDirectory(dir); actual == "" || common != "" && !sameGitCommon(actual, common) {
 		return errManagedConflict
 	}
 	out, err := readGit(ctx, dir, 16<<10, "config", "--name-only", "--get-regexp", `^(filter\.|diff\..*\.(command|textconv)$|merge\..*\.driver$|core\.(worktree|sparsecheckout)$|extensions\.partialclone$|remote\..*\.promisor$)`)
@@ -128,7 +129,7 @@ func managedCommonMatches(ctx context.Context, root *os.File, common string) boo
 	if err := unix.Stat(path, &info); err != nil || info.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return false
 	}
-	return fmt.Sprintf("%s:%d:%d", path, info.Dev, info.Ino) == common
+	return sameGitCommon(fmt.Sprintf("%s:%d:%d", path, info.Dev, info.Ino), common)
 }
 
 func managedOIDAt(ctx context.Context, root *os.File, args ...string) (string, error) {

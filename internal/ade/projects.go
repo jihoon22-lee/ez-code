@@ -476,6 +476,19 @@ func registeredOwner(tx *sql.Tx, path, common string) (string, error) {
 	return owner, nil
 }
 
+// checkRegistrable reports whether a directory with the given Git common
+// key could be registered now, without registering or changing anything.
+func (r *projectRegistry) checkRegistrable(ctx context.Context, path, common string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// registeredOwner may refresh outdated keys; none of that is kept.
+	defer tx.Rollback()
+	_, err = registeredOwner(tx, path, common)
+	return err
+}
+
 func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 	if id == "" {
 		return sql.ErrNoRows

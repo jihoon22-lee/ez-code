@@ -190,6 +190,17 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	item := managedWorkspace{ID: in.RequestID, Source: ws.ID, Project: pr.ID, Base: base, Branch: targetRef, VerifiedSource: true, Common: common, Status: "creating", Directory: managedDir(in.RequestID, false)}
+	// The new worktree is registered once it exists. A registration that
+	// would be refused is refused here, before anything is created.
+	if err = t.state.registry.checkRegistrable(ctx, item.Directory, common); err != nil {
+		var overlap *workspaceOverlapError
+		if errors.As(err, &overlap) {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		http.Error(w, "Worktree를 예약하지 못했습니다.", 500)
+		return
+	}
 	if err = os.MkdirAll(filepath.Dir(item.Directory), 0700); err != nil {
 		http.Error(w, "관리 디렉터리를 만들 수 없습니다.", 500)
 		return
@@ -389,7 +400,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if commonGitDirectory(source.Directory) != item.Common {
+	if !sameGitCommon(commonGitDirectory(source.Directory), item.Common) {
 		http.Error(w, errManagedConflict.Error(), 409)
 		return
 	}
