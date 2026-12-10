@@ -63,6 +63,10 @@ jobs:
           export PATH="$RUNNER_TEMP/ez-tools/node_modules/.bin:$PATH"
           pnpm -C web install --frozen-lockfile
           pnpm -C web exec playwright install --with-deps --only-shell chromium
+          # The shard that runs the input checks runs them on WebKit as well.
+          if [[ "${{ matrix.shard }}" == a ]]; then
+            pnpm -C web exec playwright install --with-deps webkit
+          fi
       - name: Verify single and dual native providers and recovery in private instances
         env:
           EZ_EXPERIENCE_SHOTS: ${{ runner.temp }}/experience-review

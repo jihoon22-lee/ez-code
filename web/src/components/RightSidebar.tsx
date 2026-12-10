@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3,
   FileCode2,
@@ -14,6 +14,7 @@ import { useDirtyEditors } from "../store/editor-buffers";
 import { useUI, type RightTab } from "../store/ui-store";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { Select } from "../ui/primitives";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 const ExtensionsPanel = lazy(() => import("./tools/ExtensionsPanel").then((m) => ({ default: m.ExtensionsPanel })));
 const FilesPanel = lazy(() => import("./tools/FilesPanel").then((m) => ({ default: m.FilesPanel })));
@@ -21,6 +22,18 @@ const GitHubPanel = lazy(() => import("./tools/GitHubPanel").then((m) => ({ defa
 const GitPanel = lazy(() => import("./tools/GitPanel").then((m) => ({ default: m.GitPanel })));
 const TerminalPanel = lazy(() => import("./tools/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const UsageLoadPanel = lazy(() => import("./tools/UsageLoadPanel").then((m) => ({ default: m.UsageLoadPanel })));
+
+/**
+ * One tool panel's crash stays in that panel: the tabs and the other panels
+ * keep working. It clears when the tools move to another workspace.
+ */
+function Guard({ label, resetKey, children }: { label: string; resetKey: string; children: ReactNode }) {
+  return (
+    <ErrorBoundary scope={label} resetKey={resetKey} compact>
+      {children}
+    </ErrorBoundary>
+  );
+}
 
 export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }) {
   const projects = useAppStore((s) => s.projects);
@@ -179,39 +192,51 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
           <Suspense fallback={<div className="p-4 text-[12px] text-faint">도구 불러오는 중…</div>}>
             {visitedTabs.files && (
               <div className={activeTab === "files" ? "h-full" : "hidden"}>
-                <FilesPanel key={workspace.id} workspaceId={workspace.id} mobile={mobile}
-                  quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
+                <Guard label="파일" resetKey={workspace.id}>
+                  <FilesPanel key={workspace.id} workspaceId={workspace.id} mobile={mobile}
+                    quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
+                </Guard>
               </div>
             )}
             {visitedTabs.git && (
               <div className={activeTab === "git" ? "h-full" : "hidden"}>
-                <GitPanel key={workspace.id} workspaceId={workspace.id} mobile={mobile}
-                  quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
+                <Guard label="Git" resetKey={workspace.id}>
+                  <GitPanel key={workspace.id} workspaceId={workspace.id} mobile={mobile}
+                    quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
+                </Guard>
               </div>
             )}
             {visitedTabs.github && (
               <div className={activeTab === "github" ? "h-full" : "hidden"}>
-                <GitHubPanel workspaceId={workspace.id} projectId={project.id} mobile={mobile} />
+                <Guard label="GitHub" resetKey={workspace.id}>
+                  <GitHubPanel key={workspace.id} workspaceId={workspace.id} projectId={project.id} mobile={mobile} />
+                </Guard>
               </div>
             )}
             {visitedTabs.usage && (
               <div className={activeTab === "usage" ? "h-full" : "hidden"}>
-                <UsageLoadPanel projectId={project.id} />
+                <Guard label="사용량" resetKey={workspace.id}>
+                  <UsageLoadPanel projectId={project.id} />
+                </Guard>
               </div>
             )}
             {visitedTabs.extensions && (
               <div className={activeTab === "extensions" ? "h-full" : "hidden"}>
-                <ExtensionsPanel
-                  sessionKey={focusedSession?.key}
-                  workspaceId={workspace.id}
-                  providerId={focusedSession?.provider}
-                />
+                <Guard label="확장" resetKey={workspace.id}>
+                  <ExtensionsPanel
+                    sessionKey={focusedSession?.key}
+                    workspaceId={workspace.id}
+                    providerId={focusedSession?.provider}
+                  />
+                </Guard>
               </div>
             )}
             {visitedTabs.terminal && (!terminalDockedBottom || mobile) && (
               <div className={activeTab === "terminal" ? "h-full" : "hidden"}>
-                <TerminalPanel workspaceId={workspace.id}
-                  quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
+                <Guard label="터미널" resetKey={workspace.id}>
+                  <TerminalPanel workspaceId={workspace.id}
+                    quoteSessionKey={focusedSession?.workspace === workspace.id ? focusedSession.key : undefined} />
+                </Guard>
               </div>
             )}
           </Suspense>

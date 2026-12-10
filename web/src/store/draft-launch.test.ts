@@ -39,6 +39,8 @@ interface Control {
   inState?: Session;
   patch?: () => Promise<void>;
   submit?: () => Promise<void>;
+  /** The bubble was already replaced by its message in the conversation. */
+  delivered?: boolean;
 }
 
 function harness(control: Control = {}) {
@@ -47,6 +49,8 @@ function harness(control: Control = {}) {
   const upserts: Session[] = [];
   const toasts: { title: string; kind: string; detail?: string }[] = [];
   const held: Record<string, string> = {};
+  const heldFor: Record<string, string | undefined> = {};
+  const released = { count: 0 };
   const patches: unknown[] = [];
   const deps: DraftLaunchDeps = {
     request: (async (url: string, opts?: { method?: string; body?: unknown }) => {
@@ -82,10 +86,12 @@ function harness(control: Control = {}) {
       await control.submit?.();
     },
     openSession: (key) => { log.push("open:" + key); },
-    holdPrompt: (key, text) => { held[key] = text; },
+    holdPrompt: (key, text, pending) => { held[key] = text; heldFor[key] = pending; },
+    delivered: () => control.delivered ?? false,
+    releaseDraft: () => { released.count++; },
     notify: (title, kind, detail) => { toasts.push({ title, kind, detail }); },
   };
-  return { deps, store, log, upserts, toasts, held, patches };
+  return { deps, store, log, upserts, toasts, held, heldFor, released, patches };
 }
 
 describe("launchDraft", () => {
@@ -169,5 +175,42 @@ describe("launchDraft", () => {
     await expect(launchDraft(h.deps, draft)).rejects.toThrow("등록된 프로젝트를 선택하세요.");
     expect(h.log).toEqual([]);
     expect(h.upserts).toEqual([]);
+    // The text stays on the new-session screen for another try.
+    expect(h.released.count).toBe(0);
+  });
+
+  test("a first prompt that could not be sent waits in the composer, linked to its failed bubble", async () => {
+    const h = harness({ streamed: serverRow(), submit: async () => { throw new ApiError(0, "서버와 연결할 수 없습니다."); } });
+    await launchDraft(h.deps, draft);
+    // The bubble is memory only; the composer draft is what a reload keeps.
+    expect(h.held).toEqual({ [KEY]: "첫 요청" });
+    expect(h.heldFor).toEqual({ [KEY]: "pending-1" });
+    expect(h.released.count).toBe(1);
+  });
+
+  test("a prompt whose answer was lost but whose message is in the conversation is not held", async () => {
+    const h = harness({ streamed: serverRow(), delivered: true, submit: async () => { throw new ApiError(0, "서버와 연결할 수 없습니다."); } });
+    await launchDraft(h.deps, draft);
+    // Held, it would be sent a second time from the composer.
+    expect(h.held).toEqual({});
+    expect(h.toasts).toEqual([]);
+    expect(h.released.count).toBe(1);
+  });
+
+  test("the new-session text is released only once the session holds the prompt", async () => {
+    const sent = harness({ streamed: serverRow() });
+    await launchDraft(sent.deps, draft);
+    expect(sent.held).toEqual({});
+    expect(sent.released.count).toBe(1);
+
+    const waiting = harness({ streamed: serverRow(), patch: async () => { throw new ApiError(400, "거부"); } });
+    await launchDraft(waiting.deps, { ...draft, variant: "high" });
+    expect(waiting.held).toEqual({ [KEY]: "첫 요청" });
+    expect(waiting.released.count).toBe(1);
+
+    // "빈 세션 열기" sends nothing: what was typed stays where it was.
+    const empty = harness({ streamed: serverRow() });
+    await launchDraft(empty.deps, { ...draft, prompt: "" });
+    expect(empty.released.count).toBe(0);
   });
 });

@@ -1,5 +1,7 @@
+import { create } from "zustand";
 import type { ToastItem } from "../store/toast-store";
-import { ApiError } from "./api";
+import { api, ApiError } from "./api";
+import { latestRequestsByKey } from "./latest-request";
 
 export interface SessionCheckpoint {
   unavailable?: string;
@@ -90,6 +92,91 @@ export function restoreToastKey(sessionKey: string): string {
   return `restore:${sessionKey}`;
 }
 
+/**
+ * A restore that failed and left the working tree possibly holding files of
+ * two states. `undo` is the checkpoint that holds the state from before the
+ * restore: restoring it is how the files come back.
+ */
+export interface RestoreFailure {
+  message: string;
+  mixed: boolean;
+  undo: string;
+  /** The checkpoint whose restore failed, when the Daemon says so (the list does, the 409 answer does not). */
+  checkpoint?: string;
+}
+
+/** Failures that still matter, by restore key (`restoreToastKey(session)`): a banner reads them. */
+export const useRestoreFailures = create<{ bySession: Record<string, RestoreFailure> }>(() => ({ bySession: {} }));
+
+function setFailure(key: string, failure: RestoreFailure | null) {
+  useRestoreFailures.setState((s) => {
+    if (!failure) {
+      if (!(key in s.bySession)) return s;
+      const { [key]: _gone, ...rest } = s.bySession;
+      return { bySession: rest };
+    }
+    return { bySession: { ...s.bySession, [key]: failure } };
+  });
+}
+
+/** The failure of a session's last restore, while it is unresolved. */
+export function useRestoreFailure(sessionKey: string): RestoreFailure | undefined {
+  return useRestoreFailures((s) => s.bySession[restoreToastKey(sessionKey)]);
+}
+
+/**
+ * The Daemon answers a restore that failed with the tree in a mixed state with
+ * 409 and `{message, mixed, undo}`. Any other refusal (a run is active) is a
+ * plain-text 409 and carries no payload.
+ */
+export function restoreFailureOf(err: unknown): RestoreFailure | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.payload as { message?: unknown; mixed?: unknown; undo?: unknown } | null | undefined;
+  if (!body || typeof body !== "object") return null;
+  const undo = typeof body.undo === "string" ? body.undo : "";
+  const mixed = body.mixed === true;
+  if (!mixed && !undo) return null;
+  return { message: typeof body.message === "string" && body.message ? body.message : err.message, mixed, undo };
+}
+
+/** The checkpoint list repeats the last mixed restore (`restoreFailure`) until a restore succeeds: it survives a reload. */
+export function syncRestoreFailure(sessionKey: string, raw: unknown) {
+  const body = raw as { message?: unknown; undo?: unknown; checkpoint?: unknown } | null | undefined;
+  const ok = body && typeof body === "object" && typeof body.undo === "string" && body.undo && typeof body.message === "string";
+  setFailure(
+    restoreToastKey(sessionKey),
+    ok
+      ? {
+          message: body.message as string,
+          mixed: true,
+          undo: body.undo as string,
+          ...(typeof body.checkpoint === "string" && body.checkpoint ? { checkpoint: body.checkpoint } : {}),
+        }
+      : null,
+  );
+}
+
+const listRequests = latestRequestsByKey();
+
+/**
+ * Reads a session's checkpoints. Null when the read failed or a newer read of
+ * the same session was started meanwhile; the caller keeps what it shows.
+ */
+export async function loadCheckpoints(
+  sessionKey: string,
+  fetcher: (sessionKey: string) => Promise<unknown> = (key) => api(`/api/sessions/${encodeURIComponent(key)}/checkpoints`),
+): Promise<SessionCheckpoint[] | null> {
+  const request = listRequests.begin(sessionKey);
+  try {
+    const res = (await fetcher(sessionKey)) as { checkpoints?: SessionCheckpoint[]; restoreFailure?: unknown } | null;
+    if (!listRequests.isLatest(sessionKey, request)) return null;
+    syncRestoreFailure(sessionKey, res?.restoreFailure);
+    return res?.checkpoints ?? [];
+  } catch {
+    return null;
+  }
+}
+
 export interface RestoreDeps {
   /** POSTs the restore of one checkpoint and resolves with the Daemon's answer. */
   restore: (checkpointId: string) => Promise<unknown>;
@@ -115,19 +202,25 @@ async function undoRestore(deps: RestoreDeps, undoId: string, key: string): Prom
   } catch (err) {
     // An answer that never came may still have changed the tree.
     deps.changed();
+    // The undo can leave the tree mixed as well: then its own saved state is
+    // the one to offer, and the banner follows it.
+    const mixed = restoreFailureOf(err);
+    if (mixed) setFailure(key, mixed);
+    const retryId = mixed?.undo || undoId;
     // The toast that offered the undo is gone once pressed: offer it again.
     deps.notify(
       {
         kind: "error",
         title: RESTORE_TEXT.undoFailed,
-        detail: reason(err),
+        detail: mixed?.message ?? reason(err),
         key,
-        action: { label: RESTORE_TEXT.undoRetry, run: () => void undoRestore(deps, undoId, key) },
+        action: { label: RESTORE_TEXT.undoRetry, run: () => void undoRestore(deps, retryId, key) },
       },
       true,
     );
     return;
   }
+  setFailure(key, null);
   deps.changed();
   // The offer can be pressed long after the restore, over work done since.
   // The Daemon saved that state too, so pressing it is never the last word.
@@ -159,10 +252,29 @@ export async function restoreWithUndo(deps: RestoreDeps, checkpointId: string, k
     answer = await deps.restore(checkpointId);
   } catch (err) {
     deps.changed();
+    const mixed = restoreFailureOf(err);
+    if (mixed) {
+      // The files may be of two states and the way back is one press away:
+      // it stays until used or closed, and replaces an earlier restore's
+      // offer, which would now undo the wrong thing.
+      setFailure(key, mixed);
+      deps.notify(
+        {
+          kind: "error",
+          title: RESTORE_TEXT.failed,
+          detail: mixed.message,
+          key,
+          ...(mixed.undo ? { action: { label: RESTORE_TEXT.undo, run: () => void undoRestore(deps, mixed.undo, key) } } : {}),
+        },
+        true,
+      );
+      return false;
+    }
     // No key: an earlier restore's offer to undo is still good and stays.
     deps.notify({ kind: "error", title: RESTORE_TEXT.failed, detail: reason(err) });
     return false;
   }
+  setFailure(key, null);
   deps.changed();
   const undoId = undoOf(answer);
   if (!undoId) {
@@ -179,5 +291,13 @@ export async function restoreWithUndo(deps: RestoreDeps, checkpointId: string, k
     },
     true,
   );
+  return true;
+}
+
+/** Starts the undo of the failure a banner shows. False when there is none. */
+export async function undoFailedRestore(deps: RestoreDeps, key: string): Promise<boolean> {
+  const failure = useRestoreFailures.getState().bySession[key];
+  if (!failure?.undo) return false;
+  await undoRestore(deps, failure.undo, key);
   return true;
 }

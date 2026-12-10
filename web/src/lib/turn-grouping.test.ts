@@ -3,6 +3,18 @@ import { buildSplitRows, groupMessagesIntoTurns, parseUnifiedDiffHunks } from ".
 import type { Message } from "./types";
 
 describe("groupMessagesIntoTurns", () => {
+  it("marks a turn whose live preview may miss its beginning, whichever of its messages says so", () => {
+    const turns = groupMessagesIntoTurns([
+      { id: "u1", role: "user", text: "go" },
+      { id: "a1", role: "assistant", text: "first" },
+      { id: "a2", role: "assistant", text: "second", unverified: true },
+      { id: "u2", role: "user", text: "next" },
+      { id: "a3", role: "assistant", text: "whole" },
+    ]);
+    expect(turns[1]).toMatchObject({ kind: "assistant", unverified: true });
+    expect(turns[3]).not.toHaveProperty("unverified");
+  });
+
   it("merges consecutive assistant messages into a single turn with summed tokens and shifted offsets", () => {
     const messages: Message[] = [
       { id: "u1", role: "user", text: "Fix bug" },

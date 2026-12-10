@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, CircleDot, ExternalLink, GitBranch, GitPullRequest, MessageSquarePlus, Plus, RefreshCw, XCircle } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { latestRequests } from "../../lib/latest-request";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
@@ -43,8 +44,14 @@ export function GitHubPanel({
   const [prBody, setPrBody] = useState("");
   const [prBusy, setPrBusy] = useState(false);
 
+  // A slow answer for the previous tab, filter or workspace must not replace
+  // the newer one (or clear its loading state).
+  const listRequests = useRef(latestRequests()).current;
+  const detailRequests = useRef(latestRequests()).current;
+
   const load = useCallback(async () => {
     if (!workspaceId) return;
+    const request = listRequests.begin();
     setLoading(true);
     setError("");
     try {
@@ -52,21 +59,25 @@ export function GitHubPanel({
         `/api/workspaces/${encodeURIComponent(workspaceId)}/github/${kind}`,
         { method: "POST", body: { useGitHubLogin: useLogin, state: "open" } },
       );
+      if (!listRequests.isLatest(request)) return;
       setItems(res.items ?? []);
     } catch (err) {
+      if (!listRequests.isLatest(request)) return;
       setError(err instanceof ApiError ? err.message : "GitHub 정보를 불러올 수 없습니다.");
       setItems([]);
     } finally {
-      setLoading(false);
+      if (listRequests.isLatest(request)) setLoading(false);
     }
-  }, [workspaceId, kind, useLogin]);
+  }, [workspaceId, kind, useLogin, listRequests]);
 
   useEffect(() => {
+    detailRequests.begin();
     setSelected(null);
     void load();
   }, [load]);
 
   async function openDetail(item: GHItem) {
+    const request = detailRequests.begin();
     setSelected(item);
     setDetailLoading(true);
     try {
@@ -74,11 +85,11 @@ export function GitHubPanel({
         `/api/workspaces/${encodeURIComponent(workspaceId)}/github/${kind}`,
         { method: "POST", body: { useGitHubLogin: useLogin, number: item.number } },
       );
-      if (res.item) setSelected(res.item);
+      if (res.item && detailRequests.isLatest(request)) setSelected(res.item);
     } catch {
       // Keep summary view if detail fetch fails
     } finally {
-      setDetailLoading(false);
+      if (detailRequests.isLatest(request)) setDetailLoading(false);
     }
   }
 

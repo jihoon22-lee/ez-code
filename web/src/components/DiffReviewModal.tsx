@@ -22,6 +22,8 @@ import { streamBus } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { keepOpenForToast } from "../ui/dialog";
+import { reportFailure } from "../lib/refusal";
 import { Badge, Button, Input } from "../ui/primitives";
 import { answersDiffTarget, diffOfSelection, hunkActionRefusal, type DiffTarget, type HunkAction, type LoadedDiff } from "./diff-review-state";
 import { latestRequests } from "./tools/terminal-state";
@@ -164,7 +166,7 @@ export function DiffReviewModal({
       await loadStatus();
       onChanged?.();
     } catch (err) {
-      toast("스테이징 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("스테이징 변경 실패", err);
     } finally {
       setBusyKey("");
     }
@@ -180,7 +182,7 @@ export function DiffReviewModal({
       await loadStatus();
       onChanged?.();
     } catch (err) {
-      toast("전체 스테이징 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("전체 스테이징 변경 실패", err);
     } finally {
       setBusyKey("");
     }
@@ -207,7 +209,7 @@ export function DiffReviewModal({
         "success",
       );
     } catch (err) {
-      toast("Hunk 적용 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("Hunk 적용 실패", err);
     } finally {
       setBusyKey("");
     }
@@ -248,7 +250,7 @@ export function DiffReviewModal({
       await loadStatus();
       onChanged?.();
     } catch (err) {
-      toast("커밋 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("커밋 실패", err);
     } finally {
       setCommitting(false);
     }
@@ -267,6 +269,7 @@ export function DiffReviewModal({
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          onInteractOutside={keepOpenForToast}
           className="ez-modal-content fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-24px)] max-w-[1160px] h-[86dvh] flex flex-col rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden outline-none"
         >
           {/* Header */}

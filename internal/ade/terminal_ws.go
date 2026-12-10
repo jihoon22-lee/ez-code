@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -33,7 +34,9 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
-	conn.SetReadLimit(terminalInputLimit * 2)
+	// Room for a frame somewhat over the input limit, so it is refused below
+	// with a reason; a far bigger one is closed by the library with the same code.
+	conn.SetReadLimit(terminalInputLimit * 4)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -82,7 +85,9 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 				return
 			case <-wake:
 			case <-ping.C:
-				pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+				// The pong is only read by the reader loop, which may be waiting up
+				// to terminalInputPatience for the shell to take a paste.
+				pctx, pcancel := context.WithTimeout(ctx, terminalInputPatience+5*time.Second)
 				err := conn.Ping(pctx)
 				pcancel()
 				if err != nil {
@@ -115,10 +120,20 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+		// Close reasons are kept short: a close frame carries at most 123 bytes.
 		if len(payload) > terminalInputLimit {
-			payload = payload[:terminalInputLimit]
+			_ = conn.Close(websocket.StatusMessageTooBig, "터미널 입력이 16 KiB를 넘어 받지 않았습니다")
+			break
 		}
 		if err := terminal.input(payload); err != nil {
+			switch {
+			case errors.Is(err, errTerminalClosed):
+				// The shell is gone; the writer reports the exit.
+			case errors.Is(err, errTerminalInputStalled):
+				_ = conn.Close(websocket.StatusTryAgainLater, "터미널이 입력을 읽지 않아 연결을 닫았습니다")
+			default:
+				_ = conn.Close(websocket.StatusInternalError, "터미널 입력을 전달하지 못했습니다")
+			}
 			break
 		}
 	}

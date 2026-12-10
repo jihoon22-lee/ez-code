@@ -157,3 +157,21 @@ describe("api 401", () => {
     expect(seen).not.toHaveBeenCalled();
   });
 });
+
+describe("a refusal's JSON body", () => {
+  it("is kept on the error, so a caller can read fields beyond the message", async () => {
+    // A restore that left the working tree mixed answers 409 {message, mixed, undo}.
+    const body = { message: "복원하지 못했습니다", mixed: true, undo: "pre1" };
+    vi.stubGlobal("fetch", vi.fn(async () => json(409, body)));
+    const err = await api("/api/sessions/s1/checkpoints/cp1/restore", { method: "POST", body: {} }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 409, message: "복원하지 못했습니다", payload: body });
+  });
+
+  it("has no payload for a plain-text refusal", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("작업을 중단한 뒤 복원하세요.", { status: 409 })));
+    const err = await api("/api/x", { method: "POST", body: {} }).catch((e) => e);
+    expect(err).toMatchObject({ status: 409, message: "작업을 중단한 뒤 복원하세요." });
+    expect((err as ApiError).payload).toBeUndefined();
+  });
+});

@@ -248,7 +248,8 @@ function SessionPane({ pane, mobile }: { pane: PaneId; mobile: boolean }) {
         onSplit={splitPane}
       />
       <div className="flex-1 min-h-0">
-        <ErrorBoundary scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
+        {/* Keyed by the shown session: one session's crash must not stick to the next one opened in this pane. */}
+        <ErrorBoundary key={shown.key} scope={split ? (pane === "left" ? "좌측 세션" : "우측 세션") : "세션"} compact>
           <ChatPane
             key={shown.key}
             session={shown}

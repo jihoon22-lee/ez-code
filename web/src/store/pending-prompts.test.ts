@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, ApiTimeoutError } from "../lib/api";
 import type { Message } from "../lib/types";
+import { receiptOutcome } from "../lib/conversation-state";
 import { createPendingStore, type PendingDeps } from "./pending-prompts";
 
 type Call = { url: string; method: string; body?: Record<string, unknown> };
@@ -106,6 +107,51 @@ describe("pending prompt store", () => {
     // A genuinely new request ID carries the current epoch/generation.
     expect(calls[3].body).toMatchObject({ requestId: "req2", generation: "g2" });
     expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102 });
+  });
+
+  it("a bubble put back after a reload asks the Daemon before anything is sent", async () => {
+    // Stored before the reload: adopted, and no prompt is posted.
+    const stored = harness([() => ({ requestID: "old1", messageID: "msg_1", status: "accepted" })]);
+    const key = stored.store.restoreFailed("s1", "old1", "안녕");
+    expect(entry(stored.store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "old1", text: "안녕" });
+    // The same request is not put back twice.
+    expect(stored.store.restoreFailed("s1", "old1", "안녕")).toBe(key);
+    expect(stored.store.read("s1").pending).toHaveLength(1);
+    await stored.store.retryPrompt(key, target, false);
+    expect(stored.calls.map((c) => `${c.method} ${c.url}`)).toEqual(["POST /api/sessions/s1/prompt-receipts/old1/abandon"]);
+    expect(entry(stored.store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "old1" });
+
+    // Never stored and now fenced: sent under a new ID.
+    const absent = harness([
+      () => ({ requestID: "old1", status: "abandoned" }),
+      () => ({ requestID: "req1", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const second = absent.store.restoreFailed("s1", "old1", "안녕");
+    await absent.store.retryPrompt(second, target, false);
+    expect(absent.calls[1].body).toMatchObject({ requestId: "req1", text: "안녕" });
+
+    // Unreadable: the same ID goes out again, so the Daemon can tell.
+    const unknown = harness([
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "old1", messageID: "msg_3", status: "accepted" }),
+    ]);
+    const third = unknown.store.restoreFailed("s1", "old1", "안녕");
+    await unknown.store.retryPrompt(third, target, false);
+    expect(unknown.calls[1].body).toMatchObject({ requestId: "old1", text: "안녕" });
+    expect(entry(unknown.store, third)).toMatchObject({ state: "accepted", requestId: "old1" });
+  });
+
+  it("an answer to the resend of a put-back bubble proves nothing about the first send", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")), // fence unreadable
+      throwing(new ApiError(409, "Provider 상태가 변경되었습니다.")),
+      () => ({ requestID: "old1", status: "unseen" }),
+    ]);
+    const key = store.restoreFailed("s1", "old1", "안녕");
+    await expect(store.retryPrompt(key, target, false)).rejects.toBeInstanceOf(ApiError);
+    // The receipt was read, and the outcome stays open.
+    expect(calls[2]).toMatchObject({ method: "GET", url: "/api/sessions/s1/prompt-receipts/old1" });
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "old1" });
   });
 
   it("does not treat a plain unseen read as grounds for a new ID", async () => {
@@ -349,6 +395,74 @@ describe("pending prompt store", () => {
     expect(sleeps).toEqual([800, 1600, 3200, 6400, 12800]);
     expect(calls).toHaveLength(6);
     expect(entry(store, key)).toMatchObject({ state: "uncertain" });
+  });
+
+  it("re-reads an uncertain receipt when the session changes, after polling has given up", async () => {
+    const { store, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      ...Array.from({ length: 5 }, () => () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" })),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(entry(store, key)).toMatchObject({ state: "uncertain" });
+    // The Daemon settled the receipt and its session event arrived.
+    await store.recheckReceipts("s1");
+    expect(calls).toHaveLength(7);
+    expect(calls[6]).toMatchObject({ url: "/api/sessions/s1/prompt-receipts/req1", method: "GET" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+  });
+
+  it("shows a receipt the Daemon closed as rejected as a failure, with why, that may be retried", async () => {
+    const { store } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      ...Array.from({ length: 5 }, () => () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" })),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "rejected" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    store.update("s1", key, { stale: true });
+    await store.recheckReceipts("s1");
+    const failed = entry(store, key);
+    expect(failed).toMatchObject({ state: "failed", failure: "definite" });
+    expect(failed?.error).toBe(receiptOutcome({ status: "rejected" }).error);
+    expect(failed?.stale).toBeUndefined();
+  });
+
+  it("keeps an uncertain bubble while the receipt is unchanged or cannot be read", async () => {
+    const { store } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      ...Array.from({ length: 5 }, () => () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" })),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      throwing(new ApiError(0, "서버와 연결할 수 없습니다.")),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    await store.recheckReceipts("s1");
+    await store.recheckReceipts("s1");
+    expect(entry(store, key)).toMatchObject({ state: "uncertain" });
+  });
+
+  it("re-reads each uncertain receipt once at a time and nothing else", async () => {
+    let answer: (v: unknown) => void = () => {};
+    const { store, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+      () => new Promise((r) => { answer = r; }),
+    ]);
+    const accepted = begin(store);
+    await store.submitPrompt(accepted, target);
+    const uncertain = begin(store, { text: "둘" });
+    store.update("s1", uncertain, { state: "uncertain", messageId: "msg_2" });
+    const first = store.recheckReceipts("s1");
+    const second = store.recheckReceipts("s1");
+    answer({ requestID: "req2", messageID: "msg_2", status: "accepted" });
+    await Promise.all([first, second]);
+    // One read, for the uncertain one only.
+    expect(calls.map((c) => c.url)).toEqual(["/api/sessions/s1/prompt", "/api/sessions/s1/prompt-receipts/req2"]);
+    expect(entry(store, uncertain)).toMatchObject({ state: "accepted" });
   });
 
   it("settles an uncertain receipt from polling", async () => {

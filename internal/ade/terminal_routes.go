@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// terminalInputLimit bounds one input message (a WebSocket frame or a POST
+// body). The panel splits a longer paste into messages of this size; a
+// bigger one is refused whole rather than cut, so nothing reaches the shell
+// in part.
 const terminalInputLimit = 16 << 10
 
 type terminalSize struct {
@@ -137,6 +141,10 @@ func terminalActionError(w http.ResponseWriter, err error) {
 		http.Error(w, "터미널이 종료되었거나 닫히는 중입니다.", http.StatusConflict)
 		return
 	}
+	if errors.Is(err, errTerminalInputStalled) {
+		http.Error(w, "터미널이 입력을 받지 않습니다. 실행 중인 프로그램이 입력을 읽는지 확인하세요. 입력 일부만 전달되었을 수 있습니다.", http.StatusServiceUnavailable)
+		return
+	}
 	http.Error(w, "터미널 요청을 완료하지 못했습니다.", http.StatusBadGateway)
 }
 
@@ -157,7 +165,9 @@ func (s *State) inputTerminal(w http.ResponseWriter, r *http.Request) {
 	if terminal == nil {
 		return
 	}
-	defer release()
+	// The write can wait for a slow shell; the project registration lock must
+	// not wait with it. The terminal itself refuses input once it stops running.
+	release()
 	if err := terminal.input(data); err != nil {
 		terminalActionError(w, err)
 		return

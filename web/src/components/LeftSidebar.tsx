@@ -31,6 +31,7 @@ import {
   runningRoots,
   type SubtreeStats,
 } from "../lib/session-forest";
+import { isImeEnter } from "../lib/shortcuts";
 import type { Project, Session, Workspace } from "../lib/types";
 import { cn, formatRelativeTime, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -546,6 +547,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           <Input
             value={renameText}
             onChange={(e) => setRenameText(e.target.value)}
+            // The Enter that commits an IME syllable must not submit half a name.
+            onKeyDown={(e) => { if (e.key === "Enter" && isImeEnter(e)) e.preventDefault(); }}
             placeholder="새 세션 이름"
             autoFocus
           />

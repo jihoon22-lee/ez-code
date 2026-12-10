@@ -34,9 +34,11 @@ import { migratePersistedUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, U
 import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
+import { safeStorage, trySetItem, type StorageLike } from "../lib/safe-storage";
 import { setOpenSessionCheck } from "./composer-memory";
 import { applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
 import { createEmptyProviderWatch } from "./empty-providers";
+import { heldDraftChanged } from "./held-requests";
 import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
@@ -291,6 +293,8 @@ function adoptStoredDrafts() {
 }
 
 function noteDraftChange(sessionKey: string, text: string | null) {
+  // A held first prompt's request ID is stored only while the draft is it.
+  heldDraftChanged(sessionKey, text ?? "");
   if (typeof window === "undefined") return;
   // Re-inserting keeps the edits in the order they were made.
   draftChanges.delete(sessionKey);
@@ -306,6 +310,15 @@ function noteDraftChange(sessionKey: string, text: string | null) {
 let lastStoredUI: string | null = null;
 let adoptingStoredUI = false;
 
+// Storage can be blocked (cookies off) or full. The UI keeps working from
+// memory then; what cannot be saved is said once instead of failing every click.
+let localStore: StorageLike | null | undefined;
+function uiStorage(): StorageLike | null {
+  if (localStore === undefined) localStore = safeStorage();
+  return localStore;
+}
+let warnedUnsaved = false;
+
 function storeUI(name: string, value: string) {
   if (name === UI_STORAGE_KEY) {
     if (adoptingStoredUI) {
@@ -315,7 +328,9 @@ function storeUI(name: string, value: string) {
     if (value === lastStoredUI) return;
     lastStoredUI = value;
   }
-  window.localStorage.setItem(name, value);
+  if (trySetItem(uiStorage(), name, value) || warnedUnsaved) return;
+  warnedUnsaved = true;
+  toast("화면 설정을 저장하지 못했습니다", "error", "브라우저 저장소를 쓸 수 없어 새로고침하면 설정이 초기화될 수 있습니다.");
 }
 
 function adoptStoredUI() {
@@ -517,7 +532,6 @@ export const useUI = create<UIState>()(
           new Set(existing.map(providerOf)),
           now,
         );
-        if (existing.length === 0 && emptied.size === 0) return;
         // A provider whose rows have not arrived yet (for example an invalid
         // cached summary right after a Daemon restart) keeps its keys until it
         // has listed; keys of unregistered providers are dropped. A key the
@@ -525,13 +539,27 @@ export const useUI = create<UIState>()(
         // no sessions does not keep a ghost tab.
         forgetRemovedSessions(known);
         const registered = new Set(providers.map((p) => p.id));
+        // Gone for certain, whatever the list holds: the Daemon reported the
+        // removal, or the session's provider is no longer registered.
+        const surelyGone = (k: string) => !known.has(k) && (wasSessionRemoved(k) || !registered.has(providerOf(k)));
+        if (existing.length === 0 && emptied.size === 0 && !allTabs(s.layout).some(surelyGone)) {
+          // Nothing to prune by, but a session view with no tab has nothing to
+          // show. This is the one thing an empty list may still decide, and it
+          // is decided by the tabs, not by the list: tabs survive a snapshot
+          // that was empty only because the providers were still listing.
+          if (s.mainView === "session" && s.layout.left.tabs.length === 0) set({ mainView: "overview" });
+          return;
+        }
         const listed = new Set(existing.map(providerOf));
         const exists = (k: string) =>
           known.has(k) || (registered.has(providerOf(k)) && !listed.has(providerOf(k)) && !wasSessionRemoved(k));
         // A tab is held for a provider that may still be listing, not for one
         // that has had its time. Pins and unfolded rows are kept either way.
         const held = (k: string) => known.has(k) || !emptied.has(providerOf(k));
-        const open = existing.length === 0 ? held : (k: string) => exists(k) && held(k);
+        // With an empty list exists() holds exactly the definite rules above:
+        // no provider has listed, so only a removal or an unregistered
+        // provider closes a tab here; a merely missing session waits for held().
+        const open = (k: string) => exists(k) && held(k);
         const forest = getSessionForest(sessions);
         const pruned = retainViews(
           rehomeTabs(pruneLayout(s.layout, open), (k) => (known.has(k) ? forest.rootOf(k) : k)),
@@ -724,9 +752,21 @@ export const useUI = create<UIState>()(
       name: UI_STORAGE_KEY,
       version: UI_STORAGE_VERSION,
       storage: createJSONStorage(() => ({
-        getItem: (name) => (name === UI_STORAGE_KEY ? readPersistedUI(window.localStorage) : window.localStorage.getItem(name)),
+        getItem: (name) => {
+          const storage = uiStorage();
+          if (!storage) return null;
+          try {
+            return name === UI_STORAGE_KEY ? readPersistedUI(storage) : storage.getItem(name);
+          } catch {
+            return null;
+          }
+        },
         setItem: storeUI,
-        removeItem: (name) => window.localStorage.removeItem(name),
+        removeItem: (name) => {
+          try {
+            uiStorage()?.removeItem?.(name);
+          } catch { /* nothing stored, nothing to remove */ }
+        },
       })),
       migrate: (persisted, version) => migratePersistedUI(persisted, version) as unknown as UIState,
       merge: (persisted, current) => ({ ...current, ...(migratePersistedUI(persisted, UI_STORAGE_VERSION) as Partial<UIState>) }),

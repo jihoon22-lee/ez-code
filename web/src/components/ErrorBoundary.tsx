@@ -1,24 +1,26 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RotateCw } from "lucide-react";
+import { isChunkLoadError } from "../lib/chunk-error";
 
 interface Props {
   children: ReactNode;
   scope?: string;
   compact?: boolean;
+  /**
+   * A crash is shown until this changes (the workspace the tools belong to):
+   * a healthy tree is not remounted by it, unlike a React `key`, which would
+   * reset a terminal that has nothing wrong.
+   */
+  resetKey?: string;
+  /**
+   * For a dialog: the message covers the page like the dialog did, and
+   * "닫기" closes the dialog (the caller unmounts it, which resets this boundary).
+   */
+  onClose?: () => void;
 }
 
 interface State {
   error: Error | null;
-}
-
-function isChunkLoadError(err: Error): boolean {
-  const msg = `${err.name} ${err.message}`.toLowerCase();
-  return (
-    msg.includes("dynamically imported module") ||
-    msg.includes("loading chunk") ||
-    msg.includes("failed to fetch") ||
-    msg.includes("chunkloaderror")
-  );
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -26,6 +28,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(error: Error): State {
     return { error };
+  }
+
+  componentDidUpdate(prev: Props) {
+    if (this.state.error && prev.resetKey !== this.props.resetKey) this.setState({ error: null });
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -36,13 +42,15 @@ export class ErrorBoundary extends Component<Props, State> {
     const { error } = this.state;
     if (!error) return this.props.children;
     const chunkErr = isChunkLoadError(error);
-    return (
+    const message = (
       <div
         role="alert"
         className={
-          this.props.compact
-            ? "flex flex-col items-center justify-center gap-2 p-6 text-center bg-bg text-text h-full"
-            : "flex flex-col items-center justify-center gap-3 p-8 text-center bg-bg text-text h-screen w-screen"
+          this.props.onClose
+            ? "flex flex-col items-center justify-center gap-2 p-6 text-center bg-panel text-text rounded-xl border border-border2 shadow-2xl max-w-md"
+            : this.props.compact
+              ? "flex flex-col items-center justify-center gap-2 p-6 text-center bg-bg text-text h-full"
+              : "flex flex-col items-center justify-center gap-3 p-8 text-center bg-bg text-text h-screen w-screen"
         }
       >
         <div className="w-10 h-10 rounded-xl bg-danger/15 text-danger flex items-center justify-center">
@@ -68,6 +76,15 @@ export class ErrorBoundary extends Component<Props, State> {
               다시 시도
             </button>
           )}
+          {this.props.onClose && (
+            <button
+              type="button"
+              onClick={this.props.onClose}
+              className="h-8 px-3 rounded-md text-[12.5px] font-medium bg-panel2 text-text border border-border hover:bg-panel3 cursor-pointer"
+            >
+              닫기
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.location.reload()}
@@ -79,5 +96,7 @@ export class ErrorBoundary extends Component<Props, State> {
         </div>
       </div>
     );
+    // A dialog's message sits over the page instead of replacing the pane it was opened in.
+    return this.props.onClose ? <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim">{message}</div> : message;
   }
 }

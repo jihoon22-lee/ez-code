@@ -8,6 +8,7 @@ import {
 } from "./app-store";
 import { extractFencedLangs, renderMarkdownHtml } from "../lib/markdown";
 import { beginPrompt, getPendingPrompts } from "./pending-prompts";
+import { readAttentionDraft, writeAttentionDraft } from "./attention-drafts";
 import { unsettledAdds } from "./unsettled-queue";
 
 describe("app-store v0.6.0 M2 hardening", () => {
@@ -188,4 +189,72 @@ describe("app-store v0.6.0 M2 hardening", () => {
       questions: 0,
     });
   });
+describe("stale state in the session rows and the attention list", () => {
+  const base = { project: "p1", workspace: "ws1", provider: "pv", title: "T", status: "idle", updated: 1, attention: { known: true, permissions: 0, questions: 0 } };
+
+  it("a row without the fields the Daemon omits clears them from the previous row", () => {
+    // Go sends archived, readOnlyReview, variant and parentNative with omitempty.
+    useAppStore.setState({ sessions: [], sessionsByKey: {} });
+    useAppStore.getState().upsertSession({ ...base, key: "pv~a", native: "a", archived: true, readOnlyReview: true, variant: "high", parentNative: "root" });
+    expect(useAppStore.getState().sessionsByKey["pv~a"]).toMatchObject({ archived: true, readOnlyReview: true, variant: "high", parentNative: "root" });
+    useAppStore.getState().upsertSession({ ...base, key: "pv~a", native: "a", updated: 2 });
+    const row = useAppStore.getState().sessionsByKey["pv~a"];
+    expect(row.archived).toBeUndefined();
+    expect(row.readOnlyReview).toBeUndefined();
+    expect(row.variant).toBeUndefined();
+    expect(row.parentNative).toBeUndefined();
+    expect(useAppStore.getState().sessions[0]).toBe(row);
+  });
+
+  it("still keeps what only the client knows when a row has no attention counts", () => {
+    useAppStore.setState({ sessions: [], sessionsByKey: {} });
+    useAppStore.getState().upsertSession({ ...base, key: "pv~b", native: "b", attention: { known: true, permissions: 2, questions: 0 } });
+    useAppStore.getState().upsertSession({ ...base, key: "pv~b", native: "b", updated: 2, attention: undefined as never });
+    expect(useAppStore.getState().sessionsByKey["pv~b"].attention.permissions).toBe(2);
+  });
+
+  describe("refreshAttention", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("lets a slow earlier answer land after a newer one without overwriting it", async () => {
+      useAppStore.setState({ attention: [] });
+      const answers: ((v: Response) => void)[] = [];
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve))));
+      const json = (items: unknown[]) => new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+      const older = useAppStore.getState().refreshAttention();
+      const newer = useAppStore.getState().refreshAttention();
+      // The newer read (after the reply) saw the request answered; the older one still lists it.
+      answers[1](json([]));
+      await newer;
+      answers[0](json([{ id: "q1" }]));
+      await older;
+      expect(useAppStore.getState().attention).toEqual([]);
+    });
+
+    const json = (items: unknown[]) => new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+    const draft = { values: { note: "쓰던 답" }, custom: {} };
+
+    it("keeps the answer draft of a request the list does not hold right now", async () => {
+      // After a Daemon restart the list is empty until the Providers report.
+      writeAttentionDraft("pv~s1|question|typing", draft);
+      vi.stubGlobal("fetch", vi.fn(async () => json([])));
+      await useAppStore.getState().refreshAttention();
+      expect(useAppStore.getState().attention).toEqual([]);
+      expect(readAttentionDraft("pv~s1|question|typing")).toEqual(draft);
+    });
+
+    it("shows an older answer when the newer read fails, instead of keeping the list stale", async () => {
+      useAppStore.setState({ attention: [] });
+      const answers: { resolve: (v: Response) => void; reject: (e: unknown) => void }[] = [];
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve, reject) => answers.push({ resolve, reject }))));
+      const older = useAppStore.getState().refreshAttention();
+      const newer = useAppStore.getState().refreshAttention();
+      answers[1].reject(new TypeError("Failed to fetch"));
+      await newer;
+      answers[0].resolve(json([{ id: "q-new", session: "pv~s1", kind: "question" }]));
+      await older;
+      expect(useAppStore.getState().attention).toEqual([{ id: "q-new", session: "pv~s1", kind: "question" }]);
+    });
+  });
+});
 });

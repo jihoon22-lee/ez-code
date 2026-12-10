@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { mergeDraft } from "../lib/draft-merge";
+import { holdPrompt } from "../lib/held-prompt";
+import { followHeldRequest } from "../store/held-requests";
+import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
+import { isImeEnter } from "../lib/shortcuts";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { readMemory, writeMemory } from "../store/composer-memory";
 import { launchDraft } from "../store/draft-launch";
-import { beginPrompt, submitPrompt } from "../store/pending-prompts";
+import { beginPrompt, submitPrompt, wasResolved } from "../store/pending-prompts";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
@@ -37,7 +43,11 @@ export function DraftSessionPane() {
   const [model, setModel] = useState("");
   const [variant, setVariant] = useState("");
   const [agent, setAgent] = useState("");
-  const [text, setText] = useState("");
+  // Kept with the drafts, not in this component: leaving the screen, another
+  // tab or a reload must not lose what was typed.
+  const draftKey = newSessionDraftKey(draftProjectId);
+  const text = useUI((s) => s.drafts[draftKey] ?? "");
+  const setText = (next: string) => writeDraft(useUI, draftKey, next);
   const [busy, setBusy] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -137,6 +147,8 @@ export function DraftSessionPane() {
   async function launch(initialPrompt?: string) {
     if (!project || !workspaceId || !provider || busy) return;
     const promptToSend = (initialPrompt ?? text).trim();
+    // The screen's key when the launch began: the text it cleared is that one.
+    const launchedKey = draftKey;
     setBusy(true);
     try {
       // The session row, its variant and its run come from the Daemon; the
@@ -151,7 +163,27 @@ export function DraftSessionPane() {
           beginPrompt,
           submitPrompt,
           openSession,
-          holdPrompt: (key, held) => useUI.getState().setDraft(key, held),
+          holdPrompt: (key, held, pendingKey) => {
+            holdPrompt(
+              {
+                draft: (k) => useUI.getState().drafts[k] ?? "",
+                setDraft: (k, t) => writeDraft(useUI, k, t),
+                memory: (k) => readMemory(k),
+                remember: (k, restored) => writeMemory(k, { restored }),
+              },
+              key,
+              held,
+              pendingKey,
+            );
+            // Linked to its failed bubble: the request ID is stored with the
+            // draft, so a reload cannot send the prompt a second time.
+            const restored = readMemory(key).restored;
+            if (pendingKey && restored?.key === pendingKey) {
+              followHeldRequest(key, pendingKey, restored.draft, useUI.getState().drafts[key] ?? "");
+            }
+          },
+          delivered: wasResolved,
+          releaseDraft: () => writeDraft(useUI, launchedKey, ""),
           notify: toast,
         },
         {
@@ -170,7 +202,6 @@ export function DraftSessionPane() {
           JSON.stringify({ id: provider.id, workspace: workspaceId, model, agent, variant }),
         );
       } catch { /* ignore */ }
-      setText("");
     } catch (err) {
       toast("세션 시작 실패", "error", err instanceof ApiError ? err.message : undefined);
     } finally {
@@ -179,7 +210,7 @@ export function DraftSessionPane() {
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing) return;
+    if (isImeEnter(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (text.trim()) void launch();
@@ -393,7 +424,8 @@ export function DraftSessionPane() {
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  setText(prompt);
+                  // Added after what was typed, never in its place.
+                  setText(mergeDraft(text, prompt));
                   textareaRef.current?.focus();
                 }}
                 className="text-left px-3 py-2.5 rounded-xl bg-panel/70 border border-border hover:border-border2 hover:bg-panel text-[12.5px] text-dim hover:text-text transition-colors cursor-pointer"

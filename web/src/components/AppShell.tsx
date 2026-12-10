@@ -23,6 +23,7 @@ import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
 import { CopyDialogs } from "./CopyDialogs";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { DashboardView } from "./DashboardView";
@@ -89,6 +90,9 @@ export function AppShell() {
   const setCommandPaletteOpen = useUI((s) => s.setCommandPaletteOpen);
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
+  const setAddProjectOpen = useUI((s) => s.setAddProjectOpen);
+  const setProjectSettingsId = useUI((s) => s.setProjectSettingsId);
+  const setCollaborateSessionKey = useUI((s) => s.setCollaborateSessionKey);
   const commandPaletteOpen = useUI((s) => s.commandPaletteOpen);
   const settingsOpen = useUI((s) => s.settingsOpen);
   const attentionOpen = useUI((s) => s.attentionOpen);
@@ -160,9 +164,11 @@ export function AppShell() {
   // Only an authenticated snapshot is authoritative.
   useEffect(() => {
     if (authState !== "authenticated") return;
-    if (sessions.length === 0 && mainView === "session") openOverview();
+    // An empty list is not a reason to leave the session view: it can be a
+    // snapshot taken while the providers were still listing. pruneSessions
+    // decides from the tabs, and drops them only when their sessions are gone.
     pruneSessions(sessions.map((s) => s.key));
-  }, [authState, sessions, mainView, openOverview, pruneSessions]);
+  }, [authState, sessions, pruneSessions]);
 
   // A tab whose session is not listed is held while its provider may still be
   // listing, and let go after a grace period. Nothing else runs the check
@@ -462,9 +468,11 @@ export function AppShell() {
               <>
                 <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
                 <Panel id="right-sidebar" defaultSize="28%" minSize="20%" maxSize="45%" className="min-w-0 h-full">
-                  <Suspense fallback={<LazyFallback />}>
-                    <RightSidebar />
-                  </Suspense>
+                  <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
+                    <Suspense fallback={<LazyFallback />}>
+                      <RightSidebar />
+                    </Suspense>
+                  </ErrorBoundary>
                 </Panel>
               </>
             )}
@@ -547,9 +555,11 @@ export function AppShell() {
           {/* Mobile Full-Screen Context Tools Sheet (kept mounted via CSS hidden once visited so scroll/terminal state persists!) */}
           {mobileToolsVisited && (
             <div className={cn("fixed inset-0 z-40 bg-panel flex flex-col", !mobileToolsOpen && "hidden")}>
-              <Suspense fallback={<LazyFallback />}>
-                <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
-              </Suspense>
+              <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
+                <Suspense fallback={<LazyFallback />}>
+                  <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
         </>
@@ -557,12 +567,37 @@ export function AppShell() {
 
       {/* Lazy-loaded Modals (mounted only when open) & Toasts */}
       <Suspense fallback={null}>
-        {commandPaletteOpen && <CommandPalette />}
-        {settingsOpen && <SettingsModal />}
-        {attentionOpen && <AttentionModal />}
-        {addProjectOpen && <AddProjectModal />}
-        {projectSettingsId !== null && <ProjectSettingsModal />}
-        {collaborateSessionKey !== null && <CollaborateModal />}
+        {/* One boundary per dialog, inside its condition: a crash shows over the page, and closing the dialog resets it. */}
+        {commandPaletteOpen && (
+          <ErrorBoundary scope="명령 팔레트" onClose={() => setCommandPaletteOpen(false)}>
+            <CommandPalette />
+          </ErrorBoundary>
+        )}
+        {settingsOpen && (
+          <ErrorBoundary scope="설정" onClose={() => setSettingsOpen(false)}>
+            <SettingsModal />
+          </ErrorBoundary>
+        )}
+        {attentionOpen && (
+          <ErrorBoundary scope="응답 필요" onClose={() => setAttentionOpen(false)}>
+            <AttentionModal />
+          </ErrorBoundary>
+        )}
+        {addProjectOpen && (
+          <ErrorBoundary scope="프로젝트 추가" onClose={() => setAddProjectOpen(false)}>
+            <AddProjectModal />
+          </ErrorBoundary>
+        )}
+        {projectSettingsId !== null && (
+          <ErrorBoundary scope="프로젝트 설정" onClose={() => setProjectSettingsId(null)}>
+            <ProjectSettingsModal />
+          </ErrorBoundary>
+        )}
+        {collaborateSessionKey !== null && (
+          <ErrorBoundary scope="협업" onClose={() => setCollaborateSessionKey(null)}>
+            <CollaborateModal />
+          </ErrorBoundary>
+        )}
       </Suspense>
       <ToastHost />
       <CopyDialogs />

@@ -25,6 +25,9 @@ import {
   settleEditRemove,
   type QueueDeps,
 } from "../lib/queue-state";
+import { mergeDraft } from "../lib/draft-merge";
+import { pasteDecision } from "../lib/paste-decision";
+import { isImeEnter } from "../lib/shortcuts";
 import { splitSlashCommand } from "../lib/slash-command";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
@@ -44,6 +47,7 @@ import {
   type PromptPayload,
 } from "../store/pending-prompts";
 import { readMemory, subscribeMemory, writeMemory, type AttachedFile, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
+import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
@@ -239,8 +243,7 @@ export function Composer({
     const key = session.key;
     await unsettledAdds.settle(key, (id) => resolveQueueAdd(queueDeps, key, id), (add, outcome) => {
       if (outcome === "absent") {
-        const current = useUI.getState().drafts[key] ?? "";
-        useUI.getState().setDraft(key, current.trim() ? `${current}\n${add.text}` : add.text);
+        useUI.getState().setDraft(key, mergeDraft(useUI.getState().drafts[key] ?? "", add.text));
         toast("대기열에 추가되지 않았습니다", "info", "보낸 내용을 입력창으로 되돌렸습니다.");
       } else if (outcome === "delivered") {
         toast("이미 전달된 메시지입니다", "info");
@@ -268,6 +271,11 @@ export function Composer({
         writeMemory(key, { restored });
       },
     };
+  }, [session.key]);
+  // After a reload, or in another tab, the draft may be a first prompt whose
+  // send was left open: its failed bubble and the link come back with it.
+  useEffect(() => {
+    rehydrateHeldRequest(session.key, useUI.getState().drafts[session.key] ?? "");
   }, [session.key]);
   useEffect(() => {
     return onPendingChange(session.key, () => {
@@ -621,8 +629,7 @@ export function Composer({
     const outcome = await settleEditRemove(queueDeps, session.key, item.id, await mutateQueueItem(item, "remove"));
     if (outcome === "delivered") toast("이미 전달된 메시지입니다", "info");
     if (outcome !== "restore") return;
-    const current = useUI.getState().drafts[session.key] ?? "";
-    setDraft(session.key, current.trim() ? `${current}\n${item.text}` : item.text);
+    setDraft(session.key, mergeDraft(useUI.getState().drafts[session.key] ?? "", item.text));
     textareaRef.current?.focus();
   }
 
@@ -890,13 +897,16 @@ export function Composer({
               .filter((i) => i.kind === "file")
               .map((i) => i.getAsFile())
               .filter((f): f is File => Boolean(f));
-            if (files.length > 0) {
-              e.preventDefault();
-              void addFiles(files);
-            }
+            const paste = pasteDecision({
+              files: files.map((f) => f.name),
+              text: e.clipboardData.getData("text/plain"),
+              readOnly: Boolean(session.readOnlyReview),
+            });
+            if (paste.preventDefault) e.preventDefault();
+            if (paste.attach) void addFiles(files);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (isImeEnter(e)) return;
             if (acQuery && acItems.length > 0) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -19,10 +20,17 @@ const (
 	terminalEndedLimit     = 16
 )
 
+// terminalInputPatience bounds how long one input message may wait for the
+// shell to read it. A PTY write gives up after its own short deadline; a busy
+// shell often reads again soon after, so the write is retried until this.
+var terminalInputPatience = 10 * time.Second
+
 var (
-	errTerminalLimit   = errors.New("too many active terminals")
-	errTerminalClosed  = errors.New("terminal is not running")
-	errTerminalCleanup = errors.New("terminal cleanup is unconfirmed")
+	errTerminalLimit  = errors.New("too many active terminals")
+	errTerminalClosed = errors.New("terminal is not running")
+	// The shell took none of the rest of an input within terminalInputPatience.
+	errTerminalInputStalled = errors.New("terminal is not reading its input")
+	errTerminalCleanup      = errors.New("terminal cleanup is unconfirmed")
 	// The Daemon cannot learn what a failed terminal left behind, so it can never
 	// be dismissed while this Daemon runs.
 	errTerminalUnconfirmable = errors.New("terminal cleanup cannot be confirmed")
@@ -46,12 +54,15 @@ type terminalView struct {
 type terminalSession struct {
 	mu        sync.Mutex
 	operation sync.Mutex
-	view      terminalView
-	process   terminalProcess
-	replay    *terminalReplay
-	wake      chan struct{}
-	done      chan struct{}
-	dismiss   bool // remove the entry once the process is reaped
+	// inputs keeps each input message whole and in arrival order while its
+	// write is retried, so a later message never lands inside an earlier one.
+	inputs  sync.Mutex
+	view    terminalView
+	process terminalProcess
+	replay  *terminalReplay
+	wake    chan struct{}
+	done    chan struct{}
+	dismiss bool // remove the entry once the process is reaped
 }
 
 type terminalFactory func(workspace Workspace, cwd string, cols, rows uint16) (terminalProcess, error)
@@ -349,17 +360,37 @@ func (t *terminalSession) stop(dismiss bool) error {
 	return nil
 }
 
+// input writes all of data to the shell. A short write or a missed write
+// deadline is retried while the terminal runs, up to terminalInputPatience;
+// whatever happens, the caller learns whether everything was written.
 func (t *terminalSession) input(data []byte) error {
+	t.inputs.Lock()
+	defer t.inputs.Unlock()
+	giveUp := time.Now().Add(terminalInputPatience)
+	for {
+		n, err := t.writeInput(data)
+		data = data[n:]
+		if len(data) == 0 {
+			return nil
+		}
+		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+			return err
+		}
+		if time.Now().After(giveUp) {
+			return errTerminalInputStalled
+		}
+	}
+}
+
+// writeInput is one write attempt. The operation lock is held only for it,
+// so a resize does not wait for a whole paste.
+func (t *terminalSession) writeInput(data []byte) (int, error) {
 	t.operation.Lock()
 	defer t.operation.Unlock()
 	if t.snapshot().Status != "running" {
-		return errTerminalClosed
+		return 0, errTerminalClosed
 	}
-	n, err := t.process.Write(data)
-	if err == nil && n != len(data) {
-		return io.ErrShortWrite
-	}
-	return err
+	return t.process.Write(data)
 }
 
 func (t *terminalSession) resize(cols, rows uint16) error {
