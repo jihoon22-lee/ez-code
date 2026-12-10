@@ -184,6 +184,19 @@ describe("sw.js", () => {
     expect(log).toEqual([`focus ${ORIGIN}/b`, `message ${ORIGIN}/b ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "k" })}`]);
   });
 
+  it("handles a click on a notification the page showed itself, which has no data", async () => {
+    // The tab fallback (lib/tab-notification.ts) shows only a title, body and tag.
+    const log: string[] = [];
+    const sw = load([windowClient(log, `${ORIGIN}/`)]);
+    const event = click(undefined);
+    await sw.fire("notificationclick", event);
+    expect(event.notification.close).toHaveBeenCalledTimes(1);
+    expect(log).toEqual([`focus ${ORIGIN}/`, `message ${ORIGIN}/ ${JSON.stringify({ type: OPEN_SESSION_MESSAGE, session: "" })}`]);
+    const none = load([]);
+    await none.fire("notificationclick", click(null));
+    expect(none.scope.clients.openWindow).toHaveBeenCalledWith("/");
+  });
+
   it("opens a window at the payload's url when none is open", async () => {
     const sw = load([]);
     await sw.fire("notificationclick", click({ url: "/?session=provider-v2~ses_abc", session: "provider-v2~ses_abc" }));
