@@ -10,6 +10,56 @@ type ObserverConstructor = new (callback: () => void) => Pick<ResizeObserver, "o
 /** How long a reader's click or key press in the transcript owns the growth of its row. */
 export const READER_ACTION_MS = 1000;
 
+/** The reader is on the last line when at most this much is below the view (sub-pixel layouts never reach 0). */
+export const BOTTOM_GAP = 1;
+
+/** How long after a wheel, touch, key or scrollbar input a scroll counts as the reader's. */
+export const READER_SCROLL_MS = 1000;
+
+// Without an input from the reader, an upward move counts as theirs only when
+// it is this large and ends this far from the last line (a scrollbar the page
+// got no event for, find-in-page, a search jump). Anything smaller is a
+// re-measured row or a clamp, seen before the list height caught up.
+const UNSEEN_STEP = 4;
+const UNSEEN_GAP = 100;
+
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"]);
+
+/**
+ * Whether an event on the transcript scroller is the reader moving the view:
+ * the wheel, a touch drag, a scroll key (Tab moves focus, and the view with
+ * it), a press on the scrollbar (`onScroller`: the scroller itself was hit,
+ * not its content) or the middle button's auto-scroll.
+ */
+export function readerScrollInput(e: { type: string; key?: string; button?: number; onScroller?: boolean }): boolean {
+  if (e.type === "wheel" || e.type === "touchmove") return true;
+  if (e.type === "keydown") return SCROLL_KEYS.has(e.key ?? "");
+  if (e.type === "pointerdown") return Boolean(e.onScroller) || e.button === 1;
+  return false;
+}
+
+/** Whether the reader's last scroll input (`inputAt`) is recent enough to own a scroll seen at `now`. */
+export function readerIsScrolling(inputAt: number, now: number): boolean {
+  return now - inputAt <= READER_SCROLL_MS;
+}
+
+/**
+ * Whether the transcript follows its last line after a scroll event.
+ *
+ * The reader is pinned on the last line and nowhere else: scrolling back down
+ * pins again only when the last line is reached. Any move up that the reader
+ * made (`reader`: an input of theirs was just seen) and that leaves the last
+ * line releases them, however small, so streaming never pulls back a reader
+ * who started to scroll up. A move up nobody asked for keeps a pinned reader
+ * pinned unless it is large and ends far from the last line.
+ */
+export function followAfterScroll(s: { pinned: boolean; prevTop: number; top: number; gap: number; reader: boolean }): boolean {
+  if (s.gap <= BOTTOM_GAP) return true;
+  if (!s.pinned || s.top >= s.prevTop) return s.pinned;
+  if (s.reader) return false;
+  return !(s.prevTop - s.top > UNSEEN_STEP && s.gap >= UNSEEN_GAP);
+}
+
 /**
  * Keeps a pinned scroller on its last line when the scroller itself or its
  * content changes size: a bar taking room above the composer, the composer
@@ -46,15 +96,15 @@ export function followBottomOnResize(
     if (action && now() - action.at > READER_ACTION_MS) action = null;
     if (!outside && action && action.row.getBoundingClientRect().height !== action.height) {
       action = null;
-      if (follow.pinned() && gap > 1) follow.released();
-      else if (!follow.pinned() && gap <= 1) follow.rejoined();
+      if (follow.pinned() && gap > BOTTOM_GAP) follow.released();
+      else if (!follow.pinned() && gap <= BOTTOM_GAP) follow.rejoined();
       return;
     }
     if (!follow.pinned()) {
-      if (gap <= 1) follow.rejoined();
+      if (gap <= BOTTOM_GAP) follow.rejoined();
       return;
     }
-    if (gap <= 1) return;
+    if (gap <= BOTTOM_GAP) return;
     scroller.scrollTop = scroller.scrollHeight;
     follow.moved(scroller.scrollTop);
   });

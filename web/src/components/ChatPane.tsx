@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
-import { followBottomOnResize } from "../lib/follow-bottom";
+import { followAfterScroll, followBottomOnResize, readerIsScrolling, readerScrollInput } from "../lib/follow-bottom";
 import {
   announce,
   copyConversation,
@@ -595,6 +595,7 @@ export function ChatPane({
 
   const lastScrollTopRef = useRef(0);
   const autoScrollingRef = useRef(false);
+  const readerInputAtRef = useRef(-Infinity);
 
   // Auto-follow bottom during streaming when user hasn't scrolled up
   useEffect(() => {
@@ -640,19 +641,32 @@ export function ChatPane({
     const el = scrollRef.current;
     if (!el) return;
     const prevTop = lastScrollTopRef.current;
-    const curTop = el.scrollTop;
-    lastScrollTopRef.current = curTop;
-    if (autoScrollingRef.current) return;
-    const dist = el.scrollHeight - curTop - el.clientHeight;
-    const nearBottom = dist < 100;
-    // Only disengage stickToBottom if the user actually scrolled UP (not when content grew downward!)
-    if (nearBottom) {
-      stickToBottomRef.current = true;
-      setShowScrollBtn(false);
-    } else if (curTop < prevTop - 4) {
-      stickToBottomRef.current = false;
-      setShowScrollBtn(true);
-    }
+    const top = el.scrollTop;
+    lastScrollTopRef.current = top;
+    const reader = readerIsScrolling(readerInputAtRef.current, performance.now());
+    // The follow's own scroll says nothing; a reader who scrolls during it is still heard.
+    if (autoScrollingRef.current && !reader) return;
+    const pinned = followAfterScroll({
+      pinned: stickToBottomRef.current,
+      prevTop,
+      top,
+      gap: el.scrollHeight - top - el.clientHeight,
+      reader,
+    });
+    stickToBottomRef.current = pinned;
+    setShowScrollBtn(!pinned);
+  }
+
+  // Wheel, touch drag, scroll keys and the scrollbar: a scroll right after
+  // one of these is the reader's, so even a small move up releases the follow.
+  function onReaderInput(e: React.WheelEvent | React.TouchEvent | React.KeyboardEvent | React.PointerEvent) {
+    const input = {
+      type: e.type,
+      key: "key" in e ? e.key : undefined,
+      button: "button" in e ? e.button : undefined,
+      onScroller: e.target === e.currentTarget,
+    };
+    if (readerScrollInput(input)) readerInputAtRef.current = performance.now();
   }
 
   function scrollToBottom() {
@@ -1302,6 +1316,10 @@ export function ChatPane({
         data-conversation-history
         data-live={running ? "running" : settling ? "settling" : "idle"}
         onScroll={onScroll}
+        onWheel={onReaderInput}
+        onTouchMove={onReaderInput}
+        onKeyDown={onReaderInput}
+        onPointerDown={onReaderInput}
         className="flex-1 overflow-y-auto px-4 py-3"
       >
         <div ref={transcriptRef} className="max-w-3xl mx-auto">
