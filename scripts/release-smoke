@@ -112,6 +112,11 @@ def main():
     parser.add_argument(
         "--providers", choices=("v2", "v2-225", "dual-v2", "all"), default="all"
     )
+    parser.add_argument(
+        "--previous-bundle",
+        type=Path,
+        help="unpacked archive of a published release to upgrade from",
+    )
     args = parser.parse_args()
     revision = git(
         REPO, "rev-parse", "--verify", "--end-of-options", args.commit + "^{commit}"
@@ -136,6 +141,24 @@ def main():
         selections = (
             ("dual-v2", "v2") if args.providers == "all" else (args.providers,)
         )
+        if args.previous_bundle:
+            # What an operator of the published release does with this commit.
+            subprocess.run(
+                [
+                    "python3",
+                    REPO / "scripts/upgrade-test.py",
+                    args.previous_bundle.resolve(strict=True),
+                    bundle,
+                    "--runtimes",
+                    args.runtimes.resolve(),
+                ],
+                env={
+                    **os.environ,
+                    "EZ_CODE_INSTANCE_ROOT": str(root / "upgrade"),
+                    "EZ_CODE_TEST_MODEL_CONTROL": "1",
+                },
+                check=True,
+            )
         for preset in ("dual-v2", "external") if args.providers == "all" else ():
             instance = root / ("install-" + preset)
             subprocess.run(
@@ -177,6 +200,13 @@ def main():
 
     except BaseException:
         print(f"Release fixture retained for inspection at {root}", flush=True)
+        kept = os.environ.get("EZ_SMOKE_DIAGNOSTICS")
+        if kept:
+            # Only the role logs of each private instance, not its database.
+            for log in root.glob("*/*.log"):
+                target = Path(kept) / "release" / log.parent.name
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(log, target / log.name)
         raise
     else:
         shutil.rmtree(root)

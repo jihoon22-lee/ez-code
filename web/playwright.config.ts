@@ -4,6 +4,8 @@ export default defineConfig({
   testMatch: "**/*.pw.ts",
   workers: 1,
   timeout: 60000,
-  use: { browserName: "chromium", trace: "off", screenshot: "off" },
+  // A failed live test leaves its trace and last screen in the --output
+  // directory; passing tests leave nothing.
+  use: { browserName: "chromium", trace: "retain-on-failure", screenshot: "only-on-failure" },
   reporter: "list",
 });

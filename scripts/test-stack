@@ -41,10 +41,23 @@ run_stack() (
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/$test.XXXXXX")
   fi
   stop_stack() {
-    if [[ $? -ne 0 && -f "$EZ_CODE_INSTANCE_ROOT/daemon.log" ]]; then
+    local status=$? stopped=0
+    if [[ $status -ne 0 && -f "$EZ_CODE_INSTANCE_ROOT/daemon.log" ]]; then
       tail -12 "$EZ_CODE_INSTANCE_ROOT/daemon.log" >&2
     fi
-    if ! ./scripts/dev stop-all; then
+    ./scripts/dev stop-all || stopped=1
+    # The instance is deleted below. Keep what explains a failure when the
+    # caller named a directory outside the checkout for it.
+    if [[ ( $status -ne 0 || $stopped -ne 0 ) && -n ${EZ_SMOKE_DIAGNOSTICS:-} ]]; then
+      local kept="$EZ_SMOKE_DIAGNOSTICS/$test"
+      mkdir -p "$kept"
+      cp -- "$EZ_CODE_INSTANCE_ROOT"/*.log "$kept"/ 2>/dev/null || true
+      if [[ -d "$EZ_CODE_INSTANCE_ROOT/playwright" ]]; then
+        cp -r -- "$EZ_CODE_INSTANCE_ROOT/playwright" "$kept/playwright" || true
+      fi
+      echo "Kept logs and browser traces of the failed '$test' run in $kept" >&2
+    fi
+    if [[ $stopped -ne 0 ]]; then
       touch "$suite/cleanup-failed"
       return 1
     fi
