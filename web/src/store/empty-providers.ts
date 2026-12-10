@@ -15,6 +15,8 @@ export function createEmptyProviderWatch(graceMs = EMPTY_PROVIDER_GRACE_MS) {
     /**
      * Takes one look at the snapshot. Returns the providers that were up,
      * answering and without a listed session at every look for `graceMs`.
+     * Pass only the providers that have an open tab: a provider left out
+     * starts its wait again the next time it is passed.
      */
     observe(providers: Pick<Provider, "id" | "epoch" | "lifecycle" | "health">[], listed: ReadonlySet<string>, now: number): Set<string> {
       const settled = new Set<string>();

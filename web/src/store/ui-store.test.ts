@@ -143,6 +143,21 @@ describe("a tab whose session is not listed", () => {
     expect(useUI.getState().pinnedSessions).toEqual({ "c~gone": true });
   });
 
+  it("gets the whole grace period from the moment it is open, however long its provider has been empty", () => {
+    withProviders([session("a~1")], [up("a"), up("c")]);
+    const t0 = 1_000_000;
+    // c has been up and empty for a long time, with no tab of its own.
+    useUI.getState().pruneSessions(["a~1"], t0);
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE * 10);
+    // Its first session is opened; an answer older than the session lands.
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "c~new") });
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE * 10 + 5);
+    expect(tabsOf()).toEqual(["c~new"]);
+    useUI.getState().pruneSessions(["a~1", "c~new"], t0 + GRACE * 10 + 50);
+    useUI.getState().pruneSessions(["a~1", "c~new"], t0 + GRACE * 12);
+    expect(tabsOf()).toEqual(["c~new"]);
+  });
+
   it("leaves the other tabs and focuses a real one", () => {
     withProviders([session("a~1")], [up("a"), up("d")]);
     useUI.setState({ layout: normalizeLayout({ ...EMPTY_LAYOUT, left: { tabs: ["a~1", "d~gone"], active: "d~gone" } }) });

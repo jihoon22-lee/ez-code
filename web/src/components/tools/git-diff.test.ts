@@ -89,4 +89,42 @@ describe("buildSplitDiffRows", () => {
       { meta: "\\ No newline at end of file" },
     ]);
   });
+
+  it("shows a merge commit's combined hunks line by line, without numbers", () => {
+    const raw = [
+      "commit 1234",
+      "Merge: aaaa bbbb",
+      "",
+      "diff --cc file.txt",
+      "index 1,2..3",
+      "--- a/file.txt",
+      "+++ b/file.txt",
+      "@@@ -1,3 -1,3 +1,4 @@@",
+      "  shared",
+      "- ours gone",
+      " -theirs gone",
+      "++resolved",
+      "@@@ -9,1 -9,1 +10,1 @@@ func",
+      " +from theirs",
+      "diff --git a/other.txt b/other.txt",
+      "--- a/other.txt",
+      "+++ b/other.txt",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "",
+    ].join("\n");
+    expect(parseUnifiedDiff(raw).map((r) => [r.type, r.text, r.oldLine, r.newLine])).toEqual([
+      ["hunk", "@@@ -1,3 -1,3 +1,4 @@@", undefined, undefined],
+      ["ctx", "  shared", undefined, undefined],
+      ["del", "- ours gone", undefined, undefined],
+      ["del", " -theirs gone", undefined, undefined],
+      ["add", "++resolved", undefined, undefined],
+      ["hunk", "@@@ -9,1 -9,1 +10,1 @@@ func", undefined, undefined],
+      ["add", " +from theirs", undefined, undefined],
+      ["hunk", "@@ -1 +1 @@", undefined, undefined],
+      ["del", "-a", 1, undefined],
+      ["add", "+b", undefined, 1],
+    ]);
+  });
 });

@@ -921,8 +921,20 @@ export function ChatPane({
   // `transform` (a fixed overlay inside one is clipped to it) and unmount as
   // the list scrolls.
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
-  const handleOpenImage = useCallback((image: { src: string; name: string }) => setLightbox(image), []);
+  // The thumbnail that opened it, to hand the focus back: the dialog has no
+  // trigger element of its own.
+  const lightboxOpenerRef = useRef<HTMLElement | null>(null);
+  const handleOpenImage = useCallback((image: { src: string; name: string }) => {
+    lightboxOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setLightbox(image);
+  }, []);
   const closeLightbox = useCallback(() => setLightbox(null), []);
+  const restoreLightboxFocus = useCallback(() => {
+    const opener = lightboxOpenerRef.current;
+    lightboxOpenerRef.current = null;
+    // The row may have scrolled out of the virtual list meanwhile.
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  }, []);
 
   async function confirmRestoreCheckpoint() {
     if (!restoreTarget) return;
@@ -1596,7 +1608,7 @@ export function ChatPane({
         />
       )}
 
-      <ImageLightbox image={lightbox} onClose={closeLightbox} />
+      <ImageLightbox image={lightbox} onClose={closeLightbox} onClosed={restoreLightboxFocus} />
 
       {/* Git-Safe Turn Checkpoint Restore Confirm */}
       <ConfirmDialog
@@ -1615,15 +1627,27 @@ export function ChatPane({
 /**
  * An attached image, enlarged over the whole viewport. A Radix dialog in a
  * portal: Esc and the backdrop close it, focus stays inside while it is open
- * and returns to the thumbnail afterwards.
+ * and `onClosed` hands it back to the thumbnail afterwards.
  */
-function ImageLightbox({ image, onClose }: { image: { src: string; name: string } | null; onClose: () => void }) {
+function ImageLightbox({
+  image,
+  onClose,
+  onClosed,
+}: {
+  image: { src: string; name: string } | null;
+  onClose: () => void;
+  onClosed: () => void;
+}) {
   return (
     <DialogPrimitive.Root open={Boolean(image)} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            onClosed();
+          }}
           // The content covers the viewport, so a click beside the image is a click on it.
           onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
           className="fixed inset-0 z-50 flex items-center justify-center p-6 outline-none"

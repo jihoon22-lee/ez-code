@@ -37,9 +37,10 @@ const CALL_LIMITS: { method: string; path: RegExp; ms: number }[] = [
   // A prompt: the user is watching "보내는 중…". Giving up early is safe, the
   // Daemon keeps a receipt per request ID and the client reads it afterwards.
   { method: "POST", path: /^\/api\/sessions\/[^/]+\/prompt$/, ms: 30_000 },
-  // Reading or fencing that receipt is a local lookup on the Daemon.
-  { method: "GET", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+$/, ms: 15_000 },
-  { method: "POST", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+\/abandon$/, ms: 15_000 },
+  // Reading or fencing that receipt: for an unsettled one the Daemon asks the
+  // Native first, up to two calls of 20 s each.
+  { method: "GET", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+$/, ms: 45_000 },
+  { method: "POST", path: /^\/api\/sessions\/[^/]+\/prompt-receipts\/[^/]+\/abandon$/, ms: 45_000 },
 ];
 
 /** A body is allowed 1 ms per 64 bytes on top: a 16 MB attachment still goes out over a slow uplink. */

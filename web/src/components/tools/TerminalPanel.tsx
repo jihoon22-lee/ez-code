@@ -128,6 +128,13 @@ function TerminalInstance({
     let reconnectTimer: number | null = null;
     // Absolute offset in the terminal's output of the last byte written to xterm.
     let byteOffset = 0;
+    // The WebSocket does not say where its replay starts: a terminal that has
+    // written more than the Daemon retains (256 KiB) starts later than 0, and
+    // an offset counted from there is too small. Resuming from it would put
+    // the retained output on screen a second time, so a stream that follows a
+    // WebSocket starts from the retained output and redraws the screen.
+    let counted = false;
+    let redraw = false;
     let link: StreamLink = initialStreamLink;
     // The attempt whose events count. A socket or EventSource of an earlier
     // attempt can still fire (error, then close): those are ignored, so a
@@ -206,9 +213,19 @@ function TerminalInstance({
         const attempt = ++generation;
         const current = () => !disposed && attempt === generation;
         link = { ...link, transport };
+        if (counted) {
+          counted = false;
+          redraw = true;
+          byteOffset = 0;
+        }
         const opened = () => {
           if (!current()) return;
           link = streamOpened(link);
+          // Only now: what is on screen stays readable while the stream is down.
+          if (redraw) {
+            redraw = false;
+            term.reset();
+          }
           setStream("live");
         };
         // The attempt failed or its stream dropped; whether it ever opened
@@ -295,9 +312,11 @@ function TerminalInstance({
           if (ev.data instanceof ArrayBuffer) {
             const u8 = new Uint8Array(ev.data);
             byteOffset += u8.byteLength;
+            counted = true;
             term.write(u8);
           } else if (typeof ev.data === "string") {
             byteOffset += new TextEncoder().encode(ev.data).byteLength;
+            counted = true;
             term.write(ev.data);
           }
         };
@@ -611,6 +630,12 @@ export function TerminalPanel({
   // The target outlives the open flag so the text does not blank while closing.
   const [closeTarget, setCloseTarget] = useState<{ id: string; description: string } | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
+  // The question was about a terminal of the workspace shown then. Under
+  // another workspace its answer would close nothing and hide the tab.
+  useEffect(() => {
+    setCloseOpen(false);
+    setCloseTarget(null);
+  }, [workspaceId]);
   const requestClose = useCallback(
     (id: string) => {
       const index = terminals.findIndex((t) => t.id === id);
@@ -991,7 +1016,7 @@ export function TerminalPanel({
         confirmLabel={CLOSE_CONFIRM_LABEL}
         danger
         onConfirm={() => {
-          if (closeTarget) void dismissTerminal(closeTarget.id);
+          if (closeTarget && terminals.some((t) => t.id === closeTarget.id)) void dismissTerminal(closeTarget.id);
         }}
       />
     </div>

@@ -118,10 +118,10 @@ describe("timeoutFor", () => {
     expect(timeoutFor("GET", "/api/workspaces/w1/git?x=/git/remote", 0)).toBe(DEFAULT_TIMEOUT_MS);
   });
 
-  it("gives up on a prompt and its receipt sooner: the receipt settles what happened", () => {
+  it("gives up on a prompt sooner and gives its receipt the time the Daemon may take: the receipt settles what happened", () => {
     expect(timeoutFor("POST", "/api/sessions/pv~s1/prompt", 0)).toBe(30_000);
-    expect(timeoutFor("GET", "/api/sessions/pv~s1/prompt-receipts/req1", 0)).toBe(15_000);
-    expect(timeoutFor("POST", "/api/sessions/pv~s1/prompt-receipts/req1/abandon", 0)).toBe(15_000);
+    expect(timeoutFor("GET", "/api/sessions/pv~s1/prompt-receipts/req1", 0)).toBe(45_000);
+    expect(timeoutFor("POST", "/api/sessions/pv~s1/prompt-receipts/req1/abandon", 0)).toBe(45_000);
   });
 
   it("allows a large upload its time", () => {

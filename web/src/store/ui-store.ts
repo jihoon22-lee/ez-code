@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import {
+  allTabs,
   activateTab as activateTabIn,
   canSplit as canSplitLayout,
   closeAllTabs as closeAllTabsIn,
@@ -240,6 +241,11 @@ function loadStoredDrafts(): Record<string, string> {
     if (legacy) {
       const parsed = JSON.parse(legacy) as { state?: { drafts?: Record<string, string> } };
       if (parsed?.state?.drafts && typeof parsed.state.drafts === "object") {
+        // Nothing is stored under the drafts key yet: these count as this
+        // tab's edits, so the first save stores them instead of dropping them.
+        for (const [key, text] of Object.entries(parsed.state.drafts)) {
+          if (typeof text === "string" && text) draftChanges.set(key, text);
+        }
         return parsed.state.drafts;
       }
     }
@@ -502,7 +508,15 @@ export const useUI = create<UIState>()(
         const { sessions, providers } = useAppStore.getState();
         // An empty list is no snapshot to prune by. The one thing it can still
         // tell: a provider that stays up and lists nothing has no session.
-        const emptied = emptyProviders.observe(providers, new Set(existing.map(providerOf)), now);
+        // The wait belongs to an open tab, not to the provider: one that has
+        // been empty for an hour must not cost the tab of its first session,
+        // seen unlisted once in an answer older than the session, its grace.
+        const tabbed = new Set(allTabs(s.layout).map(providerOf));
+        const emptied = emptyProviders.observe(
+          providers.filter((p) => tabbed.has(p.id)),
+          new Set(existing.map(providerOf)),
+          now,
+        );
         if (existing.length === 0 && emptied.size === 0) return;
         // A provider whose rows have not arrived yet (for example an invalid
         // cached summary right after a Daemon restart) keeps its keys until it

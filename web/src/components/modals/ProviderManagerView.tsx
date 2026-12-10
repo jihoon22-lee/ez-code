@@ -193,6 +193,7 @@ export function ProviderManagerView() {
             id: id.trim(),
             name: name.trim(),
             executable: executable.trim(),
+            nativeConfig: nativeConfig.trim(),
             allowEnv: envList,
             startupPolicy,
             inheritPath,
@@ -339,7 +340,7 @@ export function ProviderManagerView() {
         open={formOpen}
         onOpenChange={setFormOpen}
         title={editTarget ? `${editTarget.name} 설정 편집` : "OpenCode V2 Provider 추가"}
-        description="부서에서 관리하는 OpenCode V2 실행 파일을 독립 프로필과 함께 등록합니다."
+        description="부서에서 관리하는 OpenCode V2 실행 파일과 opencode.json 경로를 지정하세요."
       >
         <form onSubmit={saveProvider} className="space-y-3">
           {!editTarget && (
@@ -356,21 +357,13 @@ export function ProviderManagerView() {
             <label className="text-[12px] font-medium text-dim">OpenCode 실행 파일 절대 경로</label>
             <Input value={executable} onChange={(e) => setExecutable(e.target.value)} placeholder="/usr/local/bin/opencode" className="font-mono" required />
           </div>
-          {editTarget ? (
-            <div className="space-y-1">
-              <label className="text-[12px] font-medium text-dim">설정 파일 (선택)</label>
-              <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="opencode.json" className="font-mono" />
-              <p className="text-[11px] text-faint">
-                이 Provider 프로필의 config 폴더 안에 있는 파일 이름입니다. 프로필 밖의 팀 설정 파일은{" "}
-                <code className="font-mono">scripts/setup-dev-providers.py --config</code>로 등록합니다.
-              </p>
-            </div>
-          ) : (
+          <div className="space-y-1">
+            <label className="text-[12px] font-medium text-dim">설정 파일 (opencode.json) 경로 (선택)</label>
+            <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/opt/team/config/opencode.json" className="font-mono" />
             <p className="text-[11px] text-faint">
-              설정 파일은 등록한 뒤 Provider 카드의 <span className="text-dim">opencode.json</span> 버튼으로 작성합니다. 프로필 밖의 팀
-              설정 파일을 쓰려면 <code className="font-mono">scripts/setup-dev-providers.py --external … --config</code>로 등록하세요.
+              .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
             </p>
-          )}
+          </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
               <label className="text-[12px] font-medium text-dim">허용 환경변수 (쉼표 구분)</label>

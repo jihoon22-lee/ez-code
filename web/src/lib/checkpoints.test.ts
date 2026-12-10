@@ -82,6 +82,7 @@ describe("restoreWithUndo", () => {
     const h = harness({
       cp1: async () => ({ ok: true, id: "cp1", treeOid: "t", undo: "pre1" }),
       pre1: async () => ({ ok: true, id: "pre1", treeOid: "u", undo: "pre2" }),
+      pre2: async () => ({ ok: true, id: "pre2", treeOid: "t", undo: "pre3" }),
     });
     expect(await restoreWithUndo(h.deps, "cp1", "restore:s")).toBe(true);
     expect(h.last().item).toMatchObject({ kind: "success", title: RESTORE_TEXT.restored, key: "restore:s" });
@@ -94,8 +95,26 @@ describe("restoreWithUndo", () => {
     await vi.waitFor(() => expect(h.notes).toHaveLength(2));
     expect(h.restored).toEqual(["cp1", "pre1"]);
     expect(h.last().item).toMatchObject({ kind: "success", title: RESTORE_TEXT.undone, key: "restore:s" });
-    expect(h.last().item.action).toBeUndefined();
     expect(h.changed).toHaveBeenCalledTimes(2);
+    // The undo may land on work done since the restore: the Daemon saved
+    // that too, and the report offers it back.
+    expect(h.last().item.action?.label).toBe("다시 복원");
+    expect(h.last().sticky).toBe(true);
+    h.last().item.action!.run();
+    await vi.waitFor(() => expect(h.notes).toHaveLength(3));
+    expect(h.restored).toEqual(["cp1", "pre1", "pre2"]);
+  });
+
+  test("an undo the Daemon answers without a saved state ends the chain", async () => {
+    const h = harness({
+      cp1: async () => ({ ok: true, undo: "pre1" }),
+      pre1: async () => ({ ok: true }),
+    });
+    await restoreWithUndo(h.deps, "cp1", "restore:s");
+    h.last().item.action!.run();
+    await vi.waitFor(() => expect(h.notes).toHaveLength(2));
+    expect(h.last().item).toMatchObject({ kind: "success", title: RESTORE_TEXT.undone, detail: RESTORE_TEXT.undoneDetail });
+    expect(h.last().item.action).toBeUndefined();
   });
 
   test("a v0.7.0 Daemon answers without undo: a plain success, no action", async () => {

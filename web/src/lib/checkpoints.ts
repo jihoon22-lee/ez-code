@@ -66,6 +66,8 @@ export const RESTORE_TEXT = {
   undo: "복원 취소",
   undone: "복원을 취소했습니다",
   undoneDetail: "복원하기 전의 파일 상태로 되돌렸습니다.",
+  undoneRedoable: "복원하기 전의 파일 상태로 되돌렸습니다. 취소 직전 상태로 돌아가려면 다시 복원을 누르세요.",
+  redo: "다시 복원",
   undoFailed: "복원 취소 실패",
   undoRetry: "복원 취소 다시 시도",
 } as const;
@@ -107,8 +109,9 @@ function reason(err: unknown): string | undefined {
 }
 
 async function undoRestore(deps: RestoreDeps, undoId: string, key: string): Promise<void> {
+  let answer: unknown;
   try {
-    await deps.restore(undoId);
+    answer = await deps.restore(undoId);
   } catch (err) {
     // An answer that never came may still have changed the tree.
     deps.changed();
@@ -126,7 +129,23 @@ async function undoRestore(deps: RestoreDeps, undoId: string, key: string): Prom
     return;
   }
   deps.changed();
-  deps.notify({ kind: "success", title: RESTORE_TEXT.undone, detail: RESTORE_TEXT.undoneDetail, key });
+  // The offer can be pressed long after the restore, over work done since.
+  // The Daemon saved that state too, so pressing it is never the last word.
+  const redoId = undoOf(answer);
+  if (!redoId) {
+    deps.notify({ kind: "success", title: RESTORE_TEXT.undone, detail: RESTORE_TEXT.undoneDetail, key });
+    return;
+  }
+  deps.notify(
+    {
+      kind: "success",
+      title: RESTORE_TEXT.undone,
+      detail: RESTORE_TEXT.undoneRedoable,
+      key,
+      action: { label: RESTORE_TEXT.redo, run: () => void undoRestore(deps, redoId, key) },
+    },
+    true,
+  );
 }
 
 /**

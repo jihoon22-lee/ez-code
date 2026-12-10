@@ -9,6 +9,9 @@ export interface GitDiffRow {
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+// A merge commit's combined diff: one `@` and one marker column per parent,
+// plus one. Its lines carry no single old line number.
+const COMBINED_HEADER = /^(@{3,}) .* \1/;
 
 /**
  * A hunk's lines are counted from its header (a missing length is 1), so a
@@ -16,6 +19,7 @@ const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
  * and never mistaken for a file header. Everything outside a hunk (commit
  * text, `diff --git`, `index`, `---`/`+++`, mode and binary notices) is
  * plumbing and is left out. Works for one file and for a whole commit.
+ * A combined hunk of a merge commit is shown line by line without numbers.
  */
 export function parseUnifiedDiff(raw: string): GitDiffRow[] {
   if (!raw) return [];
@@ -29,7 +33,24 @@ export function parseUnifiedDiff(raw: string): GitDiffRow[] {
   let newLeft = 0;
   // "\ No newline at end of file" follows the line it describes, which may be the hunk's last.
   let afterContent = false;
+  // Marker columns of the combined hunk being read, 0 outside one.
+  let combined = 0;
   for (const line of lines) {
+    if (combined > 0) {
+      const next = COMBINED_HEADER.exec(line);
+      if (next) {
+        combined = next[1].length - 1;
+        out.push({ type: "hunk", text: line });
+        continue;
+      }
+      // A combined hunk has no length to count: it ends at the next file.
+      if (!line.startsWith("diff ")) {
+        const marks = line.slice(0, combined);
+        out.push({ type: line.startsWith("\\") ? "meta" : marks.includes("+") ? "add" : marks.includes("-") ? "del" : "ctx", text: line });
+        continue;
+      }
+      combined = 0;
+    }
     if (line.startsWith("\\") && (afterContent || oldLeft > 0 || newLeft > 0)) {
       out.push({ type: "meta", text: line });
       continue;
@@ -58,6 +79,12 @@ export function parseUnifiedDiff(raw: string): GitDiffRow[] {
       newLeft = 0;
     }
     afterContent = false;
+    const merge = COMBINED_HEADER.exec(line);
+    if (merge) {
+      combined = merge[1].length - 1;
+      out.push({ type: "hunk", text: line });
+      continue;
+    }
     const hunk = HUNK_HEADER.exec(line);
     if (!hunk) continue;
     oldN = Number(hunk[1]);
