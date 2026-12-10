@@ -96,6 +96,24 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The ruleset on main requires a check with this name. It passes only when
+  # the Go tests and every Native shard passed; a skipped job would count as
+  # passing, so it always runs and compares the results itself.
+  backend:
+    name: Go and native providers
+    needs: [go, native]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the Go tests and every Native shard
+        env:
+          GO_RESULT: ${{ needs.go.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: |
+          echo "go=$GO_RESULT native=$NATIVE_RESULT"
+          test "$GO_RESULT" = success && test "$NATIVE_RESULT" = success
+
   frontend:
     name: Web build and tests
     runs-on: ubuntu-24.04
