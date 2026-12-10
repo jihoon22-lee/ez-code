@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restart";
 import type { Provider } from "../../lib/types";
 import { cn, formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -244,7 +245,11 @@ export function ProviderManagerView() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {providers.map((p) => {
             const running = p.lifecycle === "running";
-            const busy = busyId === p.id || p.lifecycle === "starting" || p.lifecycle === "restarting" || p.lifecycle === "stopping";
+            // Waiting out an automatic restart's back-off is not a transition
+            // in progress: the user may start it now or stop it.
+            const waiting = autoRestartWaiting(p);
+            const restartNotice = autoRestartNotice(p);
+            const busy = busyId === p.id || p.lifecycle === "starting" || (p.lifecycle === "restarting" && !waiting) || p.lifecycle === "stopping";
             const lifecycleBadge =
               p.lifecycle === "running"
                 ? "text-success bg-success/12 border-success/35"
@@ -293,6 +298,12 @@ export function ProviderManagerView() {
                   </div>
                 </div>
 
+                {restartNotice && (
+                  <div className="text-[12px] text-status-running bg-status-running/10 border border-status-running/30 rounded-md px-2.5 py-2 break-words">
+                    {restartNotice}
+                  </div>
+                )}
+
                 {p.error && (
                   <div className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2 break-words">
                     {p.error}
@@ -301,9 +312,16 @@ export function ProviderManagerView() {
 
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   {!running ? (
-                    <Button size="xs" variant="primary" disabled={busy || p.protocol === "v1"} onClick={() => void lifecycleAction(p, "start")}>
-                      <Play size={12} /> 시작
-                    </Button>
+                    <>
+                      <Button size="xs" variant="primary" disabled={busy || p.protocol === "v1"} onClick={() => void lifecycleAction(p, "start")}>
+                        <Play size={12} /> 시작
+                      </Button>
+                      {waiting && (
+                        <Button size="xs" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "stop")}>
+                          <Square size={11} /> 종료
+                        </Button>
+                      )}
+                    </>
                   ) : (
                     <>
                       <Button size="xs" variant="secondary" disabled={busy} onClick={() => void lifecycleAction(p, "restart")}>

@@ -3,6 +3,7 @@ package ade
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -76,7 +77,10 @@ func commitProject(tx *sql.Tx, id string) (Project, error) {
 func (s *State) updatedProject(id string) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	project, err := getProject(s.registry.db, id)
+	// Bounded for the same reason as every statement run under this lock.
+	ctx, cancel := context.WithTimeout(context.Background(), stateLockSQLTimeout)
+	defer cancel()
+	project, err := getProject(boundedReader{s.registry.db, ctx}, id)
 	if err != nil {
 		return Project{}, err
 	}

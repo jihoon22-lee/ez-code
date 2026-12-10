@@ -1,0 +1,356 @@
+package ade
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// A Daemon that is killed cannot end its Providers. The leader is told to
+// end (Pdeathsig), but it may not, and the tools, MCP servers and language
+// servers in its process group are not told at all. So every Native process
+// is written down when it starts and crossed out when it has been reaped, and
+// the next Daemon ends what is still written down before it starts anything.
+//
+// Nothing is ever chosen by name. A process is ended only if it is in a
+// recorded process group, this boot, and carries the profile directory this
+// Daemon gave it in its environment. The user's own OpenCode never has that.
+
+// nativeRecordName is kept in the instance root and not in the registry: a
+// registry restored by a rollback must not bring back processes of the past.
+const nativeRecordName = "native-processes.json"
+
+var (
+	// How long recorded processes get to end after SIGTERM before SIGKILL,
+	// and how long the kill itself may take to show.
+	orphanTermWait = 3 * time.Second
+	orphanKillWait = 2 * time.Second
+	// procRoot and bootIDPath are variables so tests can stand in for /proc.
+	procRoot   = "/proc"
+	bootIDPath = "/proc/sys/kernel/random/boot_id"
+)
+
+// nativeProcess is one started Native process group.
+type nativeProcess struct {
+	Provider string `json:"provider"`
+	Profile  string `json:"profile"`
+	// The leader's PID is the process group's ID. Start is the leader's
+	// start time in clock ticks since boot (field 22 of /proc/PID/stat),
+	// which tells this process from a later one given the same PID.
+	PID   int    `json:"pid"`
+	Start string `json:"start"`
+}
+
+type nativeRecordFile struct {
+	// PIDs and start times mean nothing after a reboot.
+	Boot      string          `json:"boot"`
+	Processes []nativeProcess `json:"processes"`
+}
+
+// nativeRecords is the record of the Native processes this Daemon started.
+// The Daemon opens it once it owns the instance. A context without one (unit
+// tests that start a process directly) records nothing.
+type nativeRecords struct {
+	mu   sync.Mutex
+	path string
+	boot string
+	list []nativeProcess
+}
+
+// nativeRecordsKey carries the record in the Daemon's context to wherever a
+// Native process is started.
+type nativeRecordsKey struct{}
+
+func withNativeRecords(ctx context.Context, r *nativeRecords) context.Context {
+	return context.WithValue(ctx, nativeRecordsKey{}, r)
+}
+
+func nativeRecordsOf(ctx context.Context) *nativeRecords {
+	r, _ := ctx.Value(nativeRecordsKey{}).(*nativeRecords)
+	return r
+}
+
+func bootID() string {
+	raw, err := os.ReadFile(bootIDPath)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+// procStat reads the process group and start time of a process. A process
+// that has ended and only waits to be reaped counts as gone.
+func procStat(pid int) (pgrp int, start string, ok bool) {
+	raw, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0, "", false
+	}
+	// The command name is in parentheses and may itself hold spaces and
+	// parentheses; the fields after the last one are plain.
+	at := bytes.LastIndexByte(raw, ')')
+	if at < 0 {
+		return 0, "", false
+	}
+	fields := strings.Fields(string(raw[at+1:]))
+	// After the name: state, ppid, pgrp, … and starttime as the 20th.
+	if len(fields) < 20 || fields[0] == "Z" || fields[0] == "X" {
+		return 0, "", false
+	}
+	pgrp, err = strconv.Atoi(fields[2])
+	if err != nil {
+		return 0, "", false
+	}
+	return pgrp, fields[19], true
+}
+
+// profileMark is the environment entry every process of a Provider inherits
+// from the Daemon that started it.
+func profileMark(profile string) []byte {
+	return []byte("XDG_RUNTIME_DIR=" + filepath.Join(profile, "runtime"))
+}
+
+func carriesProfile(pid int, profile string) bool {
+	raw, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "environ"))
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(bytes.Split(raw, []byte{0}), func(entry []byte) bool { return bytes.Equal(entry, profileMark(profile)) })
+}
+
+// groupMembers lists the processes whose process group is pgid.
+func groupMembers(pgid int) []int {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil
+	}
+	var members []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		if pgrp, _, ok := procStat(pid); ok && pgrp == pgid {
+			members = append(members, pid)
+		}
+	}
+	return members
+}
+
+func (r *nativeRecords) save() error {
+	data, err := json.Marshal(nativeRecordFile{Boot: r.boot, Processes: r.list})
+	if err != nil {
+		return err
+	}
+	return writeDurable(r.path, data)
+}
+
+// writeDurable replaces a file so that either the old or the new content is
+// there after a power loss, never an empty one.
+func writeDurable(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(name, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+// started writes down a Native process that has just been started and
+// returns its start time, which reaped needs to cross out this entry and no
+// other. "" when nothing was written down.
+func (r *nativeRecords) started(provider, profile string, pid int) string {
+	if r == nil {
+		return ""
+	}
+	_, start, ok := procStat(pid)
+	if !ok {
+		// Gone already; there is nothing to find later.
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.list = append(r.list, nativeProcess{Provider: provider, Profile: profile, PID: pid, Start: start})
+	if err := r.save(); err != nil {
+		log.Printf("could not record the Native process %d of %s; it would not be ended after a Daemon crash: %v", pid, provider, err)
+	}
+	return start
+}
+
+// reaped crosses out a process group whose leader was reaped after the whole
+// group was killed. By then the PID is free, and another Provider started in
+// the meantime may have been given it: the start time tells the two apart.
+func (r *nativeRecords) reaped(pid int, start string) {
+	if r == nil || start == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	before := len(r.list)
+	r.list = slices.DeleteFunc(r.list, func(p nativeProcess) bool { return p.PID == pid && p.Start == start })
+	if len(r.list) == before {
+		return
+	}
+	if err := r.save(); err != nil {
+		log.Printf("could not update the Native process record: %v", err)
+	}
+}
+
+// openNativeRecords ends what an earlier Daemon of this instance left
+// running and starts this Daemon's record. The caller holds daemon.lock, so
+// no other Daemon is using the record or the processes in it.
+func openNativeRecords(root string) *nativeRecords {
+	r := &nativeRecords{path: filepath.Join(root, nativeRecordName), boot: bootID()}
+	// A Daemon killed in the middle of a write leaves its temporary file.
+	if left, err := filepath.Glob(r.path + ".*"); err == nil {
+		for _, name := range left {
+			_ = os.Remove(name)
+		}
+	}
+	raw, err := os.ReadFile(r.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return r
+	case err != nil:
+		log.Printf("could not read the Native process record, nothing is ended: %v", err)
+		return r
+	}
+	var earlier nativeRecordFile
+	if err := json.Unmarshal(raw, &earlier); err != nil {
+		log.Printf("the Native process record is not readable, nothing is ended: %v", err)
+	} else if r.boot == "" || earlier.Boot != r.boot {
+		// Another boot (or one that cannot be told): the PIDs are not ours.
+	} else {
+		// Together: each group may take a few seconds, and the launcher is
+		// waiting for this Daemon to answer.
+		var ending sync.WaitGroup
+		for _, p := range earlier.Processes {
+			ending.Go(func() { endRecordedGroup(p) })
+		}
+		ending.Wait()
+	}
+	if err := r.save(); err != nil {
+		log.Printf("could not reset the Native process record: %v", err)
+	}
+	return r
+}
+
+// recordedMembers returns the processes of a recorded group that are proven
+// to be the ones the earlier Daemon started, each with an open pidfd.
+func recordedMembers(p nativeProcess, skipped map[int]bool) map[int]int {
+	found := map[int]int{}
+	// A group's ID stays reserved while any member lives, so a live process
+	// that holds the recorded PID with another start time means the recorded
+	// group is gone and its number names somebody else's processes now.
+	if _, start, ok := procStat(p.PID); ok && start != p.Start {
+		if !skipped[p.PID] {
+			skipped[p.PID] = true
+			log.Printf("process %d is not the one recorded for %s (another start time); its group is left running", p.PID, p.Provider)
+		}
+		return found
+	}
+	for _, pid := range groupMembers(p.PID) {
+		if skipped[pid] {
+			continue
+		}
+		fd, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			continue
+		}
+		// Checked with the pidfd open: whatever the checks saw is the
+		// process the descriptor refers to, or the process is gone.
+		pgrp, start, ok := procStat(pid)
+		proven := ok && pgrp == p.PID && carriesProfile(pid, p.Profile) && (pid != p.PID || start == p.Start)
+		if !proven {
+			unix.Close(fd)
+			if ok && pgrp == p.PID {
+				skipped[pid] = true
+				log.Printf("process %d is in the recorded group of %s but does not carry its profile; left running", pid, p.Provider)
+			}
+			continue
+		}
+		found[pid] = fd
+	}
+	return found
+}
+
+func pidfdGone(fd int, wait time.Duration) bool {
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	deadline := time.Now().Add(wait)
+	for {
+		left := time.Until(deadline)
+		if left < 0 {
+			left = 0
+		}
+		n, err := unix.Poll(fds, int(left.Milliseconds()))
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return err == nil && n > 0
+	}
+}
+
+// endRecordedGroup ends the processes of one recorded group: SIGTERM, then
+// SIGKILL for whatever is left, each through a pidfd so a PID reused in the
+// meantime is never signalled.
+func endRecordedGroup(p nativeProcess) {
+	skipped := map[int]bool{}
+	ended := 0
+	// A process may start another while it is being ended: look again until
+	// a pass finds none, a few times at most.
+	for pass := 0; pass < 4; pass++ {
+		members := recordedMembers(p, skipped)
+		if len(members) == 0 {
+			break
+		}
+		signal := unix.SIGTERM
+		wait := orphanTermWait
+		if pass > 0 {
+			signal, wait = unix.SIGKILL, orphanKillWait
+		}
+		for _, fd := range members {
+			_ = unix.PidfdSendSignal(fd, signal, nil, 0)
+		}
+		deadline := time.Now().Add(wait)
+		for pid, fd := range members {
+			if pidfdGone(fd, time.Until(deadline)) {
+				ended++
+			} else if pass > 0 {
+				log.Printf("process %d of %s did not end after SIGKILL", pid, p.Provider)
+			}
+			unix.Close(fd)
+		}
+	}
+	if ended > 0 {
+		log.Printf("ended %d process(es) an earlier Daemon left running for %s (group %d)", ended, p.Provider, p.PID)
+	}
+}

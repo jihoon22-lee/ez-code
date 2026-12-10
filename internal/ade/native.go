@@ -334,6 +334,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			return nil, err
 		}
 	}
+	records := nativeRecordsOf(ctx)
 	// Linux delivers Pdeathsig when the spawning *thread* exits. Keep that
 	// thread alive through Wait even when Go retires other worker threads.
 	started := make(chan error, 1)
@@ -342,8 +343,12 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		defer runtime.UnlockOSThread()
 		ownership.Lock()
 		err := cmd.Start()
+		var recorded string
 		if err == nil {
 			group = cmd.Process.Pid
+			// Written down before anything else happens to it, so a Daemon
+			// that is killed from here on leaves the next one a way to end it.
+			recorded = records.started(c.ID, c.Profile, group)
 		}
 		ownership.Unlock()
 		started <- err
@@ -358,12 +363,18 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 				}
 			}
 			ownership.Lock()
-			if err == nil {
+			pid, killed := group, err == nil
+			if killed {
 				_ = unix.Kill(-group, unix.SIGKILL)
 			}
 			group = 0
 			ownership.Unlock()
 			_ = cmd.Wait()
+			if killed {
+				// The whole group was killed while the leader's PID still
+				// named it: nothing of it is left to find.
+				records.reaped(pid, recorded)
+			}
 		}
 		close(p.exited)
 		p.client.CloseIdleConnections()

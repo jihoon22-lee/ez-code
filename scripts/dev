@@ -301,7 +301,19 @@ def await_role(role, cfg, proc, earlier, record, hold):
             time.sleep(0.15)
     if hold is None:
         stop(role)
+        # Ended by this launcher, not by the operator: what the role wrote on
+        # its way out must not keep the supervisor from trying again.
+        forget_ended(role, proc.pid)
     raise RuntimeError(f"{role} readiness timed out")
+
+
+def forget_ended(role, pid):
+    """Remove the record of a requested end that names the given process."""
+    try:
+        if read(role + ".ended.json").get("pid") == pid:
+            (root / (role + ".ended.json")).unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def occupied(role, cfg):
@@ -346,6 +358,310 @@ def urls(cfg):
     print(f"PC       http://localhost:{cfg['Local']}")
     if cfg.get("Public"):
         print(f"Tailscale https://{cfg['DNS']}:{cfg['Public']}")
+
+
+INTENT = "run-intent.json"
+SUPERVISOR = "supervisor.json"
+# A role that keeps ending is left alone after this many restarts within the
+# window, until the operator starts or stops something. The waits between
+# them (2, 4, 8, 16, 32 s, then 60 s) add up to about five minutes: long
+# enough for what a role needs after a reboot (the Tailscale address, for
+# one) to appear.
+RESTART_LIMIT = 10
+RESTART_WINDOW = 1800
+RESTART_DELAY_LIMIT = 60
+# What a copy of the control scripts outside a checkout or bundle consists of.
+CONTROL_FILES = (
+    "scripts/dev",
+    "scripts/instance.py",
+    "scripts/release.py",
+    "scripts/provider_registry.py",
+    "internal/ade/native_releases.json",
+)
+# Read by the Daemon from its own environment and safe to write into a unit
+# file. Anything else a Provider is allowed to inherit goes into the optional
+# supervisor.env, which only its owner reads.
+UNIT_ENVIRONMENT = (
+    "PATH", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "GH_CONFIG_DIR", "CODEX_HOME",
+    "GOPATH", "GOBIN", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR",
+    "PYENV_ROOT", "VOLTA_HOME", "PNPM_HOME",
+)  # fmt: skip
+
+
+def intend(**roles):
+    """Record what the operator wants running, for the supervisor.
+
+    Only the commands a person runs call this. A release switch stops and
+    starts roles too, and means nothing by it.
+    """
+    try:
+        intent = read(INTENT)
+    except (FileNotFoundError, ValueError):
+        intent = {}
+    for role, running in roles.items():
+        intent[role] = "running" if running else "stopped"
+    intent["at"] = time.time()
+    save(INTENT, intent)
+
+
+def supervised_release():
+    """Whether the selected Daemon is of a release that records run intent.
+
+    After a rollback to an older release its own scripts are in use again,
+    and their stop commands leave no record: a supervisor would start what
+    the operator had just stopped.
+    """
+    executable = role_paths("daemon")[0]
+    if not Path(executable).is_file():
+        return False
+    return "health-v1" in release.contract(executable)["provides"]
+
+
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def ended_on_request(role):
+    """Whether the role's last process ended because it was told to.
+
+    A Daemon or Gateway that ends in order after SIGTERM says so in
+    <role>.ended.json. That covers a stop by scripts that record no intent
+    (an older checkout or bundle) and a plain kill by the operator. A
+    shutdown of the machine ends the roles the same way, so a record from an
+    earlier boot says nothing about what the operator wants.
+    """
+    try:
+        ended = read(role + ".ended.json")
+        record = read(role + ".pid")
+        return ended["boot"] == boot_id() and (ended["pid"], ended["start"]) == (record["pid"], record["start"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+class Watch:
+    """Keeps the roles the operator started running, and nothing else."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.attempts = {"daemon": [], "gateway": []}
+        self.retry_at = {"daemon": 0.0, "gateway": 0.0}
+        self.notes = {}
+        self.seen = None
+
+    def round(self):
+        """Look once. Returns why nothing was done, or None."""
+        with (root / "control.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # Another command is at work and owns the processes for now.
+                return "another command is running"
+            # A switch that was killed leaves its journal and no lock. What is
+            # running then is for `release recover` to decide.
+            if release.pending(root):
+                return "a release switch is waiting for scripts/dev release recover"
+            if (root / "release-install.json").exists():
+                return "an installation is waiting to be completed"
+            try:
+                intent = read(INTENT)
+            except (FileNotFoundError, ValueError):
+                intent = None
+            if not isinstance(intent, dict):
+                return "no start or stop has been recorded yet"
+            if intent.get("at") != self.seen:
+                # The operator acted: whatever was given up on is theirs again.
+                self.seen = intent.get("at")
+                for role in self.attempts:
+                    self.attempts[role].clear()
+                    self.retry_at[role] = 0.0
+            for role in ("daemon", "gateway"):
+                self.notes[role] = self.tend(role, intent.get(role))
+            return None
+
+    def tend(self, role, wanted):
+        if wanted != "running":
+            return "stopped by the operator" if wanted == "stopped" else "not started by the operator"
+        if owned(role):
+            return "running"
+        if ended_on_request(role):
+            return "ended because it was told to and is left stopped. Run scripts/dev start."
+        if role == "gateway" and not owned("daemon"):
+            return "waiting for the Daemon"
+        now = self.clock()
+        recent = [at for at in self.attempts[role] if now - at < RESTART_WINDOW]
+        self.attempts[role] = recent
+        if len(recent) >= RESTART_LIMIT:
+            return (
+                f"ended {len(recent)} times in {RESTART_WINDOW // 60} minutes and is left stopped. "
+                f"See {root}/{role}.log, then run scripts/dev start."
+            )
+        if now < self.retry_at[role]:
+            return "ended; waiting before the next start"
+        try:
+            if not supervised_release():
+                return "the selected release does not record run intent; not supervised"
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            # A release directory that was removed, or an executable that does
+            # not answer: said here, and looked at again next time.
+            return f"the selected release could not be read: {error}"
+        recent.append(now)
+        self.retry_at[role] = now + min(2 ** len(recent), RESTART_DELAY_LIMIT)
+        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {role} is not running; starting it", flush=True)
+        try:
+            start(role, access())
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            print(f"{role} did not start: {error}", flush=True)
+            return f"did not start: {error}"
+        return "restarted"
+
+
+def healthy():
+    """Whether the Daemon answers a request that needs its state.
+
+    Only reported. A Daemon whose state is locked ends itself; ending it from
+    here could interrupt one that is merely slow.
+    """
+    try:
+        return bool(daemon_json("/ipc/health", timeout=3).get("ok"))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def report(value):
+    """Write supervisor.json. A status that is rewritten every few seconds is
+    renamed into place but not forced to disk."""
+    target = root / SUPERVISOR
+    scratch = target.with_name(target.name + ".new")
+    scratch.write_text(json.dumps(value))
+    os.replace(scratch, target)
+
+
+def supervise(interval=5.0, rounds=None):
+    guard = (root / "supervisor.lock").open("a")
+    try:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RuntimeError(f"A supervisor is already running for {root}") from None
+    # A start in progress records its process before a signal ends this one.
+    release.catch_signals()
+    watch = Watch()
+    me = identity(os.getpid())
+    done = 0
+    while rounds is None or done < rounds:
+        try:
+            idle = watch.round()
+        except Exception as error:  # noqa: BLE001 - said in the report, looked at again next round
+            # Ending here would only have systemd start the supervisor again
+            # every few seconds with the reason in no file.
+            idle = f"could not look: {type(error).__name__}: {error}"
+        status = dict(pid=os.getpid(), start=me[0] if me else "", updated=time.time(), roles=dict(watch.notes))
+        if idle:
+            status["standingBy"] = idle
+        elif watch.notes.get("daemon") in ("running", "restarted"):
+            status["daemonAnswers"] = healthy()
+        try:
+            report(status)
+        except OSError as error:
+            print(f"supervisor.json could not be written: {error}", flush=True)
+        done += 1
+        if rounds is None or done < rounds:
+            time.sleep(interval)
+
+
+def unit_environment():
+    """The environment the unit gives the roles it starts, and where it is from.
+
+    A Daemon the supervisor starts must find the same tools and settings as
+    the one the operator started. The running Daemon has exactly those, so
+    its environment is used when there is one; otherwise this shell's.
+    """
+    pid = owned("daemon")
+    if pid:
+        try:
+            raw = Path(f"/proc/{pid}/environ").read_bytes()
+        except OSError:
+            raw = b""
+        if raw:
+            pairs = (item.split(b"=", 1) for item in raw.split(b"\0") if b"=" in item)
+            return {os.fsdecode(key): os.fsdecode(value) for key, value in pairs}, "the running Daemon"
+    return dict(os.environ), "the shell that ran supervisor-unit"
+
+
+def supervisor_unit():
+    """Print a systemd user unit that runs the supervisor from a stable copy.
+
+    The unit must not run from a release bundle that is unpacked somewhere
+    temporary, nor from a checkout whose branch changes. The scripts are
+    copied into the instance, and the unit names that copy.
+    """
+    control = root / "control"
+    # systemd reads %, $, quotes and backslashes in a unit specially.
+    unsafe = set('%"\\\n$')
+    for path in (root, Path(sys.executable)):
+        if set(str(path)) & unsafe:
+            raise RuntimeError(f"{path} holds a character systemd reads specially; a unit cannot name it")
+    if not supervised_release():
+        # Also keeps a root that holds no installation yet empty: release
+        # install refuses a root with anything in it.
+        raise RuntimeError(
+            f"The Daemon selected in {root} does not record run intent (v0.8.0 or later does). "
+            "Install or activate that release first."
+        )
+    for name in CONTROL_FILES:
+        source = repo / name
+        if not source.is_file():
+            raise RuntimeError(f"{source} is missing, so the control scripts cannot be copied")
+    for name in CONTROL_FILES:
+        target = control / name
+        # Each level in turn, so every new directory name is flushed.
+        for level in reversed([p for p in target.parents if root in p.parents]):
+            release.durable_directory(level)
+        release.atomic_text(target, (repo / name).read_text())
+        if name == "scripts/dev":
+            target.chmod(0o700)
+    try:
+        known = isinstance(read(INTENT), dict)
+    except (FileNotFoundError, ValueError):
+        known = False
+    if not known:
+        # Roles started before intent was recorded (an instance updated from
+        # an older release): what runs now is what the operator wants.
+        intend(daemon=bool(owned("daemon")), gateway=bool(owned("gateway")))
+    environment, source = unit_environment()
+    lines = [f'Environment="EZ_CODE_INSTANCE_ROOT={root}"', f'Environment="EZ_CODE_USER_UMASK={user_umask(environment, USER_UMASK):03o}"']
+    for key in UNIT_ENVIRONMENT:
+        value = environment.get(key, "")
+        # Such a value is left out and can be given in supervisor.env instead.
+        if value and not set(value) & unsafe:
+            lines.append(f'Environment="{key}={value}"')
+    print(
+        "\n".join(
+            [
+                f"# Environment= lines below are taken from {source}.",
+                "[Unit]",
+                f"Description=ez-code supervisor for {root}",
+                "",
+                "[Service]",
+                "Type=simple",
+                f'ExecStart="{sys.executable}" "{control}/scripts/dev" supervise',
+                f'WorkingDirectory={Path.home()}',
+                *lines,
+                f"EnvironmentFile=-{root}/supervisor.env",
+                "UMask=0022",
+                # Stopping or restarting the supervisor leaves the Daemon,
+                # the Gateway and the Providers running.
+                "KillMode=process",
+                # Told to end, the supervisor exits with 128 + the signal.
+                "SuccessExitStatus=143 129 130",
+                "Restart=on-failure",
+                "RestartSec=5",
+                "",
+                "[Install]",
+                "WantedBy=default.target",
+            ]
+        )
+    )
 
 
 def provider_control(args):
@@ -410,6 +726,8 @@ def main():
         "status",
     ):
         commands.add_parser(name)
+    commands.add_parser("supervise", help="keep the roles the operator started running")
+    commands.add_parser("supervisor-unit", help="copy the control scripts into the instance and print a systemd user unit")
     access_cmd = commands.add_parser("access", help="select localhost or optional Tailscale HTTPS")
     access_cmd.add_argument("mode", choices=("local", "tailscale"))
     provider = commands.add_parser(
@@ -456,7 +774,15 @@ def main():
         except (OSError, RuntimeError, EOFError) as error:
             parser.exit(1, f"{error}\n")
         return
+    if command in ("supervise", "supervisor-unit") and not root.is_dir():
+        # Neither creates an instance: release install wants an empty root.
+        parser.exit(1, f"There is no instance in {root}\n")
     root.mkdir(parents=True, exist_ok=True)
+    if command == "supervise":
+        # Takes the control lock itself, one look at a time, and never waits
+        # for it: a command that holds it owns the processes meanwhile.
+        supervise()
+        return
     lock = (root / "control.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX)
     if command == "release":
@@ -529,13 +855,21 @@ def main():
             release.atomic_text(root / "pair-code", value)
         print(value)
         return
+    if command == "supervisor-unit":
+        supervisor_unit()
+        return
+    # Recorded before the role is stopped or started: a supervisor that looks
+    # in between must already know what the operator wants.
     if command == "stop":
+        intend(gateway=False)
         stop("gateway")
         return
     if command == "stop-daemon":
+        intend(daemon=False)
         stop("daemon")
         return
     if command == "stop-all":
+        intend(gateway=False, daemon=False)
         stop("gateway")
         stop("daemon")
         return
@@ -548,8 +882,10 @@ def main():
         if not owned("daemon"):
             raise RuntimeError("daemon is offline")
         subprocess.run([role_paths("gateway")[0], "check-ipc"], check=True)
+        intend(gateway=True)
         stop("gateway")
     else:
+        intend(daemon=True, gateway=True)
         start("daemon", cfg)
     start("gateway", cfg)
     urls(cfg)

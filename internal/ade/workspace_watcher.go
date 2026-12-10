@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +14,13 @@ import (
 
 const workspaceViewedDirs = 96
 
-const workspaceWatchDebounce = 350 * time.Millisecond
+// A change is reported once the workspace has been quiet for the debounce,
+// but no later than the maximum wait after the first unreported change, so
+// a build or log that writes without pause still refreshes the UI.
+var (
+	workspaceWatchDebounce = 350 * time.Millisecond
+	workspaceWatchMaxWait  = 2 * time.Second
+)
 
 var watchSkipDirs = map[string]bool{
 	"node_modules": true,
@@ -53,6 +60,7 @@ type pendingWatchEmit struct {
 	paths map[string]bool
 	git   bool
 	timer *time.Timer
+	first time.Time // when the oldest unreported change arrived
 }
 
 func newWorkspaceWatcher(s *State) (*workspaceWatcher, error) {
@@ -258,10 +266,11 @@ func (ww *workspaceWatcher) loop() {
 				return
 			}
 			ww.handleEvent(ev)
-		case _, ok := <-ww.watcher.Errors:
+		case err, ok := <-ww.watcher.Errors:
 			if !ok {
 				return
 			}
+			ww.handleError(err)
 		}
 	}
 }
@@ -312,17 +321,7 @@ func (ww *workspaceWatcher) schedule(meta watchedWorkspace, name string) {
 		}
 	}
 
-	p, exists := ww.pending[meta.id]
-	if !exists {
-		wsCopy := meta
-		p = &pendingWatchEmit{ws: wsCopy, paths: map[string]bool{}}
-		p.timer = time.AfterFunc(workspaceWatchDebounce, func() {
-			ww.flush(wsCopy.id)
-		})
-		ww.pending[meta.id] = p
-	} else {
-		p.timer.Reset(workspaceWatchDebounce)
-	}
+	p := ww.pendingFor(meta)
 	if isGit {
 		p.git = true
 	} else {
@@ -336,6 +335,41 @@ func (ww *workspaceWatcher) schedule(meta watchedWorkspace, name string) {
 		}
 		p.files = true
 		p.git = true
+	}
+}
+
+// pendingFor returns the workspace's unreported change, created or with its
+// flush pushed back by the debounce but never past the maximum wait.
+// Callers hold ww.mu.
+func (ww *workspaceWatcher) pendingFor(meta watchedWorkspace) *pendingWatchEmit {
+	p, exists := ww.pending[meta.id]
+	if !exists {
+		wsCopy := meta
+		p = &pendingWatchEmit{ws: wsCopy, paths: map[string]bool{}, first: time.Now()}
+		p.timer = time.AfterFunc(workspaceWatchDebounce, func() {
+			ww.flush(wsCopy.id)
+		})
+		ww.pending[meta.id] = p
+		return p
+	}
+	wait := min(workspaceWatchDebounce, time.Until(p.first.Add(workspaceWatchMaxWait)))
+	p.timer.Reset(max(wait, 0))
+	return p
+}
+
+// handleError refreshes every watched workspace in full after a watcher
+// error. The usual one is an inotify queue overflow, which means events were
+// lost and nobody knows which files changed.
+func (ww *workspaceWatcher) handleError(err error) {
+	log.Printf("workspace watcher: %v; refreshing every watched workspace", err)
+	ww.mu.Lock()
+	defer ww.mu.Unlock()
+	if ww.closed {
+		return
+	}
+	for _, meta := range ww.registered {
+		p := ww.pendingFor(meta)
+		p.files, p.git, p.paths = true, true, nil
 	}
 }
 

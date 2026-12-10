@@ -217,6 +217,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("daemon already running")
 	}
+	startCrashRecord()
+	// Before anything is started: a Daemon that was killed may have left its
+	// Providers running on the profiles this one is about to use.
+	ctx = withNativeRecords(ctx, openNativeRecords(Root()))
 	os.Remove(socket())
 	l, err := net.Listen("unix", socket())
 	if err != nil {
@@ -360,6 +364,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	mux.HandleFunc("GET /api/search", s.search)
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
+	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, obj{"version": ipcVersion, "features": daemonFeatures, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})
@@ -672,7 +677,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.drainQueue(ctx) })
 	s.background.Go(func() { s.backfillMessages(ctx) })
 	s.background.Go(func() { s.backfillUsage(ctx) })
-	srv := &http.Server{Handler: admission.wrap(mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	// A handler or goroutine stuck holding the state lock ends the Daemon
+	// rather than leaving it answering only GET /ipc (see watchLock).
+	watchdog := make(chan struct{})
+	go func() { defer close(watchdog); watchLock(ctx, &s.mu, "state lock") }()
+	defer func() { cancel(); <-watchdog }()
+	srv := &http.Server{Handler: daemonHandler(admission, mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
 	// srv.Close does not wait for handlers; end any tool probe still running.

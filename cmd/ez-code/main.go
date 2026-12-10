@@ -30,13 +30,19 @@ func main() {
 	case len(os.Args) == 2 && os.Args[1] == "check-ipc":
 		err = ade.CheckIPC(ctx)
 	case len(os.Args) == 2 && os.Args[1] == "daemon":
+		ade.RecordCrashes("daemon")
 		err = ade.Daemon(ctx)
 	case len(os.Args) == 3 && os.Args[1] == "gateway":
+		ade.RecordCrashes("gateway")
 		err = ade.Gateway(ctx, os.Args[2])
 	default:
 		log.Fatal("use daemon, check-ipc, ipc-contract or gateway DIST")
 	}
 	if err != nil {
 		log.Fatal(err)
+	}
+	// Told to end, and ended in order: the supervisor leaves it stopped.
+	if ctx.Err() != nil && (role == "daemon" || role == "gateway") && len(os.Args) >= 2 {
+		ade.NoteEndedOnRequest(role)
 	}
 }

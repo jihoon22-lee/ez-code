@@ -72,6 +72,10 @@ export interface Provider {
   lifecycle: "running" | "starting" | "restarting" | "stopping" | "stopped" | "failed";
   error?: string;
   lastSeen?: number;
+  // Automatic restarts in the Daemon's current window, and when the next
+  // one starts (unix ms) while it waits. Absent from Daemons before v0.8.0.
+  restarts?: number;
+  nextRestartAt?: number;
   pid?: number;
   epoch: string;
   models: string[];

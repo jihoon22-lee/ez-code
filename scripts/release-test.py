@@ -25,6 +25,7 @@ from instance import (
     gateway_cookie,
     gateway_json,
     identities,
+    supervisor_rounds,
     wait_until,
 )
 from instance import daemon_json as api
@@ -478,6 +479,44 @@ def check_single_provider(args):
         subprocess.run([CONTROL, "stop-all"], check=True)
 
 
+def check_supervisor_keeps_out(candidate, interrupt, previous_daemon_is_back):
+    """A supervisor leaves release switches alone: one that runs holds the
+    control lock, and one that was killed leaves its journal for recover."""
+    journal = ROOT / "release-transaction.json"
+    log = (ROOT / "supervisor.log").open("ab")
+    supervisor = subprocess.Popen(
+        [CONTROL, "supervise"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True
+    )
+    try:
+        wait_until(lambda: supervisor_rounds()["roles"].get("daemon") == "running", timeout=60)
+
+        command("activate", "daemon", candidate)
+        switched = json.loads((ROOT / "daemon.pid").read_text())
+        report = supervisor_rounds()
+        assert json.loads((ROOT / "daemon.pid").read_text()) == switched, "The supervisor replaced the new Daemon"
+        assert report["roles"]["daemon"] == "running" and "standingBy" not in report, report
+        assert_daemon_version(candidate)
+        command("rollback", "daemon")
+        previous_daemon_is_back()
+
+        down = json.loads((ROOT / "daemon.pid").read_text())
+        assert interrupt("daemon:backed-up:KILL", "activate", "daemon", candidate).returncode == -9
+        assert json.loads(journal.read_text())["phase"] == "backed-up"
+        assert not Path(f"/proc/{down['pid']}").exists(), "The Daemon was still running at backed-up"
+        report = supervisor_rounds()
+        assert "recover" in report.get("standingBy", ""), report
+        assert json.loads((ROOT / "daemon.pid").read_text()) == down, "The supervisor started a Daemon beside the journal"
+        command("recover")
+        previous_daemon_is_back()
+        report = supervisor_rounds()
+        assert report["roles"]["daemon"] == "running" and "standingBy" not in report, report
+    finally:
+        supervisor.terminate()
+        supervisor.wait(timeout=30)
+        log.close()
+    print("A supervisor kept out of a release switch and of a switch that was killed.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
@@ -801,6 +840,8 @@ def main():
             running_gateway = gateway_version(args.baseline)
         assert_daemon_version(baseline)
         print("A switch killed at each of its points was recovered by one command.", flush=True)
+
+        check_supervisor_keeps_out(candidate, interrupt, previous_daemon_is_back)
 
         command("activate", "daemon", candidate)
         after = new_session("2.4", project, "Keep newer Native session")

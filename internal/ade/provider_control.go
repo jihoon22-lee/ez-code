@@ -29,6 +29,14 @@ type providerControl struct {
 	catalogError       bool
 	lifecycle, problem string
 	lastSeen           int64
+	// Automatic restarts after an unexpected end, also under State.mu.
+	// autoRestart is set from the end until an attempt succeeds or the
+	// Provider is left failed; restartGen changes when the user takes over.
+	autoRestart  bool
+	restartGen   uint64
+	restartTimes []time.Time
+	nextRestart  time.Time
+	restartStop  chan struct{}
 }
 type confirmation struct {
 	token, action, epoch, signature string
@@ -141,6 +149,10 @@ func (s *State) publish(c *providerControl, p *Provider, phase, problem string, 
 	s.providers[c.config.ID] = p
 	s.health[c.config.ID] = health
 	c.lifecycle = phase
+	if phase == "running" {
+		// Cleared here, before the new process can end and plan again.
+		c.autoRestart = false
+	}
 	if phase == "failed" || phase == "stopped" {
 		s.advanceExecutions(p)
 	}
@@ -189,7 +201,15 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		if p != nil {
 			<-p.exited
 		}
-		s.publish(c, inactiveProvider(cfg), "failed", msg, Health{})
+		// An automatic attempt stays "restarting" until planRestart decides
+		// whether another one follows, so clients never see it settle between.
+		phase := "failed"
+		s.mu.Lock()
+		if c.autoRestart {
+			phase = "restarting"
+		}
+		s.mu.Unlock()
+		s.publish(c, inactiveProvider(cfg), phase, msg, Health{})
 		return errors.New(msg)
 	}
 	if c.invalid != "" {
@@ -250,23 +270,39 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	done := c.done
 	s.publish(c, p, "running", "", Health{Process: true, API: true})
 	go func() {
-		s.monitor(runCtx, p)
+		cause := "OpenCode가 예기치 않게 종료되었습니다."
+		if s.monitor(runCtx, p) {
+			cause = "OpenCode가 응답하지 않아 종료했습니다."
+		}
 		s.mu.Lock()
+		// A stop or restart by the user cancels runCtx, or has already
+		// published another lifecycle, before the process ends.
 		unexpected := runCtx.Err() == nil && s.providers[p.ID] == p && c.lifecycle == "running"
+		gen := c.restartGen
 		if unexpected {
-			c.lifecycle = "failed"
-			c.problem = "OpenCode가 예기치 않게 종료되었습니다."
+			// "restarting" right away, so that nothing (an update check
+			// included) sees this Provider settled while it is down.
+			c.lifecycle, c.problem = "failed", cause
+			if s.restartAllowed(ctx, c) {
+				c.lifecycle, c.autoRestart = "restarting", true
+			}
 			s.providers[p.ID] = inactiveProvider(p.Config)
 			s.advanceExecutions(s.providers[p.ID])
 			s.health[p.ID] = Health{}
+			s.forgetLive(p.ID)
 			s.emit("", "providers", s.providerViews())
 		}
 		s.mu.Unlock()
 		if unexpected {
+			// Ends a process that stopped answering: TERM to its group, then
+			// KILL after the command's WaitDelay. A new process must not
+			// share the profile with it.
 			cancel()
+			<-p.exited
 			if err := s.persistProvider(p.ID, true); err != nil {
 				log.Printf("could not save offline provider summaries: %v", err)
 			}
+			s.planRestart(ctx, c, gen, cause, workspace, model)
 		}
 		close(done)
 	}()
@@ -283,17 +319,34 @@ func (s *State) halt(c *providerControl, p *Provider) {
 		c.done = nil
 	}
 	s.mu.Lock()
+	s.forgetLive(c.config.ID)
+	s.mu.Unlock()
+}
+
+// forgetLive drops what the sessions of an ended process were streaming or
+// sending, so none is left shown as in progress. Callers hold State.mu.
+func (s *State) forgetLive(provider string) {
 	for key, row := range s.sessions {
-		if row.Provider == c.config.ID {
+		if row.Provider == provider {
 			delete(s.live, key)
 			delete(s.liveReasoning, key)
 			delete(s.textParts, key)
 			delete(s.submitting, key)
 		}
 	}
-	s.mu.Unlock()
 }
 func (s *State) closeProviders() {
+	// No automatic restart is planned from here on, and a waiting one ends
+	// now rather than when its back-off would have.
+	s.mu.Lock()
+	s.providersClosing = true
+	for _, c := range s.controls {
+		if c.restartStop != nil {
+			close(c.restartStop)
+			c.restartStop = nil
+		}
+	}
+	s.mu.Unlock()
 	s.background.Wait()
 	s.mu.Lock()
 	controls := make(map[string]*providerControl, len(s.controls))
@@ -484,10 +537,22 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 			http.Error(w, "Provider 설정을 저장하지 못했습니다.", 500)
 			return
 		}
+		// Once before halt, so a waiting restart ends now, and once after it:
+		// a process that ended just before this action may have planned one
+		// while halt waited for it.
+		s.mu.Lock()
+		c.cancelRestart()
+		s.mu.Unlock()
+		halt := func() {
+			s.halt(c, p)
+			s.mu.Lock()
+			c.cancelRestart()
+			s.mu.Unlock()
+		}
 		switch action {
 		case "stop":
 			s.publish(c, p, "stopping", "", Health{Process: p.pid != 0})
-			s.halt(c, p)
+			halt()
 			s.publish(c, inactiveProvider(p.Config), "stopped", "", Health{})
 			if err := s.persistProvider(id, true); err != nil {
 				http.Error(w, "Provider를 종료했지만 마지막 세션 요약을 저장하지 못했습니다.", 500)
@@ -500,7 +565,7 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 				next = "restarting"
 			}
 			s.publish(c, p, next, "", Health{Process: p.pid != 0})
-			s.halt(c, p)
+			halt()
 			if err := s.launch(rootCtx, c, workspace, model); err != nil {
 				http.Error(w, err.Error(), 503)
 				return

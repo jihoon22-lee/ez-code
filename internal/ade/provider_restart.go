@@ -1,0 +1,189 @@
+package ade
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// Automatic restart of a Provider whose process ended while it was running.
+// The timings are variables so tests can shorten them.
+var (
+	// The wait before the first automatic restart, doubled for each later
+	// one in the window up to providerRestartMaxDelay.
+	providerRestartDelay    = time.Second
+	providerRestartMaxDelay = 60 * time.Second
+	// A Provider that keeps ending is left failed for the user once it has
+	// been restarted this many times within the window. A quiet window, or
+	// any Start, Restart or Stop by the user, clears the count.
+	providerRestartLimit  = 5
+	providerRestartWindow = 10 * time.Minute
+	// The health check runs every providerHealthEvery and waits up to
+	// providerHealthTimeout for an answer, as Native calls always have. A
+	// process counts as hung after providerHangChecks failed checks in a row
+	// that also span providerHangAfter without any answer: a single slow
+	// answer, a long pause or a burst of load is not enough, and 30 s is the
+	// time a fresh process gets to answer its first check.
+	providerHealthEvery   = 5 * time.Second
+	providerHealthTimeout = 20 * time.Second
+	providerHangAfter     = 30 * time.Second
+	providerHangChecks    = 3
+)
+
+// restartDelay is the wait before an automatic restart that follows n
+// others in the window.
+func restartDelay(n int) time.Duration {
+	d := providerRestartDelay
+	for range n {
+		if d >= providerRestartMaxDelay {
+			break
+		}
+		d *= 2
+	}
+	return min(d, providerRestartMaxDelay)
+}
+
+// recentRestarts counts the automatic restarts within the window and forgets
+// older ones. Callers hold State.mu.
+func (c *providerControl) recentRestarts(now time.Time) int {
+	c.restartTimes = slices.DeleteFunc(c.restartTimes, func(at time.Time) bool { return now.Sub(at) >= providerRestartWindow })
+	return len(c.restartTimes)
+}
+
+// cancelRestart drops a planned automatic restart and the count, because the
+// user has now decided what the Provider should do. Callers hold State.mu.
+func (c *providerControl) cancelRestart() {
+	c.restartGen++
+	c.autoRestart = false
+	c.nextRestart = time.Time{}
+	c.restartTimes = nil
+	if c.restartStop != nil {
+		close(c.restartStop)
+		c.restartStop = nil
+	}
+}
+
+// restartAllowed reports whether a Provider may be started again without the
+// user. The persisted intent is checked separately, outside State.mu.
+// Callers hold State.mu.
+func (s *State) restartAllowed(ctx context.Context, c *providerControl) bool {
+	return ctx.Err() == nil && !s.providersClosing && s.controls[c.config.ID] == c && c.invalid == "" && c.config.StartupPolicy != "manual"
+}
+
+// settledRunning reports whether p is the running process of its Provider
+// and no start or stop is under way, so that it may be ended for not
+// answering.
+func (s *State) settledRunning(p *Provider) bool {
+	c := s.control(p.ID)
+	if c == nil || !c.admission.TryRLock() {
+		return false
+	}
+	defer c.admission.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.providers[p.ID] == p && c.lifecycle == "running"
+}
+
+func (s *State) stoppedIntent(c Config) (bool, error) {
+	var stopped bool
+	err := s.registry.db.QueryRow("SELECT stopped FROM provider_intent WHERE id=? AND profile=?", c.ID, c.Profile).Scan(&stopped)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Never stopped or started by the user: it runs by its startup policy.
+		return false, nil
+	}
+	return stopped, err
+}
+
+// planRestart decides what follows an unexpected end, or a failed automatic
+// restart: another attempt after a back-off, or "failed" for the user. gen is
+// the control's restart generation when the end was seen; a user action since
+// then has decided already.
+func (s *State) planRestart(ctx context.Context, c *providerControl, gen uint64, cause, workspace, model string) {
+	s.mu.Lock()
+	cfg := c.config
+	s.mu.Unlock()
+	stopped, err := s.stoppedIntent(cfg)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.restartGen != gen {
+		return
+	}
+	now := time.Now()
+	n := c.recentRestarts(now)
+	c.nextRestart = time.Time{}
+	switch {
+	case err != nil || stopped || !s.restartAllowed(ctx, c):
+		c.autoRestart = false
+		c.lifecycle, c.problem = "failed", cause
+	case n >= providerRestartLimit:
+		c.autoRestart = false
+		c.lifecycle = "failed"
+		c.problem = fmt.Sprintf("%d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요. (%s)", int(providerRestartWindow.Minutes()), n, cause)
+	default:
+		delay := restartDelay(n)
+		c.autoRestart = true
+		c.lifecycle, c.problem = "restarting", cause
+		c.nextRestart = now.Add(delay)
+		stop := make(chan struct{})
+		c.restartStop = stop
+		// Under State.mu and before closeProviders marks the Daemon closing,
+		// so its Wait covers this goroutine.
+		s.background.Add(1)
+		go s.autoRestart(ctx, c, gen, stop, delay, workspace, model)
+	}
+	s.emit("", "providers", s.providerViews())
+}
+
+// autoRestart waits out the back-off, then starts the Provider the way boot
+// does, holding its control and admission locks.
+func (s *State) autoRestart(ctx context.Context, c *providerControl, gen uint64, stop <-chan struct{}, delay time.Duration, workspace, model string) {
+	defer s.background.Done()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-stop:
+		return
+	case <-timer.C:
+	}
+	c.op.Lock()
+	defer c.op.Unlock()
+	c.admission.Lock()
+	defer c.admission.Unlock()
+	s.mu.Lock()
+	cfg := c.config
+	s.mu.Unlock()
+	stopped, err := s.stoppedIntent(cfg)
+	s.mu.Lock()
+	if c.restartGen != gen || !c.autoRestart {
+		s.mu.Unlock()
+		return
+	}
+	if err != nil || stopped || !s.restartAllowed(ctx, c) {
+		c.autoRestart = false
+		c.nextRestart = time.Time{}
+		c.lifecycle = "failed"
+		s.emit("", "providers", s.providerViews())
+		s.mu.Unlock()
+		return
+	}
+	c.restartStop = nil
+	c.nextRestart = time.Time{}
+	c.restartTimes = append(c.restartTimes, time.Now())
+	p := s.providers[cfg.ID]
+	s.emit("", "providers", s.providerViews())
+	s.mu.Unlock()
+	// The ended process left its control's cancel and done behind.
+	s.halt(c, p)
+	if err := s.launch(ctx, c, workspace, model); err == nil {
+		return
+	}
+	s.mu.Lock()
+	cause := c.problem
+	s.mu.Unlock()
+	s.planRestart(ctx, c, gen, cause, workspace, model)
+}
