@@ -24,6 +24,13 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import {
+  matchCheckpoints,
+  restoreConfirmText,
+  restoreToastKey,
+  restoreWithUndo,
+  type SessionCheckpoint,
+} from "../lib/checkpoints";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
 import { followAfterScroll, followBottomOnResize, readerIsScrolling, readerScrollInput } from "../lib/follow-bottom";
 import {
@@ -87,7 +94,7 @@ import {
   usePendingPrompts,
 } from "../store/pending-prompts";
 import { renameSession } from "../store/session-actions";
-import { toast } from "../store/toast-store";
+import { toast, useToasts } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -102,15 +109,6 @@ import { SelectableTurn, SelectionBar } from "./TurnSelection";
 interface PlanState {
   revision: number;
   items: { text: string; done: boolean }[];
-}
-
-interface SessionCheckpoint {
-  unavailable?: string;
-  id: string;
-  messageId: string;
-  label: string;
-  treeOid: string;
-  created: number;
 }
 
 interface GitSummary {
@@ -867,26 +865,11 @@ export function ChatPane({
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
   const checkpointByUserTurn = useMemo(() => {
-    const map = new Map<string, SessionCheckpoint>();
-    if (checkpoints.length === 0) return map;
-    const used = new Set<string>();
     const userTurns = groupedTurns.filter((t): t is Extract<GroupedTurn, { kind: "user" }> => t.kind === "user");
-    for (let i = userTurns.length - 1; i >= 0; i--) {
-      const ut = userTurns[i];
-      const msgText = ut.message.text.trim();
-      const match = checkpoints.find((cp) => {
-        if (used.has(cp.id)) return false;
-        if (cp.messageId?.startsWith("msg_")) return cp.messageId === ut.message.id;
-        // v0.6.1 and earlier recorded the request ID instead of the Native message ID.
-        if (cp.label && msgText && msgText.startsWith(cp.label.replace(/…$/, ""))) return true;
-        return false;
-      });
-      if (match) {
-        used.add(match.id);
-        map.set(ut.id, match);
-      }
-    }
-    return map;
+    return matchCheckpoints(
+      userTurns.map((t) => ({ id: t.id, messageId: t.message.id, text: t.message.text })),
+      checkpoints,
+    );
   }, [groupedTurns, checkpoints]);
 
   const liveTargetId = useMemo(() => {
@@ -916,6 +899,23 @@ export function ChatPane({
   const handleRequestRestore = useCallback((checkpointId: string, label: string) => {
     setRestoreTarget({ id: checkpointId, label });
   }, []);
+  // What this pane shows now, for a restore's undo that runs later; null once
+  // the pane is gone.
+  const restoreScopeRef = useRef<{ workspace: string; fetchGitSummary: () => Promise<void> | void } | null>(null);
+  useEffect(() => {
+    restoreScopeRef.current = { workspace: session.workspace, fetchGitSummary };
+    return () => {
+      restoreScopeRef.current = null;
+    };
+  }, [session.workspace, fetchGitSummary]);
+  // The state saved before a restore is the one to return to only until the
+  // session works again: a new run withdraws the offer.
+  useEffect(() => {
+    if (!running) return;
+    const key = restoreToastKey(session.key);
+    const toasts = useToasts.getState();
+    for (const t of toasts.items) if (t.key === key) toasts.dismiss(t.id);
+  }, [running, session.key]);
 
   // The enlarged image lives here, not in its row: rows are positioned with
   // `transform` (a fixed overlay inside one is clipped to it) and unmount as
@@ -926,16 +926,29 @@ export function ChatPane({
 
   async function confirmRestoreCheckpoint() {
     if (!restoreTarget) return;
-    try {
-      await api(`/api/sessions/${encodeURIComponent(session.key)}/checkpoints/${encodeURIComponent(restoreTarget.id)}/restore`, {
-        method: "POST",
-        body: {},
-      });
-      toast("체크포인트 시점으로 워크스페이스를 복원했습니다", "success");
-      void fetchGitSummary();
-    } catch (err) {
-      toast("체크포인트 복원 실패", "error", err instanceof ApiError ? err.message : undefined);
-    }
+    // The offer to undo outlives this render: it keeps the session it was
+    // made for, and reloads the Git summary only while this pane still shows
+    // that workspace (the Daemon's workspace-changed event covers the rest).
+    const sessionKey = session.key;
+    const workspace = session.workspace;
+    await restoreWithUndo(
+      {
+        restore: (id) =>
+          api(`/api/sessions/${encodeURIComponent(sessionKey)}/checkpoints/${encodeURIComponent(id)}/restore`, {
+            method: "POST",
+            body: {},
+          }),
+        notify: (item, sticky) => {
+          useToasts.getState().push(item, sticky);
+        },
+        changed: () => {
+          const shown = restoreScopeRef.current;
+          if (shown && shown.workspace === workspace) void shown.fetchGitSummary();
+        },
+      },
+      restoreTarget.id,
+      restoreToastKey(sessionKey),
+    );
   }
 
   // Inline session rename (started from the context bar, a tab or a menu)
@@ -1590,7 +1603,7 @@ export function ChatPane({
         open={Boolean(restoreTarget)}
         onOpenChange={(o) => { if (!o) setRestoreTarget(null); }}
         title="이 턴 이전 상태로 워크스페이스 복원"
-        description={`"${restoreTarget?.label || "선택한 턴"}" 직전에 저장된 파일 상태로 작업 디렉터리를 되돌립니다. 현재 커밋되지 않은 변경과 이후 생성된 파일이 해당 시점으로 복원됩니다.`}
+        description={restoreConfirmText(restoreTarget?.label ?? "")}
         confirmLabel="이 시점으로 복원"
         danger
         onConfirm={confirmRestoreCheckpoint}
