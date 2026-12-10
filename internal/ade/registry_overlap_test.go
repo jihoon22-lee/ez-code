@@ -237,3 +237,49 @@ func TestOverlappingRegistrationAnswersConflict(t *testing.T) {
 		t.Fatalf("import of an overlapping folder = %v", err)
 	}
 }
+
+// v0.7.0 could leave one repository in two Projects: the main folder,
+// registered before `git init`, without a key, and a worktree registered
+// later with one. The Project holding the key keeps receiving worktrees.
+func TestRegistryKeepsRepositorySplitByAnEarlierVersionUsable(t *testing.T) {
+	reg, root := overlapRegistry(t)
+	main := lifecycleDirectory(t, filepath.Join(root, "main"))
+	if _, err := reg.register("a-main", main, ""); err != nil {
+		t.Fatal(err)
+	}
+	overlapRepo(t, main)
+	worktree := func(name string) string {
+		dir := filepath.Join(root, name)
+		lifecycleGit(t, "-C", main, "worktree", "add", "-q", "--detach", dir)
+		return dir
+	}
+	first := worktree("first")
+	if _, err := reg.db.Exec(`INSERT INTO projects(id,name,directory,repository,sort_order) VALUES('b-linked','first',?,'',9);
+INSERT INTO workspaces(id,project,directory,git_common) VALUES('ws-b-linked','b-linked',?,?)`, first, first, commonGitDirectory(first)); err != nil {
+		t.Fatal(err)
+	}
+	// The managed worktree path attaches to the Project it was created from.
+	for _, name := range []string{"second", "third"} {
+		got, err := reg.attachWorkspace("b-linked", worktree(name))
+		if err != nil || got.ID != "b-linked" {
+			t.Fatalf("attaching %s to the Project that holds the key = %+v, %v", name, got, err)
+		}
+	}
+	if got, err := reg.register("fourth", worktree("fourth"), ""); err != nil || got.ID != "b-linked" || len(got.Workspaces) != 4 {
+		t.Fatalf("registering another worktree = %+v, %v", got, err)
+	}
+	if got, err := reg.attachWorkspace("b-linked", worktree("fifth")); err != nil || len(got.Workspaces) != 5 {
+		t.Fatalf("attaching after a registration = %+v, %v", got, err)
+	}
+	// The other Project's row is not rewritten into a second owner of the key.
+	var stored string
+	if err := reg.db.QueryRow("SELECT git_common FROM workspaces WHERE directory=?", main).Scan(&stored); err != nil || stored != "" {
+		t.Fatalf("key of the Project without one = %q, %v", stored, err)
+	}
+	// A nested worktree is still not an overlap with that keyless main folder.
+	nested := filepath.Join(main, ".worktrees", "nested")
+	lifecycleGit(t, "-C", main, "worktree", "add", "-q", "--detach", nested)
+	if got, err := reg.register("nested", nested, ""); err != nil || got.ID != "b-linked" {
+		t.Fatalf("nested worktree of the keyless main folder = %+v, %v", got, err)
+	}
+}

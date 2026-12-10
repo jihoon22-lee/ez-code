@@ -406,18 +406,24 @@ func pathContains(parent, child string) bool {
 //
 // A registered Workspace can hold an outdated key: "" when the folder was
 // registered before `git init`, or another device number after a remount.
-// Such a row is rewritten to the current key when it names the same common
-// directory, so the exact comparisons elsewhere match again.
+// The owner is the first Project, in ID order, whose stored key is the
+// current one, as before; failing that, one whose key differs only in the
+// device number; failing that, one whose keyless folder has become a worktree
+// root of this repository. Outdated rows of the owner are rewritten to the
+// current key so the exact comparisons elsewhere match again. Rows of another
+// Project are not: an earlier version may have split the repository over two
+// Projects, and giving both the key would make each refuse new worktrees.
 func registeredOwner(tx *sql.Tx, path, common string) (string, error) {
 	rows, err := tx.Query("SELECT id,project,directory,git_common FROM workspaces ORDER BY project,id")
 	if err != nil {
 		return "", err
 	}
-	type registered struct{ id, project, directory, common string }
+	// current is the key the directory has now where the stored one is empty.
+	type registered struct{ id, project, directory, stored, current string }
 	var items []registered
 	for rows.Next() {
 		var item registered
-		if err = rows.Scan(&item.id, &item.project, &item.directory, &item.common); err != nil {
+		if err = rows.Scan(&item.id, &item.project, &item.directory, &item.stored); err != nil {
 			rows.Close()
 			return "", err
 		}
@@ -429,27 +435,41 @@ func registeredOwner(tx *sql.Tx, path, common string) (string, error) {
 		return "", err
 	}
 	owner := ""
-	for _, item := range items {
-		current := item.common
-		if current == "" && common != "" {
-			// Only a row without a key asks Git, once per new registration.
-			current = commonGitDirectory(item.directory)
+	if common != "" {
+		for i := range items {
+			items[i].current = items[i].stored
+			if items[i].stored == "" {
+				// Only a row without a key asks Git, once per new registration.
+				items[i].current = commonGitDirectory(items[i].directory)
+			}
 		}
-		if common != "" && sameGitCommon(current, common) {
-			if item.common != common {
+		for _, owns := range []func(registered) bool{
+			func(item registered) bool { return item.stored == common },
+			func(item registered) bool { return item.stored != "" && sameGitCommon(item.stored, common) },
+			func(item registered) bool { return sameGitCommon(item.current, common) },
+		} {
+			if i := slices.IndexFunc(items, owns); i >= 0 {
+				owner = items[i].project
+				break
+			}
+		}
+		for _, item := range items {
+			if item.project == owner && item.stored != common && sameGitCommon(item.current, common) {
 				if _, err = tx.Exec("UPDATE workspaces SET git_common=? WHERE id=?", common, item.id); err != nil {
 					return "", err
 				}
 			}
-			if owner == "" {
-				owner = item.project
-			}
+		}
+	}
+	for _, item := range items {
+		// Worktree roots of this repository may nest, whichever Project holds them.
+		if common != "" && sameGitCommon(item.current, common) {
 			continue
 		}
 		if !pathContains(item.directory, path) && !pathContains(path, item.directory) {
 			continue
 		}
-		if common == "" || current == "" {
+		if common == "" || item.current == "" {
 			return "", &workspaceOverlapError{Directory: item.directory}
 		}
 	}
