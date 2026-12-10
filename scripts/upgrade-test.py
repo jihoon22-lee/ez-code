@@ -137,6 +137,60 @@ class Collector:
         self.server.server_close()
 
 
+class PushReceiver:
+    """A local push service that records what the Daemon sends it. It does not
+    decrypt; the push suite checks the content (scripts/push-test.py)."""
+
+    def __init__(self):
+        self.got = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                outer.got.append(
+                    {
+                        "path": self.path,
+                        "encoding": self.headers.get("Content-Encoding"),
+                        "authorization": self.headers.get("Authorization") or "",
+                    }
+                )
+                self.send_response(201)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+# A browser's subscription keys: RFC 8291 Appendix A's user agent key and
+# authentication secret (any valid P-256 point and 16 bytes would do).
+PUSH_KEYS = {
+    "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+    "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+}
+
+
+def served(path):
+    """Status and Content-Type of a Gateway path, without a session cookie."""
+    connection = gateway()
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        response.read()
+        return response.status, response.getheader("Content-Type") or ""
+    finally:
+        connection.close()
+
+
 def ledger(query):
     with contextlib.closing(
         sqlite3.connect((ROOT / "projects.sqlite").as_uri() + "?mode=ro", uri=True)
@@ -460,6 +514,33 @@ def main():
         run(new_control, "diagnose")
         bundles = list((ROOT / "diagnostics").iterdir())
         assert len(bundles) == 1 and bundles[0].name.endswith(".tar.gz"), bundles
+        # Browser notifications: the candidate's signing key, a registered
+        # browser, and the files a browser needs at the root of the site.
+        pushes = PushReceiver()
+        assert api("/api/push")["publicKey"] == "" and not (ROOT / "push.json").exists()
+        api("/api/push/key", {})
+        device = api(
+            "/api/push/devices",
+            {
+                "endpoint": f"http://127.0.0.1:{pushes.port}/push/upgrade",
+                "keys": PUSH_KEYS,
+                "label": "upgrade",
+                "events": ["attention", "completed", "failed"],
+            },
+            method="PUT",
+        )
+        api(f"/api/push/devices/{device['id']}/test", {})
+        wait_until(lambda: len(pushes.got) == 1, timeout=30, message="The candidate sent no test notification")
+        for path, kind in (
+            ("/sw.js", "text/javascript"),
+            ("/manifest.webmanifest", "application/manifest+json"),
+            ("/icon-192.png", "image/png"),
+            ("/icon-512.png", "image/png"),
+            ("/apple-touch-icon.png", "image/png"),
+        ):
+            status, content_type = served(path)
+            assert status == 200 and content_type.startswith(kind), (path, status, content_type)
+        assert b'rel="manifest"' in served_index()
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
@@ -481,6 +562,13 @@ def main():
         assert listed_sessions() >= set(paths)
         assert (ROOT / "telemetry.json").exists() and (ROOT / "daemon.log.1").exists() and bundles[0].exists()
         assert len(collector.ids) == sent, "the published release sent usage"
+        # The published release opens its own page on the candidate's data;
+        # it has no service worker to offer (a browser keeps the one it has,
+        # which handles only push and notificationclick) and sends nothing.
+        assert served_index() == old_index
+        assert served("/sw.js")[0] == 404
+        assert ledger("SELECT count(*) FROM push_devices")[0][0] == 1 and (ROOT / "push.json").exists()
+        assert len(pushes.got) == 1, "the published release sent a notification"
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
             timeout=60,
@@ -498,6 +586,13 @@ def main():
             message="The candidate did not export what the published release recorded",
         )
         assert len(set(collector.ids)) == len(collector.ids), "a span was sent twice"
+        assert [d["id"] for d in api("/api/push")["devices"]] == [device["id"]]
+        api(f"/api/push/devices/{device['id']}/test", {})
+        wait_until(lambda: len(pushes.got) == 2, timeout=30, message="The candidate sent no notification after the round trip")
+        for request in pushes.got:
+            assert request["path"] == "/push/upgrade" and request["encoding"] == "aes128gcm", request
+            assert request["authorization"].startswith("vapid t="), request
+        pushes.stop()
         api(
             "/api/telemetry",
             {"enabled": False, "endpoint": endpoint, "headers": [{"name": "Authorization"}]},
@@ -506,8 +601,9 @@ def main():
         collector.stop()
         print(
             f"{new} -> {old} -> {new} without a restore: the published release ran on the "
-            "candidate's ledger column, export records, settings, set-aside log and "
-            "diagnostics bundle; the candidate sent only what it had not sent",
+            "candidate's ledger column, export records, settings, set-aside log, "
+            "diagnostics bundle and notification devices; the candidate sent only what it "
+            "had not sent and notified the same browser again",
             flush=True,
         )
         print(
