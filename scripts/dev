@@ -244,11 +244,29 @@ def start(role, cfg, *, hold=None, version=release.SELECTED):
                 stdin=subprocess.DEVNULL,
                 env=env,
             )
-        current = identity(proc.pid)
-        if current:
-            save(role + ".pid", dict(pid=proc.pid, start=current[0], exe=str(executable)))
+        try:
+            current = identity(proc.pid)
+            if current:
+                save(role + ".pid", dict(pid=proc.pid, start=current[0], exe=str(executable)))
+        except BaseException:
+            # It could not be recorded (a full disk, for one), so no later
+            # command could stop it.
+            proc.kill()
+            proc.wait()
+            raise
     if not current:
         raise RuntimeError(f"{role} exited on startup")
+    if hold is not None:
+        # A release switch recovers the moment it is told to end. Let that
+        # happen once the held Daemon answers or is known to have failed, not
+        # while it is half-way up.
+        with release.shielded():
+            return await_role(role, cfg, proc, earlier, record, hold)
+    return await_role(role, cfg, proc, earlier, record, hold)
+
+
+def await_role(role, cfg, proc, earlier, record, hold):
+    """Wait until the started role answers, or report why it does not."""
 
     def exited():
         # The record named a process that is gone. What it said before may

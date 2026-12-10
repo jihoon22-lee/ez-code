@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -220,6 +221,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, "프로필 경로는 절대 경로여야 합니다.", 400)
 			return
 		}
+		// "link/.." means the parent of the link's target to the system and
+		// the link's own folder to the checks below. Only a path that means
+		// the same to both is taken.
+		if slices.Contains(strings.Split(in.Profile, string(filepath.Separator)), "..") {
+			http.Error(w, "프로필 경로에 '..'을 쓸 수 없습니다. 실제 경로를 입력하세요.", 400)
+			return
+		}
+		in.Profile = filepath.Clean(in.Profile)
 		if in.Version == "" {
 			in.Version = detectOpenCodeVersion(r.Context(), in.Executable)
 		}

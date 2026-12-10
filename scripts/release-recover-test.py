@@ -28,6 +28,7 @@ import release
 IPC = {"version": 1, "provides": ["a", "b"]}
 # The stand-in Providers never become ready; do not wait a minute for them.
 release.READY_WAIT = 0.3
+release.ANSWER_WAIT = 3
 
 
 class Instance:
@@ -41,6 +42,8 @@ class Instance:
         self.events = []
         self.next_pid = 100
         self.features = IPC["provides"]
+        self.watermark = 7  # What the registry holds when a Daemon starts on it.
+        self.refusals = 0  # IPC calls a Daemon that is still coming up refuses.
 
     def role_paths(self, role, version=release.SELECTED):
         if version is None:
@@ -68,7 +71,7 @@ class Instance:
         self.daemon = {
             "version": version,
             "frozen": hold is not None,
-            "watermark": 7,
+            "watermark": self.watermark,
             "pid": self.next_pid,
             "token": hold,
         }
@@ -77,6 +80,9 @@ class Instance:
     def json(self, path, body=None, **_):
         if self.daemon is None:
             raise ConnectionRefusedError("no Daemon")
+        if self.refusals:
+            self.refusals -= 1
+            raise ConnectionRefusedError("not listening yet")
         if path == "/ipc":
             return {
                 "pid": self.daemon["pid"],
@@ -173,9 +179,20 @@ with interrupted_switch("backed-up") as instance:
     assert marker(instance.root / "projects.sqlite") == "before the switch"
     assert not release.pending(instance.root)
 
-# A recovery that ended after it thawed the previous Daemon left the journal
-# behind. That Daemon may have taken work since: the registry stays as it is.
+# The candidate was started a moment ago and does not answer yet: a signal
+# during its start-up runs the recovery at exactly this point.
 with interrupted_switch("starting") as instance:
+    held(instance, "new")
+    instance.refusals = 3
+    release.recover(instance)
+    assert instance.events == [("stop", "new"), ("start", "old", True), ("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "before the switch"
+    assert not release.pending(instance.root)
+
+# A recovery records that it put the registry back before it starts the
+# previous Daemon. However it ends after that, the next one finds "restored"
+# and leaves the registry alone: the Daemon may have taken work since ...
+with interrupted_switch("restored") as instance:
     instance.start("daemon", None, version="old")
     registry(instance.root / "projects.sqlite", "work after the recovery")
     instance.events.clear()
@@ -185,28 +202,55 @@ with interrupted_switch("starting") as instance:
     assert not release.pending(instance.root)
     assert release.role_selection(instance.root, "daemon")["current"] == "old"
 
-# ... or before it thawed: the Daemon is the right one and only needs the thaw.
-with interrupted_switch("starting") as instance:
+# ... and may have ended again (a reboot, a crash) before anyone recovered.
+with interrupted_switch("restored") as instance:
+    registry(instance.root / "projects.sqlite", "work after the recovery")
+    instance.watermark = 9
+    release.recover(instance)
+    assert instance.events == [("start", "old", True), ("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "work after the recovery"
+    assert not release.pending(instance.root)
+
+# It ended before the thaw: the Daemon is the right one and only needs that.
+with interrupted_switch("restored") as instance:
     held(instance, "old")
-    registry(instance.root / "projects.sqlite", "restored by the first attempt")
     release.recover(instance)
     assert instance.events == [("thaw",)], instance.events
-    assert marker(instance.root / "projects.sqlite") == "restored by the first attempt"
+    assert marker(instance.root / "projects.sqlite") == "migrated by the candidate"
+    assert not release.pending(instance.root)
+
+# The same holds where the registry was never replaced, and for a candidate
+# that was accepted, admitted work and ended.
+with interrupted_switch("stopping") as instance:
+    instance.watermark = 9
+    release.recover(instance)
+    assert instance.events == [("start", "old", True), ("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "migrated by the candidate"
+    assert not release.pending(instance.root)
+with interrupted_switch("accept") as instance:
+    instance.watermark = 9
+    release.recover(instance)
+    assert instance.events == [("start", "new", True), ("thaw",)], instance.events
+    assert release.role_selection(instance.root, "daemon")["current"] == "new"
     assert not release.pending(instance.root)
 
 # The Daemon found there is checked as the first attempt checked the one it
 # started: a second recovery must not accept what failed the first.
-for fault in ("contract", "watermark"):
-    with interrupted_switch("starting") as instance:
-        held(instance, "old")
+for fault in ("contract", "watermark", "candidate"):
+    with interrupted_switch("restored") as instance:
+        held(instance, "new" if fault == "candidate" else "old")
         if fault == "contract":
             instance.features = ["a"]
-        else:
-            instance.daemon["watermark"] = 8
+        elif fault == "watermark":
+            instance.daemon["watermark"] = 6
         try:
             release.recover(instance)
         except RuntimeError as error:
-            assert ("IPC contract" if fault == "contract" else "watermark") in str(error), error
+            assert {
+                "contract": "IPC contract",
+                "watermark": "watermark",
+                "candidate": "previous release",
+            }[fault] in str(error), error
         else:
             raise AssertionError(f"a Daemon with a different {fault} was accepted")
         assert instance.events == [] and release.pending(instance.root)
@@ -417,5 +461,59 @@ with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
             except RuntimeError:
                 pass
         assert not (root / "gateway.pid").exists()
+
+        # A role that cannot be recorded is not left running.
+        lasting = root / "lasting"
+        lasting.write_text(f"#!/bin/sh\necho $$ > {root}/started\nexec sleep 30\n")
+        lasting.chmod(0o700)
+
+        def unwritable(name, value):
+            for _ in range(100):
+                if (root / "started").exists() and (root / "started").read_text().strip():
+                    break
+                time.sleep(0.02)
+            raise OSError(28, "No space left on device")
+
+        with patch.dict(scope, role_paths=lambda role, version=None: (lasting, root), save=unwritable):
+            try:
+                scope["start"]("gateway", {"Local": port, "Public": 0})
+            except OSError as error:
+                assert error.errno == 28
+            else:
+                raise AssertionError("an unrecorded role was reported as started")
+        unrecorded = int((root / "started").read_text())
+        assert not Path(f"/proc/{unrecorded}").exists(), "a role runs that no command can stop"
+        assert not (root / "gateway.pid").exists()
+
+        # A held Daemon that is still coming up is waited for before a signal
+        # ends the switch: its recovery needs a Daemon that answers.
+        (root / "started").unlink()
+        answers = []
+
+        def slow_daemon(path, *_, **__):
+            pid = json.loads((root / "daemon.pid").read_text())["pid"]
+            if time.monotonic() < ready_at:
+                raise ConnectionRefusedError("not listening yet")
+            answers.append(pid)
+            return {"pid": pid}
+
+        release.catch_signals()
+        release._ending = False
+        ready_at = time.monotonic() + 0.8
+        timer = threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGTERM))
+        with patch.dict(scope, role_paths=lambda role, version=None: (lasting, root), daemon_json=slow_daemon):
+            timer.start()
+            try:
+                scope["start"]("daemon", {}, hold="t" * 64)
+            except release.Interrupted:
+                assert answers, "the switch was ended while its Daemon was half-way up"
+            else:
+                raise AssertionError("the signal that arrived during the start was dropped")
+            finally:
+                timer.join()
+                os.kill(json.loads((root / "daemon.pid").read_text())["pid"], signal.SIGKILL)
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_DFL)
+        release._ending = False
 
 print("Release recovery, signals and launcher start-up checks passed.")

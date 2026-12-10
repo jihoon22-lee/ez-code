@@ -372,3 +372,57 @@ func TestKeptURLPathAndFragmentDoNotFollowNewDestination(t *testing.T) {
 		}
 	}
 }
+
+// The shapes a token usually takes on an MCP command line, and the ordinary
+// arguments next to them that have to stay readable.
+func TestCommandArgumentsShowNoCredential(t *testing.T) {
+	const secret = "sk-live-0123456789abcdef"
+	for _, command := range [][]string{
+		{"npx", "mcp-remote", "https://h.test/sse", "--header", "Authorization: Bearer " + secret},
+		{"npx", "mcp-remote", "https://h.test/sse", "--header", "X-Api-Key:" + secret},
+		{"curl", "-H", "Authorization:Bearer " + secret},
+		{"npx", "mcp-remote", "https://h.test/sse?token=" + secret},
+		{"npx", "mcp-remote", "https://user:" + secret + "@h.test/sse"},
+		{"srv", "--api-key", secret},
+		{"srv", "--access-token=" + secret},
+		{"env", "OPENAI_API_KEY=" + secret, "srv"},
+		{"srv", "--auth", "Bearer " + secret},
+		{"srv", "--note", "use bearer " + secret + " here"},
+	} {
+		entry := map[string]any{"type": "local", "command": anySlice(command)}
+		view := maskedMCPDefinition(entry)
+		if shown := strings.Join(view.Command, " "); strings.Contains(shown, secret) {
+			t.Errorf("%q shows the credential: %q", command, shown)
+		}
+		if !slices.Contains(definitionSecrets(entry), secret) {
+			t.Errorf("%q: the credential is not scrubbed from error text: %q", command, definitionSecrets(entry))
+		}
+		// Sent back as shown, the stored command is kept; changed, it is not.
+		if kept, err := resolveMCPCommand(view.Command, command); err != nil || !slices.Equal(kept, command) {
+			t.Errorf("%q did not keep the stored command: %q %v", command, kept, err)
+		}
+		if _, err := resolveMCPCommand(append(slices.Clone(view.Command), "--verbose"), command); err == nil {
+			t.Errorf("%q: a changed command kept a masked value", command)
+		}
+	}
+	for _, command := range [][]string{
+		{"npx", "srv", "--skip-auth", "/home/u/dir"},
+		{"npx", "srv", "--no-token", "serve"},
+		{"srv", "--monkey=banana", "--auth-type=basic", "--key-file=/etc/k.pem"},
+		{"srv", "-p", "8080", "--port", "8080"},
+		{"srv", "https://h.test/sse", "--transport", "sse-only"},
+		{"srv", "--config", "C:/tools/x.json", "note: plain text"},
+	} {
+		if shown := maskedMCPDefinition(map[string]any{"type": "local", "command": anySlice(command)}).Command; !slices.Equal(shown, command) {
+			t.Errorf("%q is shown as %q", command, shown)
+		}
+	}
+}
+
+func anySlice(values []string) []any {
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = value
+	}
+	return out
+}

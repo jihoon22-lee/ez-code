@@ -110,8 +110,10 @@ class Interrupted(BaseException):
 # The signals are caught, never blocked or ignored: a Daemon or Gateway
 # started from here would inherit a blocked or ignored SIGTERM and could no
 # longer be stopped.
-# How long a started Daemon is given to bring its Providers up.
+# How long a started Daemon is given to bring its Providers up, and how long
+# one that was just started is given to answer at all.
 READY_WAIT = 65
+ANSWER_WAIT = 20
 
 _shield = 0
 _noted = []
@@ -627,8 +629,10 @@ def pending(root):
 # A disposable instance can end a switch at a named point to rehearse
 # recovery: EZ_CODE_TEST_RELEASE_INTERRUPT=<role>:<point>:<KILL|TERM|HUP|INT>.
 # The points are the journal phases plus "started" (candidate Daemon is up but
-# not yet accepted) and, in a recovery, "restored" (previous Daemon is up and
-# frozen) and "thawed" (it admits work, the journal is still there). KILL at a
+# not yet accepted) and, in a recovery, "resumed" (previous Daemon is up and
+# frozen) and "thawed" (it admits work, the journal is still there). The
+# phase "restored" is written by a recovery: the registry is back, no Daemon
+# runs yet. KILL at a
 # point inside a recovery is the only signal that ends it there. The operating
 # root ignores the variable.
 def test_interrupt(role, point):
@@ -924,12 +928,15 @@ def rollback_outlook(root, role, selection):
     return ""
 
 
-def start_held(dev, cfg, version, token, watermark, ipc, ready=True):
+def start_held(dev, cfg, version, token, watermark, ipc, ready=True, moved=False):
     """Start a Daemon that admits nothing yet and check that it is the one.
 
     A candidate must also show that its Providers are ready before it is
     accepted. Putting a Daemon back does not wait for that: a Provider that
     never becomes ready would otherwise keep every recovery from finishing.
+
+    `moved` is for a Daemon that may have admitted work before it ended: its
+    activity watermark can only have grown.
     """
     dev.start("daemon", cfg, version=version, hold=token)
     hello = read_daemon(dev)
@@ -940,7 +947,8 @@ def start_held(dev, cfg, version, token, watermark, ipc, ready=True):
     )
     current = checkpoint()
     require(
-        current == {"frozen": True, "watermark": watermark},
+        current["frozen"] is True
+        and (current["watermark"] >= watermark if moved else current["watermark"] == watermark),
         "Candidate Daemon did not preserve the frozen activity watermark",
     )
     if ready:
@@ -1069,7 +1077,8 @@ def activate_daemon(dev, version, rollback=False):
 def finish_activation(dev, transaction):
     root = dev.root
     if not dev.owned("daemon"):
-        # The candidate was ready when it was accepted.
+        # The candidate was ready when it was accepted. An earlier attempt
+        # may have let it admit work before it ended.
         start_held(
             dev,
             dev.access(),
@@ -1078,6 +1087,7 @@ def finish_activation(dev, transaction):
             transaction["watermark"],
             transaction["newIPC"],
             ready=False,
+            moved=True,
         )
     else:
         require(
@@ -1094,8 +1104,8 @@ def finish_activation(dev, transaction):
         )
     state = checkpoint()
     require(
-        not state["frozen"] or state["watermark"] == transaction["watermark"],
-        "Frozen Daemon recovery found a different activity watermark",
+        not state["frozen"] or state["watermark"] >= transaction["watermark"],
+        "Frozen Daemon recovery found an earlier activity watermark",
     )
     atomic_json(root / "release-daemon.json", transaction["selected"])
     if state["frozen"]:
@@ -1151,23 +1161,17 @@ def recover_switch(dev):
         thaw("Previous Daemon remains frozen")
         clear_transaction(root)
         return
-    if tx["phase"] in ("backed-up", "starting"):
-        old_copy = backup_path(root, tx["backup"])
-        require(
-            regular(old_copy) and digest(old_copy) == tx["backupDigest"],
-            "Registry recovery checkpoint is unavailable",
-        )
-        if (
-            dev.owned("daemon")
-            and Path(dev.read("daemon.pid").get("exe", dev.exe)) == previous
-        ):
-            # The switch stops the previous Daemon before it writes these
-            # phases, so one that runs now was started by an earlier recovery,
-            # after the registry was put back. That recovery ended before it
-            # cleared the journal. The Daemon may have taken new work since:
-            # the registry is not restored a second time.
+    if tx["phase"] == "restored":
+        # An earlier recovery put the registry back and recorded it. From then
+        # on the previous Daemon may have run, admitted work and ended again,
+        # so the registry is never restored a second time.
+        if dev.owned("daemon"):
+            require(
+                Path(dev.read("daemon.pid").get("exe", dev.exe)) == previous,
+                "Daemon no longer matches the previous release",
+            )
             # It is checked as the first attempt checked the one it started.
-            hello = read_daemon(dev)
+            hello = answering(dev, "The previous Daemon does not answer")
             require(
                 hello["version"] == tx["oldIPC"]["version"]
                 and set(hello["features"]) == set(tx["oldIPC"]["provides"]),
@@ -1175,27 +1179,58 @@ def recover_switch(dev):
             )
             state = checkpoint()
             require(
-                not state["frozen"] or state["watermark"] == tx["watermark"],
-                "Frozen Daemon recovery found a different activity watermark",
+                not state["frozen"] or state["watermark"] >= tx["watermark"],
+                "Frozen Daemon recovery found an earlier activity watermark",
             )
-            thaw("Recovered Daemon remains frozen")
-            atomic_json(root / "release-daemon.json", old)
-            clear_transaction(root)
-            return "The previous Daemon"
+        else:
+            start_held(
+                dev,
+                dev.access(),
+                old["current"],
+                tx["token"],
+                tx["watermark"],
+                tx["oldIPC"],
+                ready=False,
+                moved=True,
+            )
+        test_interrupt("daemon", "resumed")
+        thaw("Recovered Daemon remains frozen")
+        test_interrupt("daemon", "thawed")
+        atomic_json(root / "release-daemon.json", old)
+        clear_transaction(root)
+        return "The previous Daemon"
+    if tx["phase"] in ("backed-up", "starting"):
+        old_copy = backup_path(root, tx["backup"])
+        require(
+            regular(old_copy) and digest(old_copy) == tx["backupDigest"],
+            "Registry recovery checkpoint is unavailable",
+        )
         if dev.owned("daemon"):
             # A frozen Daemon refuses every request that changes something,
             # and the unchanged watermark shows that none was admitted. That
             # is all stopping the candidate needs: its Providers may be the
-            # reason for this recovery and never become ready.
+            # reason for this recovery and never become ready. A candidate
+            # that was started a moment ago may not answer yet.
+            hello = answering(
+                dev,
+                "The candidate Daemon does not answer. End its process "
+                f"({dev.owned('daemon')}) and run the recovery again",
+            )
             require(
-                read_daemon(dev)["pid"] == dev.owned("daemon")
+                hello["pid"] == dev.owned("daemon")
                 and checkpoint() == {"frozen": True, "watermark": tx["watermark"]},
                 "Candidate may have admitted new work; preserve the current database",
             )
             dev.stop("daemon")
         with database_exclusion(root):
             restore(root, old_copy)
+            # Recorded while nothing can run on the registry: whatever ends
+            # this recovery from here on, the next one must not restore again.
+            save_transaction(root, tx, "restored")
+        return recover_switch(dev)
     if "watermark" in tx:
+        # The registry was never replaced in these phases. A Daemon that an
+        # earlier recovery started may have admitted work before it ended.
         start_held(
             dev,
             dev.access(),
@@ -1204,15 +1239,19 @@ def recover_switch(dev):
             tx["watermark"],
             tx["oldIPC"],
             ready=False,
+            moved=True,
         )
-        test_interrupt("daemon", "restored")
         thaw("Recovered Daemon remains frozen")
-        test_interrupt("daemon", "thawed")
     else:
         dev.start("daemon", dev.access(), version=old["current"])
     atomic_json(root / "release-daemon.json", old)
     clear_transaction(root)
     return "The previous Daemon"
+
+
+def answering(dev, message):
+    """The identity of the owned Daemon, given a moment to come up."""
+    return wait(lambda: read_daemon(dev), ANSWER_WAIT, message)
 
 
 def add_commands(commands):

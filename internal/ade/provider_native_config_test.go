@@ -353,6 +353,25 @@ func TestProviderCreateRefusesAnOverlappingProfile(t *testing.T) {
 			t.Errorf("POST profile %s prepared directories before refusing", profile)
 		}
 	}
+	// Through a link, ".." leads to the parent of the link's target, which
+	// the comparison of cleaned paths would not see.
+	other := filepath.Join(home, "xdg-config", "other")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	detour := filepath.Join(t.TempDir(), "detour")
+	if err := os.Symlink(other, detour); err != nil {
+		t.Fatal(err)
+	}
+	for i, profile := range []string{detour + "/../opencode", detour + "/../../.codex", filepath.Dir(detour) + "/./x/../y"} {
+		w := f.call("POST", "/api/providers", obj{"id": "p3" + string(rune('a'+i)), "executable": executable, "profile": profile})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "프로필") {
+			t.Errorf("POST profile %s returned %d: %s", profile, w.Code, w.Body.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "xdg-config", "opencode", "home")); err == nil {
+		t.Error("a profile reached through a link prepared directories in the user's OpenCode folder")
+	}
 	if configs, err := readProvidersJSON(); err != nil || len(configs) != 1 {
 		t.Fatalf("a refused profile was registered: %v %v", configs, err)
 	}

@@ -40,8 +40,17 @@ var (
 	skillNamePattern  = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	envNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	headerNamePattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$")
-	// A flag or variable name with one of these words names a secret value.
-	secretArgNamePattern = regexp.MustCompile(`(?i)token|secret|key|password|passwd|auth|credential|bearer`)
+	// A flag, variable or header name is read as words. One of the first set
+	// anywhere in it names a secret value ("--token-file" too: showing less
+	// is the safe mistake). The second set does so only as the last word, so
+	// that "--auth-type", "--key-file" and "--monkey" stay readable.
+	secretNameWords     = regexp.MustCompile(`(?i)^(token|secret|secrets|password|passwd|pwd|credential|credentials|bearer|apikey|authtoken|cookie)$`)
+	secretNameLastWords = regexp.MustCompile(`(?i)^(key|auth|authorization|pass|pat|sig|signature)$`)
+	nameWordPattern     = regexp.MustCompile(`[A-Za-z0-9]+`)
+	// "Authorization: Bearer x" as one argument, as mcp-remote --header takes it.
+	headerArgPattern = regexp.MustCompile("^([A-Za-z0-9!#$%&'*+.^_`|~-]{1,128})\\s*:\\s*\\S")
+	// A credential scheme followed by its value, wherever it appears.
+	schemeArgPattern = regexp.MustCompile(`(?i)\b(bearer|basic|token)\s+\S`)
 )
 
 // extensionManagement is the single predicate deciding whether ez-code may
@@ -527,6 +536,9 @@ func urlOrigin(raw string) string {
 // environment values, a masked argument stays with the exact command it was
 // given to, so any other change requires the value to be entered again.
 func resolveMCPCommand(input, stored []string) ([]string, error) {
+	if len(stored) > 0 && slices.Equal(input, maskCommand(stored)) {
+		return stored, nil
+	}
 	if !slices.ContainsFunc(input, func(arg string) bool { return strings.Contains(arg, maskedValue) }) {
 		return input, nil
 	}
@@ -738,36 +750,77 @@ func maskURLPath(path string) string {
 	return strings.Join(segments, "/")
 }
 
-// secretArgument reports where the secret value starts in command[i], or -1
-// when the argument carries none. "--token=v" and "API_KEY=v" hide what
-// follows "=", and the word after a bare flag such as "--api-key" is hidden
-// whole.
-func secretArgument(command []string, i int) int {
+// secretName reports whether a flag, variable or header name says that its
+// value is a secret.
+func secretName(name string) bool {
+	words := nameWordPattern.FindAllString(name, -1)
+	for i, word := range words {
+		if secretNameWords.MatchString(word) || i == len(words)-1 && secretNameLastWords.MatchString(word) {
+			return true
+		}
+	}
+	return false
+}
+
+// A flag such as "--skip-auth" or "--no-token" switches something off; the
+// word after it is an ordinary argument.
+var switchFlagPattern = regexp.MustCompile(`(?i)^(no|skip|disable|disabled|without|enable|enabled|use|require|allow|with|ignore)$`)
+
+// maskedArgument returns command[i] as it may be shown and the parts of it
+// that must not be. It hides:
+//   - what follows "=" in "--token=v" and "API_KEY=v";
+//   - the word after a bare flag such as "--api-key";
+//   - the value of a header given as one argument ("Authorization: Bearer v");
+//   - a credential after "Bearer", "Basic" or "token" anywhere else;
+//   - the secret parts of an argument that is an http(s) URL.
+//
+// A single-letter flag ("-p v") says nothing about its value and is shown.
+func maskedArgument(command []string, i int) (string, []string) {
 	arg := command[i]
-	if name, value, found := strings.Cut(arg, "="); found {
+	if name, value, found := strings.Cut(arg, "="); found && value != "" {
 		flag := strings.TrimLeft(name, "-")
-		if value != "" && flag != "" && (flag != name || envNamePattern.MatchString(name)) && secretArgNamePattern.MatchString(flag) {
-			return len(name) + 1
+		if flag != "" && (flag != name || envNamePattern.MatchString(name)) && secretName(flag) {
+			return name + "=" + maskedValue, []string{value}
 		}
 		// A value after a bare flag may itself hold "=", as base64 does.
 	}
-	if i == 0 || arg == "" || strings.HasPrefix(arg, "-") {
-		return -1
+	if i > 0 && arg != "" && !strings.HasPrefix(arg, "-") {
+		previous := command[i-1]
+		flag := strings.TrimLeft(previous, "-")
+		words := nameWordPattern.FindAllString(flag, -1)
+		if flag != previous && len(flag) > 1 && !strings.Contains(previous, "=") && secretName(flag) &&
+			(len(words) < 2 || !switchFlagPattern.MatchString(words[0])) {
+			return maskedValue, []string{arg}
+		}
 	}
-	previous := command[i-1]
-	flag := strings.TrimLeft(previous, "-")
-	if flag != previous && flag != "" && !strings.Contains(previous, "=") && secretArgNamePattern.MatchString(flag) {
-		return 0
+	if u, err := url.Parse(arg); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		masked := maskURL(arg)
+		if u.User != nil {
+			// maskURL drops the user and password. Here their place stays
+			// visible, so that saving the shown command cannot silently
+			// store it without them.
+			masked = strings.Replace(masked, "://", "://"+maskedValue+"@", 1)
+		}
+		if masked != arg {
+			return masked, urlSecrets(arg)
+		}
+		return arg, nil
 	}
-	return -1
+	if match := headerArgPattern.FindStringSubmatchIndex(arg); match != nil && secretName(arg[match[2]:match[3]]) {
+		at := match[1] - 1
+		return arg[:at] + maskedValue, []string{arg[at:]}
+	}
+	if match := schemeArgPattern.FindStringIndex(arg); match != nil {
+		at := match[1] - 1
+		return arg[:at] + maskedValue, []string{arg[at:]}
+	}
+	return arg, nil
 }
 
 func maskCommand(command []string) []string {
 	out := slices.Clone(command)
 	for i := range command {
-		if at := secretArgument(command, i); at >= 0 {
-			out[i] = command[i][:at] + maskedValue
-		}
+		out[i], _ = maskedArgument(command, i)
 	}
 	return out
 }
@@ -779,9 +832,11 @@ func definitionSecrets(entry map[string]any) []string {
 	for _, arg := range rows(entry["command"]) {
 		command = append(command, str(arg))
 	}
-	for i, arg := range command {
-		if at := secretArgument(command, i); at >= 0 && len(arg)-at >= 3 {
-			out = append(out, arg[at:])
+	for i := range command {
+		_, hidden := maskedArgument(command, i)
+		for _, value := range hidden {
+			// "Bearer <token>": scrub the token alone too.
+			out = append(out, secretTokens(strings.TrimSpace(value))...)
 		}
 	}
 	for _, value := range object(entry["environment"]) {
@@ -798,38 +853,43 @@ func definitionSecrets(entry map[string]any) []string {
 			out = append(out, secret)
 		}
 	}
-	if u, err := url.Parse(str(entry["url"])); err == nil {
-		for _, values := range u.Query() {
-			for _, value := range values {
-				if len(value) >= 3 {
-					out = append(out, value)
-				}
+	return append(out, urlSecrets(str(entry["url"]))...)
+}
+
+// urlSecrets lists the parts of a URL that maskURL hides.
+func urlSecrets(raw string) []string {
+	var out []string
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	keep := func(value string) {
+		if len(value) >= 3 {
+			out = append(out, value)
+		}
+	}
+	for _, values := range u.Query() {
+		for _, value := range values {
+			keep(value)
+		}
+	}
+	if u.User != nil {
+		keep(u.User.Username())
+		if password, ok := u.User.Password(); ok {
+			keep(password)
+		}
+	}
+	keep(u.Fragment)
+	if values, err := url.ParseQuery(u.Fragment); err == nil {
+		for _, list := range values {
+			for _, value := range list {
+				keep(value)
 			}
 		}
-		if u.User != nil {
-			if user := u.User.Username(); len(user) >= 3 {
-				out = append(out, user)
-			}
-			if password, ok := u.User.Password(); ok && len(password) >= 3 {
-				out = append(out, password)
-			}
-		}
-		if len(u.Fragment) >= 3 {
-			out = append(out, u.Fragment)
-		}
-		if values, err := url.ParseQuery(u.Fragment); err == nil {
-			for _, list := range values {
-				for _, value := range list {
-					if len(value) >= 3 {
-						out = append(out, value)
-					}
-				}
-			}
-		}
-		for _, segment := range strings.Split(u.Path, "/") {
-			if credentialSegment(segment) && len(segment) >= 3 {
-				out = append(out, segment)
-			}
+	}
+	for _, segment := range strings.Split(u.Path, "/") {
+		if credentialSegment(segment) {
+			keep(segment)
 		}
 	}
 	return out

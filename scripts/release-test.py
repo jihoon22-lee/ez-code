@@ -728,18 +728,26 @@ def main():
         # (Killed at "starting", the previous Daemon is down and the recovery
         # has to start it; at "stopping" it would still be running.)
         assert interrupt("daemon:starting:KILL", "activate", "daemon", candidate).returncode == -9
-        ended = interrupt("daemon:restored:TERM", "recover")
+        ended = interrupt("daemon:resumed:TERM", "recover")
         assert ended.returncode == 128 + signal.SIGTERM, ended
         previous_daemon_is_back()
 
         # Only SIGKILL ends a recovery part-way. The next one continues from
-        # the Daemon the first put back: still frozen ...
+        # where the first got to. The previous Daemon is up and still frozen ...
         assert interrupt("daemon:started:KILL", "activate", "daemon", candidate).returncode == -9
         assert json.loads(journal.read_text())["phase"] == "starting"
         assert_daemon_version(candidate)
-        assert interrupt("daemon:restored:KILL", "recover").returncode == -9
-        assert journal.exists() and api("/ipc/update/admission")["frozen"] is True
+        assert interrupt("daemon:resumed:KILL", "recover").returncode == -9
+        assert json.loads(journal.read_text())["phase"] == "restored"
+        assert api("/ipc/update/admission")["frozen"] is True
         assert_daemon_version(baseline)
+        command("recover")
+        previous_daemon_is_back()
+        # ... not yet started ...
+        assert interrupt("daemon:backed-up:KILL", "activate", "daemon", candidate).returncode == -9
+        assert interrupt("daemon:restored:KILL", "recover").returncode == -9
+        assert json.loads(journal.read_text())["phase"] == "restored"
+        assert not Path(f"/proc/{json.loads((ROOT / 'daemon.pid').read_text())['pid']}").exists()
         command("recover")
         previous_daemon_is_back()
 
@@ -750,6 +758,13 @@ def main():
         assert_daemon_version(baseline)
         later = ROOT / "test-workspaces/after-recovery"
         registered = api("/api/projects/new", {"directory": str(later)})["id"]
+        # The Daemon ends before anyone recovers, as a reboot would end it.
+        # Nothing running is then left to show that the registry holds newer
+        # work; the journal has to say that it was already put back.
+        ended_daemon = json.loads((ROOT / "daemon.pid").read_text())["pid"]
+        assert_daemon_version(baseline)
+        os.kill(ended_daemon, signal.SIGTERM)
+        wait_until(lambda: not Path(f"/proc/{ended_daemon}").exists(), timeout=30)
         command("recover")
         assert not journal.exists()
         assert_daemon_version(baseline)
