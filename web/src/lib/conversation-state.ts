@@ -145,8 +145,12 @@ export function overlayWithReasoning(o: LiveOverlay, id: string, text: string, m
 export function overlayWithTool(o: LiveOverlay, update: LiveToolUpdate, meta: LiveMeta): LiveOverlay {
   const base = update.messageID ? remember(o, update.messageID, meta) : {};
   const key = update.call || update.name;
-  const seq = o.tools[key]?.seq ?? meta.seq;
-  return { ...o, ...base, tools: { ...o.tools, [key]: { ...update, seq } } };
+  const prev = o.tools[key];
+  const seq = prev?.seq ?? meta.seq;
+  // A running tool's update without output (the Daemon reports a shell as soon
+  // as it finds it, before it printed anything) keeps the output already shown.
+  const keep = update.output === undefined && update.status === "running" && prev?.output !== undefined;
+  return { ...o, ...base, tools: { ...o.tools, [key]: { ...update, ...(keep ? { output: prev?.output } : {}), seq } } };
 }
 
 export function overlayIsEmpty(o: LiveOverlay): boolean {

@@ -334,7 +334,9 @@ func (s *State) applyMCPRuntime(ctx context.Context, id, name string, entry map[
 func attentionImpact(all []impact) []impact {
 	var out []impact
 	for _, item := range all {
-		if item.Reason != "실행 중" {
+		// A run and a running command go on; a session with both and a
+		// pending approval is kept for the approval.
+		if item.held {
 			out = append(out, item)
 		}
 	}

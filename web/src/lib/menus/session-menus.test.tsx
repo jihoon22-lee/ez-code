@@ -412,3 +412,46 @@ describe("대화 복사·내보내기 in the session menus", () => {
     expect(sub(menu)).toMatchObject({ disabled: true, reason: "Provider가 오프라인이라 전체 기록을 읽을 수 없습니다." });
   });
 });
+
+describe("대화 압축 in the session menus", () => {
+  const offered = { offered: true };
+
+  it("is absent without the Daemon's route or the action", () => {
+    expect(ids(buildSessionMenu(state(), actions()))).not.toContain("compact");
+    expect(ids(buildSessionMenu(state({ compaction: { offered: false } }), { ...actions(), compact: vi.fn() }))).not.toContain("compact");
+    expect(ids(buildSessionMenu(state({ compaction: offered }), actions()))).not.toContain("compact");
+    expect(ids(buildTabMenu(tabState({ compaction: { offered: false } }), { ...tabActions(), compact: vi.fn() }))).not.toContain("compact");
+  });
+
+  it("sidebar rows: after the conversation submenu, before 세션 ID 복사; selecting it asks", () => {
+    for (const isChild of [false, true]) {
+      const compact = vi.fn();
+      const menu = buildSessionMenu(
+        state({ isChild, parent: isChild ? session({ key: "p~root" }) : undefined, conversation: { available: true, busy: false }, compaction: offered }),
+        { ...actions(), conversation: { copy: noop, copyWithTools: noop, saveMarkdown: noop, saveJson: noop }, compact },
+      );
+      const all = ids(menu);
+      expect(all.indexOf("conversation-save-json")).toBeLessThan(all.indexOf("compact"));
+      expect(all.indexOf("compact")).toBeLessThan(all.indexOf("copy-id"));
+      expect(entry(menu, "compact")).toMatchObject({ label: "대화 압축", disabled: false });
+      entry(menu, "compact").onSelect();
+      expect(compact).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("tab menu (the 탭 작업 button on desktop and mobile): last, after the conversation submenu", () => {
+    const compact = vi.fn();
+    const menu = buildTabMenu(tabState({ compaction: offered }), { ...tabActions(), compact });
+    expect(ids(menu)).toEqual(["close", "close-others", "close-right", "close-all", "split", "pin", "rename", "reveal", "compact"]);
+    entry(menu, "compact").onSelect();
+    expect(compact).toHaveBeenCalledTimes(1);
+  });
+
+  it("is disabled with the reason it cannot run now", () => {
+    for (const reason of ["실행 중에는 압축할 수 없습니다.", "압축하는 중입니다.", "이 OpenCode 버전에서는 확인되지 않았습니다."]) {
+      const side = entry(buildSessionMenu(state({ compaction: { offered: true, reason } }), { ...actions(), compact: noop }), "compact");
+      const tab = entry(buildTabMenu(tabState({ compaction: { offered: true, reason } }), { ...tabActions(), compact: noop }), "compact");
+      for (const e of [side, tab]) expect(e).toMatchObject({ disabled: true, reason });
+    }
+  });
+});

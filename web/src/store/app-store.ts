@@ -12,6 +12,7 @@ import type {
   AttentionItem,
   GeneratedSurfaceEntry,
   LiveToolUpdate,
+  McpChangedEvent,
   Message,
   Project,
   Provider,
@@ -101,6 +102,7 @@ type StreamListeners = {
   detail: Set<(e: SessionDetailNotice) => void>;
   surface: Set<(e: { session: string; id: string }) => void>;
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
+  mcp: Set<(e: McpChangedEvent) => void>;
   resync: Set<() => void>;
 };
 
@@ -112,6 +114,7 @@ const listeners: StreamListeners = {
   detail: new Set(),
   surface: new Set(),
   workspaceChanged: new Set(),
+  mcp: new Set(),
   resync: new Set(),
 };
 
@@ -144,6 +147,11 @@ export const streamBus = {
     listeners.workspaceChanged.add(fn);
     return () => { listeners.workspaceChanged.delete(fn); };
   },
+  /** A Provider's MCP server changed its status or resources (global `mcp` event). */
+  onMcp(fn: (e: McpChangedEvent) => void) {
+    listeners.mcp.add(fn);
+    return () => { listeners.mcp.delete(fn); };
+  },
   onResync(fn: () => void) {
     listeners.resync.add(fn);
     return () => { listeners.resync.delete(fn); };
@@ -160,9 +168,18 @@ let attentionApplied = 0;
 
 function normalizeSession(row: Session, prev?: Session): Session {
   // The Daemon leaves these out of a row when they are false or empty
-  // (`omitempty`), so a row that lacks one means it no longer applies. Taking
-  // the previous row's value would keep a restored session in the archive.
-  const { archived: _archived, readOnlyReview: _readOnly, variant: _variant, parentNative: _parent, ...rest } = prev ?? ({} as Session);
+  // (`omitempty`, `omitzero`), so a row that lacks one means it no longer
+  // applies. Taking the previous row's value would keep a restored session in
+  // the archive, or a retry and a compaction on screen after they ended.
+  const {
+    archived: _archived,
+    readOnlyReview: _readOnly,
+    variant: _variant,
+    parentNative: _parent,
+    retry: _retry,
+    compaction: _compaction,
+    ...rest
+  } = prev ?? ({} as Session);
   return {
     ...rest,
     ...row,
@@ -623,6 +640,16 @@ function openStream() {
       const data = JSON.parse(ev.data) as WorkspaceChangedEvent;
       if (data && data.workspace) {
         for (const fn of listeners.workspaceChanged) fn(data);
+      }
+    } catch { /* ignore */ }
+  });
+
+  on("mcp", (ev) => {
+    try {
+      const data = JSON.parse(ev.data) as McpChangedEvent | null;
+      if (data && typeof data.provider === "string" && data.provider) {
+        const event: McpChangedEvent = { provider: data.provider, server: typeof data.server === "string" ? data.server : "" };
+        for (const fn of listeners.mcp) fn(event);
       }
     } catch { /* ignore */ }
   });

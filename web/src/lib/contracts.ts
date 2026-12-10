@@ -99,6 +99,14 @@ export function buildNativePromptBody(params: {
   return body;
 }
 
+/**
+ * Body of the session controls (`POST …/interrupt`, `…/compact`,
+ * `…/background`): the Provider process and the Daemon state the browser saw.
+ */
+export function buildSessionControlBody(epoch: string, generation: string) {
+  return { epoch, generation };
+}
+
 export function buildSurfaceAnswerBody(version: string, values: Record<string, string>) {
   return {
     action: "submit" as const,

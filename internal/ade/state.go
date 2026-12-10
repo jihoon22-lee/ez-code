@@ -36,6 +36,9 @@ type Session struct {
 	Agent          string    `json:"agent"`
 	Status         string    `json:"status"`
 	Updated        int64     `json:"updated"`
+	// Shown by the Native stream, in memory only (see native_features.go).
+	Retry      SessionRetry      `json:"retry,omitzero"`
+	Compaction SessionCompaction `json:"compaction,omitzero"`
 }
 type Health struct {
 	Process bool `json:"process"`
@@ -128,6 +131,12 @@ type State struct {
 	// pushArmed holds the sessions whose run started on the live stream of
 	// a Provider process (its epoch); the end of that run is announced once.
 	pushArmed map[string]string
+	// shellFollows read the output of running shell tools (provider and
+	// shell ID -> follow); see native_features.go.
+	shellFollows map[string]*shellFollow
+	// toolNames keeps the name of a tool call from its start to its progress
+	// (session key and call -> name).
+	toolNames map[string]string
 	// startedAt is when this Daemon process began serving, in ms.
 	startedAt int64
 }
@@ -375,6 +384,8 @@ func (s *State) setHealth(p *Provider, change func(*Health)) {
 				s.liveGap[key] = true
 			}
 		}
+		// What the stream was showing may end unseen; history shows the outcome.
+		s.dropStreamedActivity(p.ID)
 	}
 	if h != s.health[p.ID] {
 		s.health[p.ID] = h
@@ -438,6 +449,13 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	if observation != nil {
 		next.Attention = *observation
 	}
+	// Only a run in progress has a retry ahead. A compaction still running
+	// when a read finds the session settled ended unseen.
+	if executing(status) {
+		next.Retry, next.Compaction = old.Retry, old.Compaction
+	} else if old.Compaction.State != "running" {
+		next.Compaction = old.Compaction
+	}
 	if executing(status) {
 		delete(s.submitting, key)
 	} else if executing(old.Status) {
@@ -448,6 +466,8 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		delete(s.liveReasoning, key)
 		delete(s.liveGap, key)
 		delete(s.textParts, key)
+		s.stopShellFollows(p.ID, key, "")
+		s.forgetToolNames(key, "")
 		s.notifyQueue()
 	}
 	if old != next {
@@ -943,6 +963,18 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	if lifecycle && id == "" {
 		id = str(object(data["info"])["id"])
 	}
+	switch typ {
+	case "mcp.status.changed", "mcp.resources.changed":
+		s.mcpChanged(p, str(data["server"]))
+		return nil
+	case "shell.exited":
+		s.mu.Lock()
+		if current := s.providers[p.ID]; current == nil || current.epoch == p.epoch {
+			s.stopShellFollows(p.ID, "", str(data["id"]))
+		}
+		s.mu.Unlock()
+		return nil
+	}
 	if id == "" {
 		return nil
 	}
@@ -1008,6 +1040,19 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	if !ok {
 		return nil
 	}
+	row = s.sessionActivity(row, typ, data, e)
+	shellCallDone := false
+	switch typ {
+	case "session.tool.input.started":
+		s.noteToolName(key, data)
+	case "session.tool.progress":
+		s.startShellFollow(ctx, p, row, data, e)
+	case "session.tool.success", "session.tool.failed":
+		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
+	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.error":
+		s.stopShellFollows(p.ID, key, "")
+		s.forgetToolNames(key, "")
+	}
 	// V1 exposes text and reasoning through the same delta type. Pin the text part first.
 	if typ == "message.part.updated" {
 		part := object(data["part"])
@@ -1025,7 +1070,8 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 		return nil
 	}
-	if typ == "session.tool.started" || typ == "session.tool.updated" || typ == "session.tool.completed" || typ == "session.tool.failed" || typ == "session.tool.error" {
+	// A followed shell call's result was sent with its name and command.
+	if !shellCallDone && (typ == "session.tool.started" || typ == "session.tool.updated" || typ == "session.tool.completed" || typ == "session.tool.failed" || typ == "session.tool.error") {
 		s.emitToolUpdate(key, typ, data)
 	}
 	if typ == "session.text.delta" {
@@ -1057,9 +1103,12 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	// One notification per run that started on the stream, for top-level
 	// sessions (a sub-agent's run is part of its parent's).
 	// A run armed by an earlier process of the Provider ended with it.
-	if (status == "succeeded" || status == "failed") && s.pushArmed[key] == p.epoch {
+	if status == "succeeded" || status == "failed" {
+		// A run that only compacted the conversation on request carries a
+		// mark after the epoch and is not announced (see sessionActivity).
+		armed := s.pushArmed[key]
 		delete(s.pushArmed, key)
-		if row.ParentNative == "" {
+		if armed == p.epoch && row.ParentNative == "" {
 			s.push.post(turnEndPush(row, status == "failed"))
 		}
 	}

@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""Native session features on both pinned OpenCode serve binaries.
+
+A retry the Native schedules after a rate limit, a shell tool's live output
+(including a burst larger than one read), moving a blocking shell to the
+background (and the update readiness and unregister checks while it runs), a
+manual compaction that ends and one that fails, and MCP changes.
+
+Run by the `native` suite of scripts/test-stack on an isolated instance with
+the test model control on. A fixture model in this process answers each
+scenario; the browser check (web/tests/native-live.pw.ts) runs at the end
+while it still answers.
+"""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until  # noqa: E402
+from instance import daemon_json as api  # noqa: E402
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+history_test = load("history_test", "history-test.py")
+MCP_FIXTURE = SCRIPTS / "mcp-fixture-server.py"
+MARKER = "ez native live"
+SCENARIOS = ("plain", "retry", "progress", "background", "burst")
+REPLY = "The native live check finished."
+SUMMARY = "Native live summary: plain, retry, progress, background and burst turns."
+RETRY_AFTER = 6
+COMMANDS = {
+    "progress": "for i in 1 2 3 4 5 6; do echo probe-$i; sleep 1; done",
+    "background": "sleep 30; echo bg-done",
+    # Larger than one 64 KiB read, then a marker the tail must end with.
+    "burst": "head -c 150000 /dev/zero | tr '\\0' x | fold -w 100; echo BURST-END; sleep 4",
+}
+FEATURES = {"session-compact-v1", "session-background-v1", "session-activity-v1"}
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, value, headers=None):
+        data = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        server = self.server
+        provider = self.path.split("/", 2)[1]
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = body.get("messages") or []
+        users = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+        latest = str(messages[users[-1]].get("content")) if users else ""
+        scenario = next((name for name in SCENARIOS if f"{MARKER} {provider} {name}" in latest), None)
+        after = messages[users[-1] + 1 :] if users else []
+        tool_results = [m for m in after if m.get("role") == "tool"]
+        tools = {}
+        for tool in body.get("tools") or []:
+            fn = tool.get("function") or {}
+            tools[fn.get("name")] = fn.get("parameters") or {}
+        with server.lock:
+            server.sequence += 1
+            sequence = server.sequence
+            # Each prompt (its count of user messages) is rate limited once.
+            first = (provider, scenario, len(users)) not in server.seen
+            server.seen[(provider, scenario, len(users))] += 1
+            failing = server.fail_compaction.get(provider, False)
+        if scenario == "retry" and first:
+            self.answer(429, {"error": {"message": "Fixture rate limited", "type": "rate_limit_error"}}, {"Retry-After": str(RETRY_AFTER)})
+            return
+        shell = next((name for name in ("bash", "shell") if name in tools), None)
+        call = None
+        if scenario in COMMANDS and not tool_results and shell:
+            schema = tools[shell]
+            args = {}
+            for key in schema.get("properties") or {}:
+                if key in ("command", "cmd"):
+                    args[key] = COMMANDS[scenario]
+                elif key == "description":
+                    args[key] = f"native {scenario}"
+            if not args:
+                args = {"command": COMMANDS[scenario]}
+            call = {"index": 0, "id": f"call_live_{sequence}", "type": "function", "function": {"name": shell, "arguments": json.dumps(args)}}
+        text = REPLY
+        if scenario is None and users:
+            # A compaction or a title request: fill the headings the prompt
+            # names, one line each, unless this Provider's compaction must fail.
+            text = SUMMARY
+            prompt_text = "\n".join(str(m.get("content")) for m in messages if m.get("role") == "user")
+            headings = []
+            for line in prompt_text.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("#") and stripped not in headings:
+                    headings.append(stripped)
+            if headings and not failing:
+                text = "\n\n".join(f"{h}\n- {SUMMARY}" for h in headings)
+        if not body.get("stream"):
+            self.answer(200, {"id": f"c-{sequence}", "object": "chat.completion", "created": 1, "model": body.get("model"),
+                              "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def send(delta, finish=None):
+            chunk = {"id": f"c-{sequence}", "object": "chat.completion.chunk", "created": 1, "model": body.get("model"),
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+
+        try:
+            send({"role": "assistant"})
+            if call:
+                send({"tool_calls": [call]})
+                send({}, "tool_calls")
+            else:
+                for piece in (text[: len(text) // 2], text[len(text) // 2 :]):
+                    send({"content": piece})
+                send({}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+def configure(port):
+    registrations = ROOT / "providers.json"
+    providers = json.loads(registrations.read_text())
+    for provider in providers:
+        base = f"http://127.0.0.1:{port}/{provider['id']}/v1"
+        assert provider["protocol"] == "v2", provider
+        config = {
+            "model": "fixture/local",
+            "update": "disable",
+            "share": "disabled",
+            "automations": False,
+            "permissions": [{"action": "*", "resource": "*", "effect": "allow"}],
+            "providers": {
+                "fixture": {
+                    "name": "Native live fixture",
+                    "package": "@opencode/ai/providers/openai-compatible",
+                    "settings": {"baseURL": base},
+                    "models": {"local": {}},
+                }
+            },
+        }
+        path = Path(provider["profile"]) / "config/native-live-fixture.json"
+        with path.open("x") as target:
+            json.dump(config, target)
+        provider["nativeConfig"] = str(path)
+    registrations.write_text(json.dumps(providers))
+
+
+class Stream:
+    """The Daemon's SSE for one session (and the global events), in a thread."""
+
+    def __init__(self, key):
+        self.key = key
+        self.events = []
+        self.lock = threading.Lock()
+        self.connection = DaemonConnection("daemon", timeout=600)
+        self.connection.request("GET", "/api/events?" + urlencode({"session": key}))
+        self.response = self.connection.getresponse()
+        assert self.response.status == 200, self.response.status
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def read(self):
+        frame = {}
+        try:
+            while True:
+                line = self.response.readline()
+                if not line:
+                    return
+                line = line.decode().rstrip("\n")
+                if not line:
+                    if "event" in frame and "data" in frame:
+                        try:
+                            data = json.loads(frame["data"])
+                        except ValueError:
+                            data = frame["data"]
+                        with self.lock:
+                            self.events.append((time.time(), frame["event"], data))
+                    frame = {}
+                elif not line.startswith(":"):
+                    name, _, value = line.partition(": ")
+                    frame[name] = value
+        except (OSError, ValueError, AttributeError):
+            # Closed by close(): http.client drops its file under the read.
+            return
+
+    def mark(self):
+        with self.lock:
+            return len(self.events)
+
+    def since(self, mark, kind=None):
+        with self.lock:
+            return [(t, k, d) for t, k, d in self.events[mark:] if kind is None or k == kind]
+
+    def close(self):
+        self.connection.close()
+
+
+def session_path(key):
+    return "/api/sessions/" + quote(key, safe="")
+
+
+def session_row(key):
+    return next((s for s in api("/api/state")["sessions"] if s["key"] == key), None)
+
+
+def runs(key):
+    return [e for e in api(session_path(key) + "/execution")["items"] if e["kind"] == "run"]
+
+
+def prompt(provider, key, scenario):
+    api(session_path(key) + "/prompt", {"text": f"{MARKER} {provider['id']} {scenario}"})
+
+
+def run_ids(key):
+    return {r["id"] for r in runs(key)}
+
+
+def wait_run_end(key, known, timeout=90):
+    def ended():
+        fresh = [r for r in runs(key) if r["id"] not in known and r["status"] in ("succeeded", "failed", "interrupted")]
+        return fresh[0] if fresh else None
+
+    return wait_until(ended, timeout=timeout, message=f"{key}: no run ended")
+
+
+def timeline_parts(key):
+    detail = api(session_path(key) + "/messages?timeline=1")
+    return [p for m in detail.get("messages", []) for p in (m.get("parts") or [])]
+
+
+def tool_updates(stream, mark, key):
+    return [d for _, _, d in stream.since(mark, "tool-update") if d.get("key") == key]
+
+
+def check_retry(provider, key, stream):
+    mark = stream.mark()
+    known = run_ids(key)
+    started = time.time() * 1000
+    prompt(provider, key, "retry")
+    row = wait_until(lambda: (r := session_row(key)) and r.get("retry") and r, timeout=40, message="no retry shown")
+    retry = row["retry"]
+    assert retry["attempt"] == 2 and retry["status"] == 429 and retry["kind"] == "provider.rate-limit", retry
+    assert retry["message"] == "Fixture rate limited", retry
+    # The Native's own clock: Retry-After from the request's failure.
+    assert started + (RETRY_AFTER - 1) * 1000 <= retry["at"] <= time.time() * 1000 + RETRY_AFTER * 1000 + 2000, (started, retry)
+    announced = [d for _, _, d in stream.since(mark, "session") if d.get("key") == key and d.get("retry")]
+    assert announced and announced[0]["retry"]["attempt"] == 2, announced
+    run = wait_run_end(key, known, 60)
+    assert run["status"] == "succeeded", run
+    assert "retry" not in session_row(key)
+    return {"attempt": retry["attempt"], "waitMs": retry["at"] - started}
+
+
+def check_progress(provider, key, stream):
+    mark = stream.mark()
+    known = run_ids(key)
+    prompt(provider, key, "progress")
+    run = wait_run_end(key, known, 60)
+    assert run["status"] == "succeeded", run
+    updates = tool_updates(stream, mark, key)
+    running = [u for u in updates if u["status"] == "running"]
+    assert running, updates
+    first = running[0]
+    assert "output" not in first and first["summary"] == COMMANDS["progress"], first
+    assert first["name"] in ("shell", "bash") and first["call"] and first["messageID"], first
+    outputs = [u["output"] for u in running if u.get("output")]
+    assert any("probe-1" in o for o in outputs) and any("probe-3" in o for o in outputs), outputs
+    assert len(set(outputs)) >= 2, outputs
+    times = [t for t, _, d in stream.since(mark, "tool-update") if d.get("key") == key and d.get("status") == "running" and d.get("output")]
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert all(g >= 0.5 for g in gaps), gaps
+    final = updates[-1]
+    assert final["status"] == "completed" and "probe-6" in final.get("output", ""), final
+    assert {u["call"] for u in updates} == {first["call"]} and {u["name"] for u in updates} == {first["name"]}, updates
+    # History has the same call, finished: the browser's live part gives way to it.
+    part = next((p for p in timeline_parts(key) if p.get("call") == first["call"]), None)
+    assert part and part.get("status") == "completed" and part.get("name") == first["name"], part
+    return {"tool": first["name"], "updates": len(updates), "outputs": len(set(outputs))}
+
+
+def check_burst(provider, key, stream, native, workspace):
+    mark = stream.mark()
+    known = run_ids(key)
+    location = {"location[directory]": str(workspace)}
+    prompt(provider, key, "burst")
+
+    def running_shell():
+        for shell in native.request("GET", "/api/shell?" + urlencode(location)) or []:
+            if shell["status"] == "running" and shell["command"] == COMMANDS["burst"]:
+                return shell
+        return None
+
+    shell = wait_until(running_shell, timeout=30, message="the burst shell did not run")
+    # Native's output reads: the cursor is a byte offset, size the total.
+    wait_until(lambda: native.request("GET", f"/api/shell/{shell['id']}/output?" + urlencode({**location, "cursor": 0, "limit": 1}))["size"] > 150000,
+               timeout=10, message="the burst did not reach the file")
+    one = native.request("GET", f"/api/shell/{shell['id']}/output?" + urlencode({**location, "cursor": 0, "limit": 1000}))
+    assert len(one["output"].encode()) == one["cursor"] == 1000 and one["size"] > 150000, {k: one[k] for k in ("cursor", "size", "truncated")}
+    two = native.request("GET", f"/api/shell/{shell['id']}/output?" + urlencode({**location, "cursor": one["cursor"], "limit": 1000}))
+    assert two["cursor"] == 2000 and len(two["output"].encode()) == 1000, two["cursor"]
+    end = native.request("GET", f"/api/shell/{shell['id']}/output?" + urlencode({**location, "cursor": one["size"] - 20, "limit": 1000}))
+    assert end["output"].endswith("BURST-END\n") and end["cursor"] == one["size"] == end["size"], {k: end[k] for k in ("cursor", "size")}
+    run = wait_run_end(key, known, 60)
+    assert run["status"] == "succeeded", run
+    running = [u for u in tool_updates(stream, mark, key) if u["status"] == "running" and u.get("output")]
+    assert running and all(len(u["output"]) <= 2048 for u in running), [len(u["output"]) for u in running]
+    assert any(u["output"].endswith("BURST-END\n") for u in running), [u["output"][-40:] for u in running]
+    return {"size": one["size"], "updates": len(running)}
+
+
+def readiness():
+    return api("/ipc/update-readiness")
+
+
+def check_background(provider, key, stream, project):
+    mark = stream.mark()
+    known = run_ids(key)
+    prompt(provider, key, "background")
+    running = wait_until(
+        lambda: next((u for u in tool_updates(stream, mark, key) if u["status"] == "running" and u["summary"] == COMMANDS["background"]), None),
+        timeout=30, message="the background shell did not show as running")
+    assert "output" not in running, running
+    blocked = readiness()
+    assert not blocked["ready"] and any("명령 1개 실행 중" in b for b in blocked["blockers"]), blocked
+    code, body = daemon_request(session_path(key) + "/background", method="POST")
+    assert code == 204, (code, body)
+    moved = time.time()
+    run = wait_run_end(key, known, 15)
+    assert time.time() - moved < 10, time.time() - moved
+    final = [u for u in tool_updates(stream, mark, key) if u["call"] == running["call"] and u["status"] != "running"]
+    assert final and final[-1]["status"] == "completed" and "background" in final[-1].get("output", "").lower(), final
+    # The command runs on: updates and unregistering wait for it.
+    still = readiness()
+    assert not still["ready"] and any("명령 1개 실행 중" in b for b in still["blockers"]), still
+    code, body = daemon_request(f"/api/projects/{project['id']}", method="DELETE")
+    assert code == 409 and "(명령 실행 중)" in body.decode(), (code, body.decode())
+    # When it ends, Native runs the session again with its result.
+    known = run_ids(key)
+    wait_run_end(key, known, 60)
+    wait_until(lambda: readiness()["ready"], timeout=30, message="readiness stayed blocked after the command ended")
+    # With nothing blocking, moving to the background does nothing.
+    before = run_ids(key)
+    code, body = daemon_request(session_path(key) + "/background", method="POST")
+    assert code == 204, (code, body)
+    time.sleep(1.5)
+    assert run_ids(key) == before and session_row(key)["status"] not in ("running", "busy"), session_row(key)
+    return {"seconds": round(time.time() - moved, 1), "blocked": [b for b in blocked["blockers"] if "명령" in b]}
+
+
+def check_compaction(provider, key, stream, fixture):
+    mark = stream.mark()
+    code, body = daemon_request(session_path(key) + "/compact", {})
+    assert code == 202, (code, body)
+    answer = json.loads(body)
+    assert answer["id"].startswith("msg_"), answer
+    row = wait_until(lambda: (r := session_row(key)) and (r.get("compaction") or {}).get("state") == "ended" and r, timeout=40, message="the compaction did not end")
+    compaction = row["compaction"]
+    assert compaction["reason"] == "manual" and 0 < compaction["started"] <= compaction["ended"], compaction
+    states = [d["compaction"]["state"] for _, _, d in stream.since(mark, "session") if d.get("key") == key and d.get("compaction")]
+    assert states[:1] == ["running"] and states[-1] == "ended", states
+    kinds = [p.get("kind") for p in timeline_parts(key)]
+    assert "compaction" in kinds, kinds
+    # Refused while a run is on; nothing reaches Native.
+    known = run_ids(key)
+    prompt(provider, key, "progress")
+    wait_until(lambda: session_row(key)["status"] in ("running", "busy"), timeout=20, message="the run did not start")
+    code, body = daemon_request(session_path(key) + "/compact", {})
+    assert code == 409 and "실행 중에는 대화를 압축할 수 없습니다." in body.decode(), (code, body.decode())
+    wait_run_end(key, known, 60)
+    assert "compaction" not in session_row(key)
+    # A summary that does not follow the template: the compaction fails.
+    with fixture.lock:
+        fixture.fail_compaction[provider["id"]] = True
+    try:
+        code, body = daemon_request(session_path(key) + "/compact", {})
+        assert code == 202, (code, body)
+        row = wait_until(lambda: (r := session_row(key)) and (r.get("compaction") or {}).get("state") == "failed" and r, timeout=60, message="the compaction did not fail")
+        failed = row["compaction"]
+        assert failed["reason"] == "manual" and "template" in failed.get("message", ""), failed
+    finally:
+        with fixture.lock:
+            fixture.fail_compaction[provider["id"]] = False
+    return {"ended": compaction["ended"] - compaction["started"], "failed": failed["message"]}
+
+
+def check_mcp(provider, stream):
+    mark = stream.mark()
+    path = f"/api/providers/{provider['id']}/mcp/live"
+    code, body = daemon_request(path, {"type": "local", "command": [sys.executable, "-I", str(MCP_FIXTURE)], "create": True}, method="PUT", timeout=60)
+    assert 200 <= code < 300, (code, body)
+    try:
+        wait_until(lambda: any(d == {"provider": provider["id"], "server": "live"} for _, _, d in stream.since(mark, "mcp")), timeout=30, message="no mcp event")
+    finally:
+        daemon_request(path, method="DELETE", timeout=60)
+    return {"events": len(stream.since(mark, "mcp"))}
+
+
+def check(provider, configs, fixture):
+    version = provider["version"]
+    caps = provider["capabilities"]
+    assert caps["compaction"] is True and caps["backgroundTools"] is True, caps
+    workspace = ROOT / f"native-{provider['id']}"
+    workspace.mkdir()
+    (workspace / "notes.txt").write_text("native live workspace\n")
+    project = api("/api/projects", {"directory": str(workspace)})
+    ws = project["workspaces"][0]["id"]
+    key = api("/api/sessions", {"provider": provider["id"], "project": project["id"], "workspace": ws, "model": "fixture/local", "agent": "build", "title": f"{version} native"})["key"]
+    native = history_test.Native(provider, configs[provider["id"]], workspace)
+    stream = Stream(key)
+    report = {"version": version}
+    try:
+        report["retry"] = check_retry(provider, key, stream)
+        report["progress"] = check_progress(provider, key, stream)
+        report["burst"] = check_burst(provider, key, stream, native, workspace)
+        report["background"] = check_background(provider, key, stream, project)
+        report["compaction"] = check_compaction(provider, key, stream, fixture)
+        report["mcp"] = check_mcp(provider, stream)
+    finally:
+        stream.close()
+    print(f"native {version}: {json.dumps(report, ensure_ascii=False)}", flush=True)
+    return project
+
+
+def browser(providers, projects):
+    sessions = []
+    for provider in providers:
+        project = projects[provider["id"]]
+        key = api("/api/sessions", {"provider": provider["id"], "project": project["id"], "workspace": project["workspaces"][0]["id"],
+                                    "model": "fixture/local", "agent": "build", "title": f"{provider['version']} 브라우저"})["key"]
+        sessions.append({"provider": provider["id"], "version": provider["version"], "key": key, "marker": f"{MARKER} {provider['id']}"})
+    env = dict(os.environ, EZ_CODE_TEST_NATIVE="1", EZ_NATIVE_LIVE=json.dumps({"sessions": sessions}))
+    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/native-live.pw.ts", "--output", str(ROOT / "playwright")],
+                   cwd=REPO, env=env, check=True)
+
+
+def main():
+    if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
+        raise SystemExit("isolated test instance with the test model control only")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as fixture:
+        fixture.lock = threading.Lock()
+        fixture.sequence = 0
+        fixture.seen = Counter()
+        fixture.fail_compaction = {}
+        configure(fixture.server_port)
+        thread = threading.Thread(target=fixture.serve_forever, daemon=True)
+        thread.start()
+        try:
+            subprocess.run([SCRIPTS / "dev", "start"], check=True)
+
+            def ready():
+                state = api("/api/state")
+                providers = state["providers"]
+                return len(providers) == 2 and all(all(p["health"].values()) and "fixture/local" in p["models"] for p in providers) and state
+
+            state = wait_until(ready, timeout=90, message="providers not ready")
+            assert FEATURES <= set(state["features"]), state["features"]
+            configs = {c["id"]: c for c in json.loads((ROOT / "providers.json").read_text())}
+            providers = sorted(state["providers"], key=lambda p: p["version"])
+            assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], [p["version"] for p in providers]
+            projects = {}
+            for provider in providers:
+                projects[provider["id"]] = check(provider, configs, fixture)
+            if os.getenv("EZ_NATIVE_SKIP_BROWSER") != "1":
+                browser(providers, projects)
+        finally:
+            fixture.shutdown()
+            thread.join()
+    print("native features: both versions passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

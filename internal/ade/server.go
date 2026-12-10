@@ -531,6 +531,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.queueRoutes(mux, lookup)
 	s.composerRoutes(mux, lookup)
 	s.managementRoutes(mux, lookup)
+	s.sessionControlRoutes(ctx, mux, lookup)
 	mux.HandleFunc("GET /api/sessions/{key}", func(w http.ResponseWriter, r *http.Request) {
 		row, p := lookup(w, r)
 		if p == nil {

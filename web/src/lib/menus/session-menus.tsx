@@ -24,10 +24,13 @@ import {
   PanelRightClose,
   ChevronsRight,
   CircleX,
+  Shrink,
 } from "lucide-react";
 import type { MenuNode } from "../../ui/menu-model";
 import type { PaneLayout } from "../pane-layout";
 import { paneOf } from "../pane-layout";
+import { SESSION_CONTROL_TERMS } from "../session-control-features";
+import type { CompactionMenuState } from "../session-controls";
 import { isLiveRunning, pendingOf } from "../session-forest";
 import type { Provider, Session } from "../types";
 import { allowedSessionActions } from "../../store/session-actions";
@@ -121,6 +124,8 @@ export interface SessionMenuState {
   forms?: number;
   /** Whole-conversation copy and export of this session (its own conversation for a sub-agent). */
   conversation?: ConversationExportState;
+  /** "대화 압축" (absent, or not offered, without the Daemon's route). */
+  compaction?: CompactionMenuState;
 }
 
 export interface SessionMenuActions {
@@ -137,11 +142,28 @@ export interface SessionMenuActions {
   setArchived: (archived: boolean) => void;
   remove: () => void;
   conversation?: ConversationExportActions;
+  /** Asks to compact the conversation (the question comes first). */
+  compact?: () => void;
 }
 
 /** The "대화 복사·내보내기" submenu when the caller supplied its state and actions. */
 function conversationGroup(state: ConversationExportState | undefined, actions: ConversationExportActions | undefined): MenuNode[] {
   return state && actions ? [conversationSubmenu(state, actions)] : [];
+}
+
+/** "대화 압축" when the Daemon offers it; disabled with the reason when it cannot run now. */
+function compactionGroup(state: CompactionMenuState | undefined, compact: (() => void) | undefined): MenuNode[] {
+  if (!state?.offered || !compact) return [];
+  return [
+    {
+      id: "compact",
+      label: SESSION_CONTROL_TERMS.compact,
+      icon: <Shrink size={ICON} />,
+      disabled: Boolean(state.reason),
+      reason: state.reason,
+      onSelect: compact,
+    },
+  ];
 }
 
 /** "열기" and where to open it beside: the pane entries shared by every session menu. */
@@ -258,6 +280,7 @@ export function buildSessionMenu(s: SessionMenuState, a: SessionMenuActions): Me
     });
   }
   items.push(...conversationGroup(s.conversation, a.conversation));
+  items.push(...compactionGroup(s.compaction, a.compact));
   items.push({ id: "copy-id", label: "세션 ID 복사", icon: <Copy size={ICON} />, onSelect: a.copyId });
   if (allowed.has("archive")) items.push(archiveEntry(s, a, block));
   if (allowed.has("delete")) {
@@ -307,6 +330,7 @@ export interface TabMenuState {
   canSplitCandidate: boolean;
   forms?: number;
   conversation?: ConversationExportState;
+  compaction?: CompactionMenuState;
 }
 
 export interface TabMenuActions {
@@ -321,6 +345,7 @@ export interface TabMenuActions {
   rename: () => void;
   reveal: () => void;
   conversation?: ConversationExportActions;
+  compact?: () => void;
 }
 
 export function buildTabMenu(t: TabMenuState, a: TabMenuActions): MenuNode[] {
@@ -359,6 +384,7 @@ export function buildTabMenu(t: TabMenuState, a: TabMenuActions): MenuNode[] {
     { id: "reveal", label: "사이드바에서 보기", icon: <Locate size={ICON} />, onSelect: a.reveal },
     "separator",
     ...conversationGroup(t.conversation, a.conversation),
+    ...compactionGroup(t.compaction, a.compact),
   );
   return items;
 }

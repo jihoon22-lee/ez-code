@@ -1,5 +1,26 @@
+import { streamBus } from "../store/app-store";
 import { api, ApiError } from "./api";
+import { createDebounce } from "./coalesce";
 import type { ImpactItem } from "./extensions";
+
+/** How long after the last `mcp` event an open list is read again. */
+export const MCP_REFRESH_MS = 300;
+
+/**
+ * Reads the list again (`refresh`) when `provider`'s MCP servers change: once,
+ * `ms` after the last `mcp` event of that Provider (a server that starts sends
+ * several). Returns the function that stops watching.
+ */
+export function watchMcpChanges(provider: string, refresh: () => void, ms = MCP_REFRESH_MS): () => void {
+  const later = createDebounce(refresh, ms);
+  const stop = streamBus.onMcp((event) => {
+    if (event.provider === provider) later.call();
+  });
+  return () => {
+    stop();
+    later.cancel();
+  };
+}
 
 export type AskImpact = (affected: ImpactItem[]) => Promise<boolean>;
 

@@ -16,7 +16,7 @@ import {
   retireOverlay,
   type PendingPrompt,
 } from "./conversation-state";
-import { createCoalescedTask, createThrottle } from "./coalesce";
+import { createCoalescedTask, createDebounce, createThrottle } from "./coalesce";
 import { groupMessagesIntoTurns } from "./turn-grouping";
 import type { Message } from "./types";
 
@@ -213,6 +213,34 @@ describe("live overlay placement", () => {
     expect(list.map((m) => m.text)).toEqual(["첫 질문", "첫 단계", "둘"]);
   });
 
+  it("shows a running shell the Daemon found before it printed anything, then its output as it grows", () => {
+    const meta = { seq: 3, run: 1 };
+    const shell = { key: "s", messageID: "a1", call: "call_probe_21", name: "bash", status: "running", summary: "sleep 45; echo bg-done" };
+    let overlay = overlayWithTool(EMPTY_OVERLAY, shell, meta);
+    let list = buildDisplayMessages([{ id: "u1", role: "user", text: "q" }], overlay, [], NO_ALIASES);
+    expect(list[1].parts).toEqual([
+      { id: "live-tool-call_probe_21", kind: "tool", call: "call_probe_21", name: "bash", status: "running", title: "sleep 45; echo bg-done", output: undefined, error: undefined },
+    ]);
+    overlay = overlayWithTool(overlay, { ...shell, output: "probe-1\n" }, { seq: 4, run: 1 });
+    overlay = overlayWithTool(overlay, { ...shell, output: "probe-1\nprobe-2\n" }, { seq: 5, run: 1 });
+    expect(overlay.tools.call_probe_21).toMatchObject({ output: "probe-1\nprobe-2\n", seq: 3 });
+    // A running report without output keeps what is shown; the final one replaces it.
+    overlay = overlayWithTool(overlay, shell, { seq: 6, run: 1 });
+    expect(overlay.tools.call_probe_21.output).toBe("probe-1\nprobe-2\n");
+    overlay = overlayWithTool(overlay, { ...shell, status: "completed", output: "Command moved to the background (shell ID: sh_1)." }, { seq: 7, run: 1 });
+    expect(overlay.tools.call_probe_21).toMatchObject({ status: "completed", output: "Command moved to the background (shell ID: sh_1)." });
+    const failed = overlayWithTool(overlay, { ...shell, status: "error", error: "exit 1" }, { seq: 8, run: 1 });
+    expect(failed.tools.call_probe_21.output).toBeUndefined();
+    // Merged into the part history already has, by its call.
+    const canonical: Message[] = [
+      { id: "u1", role: "user", text: "q" },
+      { id: "a1", role: "assistant", text: "", parts: [{ id: "prt_1", kind: "tool", call: "call_probe_21", name: "bash", status: "running", input: { command: "sleep 45; echo bg-done" } }] },
+    ];
+    list = buildDisplayMessages(canonical, overlayWithTool(EMPTY_OVERLAY, { ...shell, output: "probe-1\n" }, meta), [], NO_ALIASES);
+    expect(list[1].parts).toHaveLength(1);
+    expect(list[1].parts?.[0]).toMatchObject({ call: "call_probe_21", status: "running", output: "probe-1\n", input: { command: "sleep 45; echo bg-done" } });
+  });
+
   it("attaches live reasoning and tools to the streaming message", () => {
     let overlay = overlayWithText(EMPTY_OVERLAY, "a1", "실행", false, { seq: 3, run: 1 });
     overlay = overlayWithReasoning(overlay, "a1", "생각 중", { seq: 3, run: 1 });
@@ -373,6 +401,25 @@ describe("fetch coalescing and gap throttling", () => {
     expect(latch.gap("a2")).toBe(true);
     latch.clear();
     expect(latch.gap("a2")).toBe(true);
+  });
+
+  it("debounces: one trailing call after the last of a burst, none once cancelled", () => {
+    const fn = vi.fn();
+    const later = createDebounce(fn, 300);
+    later.call();
+    vi.advanceTimersByTime(200);
+    later.call();
+    vi.advanceTimersByTime(299);
+    expect(fn).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1000);
+    expect(fn).toHaveBeenCalledTimes(1);
+    later.call();
+    later.cancel();
+    vi.advanceTimersByTime(1000);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("collapses a burst of stream gaps into one leading and one trailing refetch", () => {

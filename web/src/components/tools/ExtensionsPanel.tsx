@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Bot, Lock, Plug, Plus, Puzzle, RefreshCw, RotateCw, Search, Sparkles, TerminalSquare } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { applySummary, matchesQuery, pluginSourceLabel, skillOriginLabel, type ApplyResult, type SkillDetail } from "../../lib/extensions";
-import { postWithConfirmation, providerPath, sendWithConfirmation } from "../../lib/extensions-api";
+import { postWithConfirmation, providerPath, sendWithConfirmation, watchMcpChanges } from "../../lib/extensions-api";
 import type { ExtensionItem, ExtensionsResponse } from "../../lib/types";
 import type { McpDefinitionView } from "../../lib/extensions";
 import { cn } from "../../lib/utils";
@@ -109,6 +109,13 @@ export function ExtensionsPanel({
     seenLifecycle.current = lifecycleKey;
     if (provider?.lifecycle === "running") void load();
   }, [lifecycleKey, provider?.lifecycle, load]);
+
+  // The Provider reports when an MCP server's status or resources change:
+  // read the list again, quietly, once a burst of reports is over.
+  useEffect(() => {
+    if (!selectedId) return;
+    return watchMcpChanges(selectedId, () => void fetchExtensions(true));
+  }, [selectedId, fetchExtensions]);
 
   // A server can still be starting after a save returns. Re-read quietly while
   // any server shows "연결 중" and the page is visible, a bounded number of

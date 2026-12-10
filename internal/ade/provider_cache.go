@@ -113,6 +113,8 @@ func (s *State) persistProvider(id string, force bool) error {
 	rows := []Session{}
 	for _, row := range s.sessions {
 		if row.Provider == id {
+			// What the stream shows lasts only as long as this process.
+			row.Retry, row.Compaction = SessionRetry{}, SessionCompaction{}
 			rows = append(rows, row)
 		}
 	}

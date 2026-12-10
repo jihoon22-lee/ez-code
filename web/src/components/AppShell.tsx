@@ -14,16 +14,16 @@ import {
   X,
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { cn, isRunningStatus } from "../lib/utils";
+import { cn } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
-import { getSessionForest } from "../lib/session-forest";
 import { claimSessionLink, listenForSessionMessages } from "../lib/session-link";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
 import { CopyDialogs } from "./CopyDialogs";
+import { CompactionConfirm } from "./SessionActivity";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useIsDesktop } from "../ui/use-is-desktop";
@@ -35,6 +35,7 @@ import { StreamBanner, StreamIndicator } from "./StreamStatus";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
 import { showTabNotification } from "../lib/tab-notification";
+import { finishedRuns } from "../lib/session-activity";
 
 const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
 const SessionWorkspace = lazy(() => import("./SessionWorkspace").then((m) => ({ default: m.SessionWorkspace })));
@@ -144,24 +145,19 @@ export function AppShell() {
   }, [attention, desktopNotifications]);
 
   useEffect(() => {
-    // A sub-agent finishing is part of its root's run: notify for roots only.
-    const forest = getSessionForest(sessions);
-    const runningNow = new Set(sessions.filter((s) => isRunningStatus(s.status) && forest.rootOf(s.key) === s.key).map((s) => s.key));
-    if (prevRunningKeysRef.current && desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      for (const key of prevRunningKeysRef.current) {
-        if (!runningNow.has(key)) {
-          const done = sessions.find((s) => s.key === key);
-          if (done) {
-            showTabNotification("ez-code 작업 완료", {
-              body: `"${done.title || done.key}" 세션의 실행이 완료되었습니다.`,
-              tag: `ez-done-${key}`,
-              data: { url: `/?session=${encodeURIComponent(key)}`, session: key },
-            });
-          }
-        }
+    // Roots only (a sub-agent finishing is part of its root's run), and not a
+    // run that only compacted the conversation on request.
+    const { running, finished } = finishedRuns(prevRunningKeysRef.current, sessions);
+    if (desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      for (const done of finished) {
+        showTabNotification("ez-code 작업 완료", {
+          body: `"${done.title || done.key}" 세션의 실행이 완료되었습니다.`,
+          tag: `ez-done-${done.key}`,
+          data: { url: `/?session=${encodeURIComponent(done.key)}`, session: done.key },
+        });
       }
     }
-    prevRunningKeysRef.current = runningNow;
+    prevRunningKeysRef.current = running;
   }, [sessions, desktopNotifications]);
 
   // Drop tabs, sub-agent views, pins and expansion of sessions that are gone,
@@ -619,6 +615,7 @@ export function AppShell() {
       </Suspense>
       <ToastHost />
       <CopyDialogs />
+      <CompactionConfirm />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -31,6 +32,26 @@ func attentionCounts(requests []AttentionRequest) map[string]Attention {
 	}
 	return counts
 }
+
+// runningShell is a Native shell command still running in a workspace.
+type runningShell struct{ provider, id, session, command, cwd string }
+
+// insideWorkspaces reports whether a directory is one of the workspaces or
+// inside one.
+func insideWorkspaces(dir string, workspaces []Workspace) bool {
+	if dir == "" {
+		return false
+	}
+	dir = filepath.Clean(dir)
+	for _, w := range workspaces {
+		root := filepath.Clean(w.Directory)
+		if dir == root || strings.HasPrefix(dir, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func executing(status string) bool {
 	return status == "running" || status == "busy" || status == "retry"
 }
@@ -82,6 +103,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var shells []runningShell
 	for _, p := range s.providerList() {
 		if c := s.control(p.ID); c != nil {
 			if !c.admission.TryRLock() {
@@ -99,14 +121,45 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, work := range workspaces {
-			if err := s.refreshScope(r.Context(), p.inWorkspace(project.ID, work), true); err != nil {
+			scope := p.inWorkspace(project.ID, work)
+			if err := s.refreshScope(r.Context(), scope, true); err != nil {
 				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
 				return
+			}
+			// A tool moved to the background runs on after its session's run.
+			if !p.supportsSessionControls() {
+				continue
+			}
+			running, err := scope.runningShells(r.Context())
+			if err != nil {
+				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
+				return
+			}
+			for _, info := range running {
+				shells = append(shells, runningShell{p.ID, str(info["id"]), shellSession(info), str(info["command"]), str(info["cwd"])})
 			}
 		}
 	}
 	s.mu.Lock()
 	var blockers []string
+	// A Native instance can list the shells of sibling worktrees or of other
+	// folders: only the commands of these workspaces block.
+	seenShells := map[string]bool{}
+	for _, shell := range shells {
+		if seenShells[shell.provider+"~"+shell.id] {
+			continue
+		}
+		seenShells[shell.provider+"~"+shell.id] = true
+		row, known := s.sessions[shell.provider+"~"+shell.session]
+		switch {
+		case shell.session != "" && known:
+			if row.Project == id && (target == "" || row.Workspace == target) {
+				blockers = append(blockers, row.Title+" (명령 실행 중)")
+			}
+		case insideWorkspaces(shell.cwd, workspaces):
+			blockers = append(blockers, "명령 실행 중: "+clippedText(shell.command, 60))
+		}
+	}
 	for key, row := range s.sessions {
 		if row.Project != id || target != "" && row.Workspace != target {
 			continue
