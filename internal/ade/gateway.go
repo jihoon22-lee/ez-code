@@ -1,21 +1,28 @@
 package ade
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"tailscale.com/client/local"
 	"time"
 )
@@ -117,6 +124,182 @@ func ReleaseContract() IPCReleaseContract {
 
 var gatewayFeatures = []string{"sse", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "extension-management"}
 
+// hashedAsset matches the files Vite emits into /assets/: a name, a dash, an
+// 8-character base64url content hash (which may itself hold "-" and "_") and
+// an extension. A new build gives changed content a new name, so such a file
+// can be cached for good; nothing else can.
+var hashedAsset = regexp.MustCompile(`^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
+
+// assetTypes fixes the Content-Type of built assets by extension, so it does
+// not depend on the host's MIME table and is known before a compressed body,
+// which cannot be sniffed, is written.
+var assetTypes = map[string]string{
+	".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json",
+	".map": "application/json", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8",
+	".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf",
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
+}
+
+// Fonts and raster images are already compressed.
+var gzipAssetTypes = map[string]bool{".js": true, ".mjs": true, ".css": true, ".svg": true, ".json": true, ".map": true, ".wasm": true, ".txt": true}
+
+const (
+	immutableAsset = "public, max-age=31536000, immutable"
+	maxGzipAsset   = 16 << 20
+)
+
+type gzipAsset struct {
+	once     sync.Once
+	size     int64
+	modified time.Time
+	data     []byte // nil when the file could not be read or does not shrink
+}
+
+// staticAssets serves the built web client. Content-hashed files under
+// /assets/ are cacheable for good and gzip-compressed once per file; every
+// other path, the index page included, keeps the Gateway's no-store.
+//
+// It is mounted only for static paths. /api/ goes straight to the reverse
+// proxy, so event streams and WebSocket upgrades never meet a wrapper.
+type staticAssets struct {
+	dist         http.Dir
+	files        http.Handler
+	mu           sync.Mutex
+	gzip         map[string]*gzipAsset
+	compressions atomic.Int64
+}
+
+func newStaticAssets(dist string) *staticAssets {
+	return &staticAssets{dist: http.Dir(dist), files: http.FileServer(http.Dir(dist)), gzip: map[string]*gzipAsset{}}
+}
+
+// noStoreErrors keeps Cache-Control on the file server's error responses,
+// which net/http strips together with the validators.
+type noStoreErrors struct{ http.ResponseWriter }
+
+func (w noStoreErrors) WriteHeader(status int) {
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w noStoreErrors) ReadFrom(r io.Reader) (int64, error) { return io.Copy(w.ResponseWriter, r) }
+
+func (w noStoreErrors) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func acceptsGzip(r *http.Request) bool {
+	for _, value := range r.Header.Values("Accept-Encoding") {
+		for _, item := range strings.Split(value, ",") {
+			coding, params, _ := strings.Cut(item, ";")
+			coding = strings.ToLower(strings.TrimSpace(coding))
+			if coding != "gzip" && coding != "x-gzip" && coding != "*" {
+				continue
+			}
+			quality := 1.0
+			for _, param := range strings.Split(params, ";") {
+				if name, raw, ok := strings.Cut(strings.TrimSpace(param), "="); ok && strings.EqualFold(strings.TrimSpace(name), "q") {
+					if parsed, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
+						quality = parsed
+					} else {
+						quality = 0
+					}
+				}
+			}
+			if quality > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// compressed returns the gzip form of a file, compressing it at most once for
+// a given size and modification time.
+func (h *staticAssets) compressed(name string, info os.FileInfo, file io.Reader) []byte {
+	if info.Size() > maxGzipAsset {
+		return nil
+	}
+	h.mu.Lock()
+	entry := h.gzip[name]
+	if entry == nil || entry.size != info.Size() || !entry.modified.Equal(info.ModTime()) {
+		entry = &gzipAsset{size: info.Size(), modified: info.ModTime()}
+		h.gzip[name] = entry
+	}
+	h.mu.Unlock()
+	entry.once.Do(func() {
+		h.compressions.Add(1)
+		raw, err := io.ReadAll(io.LimitReader(file, maxGzipAsset+1))
+		if err != nil || int64(len(raw)) != info.Size() {
+			return
+		}
+		var packed bytes.Buffer
+		writer, err := gzip.NewWriterLevel(&packed, gzip.BestCompression)
+		if err != nil {
+			return
+		}
+		if _, err = writer.Write(raw); err != nil || writer.Close() != nil {
+			return
+		}
+		if packed.Len() < len(raw) {
+			entry.data = packed.Bytes()
+		}
+	})
+	return entry.data
+}
+
+func (h *staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !hashedAsset.MatchString(r.URL.Path) {
+		h.files.ServeHTTP(noStoreErrors{w}, r)
+		return
+	}
+	file, err := h.dist.Open(r.URL.Path)
+	if err != nil {
+		// A hashed name that is gone must not be remembered as missing.
+		h.files.ServeHTTP(noStoreErrors{w}, r)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		h.files.ServeHTTP(noStoreErrors{w}, r)
+		return
+	}
+	extension := strings.ToLower(path.Ext(r.URL.Path))
+	header := w.Header()
+	header.Set("Cache-Control", immutableAsset)
+	header.Add("Vary", "Accept-Encoding")
+	if contentType := assetTypes[extension]; contentType != "" {
+		header.Set("Content-Type", contentType)
+	}
+	// A byte range addresses the file itself, so it is served uncompressed.
+	if gzipAssetTypes[extension] && r.Header.Get("Range") == "" && acceptsGzip(r) {
+		if data := h.compressed(r.URL.Path, info, file); data != nil {
+			header.Set("Content-Encoding", "gzip")
+			header.Set("Content-Length", strconv.Itoa(len(data)))
+			header.Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(data)
+			}
+			return
+		}
+	}
+	// ServeContent seeks before it reads, so a file the compressor consumed
+	// is served from its start, and it answers Range requests itself.
+	http.ServeContent(noStoreErrors{w}, r, info.Name(), info.ModTime(), file)
+}
+
+// gatewayMux routes the Gateway: /api/ to the Daemon, everything else to the
+// built web client.
+func gatewayMux(api http.Handler, dist string) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/api/", api)
+	mux.Handle("/", newStaticAssets(dist))
+	return mux
+}
+
 func checkIPC(ctx context.Context, tr *http.Transport) error {
 	client := http.Client{Transport: tr, Timeout: 8 * time.Second}
 	request, err := http.NewRequestWithContext(ctx, "GET", "http://daemon/ipc", nil)
@@ -185,9 +368,7 @@ func Gateway(ctx context.Context, dist string) error {
 			http.Error(w, "Daemon에 연결할 수 없습니다. 잠시 후 다시 시도하세요.", http.StatusBadGateway)
 		},
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/api/", proxy)
-	mux.Handle("/", http.FileServer(http.Dir(dist)))
+	mux := gatewayMux(proxy, dist)
 	loopback, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.Local))
 	if err != nil {
 		return err
