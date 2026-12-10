@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Folder, FolderPlus, GitBranch, Loader2, Server, Sparkles } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import type { Session } from "../lib/types";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { launchDraft } from "../store/draft-launch";
 import { beginPrompt, submitPrompt } from "../store/pending-prompts";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
@@ -139,74 +139,37 @@ export function DraftSessionPane() {
     const promptToSend = (initialPrompt ?? text).trim();
     setBusy(true);
     try {
-      const created = await api<Session>("/api/sessions", {
-        method: "POST",
-        body: {
+      // The session row, its variant and its run come from the Daemon; the
+      // page shows none of them ahead of it (see launchDraft).
+      await launchDraft(
+        {
+          request: api,
+          session: (key) => useAppStore.getState().sessionsByKey[key],
+          generation: () => useAppStore.getState().generation,
+          refreshState: () => useAppStore.getState().refreshState(),
+          upsertSession: (row) => useAppStore.getState().upsertSession(row),
+          beginPrompt,
+          submitPrompt,
+          openSession,
+          holdPrompt: (key, held) => useUI.getState().setDraft(key, held),
+          notify: toast,
+        },
+        {
           project: project.id,
           workspace: workspaceId,
-          provider: provider.id,
+          provider: { id: provider.id, epoch: provider.epoch },
           model,
           agent,
-          title: promptToSend ? promptToSend.slice(0, 60) : "",
+          variant,
+          prompt: promptToSend,
         },
-      });
-      const sessionObj: Session = {
-        ...created,
-        project: created.project || project.id,
-        workspace: created.workspace || workspaceId,
-        provider: created.provider || provider.id,
-        model: created.model || model,
-        agent: created.agent || agent,
-        variant: variant || created.variant,
-        title: created.title || (promptToSend ? promptToSend.slice(0, 60) : "새 세션"),
-        status: promptToSend ? "running" : created.status || "idle",
-        updated: created.updated || Date.now(),
-        attention: created.attention ?? { known: true, permissions: 0, questions: 0 },
-      };
-      useAppStore.getState().upsertSession(sessionObj);
+      );
       try {
         localStorage.setItem(
           `ez.create:${project.id}`,
           JSON.stringify({ id: provider.id, workspace: workspaceId, model, agent, variant }),
         );
       } catch { /* ignore */ }
-
-      const gen = useAppStore.getState().generation;
-      if (variant && model) {
-        await api(`/api/sessions/${encodeURIComponent(created.key)}/composer`, {
-          method: "PATCH",
-          body: {
-            project: sessionObj.project,
-            workspace: sessionObj.workspace,
-            epoch: provider.epoch,
-            generation: gen,
-            field: "model",
-            value: model,
-            variant,
-          },
-        }).catch(() => { /* ignore variant fallback */ });
-      }
-
-      if (promptToSend) {
-        // Register the instant bubble before the session opens so its pane
-        // shows the prompt instead of an empty conversation.
-        const key = beginPrompt(created.key, {
-          text: promptToSend,
-          payload: { text: promptToSend, attachments: [], references: [] },
-          parts: [],
-          steer: false,
-          command: false,
-          baselineUserIds: [],
-        });
-        openSession(created.key);
-        try {
-          await submitPrompt(key, { session: sessionObj, epoch: provider.epoch, generation: gen });
-        } catch (err) {
-          toast("프롬프트 전송 실패", "error", err instanceof ApiError ? err.message : undefined);
-        }
-      } else {
-        openSession(created.key);
-      }
       setText("");
     } catch (err) {
       toast("세션 시작 실패", "error", err instanceof ApiError ? err.message : undefined);
