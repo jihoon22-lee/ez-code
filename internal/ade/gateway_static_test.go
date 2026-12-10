@@ -79,7 +79,7 @@ func newStaticGateway(t *testing.T) *staticGateway {
 		}
 		g.api(w, r)
 	})
-	g.handler = guard.handler(gatewayMux(api, dist), true)
+	g.handler = guard.handler(gatewayMux(api, nil, dist), true)
 	return g
 }
 

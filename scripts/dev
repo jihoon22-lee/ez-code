@@ -1569,6 +1569,64 @@ def provider_control(args):
     print(args.id, json.loads(body)["lifecycle"])
 
 
+def a2a_addresses(project):
+    """The JSON-RPC endpoint and Agent Card addresses of a Project, on the
+    loopback port and, when configured, on the tailnet name."""
+    path = "/a2a/" + quote(project, safe="")
+    try:
+        cfg = read("access.json")
+    except FileNotFoundError:
+        cfg = {}
+    bases = []
+    if cfg.get("Local"):
+        bases.append(("loopback", f"http://127.0.0.1:{cfg['Local']}"))
+    if cfg.get("Public") and cfg.get("DNS"):
+        port = "" if cfg["Public"] == 443 else f":{cfg['Public']}"
+        bases.append(("tailnet", f"https://{cfg['DNS']}{port}"))
+    return [(name, base + path, base + path + "/.well-known/agent-card.json") for name, base in bases]
+
+
+def a2a_control(args):
+    """Turn the experimental read-only A2A endpoint on or off for one
+    Project, or list where it is on. Only this command does it: the browser
+    has no way to. The token is printed once, by enable, and never again."""
+    if args.action == "status":
+        projects = daemon_json("/ipc/a2a", timeout=10)["projects"]
+        if not projects:
+            print("A2A is off for every Project")
+            return
+        for item in projects:
+            created = datetime.datetime.fromtimestamp(item["created"] / 1000, datetime.timezone.utc)
+            print(f"{item['id']}\t{item['name']}\tenabled {created.isoformat(timespec='seconds')}")
+        return
+    path = "/ipc/a2a/" + quote(args.project, safe="")
+    if args.action == "disable":
+        status, body = daemon_request(path, method="DELETE", timeout=10)
+        if status == 404:
+            raise RuntimeError(f"Project {args.project!r} is not registered")
+        if status != 204:
+            raise RuntimeError(f"A2A disable returned HTTP {status}: {body.decode(errors='replace').strip()}")
+        print(f"A2A off for Project {args.project}; its token no longer works")
+        return
+    status, body = daemon_request(path, {}, timeout=10)
+    if status == 404:
+        raise RuntimeError(f"Project {args.project!r} is not registered. See the Project IDs with scripts/dev a2a status or in /api/state.")
+    if status != 200:
+        raise RuntimeError(f"A2A enable returned HTTP {status}: {body.decode(errors='replace').strip()}")
+    answer = json.loads(body)
+    # One labelled line each, so a script can read them back.
+    print(f"project: {answer['project']} ({answer['name']})")
+    print(f"token: {answer['token']}")
+    for name, endpoint, card in a2a_addresses(answer["project"]):
+        print(f"endpoint ({name}): {endpoint}")
+        print(f"agent-card ({name}): {card}")
+    print(
+        "The token is shown only this once; enabling again replaces it. Clients send "
+        "'Authorization: Bearer <token>' and 'A2A-Version: 1.0'.",
+        file=sys.stderr,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1603,6 +1661,11 @@ def main():
             operation.add_argument(
                 "--confirm", metavar="TOKEN", help="accept the listed interruptions"
             )
+    a2a = commands.add_parser("a2a", help="experimental read-only A2A endpoint per Project (off by default)")
+    a2a_actions = a2a.add_subparsers(dest="action", required=True)
+    a2a_actions.add_parser("enable", help="turn it on, or issue a new token; prints the token once").add_argument("project", metavar="PROJECT_ID")
+    a2a_actions.add_parser("disable", help="turn it off; the token stops working").add_argument("project", metavar="PROJECT_ID")
+    a2a_actions.add_parser("status", help="list the Projects where it is on (never a token)")
     repair = commands.add_parser("worktree-repair", help="verify a legacy worktree source branch")
     repair.add_argument("workspace", help="registered source workspace ID")
     repair.add_argument("worktree", help="managed worktree ID")
@@ -1683,6 +1746,9 @@ def main():
         if not info["ready"]:
             parser.exit(1, "업데이트 대기 · " + ", ".join(info["blockers"]) + "\n")
         print("Daemon 업데이트 가능")
+        return
+    if command == "a2a":
+        a2a_control(args)
         return
     if command == "sample-projects":
         if not owned("daemon"):

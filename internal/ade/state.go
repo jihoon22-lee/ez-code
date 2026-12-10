@@ -141,6 +141,8 @@ type State struct {
 	toolNames map[string]string
 	// startedAt is when this Daemon process began serving, in ms.
 	startedAt int64
+	// a2a serves the experimental read-only A2A endpoint (see a2a.go).
+	a2a *a2aService
 }
 
 func newState() *State {
@@ -152,6 +154,7 @@ func newState() *State {
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
+	s.a2a = newA2AService()
 	return s
 }
 func (s *State) projectLock(id string) *sync.RWMutex {

@@ -49,8 +49,9 @@ func otlpDouble(key string, value float64) otlpAttribute {
 }
 
 const (
-	otlpSpanKindClient  = 3
-	otlpStatusCodeError = 2
+	otlpSpanKindInternal = 1
+	otlpSpanKindClient   = 3
+	otlpStatusCodeError  = 2
 )
 
 type otlpStatus struct {

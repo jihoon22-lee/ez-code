@@ -199,6 +199,11 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
+	// Additive and outside migrate: user_version stays where v0.7.1 reads it.
+	if err = initA2ATokens(db); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
 	// Ensure performance indexes exist without bumping PRAGMA user_version (keeps rollback compatibility).
 	_, _ = db.Exec(`
 		CREATE INDEX IF NOT EXISTS idx_workspaces_project ON workspaces(project);
@@ -530,6 +535,10 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 				return err
 			}
 		}
+	}
+	// An A2A token never outlives its Project, and does not hold it back.
+	if _, err = tx.Exec("DELETE FROM a2a_tokens WHERE project=?", id); err != nil {
+		return err
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {
 		return err

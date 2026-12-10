@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -115,6 +117,58 @@ func lastUserText(messages []obj) string {
 	return ""
 }
 
+// fixtureReadMarker asks the test-control model to call Native's read tool
+// on the absolute path that follows it, once per user message (the usage
+// harness's OpenTelemetry tool span).
+const fixtureReadMarker = "[ez-code fixture: read file] "
+
+// fixtureToolCall reports the path to read when the latest user message asks
+// for it, read is offered and no tool result has answered it yet.
+func fixtureToolCall(messages []obj, tools []obj) (string, bool) {
+	path, ok := strings.CutPrefix(lastUserText(messages), fixtureReadMarker)
+	if !ok || !filepath.IsAbs(path) {
+		return "", false
+	}
+	last := -1
+	for i, message := range messages {
+		if str(message["role"]) == "user" {
+			last = i
+		}
+	}
+	for _, message := range messages[last+1:] {
+		if str(message["role"]) == "tool" {
+			return "", false
+		}
+	}
+	for _, tool := range tools {
+		if str(object(tool["function"])["name"]) == "read" {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// streamFixtureToolCall answers with one read call and the fixture usage.
+func streamFixtureToolCall(w http.ResponseWriter, path string) {
+	id := "chatcmpl-" + token()[:12]
+	arguments, _ := json.Marshal(obj{"path": path})
+	w.Header().Set("Content-Type", "text/event-stream")
+	flush := w.(http.Flusher)
+	emit := func(chunk obj) {
+		chunk["id"], chunk["object"], chunk["created"], chunk["model"] = id, "chat.completion.chunk", time.Now().Unix(), "demo"
+		b, _ := json.Marshal(chunk)
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		flush.Flush()
+	}
+	emit(obj{"choices": []obj{{"index": 0, "delta": obj{"role": "assistant"}, "finish_reason": nil}}})
+	call := obj{"index": 0, "id": "call_ezfixture_" + token()[:12], "type": "function", "function": obj{"name": "read", "arguments": string(arguments)}}
+	emit(obj{"choices": []obj{{"index": 0, "delta": obj{"tool_calls": []obj{call}}, "finish_reason": nil}}})
+	emit(obj{"choices": []obj{{"index": 0, "delta": obj{}, "finish_reason": "tool_calls"}}})
+	emit(obj{"choices": []obj{}, "usage": fixtureUsage})
+	fmt.Fprint(w, "data: [DONE]\n\n")
+	flush.Flush()
+}
+
 // fixtureUsage is the OpenAI-style usage the test-control model reports for
 // every streamed reply (prompt tokens include the cached ones).
 var fixtureUsage = obj{
@@ -135,6 +189,7 @@ func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarri
 		var input struct {
 			Stream   bool  `json:"stream"`
 			Messages []obj `json:"messages"`
+			Tools    []obj `json:"tools"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&input) != nil {
 			http.Error(w, "bad request", 400)
@@ -158,6 +213,10 @@ func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarri
 				if barrier.wait(r.Context()) != nil {
 					return
 				}
+			}
+			if path, ok := fixtureToolCall(input.Messages, input.Tools); ok && input.Stream {
+				streamFixtureToolCall(w, path)
+				return
 			}
 		}
 		reply := []string{"데모 작업을 시작했습니다. ", "두 Provider는 독립된 환경에서 실행됩니다. ", "현재 세션의 이벤트를 수집하고 있습니다. ", "Gateway 연결이 끊겨도 작업은 계속됩니다. ", "로컬 모델 응답을 완료했습니다."}

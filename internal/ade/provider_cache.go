@@ -1,11 +1,13 @@
 package ade
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
 	"strings"
+	"time"
 )
 
 // The native conversation remains in OpenCode. Only the user's intent and the
@@ -133,6 +135,13 @@ func (s *State) persistProvider(id string, force bool) error {
 	}
 	s.mu.Unlock()
 	err := s.writeProviderCache(id, p.Profile, seen, rows, changes)
+	if err == nil && s.telemetry != nil {
+		// Tool calls that ended are queued for the export before the tracker
+		// can evict them; nothing is queued while the export is off.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		s.telemetry.queueTools(ctx, changes)
+		cancel()
+	}
 	if err != nil {
 		s.mu.Lock()
 		for key := range changes {
