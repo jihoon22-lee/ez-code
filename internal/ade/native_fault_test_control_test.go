@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -93,6 +94,22 @@ func TestNativeFaultModes(t *testing.T) {
 		response, body, err := faultDo(t, faultClient(c, "p"), "POST", u.URL+"/api/session")
 		if err != nil || response.StatusCode != 503 || body != `{"error":"fixture fault"}` || u.calls.Load() != 1 {
 			t.Fatalf("%v %v %q calls=%d", response, err, body, u.calls.Load())
+		}
+	})
+	t.Run("own body", func(t *testing.T) {
+		u := newFaultUpstream(t, nil)
+		c := &nativeFaultControl{}
+		const answer = `{"error":{"message":"made up by the harness"}}`
+		armFault(t, c, `{"provider":"p","method":"POST","path":"^/api/session$","mode":"reject","status":500,"body":`+strconv.Quote(answer)+`,"count":2}`)
+		armFault(t, c, `{"provider":"q","method":"POST","path":"^/api/session$","mode":"replace","status":500,"body":`+strconv.Quote(answer)+`}`)
+		for _, provider := range []string{"p", "q"} {
+			response, body, err := faultDo(t, faultClient(c, provider), "POST", u.URL+"/api/session")
+			if err != nil || response.StatusCode != 500 || body != answer {
+				t.Fatalf("%s: %v %v %q", provider, response, err, body)
+			}
+		}
+		if u.calls.Load() != 1 {
+			t.Fatalf("calls=%d", u.calls.Load())
 		}
 	})
 	t.Run("lose", func(t *testing.T) {
@@ -232,6 +249,9 @@ func TestNativeFaultArmValidation(t *testing.T) {
 		`{"provider":"p","method":"POST","path":"x","mode":"delay","delayMs":120001}`,
 		`{"provider":"p","method":"POST","path":"x","mode":"reject","delayMs":10}`,
 		`{"provider":"p","method":"POST","path":"x","mode":"reject","extra":1}`,
+		`{"provider":"p","method":"POST","path":"x","mode":"lose","body":"{}"}`,
+		`{"provider":"p","method":"POST","path":"x","mode":"delay","delayMs":5,"body":"{}"}`,
+		`{"provider":"p","method":"POST","path":"x","mode":"reject","body":"` + strings.Repeat("x", 4097) + `"}`,
 		`not json`,
 	} {
 		w := httptest.NewRecorder()

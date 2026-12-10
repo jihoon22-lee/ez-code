@@ -113,7 +113,7 @@ const ipcVersion = 1
 
 // Keep legacy compatibility capability tokens in daemonFeatures so rolling upgrades
 // from v0.4.x / v0.5.x gateways succeed before gateway v0.6.0 activates.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -337,6 +337,48 @@ func CheckIPC(ctx context.Context) error {
 	defer tr.CloseIdleConnections()
 	return checkIPC(ctx, tr)
 }
+
+// daemonUnreachable limits the Gateway's "Daemon unreachable" events to one
+// every 10 s: while the Daemon restarts, every open screen retries at once.
+// The time is compared on the monotonic clock, which a clock change does
+// not move.
+var daemonUnreachable struct {
+	sync.Mutex
+	last time.Time
+}
+
+// gatewayMethods are the methods named in the event; another method a page
+// sent is written as OTHER, since its name is the page's text.
+var gatewayMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
+
+func noteDaemonUnreachable(r *http.Request) {
+	now := time.Now()
+	daemonUnreachable.Lock()
+	if !daemonUnreachable.last.IsZero() && now.Sub(daemonUnreachable.last) < 10*time.Second {
+		daemonUnreachable.Unlock()
+		return
+	}
+	daemonUnreachable.last = now
+	daemonUnreachable.Unlock()
+	// The first segment after /api only: later ones are IDs.
+	area := "/api"
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/api/"); ok {
+		if word, _, _ := strings.Cut(rest, "/"); nativeRouteWords[word] || gatewayAreas[word] {
+			area += "/" + word
+		}
+	}
+	method := r.Method
+	if !gatewayMethods[method] {
+		method = "OTHER"
+	}
+	logEvent(diagEvent{At: now.UnixMilli(), Level: "warn", Code: "gateway.daemon", Status: http.StatusBadGateway,
+		Message: "Daemon에 연결하지 못했습니다 (" + method + " " + area + ")."})
+}
+
+// gatewayAreas are the first words of the Daemon's browser API.
+var gatewayAreas = map[string]bool{"state": true, "events": true, "projects": true, "workspaces": true, "sessions": true,
+	"providers": true, "attention": true, "usage": true, "search": true, "diagnostics": true, "telemetry": true, "terminals": true}
+
 func Gateway(ctx context.Context, dist string) error {
 	if err := prepareInstanceRoot(); err != nil {
 		return err
@@ -368,6 +410,7 @@ func Gateway(ctx context.Context, dist string) error {
 			if r.Context().Err() != nil {
 				return
 			}
+			noteDaemonUnreachable(r)
 			http.Error(w, "Daemon에 연결할 수 없습니다. 잠시 후 다시 시도하세요.", http.StatusBadGateway)
 		},
 	}
@@ -377,7 +420,12 @@ func Gateway(ctx context.Context, dist string) error {
 		return err
 	}
 	defer loopback.Close()
-	startCrashRecord()
+	// After the root was checked and the Gateway owns its port, as the
+	// Daemon does after taking its lock.
+	go KeepRoleLogSmall(ctx, "gateway")
+	if startCrashRecord() {
+		logEvent(diagEvent{At: time.Now().UnixMilli(), Level: "error", Code: "gateway.crashed", Message: "이전 Gateway가 비정상 종료됐습니다. 기록: gateway-crash.log.1"})
+	}
 	var listeners []net.Listener
 	if cfg.Public != 0 {
 		listeners, err = tailnetListeners(cfg.Public)
@@ -401,6 +449,11 @@ func Gateway(ctx context.Context, dist string) error {
 	defer z.Close()
 	fail := make(chan error, 1+len(listeners))
 	go func() { fail <- a.Serve(loopback) }()
+	started := fmt.Sprintf("Gateway가 시작됐습니다 (localhost:%d)", cfg.Local)
+	if cfg.Public != 0 {
+		started = fmt.Sprintf("Gateway가 시작됐습니다 (localhost:%d, tailnet:%d)", cfg.Local, cfg.Public)
+	}
+	logEvent(diagEvent{At: time.Now().UnixMilli(), Level: "info", Code: "gateway.started", Message: started})
 	config := tailnetTLS(ts, cfg.DNS)
 	for _, l := range listeners {
 		go func() { fail <- z.Serve(tls.NewListener(l, config)) }()

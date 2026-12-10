@@ -28,10 +28,22 @@ import (
 )
 
 type nativeHTTPError struct {
+	provider     string
 	method, path string
 	status       int
 	detail       string
 }
+
+// nativeTransportError is a Native request that got no answer. It names the
+// Provider and the path without its query, which can carry a directory.
+type nativeTransportError struct {
+	provider, method, path string
+	err                    *url.Error
+}
+
+func (e *nativeTransportError) Error() string { return e.err.Error() }
+func (e *nativeTransportError) Unwrap() error { return e.err }
+func (e *nativeTransportError) timeout() bool { return e.err.Timeout() }
 
 func (e *nativeHTTPError) Error() string {
 	if e.detail != "" {
@@ -139,14 +151,14 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		var transport *url.Error
 		if errors.As(err, &transport) {
 			// The request query can carry a registered directory or a cursor.
-			return nil, &url.Error{Op: transport.Op, URL: endpoint, Err: transport.Err}
+			return nil, &nativeTransportError{p.ID, method, endpoint, &url.Error{Op: transport.Op, URL: endpoint, Err: transport.Err}}
 		}
 		return nil, err
 	}
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 		r.Body.Close()
-		return nil, &nativeHTTPError{method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
+		return nil, &nativeHTTPError{p.ID, method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
 	}
 	return r, nil
 }

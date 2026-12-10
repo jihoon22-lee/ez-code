@@ -466,6 +466,7 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 				continue
 			}
 			log.Printf("prompt receipt %s: Native answers but not about this message; left uncertain", rec.ID)
+			s.note("warn", "receipt.unconfirmed", diagEvent{Provider: p.ID, Session: row.Key, Message: "보낸 프롬프트가 Native에 도착했는지 확인하지 못했습니다."})
 		case absent < pace.need:
 			cancel()
 			continue
@@ -477,6 +478,7 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 			}
 			if rec.Status == "rejected" {
 				log.Printf("prompt receipt %s: Native answered that it does not have the message; closed as rejected", rec.ID)
+				s.note("warn", "receipt.rejected", diagEvent{Provider: p.ID, Session: row.Key, Message: "Native에 없는 프롬프트를 전달되지 않은 것으로 닫았습니다."})
 			}
 		default:
 			cancel()
@@ -630,6 +632,7 @@ func (s *State) settleStaleReceipts(p *Provider) {
 		if sight == receiptAbsent && !executing(active[t.session]) && !current(t.rec.ID) {
 			if t.rec.settle(look, db, "rejected") == nil && t.rec.Status == "rejected" {
 				log.Printf("prompt receipt %s: left by an earlier Native process and absent from the history; closed as rejected", t.rec.ID)
+				s.note("warn", "receipt.rejected", diagEvent{Provider: p.ID, Session: p.ID + "~" + t.session, Message: "이전 Native 프로세스가 받지 못한 프롬프트를 전달되지 않은 것으로 닫았습니다."})
 			}
 		}
 		done()
@@ -731,6 +734,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		message = "" // a command does not carry the ID
 	} else if !rec.inboxMatch(row.Native, object(p.unwrap(value))) {
 		log.Printf("prompt receipt %s: Native took the prompt without showing the message it made", rec.ID)
+		s.note("info", "receipt.unshown", diagEvent{Provider: p.ID, Session: row.Key, Message: "Native가 프롬프트를 받았지만 만든 메시지를 보여 주지 않았습니다."})
 	}
 	go s.endSubmittingOnceIdle(&followed, row, message, turn)
 	err = rec.settle(ctx, db, "accepted")

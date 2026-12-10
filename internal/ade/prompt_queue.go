@@ -491,6 +491,7 @@ func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provid
 		// Definite: this ID or input can never be sent as it is.
 		_, _ = db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
 		s.queueUnavailable.Delete(queueStall(q.ID))
+		s.note("warn", "queue.blocked", diagEvent{Session: q.Session, Message: "Native가 받을 수 없는 프롬프트라 대기열에서 멈췄습니다."})
 	case err != nil:
 		s.releaseQueueClaim(ctx, db, q)
 	default:
@@ -545,6 +546,9 @@ func (s *State) stallQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 	}
 	if next != q.State {
 		_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state=?,revision=revision+1 WHERE id=? AND state=? AND revision=?", next, q.ID, q.State, q.Revision)
+		if next == "blocked" {
+			s.note("warn", "queue.blocked", diagEvent{Session: q.Session, Message: fmt.Sprintf("%s 동안 보내지 못해 대기열의 프롬프트를 멈췄습니다.", queueStallGrace)})
+		}
 	}
 	if next == "blocked" {
 		s.queueUnavailable.Delete(queueStall(q.ID))
@@ -608,6 +612,7 @@ func (s *State) recoverQueueItem(ctx context.Context, db *sql.DB, p *Provider, r
 func (s *State) blockQueueItem(ctx context.Context, db *sql.DB, q queueItem) {
 	_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state=?", q.ID, q.State)
 	s.queueUnavailable.Delete(queueStall(q.ID))
+	s.note("warn", "queue.blocked", diagEvent{Session: q.Session, Message: "대기열의 프롬프트를 보낼 수 없어 멈췄습니다."})
 }
 
 // holdOrBlockQueueItem handles a waiting item whose session's model or agent
@@ -639,6 +644,7 @@ func (s *State) holdOrBlockQueueItem(ctx context.Context, db *sql.DB, p *Provide
 	}
 	s.queueUnavailable.Delete(q.ID)
 	_, _ = db.ExecContext(ctx, "UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='waiting' AND revision=?", q.ID, q.Revision)
+	s.note("warn", "queue.blocked", diagEvent{Provider: p.ID, Session: q.Session, Message: "세션의 모델 또는 Agent를 Provider가 더 이상 제공하지 않아 대기열의 프롬프트를 멈췄습니다."})
 	s.notifyQueue()
 }
 

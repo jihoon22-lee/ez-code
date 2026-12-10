@@ -443,9 +443,9 @@ func TestCrashRecordKeepsOneEarlierCrash(t *testing.T) {
 	if err := os.WriteFile(name, []byte("previous crash"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	file, err := openCrashRecord(root, "daemon")
-	if err != nil {
-		t.Fatal(err)
+	file, rotated, err := openCrashRecord(root, "daemon")
+	if err != nil || !rotated {
+		t.Fatal(rotated, err)
 	}
 	defer file.Close()
 	if b, _ := os.ReadFile(name + ".1"); string(b) != "previous crash" {
@@ -460,9 +460,9 @@ func TestCrashRecordKeepsOneEarlierCrash(t *testing.T) {
 
 	// An empty record is no crash: the earlier one stays.
 	os.Truncate(name, 0)
-	again, err := openCrashRecord(root, "daemon")
-	if err != nil {
-		t.Fatal(err)
+	again, rotated, err := openCrashRecord(root, "daemon")
+	if err != nil || rotated {
+		t.Fatal(rotated, err)
 	}
 	again.Close()
 	if b, _ := os.ReadFile(name + ".1"); string(b) != "previous crash" {
@@ -478,7 +478,7 @@ func TestCrashRecordKeepsOneEarlierCrash(t *testing.T) {
 	if err := os.Symlink(outside, name); err != nil {
 		t.Fatal(err)
 	}
-	linked, err := openCrashRecord(root, "gateway")
+	linked, _, err := openCrashRecord(root, "gateway")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func TestCrashRecordKeepsOneEarlierCrash(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "gateway-crash.log")); err != nil {
 		t.Fatal(err)
 	}
-	if linked, err = openCrashRecord(root, "daemon"); err == nil {
+	if linked, _, err = openCrashRecord(root, "daemon"); err == nil {
 		linked.WriteString("x")
 		linked.Close()
 	}

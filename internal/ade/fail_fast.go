@@ -73,14 +73,16 @@ func RecordCrashes(role string) { crashRole = role }
 // errors into it. It runs only after the role owns the instance (the Daemon
 // after daemon.lock, the Gateway after its listener), so a refused second
 // start never rotates the running process's record.
-func startCrashRecord() {
+//
+// It reports whether the last run left a record, now <role>-crash.log.1.
+func startCrashRecord() (crashed bool) {
 	if crashRole == "" {
-		return
+		return false
 	}
-	file, err := openCrashRecord(Root(), crashRole)
+	file, crashed, err := openCrashRecord(Root(), crashRole)
 	if err != nil {
 		log.Printf("crash record unavailable, fatal errors go to this log only: %v", err)
-		return
+		return false
 	}
 	// daemon.log is rotated at the next start, so a crash loop can lose the
 	// stack; this file keeps it outside that rotation.
@@ -90,39 +92,41 @@ func startCrashRecord() {
 	crashRecord.Lock()
 	crashRecord.file = file
 	crashRecord.Unlock()
+	return crashed
 }
 
 // openCrashRecord starts a fresh <role>-crash.log in root. A non-empty record
 // from the last run becomes <role>-crash.log.1, replacing an older one, so
 // one earlier crash survives a restart loop that crashes again at once.
-func openCrashRecord(root, role string) (*os.File, error) {
+func openCrashRecord(root, role string) (file *os.File, rotated bool, err error) {
 	name := filepath.Join(root, role+"-crash.log")
 	info, err := os.Lstat(name)
 	switch {
 	case err == nil && info.Mode().IsRegular():
 		if info.Size() > 0 {
 			if err := os.Rename(name, name+".1"); err != nil {
-				return nil, err
+				return nil, false, err
 			}
+			rotated = true
 		}
 	case err == nil:
 		// Anything but a plain file (a planted link) is removed rather than
 		// followed, so the record never lands outside the instance root.
 		if err := os.Remove(name); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	case !errors.Is(err, fs.ErrNotExist):
-		return nil, err
+		return nil, false, err
 	}
-	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	file, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := file.Chmod(0o600); err != nil {
 		file.Close()
-		return nil, err
+		return nil, false, err
 	}
-	return file, nil
+	return file, rotated, nil
 }
 
 // recordFatal writes a crash record, with every goroutine's stack, to the
