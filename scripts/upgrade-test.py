@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, wait_until
 from instance import daemon_json as api
-from release import verify
+from release import KEPT_BACKUPS, verify
 
 REPLY = "완료했습니다."
 
@@ -105,6 +105,11 @@ def registry():
             conn.execute("PRAGMA user_version").fetchone()[0],
             conn.execute("SELECT id, directory FROM workspaces ORDER BY id").fetchall(),
         )
+
+
+def status(control):
+    # A notice about an interrupted switch may follow the JSON document.
+    return json.JSONDecoder().raw_decode(run(control, "release", "status"))[0]
 
 
 def main():
@@ -211,6 +216,14 @@ def main():
             assert registry()[1] == left_by_previous[1]
 
         inspect()
+        report = status(new_control)
+        assert all(
+            report[role]["current"] == new
+            and report[role]["previous"] == old
+            and report[role]["rollbackAvailable"] is True
+            and "rollbackBlocked" not in report[role]
+            for role in ("daemon", "gateway")
+        ), report
 
         # Nothing was recorded since the switch, so both roles can go back.
         run(new_control, "release", "rollback", "gateway")
@@ -239,6 +252,15 @@ def main():
         )
         run(new_control, "release", "rollback", "daemon", fail="Newer activity")
         assert running_release("daemon") == new
+        report = status(new_control)
+        assert report["daemon"]["rollbackAvailable"] is False
+        assert "Newer activity" in report["daemon"]["rollbackBlocked"], report
+        assert report["gateway"]["rollbackAvailable"] is True
+        # Three Daemon switches left three registry copies; none was needed
+        # beyond the one the current rollback receipt names.
+        receipt = json.loads((ROOT / "release-daemon.json").read_text())["rollback"]
+        copies = sorted(item.name for item in (ROOT / "release-backups").iterdir())
+        assert receipt["backup"] in copies and len(copies) <= KEPT_BACKUPS + 1, copies
         print(
             f"{old} -> {new}: sessions, timelines and checkpoints of the published "
             "release survived activation, rollback and reactivation.",
