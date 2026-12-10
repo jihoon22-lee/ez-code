@@ -70,14 +70,15 @@ func TestM1PairRateLimitBlocksExcessiveAttempts(t *testing.T) {
 	b := &browserSessions{root: t.TempDir()}
 	now := time.Now()
 	for i := range 10 {
-		if !b.allowPairAttempt("127.0.0.1:43210", now.Add(time.Duration(i)*time.Millisecond)) {
+		if b.pairLimited("127.0.0.1:43210", now.Add(time.Duration(i)*time.Millisecond)) {
 			t.Fatalf("attempt %d should be allowed", i+1)
 		}
+		b.recordPairFailure("127.0.0.1:43210", now.Add(time.Duration(i)*time.Millisecond))
 	}
-	if b.allowPairAttempt("127.0.0.1:43210", now.Add(time.Second)) {
+	if !b.pairLimited("127.0.0.1:43210", now.Add(time.Second)) {
 		t.Fatal("11th attempt within 1 minute should be rate-limited")
 	}
-	if !b.allowPairAttempt("127.0.0.1:43210", now.Add(61*time.Second)) {
+	if b.pairLimited("127.0.0.1:43210", now.Add(61*time.Second)) {
 		t.Fatal("attempt after 1 minute window should succeed")
 	}
 }

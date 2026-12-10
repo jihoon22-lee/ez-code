@@ -187,7 +187,7 @@ make start
 |---|---|
 | `make restart` | Gateway만 다시 시작 |
 | `./scripts/dev provider list` | Provider ID, 상태 및 관측 결과 확인 |
-| `./scripts/dev provider start provider-v1` | 지정한 Provider 시작. 같은 형식으로 `restart`, `stop` 지원 |
+| `./scripts/dev provider start provider-v2` | 지정한 Provider 시작. 같은 형식으로 `restart`, `stop` 지원 |
 | `make stop` | Gateway 종료. 진행 중인 작업은 Daemon에서 계속 실행 |
 | `./scripts/dev stop-daemon` | Daemon과 해당 프로세스가 시작한 Provider 종료 |
 | `make stop-all` | Gateway, Daemon, 개발 Provider 종료 |
@@ -213,7 +213,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 - 다른 모델 구성을 사용하려면 해당 항목의 `nativeConfig`에 전용 프로필의 `config/` 아래 파일명을 지정하고 그 Provider를 재시작합니다. 파일은 해당 OpenCode 버전의 Native 설정 형식을 사용합니다. 앱은 V1의 연결된 모델과 V2의 활성 모델, 사용 가능한 기본 Agent 모드를 읽습니다. 설정·인증 파일은 전용 프로필에서 직접 관리합니다.
 - 화면이나 API로 지정하는 `nativeConfig`는 그 Provider 프로필의 `config/` 안에 있는 파일이거나, 인스턴스 폴더 밖에 있는 `.json`·`.jsonc` 일반 파일의 절대 경로여야 합니다. 심볼릭 링크와 그 밖의 파일은 거부합니다. `scripts/setup-dev-providers.py --config`로 이미 등록한 경로는 그대로 사용합니다.
 - Daemon과 Native 서버는 `scripts/dev`를 실행한 셸의 umask로 작업 트리의 파일을 만듭니다. 인스턴스 루트(`0700`)와 그 안의 DB·소켓·로그는 umask와 무관하게 소유자 전용입니다. 다른 값을 쓰려면 `EZ_CODE_USER_UMASK`(8진수, 예: `027`)를 지정합니다. `EZ_CODE_INSTANCE_ROOT`는 절대 경로여야 하며 상대 경로는 시작을 거부합니다.
-- Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 IP 주소에서만 수신합니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
+- Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 Tailscale 주소에서만 수신하고, 그 인터페이스에 주소가 없으면 켜져 있는 다른 인터페이스의 Tailscale 주소(100.64.0.0/10, fd7a:115c:a1e0::/48)에서 수신합니다. 그 밖의 주소에는 바인딩하지 않습니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
 - Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
 
 실행 상태와 이후 범위는 [로드맵](ROADMAP.md)에 기록합니다. 버전별 API 계약의 근거는 [OpenCode V1 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json), [V2 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json), [A2UI 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)입니다.

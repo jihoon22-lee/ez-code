@@ -1,0 +1,421 @@
+"""Rehearse release recovery and launcher start-up against stand-in processes.
+
+Nothing here starts a Daemon, a Gateway or a Provider: the launcher's process
+functions and the Daemon's IPC answers are replaced, and every file lives in a
+temporary directory.
+"""
+import contextlib
+import fcntl
+import io
+import json
+import os
+import runpy
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).parent))
+import release
+
+IPC = {"version": 1, "provides": ["a", "b"]}
+# The stand-in Providers never become ready; do not wait a minute for them.
+release.READY_WAIT = 0.3
+
+
+class Instance:
+    """The parts of scripts/dev that recovery uses, and one stand-in Daemon."""
+
+    def __init__(self, root):
+        self.root = root
+        self.exe = root / "build/ez-code"
+        self.daemon = None  # {"version", "frozen", "watermark", "pid"}
+        self.ready = False  # Providers never become ready in these rehearsals.
+        self.events = []
+        self.next_pid = 100
+        self.features = IPC["provides"]
+
+    def role_paths(self, role, version=release.SELECTED):
+        if version is None:
+            return self.exe, self.root / "build/web"
+        return self.root / "releases" / version / "ez-code", self.root / "web"
+
+    def owned(self, role):
+        return self.daemon["pid"] if role == "daemon" and self.daemon else None
+
+    def read(self, name):
+        assert name == "daemon.pid" and self.daemon
+        return {"exe": str(self.role_paths("daemon", self.daemon["version"])[0])}
+
+    def access(self):
+        return {"Local": 1, "Public": 0}
+
+    def stop(self, role):
+        self.events.append(("stop", self.daemon and self.daemon["version"]))
+        self.daemon = None
+
+    def start(self, role, cfg, *, hold=None, version=release.SELECTED):
+        assert role == "daemon" and self.daemon is None
+        self.next_pid += 1
+        self.events.append(("start", version, hold is not None))
+        self.daemon = {
+            "version": version,
+            "frozen": hold is not None,
+            "watermark": 7,
+            "pid": self.next_pid,
+            "token": hold,
+        }
+
+    # The Daemon's side of the IPC.
+    def json(self, path, body=None, **_):
+        if self.daemon is None:
+            raise ConnectionRefusedError("no Daemon")
+        if path == "/ipc":
+            return {
+                "pid": self.daemon["pid"],
+                "version": IPC["version"],
+                "features": self.features,
+                "epoch": "e",
+            }
+        if path == "/ipc/update/admission":
+            return {
+                "frozen": self.daemon["frozen"],
+                "watermark": self.daemon["watermark"],
+            }
+        if path == "/ipc/update-readiness":
+            return {"ready": self.ready, "blockers": ["provider 실행 상태 확인 필요"]}
+        raise AssertionError(path)
+
+    def request(self, path, body=None, **_):
+        assert path == "/ipc/update/admission" and self.daemon
+        if body["token"] != self.daemon["token"]:
+            return 409, b""
+        self.daemon["frozen"] = body["action"] == "freeze"
+        self.events.append((body["action"],))
+        return 204, b""
+
+
+def registry(path, marker):
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS marker(value TEXT)")
+        db.execute("DELETE FROM marker")
+        db.execute("INSERT INTO marker VALUES(?)", (marker,))
+        db.commit()
+
+
+def marker(path):
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        return db.execute("SELECT value FROM marker").fetchone()[0]
+
+
+@contextlib.contextmanager
+def interrupted_switch(phase):
+    """An instance whose switch from "old" to "new" ended in the given phase."""
+    with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
+        root = Path(directory)
+        (root / "release-backups").mkdir()
+        instance = Instance(root)
+        backup = "0" * 32 + ".sqlite"
+        registry(root / "release-backups" / backup, "before the switch")
+        registry(root / "projects.sqlite", "migrated by the candidate")
+        old = {"current": "old", "previous": None}
+        journal = {
+            "role": "daemon",
+            "phase": phase,
+            "old": old,
+            "new": "new",
+            "token": "t" * 64,
+            "backup": backup,
+            "backupDigest": release.digest(root / "release-backups" / backup),
+            "oldIPC": IPC,
+            "newIPC": IPC,
+            "rollback": False,
+            "watermark": 7,
+            "selected": {"current": "new", "previous": "old", "rollbackAvailable": True},
+        }
+        (root / release.JOURNAL).write_text(json.dumps(journal))
+        with (
+            patch.object(release, "daemon_json", instance.json),
+            patch.object(release, "daemon_request", instance.request),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            instance.printed = printed
+            yield instance
+
+
+def held(instance, version):
+    instance.start("daemon", None, hold="t" * 64, version=version)
+    instance.events.clear()
+
+
+# A candidate whose Providers never become ready is the usual reason a switch
+# fails. Recovery must put the previous release back all the same.
+with interrupted_switch("starting") as instance:
+    held(instance, "new")
+    release.recover(instance)
+    assert instance.events == [("stop", "new"), ("start", "old", True), ("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "before the switch"
+    assert not release.pending(instance.root)
+    assert release.role_selection(instance.root, "daemon") == {"current": "old", "previous": None}
+    assert "provider" in instance.printed.getvalue(), "recovery must say what is not ready"
+
+# The candidate ended before it was up: nothing to stop.
+with interrupted_switch("backed-up") as instance:
+    release.recover(instance)
+    assert instance.events == [("start", "old", True), ("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "before the switch"
+    assert not release.pending(instance.root)
+
+# A recovery that ended after it thawed the previous Daemon left the journal
+# behind. That Daemon may have taken work since: the registry stays as it is.
+with interrupted_switch("starting") as instance:
+    instance.start("daemon", None, version="old")
+    registry(instance.root / "projects.sqlite", "work after the recovery")
+    instance.events.clear()
+    release.recover(instance)
+    assert instance.events == [], instance.events
+    assert marker(instance.root / "projects.sqlite") == "work after the recovery"
+    assert not release.pending(instance.root)
+    assert release.role_selection(instance.root, "daemon")["current"] == "old"
+
+# ... or before it thawed: the Daemon is the right one and only needs the thaw.
+with interrupted_switch("starting") as instance:
+    held(instance, "old")
+    registry(instance.root / "projects.sqlite", "restored by the first attempt")
+    release.recover(instance)
+    assert instance.events == [("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "restored by the first attempt"
+    assert not release.pending(instance.root)
+
+# The Daemon found there is checked as the first attempt checked the one it
+# started: a second recovery must not accept what failed the first.
+for fault in ("contract", "watermark"):
+    with interrupted_switch("starting") as instance:
+        held(instance, "old")
+        if fault == "contract":
+            instance.features = ["a"]
+        else:
+            instance.daemon["watermark"] = 8
+        try:
+            release.recover(instance)
+        except RuntimeError as error:
+            assert ("IPC contract" if fault == "contract" else "watermark") in str(error), error
+        else:
+            raise AssertionError(f"a Daemon with a different {fault} was accepted")
+        assert instance.events == [] and release.pending(instance.root)
+        assert instance.daemon["frozen"]
+
+# A candidate that admitted work is never stopped for a restore.
+with interrupted_switch("starting") as instance:
+    instance.start("daemon", None, version="new")
+    instance.events.clear()
+    try:
+        release.recover(instance)
+    except RuntimeError as error:
+        assert "admitted new work" in str(error)
+    else:
+        raise AssertionError("a thawed candidate was replaced")
+    assert instance.events == [] and release.pending(instance.root)
+    assert marker(instance.root / "projects.sqlite") == "migrated by the candidate"
+
+# An accepted candidate is finished, not undone, whether its Providers are
+# ready this time or not.
+with interrupted_switch("accept") as instance:
+    release.recover(instance)
+    assert instance.events == [("start", "new", True), ("thaw",)], instance.events
+    assert marker(instance.root / "projects.sqlite") == "migrated by the candidate"
+    assert release.role_selection(instance.root, "daemon")["current"] == "new"
+    assert not release.pending(instance.root)
+
+# Without a Daemon nobody can say whether newer activity was recorded.
+with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
+    root = Path(directory)
+    (root / "releases" / "old").mkdir(parents=True)
+    (root / "release-backups").mkdir()
+    (root / "release-backups" / ("1" * 32 + ".sqlite")).write_bytes(b"registry")
+    selection = {
+        "current": "new",
+        "previous": "old",
+        "rollbackAvailable": True,
+        "rollback": {"backup": "1" * 32 + ".sqlite", "watermark": 3},
+    }
+
+    def offline(*_, **__):
+        raise ConnectionRefusedError("no Daemon")
+
+    with patch.object(release, "daemon_json", offline):
+        assert "not running" in release.rollback_outlook(root, "daemon", selection)
+    with patch.object(release, "daemon_json", lambda *_, **__: {"watermark": 3}):
+        assert release.rollback_outlook(root, "daemon", selection) == ""
+
+# What is flushed before a rename: every file below, links left alone.
+with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
+    tree = Path(directory) / "runtime"
+    (tree / "bin").mkdir(parents=True)
+    (tree / "bin/opencode").write_bytes(b"binary")
+    (tree / "release.json").write_text("{}")
+    (tree / "dangling").symlink_to(tree / "missing")
+    flushed = []
+    with patch.object(os, "fsync", lambda fd: flushed.append(os.readlink(f"/proc/self/fd/{fd}"))):
+        release.sync_tree(tree)
+    assert flushed == [
+        str(tree / "bin/opencode"),
+        str(tree / "bin"),
+        str(tree / "release.json"),
+        str(tree),
+    ], flushed
+
+# SIGTERM and SIGHUP end a release command through its recovery; inside a
+# recovery they wait. A process started meanwhile can still be told to stop.
+@contextlib.contextmanager
+def quiet():
+    # SIGHUP points the real descriptors at /dev/null; keep ours.
+    kept = os.dup(1), os.dup(2)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            yield
+    finally:
+        os.dup2(kept[0], 1)
+        os.dup2(kept[1], 2)
+        os.close(kept[0])
+        os.close(kept[1])
+
+
+def signal_self(number):
+    os.kill(os.getpid(), number)
+    time.sleep(0.05)
+
+
+release.catch_signals()
+for number in (signal.SIGTERM, signal.SIGHUP):
+    with quiet():
+        release._ending = False
+        try:
+            signal_self(number)
+        except release.Interrupted as stopped:
+            assert stopped.number == number
+            if number == signal.SIGHUP:
+                # Its terminal is gone; what recovery prints must not fail.
+                null = os.stat(os.devnull)
+                assert all(
+                    os.fstat(fd).st_rdev == null.st_rdev and os.fstat(fd).st_ino == null.st_ino
+                    for fd in (1, 2)
+                ), "output still goes to the closed terminal"
+            # The command is ending. A second signal, before the recovery has
+            # begun or during it, changes nothing more.
+            signal_self(signal.SIGTERM)
+            with release.shielded():
+                signal_self(signal.SIGHUP)
+        else:
+            raise AssertionError(f"{signal.Signals(number).name} did not end the command")
+
+        release._ending = False
+        reached = []
+        try:
+            with release.shielded():
+                signal_self(number)
+                child = subprocess.Popen(["sleep", "30"], start_new_session=True)
+                child.terminate()
+                assert child.wait(timeout=5) == -signal.SIGTERM, "a child inherited a blocked signal"
+                reached.append("end of recovery")
+        except release.Interrupted as stopped:
+            assert stopped.number == number and reached == ["end of recovery"]
+        else:
+            raise AssertionError("the signal noted during recovery was dropped")
+
+        # A failure inside is what the caller sees, not the noted signal.
+        release._ending = False
+        try:
+            with release.shielded():
+                signal_self(number)
+                raise RuntimeError("recovery failed")
+        except RuntimeError:
+            pass
+
+scope = runpy.run_path(str(Path(__file__).with_name("dev")))["start"].__globals__
+
+# A role that is stopping is waited for before the signal takes effect.
+with quiet():
+    release._ending = False
+    role = subprocess.Popen(
+        ["sh", "-c", "trap 'sleep 0.4; exit 0' TERM; while :; do sleep 0.05; done"]
+    )
+    time.sleep(0.3)
+    with patch.dict(scope, owned=lambda _role: role.pid if role.poll() is None else None):
+        timer = threading.Timer(0.15, os.kill, (os.getpid(), signal.SIGTERM))
+        timer.start()
+        try:
+            scope["stop"]("daemon")
+        except release.Interrupted:
+            assert role.poll() is not None, "the command ended while its role was stopping"
+        else:
+            raise AssertionError("the signal that arrived during the stop was dropped")
+        finally:
+            timer.join()
+            role.kill()
+            role.wait()
+for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(number, signal.SIG_DFL)
+release._ending = False
+
+# The launcher refuses to start a role whose port or lock is taken, and a role
+# that ends at once leaves the earlier record as it was.
+with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
+    root = Path(directory)
+    with patch.dict(scope, root=root, ISOLATED=True):
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            try:
+                scope["occupied"]("gateway", {"Local": port})
+            except RuntimeError as error:
+                assert str(port) in str(error) and "in use" in str(error)
+            else:
+                raise AssertionError("a taken port was accepted")
+        scope["occupied"]("gateway", {"Local": port})
+        scope["occupied"]("daemon", {})
+        with (root / "daemon.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                scope["occupied"]("daemon", {})
+            except RuntimeError as error:
+                assert "did not start" in str(error)
+            else:
+                raise AssertionError("a second Daemon was allowed")
+
+        failing = root / "role"
+        failing.write_text("#!/bin/sh\nsleep 0.3\nexit 1\n")
+        failing.chmod(0o700)
+        earlier = json.dumps({"pid": 1, "start": "0", "exe": "/earlier"})
+        (root / "gateway.pid").write_text(earlier)
+        with (
+            socket.socket() as free,
+            patch.dict(scope, role_paths=lambda role, version=None: (failing, root)),
+        ):
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        with patch.dict(scope, role_paths=lambda role, version=None: (failing, root)):
+            try:
+                scope["start"]("gateway", {"Local": port, "Public": 0})
+            except RuntimeError as error:
+                assert "exited" in str(error), error
+            else:
+                raise AssertionError("a role that ended was reported as started")
+        assert json.loads((root / "gateway.pid").read_text()) == json.loads(earlier)
+        (root / "gateway.pid").unlink()
+        with patch.dict(scope, role_paths=lambda role, version=None: (failing, root)):
+            try:
+                scope["start"]("gateway", {"Local": port, "Public": 0})
+            except RuntimeError:
+                pass
+        assert not (root / "gateway.pid").exists()
+
+print("Release recovery, signals and launcher start-up checks passed.")

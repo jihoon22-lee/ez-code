@@ -57,17 +57,99 @@ func ensureProfileDirs(profile string) error {
 	return nil
 }
 
-func detectOpenCodeVersion(ctx context.Context, executable string) string {
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+// pathsOverlap reports whether two resolved paths name the same directory or
+// one lies inside the other.
+func pathsOverlap(a, b string) bool {
+	sep := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, strings.TrimSuffix(b, sep)+sep) || strings.HasPrefix(b, strings.TrimSuffix(a, sep)+sep)
+}
+
+// userNativeDirs lists the user's own OpenCode and Codex directories. Both the
+// variable and the default location are listed, since either may be what the
+// user's own tools read.
+func userNativeDirs() []string {
+	var dirs []string
+	home, _ := os.UserHomeDir()
+	if home != "" {
+		dirs = append(dirs,
+			filepath.Join(home, ".config", "opencode"),
+			filepath.Join(home, ".local", "share", "opencode"),
+			filepath.Join(home, ".opencode"),
+			filepath.Join(home, ".codex"))
+	}
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+		if base := os.Getenv(key); filepath.IsAbs(base) {
+			dirs = append(dirs, filepath.Join(base, "opencode"))
+		}
+	}
+	if codex := os.Getenv("CODEX_HOME"); filepath.IsAbs(codex) {
+		dirs = append(dirs, codex)
+	}
+	return dirs
+}
+
+// profileConflict explains why profile cannot be a new provider's profile, or
+// returns "". The Daemon would otherwise find the overlap only at its next
+// start and then mark both providers invalid; a profile that holds the
+// instance root or the user's own OpenCode or Codex files would let the
+// provider rewrite them.
+func profileConflict(profile string, configs []Config) string {
+	path := resolveExistingPath(profile)
+	for _, other := range configs {
+		if other.Profile != "" && pathsOverlap(path, resolveExistingPath(other.Profile)) {
+			return "Provider " + other.ID + "의 프로필 경로와 겹칩니다. 다른 프로필 경로를 입력하세요."
+		}
+	}
+	// The default profiles live in the instance root's profiles folder; any
+	// other place that is, holds or lies inside the root is refused.
+	root := resolveExistingPath(Root())
+	if pathsOverlap(path, root) && !strings.HasPrefix(path, filepath.Join(root, "profiles")+string(filepath.Separator)) {
+		return "프로필 경로가 ez-code 인스턴스 디렉터리와 겹칩니다. 다른 프로필 경로를 입력하세요."
+	}
+	if home, _ := os.UserHomeDir(); home != "" && path == resolveExistingPath(home) {
+		return "홈 디렉터리는 프로필 경로로 쓸 수 없습니다. 다른 프로필 경로를 입력하세요."
+	}
+	for _, dir := range userNativeDirs() {
+		if pathsOverlap(path, resolveExistingPath(dir)) {
+			return "프로필 경로가 사용자의 OpenCode 또는 Codex 디렉터리와 겹칩니다. 다른 프로필 경로를 입력하세요."
+		}
+	}
+	return ""
+}
+
+// Version probes run while provider locks are held. Tests shorten them.
+var (
+	versionProbeTimeout       = 5 * time.Second
+	nativeVersionProbeTimeout = 10 * time.Second
+)
+
+// A wrapper script can leave a child that inherited its stdout. This is how
+// long that output is waited for once the probed executable itself is gone.
+const versionProbeWaitDelay = time.Second
+
+// probeVersion runs executable --version and returns its output.
+func probeVersion(ctx context.Context, timeout time.Duration, executable string, env []string, dir string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, executable, "--version")
-	cmd.Env = []string{
+	cmd := exec.CommandContext(ctx, executable, "--version")
+	cmd.Env = env
+	cmd.Dir = dir
+	cmd.WaitDelay = versionProbeWaitDelay
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The executable ended normally; what it printed is its answer.
+		err = nil
+	}
+	return out, err
+}
+
+func detectOpenCodeVersion(ctx context.Context, executable string) string {
+	out, err := probeVersion(ctx, versionProbeTimeout, executable, []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.TempDir(),
 		"TMPDIR=" + os.TempDir(),
 		"LANG=C.UTF-8",
-	}
-	out, err := cmd.Output()
+	}, "")
 	if err != nil {
 		return ""
 	}
@@ -176,11 +258,6 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		if err := ensureProfileDirs(cfg.Profile); err != nil {
-			http.Error(w, "프로필 디렉터리를 준비할 수 없습니다.", 500)
-			return
-		}
-
 		s.providerFileMu.Lock()
 		configs, err := readProvidersJSON()
 		if err != nil {
@@ -194,6 +271,17 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 				http.Error(w, "이미 같은 ID의 Provider가 등록되어 있습니다.", 409)
 				return
 			}
+		}
+		// Nothing is created on disk until the profile is known to be free.
+		if conflict := profileConflict(cfg.Profile, configs); conflict != "" {
+			s.providerFileMu.Unlock()
+			http.Error(w, conflict, 409)
+			return
+		}
+		if err := ensureProfileDirs(cfg.Profile); err != nil {
+			s.providerFileMu.Unlock()
+			http.Error(w, "프로필 디렉터리를 준비할 수 없습니다.", 500)
+			return
 		}
 		configs = append(configs, cfg)
 		if err := writeProvidersJSON(configs); err != nil {

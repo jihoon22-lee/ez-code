@@ -21,6 +21,15 @@ import (
 const browserLifetime = 30 * 24 * time.Hour
 const pairLifetime = 10 * time.Minute
 
+// Every local client reaches the Gateway as 127.0.0.1, so the per-source limit
+// cannot tell another OS user from the owner. A wrong guess is answered after
+// the code is checked, so the limit alone would not stop guessing; burning the
+// issued code after this many wrong guesses is what keeps brute force out.
+const pairFailureCap = 20
+
+// A slow request body must not hold the pairing handler. Tests shorten it.
+var pairReadTimeout = 10 * time.Second
+
 type browserSession struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -44,9 +53,32 @@ type browserSessions struct {
 	live        map[string]map[*http.Request]context.CancelFunc
 	cache       map[string]cachedBrowserSession
 	pairAttempt map[string][]time.Time
+	// Wrong guesses against the issued code, identified by its digest and
+	// modification time so that a newly issued code starts from zero.
+	pairCode     string
+	pairFailures int
 }
 
-func (b *browserSessions) allowPairAttempt(remoteAddr string, now time.Time) bool {
+// Only failed attempts are recorded, so the holder of the right code is never
+// answered 429 because of someone else's wrong guesses.
+func (b *browserSessions) pairLimited(remoteAddr string, now time.Time) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil || host == "" {
+		host = remoteAddr
+	}
+	cutoff := now.Add(-time.Minute)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	recent := 0
+	for _, ts := range b.pairAttempt[host] {
+		if ts.After(cutoff) {
+			recent++
+		}
+	}
+	return recent >= 10
+}
+
+func (b *browserSessions) recordPairFailure(remoteAddr string, now time.Time) {
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil || host == "" {
 		host = remoteAddr
@@ -64,11 +96,12 @@ func (b *browserSessions) allowPairAttempt(remoteAddr string, now time.Time) boo
 			kept = append(kept, ts)
 		}
 	}
-	if len(kept) >= 10 {
-		b.pairAttempt[host] = kept
-		return false
+	// Ten recent failures are all the limit looks at, so a flood of wrong
+	// guesses does not grow the record.
+	if len(kept) < 10 {
+		kept = append(kept, now)
 	}
-	b.pairAttempt[host] = append(kept, now)
+	b.pairAttempt[host] = kept
 	if len(b.pairAttempt) > 256 {
 		for k, times := range b.pairAttempt {
 			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
@@ -76,7 +109,18 @@ func (b *browserSessions) allowPairAttempt(remoteAddr string, now time.Time) boo
 			}
 		}
 	}
-	return true
+}
+
+// countPairFailure records a wrong guess against the issued code and reports
+// whether the code has now reached the cap and must be burned.
+func (b *browserSessions) countPairFailure(code string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pairCode != code {
+		b.pairCode, b.pairFailures = code, 0
+	}
+	b.pairFailures++
+	return b.pairFailures >= pairFailureCap
 }
 
 func browserDigest(secret string) string {
@@ -163,14 +207,14 @@ func browserName(name, ua string) string {
 }
 
 func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
-	if !b.allowPairAttempt(r.RemoteAddr, time.Now()) {
-		http.Error(w, "페어링 시도가 너무 많습니다. 잠시 후 다시 시도하세요.", http.StatusTooManyRequests)
-		return
-	}
+	control := http.NewResponseController(w)
+	_ = control.SetReadDeadline(time.Now().Add(pairReadTimeout))
 	var in struct{ Code, Name string }
 	if !input(w, r, &in) {
 		return
 	}
+	// The deadline bounds the body alone, not the lock and database work.
+	_ = control.SetReadDeadline(time.Time{})
 	in.Name = strings.TrimSpace(in.Name)
 	if utf8.RuneCountInString(in.Name) > 64 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
 		http.Error(w, "브라우저 이름을 확인하세요.", 400)
@@ -196,8 +240,23 @@ func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
 		_ = os.Remove(path)
 		usable = false
 	}
+	// The code is compared before anything is refused for the number of
+	// attempts, so only a request that was wrong anyway is answered 429.
 	if !usable || !equal(strings.TrimSpace(in.Code), strings.TrimSpace(string(code))) {
-		http.Error(w, "10분 안에 발급한 일회용 코드를 확인하세요.", 401)
+		limited := b.pairLimited(r.RemoteAddr, now)
+		b.recordPairFailure(r.RemoteAddr, now)
+		switch {
+		case !usable:
+			// Waiting does not help here; only a new code does.
+			http.Error(w, "유효한 코드가 없습니다. 새 코드를 발급하세요.", 401)
+		case b.countPairFailure(browserDigest(string(code)) + info.ModTime().String()):
+			_ = os.Remove(path)
+			http.Error(w, "실패한 시도가 많아 코드를 폐기했습니다. 새 코드를 발급하세요.", 401)
+		case limited:
+			http.Error(w, "페어링 시도가 너무 많습니다. 잠시 후 다시 시도하세요.", http.StatusTooManyRequests)
+		default:
+			http.Error(w, "10분 안에 발급한 일회용 코드를 확인하세요.", 401)
+		}
 		return
 	}
 	if err = os.Remove(path); err != nil {

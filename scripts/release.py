@@ -54,19 +54,121 @@ def sync_directory(path):
         os.close(fd)
 
 
-def atomic_json(path, value):
+def sync_tree(path):
+    """Flush every file and directory below path, so that a rename of path
+    never becomes durable ahead of what it holds."""
+    for directory, _, files in os.walk(path, topdown=False):
+        for name in files:
+            file = os.path.join(directory, name)
+            if os.path.islink(file):
+                continue
+            fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        sync_directory(directory)
+
+
+def atomic_text(path, text):
     fd, name = tempfile.mkstemp(prefix=".release-", dir=path.parent)
     temporary = Path(name)
     try:
         with os.fdopen(fd, "w") as file:
-            json.dump(value, file, indent=2, sort_keys=True)
-            file.write("\n")
+            file.write(text)
             file.flush()
             os.fsync(file.fileno())
         temporary.replace(path)
         sync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def atomic_json(path, value):
+    atomic_text(path, json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def durable_directory(path):
+    """Create a directory whose name survives a power loss as its files do."""
+    if not path.is_dir():
+        path.mkdir(exist_ok=True)
+        sync_directory(path.parent)
+    return path
+
+
+class Interrupted(BaseException):
+    """SIGTERM or SIGHUP arrived while a release command was running."""
+
+    def __init__(self, number):
+        super().__init__(signal.Signals(number).name)
+        self.number = number
+
+
+# A switch that is told to end must put the previous release back first, and
+# the recovery it then runs must not be ended by a second signal. While
+# `shielded` is active a signal is only noted and takes effect afterwards.
+# The signals are caught, never blocked or ignored: a Daemon or Gateway
+# started from here would inherit a blocked or ignored SIGTERM and could no
+# longer be stopped.
+# How long a started Daemon is given to bring its Providers up.
+READY_WAIT = 65
+
+_shield = 0
+_noted = []
+_ending = False
+
+
+def _signalled(number, _frame):
+    global _ending
+    if number == signal.SIGHUP:
+        # The terminal is gone, and a message written to it would fail and
+        # end the recovery part-way.
+        quiet = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(quiet, 1)
+        os.dup2(quiet, 2)
+        os.close(quiet)
+    if _shield:
+        _noted.append(number)
+        return
+    if _ending:
+        # The command is already ending for an earlier signal. A second one
+        # (a closed terminal sends SIGHUP, then SIGTERM) would otherwise
+        # arrive in the handler that is about to start the recovery.
+        return
+    _ending = True
+    if number == signal.SIGINT:
+        raise KeyboardInterrupt
+    raise Interrupted(number)
+
+
+def catch_signals():
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, _signalled)
+
+
+@contextlib.contextmanager
+def shielded():
+    global _shield, _ending
+    _shield += 1
+    try:
+        yield
+    except BaseException:
+        # The failure is what the caller must see; a signal noted meanwhile
+        # asked for nothing more than the end this already is.
+        _shield -= 1
+        if not _shield:
+            _noted.clear()
+        raise
+    _shield -= 1
+    if not _shield and _noted:
+        number = _noted[0]
+        _noted.clear()
+        if _ending:
+            return
+        _ending = True
+        if number == signal.SIGINT:
+            raise KeyboardInterrupt
+        raise Interrupted(number)
 
 
 def role_selection(root, role):
@@ -383,8 +485,7 @@ def publish(source, destination):
 def stage(root, directory):
     source = Path(directory).resolve(strict=True)
     manifest = verify(source)
-    parent = root / "releases"
-    parent.mkdir(exist_ok=True)
+    parent = durable_directory(root / "releases")
     destination = parent / manifest["version"]
     if destination.exists():
         require(
@@ -401,8 +502,7 @@ def stage(root, directory):
 
 
 def link_pinned_runtimes(root, source, selected):
-    runtimes = root / "runtimes"
-    runtimes.mkdir(exist_ok=True)
+    runtimes = durable_directory(root / "runtimes")
     for version in selected.values():
         name = f"opencode-v{version}"
         runtime = (source / name).resolve(strict=True)
@@ -527,7 +627,10 @@ def pending(root):
 # A disposable instance can end a switch at a named point to rehearse
 # recovery: EZ_CODE_TEST_RELEASE_INTERRUPT=<role>:<point>:<KILL|TERM|HUP|INT>.
 # The points are the journal phases plus "started" (candidate Daemon is up but
-# not yet accepted). The operating root ignores the variable.
+# not yet accepted) and, in a recovery, "restored" (previous Daemon is up and
+# frozen) and "thawed" (it admits work, the journal is still there). KILL at a
+# point inside a recovery is the only signal that ends it there. The operating
+# root ignores the variable.
 def test_interrupt(role, point):
     spec = os.environ.get("EZ_CODE_TEST_RELEASE_INTERRUPT")
     if not spec or not ISOLATED:
@@ -646,9 +749,9 @@ def gateway_switch(dev, version):
         "Daemon changed during Gateway preflight",
     )
     transaction = {"role": "gateway", "old": previous, "new": version}
-    save_transaction(dev.root, transaction, "prepared")
     cfg = dev.access()
     try:
+        save_transaction(dev.root, transaction, "prepared")
         dev.stop("gateway")
         dev.start("gateway", cfg, version=version)
         observe_gateway(dev, cfg, version)
@@ -813,13 +916,21 @@ def rollback_outlook(root, role, selection):
     try:
         live = daemon_json("/ipc/update/admission", timeout=4)
     except (OSError, RuntimeError, ValueError):
-        return ""
+        # Whether newer activity was recorded is the Daemon's to say, and a
+        # rollback starts from a running Daemon in any case.
+        return "The Daemon is not running, so activity since the checkpoint cannot be checked. Start it first."
     if live.get("watermark") != receipt.get("watermark"):
         return "Newer activity was recorded. Keep this release and apply a forward fix."
     return ""
 
 
-def start_held(dev, cfg, version, token, watermark, ipc):
+def start_held(dev, cfg, version, token, watermark, ipc, ready=True):
+    """Start a Daemon that admits nothing yet and check that it is the one.
+
+    A candidate must also show that its Providers are ready before it is
+    accepted. Putting a Daemon back does not wait for that: a Provider that
+    never becomes ready would otherwise keep every recovery from finishing.
+    """
     dev.start("daemon", cfg, version=version, hold=token)
     hello = read_daemon(dev)
     require(
@@ -832,7 +943,21 @@ def start_held(dev, cfg, version, token, watermark, ipc):
         current == {"frozen": True, "watermark": watermark},
         "Candidate Daemon did not preserve the frozen activity watermark",
     )
-    wait(update_ready, 65, "Candidate Daemon did not become ready")
+    if ready:
+        wait(update_ready, READY_WAIT, "Candidate Daemon did not become ready")
+
+
+def report_readiness(what):
+    """Wait for the Providers as a switch does, but only say what is missing.
+
+    The journal is closed by now and the Daemon admits work. A Provider that
+    never becomes ready is something to repair in the running instance, not a
+    reason to leave the instance between two releases.
+    """
+    try:
+        wait(update_ready, READY_WAIT, f"{what} is running again, but is not idle yet")
+    except RuntimeError as error:
+        print(error, flush=True)
 
 
 def activate_daemon(dev, version, rollback=False):
@@ -874,8 +999,7 @@ def activate_daemon(dev, version, rollback=False):
             read_before["watermark"] == receipt["watermark"],
             "Newer activity was recorded. Keep this release and apply a forward fix.",
         )
-    backup_dir = root / "release-backups"
-    backup_dir.mkdir(exist_ok=True)
+    durable_directory(root / "release-backups")
     token = secrets.token_hex(32)
     backup = secrets.token_hex(16) + ".sqlite"
     transaction = {
@@ -888,9 +1012,9 @@ def activate_daemon(dev, version, rollback=False):
         "newIPC": ipc,
         "rollback": rollback,
     }
-    save_transaction(root, transaction, "draining")
     cfg = dev.access()
     try:
+        save_transaction(root, transaction, "draining")
         wait(
             lambda: admission("freeze", token),
             12,
@@ -945,6 +1069,7 @@ def activate_daemon(dev, version, rollback=False):
 def finish_activation(dev, transaction):
     root = dev.root
     if not dev.owned("daemon"):
+        # The candidate was ready when it was accepted.
         start_held(
             dev,
             dev.access(),
@@ -952,6 +1077,7 @@ def finish_activation(dev, transaction):
             transaction["token"],
             transaction["watermark"],
             transaction["newIPC"],
+            ready=False,
         )
     else:
         require(
@@ -982,6 +1108,16 @@ def finish_activation(dev, transaction):
 
 
 def recover(dev):
+    # Whatever ends the command now would leave the instance between two
+    # releases a second time.
+    with shielded():
+        restored = recover_switch(dev)
+    # Past the journal nothing is left to protect, so this wait can be ended.
+    if restored and not _ending:
+        report_readiness(restored)
+
+
+def recover_switch(dev):
     root = dev.root
     if not pending(root):
         return
@@ -998,36 +1134,64 @@ def recover(dev):
     require(role == "daemon", "Unrecognized release recovery journal")
     if tx["phase"] == "accept":
         finish_activation(dev, tx)
-        return
+        return "The accepted Daemon"
+    old = tx["old"]
+    previous = dev.role_paths("daemon", old["current"])[0]
+
+    def thaw(message):
+        if checkpoint()["frozen"]:
+            wait(lambda: admission("thaw", tx["token"]), 12, message)
+
     if tx["phase"] in ("draining", "stopping") and dev.owned("daemon"):
         require(
-            Path(dev.read("daemon.pid").get("exe", dev.exe))
-            == dev.role_paths("daemon", tx["old"]["current"])[0],
+            Path(dev.read("daemon.pid").get("exe", dev.exe)) == previous,
             "Daemon no longer matches the previous release",
         )
         read_daemon(dev)
-        if checkpoint()["frozen"]:
-            wait(
-                lambda: admission("thaw", tx["token"]),
-                12,
-                "Previous Daemon remains frozen",
-            )
+        thaw("Previous Daemon remains frozen")
         clear_transaction(root)
         return
-    old = tx["old"]
     if tx["phase"] in ("backed-up", "starting"):
         old_copy = backup_path(root, tx["backup"])
         require(
             regular(old_copy) and digest(old_copy) == tx["backupDigest"],
             "Registry recovery checkpoint is unavailable",
         )
+        if (
+            dev.owned("daemon")
+            and Path(dev.read("daemon.pid").get("exe", dev.exe)) == previous
+        ):
+            # The switch stops the previous Daemon before it writes these
+            # phases, so one that runs now was started by an earlier recovery,
+            # after the registry was put back. That recovery ended before it
+            # cleared the journal. The Daemon may have taken new work since:
+            # the registry is not restored a second time.
+            # It is checked as the first attempt checked the one it started.
+            hello = read_daemon(dev)
+            require(
+                hello["version"] == tx["oldIPC"]["version"]
+                and set(hello["features"]) == set(tx["oldIPC"]["provides"]),
+                "Daemon recovery found a different IPC contract",
+            )
+            state = checkpoint()
+            require(
+                not state["frozen"] or state["watermark"] == tx["watermark"],
+                "Frozen Daemon recovery found a different activity watermark",
+            )
+            thaw("Recovered Daemon remains frozen")
+            atomic_json(root / "release-daemon.json", old)
+            clear_transaction(root)
+            return "The previous Daemon"
         if dev.owned("daemon"):
+            # A frozen Daemon refuses every request that changes something,
+            # and the unchanged watermark shows that none was admitted. That
+            # is all stopping the candidate needs: its Providers may be the
+            # reason for this recovery and never become ready.
             require(
                 read_daemon(dev)["pid"] == dev.owned("daemon")
                 and checkpoint() == {"frozen": True, "watermark": tx["watermark"]},
                 "Candidate may have admitted new work; preserve the current database",
             )
-            update_ready()
             dev.stop("daemon")
         with database_exclusion(root):
             restore(root, old_copy)
@@ -1039,16 +1203,16 @@ def recover(dev):
             tx["token"],
             tx["watermark"],
             tx["oldIPC"],
+            ready=False,
         )
-        wait(
-            lambda: admission("thaw", tx["token"]),
-            12,
-            "Recovered Daemon remains frozen",
-        )
+        test_interrupt("daemon", "restored")
+        thaw("Recovered Daemon remains frozen")
+        test_interrupt("daemon", "thawed")
     else:
         dev.start("daemon", dev.access(), version=old["current"])
     atomic_json(root / "release-daemon.json", old)
     clear_transaction(root)
+    return "The previous Daemon"
 
 
 def add_commands(commands):
@@ -1083,6 +1247,8 @@ def add_commands(commands):
 
 def run(dev, args):
     root = dev.root
+    if args.action != "status":
+        catch_signals()
     if args.action == "status":
         report = {}
         for role in ("daemon", "gateway"):

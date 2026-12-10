@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from provider_registry import PRESETS, RELEASES, TARGETS
-from release import atomic_json
+from release import atomic_json, sync_directory, sync_tree
 from profile_refresh import recover_v1_refresh, swap_v1_refresh
 
 release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
@@ -420,7 +420,11 @@ for ident, protocol, version in targets:
             }
             (unpacked / "release.json").write_text(json.dumps(data))
             verify_version(binary, version, env, workspace)
+            # A receipt that survives a power loss must not name files that
+            # did not.
+            sync_tree(unpacked)
             unpacked.rename(dest)
+            sync_directory(dest.parent)
     data = json.loads(receipt.read_text())
     pin = RELEASES[version][asset]
     if (
