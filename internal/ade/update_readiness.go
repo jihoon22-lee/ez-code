@@ -11,9 +11,14 @@ import (
 func (s *State) updateReadiness(w http.ResponseWriter, r *http.Request) {
 	blockers := []string{}
 	if s.registry != nil {
-		var queued int
-		if err := s.registry.db.QueryRowContext(r.Context(), "SELECT count(*) FROM prompt_queue").Scan(&queued); err != nil || queued != 0 {
+		// Each queued session is named, so one stopped row somewhere does
+		// not block every update without saying where it is.
+		queued, err := s.queueBlockers(r.Context(), "", "")
+		if err != nil {
 			blockers = append(blockers, "프롬프트 대기열 확인 필요")
+		}
+		for _, name := range queued {
+			blockers = append(blockers, "프롬프트 대기열 · "+name)
 		}
 	}
 	for _, p := range s.providerList() {

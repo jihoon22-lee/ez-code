@@ -1,0 +1,576 @@
+package ade
+
+import (
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// queueFixture is one idle session with a queue, a Native that records what
+// it is sent, and the session routes the queue panel uses.
+type queueFixture struct {
+	s      *State
+	db     *sql.DB
+	p      *Provider
+	row    Session
+	dir    string
+	mux    *http.ServeMux
+	native *queueNative
+}
+
+type queueNative struct {
+	mu       sync.Mutex
+	writes   int
+	status   int            // answer to a prompt POST; 0 accepts it
+	stored   map[string]obj // messages Native holds, by ID
+	sessions map[string]bool
+}
+
+func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")
+	session := parts[0]
+	reply := func(value any) { _ = json.NewEncoder(w).Encode(obj{"data": value}) }
+	switch {
+	case !strings.HasPrefix(r.URL.Path, "/api/session/"):
+		http.NotFound(w, r)
+	case r.Method == http.MethodGet && len(parts) == 1:
+		if !n.sessions[session] {
+			http.NotFound(w, r)
+			return
+		}
+		reply(obj{"id": session})
+	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "prompt":
+		n.writes++
+		raw, _ := io.ReadAll(r.Body)
+		var body obj
+		_ = json.Unmarshal(raw, &body)
+		message := obj{"id": body["id"], "sessionID": session, "type": "user", "text": body["text"], "payload": obj{"text": body["text"]}}
+		if n.status != 0 {
+			if n.status == http.StatusBadGateway {
+				// The write arrived; only its answer was lost.
+				n.stored[str(body["id"])] = message
+			}
+			w.WriteHeader(n.status)
+			return
+		}
+		n.stored[str(body["id"])] = message
+		reply(message)
+	case r.Method == http.MethodGet && len(parts) == 3 && parts[1] == "message":
+		message, ok := n.stored[parts[2]]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		reply(message)
+	case r.Method == http.MethodGet && len(parts) == 2 && parts[1] == "inbox":
+		reply([]any{})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (n *queueNative) sent() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.writes
+}
+
+func newQueueFixture(t *testing.T) *queueFixture {
+	t.Helper()
+	native := &queueNative{stored: map[string]obj{}, sessions: map[string]bool{"s1": true}}
+	srv := httptest.NewServer(http.HandlerFunc(native.serve))
+	t.Cleanup(srv.Close)
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "queue.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	for _, init := range []func(*sql.DB) error{initQueue, initPromptReceipts, initCheckpoints} {
+		if err := init(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initManagedWorktrees(tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	s := newState()
+	s.generation = "gen"
+	s.registry = &projectRegistry{db: db}
+	dir := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{Config: Config{ID: "native", Name: "Native", Protocol: "v2", Profile: t.TempDir()}, address: srv.URL, client: srv.Client(), catalog: new(atomic.Pointer[nativeCatalog]), epoch: "ep"}
+	p.catalog.Store(&nativeCatalog{agents: []string{"build"}, listedAgents: []string{"build"}, models: []string{"demo/demo"}})
+	s.providers[p.ID] = p
+	s.health[p.ID] = Health{API: true, Stream: true}
+	s.projects["proj"] = Project{ID: "proj", Directory: dir, Workspaces: []Workspace{{ID: "ws", Directory: dir}}}
+	row := Session{Key: "native~s1", Native: "s1", Title: "결제 리팩터링", Provider: p.ID, Project: "proj", Workspace: "ws", Agent: "build", Model: "demo/demo", Status: "idle", Attention: Attention{Known: true}}
+	s.sessions[row.Key] = row
+	f := &queueFixture{s: s, db: db, p: p, row: row, dir: dir, mux: http.NewServeMux(), native: native}
+	s.queueRoutes(f.mux, func(w http.ResponseWriter, r *http.Request) (Session, *Provider) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		row, ok := s.sessions[r.PathValue("key")]
+		ws, registered := s.projects[row.Project].workspace(row.Workspace)
+		prov := s.providers[row.Provider]
+		if !ok || !registered || prov == nil {
+			http.NotFound(w, r)
+			return row, nil
+		}
+		return row, prov.inWorkspace(row.Project, ws)
+	})
+	return f
+}
+
+func (f *queueFixture) insert(t *testing.T, id, state string) {
+	t.Helper()
+	f.insertFor(t, id, state, f.row.Key, "proj", "ws")
+}
+
+func (f *queueFixture) insertFor(t *testing.T, id, state, session, project, workspace string) {
+	t.Helper()
+	if _, err := f.db.Exec("INSERT INTO prompt_queue(id,session,project,workspace,epoch,generation,text,state,revision,position) VALUES(?,?,?,?,?,?,?,?,1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue))",
+		id, session, project, workspace, "ep", "gen", "다음 단계를 진행해", state); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// item reads a row; ok is false once it is gone.
+func (f *queueFixture) item(t *testing.T, id string) (queueItem, bool) {
+	t.Helper()
+	q, err := scanQueue(f.db.QueryRow("SELECT "+queueColumns+" FROM prompt_queue WHERE id=?", id))
+	if err == sql.ErrNoRows {
+		return q, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q, true
+}
+
+func (f *queueFixture) state(t *testing.T, id string) string {
+	t.Helper()
+	q, ok := f.item(t, id)
+	if !ok {
+		return "gone"
+	}
+	return q.State
+}
+
+// turnEnds is the session's run finishing: it is idle again.
+func (f *queueFixture) turnEnds() {
+	f.s.mu.Lock()
+	delete(f.s.submitting, f.row.Key)
+	f.s.mu.Unlock()
+}
+
+func (f *queueFixture) drain(t *testing.T, id string) {
+	t.Helper()
+	if q, ok := f.item(t, id); ok {
+		f.s.drainQueueItem(t.Context(), f.db, q)
+	}
+}
+
+func (f *queueFixture) act(t *testing.T, id, action string) int {
+	t.Helper()
+	q, _ := f.item(t, id)
+	raw, _ := json.Marshal(obj{"id": id, "project": "proj", "workspace": "ws", "epoch": "ep", "generation": "gen", "action": action, "revision": q.Revision, "text": "고친 메시지"})
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/sessions/"+f.row.Key+"/queue", strings.NewReader(string(raw))))
+	return w.Code
+}
+
+func (f *queueFixture) listed(t *testing.T) []queueItem {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/sessions/"+f.row.Key+"/queue", nil))
+	var items []queueItem
+	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
+		t.Fatalf("queue list %d: %s", w.Code, w.Body)
+	}
+	return items
+}
+
+func (f *queueFixture) receipts(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := f.db.QueryRow("SELECT count(*) FROM prompt_receipts").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func queueID(n int) string { return strings.Repeat("0", 31) + string(rune('a'+n)) }
+
+func shortQueueGrace(t *testing.T) {
+	t.Helper()
+	stall, retry := queueStallGrace, queueRetryDelay
+	queueStallGrace, queueRetryDelay = 0, time.Hour
+	t.Cleanup(func() { queueStallGrace, queueRetryDelay = stall, retry })
+}
+
+// The plain path: an idle session's first row is sent once and leaves the
+// queue when Native has the message.
+func TestQueuedPromptIsSentOnceAndLeavesTheQueue(t *testing.T) {
+	f := newQueueFixture(t)
+	f.insert(t, queueID(0), "waiting")
+	f.drain(t, queueID(0))
+	if got := f.state(t, queueID(0)); got != "sending" || f.native.sent() != 1 {
+		t.Fatalf("after the send: state %s, Native writes %d", got, f.native.sent())
+	}
+	f.drain(t, queueID(0))
+	if got := f.state(t, queueID(0)); got != "gone" || f.native.sent() != 1 {
+		t.Fatalf("after the receipt: state %s, Native writes %d", got, f.native.sent())
+	}
+}
+
+// A workspace that can no longer be bound (deleted, or replaced by a link)
+// must not be claimed: the row used to turn "sending" and stay there, where
+// no action was allowed, the unregister was refused and every Daemon update
+// was blocked.
+func TestQueuedPromptForAnUnbindableWorkspaceStaysActionable(t *testing.T) {
+	for _, damage := range []string{"deleted", "symlink"} {
+		t.Run(damage, func(t *testing.T) {
+			f := newQueueFixture(t)
+			f.insert(t, queueID(0), "waiting")
+			if err := os.Remove(f.dir); err != nil {
+				t.Fatal(err)
+			}
+			if damage == "symlink" {
+				if err := os.Symlink(t.TempDir(), f.dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.drain(t, queueID(0))
+			if got := f.state(t, queueID(0)); got != "waiting" {
+				t.Fatalf("the row was claimed without a binding: %s", got)
+			}
+			if f.native.sent() != 0 || f.receipts(t) != 0 {
+				t.Fatal("an unbindable prompt reached Native or left a receipt")
+			}
+			// It does not wait in silence either: once the failure has
+			// lasted, the row stops with its reason and can be edited.
+			shortQueueGrace(t)
+			f.drain(t, queueID(0))
+			if got := f.state(t, queueID(0)); got != "blocked" {
+				t.Fatalf("a lasting binding failure must stop the row, got %s", got)
+			}
+			if items := f.listed(t); len(items) != 1 || items[0].Reason != "workspace" {
+				t.Fatalf("the stopped row must say why: %+v", items)
+			}
+			if code := f.act(t, queueID(0), "remove"); code != http.StatusNoContent {
+				t.Fatalf("removing the stopped row returned %d", code)
+			}
+		})
+	}
+}
+
+// Rows a v0.7.0 Daemon left "sending" without ever storing a receipt were
+// never sent. They become sendable again, and the user can remove them.
+func TestClaimedRowWithoutAReceiptIsNeverStuck(t *testing.T) {
+	f := newQueueFixture(t)
+	f.insert(t, queueID(0), "sending")
+	if code := f.act(t, queueID(0), "remove"); code != http.StatusNoContent {
+		t.Fatalf("removing a claimed row that is not being sent returned %d", code)
+	}
+
+	f.insert(t, queueID(1), "sending")
+	f.drain(t, queueID(1))
+	if got := f.state(t, queueID(1)); got != "waiting" {
+		t.Fatalf("a claimed row without a receipt must be sendable again, got %s", got)
+	}
+	f.drain(t, queueID(1))
+	f.drain(t, queueID(1))
+	if got := f.state(t, queueID(1)); got != "gone" || f.native.sent() != 1 {
+		t.Fatalf("the recovered row: state %s, Native writes %d", got, f.native.sent())
+	}
+
+	// The same row with a workspace that cannot be bound: back to waiting,
+	// then stopped with its reason. It never loops in "sending".
+	f.turnEnds()
+	f.insert(t, queueID(2), "sending")
+	if err := os.Remove(f.dir); err != nil {
+		t.Fatal(err)
+	}
+	shortQueueGrace(t)
+	f.drain(t, queueID(2))
+	if got := f.state(t, queueID(2)); got != "waiting" {
+		t.Fatalf("got %s", got)
+	}
+	f.drain(t, queueID(2))
+	f.drain(t, queueID(2))
+	if got := f.state(t, queueID(2)); got != "blocked" {
+		t.Fatalf("got %s", got)
+	}
+	if f.native.sent() != 1 {
+		t.Fatalf("Native writes %d", f.native.sent())
+	}
+}
+
+// The row being dispatched right now is the only one that cannot be removed.
+func TestRowBeingDispatchedCannotBeRemoved(t *testing.T) {
+	f := newQueueFixture(t)
+	f.insert(t, queueID(0), "sending")
+	f.s.queueUnavailable.Store(queueFlight(queueID(0)), true)
+	if code := f.act(t, queueID(0), "remove"); code != http.StatusConflict {
+		t.Fatalf("removing a row in flight returned %d", code)
+	}
+	f.s.queueUnavailable.Delete(queueFlight(queueID(0)))
+	for _, action := range []string{"edit", "resume", "up"} {
+		if code := f.act(t, queueID(0), action); code != http.StatusConflict {
+			t.Fatalf("%s on a claimed row returned %d", action, code)
+		}
+	}
+	if code := f.act(t, queueID(0), "remove"); code != http.StatusNoContent {
+		t.Fatalf("removing the row after its dispatch returned %d", code)
+	}
+}
+
+// A send that fails before its receipt is stored (SQLite busy) never reached
+// Native. The row goes back to waiting and is sent on a later pass; it used
+// to become "blocked", which only allows discarding it.
+func TestSendFailureBeforeTheReceiptLeavesThePromptSendable(t *testing.T) {
+	f := newQueueFixture(t)
+	if _, err := f.db.Exec("CREATE TRIGGER receipt_busy BEFORE INSERT ON prompt_receipts BEGIN SELECT RAISE(ABORT,'busy'); END"); err != nil {
+		t.Fatal(err)
+	}
+	f.insert(t, queueID(0), "waiting")
+	f.drain(t, queueID(0))
+	f.drain(t, queueID(0))
+	if got := f.state(t, queueID(0)); got != "waiting" {
+		t.Fatalf("a send that never stored its receipt left the row %s", got)
+	}
+	if f.native.sent() != 0 {
+		t.Fatal("Native was written without a receipt")
+	}
+	if f.s.submitting[f.row.Key] {
+		t.Fatal("the failed send left the session marked as submitting")
+	}
+	if _, err := f.db.Exec("DROP TRIGGER receipt_busy"); err != nil {
+		t.Fatal(err)
+	}
+	f.drain(t, queueID(0))
+	f.drain(t, queueID(0))
+	if got := f.state(t, queueID(0)); got != "gone" || f.native.sent() != 1 {
+		t.Fatalf("the retried row: state %s, Native writes %d", got, f.native.sent())
+	}
+}
+
+// A failure that lasts does not retry forever: the row stops, still unsent.
+func TestSendFailureThatLastsStopsTheRow(t *testing.T) {
+	f := newQueueFixture(t)
+	if _, err := f.db.Exec("CREATE TRIGGER receipt_busy BEFORE INSERT ON prompt_receipts BEGIN SELECT RAISE(ABORT,'busy'); END"); err != nil {
+		t.Fatal(err)
+	}
+	shortQueueGrace(t)
+	f.insert(t, queueID(0), "waiting")
+	for range 3 {
+		f.drain(t, queueID(0))
+	}
+	if got := f.state(t, queueID(0)); got != "blocked" || f.native.sent() != 0 {
+		t.Fatalf("state %s, Native writes %d", got, f.native.sent())
+	}
+	if code := f.act(t, queueID(0), "remove"); code != http.StatusNoContent {
+		t.Fatalf("removing the stopped row returned %d", code)
+	}
+}
+
+// A prompt sent directly while the drain waits for the project lock makes
+// the session busy; the idle state read before the lock is stale by then.
+func TestQueueRechecksIdleAfterTheProjectLock(t *testing.T) {
+	f := newQueueFixture(t)
+	f.insert(t, queueID(0), "waiting")
+	q, _ := f.item(t, queueID(0))
+	lock := f.s.projectLock("proj")
+	lock.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.s.drainQueueItem(t.Context(), f.db, q)
+	}()
+	time.Sleep(150 * time.Millisecond) // the drain has read "idle" and waits for the lock
+	f.s.mu.Lock()
+	f.s.submitting[f.row.Key] = true
+	f.s.mu.Unlock()
+	lock.Unlock()
+	<-done
+	if got := f.state(t, queueID(0)); got != "waiting" || f.native.sent() != 0 {
+		t.Fatalf("the queue sent into a busy session: state %s, Native writes %d", got, f.native.sent())
+	}
+}
+
+// A delivery whose answer was lost is recovered from Native, also after the
+// workspace binding changed: the row used to loop in "sending" on a conflict.
+func TestDeliveredPromptIsRecognisedAfterTheBindingChanged(t *testing.T) {
+	f := newQueueFixture(t)
+	f.native.status = http.StatusBadGateway
+	f.insert(t, queueID(0), "waiting")
+	f.drain(t, queueID(0))
+	if got := f.state(t, queueID(0)); got != "sending" || f.native.sent() != 1 {
+		t.Fatalf("state %s, Native writes %d", got, f.native.sent())
+	}
+	// The directory is replaced by another one at the same path.
+	if err := os.Rename(f.dir, f.dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.drain(t, queueID(0))
+	if got := f.state(t, queueID(0)); got != "gone" {
+		t.Fatalf("a delivered prompt stayed in the queue as %s", got)
+	}
+	if f.native.sent() != 1 {
+		t.Fatalf("Native writes %d", f.native.sent())
+	}
+}
+
+// A send nobody can confirm is not "blocked": that state offers the text
+// for editing and sending again, and the first copy may have arrived. It
+// keeps being checked, and the user can remove it.
+func TestUnconfirmedPromptKeepsCheckingAndCanBeRemoved(t *testing.T) {
+	f := newQueueFixture(t)
+	f.native.status = http.StatusGatewayTimeout // nothing stored, nothing confirmed
+	f.insert(t, queueID(0), "waiting")
+	f.drain(t, queueID(0))
+	if err := os.Remove(f.dir); err != nil {
+		t.Fatal(err)
+	}
+	shortQueueGrace(t)
+	for range 3 {
+		f.drain(t, queueID(0))
+	}
+	if got := f.state(t, queueID(0)); got != "checking" {
+		t.Fatalf("an unconfirmed send must stay under observation, got %s", got)
+	}
+	if f.native.sent() != 1 {
+		t.Fatalf("Native writes %d", f.native.sent())
+	}
+	if code := f.act(t, queueID(0), "edit"); code != http.StatusConflict {
+		t.Fatalf("editing an unconfirmed send returned %d", code)
+	}
+	if code := f.act(t, queueID(0), "remove"); code != http.StatusNoContent {
+		t.Fatalf("removing an unconfirmed send returned %d", code)
+	}
+}
+
+// A request ID fenced or used for another message was never sent as this
+// row; that is definite, so the row stops instead of looping.
+func TestClaimedRowWithAForeignReceiptStops(t *testing.T) {
+	f := newQueueFixture(t)
+	for n, hash := range []string{abandonedBodyHash, handoffDigest("다른 메시지")} {
+		id := queueID(n)
+		f.insert(t, id, "sending")
+		if _, err := f.db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'rejected')", id, "other", hash, "msg_"+id); err != nil {
+			t.Fatal(err)
+		}
+		f.drain(t, id)
+		if got := f.state(t, id); got != "blocked" {
+			t.Fatalf("receipt %q left the row %s", hash, got)
+		}
+		if code := f.act(t, id, "remove"); code != http.StatusNoContent {
+			t.Fatalf("remove returned %d", code)
+		}
+	}
+	if f.native.sent() != 0 {
+		t.Fatalf("Native writes %d", f.native.sent())
+	}
+}
+
+func readinessBlockers(t *testing.T, s *State) []string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.updateReadiness(w, httptest.NewRequest(http.MethodGet, "/ipc/update-readiness", nil))
+	var out struct {
+		Ready    bool
+		Blockers []string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Blockers
+}
+
+func queueBlockerLines(blockers []string) []string {
+	var lines []string
+	for _, line := range blockers {
+		if strings.Contains(line, "프롬프트") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// The update check and the unregister name the session whose queue holds
+// them back, so the user knows where to look.
+func TestQueueBlockersNameTheSession(t *testing.T) {
+	f := newQueueFixture(t)
+	f.insert(t, queueID(0), "waiting")
+	f.insert(t, queueID(1), "blocked")
+	lines := queueBlockerLines(readinessBlockers(t, f.s))
+	if len(lines) != 1 || !strings.Contains(lines[0], "결제 리팩터링") || !strings.Contains(lines[0], "2개") {
+		t.Fatalf("the update check must name the session and its rows: %v", lines)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /api/projects/{project}", f.s.unregister)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/projects/proj", nil))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "프롬프트 대기열") || !strings.Contains(w.Body.String(), "결제 리팩터링") {
+		t.Fatalf("the unregister must name the session: %d %s", w.Code, w.Body)
+	}
+	if f.state(t, queueID(0)) != "waiting" || f.state(t, queueID(1)) != "blocked" {
+		t.Fatal("a live session's rows were touched")
+	}
+}
+
+// Rows whose owner is provably gone hold nothing back: their workspace is
+// no longer registered, their Provider is no longer configured, or Native
+// says the session does not exist. A session that is merely not loaded is
+// not proof, and its rows stay, named by the session ID.
+func TestQueueRowsOfAGoneSessionDoNotBlockForever(t *testing.T) {
+	f := newQueueFixture(t)
+	f.native.sessions["kept"] = true
+	f.insertFor(t, queueID(0), "waiting", "native~s1", "proj", "reclaimed-ws")
+	f.insertFor(t, queueID(1), "sending", "removed~s9", "proj", "ws")
+	f.insertFor(t, queueID(2), "blocked", "native~deleted", "proj", "ws")
+	f.insertFor(t, queueID(3), "waiting", "native~kept", "proj", "ws")
+
+	lines := queueBlockerLines(readinessBlockers(t, f.s))
+	if len(lines) != 1 || !strings.Contains(lines[0], "native~kept") {
+		t.Fatalf("only the unloaded session may block, by its ID: %v", lines)
+	}
+	for n, want := range []string{"gone", "gone", "gone", "waiting"} {
+		if got := f.state(t, queueID(n)); got != want {
+			t.Fatalf("row %d is %s, want %s", n, got, want)
+		}
+	}
+
+	// While Native cannot be asked, nothing is proven and nothing is removed.
+	f.insertFor(t, queueID(4), "waiting", "native~deleted", "proj", "ws")
+	f.s.mu.Lock()
+	f.s.health[f.p.ID] = Health{}
+	f.s.mu.Unlock()
+	lines = queueBlockerLines(readinessBlockers(t, f.s))
+	if len(lines) != 2 || f.state(t, queueID(4)) != "waiting" {
+		t.Fatalf("an unreachable Provider proved a deletion: %v", lines)
+	}
+}
