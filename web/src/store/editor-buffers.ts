@@ -134,6 +134,22 @@ export function createEditorBuffers(now: () => number = () => Date.now()) {
 
 export const editorBuffers = createEditorBuffers();
 
+/**
+ * What a confirmation adds before workspaces are unregistered or detached:
+ * their unsaved buffers are dropped with them (see `retain`). "" when none of
+ * them has unsaved work. `label` names the workspace beside each path.
+ */
+export function unsavedLossNotice(
+  dirty: readonly DirtyEditor[],
+  workspaces: Iterable<string>,
+  label?: (workspace: string) => string,
+): string {
+  const leaving = new Set(workspaces);
+  const lost = dirty.filter((d) => leaving.has(d.workspace));
+  if (lost.length === 0) return "";
+  return `저장하지 않은 편집 내용이 사라집니다: ${lost.map((d) => (label ? `${d.path} (${label(d.workspace)})` : d.path)).join(", ")}`;
+}
+
 /** Unsaved buffers across all workspaces (stable until the set changes). */
 export function useDirtyEditors(): DirtyEditor[] {
   const sub = useCallback((fn: () => void) => editorBuffers.subscribe(fn), []);

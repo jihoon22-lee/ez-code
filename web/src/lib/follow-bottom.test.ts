@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { followBottomOnResize, READER_ACTION_MS } from "./follow-bottom";
+import {
+  followAfterScroll,
+  followBottomOnResize,
+  READER_ACTION_MS,
+  READER_SCROLL_MS,
+  readerIsScrolling,
+  readerScrollInput,
+} from "./follow-bottom";
 
 class StubObserver {
   static last: StubObserver | undefined;
@@ -226,5 +233,85 @@ describe("followBottomOnResize", () => {
     observer.fire();
     expect(state.released).toBe(0);
     expect(state.pinned).toBe(true);
+  });
+});
+
+// scrollHeight 1000, clientHeight 400: the last line is at scrollTop 600.
+const at = (top: number, prevTop: number, extra: { pinned?: boolean; reader?: boolean; scrollHeight?: number } = {}) =>
+  followAfterScroll({
+    pinned: extra.pinned ?? true,
+    prevTop,
+    top,
+    gap: (extra.scrollHeight ?? 1000) - top - 400,
+    reader: extra.reader ?? false,
+  });
+
+describe("followAfterScroll", () => {
+  it("a reader's small scroll up during streaming detaches", () => {
+    // 3 px of a touch drag, one notch of a trackpad: well inside the old 100 px zone.
+    expect(at(597, 600, { reader: true })).toBe(false);
+    expect(at(540, 600, { reader: true })).toBe(false);
+    expect(at(590, 600, { reader: true, scrollHeight: 1040 })).toBe(false);
+  });
+
+  it("stays pinned while content grows under a pinned reader", () => {
+    expect(at(600, 600, { scrollHeight: 1040 })).toBe(true);
+    expect(at(600, 600, { scrollHeight: 1040, reader: true })).toBe(true);
+    // The follow's own jump to the new last line.
+    expect(at(640, 600, { scrollHeight: 1040 })).toBe(true);
+  });
+
+  it("a clamp that leaves the reader on the last line keeps them pinned", () => {
+    // Content shrank (a card collapsed, the composer shrank): scrollTop went down, the gap is gone.
+    expect(at(300, 600, { scrollHeight: 700 })).toBe(true);
+    expect(at(300, 600, { scrollHeight: 700, reader: true })).toBe(true);
+    expect(at(599.4, 600, { reader: true })).toBe(true);
+  });
+
+  it("a small shift the reader did not make does not detach", () => {
+    // A row above re-measured a few pixels shorter before the list height caught up.
+    expect(at(597, 600)).toBe(true);
+    expect(at(540, 600)).toBe(true);
+  });
+
+  it("a long way up detaches even when no input was seen (a scrollbar, find-in-page, a search jump)", () => {
+    expect(at(400, 600)).toBe(false);
+    expect(at(0, 600)).toBe(false);
+  });
+
+  it("pins again only on the last line", () => {
+    // Scrolling back down: 50 px short is still reading earlier text.
+    expect(at(550, 300, { pinned: false, reader: true })).toBe(false);
+    expect(at(550, 300, { pinned: false })).toBe(false);
+    expect(at(600, 550, { pinned: false, reader: true })).toBe(true);
+    expect(at(599.5, 550, { pinned: false })).toBe(true);
+  });
+
+  it("a released reader stays released while scrolling around", () => {
+    expect(at(200, 300, { pinned: false, reader: true })).toBe(false);
+    expect(at(298, 300, { pinned: false })).toBe(false);
+    expect(at(300, 300, { pinned: false, scrollHeight: 1200 })).toBe(false);
+  });
+});
+
+describe("readerScrollInput", () => {
+  it("counts the wheel, a touch drag and scroll keys", () => {
+    expect(readerScrollInput({ type: "wheel" })).toBe(true);
+    expect(readerScrollInput({ type: "touchmove" })).toBe(true);
+    for (const key of ["ArrowUp", "PageUp", "Home", " ", "Tab"]) expect(readerScrollInput({ type: "keydown", key })).toBe(true);
+    expect(readerScrollInput({ type: "keydown", key: "a" })).toBe(false);
+    expect(readerScrollInput({ type: "keydown", key: "Enter" })).toBe(false);
+  });
+
+  it("counts a press on the scrollbar or the middle button, not a click on content", () => {
+    expect(readerScrollInput({ type: "pointerdown", onScroller: true, button: 0 })).toBe(true);
+    expect(readerScrollInput({ type: "pointerdown", onScroller: false, button: 1 })).toBe(true);
+    expect(readerScrollInput({ type: "pointerdown", onScroller: false, button: 0 })).toBe(false);
+  });
+
+  it("an input counts for a short while only", () => {
+    expect(readerIsScrolling(1000, 1000 + READER_SCROLL_MS)).toBe(true);
+    expect(readerIsScrolling(1000, 1001 + READER_SCROLL_MS)).toBe(false);
+    expect(readerIsScrolling(-Infinity, 5)).toBe(false);
   });
 });

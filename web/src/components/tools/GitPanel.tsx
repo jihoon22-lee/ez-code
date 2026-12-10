@@ -27,6 +27,9 @@ import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
+import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
+import { commitDrafts } from "./git-panel-state";
+import { latestRequests } from "./terminal-state";
 
 interface GitChange {
   path: string;
@@ -53,7 +56,24 @@ interface GitDiffResponse {
   binary?: boolean;
 }
 
-export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId: string; mobile?: boolean; quoteSessionKey?: string }) {
+interface GitPanelProps {
+  workspaceId: string;
+  mobile?: boolean;
+  quoteSessionKey?: string;
+}
+
+/**
+ * One mount per workspace. Status, stash list, selection, diff and every open
+ * confirmation belong to the workspace they were loaded for: switching the
+ * workspace starts a new panel, so "삭제"/"복원"/"되돌리기" can only act on what
+ * the list on screen shows, and a late answer for the previous workspace has
+ * nowhere to land.
+ */
+export function GitPanel(props: GitPanelProps) {
+  return <WorkspaceGitPanel key={props.workspaceId} {...props} />;
+}
+
+function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelProps) {
   const fileTarget = useUI((s) => s.fileTarget);
   const clearFileTarget = useUI((s) => s.clearFileTarget);
   const jumpToFile = useUI((s) => s.jumpToFile);
@@ -66,7 +86,15 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<{ path: string; staged: boolean; commitHash?: string } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
-  const [commitMsg, setCommitMsg] = useState("");
+  // An unfinished message stays with its workspace (see git-panel-state.ts).
+  const [commitMsg, setCommitMsgState] = useState(() => commitDrafts.get(workspaceId));
+  const setCommitMsg = useCallback(
+    (message: string) => {
+      commitDrafts.set(workspaceId, message);
+      setCommitMsgState(message);
+    },
+    [workspaceId],
+  );
   const [committing, setCommitting] = useState(false);
   const [remoteBusy, setRemoteBusy] = useState<"" | "fetch" | "pull" | "push">("");
   const [stashItems, setStashItems] = useState<{ ref: string; message: string; date: string }[]>([]);
@@ -79,9 +107,13 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
 
   const statusAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
+  // False once this workspace's panel is gone: an action that finishes later
+  // reloads nothing and writes nothing.
+  const aliveRef = useRef(true);
+  const [stashRequests] = useState(latestRequests);
 
   const loadStatus = useCallback(async () => {
-    if (!workspaceId) return;
+    if (!workspaceId || !aliveRef.current) return;
     statusAbortRef.current?.abort();
     const ac = new AbortController();
     statusAbortRef.current = ac;
@@ -99,14 +131,15 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
   }, [workspaceId]);
 
   useEffect(() => {
-    setSelected(null);
-    setDiff(null);
+    aliveRef.current = true;
     void loadStatus();
     return () => {
+      aliveRef.current = false;
       statusAbortRef.current?.abort();
       diffAbortRef.current?.abort();
+      stashRequests.begin();
     };
-  }, [workspaceId, loadStatus]);
+  }, [loadStatus, stashRequests]);
 
   // Real-time fsnotify / mutation auto-refresh via SSE workspace-changed
   useEffect(() => {
@@ -144,20 +177,22 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
         `/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit-message`,
         { method: "POST", body: {} },
       );
-      if (res.message) setCommitMsg(res.message);
+      if (res.message && aliveRef.current) setCommitMsg(res.message);
     } catch { /* ignore */ }
   }
 
   const loadStash = useCallback(async () => {
-    if (!workspaceId) return;
+    if (!workspaceId || !aliveRef.current) return;
+    // Stash refs are positions (stash@{0}): only the newest list may be shown.
+    const request = stashRequests.begin();
     try {
       const res = await api<{ items?: { ref: string; message: string; date: string }[] }>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/git/stash`,
         { method: "POST", body: { action: "list" } },
       );
-      setStashItems(res.items ?? []);
+      if (stashRequests.isLatest(request)) setStashItems(res.items ?? []);
     } catch { /* ignore */ }
-  }, [workspaceId]);
+  }, [workspaceId, stashRequests]);
 
   async function runStash(action: "push" | "pop" | "drop", ref = "") {
     try {
@@ -545,10 +580,10 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
               <table className="w-full min-w-[540px] border-collapse">
                 <tbody>
                   {splitRows.map((row, idx) =>
-                    row.hunk ? (
-                      <tr key={idx} className="bg-accent/10 text-accent">
+                    row.hunk !== undefined || row.meta !== undefined ? (
+                      <tr key={idx} className={row.hunk !== undefined ? "bg-accent/10 text-accent" : "text-faint italic"}>
                         <td colSpan={4} className="px-2.5 py-0.5 whitespace-pre">
-                          {row.hunk}
+                          {row.hunk ?? row.meta}
                         </td>
                       </tr>
                     ) : (
@@ -603,6 +638,7 @@ export function GitPanel({ workspaceId, mobile, quoteSessionKey }: { workspaceId
                           "px-2.5 whitespace-pre",
                           row.type === "add" && "text-success",
                           row.type === "del" && "text-danger",
+                          row.type === "meta" && "text-faint italic",
                         )}
                       >
                         {row.text}
@@ -702,79 +738,4 @@ function ChangeRow({
     </div>
     </ContextMenuArea>
   );
-}
-
-function parseUnifiedDiff(raw: string): { type: "hunk" | "add" | "del" | "ctx"; oldLine?: number; newLine?: number; text: string }[] {
-  if (!raw) return [];
-  const out: { type: "hunk" | "add" | "del" | "ctx"; oldLine?: number; newLine?: number; text: string }[] = [];
-  let oldN = 0;
-  let newN = 0;
-  for (const line of raw.split("\n")) {
-    if (
-      line.startsWith("diff --git ") ||
-      line.startsWith("index ") ||
-      line.startsWith("--- ") ||
-      line.startsWith("+++ ") ||
-      line.startsWith("new file mode") ||
-      line.startsWith("deleted file mode")
-    ) {
-      continue;
-    }
-    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
-    if (hunk) {
-      oldN = Number(hunk[1]);
-      newN = Number(hunk[2]);
-      out.push({ type: "hunk", text: line });
-      continue;
-    }
-    if (line.startsWith("+")) {
-      out.push({ type: "add", newLine: newN++, text: line });
-    } else if (line.startsWith("-")) {
-      out.push({ type: "del", oldLine: oldN++, text: line });
-    } else if (oldN > 0 || newN > 0) {
-      out.push({ type: "ctx", oldLine: oldN++, newLine: newN++, text: line });
-    }
-  }
-  return out;
-}
-
-type DiffLine = ReturnType<typeof parseUnifiedDiff>[number];
-interface SplitDiffRow {
-  hunk?: string;
-  left?: { line?: number; text: string; type: "del" | "ctx" };
-  right?: { line?: number; text: string; type: "add" | "ctx" };
-}
-
-function buildSplitDiffRows(lines: DiffLine[]): SplitDiffRow[] {
-  const rows: SplitDiffRow[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.type === "hunk") {
-      rows.push({ hunk: line.text });
-      i++;
-      continue;
-    }
-    if (line.type === "ctx") {
-      rows.push({
-        left: { line: line.oldLine, text: line.text.slice(1), type: "ctx" },
-        right: { line: line.newLine, text: line.text.slice(1), type: "ctx" },
-      });
-      i++;
-      continue;
-    }
-    // Pair consecutive deletions and additions side by side
-    const dels: DiffLine[] = [];
-    const adds: DiffLine[] = [];
-    while (i < lines.length && lines[i].type === "del") dels.push(lines[i++]);
-    while (i < lines.length && lines[i].type === "add") adds.push(lines[i++]);
-    const count = Math.max(dels.length, adds.length);
-    for (let k = 0; k < count; k++) {
-      rows.push({
-        left: dels[k] ? { line: dels[k].oldLine, text: dels[k].text.slice(1), type: "del" } : undefined,
-        right: adds[k] ? { line: adds[k].newLine, text: adds[k].text.slice(1), type: "add" } : undefined,
-      });
-    }
-  }
-  return rows;
 }

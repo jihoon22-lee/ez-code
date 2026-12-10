@@ -28,8 +28,8 @@ export interface Project {
 export interface ProviderHealth {
   process?: boolean;
   api?: boolean;
-  events?: boolean;
-  eventsError?: string;
+  /** The Daemon's subscription to the Provider's event stream is live. */
+  stream?: boolean;
 }
 
 export interface ProviderCapabilities {

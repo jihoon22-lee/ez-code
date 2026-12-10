@@ -3,6 +3,7 @@ import { GitBranch, Star, Trash2, Unlink } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
+import { unsavedLossNotice, useDirtyEditors } from "../../store/editor-buffers";
 import { unregisterProject as unregister } from "../../store/project-actions";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
@@ -28,6 +29,18 @@ export function ProjectSettingsModal() {
   const [newWorktreeDir, setNewWorktreeDir] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmUnregister, setConfirmUnregister] = useState(false);
+  // Unregistering or detaching drops the unsaved editor buffers of those workspaces.
+  const unsaved = useDirtyEditors();
+  const workspaceName = (id: string) => {
+    const ws = project?.workspaces.find((w) => w.id === id);
+    return ws && project ? workspaceLabel(ws, project.name) : id;
+  };
+  const unregisterLoss = project
+    ? unsavedLossNotice(unsaved, project.workspaces.map((w) => w.id), project.workspaces.length > 1 ? workspaceName : undefined)
+    : "";
+  // The target outlives the open flag so the text does not blank while closing.
+  const [detachTarget, setDetachTarget] = useState<{ id: string; label: string; loss: string } | null>(null);
+  const [detachOpen, setDetachOpen] = useState(false);
 
   // Initialize ONLY when projectId changes (never reset user edits on background SSE project refreshes).
   useEffect(() => {
@@ -77,6 +90,17 @@ export function ProjectSettingsModal() {
     } catch (err) {
       toast("워크트리 추가 실패", "error", err instanceof ApiError ? err.message : undefined);
     }
+  }
+
+  // Asks first only when the workspace has unsaved edits: they go with it.
+  function requestDetach(wsId: string) {
+    const loss = unsavedLossNotice(unsaved, [wsId]);
+    if (!loss) {
+      void detachWorkspace(wsId);
+      return;
+    }
+    setDetachTarget({ id: wsId, label: workspaceName(wsId), loss });
+    setDetachOpen(true);
   }
 
   async function detachWorkspace(wsId: string) {
@@ -174,7 +198,7 @@ export function ProjectSettingsModal() {
                       <div className="text-[11px] font-mono text-faint truncate">{ws.directory}</div>
                     </div>
                     {project.workspaces.length > 1 && (
-                      <Button size="xs" variant="ghost" title="경로 연결 해제" onClick={() => void detachWorkspace(ws.id)}>
+                      <Button size="xs" variant="ghost" title="경로 연결 해제" onClick={() => requestDetach(ws.id)}>
                         <Unlink size={12} />
                       </Button>
                     )}
@@ -211,10 +235,22 @@ export function ProjectSettingsModal() {
         open={confirmUnregister}
         onOpenChange={setConfirmUnregister}
         title="프로젝트 등록 해제"
-        description={`"${project?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다.\n실행 중인 작업이나 응답 대기 요청, 열린 터미널이 있으면 안전하게 차단됩니다.`}
+        description={`"${project?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다.\n실행 중인 작업이나 응답 대기 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
         confirmLabel="등록 해제"
         danger
         onConfirm={unregisterProject}
+      />
+
+      <ConfirmDialog
+        open={detachOpen}
+        onOpenChange={setDetachOpen}
+        title="작업 경로 연결 해제"
+        description={`"${detachTarget?.label ?? ""}" 작업 경로의 연결을 해제합니다. 폴더와 파일은 그대로 남습니다.\n\n${detachTarget?.loss ?? ""}`}
+        confirmLabel="연결 해제"
+        danger
+        onConfirm={async () => {
+          if (detachTarget) await detachWorkspace(detachTarget.id);
+        }}
       />
     </>
   );

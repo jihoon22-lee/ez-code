@@ -94,7 +94,7 @@ func TestExportFixtureErrorsComeFromNativeShapes(t *testing.T) {
 		}
 		return out
 	}
-	for _, id := range []string{"msg_004", "msg_006"} {
+	for _, id := range []string{"msg_004", "msg_006", "msg_0062"} {
 		var item obj
 		if err = json.Unmarshal(fixture.Native[id], &item); err != nil {
 			t.Fatal(err)
@@ -104,6 +104,44 @@ func TestExportFixtureErrorsComeFromNativeShapes(t *testing.T) {
 		if got, want := errorsOf(projected.Parts), errorsOf(fixture.Messages[idx].Parts); !slices.Equal(got, want) {
 			t.Fatalf("%s: native projection %v, fixture %v", id, got, want)
 		}
+	}
+}
+
+// A reply the user stopped carries Native's error {type:"aborted"} (V1: the
+// class MessageAbortedError). Markdown says 중단됨 instead of an error; the
+// JSON export keeps the part as reported; any other error stays an error.
+func TestExportShowsAStopAsInterruptedNotAsAnError(t *testing.T) {
+	stop := func(name string) historyMessage {
+		return historyMessage{Created: 1, Message: Message{ID: "msg_1", Role: "assistant", Text: "작업 중"},
+			Parts: []conversationPart{
+				{ID: "body", Kind: "text", End: 4},
+				{ID: "error", Kind: "error", Name: name, Detail: "Step interrupted", Error: "Step interrupted"},
+			}}
+	}
+	for _, name := range []string{"aborted", "MessageAbortedError"} {
+		for _, tools := range []bool{false, true} {
+			blocks := exportMessageBlocks(stop(name), tools, "/w")
+			if want := []string{"작업 중", "> **중단됨** 사용자가 중단했습니다"}; !slices.Equal(blocks, want) {
+				t.Fatalf("%s tools=%v blocks = %q", name, tools, blocks)
+			}
+		}
+	}
+	for _, name := range []string{"provider_error", "AbortedByProvider", "aborted_tool", ""} {
+		blocks := exportMessageBlocks(stop(name), false, "/w")
+		if len(blocks) != 2 || !strings.HasPrefix(blocks[1], "> **오류** ") || !strings.Contains(blocks[1], "Step interrupted") {
+			t.Fatalf("%q blocks = %q", name, blocks)
+		}
+	}
+	// A tool that failed with the same words is a failed tool, not a stop.
+	tool := historyMessage{Message: Message{ID: "msg_2", Role: "assistant"},
+		Parts: []conversationPart{{ID: "t", Kind: "tool", Name: "aborted", Status: "error", Error: "Step interrupted"}}}
+	if blocks := exportMessageBlocks(tool, true, "/w"); len(blocks) != 1 || !strings.Contains(blocks[0], "오류: Step interrupted") {
+		t.Fatalf("tool blocks = %q", blocks)
+	}
+	got, _ := exportJSON(stop("aborted"), false, "/w")
+	encoded, _ := json.Marshal(got.Parts[1])
+	if want := `{"kind":"error","name":"aborted","error":"Step interrupted","detail":"Step interrupted"}`; string(encoded) != want {
+		t.Fatalf("JSON part = %s, want %s", encoded, want)
 	}
 }
 

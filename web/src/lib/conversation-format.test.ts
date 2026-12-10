@@ -10,7 +10,9 @@ import {
   fenced,
   inlineCode,
   isExportableTurn,
+  isInterruptPart,
   markdownToPlainText,
+  partFailed,
   turnMarkdown,
   turnPlainText,
   turnsMarkdown,
@@ -104,6 +106,40 @@ describe("single turn", () => {
     expect(turnPlainText(turns[0], opts)).toBe(
       "README의 설치 절차를 정리해 줘 🙏\n`make install` 대신 쓸 방법도 알려 줘.\n\n첨부: README.md",
     );
+  });
+
+  test("a reply the user stopped reads 중단됨, not as an error", () => {
+    const stop = (name: string) =>
+      assistant("작업 중", [
+        { id: "body", kind: "text", end: 4 },
+        { id: "error", kind: "error", name, detail: "Step interrupted", error: "Step interrupted" },
+      ]);
+    for (const name of ["aborted", "MessageAbortedError"]) {
+      expect(turnMarkdown(stop(name))).toBe("작업 중\n\n> **중단됨** 사용자가 중단했습니다");
+      expect(turnMarkdown(stop(name), { tools: true })).toBe("작업 중\n\n> **중단됨** 사용자가 중단했습니다");
+      expect(turnPlainText(stop(name))).toBe("작업 중\n\n> 중단됨 사용자가 중단했습니다");
+    }
+    // Exact names only: any other error stays an error.
+    for (const name of ["provider_error", "AbortedByProvider", "aborted_tool", ""]) {
+      expect(turnMarkdown(stop(name))).toContain("> **오류** ");
+      expect(turnMarkdown(stop(name))).toContain("Step interrupted");
+    }
+    expect(isInterruptPart({ id: "e", kind: "error", name: "aborted" })).toBe(true);
+    // A tool that failed with the same words is a failed tool, not a stop.
+    const tool = { id: "t", kind: "tool", name: "aborted", status: "error", error: "Step interrupted" };
+    expect(isInterruptPart(tool)).toBe(false);
+    expect(turnMarkdown(assistant("", [tool]), { tools: true })).toContain("오류: Step interrupted");
+  });
+
+  test("the transcript counts a stop as no failure, and every real error as one", () => {
+    const stopped = { id: "error", kind: "error", name: "aborted", detail: "Step interrupted", error: "Step interrupted" };
+    expect(partFailed(stopped)).toBe(false);
+    expect(partFailed({ ...stopped, name: "MessageAbortedError" })).toBe(false);
+    expect(partFailed({ ...stopped, name: "provider_error" })).toBe(true);
+    expect(partFailed({ id: "e", kind: "error" })).toBe(true);
+    expect(partFailed({ id: "t", kind: "tool", name: "aborted", status: "error", error: "Step interrupted" })).toBe(true);
+    expect(partFailed({ id: "t", kind: "tool", name: "bash", status: "failed" })).toBe(true);
+    expect(partFailed({ id: "t", kind: "tool", name: "bash", status: "completed" })).toBe(false);
   });
 
   test("a streaming turn copies the text on screen", () => {

@@ -287,7 +287,7 @@ export function ProviderManagerView() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">연결 상태</span>
                     <span className="text-text">
-                      API {p.health?.api ? "정상" : "끊김"} · 이벤트 {p.health?.events ? "정상" : "대기"}
+                      API {p.health?.api ? "정상" : "끊김"} · 이벤트 {p.health?.stream ? "정상" : "대기"}
                       {p.lastSeen ? ` · ${formatRelativeTime(p.lastSeen)}` : ""}
                     </span>
                   </div>
@@ -359,7 +359,10 @@ export function ProviderManagerView() {
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">설정 파일 (opencode.json) 경로 (선택)</label>
-            <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/home/user/.config/opencode/opencode.json" className="font-mono" />
+            <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/opt/team/config/opencode.json" className="font-mono" />
+            <p className="text-[11px] text-faint">
+              .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
+            </p>
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">

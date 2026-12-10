@@ -48,17 +48,25 @@ describe("queued prompt state", () => {
     expect(queueItemView(item(), { generation: "", providerEpoch: undefined, providerOnline: true }).phase).toBe("waiting");
   });
 
-  it("shows sending and checking items without actions", () => {
+  it("lets a sending or checking item be removed and nothing else", () => {
     for (const state of ["sending", "checking"]) {
       expect(queueItemView(item({ state }), live)).toMatchObject({
         phase: "sending",
         label: "보내는 중",
         canResume: false,
         canEdit: false,
-        canRemove: false,
+        canRemove: true,
         canMove: false,
       });
     }
+    expect(queueItemView(item({ state: "sending" }), live).reason).toBeUndefined();
+    expect(queueItemView(item({ state: "checking" }), live).reason).toContain("이미 전달된 프롬프트는 취소되지 않습니다");
+  });
+
+  it("says why a blocked item was not sent", () => {
+    expect(queueItemView(item({ state: "blocked", reason: "choices" }), live).reason).toContain("모델이나 Agent 모드");
+    expect(queueItemView(item({ state: "blocked", reason: "workspace" }), live).reason).toContain("작업 경로를 확인할 수 없어");
+    expect(queueItemView(item({ state: "blocked" }), live).reason).toContain("전달하지 못했습니다");
   });
 
   it("lets a blocked item be edited or deleted but not resumed", () => {

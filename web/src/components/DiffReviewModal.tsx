@@ -23,6 +23,8 @@ import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
+import { answersDiffTarget, diffOfSelection, hunkActionRefusal, type DiffTarget, type HunkAction, type LoadedDiff } from "./diff-review-state";
+import { latestRequests } from "./tools/terminal-state";
 
 interface GitChange {
   path: string;
@@ -42,6 +44,8 @@ interface GitDiffResp {
   diff: string;
   binary?: boolean;
   truncated?: boolean;
+  staged?: boolean;
+  side?: string;
 }
 
 export function DiffReviewModal({
@@ -61,24 +65,31 @@ export function DiffReviewModal({
 
   const [status, setStatus] = useState<GitStatusResp | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState<{ path: string; staged: boolean } | null>(null);
+  const [selected, setSelected] = useState<DiffTarget | null>(null);
   const [diffRev, setDiffRev] = useState(0);
-  const [diffResp, setDiffResp] = useState<GitDiffResp | null>(null);
+  // The diff is kept with the file and side it was asked for: only the selected
+  // file's own diff is shown or acted on, whatever order the answers arrive in.
+  const [loaded, setLoaded] = useState<LoadedDiff<GitDiffResp> | null>(null);
+  const [statusRequests] = useState(latestRequests);
+  const [diffRequests] = useState(latestRequests);
   const [diffLoading, setDiffLoading] = useState(false);
   const [viewMode, setViewMode] = useState<"split" | "unified">("split");
   const [busyKey, setBusyKey] = useState("");
   // The hunk outlives the open flag so the text does not blank while closing.
-  const [discardHunk, setDiscardHunk] = useState<DiffHunk | null>(null);
+  // It is kept with the file and side it was taken from.
+  const [discardTarget, setDiscardTarget] = useState<{ hunk: DiffHunk; owner: DiffTarget } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [commitMsg, setCommitMsg] = useState("");
   const [generatingMsg, setGeneratingMsg] = useState(false);
   const [committing, setCommitting] = useState(false);
 
   const loadStatus = useCallback(async () => {
+    const request = statusRequests.begin();
     if (!workspaceId) return;
     setLoading(true);
     try {
       const res = await api<GitStatusResp>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git`);
+      if (!statusRequests.isLatest(request)) return;
       setStatus(res);
       setSelected((prev) => {
         const all: { path: string; staged: boolean }[] = [
@@ -91,13 +102,16 @@ export function DiffReviewModal({
       });
     } catch { /* ignore */ }
     finally {
-      setLoading(false);
+      if (statusRequests.isLatest(request)) setLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, statusRequests]);
 
-  const loadDiff = useCallback(async (target: { path: string; staged: boolean } | null) => {
+  const loadDiff = useCallback(async (target: DiffTarget | null) => {
+    // Every call supersedes the ones before it, so an older answer is dropped.
+    const request = diffRequests.begin();
     if (!workspaceId || !target) {
-      setDiffResp(null);
+      setLoaded(null);
+      setDiffLoading(false);
       return;
     }
     setDiffLoading(true);
@@ -106,13 +120,14 @@ export function DiffReviewModal({
       const res = await api<GitDiffResp>(
         `/api/workspaces/${encodeURIComponent(workspaceId)}/diff?path=${encodeURIComponent(target.path)}&side=${side}`,
       );
-      setDiffResp(res);
+      if (!diffRequests.isLatest(request)) return;
+      setLoaded(answersDiffTarget(res, target) ? { target, resp: res } : null);
     } catch {
-      setDiffResp(null);
+      if (diffRequests.isLatest(request)) setLoaded(null);
     } finally {
-      setDiffLoading(false);
+      if (diffRequests.isLatest(request)) setDiffLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, diffRequests]);
 
   useEffect(() => {
     if (!open) return;
@@ -122,7 +137,9 @@ export function DiffReviewModal({
   useEffect(() => {
     if (!open) return;
     void loadDiff(selected);
-  }, [open, selected, diffRev, loadDiff]);
+    // Closing or re-pointing the dialog leaves no answer in flight to land later.
+    return () => { diffRequests.begin(); };
+  }, [open, selected, diffRev, loadDiff, diffRequests]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,6 +149,7 @@ export function DiffReviewModal({
     });
   }, [open, workspaceId, loadStatus]);
 
+  const diffResp = diffOfSelection(loaded, selected);
   const parsed = useMemo(() => parseUnifiedDiffHunks(diffResp?.diff ?? ""), [diffResp?.diff]);
   const staged = status?.staged ?? [];
   const unstaged = status?.unstaged ?? [];
@@ -168,7 +186,13 @@ export function DiffReviewModal({
     }
   }
 
-  async function applyHunk(hunk: DiffHunk, action: "stage" | "unstage" | "discard") {
+  /** `owner` is the file and side the hunk was shown for when the user chose the action. */
+  async function applyHunk(hunk: DiffHunk, action: HunkAction, owner: DiffTarget) {
+    const refusal = hunkActionRefusal(action, hunk, owner, selected, loaded && diffResp ? { target: loaded.target, hunks: parsed.hunks } : null);
+    if (refusal) {
+      toast("Hunk를 적용하지 않았습니다", "error", refusal);
+      return;
+    }
     setBusyKey(`hunk:${hunk.index}:${action}`);
     try {
       await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/hunk`, {
@@ -437,7 +461,7 @@ export function DiffReviewModal({
                               size="xs"
                               variant="ghost"
                               disabled={busyKey !== ""}
-                              onClick={() => void applyHunk(hunk, "unstage")}
+                              onClick={() => void applyHunk(hunk, "unstage", selected)}
                             >
                               <Minus size={11} /> Hunk 해제
                             </Button>
@@ -447,7 +471,7 @@ export function DiffReviewModal({
                                 size="xs"
                                 variant="secondary"
                                 disabled={busyKey !== ""}
-                                onClick={() => void applyHunk(hunk, "stage")}
+                                onClick={() => void applyHunk(hunk, "stage", selected)}
                               >
                                 <Check size={11} /> Hunk 스테이지
                               </Button>
@@ -456,7 +480,7 @@ export function DiffReviewModal({
                                 variant="ghost"
                                 className="text-danger hover:text-danger"
                                 disabled={busyKey !== ""}
-                                onClick={() => { setDiscardHunk(hunk); setDiscardOpen(true); }}
+                                onClick={() => { setDiscardTarget({ hunk, owner: selected }); setDiscardOpen(true); }}
                               >
                                 <RotateCcw size={11} /> 되돌리기
                               </Button>
@@ -567,13 +591,13 @@ export function DiffReviewModal({
             open={discardOpen}
             onOpenChange={setDiscardOpen}
             title="Hunk 변경 되돌리기"
-            description={discardHunk
-              ? `${selected?.path ?? ""}의 ${discardHunk.header} 구간에서 스테이징되지 않은 변경(+${discardHunk.added} −${discardHunk.deleted})을 버립니다. 이 작업은 취소할 수 없습니다.`
+            description={discardTarget
+              ? `${discardTarget.owner.path}의 ${discardTarget.hunk.header} 구간에서 스테이징되지 않은 변경(+${discardTarget.hunk.added} −${discardTarget.hunk.deleted})을 버립니다. 이 작업은 취소할 수 없습니다.`
               : ""}
             confirmLabel="되돌리기"
             danger
             onConfirm={async () => {
-              if (discardHunk) await applyHunk(discardHunk, "discard");
+              if (discardTarget) await applyHunk(discardTarget.hunk, "discard", discardTarget.owner);
             }}
           />
         </DialogPrimitive.Content>

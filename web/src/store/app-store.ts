@@ -1,10 +1,11 @@
 import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
+import { onUnauthorized } from "../lib/auth-events";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
 import { unsettledAdds } from "./unsettled-queue";
 import { forgetComposerMemory } from "./composer-memory";
-import { noteSessionRemoved } from "./removed-sessions";
+import { noteSessionRemoved, sessionSurvival } from "./removed-sessions";
 import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
@@ -223,8 +224,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!snap || typeof snap !== "object") return;
     const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
     if (Array.isArray(snap.sessions)) {
-      prunePendingPrompts(sessions.map((s) => s.key));
-      unsettledAdds.retainSessions(sessions.map((s) => s.key));
+      // A key missing from the snapshot is not proof of removal: a provider
+      // whose list has not loaded has no rows. Pending bubbles and unsettled
+      // queue adds hold the only copy of what the user sent, so they go only
+      // when the session is provably gone (the rule ui-store prunes tabs by).
+      const keys = sessions.map((s) => s.key);
+      const providers = Array.isArray(snap.providers) ? snap.providers : get().providers;
+      const survives = sessionSurvival(keys, providers.map((p) => p.id));
+      prunePendingPrompts(survives);
+      unsettledAdds.retainSessions([...keys, ...unsettledAdds.sessions().filter(survives)]);
     }
     if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
     set({
@@ -277,15 +285,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   refreshState: async () => {
-    try {
-      const snap = await api<StateSnapshot>("/api/state");
-      get().applySnapshot(snap);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        disconnectEventStream();
-        set({ authState: "unauthenticated" });
-      }
-    }
+    await readState();
   },
 
   refreshAttention: async () => {
@@ -300,7 +300,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   bootstrap: async () => {
     set({ bootstrapError: "" });
     try {
-      const snap = await api<StateSnapshot>("/api/state");
+      const snap = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
       get().applySnapshot(snap);
       set({ authState: "authenticated", bootstrapError: "" });
       void get().refreshAttention();
@@ -316,6 +316,49 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
+/**
+ * Reads the state and applies it. A 401 here is the browser session itself
+ * (the Gateway answers it before anything is proxied): the stream is closed
+ * and the pairing screen shown.
+ */
+async function readState(): Promise<"ok" | "unauthorized" | "failed"> {
+  try {
+    const snap = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
+    useAppStore.getState().applySnapshot(snap);
+    return "ok";
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      disconnectEventStream();
+      useAppStore.setState({ authState: "unauthenticated" });
+      return "unauthorized";
+    }
+    return "failed";
+  }
+}
+
+// A 401 on any other REST call while signed in. The EventSource can stay open
+// after the browser session ended, so nothing else would notice. Not every
+// 401 is the browser session's (a Provider's own 401 is passed through), so
+// one state read decides, shared by every call that failed meanwhile; a
+// read that answered is trusted for a moment.
+const AUTH_TRUST_MS = 10_000;
+let authCheck: Promise<void> | null = null;
+let authConfirmedAt = -Infinity;
+
+function checkSignedIn() {
+  if (authCheck || useAppStore.getState().authState !== "authenticated") return;
+  if (Date.now() - authConfirmedAt < AUTH_TRUST_MS) return;
+  authCheck = readState()
+    .then((result) => {
+      if (result === "ok") authConfirmedAt = Date.now();
+    })
+    .finally(() => {
+      authCheck = null;
+    });
+}
+
+onUnauthorized(checkSignedIn);
+
 function notifyResyncListeners() {
   for (const fn of listeners.resync) fn();
 }
@@ -330,7 +373,7 @@ const supervisor = createStreamSupervisor({
   probe: async () => {
     try {
       // A hung probe (half-open connection) would leave the retry dead.
-      await api<StateSnapshot>("/api/state", { signal: AbortSignal.timeout(10_000) });
+      await api<StateSnapshot>("/api/state", { signal: AbortSignal.timeout(10_000), unauthorized: "caller" });
       return "ok";
     } catch (err) {
       return err instanceof ApiError && err.status === 401 ? "unauthorized" : "down";

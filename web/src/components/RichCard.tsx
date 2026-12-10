@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { CheckSquare, FileCode2, Send, Square, Table2 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { buildSurfaceAnswerBody } from "../lib/contracts";
+import { formDraftKey, formDrafts, formValuesFor, type SurfaceField } from "../lib/surface-form";
 import type { GeneratedSurfaceEntry, SurfaceBlock } from "../lib/types";
 import { cn } from "../lib/utils";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { Badge, Button, Input, Select } from "../ui/primitives";
+
+const NOTHING_ENTERED: Readonly<Record<string, string>> = {};
+const NO_FIELDS: readonly SurfaceField[] = [];
 
 export function RichCard({
   entry,
@@ -18,24 +22,22 @@ export function RichCard({
   onSubmitted?: () => void;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
-  const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
   const doc = entry.document;
 
-  useEffect(() => {
-    if (doc?.kind !== "form" || !doc.fields) return;
-    const init: Record<string, string> = {};
-    for (const f of doc.fields) {
-      if (f.type === "checkbox") init[f.id] = "false";
-      else if ((f.type === "radio" || f.type === "select") && f.options && f.options.length > 0) {
-        init[f.id] = f.options[0];
-      } else {
-        init[f.id] = "";
-      }
-    }
-    setFormValues(init);
-  }, [entry.id, entry.version, doc]);
+  // What the user entered, per surface version. The values shown are derived
+  // from it, so a refetch (a new `doc` object) never resets the form.
+  const draftKey = formDraftKey(entry);
+  const [typed, setTyped] = useState(() => ({ key: draftKey, entered: formDrafts.get(draftKey) ?? NOTHING_ENTERED }));
+  const entered = typed.key === draftKey ? typed.entered : formDrafts.get(draftKey) ?? NOTHING_ENTERED;
+  const fields = doc?.kind === "form" ? doc.fields : undefined;
+  const formValues = useMemo(() => formValuesFor(fields ?? NO_FIELDS, entered), [fields, entered]);
+  const setField = (id: string, value: string) => {
+    const next = { ...(formDrafts.get(draftKey) ?? entered), [id]: value };
+    formDrafts.set(draftKey, next);
+    setTyped({ key: draftKey, entered: next });
+  };
 
   async function submitForm(e: React.FormEvent) {
     e.preventDefault();
@@ -49,6 +51,7 @@ export function RichCard({
           body: buildSurfaceAnswerBody(entry.version, formValues),
         },
       );
+      formDrafts.delete(draftKey);
       toast("응답을 전송했습니다", "success");
       onSubmitted?.();
     } catch (err) {
@@ -116,7 +119,7 @@ export function RichCard({
                     <input
                       type="checkbox"
                       checked={formValues[field.id] === "true"}
-                      onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.checked ? "true" : "false" }))}
+                      onChange={(e) => setField(field.id, e.target.checked ? "true" : "false")}
                       className="accent-accent"
                     />
                     <span>{field.label}</span>
@@ -129,7 +132,7 @@ export function RichCard({
                     <label className="text-[12px] font-medium text-text">{field.label}</label>
                     <Select
                       value={formValues[field.id] ?? field.options[0]}
-                      onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                      onChange={(e) => setField(field.id, e.target.value)}
                       className="w-full"
                     >
                       {field.options.map((opt) => (
@@ -150,7 +153,7 @@ export function RichCard({
                           <button
                             key={opt}
                             type="button"
-                            onClick={() => setFormValues((p) => ({ ...p, [field.id]: opt }))}
+                            onClick={() => setField(field.id, opt)}
                             className={cn(
                               "px-2.5 py-1 rounded-md border text-[12px] cursor-pointer",
                               active ? "bg-accent/15 border-accent text-text" : "bg-panel2 border-border text-dim hover:text-text",
@@ -169,7 +172,7 @@ export function RichCard({
                   <label className="text-[12px] font-medium text-text">{field.label}</label>
                   <Input
                     value={formValues[field.id] ?? ""}
-                    onChange={(e) => setFormValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                    onChange={(e) => setField(field.id, e.target.value)}
                     placeholder={`${field.label} 입력`}
                     required
                   />

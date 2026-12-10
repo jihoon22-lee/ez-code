@@ -10,6 +10,7 @@ export const UI_STORAGE_KEY = "ez-code-ui-v5";
 export const LEGACY_UI_STORAGE_KEY = "ez-code-ui-v4";
 export const UI_STORAGE_VERSION = 1;
 export const MAX_FLAG_ENTRIES = 200;
+const MAX_ID_LENGTH = 200;
 
 export type PersistedTheme = "system" | "dark" | "light";
 export type PersistedRightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
@@ -22,7 +23,10 @@ export interface PersistedUI {
   rightSidebarOpen: boolean;
   rightTab: PersistedRightTab;
   terminalDockedBottom: boolean;
-  mainView: "overview" | "session";
+  mainView: "overview" | "session" | "draft";
+  /** The Project (and workspace) of the new-session screen; only with `mainView: "draft"`. */
+  draftProjectId?: string;
+  draftWorkspaceId?: string;
   layout: PaneLayout;
   collapsedProjects: Record<string, boolean>;
   pinnedSessions: Record<string, boolean>;
@@ -74,7 +78,68 @@ export function sanitizePersistedUI(raw: unknown, layout?: PaneLayout): Partial<
   out.workspaceByProject = strings(s.workspaceByProject);
   out.layout = layout ?? sanitizeLayout(s.layout);
   out.mainView = s.mainView === "session" && out.layout.left.tabs.length > 0 ? "session" : "overview";
+  // The new-session screen is restored as the screen of a Project. Whether
+  // that Project is still registered is known only after the first snapshot.
+  const id = (v: unknown) => (typeof v === "string" && v.length <= MAX_ID_LENGTH ? v : "");
+  if (s.mainView === "draft" && id(s.draftProjectId)) {
+    out.mainView = "draft";
+    out.draftProjectId = id(s.draftProjectId);
+    out.draftWorkspaceId = id(s.draftWorkspaceId);
+  }
   return out;
+}
+
+/**
+ * State that is one value for the user, not for a browser tab: a pin or a
+ * preference set in one tab holds in every other. Panes, the screen shown and
+ * the sidebars stay with the tab they belong to.
+ */
+export const SHARED_UI_KEYS = [
+  "theme",
+  "reducedMotion",
+  "desktopNotifications",
+  "collapsedProjects",
+  "pinnedSessions",
+  "expandedSessions",
+  "workspaceByProject",
+  "runningSendMode",
+] as const satisfies readonly (keyof PersistedUI)[];
+
+export type SharedUI = Pick<PersistedUI, (typeof SHARED_UI_KEYS)[number]>;
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => x[k] === y[k]);
+}
+
+/**
+ * The shared state in the stored payload (the v5 zustand envelope) that
+ * differs from this tab's, or null when there is none. Every tab stores the
+ * whole state, so a tab that did not take these over first would store its
+ * own older pins and preferences back over another tab's change.
+ */
+export function sharedUIChanges(current: SharedUI, raw: string | null): Partial<SharedUI> | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const state = parsed && typeof parsed === "object" ? (parsed as { state?: unknown }).state : undefined;
+  if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+  const stored = sanitizePersistedUI(state) as Record<string, unknown>;
+  const changes: Record<string, unknown> = {};
+  for (const key of SHARED_UI_KEYS) {
+    // A key the payload lacks (or has wrong) says nothing about the value.
+    if (!(key in state) || stored[key] === undefined) continue;
+    if (!sameValue(current[key], stored[key])) changes[key] = stored[key];
+  }
+  return Object.keys(changes).length > 0 ? (changes as Partial<SharedUI>) : null;
 }
 
 /** Converts a raw `ez-code-ui-v4` payload (zustand envelope) to the v5 state. */

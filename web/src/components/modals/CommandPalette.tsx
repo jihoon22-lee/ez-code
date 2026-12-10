@@ -31,7 +31,8 @@ import { api } from "../../lib/api";
 import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
 import { useAppStore } from "../../store/app-store";
-import { getFocusedSessionKey, useUI } from "../../store/ui-store";
+import { useUI } from "../../store/ui-store";
+import { useToolsWorkspace } from "../../store/use-tools-workspace";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { dockTerm, PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
@@ -55,7 +56,6 @@ export function CommandPalette() {
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
 
-  const focusedKey = useUI(getFocusedSessionKey);
   const openOverview = useUI((s) => s.openOverview);
   const openSession = useUI((s) => s.openSession);
   const openDraftSession = useUI((s) => s.openDraftSession);
@@ -65,7 +65,7 @@ export function CommandPalette() {
   const setSettingsOpen = useUI((s) => s.setSettingsOpen);
   const setAttentionOpen = useUI((s) => s.setAttentionOpen);
   const toggleLeftSidebar = useUI((s) => s.toggleLeftSidebar);
-  const toggleRightSidebar = useUI((s) => s.toggleRightSidebar);
+  const toggleTools = useUI((s) => s.toggleTools);
   const toggleSplitMode = useUI((s) => s.toggleSplitMode);
   const layout = useUI((s) => s.layout);
   const mainView = useUI((s) => s.mainView);
@@ -76,7 +76,7 @@ export function CommandPalette() {
   const closePane = useUI((s) => s.closePane);
   const toggleTerminalDockedBottom = useUI((s) => s.toggleTerminalDockedBottom);
   const terminalDockedBottom = useUI((s) => s.terminalDockedBottom);
-  const setRightTab = useUI((s) => s.setRightTab);
+  const openTool = useUI((s) => s.openTool);
   const jumpToFile = useUI((s) => s.jumpToFile);
   const theme = useUI((s) => s.theme);
   const setTheme = useUI((s) => s.setTheme);
@@ -88,11 +88,8 @@ export function CommandPalette() {
   const [fileHits, setFileHits] = useState<QuickFileHit[]>([]);
   const [messageHits, setMessageHits] = useState<{ session: string; project: string; title?: string; snippet: string }[]>([]);
 
-  const focusedWorkspaceId = useMemo(() => {
-    const sess = sessions.find((s) => s.key === focusedKey);
-    if (sess) return sess.workspace;
-    return projects[0]?.workspaces[0]?.id ?? "";
-  }, [sessions, focusedKey, projects]);
+  // File search runs in the workspace the tools show, which is where a hit opens.
+  const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   const activeSessions = useMemo(() => sessions.filter((s) => !s.archived).slice(0, 200), [sessions]);
@@ -263,7 +260,7 @@ export function CommandPalette() {
 
               <Command.Group heading="레이아웃 · 도구 · 테마" className={GROUP_HEADING_CLS}>
                 <CmdItem icon={<PanelLeft size={14} />} label={PANE_TERMS.toggleLeftSidebar} shortcut={shortcutLabel("B")} onSelect={() => run(toggleLeftSidebar)} />
-                <CmdItem icon={<PanelRight size={14} />} label={PANE_TERMS.toggleRightTools} shortcut={shortcutLabel("J")} onSelect={() => run(toggleRightSidebar)} />
+                <CmdItem icon={<PanelRight size={14} />} label={PANE_TERMS.toggleRightTools} shortcut={shortcutLabel("J")} onSelect={() => run(() => toggleTools(isDesktop))} />
                 {paneCommands && (
                   <CmdItem icon={<Columns2 size={14} />} label={PANE_TERMS.toggleSplit} shortcut={shortcutLabel("\\")} onSelect={() => run(toggleSplitMode)} />
                 )}
@@ -277,13 +274,17 @@ export function CommandPalette() {
                 {paneCommands && layout.right && (
                   <CmdItem icon={<PanelRightClose size={14} />} label={PANE_TERMS.closeSplit} onSelect={() => run(() => closePane(layout.focused))} />
                 )}
-                <CmdItem icon={<PanelBottom size={14} />} label={dockTerm(terminalDockedBottom)} shortcut={shortcutLabel("`")} onSelect={() => run(toggleTerminalDockedBottom)} />
-                <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => setRightTab("files"))} />
-                <CmdItem icon={<GitBranch size={14} />} label="도구: Git 변경 / Diff 열기" onSelect={() => run(() => setRightTab("git"))} />
-                <CmdItem icon={<GitPullRequest size={14} />} label="도구: GitHub 이슈 / PR 열기" onSelect={() => run(() => setRightTab("github"))} />
-                <CmdItem icon={<Terminal size={14} />} label="도구: 터미널 열기" onSelect={() => run(() => setRightTab("terminal"))} />
-                <CmdItem icon={<BarChart3 size={14} />} label="도구: 토큰 사용량 / 부하 열기" onSelect={() => run(() => setRightTab("usage"))} />
-                <CmdItem icon={<Puzzle size={14} />} label="도구: 확장 (MCP · Skill · Plugin) 열기" onSelect={() => run(() => setRightTab("extensions"))} />
+                {/* The bottom dock exists only on wide screens. */}
+                {isDesktop && (
+                  <CmdItem icon={<PanelBottom size={14} />} label={dockTerm(terminalDockedBottom)} shortcut={shortcutLabel("`")} onSelect={() => run(toggleTerminalDockedBottom)} />
+                )}
+                {/* On a narrow screen the tools open in the sheet, not in the (absent) right sidebar. */}
+                <CmdItem icon={<FileCode2 size={14} />} label="도구: 파일 탐색기 열기" onSelect={() => run(() => openTool("files", isDesktop))} />
+                <CmdItem icon={<GitBranch size={14} />} label="도구: Git 변경 / Diff 열기" onSelect={() => run(() => openTool("git", isDesktop))} />
+                <CmdItem icon={<GitPullRequest size={14} />} label="도구: GitHub 이슈 / PR 열기" onSelect={() => run(() => openTool("github", isDesktop))} />
+                <CmdItem icon={<Terminal size={14} />} label="도구: 터미널 열기" onSelect={() => run(() => openTool("terminal", isDesktop))} />
+                <CmdItem icon={<BarChart3 size={14} />} label="도구: 토큰 사용량 / 부하 열기" onSelect={() => run(() => openTool("usage", isDesktop))} />
+                <CmdItem icon={<Puzzle size={14} />} label="도구: 확장 (MCP · Skill · Plugin) 열기" onSelect={() => run(() => openTool("extensions", isDesktop))} />
                 <CmdItem
                   icon={theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
                   label={theme === "light" ? "다크 테마로 전환" : "라이트 테마로 전환"}

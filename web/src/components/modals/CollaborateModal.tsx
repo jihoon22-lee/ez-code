@@ -140,6 +140,10 @@ export function CollaborateModal() {
       if (action === "review" || promptText.trim() || (action === "compare" && Boolean(lastUserMsg))) {
         await api(`/api/sessions/${encodeURIComponent(created.key)}/prompt`, {
           method: "POST",
+          // Nothing here reads the receipt afterwards: giving up early would
+          // show a failure for a prompt the Daemon still delivers, and a
+          // second try would open a second session.
+          timeoutMs: false,
           body: buildNativePromptBody({
             text: messageToSend,
             requestId: newRequestID(),

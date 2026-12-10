@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleStop,
   Copy,
   FileCode2,
   FileDiff,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import { copyTurn, writeClipboard, type CopyFormat } from "../lib/conversation-actions";
 import { buildTurnMenu } from "../lib/menus/conversation-menus";
-import type { SurfaceSummary } from "../lib/conversation-format";
+import { INTERRUPTED, isInterruptPart, partFailed, type SurfaceSummary } from "../lib/conversation-format";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
@@ -402,6 +403,7 @@ export const MessageTurn = memo(function MessageTurn({
   onCopyFromHere,
   onCopyWithQuestion,
   onStartSelect,
+  onOpenImage,
 }: {
   turn: GroupedTurn;
   assistantLabel: string;
@@ -425,12 +427,16 @@ export const MessageTurn = memo(function MessageTurn({
   onCopyWithQuestion?: (key: string) => void;
   /** Starts selection mode with this turn selected. */
   onStartSelect?: (key: string) => void;
+  /**
+   * Shows an attached image enlarged. The preview belongs to the pane: a row
+   * is moved with `transform`, so nothing in it can cover the viewport.
+   */
+  onOpenImage?: (image: { src: string; name: string }) => void;
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const skipHighlight = Boolean(streaming && reducedMotion);
   const [stepsExpanded, setStepsExpanded] = useState(false);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const turnCopy = useTurnCopy(turn, workspaceDir, surfaces, { onCopyFromHere, onCopyWithQuestion, onStartSelect });
   // On touch a long-press on text is the platform's text selection: the
   // turn's menu then opens from its header (or its "…"), not from the text.
@@ -442,7 +448,8 @@ export const MessageTurn = memo(function MessageTurn({
       return { stepNodes: [] as React.ReactNode[], bodyNodes: [] as React.ReactNode[], stepCount: 0, readCount: 0, cmdCount: 0, editCount: 0, hasError: false };
     }
     const parts = turn.parts;
-    const allItems: { isStep: boolean; hasError?: boolean; node: React.ReactNode }[] = [];
+    // `aside` items (a failure card, the stop line) are never the closing prose.
+    const allItems: { isStep: boolean; aside?: boolean; node: React.ReactNode }[] = [];
     const attachedCalls = new Set<string>();
     let readCount = 0;
     let cmdCount = 0;
@@ -496,15 +503,23 @@ export const MessageTurn = memo(function MessageTurn({
             />
           ),
         });
+      } else if (isInterruptPart(part)) {
+        // A stop the user asked for is a state of the reply, not a failure:
+        // it stays below the prose and leaves the steps collapsible.
+        allItems.push({
+          isStep: false,
+          aside: true,
+          node: <InterruptedMark key={`stop:${part.id}`} />,
+        });
       } else {
         const lower = (part.name ?? "").toLowerCase();
         if (SHELL_TOOLS.has(lower) || part.kind === "shell") cmdCount++;
         else if (EDIT_TOOLS.has(lower) || part.kind === "patch") editCount++;
-        const isErr = part.kind === "error" || part.status === "error" || part.status === "failed" || Boolean(part.error);
+        const isErr = partFailed(part);
         if (isErr) hasError = true;
         allItems.push({
           isStep: !isErr,
-          hasError: isErr,
+          aside: isErr,
           node: (
             <ToolOperationCard
               key={`op:${part.kind}:${part.id}`}
@@ -521,14 +536,14 @@ export const MessageTurn = memo(function MessageTurn({
           for (const s of matchedSurfaces) {
             allItems.push({
               isStep: false,
-              node: <RichCard key={s.id} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
+              node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
             });
           }
           const matchedAttention = attentionItems.filter((a) => a.call === part.call);
           for (const a of matchedAttention) {
             allItems.push({
               isStep: false,
-              node: <AttentionCard key={a.id} item={a} inline />,
+              node: <AttentionCard key={`attention:${a.id}`} item={a} inline />,
             });
           }
         }
@@ -555,7 +570,7 @@ export const MessageTurn = memo(function MessageTurn({
       if (!s.call || !attachedCalls.has(s.call)) {
         allItems.push({
           isStep: false,
-          node: <RichCard key={`unmatched-s:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
+          node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
         });
       }
     }
@@ -563,7 +578,7 @@ export const MessageTurn = memo(function MessageTurn({
       if (!a.call || !attachedCalls.has(a.call)) {
         allItems.push({
           isStep: false,
-          node: <AttentionCard key={`unmatched-a:${a.id}`} item={a} inline />,
+          node: <AttentionCard key={`attention:${a.id}`} item={a} inline />,
         });
       }
     }
@@ -572,7 +587,7 @@ export const MessageTurn = memo(function MessageTurn({
     // collapse intermediate steps into a Paseo-style summary accordion.
     let lastProseIdx = -1;
     for (let i = allItems.length - 1; i >= 0; i--) {
-      if (!allItems[i].isStep && !allItems[i].hasError) {
+      if (!allItems[i].isStep && !allItems[i].aside) {
         lastProseIdx = i;
         break;
       }
@@ -640,7 +655,7 @@ export const MessageTurn = memo(function MessageTurn({
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => setLightboxSrc(p.detail!)}
+                      onClick={() => onOpenImage?.({ src: p.detail!, name: p.name ?? "" })}
                       className="rounded-lg overflow-hidden border border-border hover:border-accent cursor-pointer"
                     >
                       <img data-native-menu="" src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
@@ -711,32 +726,6 @@ export const MessageTurn = memo(function MessageTurn({
               </div>
             )}
           </div>
-
-          {/* Image Lightbox */}
-          {lightboxSrc && (
-            <div
-              role="dialog"
-              aria-label="첨부 이미지 미리보기"
-              onClick={() => setLightboxSrc(null)}
-              className="fixed inset-0 z-50 bg-scrim flex items-center justify-center p-6"
-            >
-              <button
-                type="button"
-                aria-label="닫기"
-                onClick={() => setLightboxSrc(null)}
-                className="fixed top-4 right-4 h-9 w-9 rounded-full bg-panel border border-border2 text-text flex items-center justify-center cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-              <img
-                data-native-menu=""
-                src={lightboxSrc}
-                alt="확대 미리보기"
-                className="max-w-full max-h-[88dvh] rounded-xl border border-border2 shadow-2xl object-contain"
-                onClick={(e) => e.stopPropagation()}
-              />
-            </div>
-          )}
         </div>
       </ContextMenuArea>
     );
@@ -934,6 +923,17 @@ function ReadGroupCard({
   );
 }
 
+/** The reply ended because the user pressed 중단: a quiet line, not an error card. */
+function InterruptedMark() {
+  return (
+    <div data-turn-interrupted className="flex items-center gap-1.5 text-[12px] text-dim select-none">
+      <CircleStop size={13} className="shrink-0 text-faint" />
+      <span className="font-medium">{INTERRUPTED.label}</span>
+      <span className="text-faint">· {INTERRUPTED.text}</span>
+    </div>
+  );
+}
+
 function ToolOperationCard({
   part,
   workspaceId,
@@ -948,7 +948,7 @@ function ToolOperationCard({
   const lower = (part.name ?? "").toLowerCase();
   const isShell = SHELL_TOOLS.has(lower) || part.kind === "shell";
   const isEdit = EDIT_TOOLS.has(lower) || part.kind === "patch";
-  const isError = part.kind === "error" || part.status === "error" || part.status === "failed" || Boolean(part.error);
+  const isError = partFailed(part);
   const isRunning = part.status === "running" || part.status === "pending";
   const [open, setOpen] = useState(isRunning || isError || Boolean(part.diff));
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "../lib/api";
+import { ApiError, ApiTimeoutError } from "../lib/api";
 import type { Message } from "../lib/types";
 import { createPendingStore, type PendingDeps } from "./pending-prompts";
 
@@ -11,6 +11,7 @@ function harness(responders: Responder[]) {
   const sleeps: number[] = [];
   let ids = 0;
   let seq = 100;
+  const control: { idError: Error | null } = { idError: null };
   const deps: PendingDeps = {
     async request<T>(url: string, options?: { method?: string; body?: unknown }) {
       const call = { url, method: options?.method ?? "GET", body: options?.body as Record<string, unknown> | undefined };
@@ -22,11 +23,14 @@ function harness(responders: Responder[]) {
     async sleep(ms: number) {
       sleeps.push(ms);
     },
-    newId: () => `req${++ids}`,
+    newId: () => {
+      if (control.idError) throw control.idError;
+      return `req${++ids}`;
+    },
     nextSeq: () => ++seq,
   };
   const store = createPendingStore(deps);
-  return { store, calls, sleeps };
+  return { store, calls, sleeps, control };
 }
 
 const target = { session: { key: "s1", project: "p", workspace: "w" }, epoch: "e", generation: "g" };
@@ -149,6 +153,67 @@ describe("pending prompt store", () => {
     expect(calls[2]).toMatchObject({ method: "POST", url: "/api/sessions/s1/prompt-receipts/req1/abandon" });
     expect(calls[3].body).toMatchObject({ requestId: "req2" });
     expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2" });
+  });
+
+  it("a prompt POST that timed out may have been delivered: the receipt decides, a retry keeps the ID", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiTimeoutError()), // the POST stalled; the Daemon may have stored it
+      throwing(new ApiTimeoutError()), // the receipt read stalled too
+      throwing(new ApiTimeoutError()), // retry: the fence call stalls
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }), // same ID, same body: the Daemon replays the receipt
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiTimeoutError);
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "req1" });
+    await store.retryPrompt(key, target, false);
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req1"]);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1", requestId: "req1" });
+  });
+
+  it("adopts the receipt of a prompt POST that timed out after the Daemon stored it", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiTimeoutError()),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("sends once when 다시 시도 is clicked twice before the fence answers", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", status: "abandoned" }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    const first = store.retryPrompt(key, target, false);
+    // The bubble shows the retry at once, so the second click finds nothing to retry.
+    expect(entry(store, key)).toMatchObject({ state: "sending" });
+    const second = store.retryPrompt(key, target, false);
+    await Promise.all([first, second]);
+    const posts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(posts.map((c) => c.body?.requestId)).toEqual(["req1", "req2"]);
+    expect(calls.filter((c) => c.url.endsWith("/abandon"))).toHaveLength(1);
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2" });
+  });
+
+  it("leaves the bubble failed, as it was, when the retry cannot be prepared", async () => {
+    const { store, control } = harness([
+      throwing(new ApiError(0, "offline")),
+      throwing(new ApiError(0, "offline")),
+      () => ({ requestID: "req1", status: "abandoned" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    control.idError = new Error("no entropy");
+    await expect(store.retryPrompt(key, target, false)).rejects.toThrow("no entropy");
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", error: "offline", requestId: "req1" });
   });
 
   it("falls back to the receipt read on a Daemon without the fence", async () => {
@@ -342,7 +407,7 @@ describe("pending prompt store", () => {
     store.beginPrompt("s2", { text: "x", payload, parts: [], steer: false, command: false, baselineUserIds: [] });
     let notified = 0;
     const off = store.subscribe("s1", () => notified++);
-    store.pruneSessions(["s2"]);
+    store.pruneSessions((key) => key === "s2");
     expect(store.read("s1").pending).toEqual([]);
     expect(store.read("s2").pending).toHaveLength(1);
     expect(notified).toBe(1);

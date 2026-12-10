@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/api";
 import {
   deleteCachedSessionDetail,
   getCachedSessionDetail,
@@ -6,6 +7,8 @@ import {
   useAppStore,
 } from "./app-store";
 import { extractFencedLangs, renderMarkdownHtml } from "../lib/markdown";
+import { beginPrompt, getPendingPrompts } from "./pending-prompts";
+import { unsettledAdds } from "./unsettled-queue";
 
 describe("app-store v0.6.0 M2 hardening", () => {
   it("applySnapshot ignores null/partial payloads without wiping existing state", () => {
@@ -79,6 +82,93 @@ describe("app-store v0.6.0 M2 hardening", () => {
 
     const langs = extractFencedLangs("```ts\nconst x = 1\n```\n```sh\nls -la\n```\n```unknownlang\nfoo\n```");
     expect(Array.from(langs).sort()).toEqual(["shellscript", "typescript"]);
+  });
+
+  it("a snapshot without a key prunes pending prompts and unsettled queue adds only when the key is provably gone", () => {
+    const emptyAtt = { permissions: 0, questions: 0, known: true };
+    const row = (key: string) => {
+      const [provider, native] = key.split("~");
+      return { key, project: "p1", workspace: "ws1", provider, native, title: native, status: "idle", updated: 1, attention: emptyAtt };
+    };
+    const hold = (key: string) => {
+      beginPrompt(key, { text: "안녕", payload: { text: "안녕", attachments: [], references: [] }, parts: [], steer: false, command: false, baselineUserIds: [] });
+      unsettledAdds.add(key, { id: `add-${key}`, text: "대기", at: 1 });
+    };
+    const held = (key: string) => [getPendingPrompts(key).pending.length, unsettledAdds.list(key).length];
+    const providers = [{ id: "listed" }, { id: "slow" }] as never;
+
+    for (const key of ["listed~kept", "listed~gone", "slow~waiting", "slow~removed", "unregistered~ghost"]) hold(key);
+    useAppStore.getState().removeSessionLocal("slow~removed");
+    // "slow" is registered but its session list has not loaded: it has no rows.
+    useAppStore.getState().applySnapshot({ generation: "g", projects: [], providers, sessions: [row("listed~kept")] });
+
+    expect(held("listed~kept")).toEqual([1, 1]);
+    expect(held("slow~waiting"), "a provider that has not listed yet keeps its keys").toEqual([1, 1]);
+    expect(held("listed~gone"), "its provider listed without it").toEqual([0, 0]);
+    expect(held("slow~removed"), "the Daemon reported it removed").toEqual([0, 0]);
+    expect(held("unregistered~ghost"), "its provider is not registered").toEqual([0, 0]);
+
+    // A snapshot with no sessions at all proves nothing either.
+    useAppStore.getState().applySnapshot({ generation: "g", projects: [], providers, sessions: [] });
+    expect(held("listed~kept")).toEqual([1, 1]);
+    expect(held("slow~waiting")).toEqual([1, 1]);
+
+    // Once "slow" lists and the key is not there, it is gone.
+    useAppStore.getState().applySnapshot({ generation: "g", projects: [], providers, sessions: [row("listed~kept"), row("slow~other")] });
+    expect(held("slow~waiting")).toEqual([0, 0]);
+    expect(held("listed~kept")).toEqual([1, 1]);
+
+    useAppStore.getState().removeSessionLocal("listed~kept");
+    unsettledAdds.remove("listed~kept", "add-listed~kept");
+  });
+
+  describe("a REST 401 while the page believes it is signed in", () => {
+    const text = (status: number, body: string) => new Response(body, { status });
+    const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("signs out once the state read confirms the browser session ended", async () => {
+      useAppStore.setState({ authState: "authenticated" });
+      const fetch = vi.fn(async (_url: string) => text(401, "로그인이 필요합니다."));
+      vi.stubGlobal("fetch", fetch);
+      // Two panes fail at once: one check.
+      await Promise.all([
+        api("/api/sessions/pv~s1/messages").catch(() => undefined),
+        api("/api/sessions/pv~s1/surfaces").catch(() => undefined),
+      ]);
+      await settle();
+      expect(useAppStore.getState().authState).toBe("unauthenticated");
+      expect(fetch.mock.calls.map((c) => c[0]).filter((url) => url === "/api/state")).toHaveLength(1);
+    });
+
+    it("stays signed in when the 401 was a Provider's: the state read still answers", async () => {
+      useAppStore.setState({ authState: "authenticated" });
+      const fetch = vi.fn(async (url: string) =>
+        url === "/api/state"
+          ? new Response(JSON.stringify({ generation: "g2" }), { status: 200, headers: { "content-type": "application/json" } })
+          : text(401, "Provider 오류: invalid api key"),
+      );
+      vi.stubGlobal("fetch", fetch);
+      await expect(api("/api/sessions/pv~s1/prompt", { body: {} })).rejects.toMatchObject({ status: 401 });
+      await settle();
+      expect(useAppStore.getState().authState).toBe("authenticated");
+      // The answer is trusted for a moment: a second Provider 401 does not read the state again.
+      await expect(api("/api/sessions/pv~s1/prompt", { body: {} })).rejects.toMatchObject({ status: 401 });
+      await settle();
+      expect(fetch.mock.calls.map((c) => c[0]).filter((url) => url === "/api/state")).toHaveLength(1);
+    });
+
+    it("does nothing before sign-in", async () => {
+      useAppStore.setState({ authState: "unauthenticated" });
+      const fetch = vi.fn(async (_url: string) => text(401, "로그인이 필요합니다."));
+      vi.stubGlobal("fetch", fetch);
+      await api("/api/attention").catch(() => undefined);
+      await settle();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("upsertSession normalizes missing attention from minimal POST /api/sessions payloads", () => {

@@ -284,6 +284,9 @@ for (const scheme of schemes)
   await expect(closers).toHaveCount(1);
   await panel.locator("[data-terminal-id]").first().click({ button: "right" });
   await menu().getByRole("menuitem", { name: "닫기", exact: true }).click();
+  // The last shell is still running: closing it asks first.
+  await expect(confirm).toContainText("터미널 1에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+  await confirm.getByRole("button", { name: "터미널 닫기", exact: true }).click();
   await expect(closers).toHaveCount(0);
 
   // Project row: files of a project other than the focused session's.
@@ -863,6 +866,8 @@ for (const scheme of schemes)
       await s.shot("terminal-strip-sidebar");
       // ...and a terminal opened last is scrolled into view, whatever the width.
       await panel.getByRole("button", { name: "터미널 1 닫기" }).click();
+      // A running shell asks before it is closed.
+      await page.getByRole("dialog").getByRole("button", { name: "터미널 닫기", exact: true }).click();
       await expect(panel.locator("[data-terminal-id]")).toHaveCount(3);
       // The Daemon counts the closing shell until it is gone: try again until the new one opens.
       await expect(async () => {

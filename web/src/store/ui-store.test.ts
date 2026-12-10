@@ -3,8 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // ui-store persists through window.localStorage; give it a counting stub.
 const storage = vi.hoisted(() => {
   const data = new Map<string, string>();
+  const listeners = new Map<string, ((event: unknown) => void)[]>();
   const s = {
     writes: 0,
+    /** Another browser tab stores a value (this tab's writes are not counted). */
+    put: (k: string, v: string) => void data.set(k, v),
+    /** Delivers a window event to the listeners the stores registered. */
+    fire: (type: string, event: unknown = {}) => {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    },
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => {
       s.writes++;
@@ -16,7 +23,9 @@ const storage = vi.hoisted(() => {
     localStorage: s,
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
-    addEventListener: () => {},
+    addEventListener: (type: string, fn: (event: unknown) => void) => {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    },
     removeEventListener: () => {},
   };
   return s;
@@ -25,7 +34,8 @@ import { EMPTY_LAYOUT, normalizeLayout, openTab } from "../lib/pane-layout";
 import type { Provider, Session } from "../lib/types";
 import { useAppStore } from "./app-store";
 import { noteSessionRemoved } from "./removed-sessions";
-import { useUI } from "./ui-store";
+import { resolveToolsWorkspace } from "../lib/tools-workspace";
+import { toolsWorkspaceInput, useUI } from "./ui-store";
 
 const session = (key: string, opts: Partial<Session> = {}): Session => ({
   key,
@@ -103,6 +113,176 @@ describe("pruneSessions", () => {
   });
 });
 
+describe("a tab whose session is not listed", () => {
+  const GRACE = 30_000;
+  const up = (id: string, epoch = "e1") => ({ id, epoch, lifecycle: "running", health: { api: true } }) as Provider;
+  const tabsOf = () => useUI.getState().layout.left.tabs;
+  const withProviders = (sessions: Session[], providers: Provider[]) => {
+    seed(sessions, []);
+    useAppStore.setState({ providers });
+  };
+
+  beforeEach(() => {
+    useUI.setState({ layout: EMPTY_LAYOUT, pinnedSessions: {}, expandedSessions: {}, mainView: "session" });
+  });
+
+  it("is let go once its provider has been up with nothing listed for the grace period, and 전체 프로젝트 shows", () => {
+    // The remembered session was c's only one and was deleted while this
+    // browser was closed, so no remove event ever reached it.
+    withProviders([session("a~1")], [up("a"), up("c")]);
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "c~gone"), pinnedSessions: { "c~gone": true } });
+    const t0 = 1_000_000;
+    useUI.getState().pruneSessions(["a~1"], t0);
+    expect(tabsOf()).toEqual(["c~gone"]);
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE - 1);
+    expect(tabsOf()).toEqual(["c~gone"]);
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE);
+    expect(tabsOf()).toEqual([]);
+    expect(useUI.getState().mainView).toBe("overview");
+    // Only the tab: a pin costs nothing to keep and comes back with the session.
+    expect(useUI.getState().pinnedSessions).toEqual({ "c~gone": true });
+  });
+
+  it("gets the whole grace period from the moment it is open, however long its provider has been empty", () => {
+    withProviders([session("a~1")], [up("a"), up("c")]);
+    const t0 = 1_000_000;
+    // c has been up and empty for a long time, with no tab of its own.
+    useUI.getState().pruneSessions(["a~1"], t0);
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE * 10);
+    // Its first session is opened; an answer older than the session lands.
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "c~new") });
+    useUI.getState().pruneSessions(["a~1"], t0 + GRACE * 10 + 5);
+    expect(tabsOf()).toEqual(["c~new"]);
+    useUI.getState().pruneSessions(["a~1", "c~new"], t0 + GRACE * 10 + 50);
+    useUI.getState().pruneSessions(["a~1", "c~new"], t0 + GRACE * 12);
+    expect(tabsOf()).toEqual(["c~new"]);
+  });
+
+  it("leaves the other tabs and focuses a real one", () => {
+    withProviders([session("a~1")], [up("a"), up("d")]);
+    useUI.setState({ layout: normalizeLayout({ ...EMPTY_LAYOUT, left: { tabs: ["a~1", "d~gone"], active: "d~gone" } }) });
+    useUI.getState().pruneSessions(["a~1"], 0);
+    useUI.getState().pruneSessions(["a~1"], GRACE);
+    expect(useUI.getState().layout.left).toMatchObject({ tabs: ["a~1"], active: "a~1" });
+    expect(useUI.getState().mainView).toBe("session");
+  });
+
+  it("is held for as long as its provider is not up, or has just restarted", () => {
+    withProviders([session("a~1")], [up("a"), { ...up("e"), lifecycle: "starting" } as Provider]);
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "e~1") });
+    useUI.getState().pruneSessions(["a~1"], 0);
+    useUI.getState().pruneSessions(["a~1"], GRACE * 3);
+    expect(tabsOf()).toEqual(["e~1"]);
+    // Up now: the wait starts here, and starts again with a new epoch.
+    useAppStore.setState({ providers: [up("a"), up("e")] });
+    useUI.getState().pruneSessions(["a~1"], GRACE * 3 + 1);
+    useAppStore.setState({ providers: [up("a"), up("e", "e2")] });
+    useUI.getState().pruneSessions(["a~1"], GRACE * 4 + 2);
+    expect(tabsOf()).toEqual(["e~1"]);
+    useUI.getState().pruneSessions(["a~1"], GRACE * 5 + 2);
+    expect(tabsOf()).toEqual([]);
+  });
+
+  it("is let go the same way when no provider lists any session, and nothing else is touched", () => {
+    withProviders([], [up("f")]);
+    useUI.setState({
+      layout: openTab(EMPTY_LAYOUT, "f~gone"),
+      mainView: "overview",
+      pinnedSessions: { "f~gone": true, "x~1": true },
+      expandedSessions: { "x~1": true },
+    });
+    useUI.getState().pruneSessions([], 0);
+    expect(tabsOf()).toEqual(["f~gone"]);
+    useUI.getState().pruneSessions([], GRACE);
+    expect(tabsOf()).toEqual([]);
+    expect(useUI.getState().pinnedSessions).toEqual({ "f~gone": true, "x~1": true });
+    expect(useUI.getState().expandedSessions).toEqual({ "x~1": true });
+  });
+});
+
+describe("the new-session screen of a Project", () => {
+  const stored = () => JSON.parse(storage.getItem("ez-code-ui-v5") ?? "{}").state;
+  const projects = [
+    { id: "p1", workspaces: [{ id: "a" }, { id: "b" }] },
+    { id: "p2", workspaces: [{ id: "c" }] },
+  ] as never;
+
+  it("is stored with its Project, so a reload comes back to it", () => {
+    useUI.getState().openDraftSession("p1", "b");
+    expect(stored()).toMatchObject({ mainView: "draft", draftProjectId: "p1", draftWorkspaceId: "b" });
+    useUI.getState().openOverview();
+    expect(stored().mainView).toBe("overview");
+    expect(stored().draftProjectId).toBeUndefined();
+  });
+
+  it("is not stored when it names no Project", () => {
+    useUI.setState({ draftProjectId: "", draftWorkspaceId: "" });
+    useUI.getState().openDraftSession();
+    expect(stored().mainView).toBe("overview");
+  });
+
+  it("stays when its Project is still registered", () => {
+    useUI.getState().openDraftSession("p1", "b");
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState()).toMatchObject({ mainView: "draft", draftProjectId: "p1", draftWorkspaceId: "b" });
+  });
+
+  it("gives way to 전체 프로젝트 when its Project is no longer registered", () => {
+    useUI.getState().openDraftSession("gone", "w");
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState()).toMatchObject({ mainView: "overview", draftProjectId: "", draftWorkspaceId: "" });
+  });
+
+  it("keeps the Project and forgets a workspace that was detached", () => {
+    useUI.getState().openDraftSession("p1", "detached");
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState()).toMatchObject({ mainView: "draft", draftProjectId: "p1", draftWorkspaceId: "" });
+  });
+
+  it("leaves every other screen alone", () => {
+    useUI.setState({ mainView: "usage", draftProjectId: "gone" });
+    useUI.getState().settleRestoredDraft(projects);
+    expect(useUI.getState().mainView).toBe("usage");
+  });
+});
+
+describe("openTool", () => {
+  it("opens the tools sheet on a narrow screen, where the right sidebar does not exist", () => {
+    useUI.setState({ rightTab: "files", rightSidebarOpen: false, mobileToolsOpen: false, mobileNavOpen: true });
+    useUI.getState().openTool("git", false);
+    const s = useUI.getState();
+    expect(s).toMatchObject({ rightTab: "git", mobileToolsOpen: true, mobileNavOpen: false });
+    // The desktop sidebar's own flag is left as the user set it.
+    expect(s.rightSidebarOpen).toBe(false);
+  });
+
+  it("opens the right sidebar on desktop", () => {
+    useUI.setState({ rightTab: "files", rightSidebarOpen: false, mobileToolsOpen: false, terminalDockedBottom: false });
+    useUI.getState().openTool("terminal", true);
+    expect(useUI.getState()).toMatchObject({ rightTab: "terminal", rightSidebarOpen: true, mobileToolsOpen: false });
+  });
+
+  it("leaves the desktop layout alone when the terminal is already docked at the bottom", () => {
+    useUI.setState({ rightTab: "git", rightSidebarOpen: false, terminalDockedBottom: true });
+    useUI.getState().openTool("terminal", true);
+    expect(useUI.getState()).toMatchObject({ rightTab: "git", rightSidebarOpen: false });
+    // The sheet has its own terminal tab.
+    useUI.getState().openTool("terminal", false);
+    expect(useUI.getState()).toMatchObject({ rightTab: "terminal", mobileToolsOpen: true });
+    useUI.setState({ terminalDockedBottom: false, mobileToolsOpen: false });
+  });
+
+  it("toggles the tools the screen has", () => {
+    useUI.setState({ rightSidebarOpen: false, mobileToolsOpen: false });
+    useUI.getState().toggleTools(false);
+    expect(useUI.getState()).toMatchObject({ rightSidebarOpen: false, mobileToolsOpen: true });
+    useUI.getState().toggleTools(false);
+    useUI.getState().toggleTools(true);
+    expect(useUI.getState()).toMatchObject({ rightSidebarOpen: true, mobileToolsOpen: false });
+    useUI.setState({ rightSidebarOpen: false });
+  });
+});
+
 describe("openTerminalIn", () => {
   it("scopes the tools to the target workspace so a docked terminal serves the request", () => {
     useAppStore.setState({
@@ -116,5 +296,182 @@ describe("openTerminalIn", () => {
     const s = useUI.getState();
     expect(s.toolsScope).toMatchObject({ projectId: "p2", workspaceId: "w2" });
     expect(s.pendingTerminalOpen).toMatchObject({ workspaceId: "w2", cwd: "src" });
+  });
+});
+
+describe("the tools' workspace", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      projects: [
+        { id: "p1", workspaces: [{ id: "a" }, { id: "b" }] },
+        { id: "p2", workspaces: [{ id: "c" }] },
+      ] as never,
+    });
+    seed([session("x~1", { project: "p1", workspace: "a" })], ["x"]);
+    useUI.setState({
+      layout: openTab(EMPTY_LAYOUT, "x~1"),
+      mainView: "session",
+      toolsScope: null,
+      toolsPicked: {},
+      workspaceByProject: {},
+      fileTarget: null,
+      pendingTerminalCommand: null,
+    });
+  });
+  // What the right sidebar, the docked terminal and the command palette all show.
+  const shown = () => resolveToolsWorkspace(toolsWorkspaceInput(useUI.getState())).workspace?.id;
+
+  it("follows the focused session, then the worktree picked in the tools header", () => {
+    expect(shown()).toBe("a");
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    expect(shown()).toBe("b");
+    expect(useUI.getState().workspaceByProject).toEqual({ p1: "b" });
+  });
+
+  it("goes back to the session's workspace for a file link of that workspace, so the Files panel serves it", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    useUI.getState().jumpToFile("a", "src/x.ts");
+    expect(useUI.getState().fileTarget).toMatchObject({ workspaceId: "a", path: "src/x.ts" });
+    expect(shown()).toBe("a");
+  });
+
+  it("keeps the picked worktree when the file is in it", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    useUI.getState().jumpToFile("b", "src/x.ts");
+    expect(shown()).toBe("b");
+    expect(useUI.getState().toolsScope).toBeNull();
+  });
+
+  it("shows the workspace a command is run in, also when it is another project's", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    useUI.getState().runInTerminal("a", "ls");
+    expect(shown()).toBe("a");
+    useUI.getState().runInTerminal("c", "ls");
+    expect(useUI.getState().pendingTerminalCommand).toMatchObject({ workspaceId: "c", command: "ls" });
+    expect(shown()).toBe("c");
+  });
+
+  it("moves a sidebar menu's pointer with the header choice", () => {
+    useUI.getState().openToolFor("p1", "a", "files");
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    expect(shown()).toBe("b");
+    expect(useUI.getState().toolsScope).toMatchObject({ projectId: "p1", workspaceId: "b" });
+  });
+
+  it("keeps the header choice to this tab: only the project's last worktree is stored", () => {
+    useUI.getState().pickToolsWorkspace("p1", "b");
+    const stored = JSON.parse(storage.getItem("ez-code-ui-v5") ?? "{}").state;
+    expect(stored.workspaceByProject).toEqual({ p1: "b" });
+    expect(stored.toolsPicked).toBeUndefined();
+  });
+});
+
+describe("two browser tabs", () => {
+  const UI_KEY = "ez-code-ui-v5";
+  const DRAFTS_KEY = "ez-code-drafts-v1";
+  const storedUI = () => JSON.parse(storage.getItem(UI_KEY) ?? "{}").state;
+  const storedDrafts = () => JSON.parse(storage.getItem(DRAFTS_KEY) ?? "{}");
+  /** Another tab stores its whole state: what this tab stored, with its own changes. */
+  const otherTabStores = (change: Record<string, unknown>) => {
+    storage.put(UI_KEY, JSON.stringify({ state: { ...storedUI(), ...change }, version: 1 }));
+    storage.fire("storage", { key: UI_KEY });
+  };
+  const otherTabStoresDrafts = (drafts: Record<string, string>, heard = true) => {
+    storage.put(DRAFTS_KEY, JSON.stringify(drafts));
+    if (heard) storage.fire("storage", { key: DRAFTS_KEY });
+  };
+
+  beforeEach(() => {
+    storage.fire("pagehide");
+    storage.put(DRAFTS_KEY, "{}");
+    seed([session("a~1"), session("a~2")], ["a"]);
+    useUI.setState({
+      layout: openTab(EMPTY_LAYOUT, "a~1"),
+      mainView: "session",
+      pinnedSessions: {},
+      leftSidebarOpen: true,
+      rightTab: "files",
+      drafts: {},
+    });
+    // Whatever the tests before left: storage now holds this tab's state.
+    useUI.getState().toggleLeftSidebar();
+    useUI.getState().toggleLeftSidebar();
+  });
+
+  it("keeps a pin made in another tab when this tab stores a change of its own", () => {
+    const mine = useUI.getState().layout;
+    const writes = storage.writes;
+    otherTabStores({ pinnedSessions: { "a~2": true }, layout: openTab(EMPTY_LAYOUT, "a~2"), leftSidebarOpen: false });
+    expect(useUI.getState().pinnedSessions).toEqual({ "a~2": true });
+    // The panes and sidebars of this tab stay, and taking the pin over stores nothing.
+    expect(useUI.getState().layout).toBe(mine);
+    expect(useUI.getState().leftSidebarOpen).toBe(true);
+    expect(storage.writes).toBe(writes);
+
+    useUI.getState().setRightTab("git");
+    expect(storedUI().rightTab).toBe("git");
+    expect(storedUI().pinnedSessions).toEqual({ "a~2": true });
+  });
+
+  it("does not undo an unpin made in another tab", () => {
+    useUI.getState().togglePinSession("a~1");
+    expect(storedUI().pinnedSessions).toEqual({ "a~1": true });
+    otherTabStores({ pinnedSessions: {} });
+    expect(useUI.getState().pinnedSessions).toEqual({});
+    useUI.getState().setRightTab("git");
+    expect(storedUI().pinnedSessions).toEqual({});
+  });
+
+  it("changes nothing when the other tab stored only its own panes", () => {
+    const before = useUI.getState();
+    otherTabStores({ layout: openTab(EMPTY_LAYOUT, "a~2"), rightTab: "terminal" });
+    expect(useUI.getState()).toBe(before);
+  });
+
+  it("stores nothing over another tab's state while only a draft is typed here", () => {
+    otherTabStores({ layout: openTab(EMPTY_LAYOUT, "a~2") });
+    const writes = storage.writes;
+    useUI.getState().setDraft("a~1", "typing");
+    useUI.getState().setCommandPaletteOpen(true);
+    useUI.getState().setCommandPaletteOpen(false);
+    expect(storage.writes).toBe(writes);
+    expect(storedUI().layout.left.tabs).toEqual(["a~2"]);
+  });
+
+  it("keeps a draft typed in another tab when this tab saves its own", () => {
+    // This tab never heard of the other tab's draft.
+    otherTabStoresDrafts({ "a~2": "from the other tab" }, false);
+    useUI.getState().setDraft("a~1", "mine");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "from the other tab", "a~1": "mine" });
+    expect(useUI.getState().drafts).toEqual({ "a~2": "from the other tab", "a~1": "mine" });
+  });
+
+  it("does not bring back a draft that another tab cleared by sending it", () => {
+    useUI.getState().setDraft("a~1", "hello");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~1": "hello" });
+    otherTabStoresDrafts({}, false);
+    useUI.getState().setDraft("a~2", "next");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "next" });
+    expect(useUI.getState().drafts).toEqual({ "a~2": "next" });
+  });
+
+  it("shows what another tab typed or sent, except in the session being typed in here", () => {
+    useUI.getState().setDraft("a~1", "typing here");
+    otherTabStoresDrafts({ "a~1": "older", "a~2": "theirs" });
+    expect(useUI.getState().drafts).toEqual({ "a~2": "theirs", "a~1": "typing here" });
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "theirs", "a~1": "typing here" });
+    otherTabStoresDrafts({ "a~1": "typing here" });
+    expect(useUI.getState().drafts).toEqual({ "a~1": "typing here" });
+  });
+
+  it("clears a draft that was sent here, also when this tab had not loaded it", () => {
+    otherTabStoresDrafts({ "a~1": "typed elsewhere", "a~2": "kept" }, false);
+    useUI.getState().clearDraft("a~1");
+    storage.fire("pagehide");
+    expect(storedDrafts()).toEqual({ "a~2": "kept" });
   });
 });

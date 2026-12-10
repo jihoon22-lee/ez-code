@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RotateCcw, X } from "lucide-react";
+import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
 import { commandRefusal, normalizeCommand } from "../../lib/terminal-command";
@@ -13,20 +13,30 @@ import { Button } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import {
   autoDismissTargets,
+  closeNeedsConfirm,
   closeOthersDescription,
+  closeTerminalDescription,
   canRunInTerminal,
   dismissedTerminals,
   dismissFailureAction,
+  initialStreamLink,
   isEnded,
+  keepTabsOnListFailure,
   latestRequests,
   removeTerminal,
   replaceTerminals,
   resurfaceFailed,
   shouldRetryAtRoot,
+  STREAM_RECHECK_AFTER,
+  streamLost,
+  streamOpened,
+  streamReconnect,
   terminalDotClass,
   terminalPhase,
   terminalStatusLabel,
   type DismissMode,
+  type StreamLink,
+  type StreamTransport,
   type TerminalRecord,
   type TerminalView,
 } from "./terminal-state";
@@ -75,6 +85,7 @@ function TerminalInstance({
   reducedMotion,
   onRegister,
   onExited,
+  onRecheck,
 }: {
   workspaceId: string;
   terminalId: string;
@@ -84,8 +95,14 @@ function TerminalInstance({
   reducedMotion: boolean;
   onRegister: (id: string, handle: TerminalHandle | null) => void;
   onExited: (id: string) => void;
+  /** The stream keeps failing: the terminal list should be checked (the terminal may be gone). */
+  onRecheck: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  // live: output is arriving (or the first attempt is under way). retrying: the
+  // stream dropped and the next attempt is scheduled. lost: the attempts ran out.
+  const [stream, setStream] = useState<"live" | "retrying" | "lost">("live");
+  const reconnectRef = useRef<(() => void) | null>(null);
   const termRef = useRef<{
     options: { cursorBlink?: boolean; theme?: Record<string, string> };
     focus?: () => void;
@@ -109,8 +126,21 @@ function TerminalInstance({
     let cleanupTerm: (() => void) | null = null;
     let removeFontListener: (() => void) | null = null;
     let reconnectTimer: number | null = null;
-    let reconnectAttempt = 0;
+    // Absolute offset in the terminal's output of the last byte written to xterm.
     let byteOffset = 0;
+    // The WebSocket does not say where its replay starts: a terminal that has
+    // written more than the Daemon retains (256 KiB) starts later than 0, and
+    // an offset counted from there is too small. Resuming from it would put
+    // the retained output on screen a second time, so a stream that follows a
+    // WebSocket starts from the retained output and redraws the screen.
+    let counted = false;
+    let redraw = false;
+    let link: StreamLink = initialStreamLink;
+    // The attempt whose events count. A socket or EventSource of an earlier
+    // attempt can still fire (error, then close): those are ignored, so a
+    // loss is counted once and never two streams write to the terminal.
+    let generation = 0;
+    setStream("live");
 
     async function mount() {
       const [{ Terminal }, { FitAddon }] = await Promise.all([
@@ -154,89 +184,162 @@ function TerminalInstance({
       document.fonts?.addEventListener?.("loadingdone", remeasure);
       removeFontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure);
 
-      const buildQuery = (after?: number) => {
+      const streamURL = (transport: StreamTransport) => {
         const params = new URLSearchParams();
         if (epoch) params.set("epoch", epoch);
-        if (after && after > 0) params.set("after", String(after));
-        const str = params.toString();
-        return str ? `?${str}` : "";
+        // Resume where the output on screen ends: the WebSocket takes `after`,
+        // the SSE route takes `cursor` (a new EventSource has no Last-Event-ID).
+        if (byteOffset > 0) params.set(transport === "ws" ? "after" : "cursor", String(byteOffset));
+        const query = params.toString();
+        const path = `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/${transport === "ws" ? "ws" : "events"}${query ? `?${query}` : ""}`;
+        if (transport === "sse") return path;
+        return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${path}`;
       };
 
-      const fallbackToSSE = () => {
-        if (disposed || es) return;
-        es = new EventSource(
-          `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/events${buildQuery()}`,
-        );
-        es.addEventListener("output", (ev) => {
-          try {
-            const payload = JSON.parse((ev as MessageEvent).data) as { data?: string };
-            if (payload.data) {
-              const bytes = Uint8Array.from(atob(payload.data), (c) => c.charCodeAt(0));
-              byteOffset += bytes.byteLength;
-              term.write(bytes);
-            }
-          } catch { /* ignore */ }
-        });
-        es.addEventListener("status", (ev) => {
-          try {
-            const payload = JSON.parse((ev as MessageEvent).data) as { status?: string };
-            if (payload.status === "exited" || payload.status === "failed") {
-              // The server ends the stream after this event; stop EventSource from reconnecting.
-              es?.close();
-              onExited(terminalId);
-            }
-          } catch { /* ignore */ }
-        });
-      };
-
-      const connectWS = () => {
-        if (disposed) return;
-        const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const wsUrl = `${wsProto}//${window.location.host}/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/ws${buildQuery(byteOffset)}`;
-        let opened = false;
-        try {
-          ws = new WebSocket(wsUrl);
-          ws.binaryType = "arraybuffer";
-          ws.onopen = () => {
-            opened = true;
-            reconnectAttempt = 0;
-            ws?.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-          };
-          ws.onmessage = (ev) => {
-            if (ev.data instanceof ArrayBuffer) {
-              const u8 = new Uint8Array(ev.data);
-              byteOffset += u8.byteLength;
-              term.write(u8);
-            } else if (typeof ev.data === "string") {
-              byteOffset += new TextEncoder().encode(ev.data).byteLength;
-              term.write(ev.data);
-            }
-          };
-          ws.onerror = () => {
-            if (!opened && reconnectAttempt === 0) {
-              ws?.close();
-              ws = null;
-              fallbackToSSE();
-            }
-          };
-          ws.onclose = (ev) => {
-            if (disposed) return;
-            if (ev.code === 1000 && ev.reason === "terminal exited") {
-              onExited(terminalId);
-              return;
-            }
-            if (!opened) return;
-            if (reconnectAttempt < 5) {
-              const delay = Math.min(4000, 1000 * Math.pow(2, reconnectAttempt++));
-              reconnectTimer = window.setTimeout(connectWS, delay);
-            }
-          };
-        } catch {
-          fallbackToSSE();
+      const closeTransports = () => {
+        const sock = ws;
+        ws = null;
+        if (sock) {
+          sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+          try { sock.close(); } catch { /* already closed */ }
         }
+        es?.close();
+        es = null;
       };
 
-      connectWS();
+      const connect = (transport: StreamTransport) => {
+        if (disposed) return;
+        closeTransports();
+        const attempt = ++generation;
+        const current = () => !disposed && attempt === generation;
+        link = { ...link, transport };
+        if (counted) {
+          counted = false;
+          redraw = true;
+          byteOffset = 0;
+        }
+        const opened = () => {
+          if (!current()) return;
+          link = streamOpened(link);
+          // Only now: what is on screen stays readable while the stream is down.
+          if (redraw) {
+            redraw = false;
+            term.reset();
+          }
+          setStream("live");
+        };
+        // The attempt failed or its stream dropped; whether it ever opened
+        // makes no difference to what happens next.
+        const failed = () => {
+          if (!current()) return;
+          generation++;
+          closeTransports();
+          const step = streamLost(link);
+          link = step.link;
+          if (step.kind === "give-up" || link.failures === STREAM_RECHECK_AFTER) onRecheck();
+          if (step.kind === "give-up") {
+            setStream("lost");
+            return;
+          }
+          if (step.delayMs > 0) setStream("retrying");
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connect(step.link.transport);
+          }, step.delayMs);
+        };
+        const exited = () => {
+          if (!current()) return;
+          generation++;
+          closeTransports();
+          setStream("live");
+          onExited(terminalId);
+        };
+
+        if (transport === "sse") {
+          let source: EventSource;
+          try {
+            source = new EventSource(streamURL("sse"));
+          } catch {
+            failed();
+            return;
+          }
+          es = source;
+          source.onopen = opened;
+          source.addEventListener("output", (ev) => {
+            if (!current()) return;
+            try {
+              const message = ev as MessageEvent;
+              const payload = JSON.parse(message.data) as { data?: string };
+              if (payload.data) {
+                const bytes = Uint8Array.from(atob(payload.data), (c) => c.charCodeAt(0));
+                // The event id is the absolute offset after this chunk.
+                const end = Number(message.lastEventId);
+                byteOffset = Number.isFinite(end) && end > 0 ? end : byteOffset + bytes.byteLength;
+                term.write(bytes);
+              }
+            } catch { /* ignore */ }
+          });
+          source.addEventListener("status", (ev) => {
+            if (!current()) return;
+            try {
+              const payload = JSON.parse((ev as MessageEvent).data) as { status?: string };
+              // The server ends the stream after this event.
+              if (payload.status === "exited" || payload.status === "failed") exited();
+            } catch { /* ignore */ }
+          });
+          // The browser's own retry is not used: ours resumes from the offset,
+          // is bounded and ends in a visible state.
+          source.onerror = failed;
+          return;
+        }
+
+        let sock: WebSocket;
+        try {
+          sock = new WebSocket(streamURL("ws"));
+        } catch {
+          failed();
+          return;
+        }
+        ws = sock;
+        sock.binaryType = "arraybuffer";
+        sock.onopen = () => {
+          if (!current()) return;
+          opened();
+          sock.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+        };
+        sock.onmessage = (ev) => {
+          if (!current()) return;
+          if (ev.data instanceof ArrayBuffer) {
+            const u8 = new Uint8Array(ev.data);
+            byteOffset += u8.byteLength;
+            counted = true;
+            term.write(u8);
+          } else if (typeof ev.data === "string") {
+            byteOffset += new TextEncoder().encode(ev.data).byteLength;
+            counted = true;
+            term.write(ev.data);
+          }
+        };
+        sock.onerror = failed;
+        sock.onclose = (ev) => {
+          if (ev.code === 1000 && ev.reason === "terminal exited") exited();
+          else failed();
+        };
+      };
+
+      reconnectRef.current = () => {
+        if (disposed) return;
+        if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        generation++;
+        link = streamReconnect(link);
+        setStream("retrying");
+        // The terminal may have gone while the stream was down.
+        onRecheck();
+        connect(link.transport);
+      };
+
+      connect(link.transport);
 
       const sendInput = (data: string) => {
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -312,6 +415,7 @@ function TerminalInstance({
     void mount();
     return () => {
       disposed = true;
+      reconnectRef.current = null;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       observer?.disconnect();
       removeFontListener?.();
@@ -319,7 +423,7 @@ function TerminalInstance({
       es?.close();
       cleanupTerm?.();
     };
-  }, [terminalId, workspaceId, epoch, onRegister, onExited]);
+  }, [terminalId, workspaceId, epoch, onRegister, onExited, onRecheck]);
 
   // Refit & focus when switching back to this persistent tab
   useEffect(() => {
@@ -343,16 +447,36 @@ function TerminalInstance({
   }, [theme, reducedMotion]);
 
   return (
-    <div
-      ref={hostRef}
-      className={cn("h-full w-full p-1.5 overflow-hidden", !active && "hidden")}
-    />
+    <div className={cn("relative h-full w-full", !active && "hidden")}>
+      <div ref={hostRef} className="h-full w-full p-1.5 overflow-hidden" />
+      {stream !== "live" && (
+        <div
+          role={stream === "lost" ? "alert" : undefined}
+          data-terminal-stream={stream}
+          className="absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-border bg-panel text-[11.5px]"
+        >
+          {stream === "lost" ? (
+            <>
+              <span className="min-w-0 text-danger">연결 끊김 · 터미널 출력을 받지 못하고 있습니다.</span>
+              <Button size="xs" variant="secondary" className="shrink-0" onClick={() => reconnectRef.current?.()}>
+                <RefreshCw size={12} /> 다시 연결
+              </Button>
+            </>
+          ) : (
+            <span className="min-w-0 text-dim">터미널 연결이 끊겨 다시 연결하는 중…</span>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
 // A queued "실행" command or "terminal here" request that no terminal picked up
 // within this time is dropped, so it can never fire in a later, different context.
 const REQUEST_TTL_MS = 8000;
+
+// Not "닫기" (the dialog's own X) and not a tab's "터미널 N 닫기".
+const CLOSE_CONFIRM_LABEL = "터미널 닫기";
 
 export function TerminalPanel({
   workspaceId,
@@ -432,8 +556,11 @@ export function TerminalPanel({
       }
       const list = resurfaceFailed(res.terminals ?? res.items ?? []);
       setView((prev) => replaceTerminals(prev, list));
-    } catch {
-      if (listRequests.isLatest(request)) setView((prev) => replaceTerminals(prev, []));
+    } catch (err) {
+      // Nothing answered (Gateway or Daemon down): the shells are most likely
+      // still there, so the tabs stay. An answer from the Daemon clears them.
+      if (!listRequests.isLatest(request) || keepTabsOnListFailure(err instanceof ApiError ? err.status : 0)) return;
+      setView((prev) => replaceTerminals(prev, []));
     }
   }, [workspaceId, listRequests]);
 
@@ -497,6 +624,42 @@ export function TerminalPanel({
     },
     [workspaceId, loadList],
   );
+
+  // The user's close (X, middle click, menu). A running shell asks first; an
+  // ended or failed tab disappears at once.
+  // The target outlives the open flag so the text does not blank while closing.
+  const [closeTarget, setCloseTarget] = useState<{ id: string; description: string } | null>(null);
+  const [closeOpen, setCloseOpen] = useState(false);
+  // The question was about a terminal of the workspace shown then. Under
+  // another workspace its answer would close nothing and hide the tab.
+  useEffect(() => {
+    setCloseOpen(false);
+    setCloseTarget(null);
+  }, [workspaceId]);
+  const requestClose = useCallback(
+    (id: string) => {
+      const index = terminals.findIndex((t) => t.id === id);
+      const terminal = terminals[index];
+      if (!closeNeedsConfirm(terminal)) {
+        void dismissTerminal(id);
+        return;
+      }
+      setCloseTarget({ id, description: closeTerminalDescription(index + 1, terminal.cwd) });
+      setCloseOpen(true);
+    },
+    [terminals, dismissTerminal],
+  );
+  // The confirmation is one Enter: the focus goes to its confirm button (the
+  // dialog itself starts on its header's X).
+  useEffect(() => {
+    if (!closeOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+      const buttons = Array.from(dialogs[dialogs.length - 1]?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+      buttons.find((b) => b.textContent?.trim() === CLOSE_CONFIRM_LABEL)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [closeOpen]);
 
   // A shell that ended with exit code 0 (`exit`, Ctrl+D) closes its own tab.
   useEffect(() => {
@@ -646,7 +809,7 @@ export function TerminalPanel({
         dockAvailable: isDesktop,
       },
       {
-        close: () => void dismissTerminal(t.id),
+        close: () => requestClose(t.id),
         closeOthers: () => setCloseOthersFor(t.id),
         restart: () => void restartTerminal(t.id),
         quoteOutput: () => {
@@ -683,7 +846,7 @@ export function TerminalPanel({
                   if (e.button === 1) e.preventDefault();
                 }}
                 onAuxClick={(e) => {
-                  if (e.button === 1) void dismissTerminal(t.id);
+                  if (e.button === 1) requestClose(t.id);
                 }}
                 className={cn(
                   "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-[11.5px] shrink-0",
@@ -702,7 +865,7 @@ export function TerminalPanel({
                 <button
                   type="button"
                   aria-label={`터미널 ${idx + 1} 닫기`}
-                  onClick={() => void dismissTerminal(t.id)}
+                  onClick={() => requestClose(t.id)}
                   className="h-5 w-5 inline-flex items-center justify-center rounded text-faint hover:text-text hover:bg-panel3 cursor-pointer shrink-0"
                 >
                   <X size={11} />
@@ -777,6 +940,7 @@ export function TerminalPanel({
                 reducedMotion={reducedMotion}
                 onRegister={registerHandle}
                 onExited={handleExited}
+                onRecheck={handleExited}
               />
             ))}
           </div>
@@ -842,6 +1006,17 @@ export function TerminalPanel({
         danger={runningOthers.length > 0}
         onConfirm={() => {
           for (const other of others) void dismissTerminal(other.id);
+        }}
+      />
+      <ConfirmDialog
+        open={closeOpen}
+        onOpenChange={setCloseOpen}
+        title="실행 중인 터미널 닫기"
+        description={closeTarget?.description ?? ""}
+        confirmLabel={CLOSE_CONFIRM_LABEL}
+        danger
+        onConfirm={() => {
+          if (closeTarget && terminals.some((t) => t.id === closeTarget.id)) void dismissTerminal(closeTarget.id);
         }}
       />
     </div>

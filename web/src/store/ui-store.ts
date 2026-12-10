@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import {
+  allTabs,
   activateTab as activateTabIn,
   canSplit as canSplitLayout,
   closeAllTabs as closeAllTabsIn,
@@ -26,12 +27,16 @@ import {
   type PaneLayout,
 } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
-import type { ToolsScope } from "../lib/tools-scope";
-import { migratePersistedUI, readPersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
+import type { Project } from "../lib/types";
+import { activeToolsScope, type ToolsScope } from "../lib/tools-scope";
+import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../lib/tools-workspace";
+import { migratePersistedUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { setOpenSessionCheck } from "./composer-memory";
+import { applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
+import { createEmptyProviderWatch } from "./empty-providers";
 import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
@@ -70,6 +75,13 @@ interface UIState {
    * holds only while the same session stays focused (see lib/tools-scope.ts).
    */
   toolsScope: ToolsScope | null;
+  /**
+   * Worktrees picked by hand in the tools header, per project and focused
+   * session (see lib/tools-workspace.ts). They belong to this tab.
+   */
+  toolsPicked: Record<string, string>;
+  /** The tools header's worktree choice for the project it shows. */
+  pickToolsWorkspace: (projectId: string, workspaceId: string) => void;
   /** Opens a tool for a project/workspace instead of the focused session's. */
   openToolFor: (projectId: string, workspaceId: string, tab: RightTab) => void;
   setLeftSidebarOpen: (open: boolean) => void;
@@ -80,6 +92,13 @@ interface UIState {
   setMobileToolsOpen: (open: boolean) => void;
   openMobileTool: (tab: RightTab) => void;
   setRightTab: (tab: RightTab) => void;
+  /**
+   * Shows a tool where this screen has its tools: the right sidebar on
+   * desktop, the full-screen sheet below the desktop breakpoint.
+   */
+  openTool: (tab: RightTab, desktop: boolean) => void;
+  /** Opens or closes the tools this screen has (sidebar or sheet). */
+  toggleTools: (desktop: boolean) => void;
   setTerminalDockedBottom: (docked: boolean) => void;
   toggleTerminalDockedBottom: () => void;
 
@@ -119,8 +138,17 @@ interface UIState {
   selectSubAgent: (rootKey: string, childKey: string | null) => void;
   startRename: (key: string) => void;
   stopRename: () => void;
-  /** Drops persisted keys of sessions missing from an authoritative snapshot. */
-  pruneSessions: (existing: string[]) => void;
+  /**
+   * Drops persisted keys of sessions missing from an authoritative snapshot.
+   * A tab is also let go when its provider has been up with nothing listed
+   * for a grace period (see empty-providers.ts); `now` is for tests.
+   */
+  pruneSessions: (existing: string[], now?: number) => void;
+  /**
+   * After the first snapshot of a page load: a restored new-session screen
+   * whose Project is no longer registered gives way to 전체 프로젝트.
+   */
+  settleRestoredDraft: (projects: Pick<Project, "id" | "workspaces">[]) => void;
 
   // Sidebar search, filters, pins & collapse
   sidebarQuery: string;
@@ -141,11 +169,10 @@ interface UIState {
   togglePinSession: (key: string) => void;
   toggleSessionExpanded: (key: string) => void;
 
-  // Right sidebar workspace override & file/diff jump
+  // The worktree last picked for each project & file/diff jump
   workspaceByProject: Record<string, string>;
-  setProjectWorkspace: (projectId: string, workspaceId: string) => void;
   fileTarget: FileFocusTarget | null;
-  /** Retargets the tools at `workspaceId` when a pointed-at project holds another one. */
+  /** Makes the tools show `workspaceId`, so the panel of that workspace serves the request. */
   jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
   clearFileTarget: () => void;
 
@@ -196,6 +223,8 @@ interface UIState {
 
 let jumpSeq = 0;
 
+const emptyProviders = createEmptyProviderWatch();
+
 const DRAFTS_STORAGE_KEY = "ez-code-drafts-v1";
 let draftSaveTimer: number | null = null;
 
@@ -212,6 +241,11 @@ function loadStoredDrafts(): Record<string, string> {
     if (legacy) {
       const parsed = JSON.parse(legacy) as { state?: { drafts?: Record<string, string> } };
       if (parsed?.state?.drafts && typeof parsed.state.drafts === "object") {
+        // Nothing is stored under the drafts key yet: these count as this
+        // tab's edits, so the first save stores them instead of dropping them.
+        for (const [key, text] of Object.entries(parsed.state.drafts)) {
+          if (typeof text === "string" && text) draftChanges.set(key, text);
+        }
         return parsed.state.drafts;
       }
     }
@@ -219,15 +253,86 @@ function loadStoredDrafts(): Record<string, string> {
   return {};
 }
 
-function scheduleSaveDrafts(drafts: Record<string, string>) {
+// What this tab typed or cleared since it last saved (see draft-sync.ts).
+const draftChanges = new Map<string, string | null>();
+
+function readStoredDrafts(): Record<string, string> {
+  return parseDrafts(window.localStorage.getItem(DRAFTS_STORAGE_KEY));
+}
+
+/** Saves this tab's draft edits into what is stored now, other tabs' drafts included. */
+function flushDrafts() {
   if (typeof window === "undefined") return;
   if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
-  draftSaveTimer = window.setTimeout(() => {
-    draftSaveTimer = null;
-    try {
-      window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
-    } catch { /* ignore quota errors */ }
-  }, 300);
+  draftSaveTimer = null;
+  if (draftChanges.size === 0) return;
+  try {
+    const stored = readStoredDrafts();
+    const merged = applyDraftChanges(stored, draftChanges);
+    if (!sameDrafts(stored, merged)) window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
+    draftChanges.clear();
+  } catch {
+    // Storage is full or unavailable: the edits stay for the next save.
+    return;
+  }
+  adoptStoredDrafts();
+}
+
+/** Shows the drafts other tabs stored; what this tab has not saved yet stays on top. */
+function adoptStoredDrafts() {
+  if (typeof window === "undefined") return;
+  let merged: Record<string, string>;
+  try {
+    merged = applyDraftChanges(readStoredDrafts(), draftChanges);
+  } catch {
+    return;
+  }
+  if (!sameDrafts(useUI.getState().drafts, merged)) useUI.setState({ drafts: merged });
+}
+
+function noteDraftChange(sessionKey: string, text: string | null) {
+  if (typeof window === "undefined") return;
+  // Re-inserting keeps the edits in the order they were made.
+  draftChanges.delete(sessionKey);
+  draftChanges.set(sessionKey, text);
+  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
+  draftSaveTimer = window.setTimeout(flushDrafts, 300);
+}
+
+// Every tab stores the whole UI state under one key. Two things keep a tab
+// from storing its own copy over another tab's change: it stores only when its
+// own stored part changed, and it takes over the shared part (pins,
+// preferences) as soon as another tab stores it, without storing in turn.
+let lastStoredUI: string | null = null;
+let adoptingStoredUI = false;
+
+function storeUI(name: string, value: string) {
+  if (name === UI_STORAGE_KEY) {
+    if (adoptingStoredUI) {
+      lastStoredUI = value;
+      return;
+    }
+    if (value === lastStoredUI) return;
+    lastStoredUI = value;
+  }
+  window.localStorage.setItem(name, value);
+}
+
+function adoptStoredUI() {
+  if (typeof window === "undefined") return;
+  let changes: ReturnType<typeof sharedUIChanges>;
+  try {
+    changes = sharedUIChanges(useUI.getState(), window.localStorage.getItem(UI_STORAGE_KEY));
+  } catch {
+    return;
+  }
+  if (!changes) return;
+  adoptingStoredUI = true;
+  try {
+    useUI.setState(changes);
+  } finally {
+    adoptingStoredUI = false;
+  }
 }
 
 function defaultReducedMotion(): boolean {
@@ -238,6 +343,31 @@ function defaultReducedMotion(): boolean {
 /** The scope that survives a request aimed at `workspaceId`: its own, or none. */
 function scopeFor(scope: ToolsScope | null, workspaceId: string): ToolsScope | null {
   return scope && scope.workspaceId === workspaceId ? scope : null;
+}
+
+/** What lib/tools-workspace.ts resolves from, as the two stores are now. */
+export function toolsWorkspaceInput(
+  s: Pick<UIState, "mainView" | "layout" | "toolsScope" | "toolsPicked" | "workspaceByProject">,
+): ToolsWorkspaceInput {
+  const app = useAppStore.getState();
+  const focusedKey = getFocusedSessionKey(s);
+  return {
+    projects: app.projects,
+    focusedKey,
+    session: focusedKey ? app.sessionsByKey[focusedKey] : undefined,
+    toolsScope: s.toolsScope,
+    picked: s.toolsPicked,
+    workspaceByProject: s.workspaceByProject,
+  };
+}
+
+/**
+ * A panel ignores a request for a workspace it is not showing. This makes the
+ * tools show the workspace the request is for.
+ */
+function aimedAt(s: UIState, workspaceId: string): Pick<UIState, "toolsScope" | "toolsPicked"> {
+  const aimed = aimToolsAt(toolsWorkspaceInput(s), workspaceId);
+  return { toolsScope: aimed.toolsScope, toolsPicked: aimed.picked };
 }
 
 export const useUI = create<UIState>()(
@@ -257,6 +387,18 @@ export const useUI = create<UIState>()(
       rightTab: "files",
       terminalDockedBottom: false,
       toolsScope: null,
+      toolsPicked: {},
+      pickToolsWorkspace: (projectId, workspaceId) =>
+        set((s) => {
+          const input = toolsWorkspaceInput(s);
+          const scope = activeToolsScope(s.toolsScope, input.focusedKey);
+          return {
+            // A menu's pointer at this project wins over a pick, so it moves with the choice.
+            toolsScope: scope && scope.projectId === projectId ? { ...scope, workspaceId } : s.toolsScope,
+            toolsPicked: withToolsPick(s.toolsPicked, toolsPickKey(projectId, input.session?.key ?? ""), workspaceId),
+            workspaceByProject: { ...s.workspaceByProject, [projectId]: workspaceId },
+          };
+        }),
       openToolFor: (projectId, workspaceId, tab) =>
         set((s) => ({
           toolsScope: { projectId, workspaceId, forKey: getFocusedSessionKey(s) },
@@ -273,6 +415,15 @@ export const useUI = create<UIState>()(
       setMobileToolsOpen: (mobileToolsOpen) => set({ mobileToolsOpen }),
       openMobileTool: (rightTab) => set({ rightTab, mobileToolsOpen: true, mobileNavOpen: false }),
       setRightTab: (rightTab) => set({ rightTab, rightSidebarOpen: true }),
+      openTool: (tab, desktop) =>
+        set((s) => {
+          if (!desktop) return { rightTab: tab, mobileToolsOpen: true, mobileNavOpen: false };
+          // The bottom dock is showing the terminal already.
+          if (tab === "terminal" && s.terminalDockedBottom) return s;
+          return { rightTab: tab, rightSidebarOpen: true };
+        }),
+      toggleTools: (desktop) =>
+        set((s) => (desktop ? { rightSidebarOpen: !s.rightSidebarOpen } : { mobileToolsOpen: !s.mobileToolsOpen, mobileNavOpen: false })),
       setTerminalDockedBottom: (terminalDockedBottom) => set({ terminalDockedBottom }),
       toggleTerminalDockedBottom: () =>
         set((s) => {
@@ -349,13 +500,24 @@ export const useUI = create<UIState>()(
       selectSubAgent: (rootKey, childKey) => set((s) => ({ layout: selectView(s.layout, rootKey, childKey) })),
       startRename: (key) => set({ renamingKey: key }),
       stopRename: () => set({ renamingKey: "" }),
-      pruneSessions: (existing) => {
+      pruneSessions: (existing, now = Date.now()) => {
         // Runs on every session update. persist writes localStorage on every
         // set() call, so compute first and only set when something changed.
         const s = get();
-        if (existing.length === 0) return;
         const known = new Set(existing);
         const { sessions, providers } = useAppStore.getState();
+        // An empty list is no snapshot to prune by. The one thing it can still
+        // tell: a provider that stays up and lists nothing has no session.
+        // The wait belongs to an open tab, not to the provider: one that has
+        // been empty for an hour must not cost the tab of its first session,
+        // seen unlisted once in an answer older than the session, its grace.
+        const tabbed = new Set(allTabs(s.layout).map(providerOf));
+        const emptied = emptyProviders.observe(
+          providers.filter((p) => tabbed.has(p.id)),
+          new Set(existing.map(providerOf)),
+          now,
+        );
+        if (existing.length === 0 && emptied.size === 0) return;
         // A provider whose rows have not arrived yet (for example an invalid
         // cached summary right after a Daemon restart) keeps its keys until it
         // has listed; keys of unregistered providers are dropped. A key the
@@ -366,9 +528,13 @@ export const useUI = create<UIState>()(
         const listed = new Set(existing.map(providerOf));
         const exists = (k: string) =>
           known.has(k) || (registered.has(providerOf(k)) && !listed.has(providerOf(k)) && !wasSessionRemoved(k));
+        // A tab is held for a provider that may still be listing, not for one
+        // that has had its time. Pins and unfolded rows are kept either way.
+        const held = (k: string) => known.has(k) || !emptied.has(providerOf(k));
+        const open = existing.length === 0 ? held : (k: string) => exists(k) && held(k);
         const forest = getSessionForest(sessions);
         const pruned = retainViews(
-          rehomeTabs(pruneLayout(s.layout, exists), (k) => (known.has(k) ? forest.rootOf(k) : k)),
+          rehomeTabs(pruneLayout(s.layout, open), (k) => (known.has(k) ? forest.rootOf(k) : k)),
           (child, root) => !known.has(child) || forest.rootOf(child) === root,
         );
         const layout = JSON.stringify(pruned) === JSON.stringify(s.layout) ? s.layout : pruned;
@@ -381,8 +547,8 @@ export const useUI = create<UIState>()(
           }
           return changed ? next : flags;
         };
-        const pinnedSessions = keep(s.pinnedSessions);
-        const expandedSessions = keep(s.expandedSessions);
+        const pinnedSessions = existing.length === 0 ? s.pinnedSessions : keep(s.pinnedSessions);
+        const expandedSessions = existing.length === 0 ? s.expandedSessions : keep(s.expandedSessions);
         const mainView = layout.left.tabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
         if (
           layout === s.layout &&
@@ -394,6 +560,14 @@ export const useUI = create<UIState>()(
         }
         set({ layout, pinnedSessions, expandedSessions, mainView });
       },
+      settleRestoredDraft: (projects) =>
+        set((s) => {
+          if (s.mainView !== "draft" || !s.draftProjectId) return s;
+          const project = projects.find((p) => p.id === s.draftProjectId);
+          if (!project) return { mainView: "overview", draftProjectId: "", draftWorkspaceId: "" };
+          if (s.draftWorkspaceId && !project.workspaces.some((w) => w.id === s.draftWorkspaceId)) return { draftWorkspaceId: "" };
+          return s;
+        }),
 
       sidebarQuery: "",
       sidebarFilter: "all",
@@ -450,18 +624,12 @@ export const useUI = create<UIState>()(
         }),
 
       workspaceByProject: {},
-      setProjectWorkspace: (projectId, workspaceId) =>
-        set((s) => ({
-          workspaceByProject: { ...s.workspaceByProject, [projectId]: workspaceId },
-        })),
 
       fileTarget: null,
       jumpToFile: (workspaceId, path, opts) =>
         set((s) => ({
           fileTarget: { workspaceId, path, line: opts?.line, diff: opts?.diff, seq: ++jumpSeq },
-          // The panels ignore a request for a workspace they are not showing:
-          // when the tools point elsewhere, hand them back to the session.
-          toolsScope: scopeFor(s.toolsScope, workspaceId),
+          ...aimedAt(s, workspaceId),
           rightTab: opts?.diff ? "git" : "files",
           rightSidebarOpen: true,
           mobileToolsOpen: true,
@@ -483,7 +651,7 @@ export const useUI = create<UIState>()(
         }
         set((s) => ({
           pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq, at: Date.now() },
-          toolsScope: scopeFor(s.toolsScope, workspaceId),
+          ...aimedAt(s, workspaceId),
           rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
           rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
           mobileToolsOpen: true,
@@ -516,19 +684,20 @@ export const useUI = create<UIState>()(
           if (text) {
             next[sessionKey] = text;
             const keys = Object.keys(next);
-            if (keys.length > 40) {
+            if (keys.length > DRAFT_LIMIT) {
               delete next[keys[0]];
             }
           }
-          scheduleSaveDrafts(next);
+          noteDraftChange(sessionKey, text || null);
           return { drafts: next };
         }),
       clearDraft: (sessionKey) =>
         set((s) => {
+          // Noted even when this tab holds no draft: another tab may have stored one.
+          noteDraftChange(sessionKey, null);
           if (!(sessionKey in s.drafts)) return s;
           const next = { ...s.drafts };
           delete next[sessionKey];
-          scheduleSaveDrafts(next);
           return { drafts: next };
         }),
 
@@ -556,7 +725,7 @@ export const useUI = create<UIState>()(
       version: UI_STORAGE_VERSION,
       storage: createJSONStorage(() => ({
         getItem: (name) => (name === UI_STORAGE_KEY ? readPersistedUI(window.localStorage) : window.localStorage.getItem(name)),
-        setItem: (name, value) => window.localStorage.setItem(name, value),
+        setItem: storeUI,
         removeItem: (name) => window.localStorage.removeItem(name),
       })),
       migrate: (persisted, version) => migratePersistedUI(persisted, version) as unknown as UIState,
@@ -569,7 +738,10 @@ export const useUI = create<UIState>()(
         rightSidebarOpen: s.rightSidebarOpen,
         rightTab: s.rightTab,
         terminalDockedBottom: s.terminalDockedBottom,
-        mainView: s.mainView === "session" ? "session" : "overview",
+        // What a reload comes back to: the last session, or the new-session
+        // screen of a Project. Every other screen starts on 전체 프로젝트.
+        mainView: s.mainView === "session" ? "session" : s.mainView === "draft" && s.draftProjectId ? "draft" : "overview",
+        ...(s.mainView === "draft" && s.draftProjectId ? { draftProjectId: s.draftProjectId, draftWorkspaceId: s.draftWorkspaceId } : {}),
         layout: s.layout,
         collapsedProjects: s.collapsedProjects,
         pinnedSessions: s.pinnedSessions,
@@ -580,6 +752,32 @@ export const useUI = create<UIState>()(
     },
   ),
 );
+
+// Another tab stored something (`storage` fires only in the other tabs), or
+// this tab is looked at again: take over what is shared. Storage is read
+// again each time; the event's own value may already be out of date.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === UI_STORAGE_KEY || e.key === null) adoptStoredUI();
+    if (e.key === DRAFTS_STORAGE_KEY || e.key === null) adoptStoredDrafts();
+  });
+  window.addEventListener("focus", () => {
+    adoptStoredUI();
+    adoptStoredDrafts();
+  });
+  // A draft typed within the last 300 ms is saved before the page goes away.
+  window.addEventListener("pagehide", flushDrafts);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        flushDrafts();
+        return;
+      }
+      adoptStoredUI();
+      adoptStoredDrafts();
+    });
+  }
+}
 
 /** The session to put beside a single tab: recent first, then newest root. */
 function providerOf(key: string): string {

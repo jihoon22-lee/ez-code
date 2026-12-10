@@ -34,6 +34,7 @@ import {
 import type { Project, Session, Workspace } from "../lib/types";
 import { cn, formatRelativeTime, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { unsavedLossNotice, useDirtyEditors } from "../store/editor-buffers";
 import { setProjectFavorite, unregisterProject } from "../store/project-actions";
 import { deleteSession, forkSession, renameSession, setSessionArchived } from "../store/session-actions";
 import { toast } from "../store/toast-store";
@@ -99,6 +100,20 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const [renameText, setRenameText] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
+  // Unregistering drops the unsaved editor buffers of the project's workspaces.
+  const unsaved = useDirtyEditors();
+  const unregisterLoss = unregisterTarget
+    ? unsavedLossNotice(
+        unsaved,
+        unregisterTarget.workspaces.map((w) => w.id),
+        unregisterTarget.workspaces.length > 1
+          ? (id) => {
+              const w = unregisterTarget.workspaces.find((x) => x.id === id);
+              return w ? workspaceLabel(w, unregisterTarget.name) : id;
+            }
+          : undefined,
+      )
+    : "";
   /** Row shown by "사이드바에서 보기", flashed for a moment. */
   const [flashKey, setFlashKey] = useState("");
 
@@ -545,7 +560,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
         open={Boolean(unregisterTarget)}
         onOpenChange={(open) => { if (!open) setUnregisterTarget(null); }}
         title="프로젝트 등록 해제"
-        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다.\n실행 중인 작업이나 응답 대기 요청, 열린 터미널이 있으면 안전하게 차단됩니다.`}
+        description={`"${unregisterTarget?.name ?? ""}" 프로젝트를 ez-code 목록에서 해제합니다. 로컬 폴더, Git 저장소, 대화 기록은 보존됩니다.\n실행 중인 작업이나 응답 대기 요청, 열린 터미널이 있으면 안전하게 차단됩니다.${unregisterLoss ? `\n\n${unregisterLoss}` : ""}`}
         confirmLabel="등록 해제"
         danger
         onConfirm={async () => {

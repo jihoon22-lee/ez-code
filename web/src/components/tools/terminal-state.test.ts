@@ -2,16 +2,26 @@ import { shouldRetryAtRoot } from "./terminal-state";
 import { describe, expect, it } from "vitest";
 import {
   autoDismissTargets,
+  closeNeedsConfirm,
   closeOthersDescription,
+  closeTerminalDescription,
   canRunInTerminal,
   dismissFailureAction,
   exitedCleanly,
+  initialStreamLink,
   isEnded,
+  keepTabsOnListFailure,
   latestRequests,
   nextActiveId,
   removeTerminal,
   replaceTerminals,
   resurfaceFailed,
+  STREAM_RETRY_LIMIT,
+  STREAM_RETRY_MAX_MS,
+  streamLost,
+  streamOpened,
+  streamReconnect,
+  type StreamLink,
   terminalDotClass,
   terminalPhase,
   terminalStatusLabel,
@@ -161,5 +171,114 @@ describe("latestRequests", () => {
     expect(a.isLatest(two)).toBe(true);
     expect(b.isLatest(b.begin())).toBe(true);
     expect(a.isLatest(two)).toBe(true);
+  });
+});
+
+describe("closing one terminal", () => {
+  it("asks before a running shell is closed, and only then", () => {
+    // A shell at its prompt is running too: closing it ends whatever it holds.
+    expect(closeNeedsConfirm(make("a", "running"))).toBe(true);
+    // An ended or failed tab has nothing left to lose and disappears at once.
+    expect(closeNeedsConfirm(make("a", "exited", 3))).toBe(false);
+    expect(closeNeedsConfirm(make("a", "exited", 0))).toBe(false);
+    expect(closeNeedsConfirm(make("a", "failed"))).toBe(false);
+    // Already being closed: the request is the same one again.
+    expect(closeNeedsConfirm(make("a", "closing"))).toBe(false);
+    expect(closeNeedsConfirm(undefined)).toBe(false);
+  });
+
+  it("names the terminal and its folder in the confirmation", () => {
+    expect(closeTerminalDescription(2)).toBe("터미널 2에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+    expect(closeTerminalDescription(1, "web/src")).toBe("터미널 1 (web/src)에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+    expect(closeTerminalDescription(1, "")).toBe("터미널 1에서 실행 중인 작업(서버, 빌드 등)이 끝납니다.");
+  });
+});
+
+describe("terminal output stream", () => {
+  const live: StreamLink = streamOpened(initialStreamLink);
+
+  it("starts on a WebSocket and remembers that one has opened", () => {
+    expect(initialStreamLink).toEqual({ transport: "ws", failures: 0, wsWorked: false });
+    expect(live).toEqual({ transport: "ws", failures: 0, wsWorked: true });
+  });
+
+  it("retries again when a retry fails without ever opening", () => {
+    // The Gateway restarts and takes longer than the first retry: every attempt
+    // fails before it opens. Each failure must schedule the next one.
+    let link = live;
+    const delays: number[] = [];
+    for (let i = 0; i < STREAM_RETRY_LIMIT; i++) {
+      const step = streamLost(link);
+      expect(step.kind).toBe("retry");
+      if (step.kind !== "retry") return;
+      expect(step.link.transport).toBe("ws");
+      delays.push(step.delayMs);
+      link = step.link;
+    }
+    expect(delays.slice(0, 5)).toEqual([1000, 2000, 4000, 8000, STREAM_RETRY_MAX_MS]);
+    expect(Math.max(...delays)).toBe(STREAM_RETRY_MAX_MS);
+    // Long enough for a Gateway restart, and bounded.
+    expect(delays.reduce((a, b) => a + b, 0)).toBeGreaterThan(60000);
+    expect(streamLost(link).kind).toBe("give-up");
+  });
+
+  it("counts from zero again once the stream is back", () => {
+    let link = live;
+    for (let i = 0; i < 4; i++) {
+      const step = streamLost(link);
+      link = step.link;
+    }
+    expect(link.failures).toBe(4);
+    link = streamOpened(link);
+    expect(link.failures).toBe(0);
+    const next = streamLost(link);
+    expect(next).toMatchObject({ kind: "retry", delayMs: 1000 });
+  });
+
+  it("falls back to SSE at once when the first WebSocket never opens", () => {
+    const step = streamLost(initialStreamLink);
+    expect(step).toEqual({ kind: "retry", delayMs: 0, link: { transport: "sse", failures: 1, wsWorked: false } });
+  });
+
+  it("alternates the two transports with a growing delay while neither opens", () => {
+    let link = initialStreamLink;
+    const seen: [string, number][] = [];
+    for (let i = 0; i < 5; i++) {
+      const step = streamLost(link);
+      if (step.kind !== "retry") break;
+      seen.push([step.link.transport, step.delayMs]);
+      link = step.link;
+    }
+    expect(seen).toEqual([["sse", 0], ["ws", 2000], ["sse", 4000], ["ws", 8000], ["sse", STREAM_RETRY_MAX_MS]]);
+  });
+
+  it("stays on SSE retries until a WebSocket opens, then keeps to WebSockets", () => {
+    // Behind a proxy without WebSockets: SSE is what works.
+    let link = streamOpened(streamLost(initialStreamLink).link);
+    expect(link).toEqual({ transport: "sse", failures: 0, wsWorked: false });
+    const back = streamLost(link);
+    expect(back).toMatchObject({ kind: "retry", delayMs: 1000, link: { transport: "ws" } });
+    link = streamOpened(back.link);
+    expect(link.wsWorked).toBe(true);
+    expect(streamLost(link).link.transport).toBe("ws");
+  });
+
+  it("starts over when the user reconnects by hand", () => {
+    let link = live;
+    for (let i = 0; i <= STREAM_RETRY_LIMIT; i++) link = streamLost(link).link;
+    expect(streamLost(link).kind).toBe("give-up");
+    link = streamReconnect(link);
+    expect(link).toEqual({ transport: "ws", failures: 0, wsWorked: true });
+    expect(streamLost(link).kind).toBe("retry");
+  });
+
+  it("keeps the tabs when the terminal list cannot be reached", () => {
+    // Gateway or Daemon unreachable: the shells are most likely still there.
+    expect(keepTabsOnListFailure(0)).toBe(true);
+    expect(keepTabsOnListFailure(502)).toBe(true);
+    expect(keepTabsOnListFailure(503)).toBe(true);
+    // The Daemon answered: the workspace (or the session) is gone.
+    expect(keepTabsOnListFailure(404)).toBe(false);
+    expect(keepTabsOnListFailure(401)).toBe(false);
   });
 });

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -458,7 +459,25 @@ func exportStep(part conversationPart, dir string) string {
 	return exportQuote(strings.Join(lines, "\n"))
 }
 
+// What Native calls the error of a reply that was stopped: "aborted" is the
+// type of V2's Session.StructuredError (message "Step interrupted"),
+// "MessageAbortedError" the error class V1 names. Exact names only: any other
+// error stays an error. The web formatter matches the same two
+// (INTERRUPT_NAMES in conversation-format.ts).
+var exportInterruptNames = []string{"aborted", "MessageAbortedError"}
+
+// A stop is a state of the reply, not a failure: Markdown says so in words.
+// The JSON export keeps the error part as Native reported it.
+const exportInterrupted = "**중단됨** 사용자가 중단했습니다"
+
+func exportIsInterrupt(part conversationPart) bool {
+	return part.Kind == "error" && slices.Contains(exportInterruptNames, part.Name)
+}
+
 func exportErrorBlock(part conversationPart) string {
+	if exportIsInterrupt(part) {
+		return exportQuote(exportInterrupted)
+	}
 	detail := part.Detail
 	if detail == "" {
 		detail = part.Error

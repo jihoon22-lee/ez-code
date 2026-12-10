@@ -23,6 +23,7 @@ import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
 import { ToastHost } from "../ui/toast-host";
 import { CopyDialogs } from "./CopyDialogs";
+import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
@@ -159,12 +160,33 @@ export function AppShell() {
   // Only an authenticated snapshot is authoritative.
   useEffect(() => {
     if (authState !== "authenticated") return;
-    if (sessions.length === 0) {
-      if (mainView === "session") openOverview();
-      return;
-    }
+    if (sessions.length === 0 && mainView === "session") openOverview();
     pruneSessions(sessions.map((s) => s.key));
   }, [authState, sessions, mainView, openOverview, pruneSessions]);
+
+  // A tab whose session is not listed is held while its provider may still be
+  // listing, and let go after a grace period. Nothing else runs the check
+  // again when the list stays as it is, so it is repeated while such a tab is open.
+  const hasUnlistedTab = useMemo(() => {
+    const listed = new Set(sessions.map((s) => s.key));
+    return [...layout.left.tabs, ...(layout.right?.tabs ?? [])].some((key) => !listed.has(key));
+  }, [sessions, layout]);
+  useEffect(() => {
+    if (authState !== "authenticated" || !hasUnlistedTab) return;
+    const timer = window.setInterval(() => {
+      pruneSessions(useAppStore.getState().sessions.map((s) => s.key));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [authState, hasUnlistedTab, pruneSessions]);
+
+  // An existing browser comes back to its last session or Project. The Project
+  // of a restored new-session screen is checked once, against the first snapshot.
+  const restoreSettled = useRef(false);
+  useEffect(() => {
+    if (authState !== "authenticated" || restoreSettled.current) return;
+    restoreSettled.current = true;
+    useUI.getState().settleRestoredDraft(useAppStore.getState().projects);
+  }, [authState]);
 
   // One multiplexed SSE stream scoped to the conversations on screen: the shown
   // session (root or selected sub-agent) of each visible pane.
@@ -215,7 +237,7 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isDesktop, setCommandPaletteOpen, toggleLeftSidebar, toggleRightSidebar, toggleSplitMode, toggleTerminalDockedBottom]);
 
-  // Sync focused workspace for bottom-docked terminal
+  // The bottom-docked terminal works in the workspace the tools sidebar shows.
   const rawToolsScope = useUI((s) => s.toolsScope);
   const clearToolsScope = useUI((s) => s.clearToolsScope);
   // The scope belongs to the session that was focused when a menu set it, and to
@@ -228,13 +250,7 @@ export function AppShell() {
   useEffect(() => {
     if (rawToolsScope && !scopeValid) clearToolsScope();
   }, [rawToolsScope, scopeValid, clearToolsScope]);
-  const toolsScope = scopeValid ? rawToolsScope : null;
-  const focusedWorkspaceId = useMemo(() => {
-    if (toolsScope) return toolsScope.workspaceId;
-    const sess = sessions.find((s) => s.key === focusedKey);
-    if (sess) return sess.workspace;
-    return projects[0]?.workspaces[0]?.id ?? "";
-  }, [sessions, focusedKey, projects, toolsScope]);
+  const focusedWorkspaceId = useToolsWorkspace().workspace?.id ?? "";
 
   // Preserve mobile RightSidebar state once opened instead of unmounting terminals/files on close
   const [mobileToolsVisited, setMobileToolsVisited] = useState(false);
