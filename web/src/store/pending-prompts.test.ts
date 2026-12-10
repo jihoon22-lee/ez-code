@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, ApiTimeoutError } from "../lib/api";
 import type { Message } from "../lib/types";
+import { receiptOutcome } from "../lib/conversation-state";
 import { createPendingStore, type PendingDeps } from "./pending-prompts";
 
 type Call = { url: string; method: string; body?: Record<string, unknown> };
@@ -349,6 +350,74 @@ describe("pending prompt store", () => {
     expect(sleeps).toEqual([800, 1600, 3200, 6400, 12800]);
     expect(calls).toHaveLength(6);
     expect(entry(store, key)).toMatchObject({ state: "uncertain" });
+  });
+
+  it("re-reads an uncertain receipt when the session changes, after polling has given up", async () => {
+    const { store, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      ...Array.from({ length: 5 }, () => () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" })),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(entry(store, key)).toMatchObject({ state: "uncertain" });
+    // The Daemon settled the receipt and its session event arrived.
+    await store.recheckReceipts("s1");
+    expect(calls).toHaveLength(7);
+    expect(calls[6]).toMatchObject({ url: "/api/sessions/s1/prompt-receipts/req1", method: "GET" });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_1" });
+  });
+
+  it("shows a receipt the Daemon closed as rejected as a failure, with why, that may be retried", async () => {
+    const { store } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      ...Array.from({ length: 5 }, () => () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" })),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "rejected" }),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    store.update("s1", key, { stale: true });
+    await store.recheckReceipts("s1");
+    const failed = entry(store, key);
+    expect(failed).toMatchObject({ state: "failed", failure: "definite" });
+    expect(failed?.error).toBe(receiptOutcome({ status: "rejected" }).error);
+    expect(failed?.stale).toBeUndefined();
+  });
+
+  it("keeps an uncertain bubble while the receipt is unchanged or cannot be read", async () => {
+    const { store } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      ...Array.from({ length: 5 }, () => () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" })),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      throwing(new ApiError(0, "서버와 연결할 수 없습니다.")),
+    ]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    await store.recheckReceipts("s1");
+    await store.recheckReceipts("s1");
+    expect(entry(store, key)).toMatchObject({ state: "uncertain" });
+  });
+
+  it("re-reads each uncertain receipt once at a time and nothing else", async () => {
+    let answer: (v: unknown) => void = () => {};
+    const { store, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+      () => new Promise((r) => { answer = r; }),
+    ]);
+    const accepted = begin(store);
+    await store.submitPrompt(accepted, target);
+    const uncertain = begin(store, { text: "둘" });
+    store.update("s1", uncertain, { state: "uncertain", messageId: "msg_2" });
+    const first = store.recheckReceipts("s1");
+    const second = store.recheckReceipts("s1");
+    answer({ requestID: "req2", messageID: "msg_2", status: "accepted" });
+    await Promise.all([first, second]);
+    // One read, for the uncertain one only.
+    expect(calls.map((c) => c.url)).toEqual(["/api/sessions/s1/prompt", "/api/sessions/s1/prompt-receipts/req2"]);
+    expect(entry(store, uncertain)).toMatchObject({ state: "accepted" });
   });
 
   it("settles an uncertain receipt from polling", async () => {

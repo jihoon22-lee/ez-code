@@ -121,7 +121,19 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
       const { items }: { items: AttentionItem[] } = await (await page.request.get(base + "/api/attention")).json();
       expect(items.filter(i => i.session === session.key)).toHaveLength(1);
       expect((await page.request.delete(base + "/api/projects/" + project.id, { headers })).status()).toBe(409);
-      if (scenario === "question-answer") await pane.getByRole("button", { name: /Blue/ }).first().click();
+      if (scenario === "question-answer") {
+        const chosen = pane.locator("button.border-accent", { hasText: /Blue/ });
+        await pane.getByRole("button", { name: /Blue/ }).first().click();
+        await expect(chosen).toHaveCount(1);
+        // The card unmounts when its pane is left and mounts again on return:
+        // the answer typed or chosen before must still be there, unsent.
+        await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
+        await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
+        await expect(pane).toHaveCount(0);
+        await page.getByText(title, { exact: true }).first().click();
+        await expect(answer).toBeVisible();
+        await expect(chosen).toHaveCount(1);
+      }
       await answer.click();
       await expect(answer).toBeHidden();
       await expect.poll(() => readFileSync(join(root, "attention-model.ndjson"), "utf8").split("\n")

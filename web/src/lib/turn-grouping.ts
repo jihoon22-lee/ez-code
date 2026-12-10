@@ -20,6 +20,8 @@ export type GroupedTurn =
       model?: string;
       totalTokens: number;
       truncated?: boolean;
+      /** A live preview that began while the stream was down and may miss earlier text. */
+      unverified?: boolean;
     };
 
 /**
@@ -50,6 +52,7 @@ export function groupMessagesIntoTurns(messages: Message[]): GroupedTurn[] {
       if (msg.model) prev.model = msg.model;
       if (msg.usage?.total) prev.totalTokens += msg.usage.total;
       if (msg.truncated) prev.truncated = true;
+      if (msg.unverified) prev.unverified = true;
     } else {
       turns.push({
         kind: "assistant",
@@ -63,6 +66,7 @@ export function groupMessagesIntoTurns(messages: Message[]): GroupedTurn[] {
         model: msg.model,
         totalTokens: msg.usage?.total ?? 0,
         truncated: msg.truncated,
+        ...(msg.unverified ? { unverified: true } : {}),
       });
     }
   }

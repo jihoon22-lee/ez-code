@@ -17,6 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { importFailureText } from "../../lib/import-failure";
 import { api, ApiError } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { absolutePath, buildFileMenu, quoteText, terminalFolder, type FileMenuState } from "../../lib/menus/file-menus";
@@ -93,6 +94,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<SearchMatch[]>([]);
   const [searching, setSearching] = useState(false);
+  // The editor's code chunks load on demand; one that cannot be fetched (a new
+  // deploy, no connection) shows a message with a retry instead of a blank pane.
+  const [editorFailure, setEditorFailure] = useState<unknown>(null);
+  const [editorAttempt, setEditorAttempt] = useState(0);
 
   const treeScrollRef = useRef<HTMLDivElement>(null);
   const cmHostRef = useRef<HTMLDivElement>(null);
@@ -313,6 +318,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     let disposed = false;
     const host = cmHostRef.current;
     host.innerHTML = "";
+    setEditorFailure(null);
 
     const resolveLight = (t: string) =>
       t === "light" || (t === "system" && window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
@@ -439,13 +445,15 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       }
     }
 
-    void mount();
+    mount().catch((err: unknown) => {
+      if (!disposed) setEditorFailure(err ?? new Error("editor failed"));
+    });
     return () => {
       disposed = true;
       cmApiRef.current?.view.destroy();
       cmApiRef.current = null;
     };
-  }, [file, workspaceId]);
+  }, [file, workspaceId, editorAttempt]);
 
   // Reconfigure theme without recreating CodeMirror!
   useEffect(() => {
@@ -1031,7 +1039,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
               ) : file?.binary ? (
                 <div className="p-4 text-[12px] text-dim">바이너리 파일은 미리보기를 지원하지 않습니다.</div>
               ) : (
-                <div ref={cmHostRef} className="h-full w-full" />
+                <>
+                  <div ref={cmHostRef} className={editorFailure ? "hidden" : "h-full w-full"} />
+                  {editorFailure ? <EditorFailure failure={editorFailure} onRetry={() => { setEditorFailure(null); setEditorAttempt((n) => n + 1); }} /> : null}
+                </>
               )}
             </div>
           </div>
@@ -1068,6 +1079,26 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
           void openFile(next.path, next.line, true);
         }}
       />
+    </div>
+  );
+}
+
+function EditorFailure({ failure, onRetry }: { failure: unknown; onRetry: () => void }) {
+  const text = importFailureText(failure);
+  return (
+    <div role="alert" className="p-4 space-y-2 text-[12px]">
+      <div className="font-semibold text-danger">{text.title}</div>
+      <div className="text-dim">{text.detail}</div>
+      <div className="flex gap-2">
+        {!text.reload && (
+          <button type="button" onClick={onRetry} className="h-7 px-2.5 rounded-md bg-panel2 border border-border hover:bg-panel3 cursor-pointer">
+            다시 시도
+          </button>
+        )}
+        <button type="button" onClick={() => window.location.reload()} className="h-7 px-2.5 rounded-md bg-accent text-accent-fg hover:opacity-90 cursor-pointer">
+          새로고침
+        </button>
+      </div>
     </div>
   );
 }

@@ -16,7 +16,8 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
+import { reportFailure } from "../../lib/refusal";
 import { copyText } from "../../lib/clipboard";
 import { absolutePath, quoteText } from "../../lib/menus/file-menus";
 import { buildGitChangeMenu } from "../../lib/menus/git-menus";
@@ -164,7 +165,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       );
       await loadStatus();
     } catch (err) {
-      toast(`Git ${action} 실패`, "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure(`Git ${action} 실패`, err);
     } finally {
       setRemoteBusy("");
     }
@@ -204,7 +205,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       await loadStatus();
       await loadStash();
     } catch (err) {
-      toast("스태시 작업 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("스태시 작업 실패", err);
     }
   }
 
@@ -246,7 +247,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         setDiff({ path: res.hash, diff: res.diff, staged: false, truncated: res.truncated });
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        toast("커밋 Diff 조회 실패", "error", err instanceof ApiError ? err.message : undefined);
+        reportFailure("커밋 Diff 조회 실패", err);
         setDiff(null);
       }
     },
@@ -273,7 +274,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
         void openDiff(path, stage);
       }
     } catch (err) {
-      toast("스테이징 변경 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("스테이징 변경 실패", err);
     }
   }
 
@@ -285,7 +286,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       });
       await loadStatus();
     } catch (err) {
-      toast("전체 스테이징 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("전체 스테이징 실패", err);
     }
   }
 
@@ -304,7 +305,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       await loadStatus();
       toast("커밋을 완료했습니다", "success");
     } catch (err) {
-      toast("커밋 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("커밋 실패", err);
     } finally {
       setCommitting(false);
     }
@@ -320,7 +321,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       await loadStatus();
       toast(`브랜치를 ${branch}(으)로 전환했습니다`, "success");
     } catch (err) {
-      toast("브랜치 전환 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("브랜치 전환 실패", err);
     }
   }
 
@@ -338,7 +339,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       await loadStatus();
       toast(`${discardTarget} 변경을 되돌렸습니다`, "info");
     } catch (err) {
-      toast("변경 되돌리기 실패", "error", err instanceof ApiError ? err.message : undefined);
+      reportFailure("변경 되돌리기 실패", err);
     }
   }
 

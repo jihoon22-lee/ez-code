@@ -3,6 +3,16 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 
+/**
+ * A report that stays until closed is drawn above an open dialog. Pressing
+ * it is not a press outside the dialog: the dialog and what was typed in it
+ * stay.
+ */
+export function keepOpenForToast(e: Event) {
+  const target = e.target;
+  if (target instanceof Element && target.closest("[data-toast-host]")) e.preventDefault();
+}
+
 export function Modal({
   open,
   onOpenChange,
@@ -24,6 +34,7 @@ export function Modal({
         <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
           aria-describedby={description ? undefined : undefined}
+          onInteractOutside={keepOpenForToast}
           className={cn(
             "ez-modal-content fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-24px)] max-w-lg max-h-[86dvh] flex flex-col rounded-xl bg-panel border border-border2 shadow-2xl overflow-hidden outline-none",
             className,

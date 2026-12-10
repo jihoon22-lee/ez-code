@@ -1,0 +1,200 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import type { Project, StateSnapshot } from "../src/lib/types";
+import { openPrivateBrowser } from "./private-browser";
+
+// What the user typed is never lost or sent by accident: an Enter that
+// commits an IME syllable sends nothing, a paste of text with a file keeps
+// the text, and the new-session text and a first prompt that could not be
+// sent survive a failed launch and a reload. One test, one pairing: the
+// Daemon accepts only a few pairings a minute from one host.
+
+const PROMPT_PATH = /^\/api\/sessions\/[^/]+\/prompt$/;
+const FAILING_PROMPT = "**/api/sessions/*/prompt";
+const DONE = "로컬 모델 응답을 완료했습니다.";
+
+/** Records the page's own prompt POSTs and session creations (not page.request calls). */
+function recordSends(page: Page) {
+  const prompts: string[] = [];
+  const creates: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() !== "POST") return;
+    const path = new URL(req.url()).pathname;
+    if (PROMPT_PATH.test(path)) prompts.push(req.postData() ?? "");
+    if (path === "/api/sessions") creates.push(req.postData() ?? "");
+  });
+  return { prompts, creates };
+}
+
+async function openSession(page: Page, key: string) {
+  await page.keyboard.press("Control+k");
+  await page.locator("[cmdk-input]").fill(key);
+  await page.locator("[cmdk-item]").first().click();
+  const pane = page.locator(`[data-session-key="${key}"]`);
+  await expect(pane).toBeVisible();
+  return pane;
+}
+
+/** The new-session screen of a Project, the one a reload comes back to. */
+async function openNewSession(page: Page, project: Project) {
+  await page.keyboard.press("Control+k");
+  await page.locator("[cmdk-input]").fill(project.name);
+  // The Project's row (its meta counts workspaces), not a session named after it.
+  await page.locator("[cmdk-item]").filter({ hasText: project.name }).filter({ hasText: "개 워크스페이스" }).first().click();
+  const draft = page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
+  await expect(draft).toBeVisible();
+  return draft;
+}
+
+/**
+ * A keydown Enter as an IME sends it. Safari's commit Enter has isComposing
+ * false and keyCode 229, which a KeyboardEvent init cannot set everywhere,
+ * so keyCode is defined on the event itself.
+ */
+async function imeEnter(target: Locator, init: { isComposing: boolean; keyCode: number }) {
+  await target.evaluate((el, { isComposing, keyCode }) => {
+    const ev = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", isComposing, bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "keyCode", { get: () => keyCode });
+    Object.defineProperty(ev, "which", { get: () => keyCode });
+    el.dispatchEvent(ev);
+  }, init);
+}
+
+test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도 사라지거나 잘못 보내지지 않는다", async ({ page, browserName }) => {
+  test.skip(process.env.EZ_EXPERIENCE_TEST !== "1", "Run scripts/test-stack experience");
+  // The run that is meant for WebKit must not pass on Chromium by mistake.
+  expect(browserName).toBe(process.env.EZ_PLAYWRIGHT_BROWSER || "chromium");
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { root, base, post } = await openPrivateBrowser(page);
+  const dir = mkdtempSync(join(root, "test-workspaces/input-"));
+  const project: Project = await post("/api/projects", { directory: dir });
+  const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
+  const provider = [...state.providers].sort((a, b) => a.version.localeCompare(b.version))[0];
+  const createSession = (title: string): Promise<{ key: string }> =>
+    post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: provider.id, agent: "build", model: "demo/demo", title });
+  const sends = recordSends(page);
+
+  await test.step("IME의 조합 Enter는 보내지 않고 일반 Enter는 한 번만 보낸다", async () => {
+    const created = await createSession("IME 검증");
+    const pane = await openSession(page, created.key);
+    const composer = pane.locator("textarea");
+    await expect(pane.getByText("대화를 시작하세요")).toBeVisible();
+
+    // Chrome's composing Enter and Safari's commit Enter.
+    await composer.fill("한글 조합 중");
+    await imeEnter(composer, { isComposing: true, keyCode: 229 });
+    await imeEnter(composer, { isComposing: false, keyCode: 229 });
+    // A send clears the composer before anything is awaited, so the text
+    // still being there means neither Enter started one.
+    await expect(composer).toHaveValue("한글 조합 중");
+
+    // A plain Enter sends; a send the IME Enters had started would have been
+    // posted before it, so the count says "exactly once".
+    await composer.press("Enter");
+    await expect(pane.locator("[data-turn-key]").filter({ hasText: "한글 조합 중" }).first()).toBeVisible();
+    await expect(pane.locator("article .prose-ez").last()).toContainText(DONE, { timeout: 60000 });
+    expect(sends.prompts).toHaveLength(1);
+    expect(JSON.parse(sends.prompts[0]).text).toBe("한글 조합 중");
+
+    // New-session screen: the commit Enter starts no session, a plain one starts one.
+    const draft = await openNewSession(page, project);
+    await draft.fill("새 세션 조합 중");
+    await imeEnter(draft, { isComposing: false, keyCode: 229 });
+    await imeEnter(draft, { isComposing: true, keyCode: 229 });
+    await expect(draft).toHaveValue("새 세션 조합 중");
+    await draft.press("Enter");
+    const started = page.locator("[data-session-key]").filter({ has: page.locator("[data-turn-key]", { hasText: "새 세션 조합 중" }) });
+    await expect(started.locator("article .prose-ez").last()).toContainText(DONE, { timeout: 60000 });
+    expect(sends.creates).toHaveLength(1);
+    expect(sends.prompts).toHaveLength(2);
+  });
+
+  await test.step("텍스트와 파일을 함께 붙여 넣으면 텍스트 입력을 막지 않고 파일을 첨부한다", async () => {
+    const created = await createSession("붙여넣기 검증");
+    const pane = await openSession(page, created.key);
+    const composer = pane.locator("textarea");
+    // A synthetic paste never inserts text by itself: what is checked is that
+    // the composer leaves the insertion to the browser (not default-prevented).
+    const paste = (withText: boolean, name: string) =>
+      composer.evaluate((el, { withText, name }) => {
+        const data = new DataTransfer();
+        data.items.add(new File(["a\tb\n1\t2\n"], name, { type: "text/plain" }));
+        if (withText) data.setData("text/plain", "a\tb\n1\t2");
+        const ev = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      }, { withText, name });
+    expect(await paste(true, "표와-텍스트.txt")).toBe(false);
+    await expect(pane.getByText("표와-텍스트.txt")).toBeVisible();
+    // A file alone has nothing to insert: the paste is taken over.
+    expect(await paste(false, "파일만.txt")).toBe(true);
+    await expect(pane.getByText("파일만.txt")).toBeVisible();
+  });
+
+  await test.step("새 세션 입력은 새로고침과 실패한 시작 뒤에도 남는다", async () => {
+    let draft = await openNewSession(page, project);
+    // The last launch was sent: the screen is empty again.
+    await expect(draft).toHaveValue("");
+    await draft.fill("새로고침 뒤에도 남는 요청");
+    // Drafts are saved 300 ms after the last edit or when the page is hidden.
+    await page.reload();
+    draft = page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
+    await expect(draft).toHaveValue("새로고침 뒤에도 남는 요청");
+
+    // The create call fails: the text stays for another try, across a reload too.
+    const createPath = "**/api/sessions";
+    await page.route(createPath, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 503, contentType: "text/plain", body: "세션을 만들 수 없습니다." })
+        : route.continue());
+    await draft.press("Enter");
+    await expect(page.getByText("세션 시작 실패")).toBeVisible();
+    await expect(draft).toHaveValue("새로고침 뒤에도 남는 요청");
+    await page.unroute(createPath);
+    await page.reload();
+    draft = page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
+    await expect(draft).toHaveValue("새로고침 뒤에도 남는 요청");
+  });
+
+  await test.step("보내지 못한 첫 프롬프트는 입력창에 남고, 보내면 같은 요청을 한 번만 다시 보낸다", async () => {
+    const draft = page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
+    await page.route(FAILING_PROMPT, (route) =>
+      route.fulfill({ status: 503, contentType: "text/plain", body: "전송 상태를 저장하거나 확인할 수 없습니다." }));
+    await draft.press("Enter");
+    const failed = page.locator('[data-pending="failed"]').filter({ hasText: "새로고침 뒤에도 남는 요청" });
+    await expect(failed).toBeVisible();
+    const pane = page.locator("[data-session-key]").filter({ has: failed });
+    const key = await pane.getAttribute("data-session-key");
+    expect(key).toBeTruthy();
+    const composer = page.locator(`[data-session-key="${key}"] textarea`);
+    await expect(composer).toHaveValue("새로고침 뒤에도 남는 요청");
+    await page.unroute(FAILING_PROMPT);
+    const before = sends.prompts.length;
+
+    // Linked to its bubble: sending the composer retries that request.
+    await composer.press("Enter");
+    await expect(composer).toHaveValue("");
+    await expect(page.locator(`[data-session-key="${key}"] article .prose-ez`).last()).toContainText(DONE, { timeout: 60000 });
+    expect(sends.prompts.length).toBe(before + 1);
+    await expect(page.locator(`[data-session-key="${key}"] [data-pending="failed"]`)).toHaveCount(0);
+  });
+
+  await test.step("첫 프롬프트가 실패한 뒤 새로고침해도 세션 입력창에 남는다", async () => {
+    const draft = await openNewSession(page, project);
+    await expect(draft).toHaveValue("");
+    await draft.fill("새로고침 뒤 다시 보낼 요청");
+    await page.route(FAILING_PROMPT, (route) =>
+      route.fulfill({ status: 503, contentType: "text/plain", body: "전송 상태를 저장하거나 확인할 수 없습니다." }));
+    await draft.press("Enter");
+    const failed = page.locator('[data-pending="failed"]').filter({ hasText: "새로고침 뒤 다시 보낼 요청" });
+    await expect(failed).toBeVisible();
+    const key = await page.locator("[data-session-key]").filter({ has: failed }).getAttribute("data-session-key");
+    await page.unroute(FAILING_PROMPT);
+    // The failed bubble is memory only; the composer draft is what a reload keeps.
+    await page.reload();
+    const reopened = await openSession(page, key!);
+    await expect(reopened.locator("textarea")).toHaveValue("새로고침 뒤 다시 보낼 요청");
+  });
+});

@@ -3,9 +3,19 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "./components/AppShell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { installUnsavedChangesGuard } from "./store/editor-buffers";
+import { installPreloadErrorHandler, showReloadOffer } from "./lib/preload-error";
+import { safeStorage } from "./lib/safe-storage";
+import { editorBuffers, installUnsavedChangesGuard } from "./store/editor-buffers";
 
 installUnsavedChangesGuard(window);
+// After a deploy the open page asks for chunk files that are gone.
+installPreloadErrorHandler({
+  target: window,
+  storage: safeStorage(window, "sessionStorage"),
+  hasUnsavedEdits: () => editorBuffers.dirty().length > 0,
+  reload: () => window.location.reload(),
+  offer: () => showReloadOffer(document, () => window.location.reload()),
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -1,3 +1,4 @@
+import { pendingOffersResend, pendingStatusLabel, type PendingState } from "../lib/pending-status";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
@@ -185,17 +186,6 @@ function LiveElapsedBadge({ active }: { active: boolean }) {
   );
 }
 
-type PendingState = "sending" | "accepted" | "uncertain" | "failed";
-
-/** Text of a prompt's delivery state (bubble and the transcript's live region). */
-export function pendingStatusLabel(state: PendingState, steer: boolean, stale: boolean, error?: string) {
-  if (state === "failed") return `전송 실패${error ? ` · ${error}` : ""}`;
-  if (stale) return "대화 기록에 없습니다 · Provider가 처리하지 않았을 수 있습니다";
-  if (state === "sending") return "보내는 중…";
-  if (state === "uncertain") return "전달 확인 중…";
-  return steer ? "전달됨 · 현재 응답이 끝나면 반영됩니다" : "전달됨";
-}
-
 const pendingActionClass = "inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-panel2 cursor-pointer";
 
 // Not a live region itself: ChatPane announces send status once per pane.
@@ -231,7 +221,7 @@ function PendingStatus({
             <span>다시 시도</span>
           </button>
         )}
-        {!failed && onResend && (
+        {onResend && pendingOffersResend(state, stale) && (
           <button type="button" onClick={onResend} className={cn(pendingActionClass, "text-text")}>
             <RotateCcw size={11} />
             <span>다시 보내기</span>
@@ -792,6 +782,14 @@ export const MessageTurn = memo(function MessageTurn({
         {turn.truncated && (
           <div className="mb-2 text-[11.5px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5">
             긴 응답의 실시간 미리보기 한도에 도달했습니다. 완료 후 전체 내용이 자동 동기화됩니다.
+          </div>
+        )}
+        {turn.unverified && (
+          <div
+            data-turn-unverified
+            className="mb-2 text-[11.5px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5"
+          >
+            연결이 끊긴 동안 시작된 응답이라 앞부분이 빠져 있을 수 있습니다. 완료 후 전체 내용이 자동 동기화됩니다.
           </div>
         )}
 

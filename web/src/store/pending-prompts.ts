@@ -85,6 +85,8 @@ export function createPendingStore(deps: PendingDeps) {
   const sessions = new Map<string, SessionPending>();
   const listeners = new Map<string, Set<() => void>>();
   const background = new Set<Promise<void>>();
+  // Request IDs whose receipt is being read again (recheckReceipts).
+  const rereading = new Set<string>();
 
   function read(key: string): SessionPending {
     return sessions.get(key) ?? EMPTY;
@@ -263,22 +265,58 @@ export function createPendingStore(deps: PendingDeps) {
     void task.finally(() => background.delete(task));
   }
 
+  /**
+   * Applies a re-read receipt to an uncertain bubble. Returns false while it
+   * stays uncertain: a failed read or an unchanged receipt keeps the bubble,
+   * and history reconciliation or the Daemon's settlement decides later.
+   */
+  function settleUncertain(
+    sessionKey: string,
+    key: string,
+    requestId: string,
+    outcome: ReturnType<typeof receiptOutcome> | null,
+  ): boolean {
+    const entry = find(sessionKey, key);
+    if (!entry || entry.requestId !== requestId || entry.state !== "uncertain") return true;
+    if (!outcome || outcome.state === "uncertain" || outcome.unseen) return false;
+    if (outcome.state === "failed") {
+      // Closed by the Daemon: Native never took it, so a retry under a new
+      // ID cannot deliver it twice. "Missing from history" no longer applies.
+      update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error, stale: undefined });
+    } else {
+      update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId });
+    }
+    return true;
+  }
+
   async function pollReceipt(sessionKey: string, key: string, requestId: string) {
     for (const delay of RECEIPT_POLL_MS) {
       await deps.sleep(delay);
       const entry = find(sessionKey, key);
       if (!entry || entry.requestId !== requestId || entry.state !== "uncertain") return;
-      const outcome = await lookupReceipt(sessionKey, requestId);
-      // A failed read or an unchanged receipt keeps the bubble; history
-      // reconciliation or the stale marker decides later.
-      if (!outcome || outcome.state === "uncertain" || outcome.unseen) continue;
-      if (outcome.state === "failed") {
-        update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error });
-      } else {
-        update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId });
-      }
-      return;
+      if (settleUncertain(sessionKey, key, requestId, await lookupReceipt(sessionKey, requestId))) return;
     }
+  }
+
+  /**
+   * Reads the receipts of a session's uncertain bubbles again. The Daemon
+   * settles an uncertain send on its own schedule (its follow-up, or a sweep
+   * after a Native restart), long after the polling above may have stopped;
+   * the session's events say when something changed. One read per request
+   * ID at a time.
+   */
+  async function recheckReceipts(sessionKey: string) {
+    const due = read(sessionKey).pending.filter((p) => p.state === "uncertain" && !rereading.has(p.requestId));
+    await Promise.all(
+      due.map(async (p) => {
+        rereading.add(p.requestId);
+        try {
+          settleUncertain(sessionKey, p.key, p.requestId, await lookupReceipt(sessionKey, p.requestId));
+        } finally {
+          rereading.delete(p.requestId);
+        }
+      }),
+    );
   }
 
   /**
@@ -412,6 +450,7 @@ export function createPendingStore(deps: PendingDeps) {
     submitPrompt,
     retryPrompt,
     checkFailed,
+    recheckReceipts,
     discardPending,
     wasResolved,
     dropSession,
@@ -433,6 +472,7 @@ export const {
   submitPrompt,
   retryPrompt,
   checkFailed,
+  recheckReceipts,
   discardPending,
   wasResolved,
   dropSession,

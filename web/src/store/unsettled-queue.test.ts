@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QueueAddOutcome } from "../lib/queue-state";
+import { safeStorage } from "../lib/safe-storage";
 import { createUnsettledAdds, UNSETTLED_PER_SESSION, UNSETTLED_STORAGE_KEY, UNSETTLED_TOTAL, type KeyValueStorage } from "./unsettled-queue";
 
 function memory(): KeyValueStorage & { data: Map<string, string> } {
@@ -120,5 +121,14 @@ describe("unsettled queue adds", () => {
     expect(a.sessions().sort()).toEqual(["p~gone", "p~s"]);
     a.retainSessions(["p~s"]);
     expect(a.sessions()).toEqual(["p~s"]);
+  });
+});
+
+describe("unsettled queue adds without browser storage", () => {
+  it("keep their text in memory when the storage property throws (cookies blocked)", () => {
+    const blocked = { get localStorage(): never { throw new DOMException("insecure", "SecurityError"); } };
+    const a = createUnsettledAdds(safeStorage(blocked as never));
+    expect(a.add("p~s", { id: "q1", text: "계속", at: 1 })).toBe(true);
+    expect(a.list("p~s")).toEqual([{ id: "q1", text: "계속", at: 1 }]);
   });
 });

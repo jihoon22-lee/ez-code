@@ -123,6 +123,11 @@ describe("optimistic prompt bubble", () => {
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "accepted" })).toEqual({ state: "accepted", messageId: "msg_1" });
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "uncertain" })).toEqual({ state: "uncertain", messageId: "msg_1" });
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "rejected" })).toMatchObject({ state: "failed" });
+    // Closed as rejected: Native refused the dispatch, or answered later that it
+    // does not have the message. Either way it never took it, and the wording
+    // must not claim a refusal it may not have made.
+    const rejected = receiptOutcome({ requestID: "r", messageID: "msg_1", status: "rejected" });
+    expect(rejected.error).toBe("Provider가 메시지를 받지 않았습니다.");
     expect(receiptOutcome(undefined)).toEqual({ state: "accepted" });
     // Never received by the Daemon: retryable with the same request ID.
     expect(receiptOutcome({ requestID: "r", status: "unseen" })).toMatchObject({ state: "failed", unseen: true });
@@ -215,6 +220,30 @@ describe("live overlay placement", () => {
     const list = buildDisplayMessages([{ id: "u1", role: "user", text: "q" }], overlay, [], NO_ALIASES);
     expect(list[1].parts?.map((p) => p.kind)).toEqual(["reasoning", "tool"]);
     expect(list[1].parts?.[1]).toMatchObject({ call: "c1", status: "running", title: "ls" });
+  });
+});
+
+describe("unverified live text", () => {
+  // A preview that began while the stream was down may miss text from before
+  // it; the Daemon marks it unverified until history replaces it.
+  it("carries the flag from the stream to the message shown", () => {
+    const overlay = overlayWithText(EMPTY_OVERLAY, "a1", "중간부터 받은 답변", false, { seq: 3, run: 1 }, true);
+    const shown = buildDisplayMessages(firstTurn, overlay, [], NO_ALIASES).find((m) => m.id === "a1");
+    expect(shown).toMatchObject({ text: "중간부터 받은 답변", unverified: true });
+  });
+
+  it("drops the flag once history holds at least the previewed text", () => {
+    const overlay = overlayWithText(EMPTY_OVERLAY, "a1", "답변", false, { seq: 3, run: 1 }, true);
+    const canonical: Message[] = [...firstTurn, { id: "a1", role: "assistant", text: "처음부터 끝까지 받은 답변" }];
+    const shown = buildDisplayMessages(canonical, overlay, [], NO_ALIASES).find((m) => m.id === "a1");
+    expect(shown?.unverified).toBeFalsy();
+  });
+
+  it("a verified snapshot clears the flag", () => {
+    let overlay = overlayWithText(EMPTY_OVERLAY, "a1", "중간부터", false, { seq: 3, run: 1 }, true);
+    overlay = overlayWithText(overlay, "a1", "처음부터 다시 받은 답변", false, { seq: 3, run: 1 }, false);
+    const shown = buildDisplayMessages(firstTurn, overlay, [], NO_ALIASES).find((m) => m.id === "a1");
+    expect(shown?.unverified).toBeFalsy();
   });
 });
 

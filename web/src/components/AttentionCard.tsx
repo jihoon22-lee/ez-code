@@ -9,6 +9,13 @@ import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { Badge, Button, Input } from "../ui/primitives";
+import {
+  attentionDraftKey,
+  clearAttentionDraft,
+  readAttentionDraft,
+  reconcileValues,
+  writeAttentionDraft,
+} from "../store/attention-drafts";
 
 function conditionMatches(actual: unknown, cond: AttentionCondition): boolean {
   let match = false;
@@ -29,21 +36,6 @@ function isFieldVisible(field: AttentionField, values: Record<string, unknown>):
   });
 }
 
-function initialValues(fields: AttentionField[] | undefined): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const field of fields ?? []) {
-    if (field.hidden || field.type === "external") continue;
-    if (field.default !== undefined) {
-      out[field.key] = field.default;
-    } else if (field.type === "boolean") {
-      out[field.key] = false;
-    } else if (field.type === "multiselect" || field.multiple) {
-      out[field.key] = [];
-    }
-  }
-  return out;
-}
-
 export function AttentionCard({
   item,
   inline,
@@ -59,8 +51,28 @@ export function AttentionCard({
   const sessions = useAppStore((s) => s.sessions);
   const refreshAttention = useAppStore((s) => s.refreshAttention);
 
-  const [values, setValues] = useState<Record<string, unknown>>(() => initialValues(item.fields));
-  const [customInput, setCustomInput] = useState<Record<string, string>>({});
+  // What was typed lives in attention-drafts, not only here: this card
+  // unmounts when it scrolls out of the list, when the session changes and
+  // when the same request is opened from the dashboard or the inbox.
+  const draftKey = attentionDraftKey(item);
+  const [values, setValues] = useState<Record<string, unknown>>(() => reconcileValues(item.fields, readAttentionDraft(draftKey)?.values));
+  const [customInput, setCustomInput] = useState<Record<string, string>>(() => readAttentionDraft(draftKey)?.custom ?? {});
+  const valuesRef = useRef(values);
+  const customRef = useRef(customInput);
+  valuesRef.current = values;
+  customRef.current = customInput;
+  function editValues(update: (prev: Record<string, unknown>) => Record<string, unknown>) {
+    const next = update(valuesRef.current);
+    valuesRef.current = next;
+    setValues(next);
+    writeAttentionDraft(draftKey, { values: next, custom: customRef.current });
+  }
+  function editCustom(update: (prev: Record<string, string>) => Record<string, string>) {
+    const next = update(customRef.current);
+    customRef.current = next;
+    setCustomInput(next);
+    writeAttentionDraft(draftKey, { values: valuesRef.current, custom: next });
+  }
   const [busy, setBusy] = useState(false);
   // "Always allow" saves a rule beyond this request: both the button and the
   // A key first show the scope and wait for an explicit confirmation.
@@ -108,11 +120,14 @@ export function AttentionCard({
     void submitReply(buildPermissionReply(item, "always") as unknown as Record<string, unknown>);
   }
 
+  // A new version of the request (a Provider restart changes it) may offer
+  // other options: choices that no longer exist are dropped, free text stays.
   useEffect(() => {
-    setValues(initialValues(item.fields));
-    setCustomInput({});
+    const saved = readAttentionDraft(draftKey);
+    setValues(reconcileValues(item.fields, saved?.values));
+    setCustomInput(saved?.custom ?? {});
     setAlwaysArmed(false);
-  }, [item.id, item.version]);
+  }, [draftKey, item.version]);
 
   const projectName = projects.find((p) => p.id === item.project)?.name ?? item.project;
   const forest = getSessionForest(sessions);
@@ -138,6 +153,8 @@ export function AttentionCard({
         `/api/sessions/${encodeURIComponent(item.session)}/attention/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}`,
         { method: "POST", body },
       );
+      // Only a reply that went through ends the draft; a failed one keeps the answers.
+      clearAttentionDraft(draftKey);
       await refreshAttention();
     } catch (err) {
       toast("응답 전송 실패", "error", err instanceof ApiError ? err.message : undefined);
@@ -282,7 +299,7 @@ export function AttentionCard({
                   <input
                     type="checkbox"
                     checked={Boolean(current)}
-                    onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.checked }))}
+                    onChange={(e) => editValues((prev) => ({ ...prev, [field.key]: e.target.checked }))}
                     className="mt-1 accent-accent"
                   />
                   <div>
@@ -312,7 +329,7 @@ export function AttentionCard({
                           key={optVal}
                           type="button"
                           onClick={() => {
-                            setValues((prev) => {
+                            editValues((prev) => {
                               if (isMulti) {
                                 const list = Array.isArray(prev[field.key]) ? [...(prev[field.key] as string[])] : [];
                                 const idx = list.indexOf(optVal);
@@ -339,7 +356,7 @@ export function AttentionCard({
                   {field.custom && (
                     <Input
                       value={customInput[field.key] ?? ""}
-                      onChange={(e) => setCustomInput((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      onChange={(e) => editCustom((prev) => ({ ...prev, [field.key]: e.target.value }))}
                       placeholder={field.placeholder ?? "직접 입력 (선택)…"}
                       className="mt-1"
                     />
@@ -359,7 +376,7 @@ export function AttentionCard({
                   type={field.type === "number" || field.type === "integer" ? "number" : "text"}
                   step={field.type === "integer" ? "1" : "any"}
                   value={current !== undefined && current !== null ? String(current) : ""}
-                  onChange={(e) => setValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                  onChange={(e) => editValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
                   placeholder={field.placeholder ?? "답변 입력…"}
                 />
               </div>

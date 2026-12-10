@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { QueueAddOutcome } from "../lib/queue-state";
+import { safeStorage } from "../lib/safe-storage";
 
 // Queue adds whose outcome could not be established (Daemon unreachable).
 // Their text is neither in the composer nor known to be queued, so it is
@@ -166,7 +167,8 @@ export function createUnsettledAdds(
 }
 
 export const unsettledAdds = createUnsettledAdds(
-  typeof window === "undefined" ? null : window.localStorage,
+  // Read at import, before any boundary exists: blocked storage must not stop the app from loading.
+  safeStorage(),
   (changed) => {
     if (typeof window === "undefined") return;
     window.addEventListener("storage", (e) => {

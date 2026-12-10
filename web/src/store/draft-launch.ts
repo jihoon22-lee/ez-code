@@ -25,8 +25,16 @@ export interface DraftLaunchDeps {
   beginPrompt: typeof beginPrompt;
   submitPrompt: typeof submitPrompt;
   openSession: (key: string) => void;
-  /** Leaves a prompt that was not sent in the session's composer. */
-  holdPrompt: (sessionKey: string, text: string) => void;
+  /**
+   * Leaves a prompt that was not sent in the session's composer; with the
+   * key of its failed bubble when there is one (see lib/held-prompt.ts).
+   */
+  holdPrompt: (sessionKey: string, text: string, pendingKey?: string) => void;
+  /**
+   * Clears the text kept on the new-session screen. Called only once the
+   * session holds the first prompt: sent, or put into its composer.
+   */
+  releaseDraft: () => void;
   notify: (title: string, kind: "info" | "success" | "error", detail?: string) => void;
 }
 
@@ -72,7 +80,11 @@ async function createdRow(deps: DraftLaunchDeps, key: string, readOnlyReview: bo
  *
  * - a variant the Daemon did not take is reported and the first prompt is
  *   left in the composer, not sent with a setting the user did not choose;
- * - a first prompt that failed shows as a failed bubble in the session.
+ * - a first prompt that failed shows as a failed bubble in the session and
+ *   waits in its composer, which survives a reload (the bubble does not).
+ *
+ * The text on the new-session screen is cleared only after one of these; a
+ * create call that failed leaves it there for another try.
  */
 export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Promise<string> {
   const { prompt, variant, model } = draft;
@@ -103,7 +115,10 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
         ? `"${variant}" 설정이 적용되지 않아 첫 프롬프트를 보내지 않았습니다. 입력창에 남겨 두었으니 설정을 확인한 뒤 전송하세요.`
         : `"${variant}" 설정이 적용되지 않았습니다. 세션에서 다시 선택하세요.`;
       deps.notify("추론 강도 적용 실패", "error", [reason(err), kept].filter(Boolean).join(" "));
-      if (prompt) deps.holdPrompt(key, prompt);
+      if (prompt) {
+        deps.holdPrompt(key, prompt);
+        deps.releaseDraft();
+      }
       deps.openSession(key);
       return key;
     }
@@ -129,7 +144,11 @@ export async function launchDraft(deps: DraftLaunchDeps, draft: DraftLaunch): Pr
   } catch (err) {
     // The bubble carries the failure and its retry. Nothing here marked the
     // session as running, so a prompt that never started leaves it idle.
+    // The composer keeps the text too, linked to the bubble so that sending
+    // it retries the same request instead of sending the prompt twice.
+    deps.holdPrompt(key, prompt, pending);
     deps.notify("프롬프트 전송 실패", "error", reason(err) || undefined);
   }
+  deps.releaseDraft();
   return key;
 }

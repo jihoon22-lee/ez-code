@@ -11,6 +11,8 @@ export interface HotkeyEvent {
   ctrlKey?: boolean;
   altKey?: boolean;
   isComposing?: boolean;
+  /** 229 while an input method is composing, on browsers that do not set isComposing. */
+  keyCode?: number;
 }
 
 export type HotkeyAction =
@@ -23,7 +25,7 @@ export function permissionHotkey(
   decisions: readonly string[],
   alwaysArmed: boolean,
 ): HotkeyAction | null {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return null;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return null;
   if (alwaysArmed) return e.key === "Escape" ? { kind: "cancel-always" } : null;
   if (e.repeat) return null;
   const key = e.key.toLowerCase();

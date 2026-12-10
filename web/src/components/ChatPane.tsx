@@ -25,14 +25,20 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import {
+  loadCheckpoints,
   matchCheckpoints,
+  RESTORE_TEXT,
   restoreConfirmText,
   restoreToastKey,
   restoreWithUndo,
+  undoFailedRestore,
+  useRestoreFailure,
+  type RestoreDeps,
   type SessionCheckpoint,
 } from "../lib/checkpoints";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
 import { followAfterScroll, followBottomOnResize, readerIsScrolling, readerScrollInput } from "../lib/follow-bottom";
+import { mergeDraft } from "../lib/draft-merge";
 import {
   announce,
   copyConversation,
@@ -90,6 +96,7 @@ import {
   discardPending,
   getPendingPrompts,
   reconcileSessionPending,
+  recheckReceipts,
   retryPrompt,
   usePendingPrompts,
 } from "../store/pending-prompts";
@@ -102,8 +109,9 @@ import { Badge, Button, Input } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
 import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
-import { MessageTurn, pendingStatusLabel } from "./MessageTurn";
-import { shortcutLabel } from "../lib/shortcuts";
+import { MessageTurn } from "./MessageTurn";
+import { pendingStatusLabel } from "../lib/pending-status";
+import { isImeEnter, shortcutLabel } from "../lib/shortcuts";
 import { SelectableTurn, SelectionBar } from "./TurnSelection";
 
 interface PlanState {
@@ -188,6 +196,24 @@ export function ChatPane({
   const textBufRef = useRef(new StreamText());
   const reasoningBufRef = useRef(new StreamText());
   const pendingPrompts = usePendingPrompts(session.key);
+  // The Daemon settles an uncertain send on its own schedule and reports it
+  // only as a change of the session row (its sending mark ends). Read the
+  // receipts of uncertain bubbles again then, and when the pane mounts, so a
+  // bubble keeps its state until the Daemon has decided it. The row also
+  // changes with Native's session updates during a run: at most one read a
+  // second, the last change always followed by one.
+  const receiptRecheckRef = useRef<ReturnType<typeof createThrottle> | null>(null);
+  useEffect(() => {
+    const throttle = createThrottle(() => void recheckReceipts(session.key), 1000);
+    receiptRecheckRef.current = throttle;
+    return () => {
+      throttle.cancel();
+      receiptRecheckRef.current = null;
+    };
+  }, [session.key]);
+  useEffect(() => {
+    if (getPendingPrompts(session.key).pending.some((p) => p.state === "uncertain")) receiptRecheckRef.current?.call();
+  }, [session]);
 
   const [surfaces, setSurfaces] = useState<GeneratedSurfaceEntry[]>(() => cachedInit?.surfaces ?? []);
   const [planOpen, setPlanOpen] = useState(false);
@@ -363,12 +389,11 @@ export function ChatPane({
   }, [session.key]);
 
   const fetchCheckpoints = useCallback(async () => {
-    try {
-      const res = await api<{ checkpoints?: SessionCheckpoint[] }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/checkpoints`,
-      );
-      setCheckpoints(res.checkpoints ?? []);
-    } catch { /* ignore */ }
+    // Null when the read failed or a newer read of this session overtook it:
+    // the list on screen stays. The read also brings back a restore that left
+    // the files mixed, which the banner above the transcript shows.
+    const list = await loadCheckpoints(session.key);
+    if (list) setCheckpoints(list);
   }, [session.key]);
 
   const fetchGitSummary = useCallback(async () => {
@@ -443,7 +468,7 @@ export function ChatPane({
     reasoningBufRef.current = new StreamText();
     overlayRef.current = EMPTY_OVERLAY;
     setOverlay(EMPTY_OVERLAY);
-    let pendingText: { id: string; text: string; truncated?: boolean } | null = null;
+    let pendingText: { id: string; text: string; truncated?: boolean; unverified?: boolean } | null = null;
     let pendingReason: { id: string; text: string } | null = null;
     let flushTimer: number | null = null;
     const meta = () => ({ seq: nextTailSeq(), run: runRef.current });
@@ -460,7 +485,7 @@ export function ChatPane({
       pendingReason = null;
       apply((o) => {
         let next = o;
-        if (text) next = overlayWithText(next, text.id, text.text, text.truncated, meta());
+        if (text) next = overlayWithText(next, text.id, text.text, text.truncated, meta(), text.unverified);
         if (reason) next = overlayWithReasoning(next, reason.id, reason.text, meta());
         return next;
       });
@@ -493,7 +518,7 @@ export function ChatPane({
       });
       if (pendingText?.id === ev.id) pendingText = null;
       gapLatch.clear();
-      apply((o) => overlayWithText(o, ev.id, ev.text ?? "", ev.truncated, meta()));
+      apply((o) => overlayWithText(o, ev.id, ev.text ?? "", ev.truncated, meta(), ev.unverified));
     });
 
     const unsubText = streamBus.onTextDelta((ev) => {
@@ -511,7 +536,7 @@ export function ChatPane({
       }
       if (res) {
         gapLatch.clear();
-        pendingText = { id: res.id, text: res.text, truncated: res.truncated };
+        pendingText = { id: res.id, text: res.text, truncated: res.truncated, unverified: res.unverified };
         scheduleFlush();
       }
     });
@@ -553,6 +578,7 @@ export function ChatPane({
 
     const unsubResync = streamBus.onResync(() => {
       requestHistory();
+      void recheckReceipts(session.key);
       void fetchSurfaces();
       void fetchPlan();
       void fetchCheckpoints();
@@ -936,31 +962,47 @@ export function ChatPane({
     if (opener?.isConnected) opener.focus({ preventScroll: true });
   }, []);
 
-  async function confirmRestoreCheckpoint() {
-    if (!restoreTarget) return;
-    // The offer to undo outlives this render: it keeps the session it was
-    // made for, and reloads the Git summary only while this pane still shows
-    // that workspace (the Daemon's workspace-changed event covers the rest).
+  // The offer to undo outlives this render: it keeps the session it was made
+  // for, and reloads the Git summary only while this pane still shows that
+  // workspace (the Daemon's workspace-changed event covers the rest).
+  function restoreDeps(): RestoreDeps {
     const sessionKey = session.key;
     const workspace = session.workspace;
-    await restoreWithUndo(
-      {
-        restore: (id) =>
-          api(`/api/sessions/${encodeURIComponent(sessionKey)}/checkpoints/${encodeURIComponent(id)}/restore`, {
-            method: "POST",
-            body: {},
-          }),
-        notify: (item, sticky) => {
-          useToasts.getState().push(item, sticky);
-        },
-        changed: () => {
-          const shown = restoreScopeRef.current;
-          if (shown && shown.workspace === workspace) void shown.fetchGitSummary();
-        },
+    return {
+      restore: (id) =>
+        api(`/api/sessions/${encodeURIComponent(sessionKey)}/checkpoints/${encodeURIComponent(id)}/restore`, {
+          method: "POST",
+          body: {},
+        }),
+      notify: (item, sticky) => {
+        useToasts.getState().push(item, sticky);
       },
-      restoreTarget.id,
-      restoreToastKey(sessionKey),
-    );
+      changed: () => {
+        const shown = restoreScopeRef.current;
+        if (shown && shown.workspace === workspace) void shown.fetchGitSummary();
+      },
+    };
+  }
+
+  async function confirmRestoreCheckpoint() {
+    if (!restoreTarget) return;
+    await restoreWithUndo(restoreDeps(), restoreTarget.id, restoreToastKey(session.key));
+  }
+
+  // A restore that left the files of two states stays on screen until it is
+  // undone or a restore succeeds: the toast that reported it can be closed,
+  // and it is gone after a reload.
+  const restoreFailure = useRestoreFailure(session.key);
+  const [undoingRestore, setUndoingRestore] = useState(false);
+  async function undoMixedRestore() {
+    if (undoingRestore) return;
+    setUndoingRestore(true);
+    try {
+      await undoFailedRestore(restoreDeps(), restoreToastKey(session.key));
+    } finally {
+      setUndoingRestore(false);
+      void fetchCheckpoints();
+    }
   }
 
   // Inline session rename (started from the context bar, a tab or a menu)
@@ -1040,7 +1082,9 @@ export function ChatPane({
         }
       }
       if (!prompt) return;
-      useUI.getState().setDraft(session.key, prompt);
+      // What the user typed since stays; the prompt is added after it.
+      const ui = useUI.getState();
+      ui.setDraft(session.key, mergeDraft(ui.drafts[session.key] ?? "", prompt));
       toast("프롬프트를 입력창에 불러왔습니다", "info");
     },
     [session.key],
@@ -1067,8 +1111,7 @@ export function ChatPane({
     const entry = getPendingPrompts(sessionKey).pending.find((e) => e.key === key);
     if (!entry) return;
     const ui = useUI.getState();
-    const draft = ui.drafts[sessionKey] ?? "";
-    ui.setDraft(sessionKey, draft.trim() ? `${draft}\n${entry.text}` : entry.text);
+    ui.setDraft(sessionKey, mergeDraft(ui.drafts[sessionKey] ?? "", entry.text));
     discardPending(sessionKey, key);
   }, []);
   const sendStatus = useMemo(() => {
@@ -1093,7 +1136,11 @@ export function ChatPane({
               <input
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Escape") stopRename(); }}
+                onKeyDown={(e) => {
+                  // Committing an IME syllable must not submit the form with half a title.
+                  if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
+                  else if (e.key === "Escape") stopRename();
+                }}
                 onBlur={(e) => {
                   if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) stopRename();
                 }}
@@ -1237,6 +1284,8 @@ export function ChatPane({
             value={searchQuery}
             onChange={(e) => { setSearchQuery(e.target.value); setSearchCursor(0); }}
             onKeyDown={(e) => {
+              // The Enter that commits an IME syllable is not a jump with a half-typed query.
+              if (isImeEnter(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 jumpToSearchMatch(e.shiftKey ? searchCursor - 1 : searchCursor + 1);
@@ -1334,6 +1383,8 @@ export function ChatPane({
             <Input
               value={newPlanText}
               onChange={(e) => setNewPlanText(e.target.value)}
+              // The Enter that commits an IME syllable must not add half an item.
+              onKeyDown={(e) => { if (e.key === "Enter" && isImeEnter(e)) e.preventDefault(); }}
               placeholder="할 일 항목 추가…"
               className="h-7 text-[12px]"
             />
@@ -1369,6 +1420,24 @@ export function ChatPane({
               >
                 <RotateCcw size={11} /> 다시 시도
               </button>
+            </div>
+          )}
+          {restoreFailure && (
+            <div
+              role="alert"
+              data-restore-failure
+              className="mb-3 flex items-start gap-2 rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-text"
+            >
+              <AlertTriangle size={14} className="mt-0.5 shrink-0 text-danger" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold">체크포인트 복원이 끝나지 않아 파일이 두 시점의 상태로 섞여 있을 수 있습니다</div>
+                <div className="mt-0.5 break-words text-dim">{restoreFailure.message}</div>
+              </div>
+              {restoreFailure.undo && (
+                <Button size="xs" variant="secondary" disabled={undoingRestore || running} onClick={() => void undoMixedRestore()}>
+                  <RotateCcw size={12} /> {undoingRestore ? "되돌리는 중…" : RESTORE_TEXT.undo}
+                </Button>
+              )}
             </div>
           )}
           {offlineHistory && displayMessages.length > 0 && (
@@ -1434,7 +1503,10 @@ export function ChatPane({
                   <button
                     key={prompt}
                     type="button"
-                    onClick={() => useUI.getState().setDraft(session.key, prompt)}
+                    onClick={() => {
+                      const ui = useUI.getState();
+                      ui.setDraft(session.key, mergeDraft(ui.drafts[session.key] ?? "", prompt));
+                    }}
                     className="px-2.5 py-1.5 rounded-lg bg-panel border border-border hover:border-border2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
                   >
                     {prompt}

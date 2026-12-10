@@ -45,6 +45,8 @@ export interface LiveMeta {
 export interface LiveMessage extends LiveMeta {
   text?: string;
   truncated?: boolean;
+  /** The preview began while the stream was down and may miss earlier text. */
+  unverified?: boolean;
 }
 
 export interface LiveOverlay {
@@ -124,9 +126,16 @@ function remember(o: LiveOverlay, id: string, meta: LiveMeta): Pick<LiveOverlay,
   return { messages: { ...o.messages, [id]: { seq: meta.seq, run: meta.run } }, runStarts };
 }
 
-export function overlayWithText(o: LiveOverlay, id: string, text: string, truncated: boolean | undefined, meta: LiveMeta): LiveOverlay {
+export function overlayWithText(
+  o: LiveOverlay,
+  id: string,
+  text: string,
+  truncated: boolean | undefined,
+  meta: LiveMeta,
+  unverified?: boolean,
+): LiveOverlay {
   const base = remember(o, id, meta);
-  return { ...o, ...base, current: id, messages: { ...base.messages, [id]: { ...base.messages[id], text, truncated } } };
+  return { ...o, ...base, current: id, messages: { ...base.messages, [id]: { ...base.messages[id], text, truncated, unverified } } };
 }
 
 export function overlayWithReasoning(o: LiveOverlay, id: string, text: string, meta: LiveMeta): LiveOverlay {
@@ -208,7 +217,10 @@ export function receiptOutcome(body: unknown): {
   if (body === undefined || body === null || body === "") return { state: "accepted" };
   const rec = typeof body === "object" ? (body as { messageID?: unknown; status?: unknown }) : {};
   const messageId = typeof rec.messageID === "string" && MESSAGE_ID.test(rec.messageID) ? rec.messageID : undefined;
-  if (rec.status === "rejected") return { state: "failed", error: "Provider가 요청을 거부했습니다." };
+  // Closed as rejected when Native refused the dispatch, or answered later
+  // that it does not have the message: either way Native never took it. The
+  // receipt carries no further reason.
+  if (rec.status === "rejected") return { state: "failed", error: "Provider가 메시지를 받지 않았습니다." };
   if (rec.status === "unseen") return { state: "failed", unseen: true, error: "요청이 전달되지 않았습니다." };
   // Fenced by the client (POST …/abandon): the ID can never be dispatched.
   if (rec.status === "abandoned") return { state: "failed", abandoned: true, error: "요청이 취소되었습니다." };
@@ -290,7 +302,11 @@ function livePart(t: LiveToolUpdate): ConversationPart {
 
 function withLive(existing: Message, live: LiveMessage | undefined, overlay: LiveOverlay, tools: LiveToolUpdate[]): Message {
   const liveText = live?.text;
-  const text = liveText !== undefined && liveText.length >= existing.text.length ? liveText : existing.text;
+  const shownLive = liveText !== undefined && liveText.length >= existing.text.length;
+  const text = shownLive ? liveText : existing.text;
+  // Only a preview still ahead of history can be missing text; history that
+  // holds as much is the Native's own copy.
+  const unverified = shownLive && live?.unverified && liveText !== existing.text ? true : undefined;
   const reasoning = overlay.reasoning?.id === existing.id ? overlay.reasoning : null;
   if (text === existing.text && !reasoning && tools.length === 0 && !(live?.truncated && !existing.truncated)) return existing;
   const parts = existing.parts ? [...existing.parts] : [];
@@ -305,7 +321,7 @@ function withLive(existing: Message, live: LiveMessage | undefined, overlay: Liv
     if (at >= 0) parts[at] = { ...parts[at], ...livePart(t) };
     else parts.push(livePart(t));
   }
-  return { ...existing, text, truncated: existing.truncated || live?.truncated, parts };
+  return { ...existing, text, truncated: existing.truncated || live?.truncated, ...(unverified ? { unverified } : {}), parts };
 }
 
 function pendingMessage(p: PendingPrompt): Message {

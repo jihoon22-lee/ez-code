@@ -6,6 +6,8 @@ const storage = vi.hoisted(() => {
   const listeners = new Map<string, ((event: unknown) => void)[]>();
   const s = {
     writes: 0,
+    /** Writes throw, as with a full quota or storage that refuses writes. */
+    failWrites: false,
     /** Another browser tab stores a value (this tab's writes are not counted). */
     put: (k: string, v: string) => void data.set(k, v),
     /** Delivers a window event to the listeners the stores registered. */
@@ -14,6 +16,7 @@ const storage = vi.hoisted(() => {
     },
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => {
+      if (s.failWrites) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
       s.writes++;
       data.set(k, v);
     },
@@ -36,6 +39,7 @@ import { useAppStore } from "./app-store";
 import { noteSessionRemoved } from "./removed-sessions";
 import { resolveToolsWorkspace } from "../lib/tools-workspace";
 import { toolsWorkspaceInput, useUI } from "./ui-store";
+import { useToasts } from "./toast-store";
 
 const session = (key: string, opts: Partial<Session> = {}): Session => ({
   key,
@@ -93,6 +97,23 @@ describe("pruneSessions", () => {
     useUI.setState({ layout: openTab(EMPTY_LAYOUT, "a~r", { child: "a~c" }) });
     useUI.getState().pruneSessions(["a~r", "a~c"]);
     expect(useUI.getState().layout.views).toEqual({});
+  });
+
+  it("keeps the session view and its tabs through an empty list (providers still listing after a Daemon restart)", () => {
+    seed([session("a~1")], ["a"]);
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "a~1") });
+    useAppStore.setState({ sessions: [], sessionsByKey: {} });
+    useUI.getState().pruneSessions([]);
+    expect(useUI.getState().mainView).toBe("session");
+    expect(useUI.getState().layout.left.tabs).toEqual(["a~1"]);
+  });
+
+  it("leaves a session view that has no tab to show, even when the list is empty", () => {
+    // The decision AppShell used to take from the empty list belongs to the tabs.
+    seed([], ["a"]);
+    useUI.setState({ layout: EMPTY_LAYOUT, mainView: "session" });
+    useUI.getState().pruneSessions([]);
+    expect(useUI.getState().mainView).toBe("overview");
   });
 
   it("drops a removed session's tab even when its provider has no sessions left", () => {
@@ -473,5 +494,25 @@ describe("two browser tabs", () => {
     useUI.getState().clearDraft("a~1");
     storage.fire("pagehide");
     expect(storedDrafts()).toEqual({ "a~2": "kept" });
+  });
+});
+
+describe("storage that refuses writes", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useToasts.setState({ items: [] });
+    storage.failWrites = false;
+  });
+
+  it("does not throw out of a UI action, keeps the change, and says once that it is not saved", () => {
+    storage.failWrites = true;
+    const before = useUI.getState().leftSidebarOpen;
+    expect(() => useUI.getState().toggleLeftSidebar()).not.toThrow();
+    expect(useUI.getState().leftSidebarOpen).toBe(!before);
+    expect(() => useUI.getState().toggleLeftSidebar()).not.toThrow();
+    expect(useToasts.getState().items).toHaveLength(1);
+    expect(useToasts.getState().items[0].kind).toBe("error");
+    storage.failWrites = false;
+    useUI.getState().toggleLeftSidebar();
   });
 });
