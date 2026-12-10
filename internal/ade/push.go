@@ -1,0 +1,866 @@
+package ade
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Browser notifications over Web Push, off until a browser registers itself.
+// The Daemon keeps the application server's signing key in push.json (not in
+// projects.sqlite, so release backups do not copy it), the registered
+// browsers in push_devices, and sends a notification when a request needs a
+// response or a run ends. Each message is encrypted for one browser (RFC
+// 8291); the push service sees only its size, TTL, urgency and topic.
+
+const (
+	pushFile        = "push.json"
+	pushMaxDevices  = 20
+	pushMaxPending  = 256
+	pushParallel    = 4
+	pushAttempts    = 3
+	pushMarkerDays  = 30
+	pushTitleRunes  = 80
+	pushBodyRunes   = 240
+	pushLabelRunes  = 60
+	pushContactSize = 200
+)
+
+var (
+	// The longest Retry-After a delivery honours before its next attempt.
+	pushMaxWait = time.Minute
+	pushTimeout = 10 * time.Second
+	pushDelays  = []time.Duration{time.Second, 4 * time.Second}
+	pushEvents  = []string{"attention", "completed", "failed", "provider"}
+)
+
+type pushSettings struct {
+	VAPID struct {
+		Private string `json:"private"`
+		Public  string `json:"public"`
+	} `json:"vapid"`
+	Contact string `json:"contact"`
+	Created int64  `json:"created,omitempty"`
+}
+
+type pushDevice struct {
+	ID, Endpoint, P256dh, Auth, Label string
+	Events                            []string
+	Created, LastSuccess, LastFailure int64
+	FailureStatus                     int
+	Failure                           string
+}
+
+// pushMessage is what one notification says. Marker, when set, makes it
+// one-time across Daemon restarts; Device limits it to one browser.
+type pushMessage struct {
+	Kind, Title, Body, Tag, Session string
+	Marker, Device                  string
+}
+
+type pushService struct {
+	root          string
+	db            *sql.DB
+	note          func(level, code string, e diagEvent)
+	client        *http.Client
+	allowLoopback bool // isolated test-model instances only
+	inbox         chan pushMessage
+	slots         chan struct{}
+	now           func() time.Time
+
+	saving   sync.Mutex // one settings or device change at a time
+	mu       sync.Mutex
+	settings pushSettings
+	key      *ecdsa.PrivateKey
+	pending  int
+	sent     int64
+	failed   int64
+	dropped  int64
+	lastErr  string
+	errAt    int64
+	dropNote time.Time
+}
+
+func openPush(root string, db *sql.DB, note func(level, code string, e diagEvent), allowLoopback bool) (*pushService, error) {
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS push_devices(
+			id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+			label TEXT NOT NULL DEFAULT '', events TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+			last_success INTEGER NOT NULL DEFAULT 0, last_failure INTEGER NOT NULL DEFAULT 0,
+			failure_status INTEGER NOT NULL DEFAULT 0, failure TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS push_sent(marker TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			return nil, err
+		}
+	}
+	p := &pushService{
+		root: root, db: db, note: note, allowLoopback: allowLoopback,
+		inbox: make(chan pushMessage, 64), slots: make(chan struct{}, pushParallel), now: time.Now,
+		client: &http.Client{
+			Timeout:       pushTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute},
+		},
+	}
+	_, _ = db.Exec(`DELETE FROM push_sent WHERE at < ?`, time.Now().Add(-pushMarkerDays*24*time.Hour).UnixMilli())
+	raw, err := os.ReadFile(filepath.Join(root, pushFile))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		var settings pushSettings
+		if json.Unmarshal(raw, &settings) != nil {
+			note("warn", "push.settings", diagEvent{Message: "알림 설정을 읽지 못해 알림을 보내지 않습니다."})
+			break
+		}
+		if settings.VAPID.Private != "" {
+			key, err := parseVAPIDKey(settings.VAPID.Private)
+			if err != nil {
+				note("warn", "push.settings", diagEvent{Message: "알림 키를 읽지 못해 알림을 보내지 않습니다."})
+				break
+			}
+			p.key = key
+		}
+		p.settings = settings
+	}
+	return p, nil
+}
+
+func (p *pushService) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/push", func(w http.ResponseWriter, r *http.Request) { p.writeView(w, r.Context()) })
+	mux.HandleFunc("POST /api/push/key", p.createKey)
+	mux.HandleFunc("PUT /api/push/settings", p.updateContact)
+	mux.HandleFunc("PUT /api/push/devices", p.putDevice)
+	mux.HandleFunc("PATCH /api/push/devices/{id}", p.patchDevice)
+	mux.HandleFunc("DELETE /api/push/devices/{id}", p.deleteDevice)
+	mux.HandleFunc("POST /api/push/devices/{id}/test", p.testDevice)
+}
+
+// ---- settings and devices ----
+
+func (p *pushService) publicKey() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.key == nil {
+		return ""
+	}
+	return p.settings.VAPID.Public
+}
+
+func (p *pushService) writeView(w http.ResponseWriter, ctx context.Context) {
+	devices, err := p.devices(ctx, "")
+	if err != nil {
+		http.Error(w, "알림 기기를 읽지 못했습니다.", 500)
+		return
+	}
+	p.mu.Lock()
+	contact := p.settings.Contact
+	p.mu.Unlock()
+	views := []obj{}
+	for _, d := range devices {
+		views = append(views, d.view())
+	}
+	writeJSON(w, obj{"publicKey": p.publicKey(), "contact": contact, "devices": views})
+}
+
+// view leaves out the endpoint path and the keys: the path is a capability
+// to send to the browser, the keys decrypt for it.
+func (d pushDevice) view() obj {
+	return obj{
+		"id": d.ID, "label": d.Label, "events": d.Events, "origin": endpointOrigin(d.Endpoint), "created": d.Created,
+		"lastSuccess": d.LastSuccess, "lastFailure": d.LastFailure, "failureStatus": d.FailureStatus, "failure": d.Failure,
+	}
+}
+
+func endpointOrigin(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func (p *pushService) save(next pushSettings) error {
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	return writeDurable(filepath.Join(p.root, pushFile), raw)
+}
+
+func (p *pushService) createKey(w http.ResponseWriter, r *http.Request) {
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	if public := p.publicKey(); public != "" {
+		writeJSON(w, obj{"publicKey": public})
+		return
+	}
+	key, err := newVAPIDKey()
+	if err != nil {
+		http.Error(w, "알림 키를 만들지 못했습니다.", 500)
+		return
+	}
+	private, err := key.Bytes()
+	public, err2 := key.PublicKey.Bytes()
+	if err != nil || err2 != nil {
+		http.Error(w, "알림 키를 만들지 못했습니다.", 500)
+		return
+	}
+	p.mu.Lock()
+	next := p.settings
+	p.mu.Unlock()
+	next.VAPID.Private, next.VAPID.Public, next.Created = b64.EncodeToString(private), b64.EncodeToString(public), p.now().UnixMilli()
+	if err := p.save(next); err != nil {
+		http.Error(w, "알림 키를 저장하지 못했습니다.", 500)
+		return
+	}
+	p.mu.Lock()
+	p.settings, p.key = next, key
+	p.mu.Unlock()
+	writeJSON(w, obj{"publicKey": next.VAPID.Public})
+}
+
+func (p *pushService) updateContact(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Contact string `json:"contact"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	contact := strings.TrimSpace(in.Contact)
+	if !validPushContact(contact) {
+		http.Error(w, "연락처는 mailto: 주소나 https: 주소로 입력하세요.", 400)
+		return
+	}
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	p.mu.Lock()
+	next := p.settings
+	p.mu.Unlock()
+	next.Contact = contact
+	if err := p.save(next); err != nil {
+		http.Error(w, "연락처를 저장하지 못했습니다.", 500)
+		return
+	}
+	p.mu.Lock()
+	p.settings.Contact = contact
+	p.mu.Unlock()
+	writeJSON(w, obj{"contact": contact})
+}
+
+// validPushContact allows no contact, or a mailto: or https: URI (RFC 8292
+// 2.1); Safari's push service refuses other forms.
+func validPushContact(contact string) bool {
+	if contact == "" {
+		return true
+	}
+	if len(contact) > pushContactSize || strings.ContainsFunc(contact, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return false
+	}
+	u, err := url.Parse(contact)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "mailto":
+		return strings.Contains(u.Opaque, "@")
+	case "https":
+		return u.Host != "" && u.User == nil
+	}
+	return false
+}
+
+func pushDeviceID(endpoint string) string {
+	sum := sha256.Sum256([]byte(endpoint))
+	return b64.EncodeToString(sum[:16])
+}
+
+// validPushEndpoint accepts the push resource a browser's push service gave
+// it: an https URL on a public-looking DNS name. Test-model instances also
+// accept a loopback http service, which is how the mock push server is
+// reached. A name is checked as written; one that resolves to a private
+// address is not caught here.
+func (p *pushService) validPushEndpoint(raw string) bool {
+	if raw == "" || len(raw) > 1024 || strings.ContainsAny(raw, "# \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if u.Scheme == "http" && p.allowLoopback && host == "127.0.0.1" && u.Port() != "" {
+		return true
+	}
+	if u.Scheme != "https" || net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if label == "" {
+			// An empty label, a trailing dot included ("localhost.").
+			return false
+		}
+	}
+	// The last label is a real top-level domain: letters, or an IDN in
+	// punycode. That refuses numeric spellings of addresses (0177.0.0.1,
+	// 0x7f.1) and single names.
+	return len(labels) > 1 && pushTLD.MatchString(labels[len(labels)-1])
+}
+
+var pushTLD = regexp.MustCompile(`^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$`)
+
+func decodeKey(raw string) ([]byte, error) {
+	return b64.DecodeString(strings.TrimRight(raw, "="))
+}
+
+func cleanPushLabel(label string) (string, bool) {
+	label = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, label))
+	return label, utf8.RuneCountInString(label) <= pushLabelRunes
+}
+
+func cleanPushEvents(events []string) ([]string, bool) {
+	out := []string{}
+	for _, event := range pushEvents {
+		if slices.Contains(events, event) {
+			out = append(out, event)
+		}
+	}
+	for _, event := range events {
+		if !slices.Contains(pushEvents, event) {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+func (p *pushService) putDevice(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Endpoint       string `json:"endpoint"`
+		ExpirationTime *int64 `json:"expirationTime"` // PushSubscription.toJSON(); not used
+		Keys           struct {
+			P256dh string `json:"p256dh"`
+			Auth   string `json:"auth"`
+		} `json:"keys"`
+		Label  string   `json:"label"`
+		Events []string `json:"events"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if !p.validPushEndpoint(in.Endpoint) {
+		http.Error(w, "푸시 서비스 주소가 아닙니다.", 400)
+		return
+	}
+	public, err := decodeKey(in.Keys.P256dh)
+	if err == nil {
+		_, err = ecdh.P256().NewPublicKey(public)
+	}
+	auth, err2 := decodeKey(in.Keys.Auth)
+	if err != nil || err2 != nil || len(auth) != 16 {
+		http.Error(w, "구독 키가 올바르지 않습니다.", 400)
+		return
+	}
+	label, ok := cleanPushLabel(in.Label)
+	if !ok {
+		http.Error(w, fmt.Sprintf("기기 이름은 %d자까지 쓸 수 있습니다.", pushLabelRunes), 400)
+		return
+	}
+	events, ok := cleanPushEvents(in.Events)
+	if !ok {
+		http.Error(w, "알림 종류가 올바르지 않습니다.", 400)
+		return
+	}
+	if p.publicKey() == "" {
+		http.Error(w, "먼저 알림 키를 만드세요.", 409)
+		return
+	}
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	id := pushDeviceID(in.Endpoint)
+	var count int
+	var exists bool
+	if err := p.db.QueryRowContext(r.Context(), `SELECT count(*), coalesce(sum(id = ?), 0) > 0 FROM push_devices`, id).Scan(&count, &exists); err != nil {
+		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
+		return
+	}
+	if !exists && count >= pushMaxDevices {
+		http.Error(w, fmt.Sprintf("알림 기기는 %d개까지 등록할 수 있습니다.", pushMaxDevices), 409)
+		return
+	}
+	_, err = p.db.ExecContext(r.Context(), `INSERT INTO push_devices(id, endpoint, p256dh, auth, label, events, created)
+		VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth,
+		label=excluded.label, events=excluded.events, last_failure=0, failure_status=0, failure=''`,
+		id, in.Endpoint, b64.EncodeToString(public), b64.EncodeToString(auth), label, strings.Join(events, ","), p.now().UnixMilli())
+	if err != nil {
+		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
+		return
+	}
+	p.writeDevice(w, r.Context(), id)
+}
+
+func (p *pushService) patchDevice(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Label  *string  `json:"label"`
+		Events []string `json:"events"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	id := r.PathValue("id")
+	if in.Label != nil {
+		label, ok := cleanPushLabel(*in.Label)
+		if !ok {
+			http.Error(w, fmt.Sprintf("기기 이름은 %d자까지 쓸 수 있습니다.", pushLabelRunes), 400)
+			return
+		}
+		if !p.update(w, r.Context(), `UPDATE push_devices SET label=? WHERE id=?`, label, id) {
+			return
+		}
+	}
+	if in.Events != nil {
+		events, ok := cleanPushEvents(in.Events)
+		if !ok {
+			http.Error(w, "알림 종류가 올바르지 않습니다.", 400)
+			return
+		}
+		if !p.update(w, r.Context(), `UPDATE push_devices SET events=? WHERE id=?`, strings.Join(events, ","), id) {
+			return
+		}
+	}
+	p.writeDevice(w, r.Context(), id)
+}
+
+func (p *pushService) update(w http.ResponseWriter, ctx context.Context, query string, args ...any) bool {
+	if _, err := p.db.ExecContext(ctx, query, args...); err != nil {
+		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
+		return false
+	}
+	return true
+}
+
+func (p *pushService) writeDevice(w http.ResponseWriter, ctx context.Context, id string) {
+	devices, err := p.devices(ctx, id)
+	switch {
+	case err != nil:
+		http.Error(w, "알림 기기를 읽지 못했습니다.", 500)
+	case len(devices) == 0:
+		http.Error(w, "등록된 알림 기기가 아닙니다.", 404)
+	default:
+		writeJSON(w, devices[0].view())
+	}
+}
+
+func (p *pushService) deleteDevice(w http.ResponseWriter, r *http.Request) {
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	if _, err := p.db.ExecContext(r.Context(), `DELETE FROM push_devices WHERE id=?`, r.PathValue("id")); err != nil {
+		http.Error(w, "알림 기기를 지우지 못했습니다.", 500)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *pushService) testDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	devices, err := p.devices(r.Context(), id)
+	if err != nil || len(devices) == 0 {
+		http.Error(w, "등록된 알림 기기가 아닙니다.", 404)
+		return
+	}
+	if !p.post(pushMessage{Kind: "test", Title: "ez-code 알림 시험", Body: "이 기기로 알림이 도착했습니다.", Tag: "ez-test", Device: id}) {
+		http.Error(w, "보낼 알림이 밀려 있습니다. 잠시 뒤 다시 시도하세요.", 503)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// devices lists the registered browsers, or the one with id.
+func (p *pushService) devices(ctx context.Context, id string) ([]pushDevice, error) {
+	query := `SELECT id, endpoint, p256dh, auth, label, events, created, last_success, last_failure, failure_status, failure FROM push_devices`
+	args := []any{}
+	if id != "" {
+		query += ` WHERE id=?`
+		args = append(args, id)
+	}
+	rows, err := p.db.QueryContext(ctx, query+` ORDER BY created, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []pushDevice{}
+	for rows.Next() {
+		var d pushDevice
+		var events string
+		if err := rows.Scan(&d.ID, &d.Endpoint, &d.P256dh, &d.Auth, &d.Label, &events, &d.Created, &d.LastSuccess, &d.LastFailure, &d.FailureStatus, &d.Failure); err != nil {
+			return nil, err
+		}
+		d.Events = []string{}
+		if events != "" {
+			d.Events = strings.Split(events, ",")
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// ---- sending ----
+
+// post queues a notification without waiting; the State calls it while it
+// holds its lock. A full queue drops the message and says so once a minute.
+func (p *pushService) post(msg pushMessage) bool {
+	if p == nil {
+		return false
+	}
+	select {
+	case p.inbox <- msg:
+		return true
+	default:
+		p.drop()
+		return false
+	}
+}
+
+func (p *pushService) drop() {
+	p.mu.Lock()
+	p.dropped++
+	report := p.now().Sub(p.dropNote) > time.Minute
+	if report {
+		p.dropNote = p.now()
+	}
+	p.mu.Unlock()
+	if report {
+		p.note("warn", "push.dropped", diagEvent{Message: "보낼 알림이 너무 많이 밀려 일부를 보내지 않았습니다."})
+	}
+}
+
+func (p *pushService) run(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg := <-p.inbox:
+			p.dispatch(ctx, &wg, msg)
+		}
+	}
+}
+
+func (p *pushService) dispatch(ctx context.Context, wg *sync.WaitGroup, msg pushMessage) {
+	p.mu.Lock()
+	key, contact := p.key, p.settings.Contact
+	p.mu.Unlock()
+	if key == nil {
+		return
+	}
+	devices, err := p.devices(ctx, msg.Device)
+	if err != nil {
+		return
+	}
+	targets := devices[:0]
+	for _, d := range devices {
+		if msg.Device != "" || slices.Contains(d.Events, msg.Kind) {
+			targets = append(targets, d)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	if msg.Marker != "" {
+		result, err := p.db.ExecContext(ctx, `INSERT OR IGNORE INTO push_sent(marker, at) VALUES(?, ?)`, msg.Marker, p.now().UnixMilli())
+		if err != nil {
+			return
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return // sent before this Daemon started
+		}
+	}
+	body, err := json.Marshal(msg.payload())
+	if err != nil {
+		return
+	}
+	for _, d := range targets {
+		p.mu.Lock()
+		full := p.pending >= pushMaxPending
+		if !full {
+			p.pending++
+		}
+		p.mu.Unlock()
+		if full {
+			p.drop()
+			continue
+		}
+		wg.Add(1)
+		go func(d pushDevice) {
+			defer wg.Done()
+			defer func() {
+				p.mu.Lock()
+				p.pending--
+				p.mu.Unlock()
+			}()
+			p.deliver(ctx, key, contact, msg, d, body)
+		}(d)
+	}
+}
+
+func (m pushMessage) payload() obj {
+	link := "/"
+	if m.Session != "" {
+		link = "/?session=" + url.QueryEscape(m.Session)
+	}
+	return obj{"v": 1, "kind": m.Kind, "title": clip(m.Title, pushTitleRunes), "body": clip(m.Body, pushBodyRunes), "tag": m.Tag, "session": m.Session, "url": link}
+}
+
+// clip shortens s to n runes without splitting one.
+func clip(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:n-1]) + "…"
+}
+
+func (m pushMessage) headers() (ttl int, urgency string) {
+	switch m.Kind {
+	case "attention", "provider":
+		return 86400, "high"
+	case "test":
+		return 60, "normal"
+	}
+	return 3600, "normal"
+}
+
+// pushOutcome is what one attempt came to.
+type pushOutcome struct {
+	status     int
+	retry      bool
+	gone       bool
+	retryAfter time.Duration
+	problem    string
+}
+
+// deliver sends one message to one browser, retrying a busy or unreachable
+// push service twice. Waiting holds no sending slot, so one slow service
+// does not hold up the others.
+func (p *pushService) deliver(ctx context.Context, key *ecdsa.PrivateKey, contact string, msg pushMessage, d pushDevice, body []byte) {
+	public, err1 := decodeKey(d.P256dh)
+	auth, err2 := decodeKey(d.Auth)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	var outcome pushOutcome
+	for attempt := 0; attempt < pushAttempts; attempt++ {
+		if attempt > 0 {
+			wait := pushDelays[min(attempt-1, len(pushDelays)-1)]
+			if outcome.retryAfter > wait {
+				wait = min(outcome.retryAfter, pushMaxWait)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case p.slots <- struct{}{}:
+		}
+		outcome = p.attempt(ctx, key, contact, msg, d, public, auth, body)
+		<-p.slots
+		if ctx.Err() != nil {
+			return
+		}
+		if !outcome.retry {
+			break
+		}
+	}
+	p.settle(context.WithoutCancel(ctx), d, outcome)
+}
+
+func (p *pushService) attempt(ctx context.Context, key *ecdsa.PrivateKey, contact string, msg pushMessage, d pushDevice, public, auth, body []byte) pushOutcome {
+	sealed, err := webPushEncrypt(body, public, auth)
+	if err != nil {
+		return pushOutcome{problem: "알림을 암호화하지 못했습니다."}
+	}
+	authorization, err := vapidAuthorization(key, d.Endpoint, contact, p.now())
+	if err != nil {
+		return pushOutcome{problem: "알림 서명을 만들지 못했습니다."}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.Endpoint, bytes.NewReader(sealed))
+	if err != nil {
+		return pushOutcome{problem: "푸시 서비스 주소가 올바르지 않습니다."}
+	}
+	ttl, urgency := msg.headers()
+	topic := sha256.Sum256([]byte(msg.Tag))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Encoding", "aes128gcm")
+	req.Header.Set("TTL", strconv.Itoa(ttl))
+	req.Header.Set("Urgency", urgency)
+	// A newer message with the same topic replaces an undelivered one.
+	req.Header.Set("Topic", b64.EncodeToString(topic[:24]))
+	req.Header.Set("Authorization", authorization)
+	resp, err := p.client.Do(req)
+	if err != nil {
+		var timeout interface{ Timeout() bool }
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return pushOutcome{retry: true, problem: "푸시 서비스가 제때 답하지 않았습니다."}
+		}
+		return pushOutcome{retry: true, problem: "푸시 서비스에 연결하지 못했습니다."}
+	}
+	resp.Body.Close()
+	out := pushOutcome{status: resp.StatusCode}
+	switch code := resp.StatusCode; {
+	case code >= 200 && code < 300:
+	case code == 404 || code == 410:
+		out.gone = true
+	case code == 429:
+		out.retry, out.problem = true, "푸시 서비스가 요청이 너무 많다고 거절했습니다."
+		out.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), p.now())
+	case code >= 500:
+		out.retry, out.problem = true, fmt.Sprintf("푸시 서비스가 요청을 처리하지 못했습니다 (HTTP %d).", code)
+		out.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), p.now())
+	case code == 413:
+		out.problem = "알림이 너무 커서 보내지 못했습니다."
+	case code == 400 || code == 401 || code == 403:
+		out.problem = fmt.Sprintf("푸시 서비스가 요청을 거절했습니다 (HTTP %d). 알림을 다시 켜거나 연락처를 확인하세요.", code)
+	default:
+		out.problem = fmt.Sprintf("푸시 서비스가 요청을 거절했습니다 (HTTP %d).", code)
+	}
+	return out
+}
+
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil && at.After(now) {
+		return at.Sub(now)
+	}
+	return 0
+}
+
+// settle records the delivery on the device row and in the diagnostics.
+func (p *pushService) settle(ctx context.Context, d pushDevice, outcome pushOutcome) {
+	now := p.now().UnixMilli()
+	switch {
+	case outcome.gone:
+		_, _ = p.db.ExecContext(ctx, `DELETE FROM push_devices WHERE id=? AND endpoint=?`, d.ID, d.Endpoint)
+		p.note("info", "push.gone", diagEvent{Status: outcome.status, Message: "구독이 끝난 기기를 알림 대상에서 지웠습니다."})
+	case outcome.problem == "":
+		// A delivery that works again clears the last failure.
+		_, _ = p.db.ExecContext(ctx, `UPDATE push_devices SET last_success=?, last_failure=0, failure_status=0, failure='' WHERE id=?`, now, d.ID)
+		p.mu.Lock()
+		p.sent++
+		p.mu.Unlock()
+	default:
+		_, _ = p.db.ExecContext(ctx, `UPDATE push_devices SET last_failure=?, failure_status=?, failure=? WHERE id=?`, now, outcome.status, outcome.problem, d.ID)
+		p.mu.Lock()
+		p.failed++
+		p.lastErr, p.errAt = outcome.problem, now
+		p.mu.Unlock()
+		level := "warn"
+		if !outcome.retry && outcome.status != 0 {
+			level = "error"
+		}
+		p.note(level, "push.send", diagEvent{Status: outcome.status, Message: "알림을 보내지 못했습니다: " + outcome.problem})
+	}
+}
+
+// status is the diagnostics view: counts and the last failure, nothing that
+// names a browser or its push service.
+func (p *pushService) status(ctx context.Context) obj {
+	var devices int
+	_ = p.db.QueryRowContext(ctx, `SELECT count(*) FROM push_devices`).Scan(&devices)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	view := obj{"configured": p.key != nil, "devices": devices, "sent": p.sent, "failed": p.failed, "dropped": p.dropped, "pending": p.pending}
+	if p.lastErr != "" {
+		view["lastError"], view["lastErrorAt"] = p.lastErr, p.errAt
+	}
+	return view
+}
+
+// ---- what the State tells it ----
+
+// pushMarker names one attention request for good, so that a request still
+// pending after a restart is not announced again.
+func pushMarker(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func attentionPush(entry inboxEntry, sessionTitle string) pushMessage {
+	body := strings.TrimSpace(entry.Title)
+	if body == "" {
+		body = "에이전트 질문이 도착했습니다."
+		if entry.Kind == "permission" {
+			body = "권한 승인 요청이 도착했습니다."
+		}
+	}
+	if title := strings.TrimSpace(sessionTitle); title != "" {
+		body = clip(title, 60) + " · " + body
+	}
+	return pushMessage{
+		Kind: "attention", Title: "ez-code 응답 필요", Body: body, Tag: "ez-att-" + entry.ID, Session: entry.Session,
+		Marker: pushMarker("att", entry.Provider, entry.Session, entry.Kind, entry.ID),
+	}
+}
+
+// providerPush tells that a Provider ended and its automatic restarts gave
+// up: nothing runs on it until someone starts it again. It names the
+// Provider and the limit only, never the cause.
+func providerPush(cfg Config, restarts int) pushMessage {
+	name := strings.TrimSpace(cfg.Name)
+	if name == "" {
+		name = cfg.ID
+	}
+	body := fmt.Sprintf("%s · %d분 안에 자동 재시작을 %d회 시도해 더 이상 다시 시작하지 않습니다. 로그를 확인한 뒤 시작하세요.", clip(name, 60), int(providerRestartWindow.Minutes()), restarts)
+	return pushMessage{Kind: "provider", Title: "ez-code Provider 중단", Body: body, Tag: "ez-provider-" + cfg.ID}
+}
+
+func turnEndPush(row Session, failed bool) pushMessage {
+	name := strings.TrimSpace(row.Title)
+	if name == "" {
+		name = row.Key
+	}
+	quoted := "\"" + clip(name, 80) + "\""
+	msg := pushMessage{Kind: "completed", Title: "ez-code 작업 완료", Body: quoted + " 세션의 실행이 완료되었습니다.", Tag: "ez-done-" + row.Key, Session: row.Key}
+	if failed {
+		msg.Kind, msg.Title, msg.Body = "failed", "ez-code 작업 실패", quoted+" 세션의 실행이 실패했습니다."
+	}
+	return msg
+}

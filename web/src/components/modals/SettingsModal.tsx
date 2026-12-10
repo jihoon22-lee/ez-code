@@ -9,6 +9,7 @@ import { Modal } from "../../ui/dialog";
 import { Button, Kbd, Switch } from "../../ui/primitives";
 import { PANE_TERMS } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
+import { PushSection } from "../settings/PushSection";
 
 interface BrowserEntry {
   id: string;
@@ -170,6 +171,9 @@ export function SettingsModal() {
             />
           </div>
         </div>
+
+        {/* Web Push to this device (Daemon feature push-v1) */}
+        <PushSection />
 
         {/* Shortcuts */}
         <div className="space-y-2">

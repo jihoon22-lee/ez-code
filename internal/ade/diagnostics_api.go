@@ -85,6 +85,9 @@ func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 	if s.telemetry != nil {
 		out["telemetry"] = s.telemetry.status(r.Context())
 	}
+	if s.push != nil {
+		out["push"] = s.push.status(r.Context())
+	}
 	out["crashes"] = crashRecords(Root())
 	if report := supervisorReport(Root()); report != nil {
 		out["supervisor"] = report

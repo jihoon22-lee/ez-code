@@ -676,7 +676,7 @@ def supervisor_unit():
 # The diagnostics bundle is made to be attached to a report, so it holds
 # ez-code's own words, codes, counts, times and versions only. Files are
 # opened from a list of names: the registry, providers.json, access.json,
-# pair-code, profiles/, supervisor.env, telemetry.json and the browser
+# pair-code, profiles/, supervisor.env, telemetry.json, push.json and the browser
 # sessions are never opened, and no command line or environment is read.
 # The Daemon is sent GET requests only: any other method counts as activity
 # after an update and would hold back an automatic rollback.

@@ -27,15 +27,22 @@ type inboxEntry struct {
 // Each list is authoritative only for sessions verified in its workspace.
 // A Native event arriving during the list read schedules another reconciliation.
 func (s *State) syncAttention(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) {
-	stale := s.syncAttentionLocked(p, requests, known, changed)
+	stale, fresh := s.syncAttentionLocked(p, requests, known, changed)
 	for _, key := range stale {
 		_ = s.clearReceipt(p, key)
 	}
+	for _, msg := range fresh {
+		s.push.post(msg)
+	}
 }
 
-func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) []attentionKey {
+// syncAttentionLocked also returns a notification for each request it sees
+// for the first time since the Daemon started; the push service drops the
+// ones it announced before a restart.
+func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, known bool, changed map[string]bool) ([]attentionKey, []pushMessage) {
 	seen := map[attentionKey]bool{}
 	notify := map[string]bool{}
+	var fresh []pushMessage
 	if known {
 		for _, req := range requests {
 			session := p.ID + "~" + req.Native
@@ -56,7 +63,11 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 			mac.Write([]byte(p.epoch))
 			mac.Write(req.digest[:])
 			next := inboxEntry{Version: hex.EncodeToString(mac.Sum(nil)), AttentionRequest: req, Session: session, Project: row.Project, Workspace: row.Workspace, Provider: p.ID, Epoch: p.epoch, Status: status}
-			if previous := s.inbox[key]; previous == nil || !reflect.DeepEqual(*previous, next) {
+			previous := s.inbox[key]
+			if previous == nil && status == "pending" {
+				fresh = append(fresh, attentionPush(next, row.Title))
+			}
+			if previous == nil || !reflect.DeepEqual(*previous, next) {
 				s.inbox[key] = &next
 				notify[session] = true
 			}
@@ -95,7 +106,7 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 	for session := range notify {
 		s.emit("", "attention", obj{"session": session})
 	}
-	return stale
+	return stale, fresh
 }
 
 func (s *State) removeAttention(session string) {

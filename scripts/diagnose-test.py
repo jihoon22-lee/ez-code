@@ -49,7 +49,7 @@ MEMBERS = {"manifest.json", "diagnostics.json", "ipc.json", "release.json", "sup
 # What diagnose must never open, whatever the list of names it reads says.
 NEVER = {
     "projects.sqlite", "projects.sqlite-wal", "projects.sqlite-shm", "providers.json", "access.json", "pair-code",
-    "telemetry.json", "supervisor.env", "gateway-sessions.sqlite", "release-install.json", "control.lock",
+    "telemetry.json", "push.json", "supervisor.env", "gateway-sessions.sqlite", "release-install.json", "control.lock",
 }  # fmt: skip
 REAL_HOME = os.path.expanduser("~")
 BOOT = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
@@ -253,6 +253,11 @@ def full_instance(base, live, dead):
     box.write(
         "telemetry.json",
         json.dumps({"enabled": True, "endpoint": ENDPOINT, "headers": {"Authorization": "Bearer " + s("TELEMETRY"), "X-Acme-Tenant-Key": s("TENANT-KEY")}}),
+    )
+    # The push signing key and the contact sent with it.
+    box.write(
+        "push.json",
+        json.dumps({"vapid": {"private": s("PUSH-VAPID-PRIVATE"), "public": s("PUSH-VAPID-PUBLIC")}, "contact": f"mailto:{s('PUSH-CONTACT')}@example.com", "created": 1796912400000}),
     )
     box.write("supervisor.env", f"GITHUB_TOKEN={s('SUPERVISOR-ENV')}\n")
     box.write("projects.sqlite", b"SQLite format 3\x00" + s("SQLITE").encode())

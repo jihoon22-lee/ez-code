@@ -18,6 +18,7 @@ import { cn, isRunningStatus } from "../lib/utils";
 import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
+import { claimSessionLink, listenForSessionMessages } from "../lib/session-link";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button, CountBadge, IconButton, Kbd } from "../ui/primitives";
@@ -33,6 +34,7 @@ import { PairingGate } from "./PairingGate";
 import { StreamBanner, StreamIndicator } from "./StreamStatus";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { shortcutLabel } from "../lib/shortcuts";
+import { showTabNotification } from "../lib/tab-notification";
 
 const RightSidebar = lazy(() => import("./RightSidebar").then((m) => ({ default: m.RightSidebar })));
 const SessionWorkspace = lazy(() => import("./SessionWorkspace").then((m) => ({ default: m.SessionWorkspace })));
@@ -130,9 +132,10 @@ export function AppShell() {
     if (prevAttentionIdsRef.current && desktopNotifications && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       for (const item of attention) {
         if (!prevAttentionIdsRef.current.has(item.id)) {
-          new Notification("ez-code 응답 필요", {
+          showTabNotification("ez-code 응답 필요", {
             body: item.title || (item.kind === "permission" ? "권한 승인 요청이 도착했습니다." : "에이전트 질문이 도착했습니다."),
             tag: `ez-att-${item.id}`,
+            data: { url: `/?session=${encodeURIComponent(item.session)}`, session: item.session },
           });
         }
       }
@@ -149,9 +152,10 @@ export function AppShell() {
         if (!runningNow.has(key)) {
           const done = sessions.find((s) => s.key === key);
           if (done) {
-            new Notification("ez-code 작업 완료", {
+            showTabNotification("ez-code 작업 완료", {
               body: `"${done.title || done.key}" 세션의 실행이 완료되었습니다.`,
               tag: `ez-done-${key}`,
+              data: { url: `/?session=${encodeURIComponent(key)}`, session: key },
             });
           }
         }
@@ -193,6 +197,15 @@ export function AppShell() {
     if (authState !== "authenticated" || restoreSettled.current) return;
     restoreSettled.current = true;
     useUI.getState().settleRestoredDraft(useAppStore.getState().projects);
+    // A push notification's session (?session= at start) wins over the restored screen.
+    const linked = claimSessionLink();
+    if (linked) useUI.getState().openSession(linked);
+  }, [authState]);
+
+  // A push notification clicked while this page is open: sw.js posts its session.
+  useEffect(() => {
+    if (authState !== "authenticated" || typeof navigator === "undefined") return;
+    return listenForSessionMessages(navigator.serviceWorker, (key) => useUI.getState().openSession(key));
   }, [authState]);
 
   // One multiplexed SSE stream scoped to the conversations on screen: the shown

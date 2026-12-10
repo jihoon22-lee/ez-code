@@ -289,6 +289,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	s.usage.onSave = s.telemetry.poke
+	if s.push, err = openPush(Root(), registry.db, s.note, testModel); err != nil {
+		return err
+	}
 	s.usage.onUnreadable = func(key string) {
 		s.note("warn", "usage.unreadable", diagEvent{Session: key, Message: fmt.Sprintf("세션의 사용량을 %d번 연속 읽지 못했습니다. 간격을 늘려 계속 다시 시도합니다.", usageUnreadableAfter)})
 	}
@@ -379,6 +382,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.usageRoutes(mux)
 	s.diagnosticsRoutes(mux)
 	s.telemetry.routes(mux)
+	s.push.routes(mux)
 	s.terminalRoutes(mux)
 	mux.HandleFunc("GET /ipc/update-readiness", s.updateReadiness)
 	s.fileRoutes(mux)
@@ -702,6 +706,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.backfillMessages(ctx) })
 	s.background.Go(func() { s.backfillUsage(ctx) })
 	s.background.Go(func() { s.telemetry.run(ctx) })
+	s.background.Go(func() { s.push.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
 	// rather than leaving it answering only GET /ipc (see watchLock).

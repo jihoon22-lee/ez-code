@@ -105,6 +105,29 @@ func newRestartHarness(t *testing.T, edit func(*Config), before func(*State, Con
 	return h
 }
 
+// capturePushes gives the harness's State a push service nobody sends from,
+// so a test sees each message the Daemon would send.
+func (h *restartHarness) capturePushes() chan pushMessage {
+	inbox := make(chan pushMessage, 64)
+	h.s.mu.Lock()
+	h.s.push = &pushService{inbox: inbox, now: time.Now}
+	h.s.mu.Unlock()
+	return inbox
+}
+
+// takePushes returns what was posted so far.
+func takePushes(inbox chan pushMessage) []pushMessage {
+	var out []pushMessage
+	for {
+		select {
+		case msg := <-inbox:
+			out = append(out, msg)
+		default:
+			return out
+		}
+	}
+}
+
 func (h *restartHarness) shutdown() {
 	if h.closed {
 		return
@@ -310,11 +333,17 @@ func TestProviderAutoRestartBacksOffAndStopsAtTheLimit(t *testing.T) {
 		providerRestartMaxDelay = 150 * time.Millisecond
 	})
 	h := newRestartHarness(t, nil, nil)
+	pushes := h.capturePushes()
 	pid, _ := h.running()
 	// Every automatic attempt now exits before it is ready.
 	h.mark("crash", true)
 	h.kill(pid)
 	v := h.waitFor("the limit was not reached", 20*time.Second, func(v obj) bool { return v["lifecycle"] == "failed" })
+	// One push when the restarts give up, none for the attempts before.
+	if got := takePushes(pushes); len(got) != 1 || got[0].Kind != "provider" || got[0].Tag != "ez-provider-native" ||
+		!strings.HasPrefix(got[0].Body, "Native · ") || !strings.Contains(got[0].Body, "5회") {
+		t.Fatalf("pushes at the limit: %+v", got)
+	}
 	problem, _ := v["error"].(string)
 	if !strings.Contains(problem, "자동 재시작") || !strings.Contains(problem, "5회") {
 		t.Fatalf("limit problem = %q", problem)
@@ -351,6 +380,18 @@ func TestProviderAutoRestartBacksOffAndStopsAtTheLimit(t *testing.T) {
 	h.waitFor("a crash after a manual start was not restarted", 15*time.Second, func(v obj) bool {
 		return v["lifecycle"] == "running" && v["pid"].(int) != 0 && v["pid"] != pid
 	})
+	if got := takePushes(pushes); len(got) != 0 {
+		t.Fatalf("a restart that worked was announced: %+v", got)
+	}
+	// Giving up again after the user's start is announced again.
+	pid, _ = h.running()
+	h.mark("crash", true)
+	h.kill(pid)
+	h.waitFor("the limit was not reached again", 20*time.Second, func(v obj) bool { return v["lifecycle"] == "failed" })
+	h.quiet(300 * time.Millisecond)
+	if got := takePushes(pushes); len(got) != 1 || got[0].Kind != "provider" {
+		t.Fatalf("pushes at the second limit: %+v", got)
+	}
 }
 
 func TestProviderAutoRestartWindowForgetsOldAttempts(t *testing.T) {
@@ -372,6 +413,8 @@ func TestProviderIsNotRestartedWhenItShouldStayDown(t *testing.T) {
 	t.Run("manual startup policy", func(t *testing.T) {
 		shortenRestartTimings(t, func() { providerRestartDelay = 10 * time.Millisecond })
 		h := newRestartHarness(t, func(c *Config) { c.StartupPolicy = "manual" }, nil)
+		pushes := h.capturePushes()
+		t.Cleanup(func() { noPushes(t, pushes) })
 		v := h.view()
 		if w := h.action("start", v["epoch"].(string)); w.Code != 200 {
 			t.Fatalf("manual start: %d %s", w.Code, w.Body)
@@ -386,6 +429,8 @@ func TestProviderIsNotRestartedWhenItShouldStayDown(t *testing.T) {
 		// the end is seen, not when the restart is due.
 		shortenRestartTimings(t, func() { providerRestartDelay = time.Hour })
 		h := newRestartHarness(t, nil, nil)
+		pushes := h.capturePushes()
+		t.Cleanup(func() { noPushes(t, pushes) })
 		pid, _ := h.running()
 		// Another writer (for example an older Daemon) recorded a stop.
 		if err := h.s.setStopped(h.cfg, true); err != nil {
@@ -402,6 +447,7 @@ func TestProviderIsNotRestartedWhenItShouldStayDown(t *testing.T) {
 	t.Run("Daemon shutdown", func(t *testing.T) {
 		shortenRestartTimings(t, func() { providerRestartDelay = time.Hour })
 		h := newRestartHarness(t, nil, nil)
+		pushes := h.capturePushes()
 		pid, _ := h.running()
 		h.kill(pid)
 		h.waitFor("no restart was planned", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "restarting" && v["nextRestartAt"] != nil })
@@ -416,7 +462,17 @@ func TestProviderIsNotRestartedWhenItShouldStayDown(t *testing.T) {
 		if n := len(h.starts()); n != 1 {
 			t.Fatalf("%d fixture starts, want 1", n)
 		}
+		noPushes(t, pushes)
 	})
+}
+
+// noPushes fails when anything was posted: a Provider that stays down by
+// decision, or one still being restarted, is not announced.
+func noPushes(t *testing.T, inbox chan pushMessage) {
+	t.Helper()
+	if got := takePushes(inbox); len(got) != 0 {
+		t.Fatalf("announced: %+v", got)
+	}
 }
 
 func TestStopDuringBackOffCancelsTheRestart(t *testing.T) {
