@@ -113,7 +113,7 @@ const ipcVersion = 1
 
 // Keep legacy compatibility capability tokens in daemonFeatures so rolling upgrades
 // from v0.4.x / v0.5.x gateways succeed before gateway v0.6.0 activates.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "workflows", "parallel-review", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -142,6 +142,7 @@ var assetTypes = map[string]string{
 	".map": "application/json", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8",
 	".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf",
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
+	".webmanifest": "application/manifest+json",
 }
 
 // Fonts and raster images are already compressed.
@@ -254,6 +255,11 @@ func (h *staticAssets) compressed(name string, info os.FileInfo, file io.Reader)
 
 func (h *staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !hashedAsset.MatchString(r.URL.Path) {
+		// The service worker, the manifest and the icons sit at the root
+		// unhashed; their types must not depend on the host's MIME table.
+		if contentType := assetTypes[strings.ToLower(path.Ext(r.URL.Path))]; contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
 		h.files.ServeHTTP(noStoreErrors{w}, r)
 		return
 	}

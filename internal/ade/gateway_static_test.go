@@ -33,6 +33,9 @@ var staticTestFiles = map[string]string{
 	"assets/PretendardVariable.subset.33--0OT__YQ.woff2": "wOF2" + strings.Repeat("\x00\x01\x02\x03font-bytes", 300),
 	"assets/logo.svg":                                    strings.Repeat("<svg xmlns='http://www.w3.org/2000/svg'/>", 100),
 	"assets/runtime-config.js":                           strings.Repeat("window.config = {};\n", 200),
+	"sw.js":                                              "self.addEventListener('push', () => {})",
+	"manifest.webmanifest":                               `{"name":"ez-code","start_url":"/"}`,
+	"icon-192.png":                                       "\x89PNG\r\n\x1a\nicon",
 }
 
 type staticGateway struct {
@@ -395,5 +398,35 @@ func TestGatewayStreamsEventsAndUpgradesWithoutAWrapper(t *testing.T) {
 	defer upgrade.Body.Close()
 	if upgrade.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("upgrade status %d", upgrade.StatusCode)
+	}
+}
+
+// The service worker must be served as JavaScript from the root (its scope)
+// and never cached, the manifest with its own type whatever the host's MIME
+// table says, and a missing worker as a plain 404, which is what a browser
+// sees after a rollback to a release without one.
+func TestGatewayServesTheServiceWorkerAndManifestAtTheRoot(t *testing.T) {
+	g := newStaticGateway(t)
+	for path, want := range map[string]string{
+		"/sw.js":                "text/javascript; charset=utf-8",
+		"/manifest.webmanifest": "application/manifest+json",
+		"/icon-192.png":         "image/png",
+	} {
+		res := g.get(path, map[string]string{"Accept-Encoding": "gzip"})
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != want {
+			t.Errorf("%s: %d %q, want %q", path, res.StatusCode, res.Header.Get("Content-Type"), want)
+		}
+		if res.Header.Get("Cache-Control") != "no-store" || res.Header.Get("Content-Encoding") != "" {
+			t.Errorf("%s: cached or compressed: %v", path, res.Header)
+		}
+		if got := string(body(t, res)); got != staticTestFiles[path[1:]] {
+			t.Errorf("%s: body %q", path, got)
+		}
+		assertSecurityHeaders(t, path, res)
+	}
+	os.Remove(filepath.Join(g.dist, "sw.js"))
+	res := g.get("/sw.js", nil)
+	if res.StatusCode != 404 || strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") {
+		t.Fatalf("missing worker: %d %q", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 }

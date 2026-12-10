@@ -123,12 +123,17 @@ type State struct {
 	diag diagEvents
 	// telemetry sends usage as OpenTelemetry spans when the user turns it on.
 	telemetry *telemetry
+	// push sends browser notifications to the browsers that asked for them.
+	push *pushService
+	// pushArmed holds the sessions whose run started on the live stream of
+	// a Provider process (its epoch); the end of that run is announced once.
+	pushArmed map[string]string
 	// startedAt is when this Daemon process began serving, in ms.
 	startedAt int64
 }
 
 func newState() *State {
-	s := &State{archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
+	s := &State{archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.lifetime = context.Background()
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
@@ -619,8 +624,11 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 			s.removeSession(key)
 		}
 	}
-	staleReceipts := s.syncAttentionLocked(p, requests, known, lock.changed)
+	staleReceipts, fresh := s.syncAttentionLocked(p, requests, known, lock.changed)
 	s.mu.Unlock()
+	for _, msg := range fresh {
+		s.push.post(msg)
+	}
 	// Clear settled attention receipts in SQLite synchronously outside State.mu.
 	for _, key := range staleReceipts {
 		_ = s.clearReceipt(p, key)
@@ -643,6 +651,7 @@ func (s *State) removeSession(key string) {
 	delete(s.textParts, key)
 	delete(s.submitting, key)
 	delete(s.submitTurns, key)
+	delete(s.pushArmed, key)
 	s.emit("", "remove", key)
 }
 
@@ -1033,14 +1042,26 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		status = "running"
 		// This run began on the connected stream; its text is whole.
 		delete(s.liveGap, key)
+		s.pushArmed[key] = p.epoch
 	case "session.execution.succeeded":
 		status = "succeeded"
 	case "session.execution.failed", "session.error":
 		status = "failed"
 	case "session.execution.interrupted":
 		status = "interrupted"
+		delete(s.pushArmed, key)
 	case "session.status":
 		status = str(object(data["status"])["type"])
+	}
+	// Only the stream says how a run ended; a list read sees just "idle".
+	// One notification per run that started on the stream, for top-level
+	// sessions (a sub-agent's run is part of its parent's).
+	// A run armed by an earlier process of the Provider ended with it.
+	if (status == "succeeded" || status == "failed") && s.pushArmed[key] == p.epoch {
+		delete(s.pushArmed, key)
+		if row.ParentNative == "" {
+			s.push.post(turnEndPush(row, status == "failed"))
+		}
 	}
 	if status != "" {
 		s.markNativeChange(p.ID, row.Workspace, id)
