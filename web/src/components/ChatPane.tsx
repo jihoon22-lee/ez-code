@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
@@ -916,6 +917,13 @@ export function ChatPane({
     setRestoreTarget({ id: checkpointId, label });
   }, []);
 
+  // The enlarged image lives here, not in its row: rows are positioned with
+  // `transform` (a fixed overlay inside one is clipped to it) and unmount as
+  // the list scrolls.
+  const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
+  const handleOpenImage = useCallback((image: { src: string; name: string }) => setLightbox(image), []);
+  const closeLightbox = useCallback(() => setLightbox(null), []);
+
   async function confirmRestoreCheckpoint() {
     if (!restoreTarget) return;
     try {
@@ -980,7 +988,8 @@ export function ChatPane({
         e.preventDefault();
         setSearchOpen(true);
         window.setTimeout(() => searchInputRef.current?.focus(), 0);
-      } else if (e.key === "Escape" && searchOpen) {
+      } else if (e.key === "Escape" && searchOpen && !e.defaultPrevented) {
+        // An Esc a dialog (the image preview, a confirm) took closes only that.
         setSearchOpen(false);
         setSearchQuery("");
       }
@@ -1446,6 +1455,7 @@ export function ChatPane({
                     onCopyFromHere={handleCopyFromHere}
                     onCopyWithQuestion={handleCopyWithQuestion}
                     onStartSelect={handleStartSelect}
+                    onOpenImage={handleOpenImage}
                   />
                 );
                 return (
@@ -1573,6 +1583,8 @@ export function ChatPane({
         />
       )}
 
+      <ImageLightbox image={lightbox} onClose={closeLightbox} />
+
       {/* Git-Safe Turn Checkpoint Restore Confirm */}
       <ConfirmDialog
         open={Boolean(restoreTarget)}
@@ -1584,6 +1596,43 @@ export function ChatPane({
         onConfirm={confirmRestoreCheckpoint}
       />
     </div>
+  );
+}
+
+/**
+ * An attached image, enlarged over the whole viewport. A Radix dialog in a
+ * portal: Esc and the backdrop close it, focus stays inside while it is open
+ * and returns to the thumbnail afterwards.
+ */
+function ImageLightbox({ image, onClose }: { image: { src: string; name: string } | null; onClose: () => void }) {
+  return (
+    <DialogPrimitive.Root open={Boolean(image)} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="ez-modal-overlay fixed inset-0 z-50 bg-scrim" />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          // The content covers the viewport, so a click beside the image is a click on it.
+          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-6 outline-none"
+        >
+          <DialogPrimitive.Title className="sr-only">첨부 이미지 미리보기</DialogPrimitive.Title>
+          <DialogPrimitive.Close
+            aria-label="닫기"
+            className="absolute top-4 right-4 h-9 w-9 rounded-full bg-panel border border-border2 text-text flex items-center justify-center cursor-pointer"
+          >
+            <X size={16} />
+          </DialogPrimitive.Close>
+          {image && (
+            <img
+              data-native-menu=""
+              src={image.src}
+              alt={image.name ? `${image.name} 확대 미리보기` : "확대 미리보기"}
+              className="max-w-full max-h-[88dvh] rounded-xl border border-border2 shadow-2xl object-contain"
+            />
+          )}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }
 
