@@ -2,7 +2,21 @@
 
 ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.8.0 주요 변화
+## v0.8.1 주요 변화
+
+v0.8.0을 다시 검토해 찾은 결함과 쓰임새를 해치던 판단을 고쳤습니다. 새 기능은 없습니다.
+
+- **검색** · 커밋된 번들(`dist`, `vendor`, `node_modules` 등)이 큰 저장소에서 결과가 "일부만 표시"로 잘리던 문제를 고쳤습니다.
+- **Diff 리뷰의 hunk** · Git LFS 같은 필터가 있는 저장소에서도 필터를 거치지 않는 파일의 hunk는 스테이징·되돌리기를 할 수 있습니다. 하위 폴더 Workspace에서 성공 알림만 뜨고 아무것도 바꾸지 않던 hunk 스테이징·해제·되돌리기도 고쳤습니다.
+- **응답하지 않는 Provider 판단** · 이벤트를 계속 보내는 Provider는 끝내지 않고, 응답 중에는 30초 대신 3분을 줍니다.
+- **사용량 내보내기 (실험, 기본 꺼짐)** · 응답 도중 Native가 끝난 턴도 세션이 쉬는 것을 확인하면 내보냅니다.
+- **Native 활동 표시** · 재시도·압축 표시, 실행 중인 셸 출력, MCP 상태 알림은 확인한 OpenCode 2.2.5와 2.4.3에서만 반영합니다.
+- **진단** · `scripts/dev diagnose` 묶음의 최근 사건 500건을 Daemon과 Gateway를 합쳐 시각순으로 고릅니다.
+- **예약 편집** · "새 세션" 예약을 편집할 때 저장된 Provider·모델·Agent를 말없이 바꾸지 않습니다. 지금 고를 수 없는 값은 **(지금 사용할 수 없음)**으로 표시하며, Provider가 멈춰 있어도 시각만 고칠 수 있습니다.
+
+각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 [v0.8.1 · Daemon과 운영 도구](ROADMAP.md#v081--daemon과-운영-도구)·[v0.8.1 · 웹과 검증 보강](ROADMAP.md#v081--웹과-검증-보강) 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.8.1.md)에 있습니다.
+
+### v0.8.0에서 바뀐 것
 
 v0.7.1 전체 검토에서 나온 결함을 고치고, 자가 복구·진단·푸시 알림과 예약 실행을 더했습니다.
 
@@ -62,14 +76,14 @@ v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
 - **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](ROADMAP.md)
 
-## v0.8.0 설치 및 운영
+## v0.8.1 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 릴리스 아카이브 검증 및 압축 해제
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.8.0-linux-amd64.tar.gz
-cd ez-code-v0.8.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.8.1-linux-amd64.tar.gz
+cd ez-code-v0.8.1-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3) 또는 `v2`(2.4.3 단독) / `external`(사내·커스텀 바이너리 전용) 프리셋을 선택합니다.
@@ -82,13 +96,13 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**v0.7.1 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.0은 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0에서만 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0을 다시 활성화하면 이어서 쓰입니다.
+**v0.8.0 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.0에서 v0.8.1로 올릴 때는 Daemon·Gateway 사이의 계약(`ipcVersion` 1), 레지스트리 스키마, 기능 토큰이 같아 교체 순서에 새 제약이 없고, v0.8.0으로 롤백할 때 옮기거나 복원할 데이터가 없습니다(검증한 순서는 Daemon, Gateway입니다). systemd 사용자 유닛을 등록해 쓴다면 새 릴리스에서 `scripts/dev supervisor-unit`을 다시 실행하고 유닛을 다시 시작하세요. v0.8.0과 v0.8.1은 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0부터 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0 이후 버전을 다시 활성화하면 이어서 쓰입니다.
 
 ```sh
 ./scripts/dev check-idle
 ./scripts/dev release stage ./app
-./scripts/dev release activate daemon v0.8.0
-./scripts/dev release activate gateway v0.8.0
+./scripts/dev release activate daemon v0.8.1
+./scripts/dev release activate gateway v0.8.1
 ./scripts/dev status
 ```
 
@@ -319,14 +333,14 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.8.0으로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.8.1로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.8.0
-./scripts/dev release activate gateway v0.8.0
+./scripts/dev release activate daemon v0.8.1
+./scripts/dev release activate gateway v0.8.1
 ./scripts/dev release status
 ```
 
