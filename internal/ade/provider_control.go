@@ -37,6 +37,13 @@ type providerControl struct {
 	restartTimes []time.Time
 	nextRestart  time.Time
 	restartStop  chan struct{}
+	// streams counts the event stream connections of this Provider's
+	// processes, the latest being streamed's; reconciled is the connection
+	// under which a full reconcile last read Native without error. Equal (and
+	// non-zero) while that stream stays up, they say the state is Native's
+	// (see reconciledLocked). All under State.mu.
+	streams, reconciled uint64
+	streamed            *Provider
 }
 type confirmation struct {
 	token, action, epoch, signature string

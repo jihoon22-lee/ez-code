@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -154,12 +155,18 @@ func workspaceTextSearch(ctx context.Context, dir string, root *os.File, query s
 	}
 
 	// 2. Try `git grep` inside Git repositories, through the shared wrapper
-	// (fixed Git, no repository hooks or monitors). The wrapper reads
-	// pathspecs literally, so the skipped directories are dropped here.
+	// (fixed Git, no repository hooks or monitors). Git itself leaves the
+	// skipped directories out: dropped only from its output, a committed
+	// bundle could fill the output limit before the sources are reached.
+	// The wrapper reads pathspecs literally, which this call turns off; its
+	// pathspecs are the fixed ones below and the query is not one.
 	if _, statErr := os.Stat(dir + "/.git"); statErr == nil {
+		args := []string{"--no-literal-pathspecs", "grep", "--untracked", "--exclude-standard", "-z", "-n", "-I", "--no-color", "-F", "-i", "-e", query, "--", "."}
+		for _, name := range slices.Sorted(maps.Keys(skipSearchDirs)) {
+			args = append(args, ":(exclude,glob)**/"+name+"/**")
+		}
 		// A UTF-8 locale, as before, so -i folds case beyond ASCII.
-		out, err := gitCommand(searchCtx, workspaceFDPath(root), workspaceGrepOutputLimit, []string{"LC_ALL=C.UTF-8"},
-			"grep", "--untracked", "--exclude-standard", "-z", "-n", "-I", "--no-color", "-F", "-i", "-e", query, "--", ".")
+		out, err := gitCommand(searchCtx, workspaceFDPath(root), workspaceGrepOutputLimit, []string{"LC_ALL=C.UTF-8"}, args...)
 		partial := errors.Is(err, errGitOutputLimit)
 		if err == nil || partial || gitExit(err, 1) {
 			matches := []reviewMatch{}

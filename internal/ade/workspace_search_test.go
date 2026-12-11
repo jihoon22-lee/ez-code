@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -108,5 +109,50 @@ func TestWorkspaceGitGrepRunsNoRepositoryProgram(t *testing.T) {
 	fixtureGit(t, dir, "status", "--porcelain")
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("the probe did not run from git status either: %v", err)
+	}
+}
+
+// Git leaves the skipped directories out of the search itself. When they
+// were only dropped from its output, a committed bundle listed before the
+// sources filled the output limit and the search answered with nothing.
+func TestWorkspaceGitGrepDoesNotSpendItsOutputOnSkippedDirectories(t *testing.T) {
+	dir := t.TempDir()
+	fixtureGit(t, dir, "init", "-q", "--template=")
+	for _, sub := range []string{"dist", "src", "lib/vendor"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// More matching output than the limit, in a path that sorts first.
+	line := "needle " + strings.Repeat("x", 120) + "\n"
+	makeGitFile(t, dir, "dist/bundle.js", strings.Repeat(line, workspaceGrepOutputLimit/len(line)+1024))
+	makeGitFile(t, dir, "lib/vendor/copy.js", "needle vendored\n")
+	makeGitFile(t, dir, "src/main.go", "needle in the sources\n")
+	fixtureGit(t, dir, "add", "-A")
+	fixtureGit(t, dir, "-c", "user.name=T", "-c", "user.email=t@local", "commit", "-qm", "base")
+	// A name that only looks like pathspec magic is still searched as text.
+	makeGitFile(t, dir, "src/untracked.txt", ":(exclude)needle\n")
+	// No rg, so the search takes the `git grep` branch.
+	t.Setenv("PATH", t.TempDir())
+	root, err := openWorkspaceRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	matches, partial, err := workspaceTextSearch(t.Context(), dir, root, "needle")
+	if err != nil || partial {
+		t.Fatalf("partial = %v, err = %v", partial, err)
+	}
+	var paths []string
+	for _, m := range matches {
+		paths = append(paths, m.Path)
+	}
+	slices.Sort(paths)
+	if !slices.Equal(paths, []string{"src/main.go", "src/untracked.txt"}) {
+		t.Fatalf("matches = %v", paths)
+	}
+	// The query is text, whatever it looks like.
+	if magic, _, err := workspaceTextSearch(t.Context(), dir, root, ":(exclude)needle"); err != nil || len(magic) != 1 || magic[0].Path != "src/untracked.txt" {
+		t.Fatalf("matches for a query that looks like a pathspec = %+v, %v", magic, err)
 	}
 }

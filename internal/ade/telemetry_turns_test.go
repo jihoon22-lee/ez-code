@@ -501,3 +501,377 @@ func TestSavedTrackersQueueTheirEndedToolCalls(t *testing.T) {
 		t.Fatalf("%s %s %s %d %d %v", call, name, status, started-base, ended-base, err)
 	}
 }
+
+// daemonView is the Daemon state the exporter asks about sessions: one
+// Provider "p" whose process, stream and reconciliation a test drives through
+// the same calls refreshNative and monitor make.
+type daemonView struct {
+	t *testing.T
+	s *State
+	p *Provider
+}
+
+func newDaemonView(h *telemetryHarness) *daemonView {
+	h.t.Helper()
+	s := newState()
+	p := inactiveProvider(Config{ID: "p", Protocol: "v2"})
+	s.controls = map[string]*providerControl{"p": {config: p.Config, lifecycle: "running"}}
+	s.providers["p"] = p
+	ledger, err := initUsageLedger(h.db)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	s.usage = ledger
+	h.tel.idle = s.knownIdle
+	return &daemonView{t: h.t, s: s, p: p}
+}
+
+// online: the process answers and its stream connects; reconciled says
+// whether a reconcile then read Native without error.
+func (d *daemonView) online(reconciled bool) {
+	d.s.mu.Lock()
+	d.s.health["p"] = Health{Process: true, API: true}
+	d.s.mu.Unlock()
+	d.s.streamConnected(d.p)
+	d.s.mu.Lock()
+	d.s.health["p"] = Health{Process: true, API: true, Stream: true}
+	d.s.mu.Unlock()
+	if reconciled {
+		d.s.markReconciled(d.p, d.s.reconcileConnection(d.p))
+	}
+}
+
+func (d *daemonView) lifecycle(phase string, health Health) {
+	d.s.mu.Lock()
+	d.s.controls["p"].lifecycle = phase
+	d.s.health["p"] = health
+	d.s.mu.Unlock()
+}
+
+func (d *daemonView) session(key, status string, attention Attention) {
+	d.s.mu.Lock()
+	d.s.sessions[key] = Session{Key: key, Native: "ses_1", Provider: "p", Project: "proj", Status: status, Attention: attention}
+	d.s.mu.Unlock()
+}
+
+var knownNone = Attention{Known: true}
+
+// openTurn stores a turn whose first response completed long ago and whose
+// second (another agent) never will, with a tool call on each.
+func openTurn(h *telemetryHarness, session string, base int64) *executionTracker {
+	h.turnRow(session, "msg_a1", "msg_u1", "build", base, base+1000)
+	h.turnRow(session, "msg_a2", "msg_u1", "plan", base+1100, 0)
+	tracker := &executionTracker{}
+	tracker.advance("epoch-1")
+	toolEvents(tracker, "msg_a1", "call_1", "read", base+500, false)
+	toolEvents(tracker, "msg_a2", "call_2", "grep", base+1500, false)
+	h.queue(tracker, session)
+	return tracker
+}
+
+// settledRound runs rounds until the exporter has nothing that settles within
+// the wait it reports, sleeping through that wait once.
+func settledRound(h *telemetryHarness) {
+	h.t.Helper()
+	if wait := h.tel.round(context.Background()); wait < telemetryIdle {
+		time.Sleep(wait)
+		h.tel.round(context.Background())
+	}
+}
+
+func TestTelemetryOpenResponseOfAnIdleSessionReleasesItsTurn(t *testing.T) {
+	withSettle(t, 300*time.Millisecond)
+	h := newTelemetryHarness(t)
+	rec, server := newReceiver(t, nil)
+	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+	h.enable(server.URL, nil, base-1000)
+	openTurn(h, "p~s1", base)
+	d := newDaemonView(h)
+	d.online(true)
+	d.session("p~s1", "idle", knownNone)
+
+	// The ledger still owes a read of the session: its response may yet be
+	// stamped completed, so the turn waits.
+	d.s.usage.markDirty("p~s1")
+	wait := h.tel.round(context.Background())
+	if len(rec.named("chat ")) != 1 || len(rec.named("invoke_agent")) != 0 || len(rec.named("execute_tool")) != 0 || wait != telemetryIdle {
+		t.Fatalf("spans %+v, wait %v", rec.spans(), wait)
+	}
+	if status := h.tel.status(context.Background()); status["pending"] != int64(0) {
+		t.Fatalf("a turn the ledger owes a read is owed: %v", status)
+	}
+	d.s.usage.takeDirty()
+	// Known idle from now: settling starts now, not from the response that
+	// completed minutes ago.
+	wait = h.tel.round(context.Background())
+	if len(rec.named("invoke_agent")) != 0 || wait <= 0 || wait > telemetrySettle+time.Millisecond {
+		t.Fatalf("sent before settling from the first idle sighting: %+v, wait %v", rec.spans(), wait)
+	}
+	if status := h.tel.status(context.Background()); status["pending"] != int64(3) {
+		t.Fatalf("the settling turn and its tools are not owed: %v", status)
+	}
+	time.Sleep(wait)
+	h.tel.round(context.Background())
+	h.tel.round(context.Background())
+	turns, chats, tools := rec.named("invoke_agent"), rec.named("chat "), rec.named("execute_tool ")
+	if len(turns) != 1 || len(chats) != 1 || len(tools) != 2 {
+		t.Fatalf("spans %+v", rec.spans())
+	}
+	trace, turnID := otlpID(16, "trace", "p~s1", "msg_u1"), otlpID(8, "turn", "p~s1", "msg_u1")
+	// Times and agent are those of the completed response alone.
+	turn := turns[0]
+	if turn.Name != "invoke_agent build" || turn.TraceID != trace || turn.SpanID != turnID || turn.ParentSpanID != "" ||
+		turn.Start != nanos(base) || turn.End != nanos(base+1000) {
+		t.Fatalf("turn span %+v", turn)
+	}
+	if got := attributeMap(t, turn); len(got) != 3 || got["gen_ai.agent.name"] != "build" || got["gen_ai.conversation.id"] != "ses_1" {
+		t.Fatalf("turn attributes %v", got)
+	}
+	if chats[0].SpanID != otlpID(8, "span", "p~s1", "msg_a1") || chats[0].ParentSpanID != turnID {
+		t.Fatalf("chat %+v", chats[0])
+	}
+	for _, tool := range tools {
+		if tool.TraceID != trace || tool.ParentSpanID != turnID {
+			t.Fatalf("tool outside its turn: %+v", tool)
+		}
+	}
+	if h.count("SELECT count(*) FROM usage_turn_export WHERE session='p~s1' AND turn='msg_u1'") != 1 {
+		t.Fatal("the turn was not recorded")
+	}
+	if n := len(rec.spans()); n != 4 {
+		t.Fatalf("%d spans", n)
+	}
+	if status := h.tel.status(context.Background()); status["pending"] != int64(0) {
+		t.Fatalf("status %v", status)
+	}
+}
+
+// A turn with only an open response has no completed usage: never sent.
+func TestTelemetryTurnWithOnlyAnOpenResponseIsNotSent(t *testing.T) {
+	withSettle(t, 0)
+	h := newTelemetryHarness(t)
+	rec, server := newReceiver(t, nil)
+	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+	h.enable(server.URL, nil, base-1000)
+	h.turnRow("p~s1", "msg_a1", "msg_u1", "build", base, 0)
+	d := newDaemonView(h)
+	d.online(true)
+	d.session("p~s1", "idle", knownNone)
+	h.tel.round(context.Background())
+	h.tel.round(context.Background())
+	if len(rec.requests) != 0 {
+		t.Fatalf("spans %+v", rec.spans())
+	}
+}
+
+func TestTelemetryOpenResponseOfABusySessionHoldsItsTurn(t *testing.T) {
+	withSettle(t, 0)
+	h := newTelemetryHarness(t)
+	rec, server := newReceiver(t, nil)
+	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+	h.enable(server.URL, nil, base-1000)
+	openTurn(h, "p~s1", base)
+	d := newDaemonView(h)
+	d.online(true)
+	held := func(what string) {
+		t.Helper()
+		settledRound(h)
+		if len(rec.named("invoke_agent")) != 0 || len(rec.named("execute_tool")) != 0 {
+			t.Fatalf("sent while %s: %+v", what, rec.spans())
+		}
+		if status := h.tel.status(context.Background()); status["pending"] != int64(0) {
+			t.Fatalf("owed while %s: %v", what, status)
+		}
+	}
+	// Not in the state at all (deleted, or its Project unregistered): the
+	// Daemon does not follow it, so it knows nothing of it.
+	held("the session is not in the state")
+	d.session("p~s1", "busy", knownNone)
+	held("running")
+	d.session("p~s1", "retry", knownNone)
+	held("retrying")
+	d.session("p~s1", "idle", knownNone)
+	d.s.mu.Lock()
+	row := d.s.sessions["p~s1"]
+	row.Compaction = SessionCompaction{State: "running"}
+	d.s.sessions["p~s1"] = row
+	d.s.mu.Unlock()
+	held("compacting")
+	d.session("p~s1", "idle", Attention{Known: true, Permissions: 1})
+	held("a permission is pending")
+	d.session("p~s1", "idle", Attention{})
+	held("its requests are not known")
+	d.session("p~s1", "idle", knownNone)
+	d.s.mu.Lock()
+	d.s.submitting["p~s1"] = true
+	d.s.mu.Unlock()
+	held("a prompt is being sent")
+	d.s.mu.Lock()
+	delete(d.s.submitting, "p~s1")
+	d.s.mu.Unlock()
+	// Idle at last: the same turn goes.
+	settledRound(h)
+	if len(rec.named("invoke_agent")) != 1 || len(rec.named("execute_tool")) != 2 {
+		t.Fatalf("spans %+v", rec.spans())
+	}
+}
+
+func TestTelemetryOpenResponseWaitsWhileTheProviderIsNotKnown(t *testing.T) {
+	withSettle(t, 0)
+	h := newTelemetryHarness(t)
+	rec, server := newReceiver(t, nil)
+	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+	h.enable(server.URL, nil, base-1000)
+	openTurn(h, "p~s1", base)
+	// One turn of a session the Daemon no longer has.
+	h.turnRow("p~gone", "msg_b1", "msg_v1", "build", base, base+1000)
+	h.turnRow("p~gone", "msg_b2", "msg_v1", "build", base+1100, 0)
+	d := newDaemonView(h)
+	d.session("p~s1", "idle", knownNone)
+	held := func(what string) {
+		t.Helper()
+		settledRound(h)
+		if len(rec.named("invoke_agent")) != 0 || len(rec.named("execute_tool")) != 0 {
+			t.Fatalf("sent while %s: %+v", what, rec.spans())
+		}
+	}
+	held("the Provider's stream never connected")
+	for _, phase := range []string{"stopped", "starting", "restarting", "failed"} {
+		d.lifecycle(phase, Health{})
+		held("the Provider is " + phase)
+	}
+	d.lifecycle("running", Health{Process: true, API: true})
+	held("the stream is down")
+	d.online(false)
+	held("the state is not reconciled")
+	// Reconciled, then the stream drops and connects again: owed again.
+	d.online(true)
+	d.lifecycle("running", Health{Process: true, API: true})
+	held("the stream dropped")
+	d.online(false)
+	held("the stream connected again without a reconcile")
+	// A reconcile that began before the stream connected again does not count.
+	stale := d.s.reconcileConnection(d.p)
+	d.s.streamConnected(d.p)
+	d.s.markReconciled(d.p, stale)
+	held("a reconcile from the earlier connection finished")
+	d.lifecycle("running", Health{Process: true, API: false, Stream: true})
+	held("the API does not answer")
+	d.s.mu.Lock()
+	d.s.health["p"] = Health{Process: true, API: true, Stream: true}
+	d.s.mu.Unlock()
+	d.s.markReconciled(d.p, d.s.reconcileConnection(d.p))
+	// Known: the session idle in the state goes. The one no longer in it is
+	// not followed and stays.
+	settledRound(h)
+	if turns := rec.named("invoke_agent"); len(turns) != 1 || turns[0].TraceID != otlpID(16, "trace", "p~s1", "msg_u1") || len(rec.named("execute_tool")) != 2 {
+		t.Fatalf("spans %+v", rec.spans())
+	}
+	if idle := d.s.knownIdle([]string{"p~s1", "p~gone", "nokey"}); len(idle) != 1 || !idle["p~s1"] {
+		t.Fatalf("idle %v", idle)
+	}
+	// Another Provider's process: its state says nothing of "p".
+	d.s.mu.Lock()
+	d.s.providers["p"] = inactiveProvider(d.p.Config)
+	d.s.mu.Unlock()
+	if idle := d.s.knownIdle([]string{"p~s1", "p~gone", "nokey"}); len(idle) != 0 {
+		t.Fatalf("idle %v after the process changed", idle)
+	}
+}
+
+// After a Daemon restart in the middle of a turn nothing is sent until the
+// new Daemon's Provider is back and reconciled; then the turn goes once.
+func TestTelemetryOpenResponseAfterADaemonRestart(t *testing.T) {
+	withSettle(t, 300*time.Millisecond)
+	h := newTelemetryHarness(t)
+	rec, server := newReceiver(t, nil)
+	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+	h.enable(server.URL, nil, base-1000)
+	tracker := openTurn(h, "p~s1", base)
+	d := newDaemonView(h)
+	d.online(true)
+	d.session("p~s1", "idle", knownNone)
+	// Seen idle, still settling, when the Daemon stops.
+	if wait := h.tel.round(context.Background()); wait <= 0 || len(rec.named("invoke_agent")) != 0 {
+		t.Fatalf("wait %v, spans %+v", wait, rec.spans())
+	}
+	restart := func() *State {
+		t.Helper()
+		again, err := openTelemetry(h.tel.root, "0.8.0-test", h.db, func(string, string, diagEvent) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		again.settings = h.tel.settings
+		h.tel = again
+		// The new Daemon restored the session as last cached; its Provider
+		// has not started yet.
+		fresh := newDaemonView(h)
+		fresh.lifecycle("starting", Health{})
+		fresh.session("p~s1", "idle", knownNone)
+		d = fresh
+		return fresh.s
+	}
+	restart()
+	time.Sleep(telemetrySettle)
+	settledRound(h)
+	h.queue(tracker, "p~s1")
+	if len(rec.named("invoke_agent")) != 0 || len(rec.named("execute_tool")) != 0 {
+		t.Fatalf("sent before the Provider was back: %+v", rec.spans())
+	}
+	d.lifecycle("running", Health{Process: true, API: true})
+	d.online(false)
+	settledRound(h)
+	if len(rec.named("invoke_agent")) != 0 {
+		t.Fatalf("sent before the state was reconciled: %+v", rec.spans())
+	}
+	d.s.markReconciled(d.p, d.s.reconcileConnection(d.p))
+	settledRound(h)
+	if len(rec.named("invoke_agent")) != 1 || len(rec.named("execute_tool")) != 2 || len(rec.named("chat ")) != 1 {
+		t.Fatalf("spans %+v", rec.spans())
+	}
+	// And not again after one more restart.
+	restart()
+	d.lifecycle("running", Health{Process: true, API: true})
+	d.online(true)
+	h.queue(tracker, "p~s1")
+	settledRound(h)
+	if n := len(rec.spans()); n != 4 {
+		t.Fatalf("%d spans: something was sent twice", n)
+	}
+}
+
+// Native may still finish the response after the turn went out (it marks the
+// message after a restart, say): its span joins the turn, which is not sent
+// again.
+func TestTelemetryOpenResponseCompletedAfterItsTurnWasSent(t *testing.T) {
+	withSettle(t, 0)
+	h := newTelemetryHarness(t)
+	rec, server := newReceiver(t, nil)
+	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+	h.enable(server.URL, nil, base-1000)
+	openTurn(h, "p~s1", base)
+	d := newDaemonView(h)
+	d.online(true)
+	d.session("p~s1", "idle", knownNone)
+	settledRound(h)
+	if len(rec.named("invoke_agent")) != 1 || len(rec.named("chat ")) != 1 {
+		t.Fatalf("spans %+v", rec.spans())
+	}
+	if _, err := h.db.Exec("UPDATE usage_ledger SET completed=? WHERE session='p~s1' AND message_id='msg_a2'", base+90_000); err != nil {
+		t.Fatal(err)
+	}
+	settledRound(h)
+	settledRound(h)
+	chats := rec.named("chat ")
+	if len(rec.named("invoke_agent")) != 1 || len(chats) != 2 || len(rec.named("execute_tool")) != 2 {
+		t.Fatalf("spans %+v", rec.spans())
+	}
+	late := chats[1]
+	if late.SpanID != otlpID(8, "span", "p~s1", "msg_a2") || late.ParentSpanID != otlpID(8, "turn", "p~s1", "msg_u1") ||
+		late.TraceID != otlpID(16, "trace", "p~s1", "msg_u1") {
+		t.Fatalf("late response %+v", late)
+	}
+	if status := h.tel.status(context.Background()); status["pending"] != int64(0) {
+		t.Fatalf("status %v", status)
+	}
+}

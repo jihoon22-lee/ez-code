@@ -363,7 +363,38 @@ func TestGitRoutesRunNoProgramAndRefuseWhatNeedsOne(t *testing.T) {
 	refused("discarding a filtered path", gitOpsPost(t, mux, "discard", obj{"path": "f.txt"}), "Git 필터(mark)")
 	refused("stashing", gitOpsPost(t, mux, "stash", obj{"action": "push"}), "Git 필터")
 	refused("switching the branch", gitOpsPost(t, mux, "checkout", obj{"branch": "other"}), "Git 필터")
-	refused("staging a hunk", gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": "@@ -1 +1 @@\n-a\n+b\n"}), "Git 필터")
+	// A hunk is judged by the paths its patch touches. A patch that names
+	// none Git can read is judged like an operation on everything.
+	refused("staging a hunk without a path", gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": "@@ -1 +1 @@\n-a\n+b\n"}), "Git 필터")
+	patchOf := func(path string) string {
+		t.Helper()
+		var diff gitDiff
+		w := gitOpsGet(t, mux, "diff?side=unstaged&path="+url.QueryEscape(path))
+		if err := json.Unmarshal(w.Body.Bytes(), &diff); err != nil || !strings.Contains(diff.Diff, "@@") {
+			t.Fatalf("diff of %s = %v %q", path, err, w.Body)
+		}
+		return diff.Diff
+	}
+	plain, filtered := patchOf("plain.go"), patchOf("f.txt")
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": plain}); w.Code != http.StatusNoContent {
+		t.Fatalf("staging a hunk of an unfiltered path = %d %s", w.Code, w.Body)
+	}
+	if got := strings.TrimSpace(string(mustGit(t, r.dir, "diff", "--cached", "--name-only"))); got != "plain.go" {
+		t.Fatalf("staged after the hunk: %q", got)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "unstage", "patch": plain}); w.Code != http.StatusNoContent {
+		t.Fatalf("unstaging the hunk = %d %s", w.Code, w.Body)
+	}
+	refused("staging a hunk of a filtered path", gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": filtered}), "Git 필터(mark)")
+	refused("discarding a hunk of a filtered path", gitOpsPost(t, mux, "hunk", obj{"action": "discard", "patch": filtered}), "Git 필터(mark)")
+	refused("staging a patch that also touches a filtered path", gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": plain + filtered}), "Git 필터(mark)")
+	// Git lists a rename under its new name only: the filtered content
+	// would move under a name no filter covers.
+	rename := "diff --git a/f.txt b/moved.go\nsimilarity index 66%\nrename from f.txt\nrename to moved.go\n--- a/f.txt\n+++ b/moved.go\n@@ -1,3 +1,3 @@\n one main\n-two\n+two moved\n three\n"
+	refused("staging a patch that renames a filtered path", gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": rename}), "Git 필터")
+	if got := strings.TrimSpace(string(mustGit(t, r.dir, "diff", "--cached", "--name-only"))); got != "" {
+		t.Fatalf("a refused hunk staged %q", got)
+	}
 	refused("committing where a signature is asked for", gitOpsPost(t, mux, "commit", obj{"message": "m"}), "commit.gpgSign")
 
 	// A path outside every filter is still staged and unstaged.

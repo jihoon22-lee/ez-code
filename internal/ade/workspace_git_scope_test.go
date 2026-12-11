@@ -1,6 +1,8 @@
 package ade
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -178,5 +180,185 @@ func TestSubfolderWorkspaceDiscardStaysInsideTheFolder(t *testing.T) {
 	}
 	if in, added := readFixture(t, filepath.Join(sub, "in.txt")), readFixture(t, filepath.Join(sub, "new.txt")); in != "inside\n" || added != "<missing>" {
 		t.Fatalf("discard inside the Workspace: in.txt = %q, new.txt = %q", in, added)
+	}
+}
+
+// A hunk in a sub-folder Workspace is judged by the path it changes: a
+// filter on paths elsewhere in the repository does not refuse it, a filter
+// on its own path does.
+func TestSubfolderWorkspaceHunkIsJudgedByItsOwnPath(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	root, sub := subfolderWorkspace(t)
+	fixtureGit(t, root, "config", "filter.mark.clean", "cat")
+	fixtureGit(t, root, "config", "filter.mark.smudge", "cat")
+	makeGitFile(t, root, ".gitattributes", "/out.txt filter=mark\n*.dat filter=mark\n")
+	makeGitFile(t, sub, "s.dat", "data\n")
+	fixtureGit(t, root, "add", ".gitattributes", "sub/s.dat")
+	fixtureGit(t, root, "commit", "-qm", "filters")
+	makeGitFile(t, sub, "s.dat", "data edited\n")
+	mux := gitOpsTestRoutes(t, sub)
+	patchOf := func(path string) string {
+		t.Helper()
+		w := gitOpsGet(t, mux, "diff?side=unstaged&path="+path)
+		var diff gitDiff
+		if err := json.Unmarshal(w.Body.Bytes(), &diff); err != nil || !strings.Contains(diff.Diff, "@@") {
+			t.Fatalf("diff of %s = %d %v %q", path, w.Code, err, w.Body)
+		}
+		return diff.Diff
+	}
+	inside, filtered := patchOf("in.txt"), patchOf("s.dat")
+	for _, action := range []string{"stage", "discard"} {
+		w := gitOpsPost(t, mux, "hunk", obj{"action": action, "patch": filtered})
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Git 필터(mark)") {
+			t.Fatalf("%s of a hunk of a filtered path = %d %s", action, w.Code, w.Body)
+		}
+	}
+	// A path that climbs out of the Workspace is not taken at its word.
+	attributes := "/out.txt filter=mark\n*.dat filter=mark\n"
+	climbing := "diff --git a/../.gitattributes b/../.gitattributes\n--- a/../.gitattributes\n+++ b/../.gitattributes\n@@ -1,2 +1 @@\n /out.txt filter=mark\n-*.dat filter=mark\n"
+	for _, action := range []string{"stage", "discard"} {
+		w := gitOpsPost(t, mux, "hunk", obj{"action": action, "patch": climbing})
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Git 필터(mark)") {
+			t.Fatalf("%s of a hunk that climbs out of the Workspace = %d %s", action, w.Code, w.Body)
+		}
+	}
+	if got := readFixture(t, filepath.Join(root, ".gitattributes")); got != attributes {
+		t.Fatalf("a refused hunk changed .gitattributes: %q", got)
+	}
+	if got := stagedPaths(t, root); len(got) != 0 {
+		t.Fatalf("refused hunks staged %v", got)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": inside}); w.Code != http.StatusNoContent {
+		t.Fatalf("staging a hunk beside filtered paths = %d %s", w.Code, w.Body)
+	}
+	if got := stagedPaths(t, root); !slices.Equal(got, []string{"sub/in.txt"}) {
+		t.Fatalf("staged %v, want the hunk's file only", got)
+	}
+	// Unstaged with the patch the staged side shows, as the review does.
+	staged := func(path string) string {
+		t.Helper()
+		w := gitOpsGet(t, mux, "diff?side=staged&path="+path)
+		var diff gitDiff
+		if err := json.Unmarshal(w.Body.Bytes(), &diff); err != nil || !strings.Contains(diff.Diff, "@@") {
+			t.Fatalf("staged diff of %s = %d %v %q", path, w.Code, err, w.Body)
+		}
+		return diff.Diff
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "unstage", "patch": staged("in.txt")}); w.Code != http.StatusNoContent {
+		t.Fatalf("unstaging the hunk = %d %s", w.Code, w.Body)
+	}
+	if got := stagedPaths(t, root); len(got) != 0 {
+		t.Fatalf("after unstaging the hunk: staged %v", got)
+	}
+	// A file Git does not track yet: its patch adds the whole file.
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": patchOf("new.txt")}); w.Code != http.StatusNoContent {
+		t.Fatalf("staging a new file's hunk = %d %s", w.Code, w.Body)
+	}
+	if got := stagedPaths(t, root); !slices.Equal(got, []string{"sub/new.txt"}) {
+		t.Fatalf("staged %v, want the new file only", got)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "unstage", "patch": staged("new.txt")}); w.Code != http.StatusNoContent {
+		t.Fatalf("unstaging the new file's hunk = %d %s", w.Code, w.Body)
+	}
+	if got := stagedPaths(t, root); len(got) != 0 {
+		t.Fatalf("after unstaging the new file: staged %v", got)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "discard", "patch": inside}); w.Code != http.StatusNoContent {
+		t.Fatalf("discarding a hunk beside filtered paths = %d %s", w.Code, w.Body)
+	}
+	if got := readFixture(t, filepath.Join(sub, "in.txt")); got != "inside\n" {
+		t.Fatalf("in.txt after the discard: %q", got)
+	}
+	if got := readFixture(t, filepath.Join(sub, "s.dat")); got != "data edited\n" {
+		t.Fatalf("a refused hunk changed s.dat: %q", got)
+	}
+}
+
+// hunkPatches cuts a file's diff into one patch per hunk the way the review
+// screen does: the lines before the first hunk, then that hunk alone.
+func hunkPatches(t *testing.T, diff string) []string {
+	t.Helper()
+	header, rest, found := strings.Cut(diff, "\n@@ ")
+	if !found {
+		t.Fatalf("no hunk in %q", diff)
+	}
+	var patches []string
+	for hunk := range strings.SplitSeq(strings.TrimSuffix(rest, "\n"), "\n@@ ") {
+		patches = append(patches, header+"\n@@ "+hunk+"\n")
+	}
+	return patches
+}
+
+// The review screen sends one hunk of a file with the file's Git headers. In
+// a sub-folder Workspace that patch must reach the file, and so must a plain
+// unified diff, whose paths Git reads from the folder by itself.
+func TestSubfolderWorkspaceAppliesOneHunkOfSeveral(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	root, sub := subfolderWorkspace(t)
+	var lines []string
+	for n := 1; n <= 20; n++ {
+		lines = append(lines, fmt.Sprintf("line %d", n))
+	}
+	makeGitFile(t, sub, "many.txt", strings.Join(lines, "\n")+"\n")
+	fixtureGit(t, root, "add", "sub/many.txt")
+	fixtureGit(t, root, "commit", "-qm", "many")
+	lines[1], lines[18] = "line 2 edited", "line 19 edited"
+	makeGitFile(t, sub, "many.txt", strings.Join(lines, "\n")+"\n")
+	mux := gitOpsTestRoutes(t, sub)
+	diffOf := func(side string) string {
+		t.Helper()
+		w := gitOpsGet(t, mux, "diff?side="+side+"&path=many.txt")
+		var diff gitDiff
+		if err := json.Unmarshal(w.Body.Bytes(), &diff); err != nil {
+			t.Fatalf("%s diff = %d %v %q", side, w.Code, err, w.Body)
+		}
+		return diff.Diff
+	}
+	staged := func() string { return fixtureGitOutput(t, root, "diff", "--cached", "--", "sub/many.txt") }
+	hunks := hunkPatches(t, diffOf("unstaged"))
+	if len(hunks) != 2 || !strings.HasPrefix(hunks[1], "diff --git a/many.txt b/many.txt\n") || strings.Contains(hunks[1], "line 2 edited") {
+		t.Fatalf("hunk patches = %q", hunks)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": hunks[1]}); w.Code != http.StatusNoContent {
+		t.Fatalf("staging the second hunk = %d %s", w.Code, w.Body)
+	}
+	if got := staged(); !strings.Contains(got, "+line 19 edited") || strings.Contains(got, "line 2 edited") {
+		t.Fatalf("after staging the second hunk, staged:\n%s", got)
+	}
+	// The first hunk as a plain unified diff: no "diff --git", no "index".
+	_, plain, _ := strings.Cut(hunks[0], "\n--- ")
+	plain = "--- " + plain
+	if strings.Contains(plain, "diff --git") || !strings.HasPrefix(plain, "--- a/many.txt\n+++ b/many.txt\n@@ ") {
+		t.Fatalf("plain patch = %q", plain)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "stage", "patch": plain}); w.Code != http.StatusNoContent {
+		t.Fatalf("staging a plain unified diff = %d %s", w.Code, w.Body)
+	}
+	if got := staged(); !strings.Contains(got, "+line 19 edited") || !strings.Contains(got, "+line 2 edited") {
+		t.Fatalf("after staging both hunks, staged:\n%s", got)
+	}
+	if got := stagedPaths(t, root); !slices.Equal(got, []string{"sub/many.txt"}) {
+		t.Fatalf("staged %v", got)
+	}
+	// One hunk of the staged side goes back, and the other is discarded
+	// from the working tree once nothing of the file is staged.
+	back := hunkPatches(t, diffOf("staged"))
+	if len(back) != 2 {
+		t.Fatalf("staged hunks = %q", back)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "unstage", "patch": back[0]}); w.Code != http.StatusNoContent {
+		t.Fatalf("unstaging the first hunk = %d %s", w.Code, w.Body)
+	}
+	if got := staged(); !strings.Contains(got, "+line 19 edited") || strings.Contains(got, "line 2 edited") {
+		t.Fatalf("after unstaging the first hunk, staged:\n%s", got)
+	}
+	if w := gitOpsPost(t, mux, "hunk", obj{"action": "discard", "patch": hunkPatches(t, diffOf("unstaged"))[0]}); w.Code != http.StatusNoContent {
+		t.Fatalf("discarding the first hunk = %d %s", w.Code, w.Body)
+	}
+	lines[1] = "line 2"
+	if got := readFixture(t, filepath.Join(sub, "many.txt")); got != strings.Join(lines, "\n")+"\n" {
+		t.Fatalf("many.txt after discarding the first hunk:\n%s", got)
 	}
 }

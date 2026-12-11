@@ -200,6 +200,19 @@ func (l *usageLedger) unreadable() map[string]bool {
 	return out
 }
 
+// caughtUp reports that no read of the session is owed: none asked for and
+// none failing. A read already taken is not seen; the exporter's settle
+// covers it.
+func (l *usageLedger) caughtUp(key string) bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, failing := l.failed[key]
+	return !l.dirty[key] && !failing
+}
+
 func (l *usageLedger) takeDirty() map[string]bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

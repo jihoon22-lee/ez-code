@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -626,13 +627,6 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		gitUnavailable(w, err)
 		return
 	}
-	if in.Action != "unstage" {
-		// The patch was made from unfiltered content. Unstaging moves what
-		// the index already holds and needs no filter.
-		if reason, err := g.blocked(ctx, gitGuard{whole: true}); gitRefused(w, reason, err) {
-			return
-		}
-	}
 	file, err := os.CreateTemp("", "ez-hunk-*.patch")
 	if err != nil {
 		http.Error(w, "임시 패치 파일을 생성할 수 없습니다.", http.StatusInternalServerError)
@@ -652,16 +646,38 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "패치 파일을 닫을 수 없습니다.", http.StatusInternalServerError)
 		return
 	}
-	var args []string
+	// The diff the patch was cut from names paths from the Workspace's
+	// folder, and Git reads the paths of a patch with "diff --git" headers
+	// from the top of the repository: in a sub-folder Workspace it would
+	// pass over every one of them and report success. The folder is put
+	// back in front. A patch without those headers Git reads from the
+	// folder it runs in already.
+	apply := []string{"apply"}
+	if g.prefix != "" && gitHeaderPatch(patch) {
+		apply = append(apply, "--directory="+g.prefix)
+	}
+	if in.Action != "unstage" {
+		// The patch was made from unfiltered content. Unstaging moves what
+		// the index already holds and needs no filter. Only the paths the
+		// patch touches matter; when they cannot be told for certain,
+		// every path is examined, as for an operation on everything.
+		guard, touched := gitGuard{whole: true}, []string(nil)
+		if paths, ok := g.patchPaths(ctx, patch, slices.Concat(apply, []string{"--numstat", "-z", "--", file.Name()})); ok {
+			guard, touched = gitGuard{}, paths
+		}
+		if reason, err := g.blocked(ctx, guard, touched...); gitRefused(w, reason, err) {
+			return
+		}
+	}
 	switch in.Action {
 	case "stage":
-		args = []string{"apply", "--cached", "--whitespace=nowarn", "--", file.Name()}
+		apply = append(apply, "--cached", "--whitespace=nowarn", "--", file.Name())
 	case "unstage":
-		args = []string{"apply", "--cached", "--reverse", "--whitespace=nowarn", "--", file.Name()}
+		apply = append(apply, "--cached", "--reverse", "--whitespace=nowarn", "--", file.Name())
 	case "discard":
-		args = []string{"apply", "--reverse", "--whitespace=nowarn", "--", file.Name()}
+		apply = append(apply, "--reverse", "--whitespace=nowarn", "--", file.Name())
 	}
-	if _, err := g.git(ctx, 16<<10, args...); err != nil {
+	if _, err := g.git(ctx, 16<<10, apply...); err != nil {
 		http.Error(w, "Hunk 패치를 적용하지 못했습니다. 변경 사항을 새로고침 후 다시 시도하세요.", http.StatusConflict)
 		return
 	}
@@ -671,6 +687,56 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		s.emitWorkspaceChanged(workspace.ID, "git")
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// gitHeaderPatch reports whether the patch names a file with a "diff --git"
+// line, which is how Git tells its own format from a plain unified diff. The
+// lines of a hunk start with a space, a sign or a backslash, so such a line
+// is a header.
+func gitHeaderPatch(patch string) bool {
+	return strings.HasPrefix(patch, "diff --git ") || strings.Contains(patch, "\ndiff --git ")
+}
+
+// patchPaths returns the paths, relative to the Workspace, that the patch
+// changes when it is applied from there. Git lists them, by the same reading
+// of the patch that applies it: list is that apply command, asked for
+// --numstat -z. ok is false when the listing does not settle which contents
+// move: Git does not read the patch, the patch renames or copies (the listing
+// names only one side), a path is not plainly inside the Workspace, or
+// nothing is listed.
+func (g gitWorkspace) patchPaths(ctx context.Context, patch string, list []string) (paths []string, ok bool) {
+	for line := range strings.SplitSeq(patch, "\n") {
+		// Lines of a hunk start with a space, a sign or a backslash, so
+		// these are headers.
+		for _, header := range []string{"rename from ", "rename to ", "copy from ", "copy to "} {
+			if strings.HasPrefix(line, header) {
+				return nil, false
+			}
+		}
+	}
+	// A patch is at most 512 KiB and names every path it lists, so the
+	// listing fits and is never cut.
+	out, err := g.git(ctx, 1<<20, list...)
+	if err != nil {
+		return nil, false
+	}
+	for record := range strings.SplitSeq(string(out), "\x00") {
+		if record == "" {
+			continue
+		}
+		// "added TAB deleted TAB path", the path from the top of the
+		// repository.
+		fields := strings.SplitN(record, "\t", 3)
+		if len(fields) != 3 || !strings.HasPrefix(fields[2], g.prefix) {
+			return nil, false
+		}
+		inside := fields[2][len(g.prefix):]
+		if inside == "" || path.Clean(inside) != inside || inside == ".." || strings.HasPrefix(inside, "../") || path.IsAbs(inside) {
+			return nil, false
+		}
+		paths = append(paths, inside)
+	}
+	return paths, len(paths) > 0
 }
 
 // gitCommitMessage synthesizes a concise Conventional Commit message from staged (or unstaged) changes.

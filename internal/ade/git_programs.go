@@ -426,8 +426,15 @@ func populatedSubmodules(ctx context.Context, git, dir string, env []string) ([]
 // `-c name=value` options a caller put first.
 func gitSubcommand(args []string) int {
 	i := 0
-	for i+1 < len(args) && args[i] == "-c" {
-		i += 2
+	for i < len(args) {
+		switch {
+		case args[i] == "-c" && i+1 < len(args):
+			i += 2
+		case args[i] == "--no-literal-pathspecs":
+			i++
+		default:
+			return i
+		}
 	}
 	return i
 }

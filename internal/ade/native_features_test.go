@@ -526,6 +526,91 @@ func TestNativeFixturesMoveABlockingShellToTheBackground(t *testing.T) {
 	}
 }
 
+// unverifiedFeatureCases are Providers whose Native version was not observed
+// with the v0.8.0 features: another version, or not the official build.
+var unverifiedFeatureCases = []struct {
+	name    string
+	version string
+	build   func(*Provider)
+}{
+	{"2.5.0", "2.5.0", func(*Provider) {}},
+	{"2.4.3 not the official build", "2.4.3", func(p *Provider) { p.upstream = false }},
+}
+
+func TestUnverifiedNativeShowsNoRetryOrCompaction(t *testing.T) {
+	for _, version := range []string{"2.2.5", "2.4.3"} {
+		for _, tc := range unverifiedFeatureCases {
+			for _, section := range []string{"retry", "compactEnded", "compactFailed"} {
+				t.Run(version+"/"+tc.name+"/"+section, func(t *testing.T) {
+					events := loadNativeFixture(t, version).Sections[section]
+					h := newFeatureHarness(t, tc.version, fixtureSession(t, events), "", nil)
+					tc.build(h.p)
+					h.replay(events, nil)
+					row := h.row()
+					if row.Retry != (SessionRetry{}) || row.Compaction != (SessionCompaction{}) {
+						t.Fatalf("activity = %+v %+v", row.Retry, row.Compaction)
+					}
+					if row.Status != "succeeded" {
+						t.Fatalf("ordinary events were not applied: %q", row.Status)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestUnverifiedNativeDoesNotFollowAShellTool(t *testing.T) {
+	for _, version := range []string{"2.2.5", "2.4.3"} {
+		for _, tc := range unverifiedFeatureCases {
+			t.Run(version+"/"+tc.name, func(t *testing.T) {
+				fastShellFollow(t)
+				events := loadNativeFixture(t, version).Sections["progress"]
+				var shell string
+				for _, e := range events {
+					if e["type"] == "session.tool.progress" {
+						shell = str(object(object(e["data"])["metadata"])["shellID"])
+					}
+				}
+				fake := &fakeShells{command: "sleep 45", status: "running"}
+				native := httptest.NewServer(fake.handler(t, shell))
+				defer native.Close()
+				h := newFeatureHarness(t, tc.version, fixtureSession(t, events), native.URL, native.Client())
+				tc.build(h.p)
+				before := h.seq()
+				h.replay(events, nil)
+				// A follow would read at its first tick.
+				time.Sleep(5 * shellFollowEvery)
+				fake.mu.Lock()
+				reads := fake.reads
+				fake.mu.Unlock()
+				if reads != 0 || h.follows() != 0 {
+					t.Fatalf("a shell was followed (reads %d, follows %d)", reads, h.follows())
+				}
+				if updates := toolUpdates(t, h, before); len(updates) != 0 {
+					t.Fatalf("tool updates = %+v", updates)
+				}
+			})
+		}
+	}
+}
+
+func TestUnverifiedNativeAnnouncesNoMCPChange(t *testing.T) {
+	for _, version := range []string{"2.2.5", "2.4.3"} {
+		for _, tc := range unverifiedFeatureCases {
+			t.Run(version+"/"+tc.name, func(t *testing.T) {
+				f := loadNativeFixture(t, version)
+				h := newFeatureHarness(t, tc.version, "ses_1", "", nil)
+				tc.build(h.p)
+				before := h.seq()
+				h.replay(f.Sections["mcp"], nil)
+				if n := len(h.events("mcp", before)); n != 0 {
+					t.Fatalf("mcp events = %d", n)
+				}
+			})
+		}
+	}
+}
+
 func TestShellFollowsEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name string
