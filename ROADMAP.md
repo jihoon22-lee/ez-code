@@ -1371,3 +1371,17 @@ v0.8.0을 계획과 대조해 다시 읽은 검토에서 나온 항목을 모두
 - 예약 편집 화면의 데스크톱·모바일 스크린샷은 CI 산출물(`schedule-review`)로 남겼고 운영 호스트의 `~/.local/share/ez-code-reviews/v081/`에도 두었다. 사용자가 이번 릴리스는 화면 검토를 기다리지 않고 진행하도록 정했다(개발 지침의 "검토 후 다음 단계"와 다른 점이며 이번 릴리스에 한한다).
 - 로컬에는 Playwright WebKit이 없어 `experience` 묶음의 입력 보존 시나리오(WebKit)는 CI에서만 실행했다. 이번에 바뀐 예약 편집 화면은 Chromium에서만 실행했다.
 - 실제 모델, 실제 터치 기기와 입력기, Safari·iOS 기기, Firefox, 재부팅을 거친 systemd 유닛은 이번 릴리스에서도 검증하지 않았다. 항목별 한계는 위 두 절에 있다.
+
+## v0.8.1 게시와 운영 교체
+
+#76을 병합한 `main` 커밋 `d52a59d`의 push CI와 취약점 워크플로가 성공했다(앞 절에서 태그 전에 확인하기로 한 것). 릴리스 PR(#77)을 병합한 커밋 `b89af28`에서 push CI, 취약점 워크플로, 게시 없는 릴리스 워크플로 실행이 모두 성공한 것을 확인하고, 게시 없는 실행이 만든 아카이브의 `manifest.json`이 그 커밋과 v0.8.1을 가리키며 IPC 계약(`provides`·`requires`·버전)과 고정 런타임이 게시된 v0.8.0의 것과 같은 것을 본 뒤 그 커밋에 `v0.8.1` 태그를 푸시했다. 릴리스 워크플로는 빌드·인계 확인·게시의 세 job이 모두 성공했다.
+
+| 항목 | 결과 |
+|---|---|
+| 게시된 아카이브 | 빈 디렉터리에 받아 `sha256sum -c SHA256SUMS` 통과(SHA-256 `aafbc45d…3bea64d7`). `gh attestation verify`가 통과했고, 증명은 이 저장소의 `release.yml`이 `refs/tags/v0.8.1`에서 만든 파일임을 가리킨다. `manifest.json`의 커밋이 태그의 것(`b89af28`)이고 `go version -m`이 go1.27.5와 `golang.org/x/net v0.64.0`을 보인다. |
+| 운영 인스턴스 교체 | 감시 유닛이 켜진 채로 한 첫 교체다. 게시된 아카이브의 `scripts/dev`로 `check-idle`("Daemon 업데이트 가능") → `release stage` → Daemon 활성화 → Gateway 활성화 순으로 진행했다. 교체 전후로 Project 1개·세션 2개가 같고 Daemon이 알리는 기능 48개도 같다. 두 역할 모두 v0.8.1이고 이전 버전 v0.8.0으로 `rollbackAvailable: true`다. 이전 Daemon·Gateway와 두 `opencode serve`는 끝났고, 새 Daemon 하나·Gateway 하나·`opencode serve` 둘이 돈다(감시가 전환 중에 역할을 따로 띄우지 않았다). |
+| 교체 뒤 상태 | Daemon 소켓의 `/api/diagnostics`가 v0.8.1·go1.27.5와 사건 0건을, `/api/state`가 두 Provider의 프로세스·API·스트림 정상을, `/api/schedules`가 빈 목록을 돌려준다. Gateway는 첫 문서에 200, 페어링 없는 API에 401로 답한다. `check-idle`이 다시 통과했고 크래시 기록은 비어 있다. |
+| 감시 유닛 | 유닛은 `KillMode=process`이고 그 cgroup에는 감시 프로세스 하나뿐인 것을 먼저 확인했다. 새 번들의 `supervisor-unit`을 다시 실행해 `<인스턴스 루트>/control/`의 제어 스크립트 사본을 v0.8.1의 것으로 바꿨다(출력한 유닛은 설치된 것과 한 글자도 다르지 않아 유닛 파일은 그대로 두었다). `systemctl --user restart` 뒤 감시는 새 PID로 돌고 `supervisor.json`은 두 역할 `running`과 `daemonAnswers: true`이며, 두 역할의 PID는 재시작 전과 같다. |
+| 다음 릴리스의 기준 | CI의 `release` job이 받는 이전 릴리스를 v0.8.1로 올렸다(이 PR의 CI가 게시된 v0.8.1에서 올리고 되돌리는 경로를 처음 실행한다). `Upgrade from v0.7.1 and back` job은 v0.7.1 그대로다. |
+
+한계: 운영 인스턴스는 페어링 없이 볼 수 있는 범위(Daemon 소켓의 조회, 첫 문서 응답, `/proc`, 유닛 상태)만 확인했고 화면 조작과 실제 모델 호출은 하지 않았다. 그래서 이번에 고친 동작(검색, hunk, 예약 편집 등)을 운영 인스턴스의 화면에서 다시 해 보지는 않았다. 감시 유닛은 재부팅을 거쳐 시험하지 않았고, 감시가 역할을 다시 띄우는 것은 운영 인스턴스에서 일으켜 보지 않았다. 롤백 대상인 v0.8.0 릴리스 디렉터리와 그 앞의 v0.7.0·v0.7.1 디렉터리는 남겨 두었다. CI는 이제 v0.8.1과 v0.7.1에서 올리는 경로를 실행하므로, v0.8.0에서 직접 올리는 경로는 #75~#77의 CI와 이번 운영 교체가 마지막 검증이다. Gateway를 Daemon보다 먼저 교체하는 순서는 실행해 보지 않았다(계약이 같아 새 제약이 없다는 것은 매니페스트 비교에서 나온 판단이다).
