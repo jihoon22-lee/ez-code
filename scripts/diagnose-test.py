@@ -793,17 +793,102 @@ def check_event_selection():
             events = docs["events.jsonl"]
             assert [event["msg"] for event in events] == expected, (case, [event["msg"] for event in events][:3], len(events))
             assert all(set(event) == {"time", "level", "msg", "role", "event", "provider"} for event in events), (case, events[0])
+            # The events share one time, so the Daemon's come first.
             assert {event["role"] for event in events[:420]} == {"daemon"} and {event["role"] for event in events[420:]} == {"gateway"}
+            # "events" counts what the file gave to the merge, "kept" what is in the bundle.
             assert docs["manifest.json"]["logs"] == {
-                "daemon.log.1": "events: 220", "daemon.log": "events: 200", "gateway.log.1": "events: 50", "gateway.log": "events: 30",
+                "daemon.log.1": "events: 300 (220 kept)", "daemon.log": "events: 200 (200 kept)",
+                "gateway.log.1": "events: 50 (50 kept)", "gateway.log": "events: 30 (30 kept)",
             }, (case, docs["manifest.json"]["logs"])  # fmt: skip
             assert not found([detail, TEAM, "noise", "plain text", "OVERLONG"], bundle_texts(open_bundle(bundle))), case
-        # When the later logs already hold 500 events, the earlier ones are not read.
+        # With one time for all events the Gateway's 600 win the tie, and each role's
+        # own order stays. The Daemon logs are still read, up to their own limit.
         box.write("gateway.log", "\n".join(numbered(n, "gateway") for n in range(1000, 1600)) + "\n")
         bundle, _, _, opened = run_diagnose(box, output=box.base / "full")
         docs = documents(open_bundle(bundle))
         assert [event["msg"] for event in docs["events.jsonl"]] == [f"seq {n}" for n in range(1100, 1600)]
-        assert "daemon.log.1" not in opened and docs["manifest.json"]["logs"]["daemon.log.1"].startswith("not read"), docs["manifest.json"]["logs"]
+        assert {"daemon.log", "daemon.log.1", "gateway.log"} <= opened and "gateway.log.1" not in opened, opened
+        assert docs["manifest.json"]["logs"] == {
+            "daemon.log.1": "events: 300 (0 kept)", "daemon.log": "events: 200 (0 kept)",
+            "gateway.log.1": "not read: gateway.log already gave the 500 events taken for the gateway",
+            "gateway.log": "events: 500 (500 kept)",
+        }, docs["manifest.json"]["logs"]  # fmt: skip
+
+
+def stamped(seconds, msg, role):
+    """An event line at a number of seconds after the start of the day."""
+    moment = datetime.datetime(2026, 12, 10, tzinfo=datetime.timezone.utc) + datetime.timedelta(seconds=seconds)
+    return logged("provider.restart", msg, role=role, level="INFO", time=moment.isoformat().replace("+00:00", "Z"))
+
+
+def check_event_merge():
+    """The newest 500 events of both roles by event time, the oldest first:
+    a Gateway with 500 events does not push the Daemon's out."""
+    with tempfile.TemporaryDirectory(prefix="ez-diagnose-") as directory:
+        box = Instance(Path(directory))
+        limit = scope["EVENT_LIMIT"]
+
+        def write(role, name, seconds):
+            box.write(name, "\n".join(stamped(second, f"{role} {second}", role) for second in seconds) + "\n")
+
+        # The Gateway's last 500 events are the even seconds 1000..1998. The Daemon
+        # has events before them (daemon.log.1, the start of daemon.log) and
+        # between and after them (the rest of daemon.log), at odd seconds.
+        gateway = list(range(1000, 2000, 2))
+        daemon_old = list(range(1, 100, 2))
+        daemon_new = list(range(501, 2100, 16))
+        write("gateway", "gateway.log", gateway)
+        write("gateway", "gateway.log.1", range(0, 20, 2))  # Not opened: gateway.log gave 500.
+        write("daemon", "daemon.log.1", daemon_old)
+        write("daemon", "daemon.log", daemon_new)
+        everything = [(second, f"gateway {second}") for second in gateway]
+        everything += [(second, f"daemon {second}") for second in daemon_old + daemon_new]
+        assert len(everything) >= limit + 100
+        expected = [message for _, message in sorted(everything)][-limit:]
+        bundle, _, _, opened = run_diagnose(box, output=box.base / "merged")
+        docs = documents(open_bundle(bundle))
+        events = docs["events.jsonl"]
+        assert [event["msg"] for event in events] == expected, [event["msg"] for event in events][:5]
+        assert len(events) == limit
+        assert {"daemon.log", "daemon.log.1", "gateway.log"} <= opened and "gateway.log.1" not in opened, opened
+        assert f"daemon {daemon_new[-1]}" in expected and "daemon 1" not in expected, "the cut is not where the test means it"
+        assert any(event["role"] == "daemon" for event in events) and any(event["role"] == "gateway" for event in events)
+        kept_old = sum(f"daemon {second}" in expected for second in daemon_old)
+        kept_new = sum(f"daemon {second}" in expected for second in daemon_new)
+        assert docs["manifest.json"]["logs"] == {
+            "daemon.log.1": f"events: {len(daemon_old)} ({kept_old} kept)",
+            "daemon.log": f"events: {len(daemon_new)} ({kept_new} kept)",
+            "gateway.log.1": "not read: gateway.log already gave the 500 events taken for the gateway",
+            "gateway.log": f"events: 500 ({limit - kept_old - kept_new} kept)",
+        }, docs["manifest.json"]["logs"]  # fmt: skip
+
+
+def check_event_times():
+    """An event whose time is missing or does not parse takes the time of the
+    event before it in its role, or of the first later one, and never moves
+    against its role's neighbours; a role with no usable time sorts first."""
+    with tempfile.TemporaryDirectory(prefix="ez-diagnose-") as directory:
+        box = Instance(Path(directory))
+
+        def written(case, daemon, gateway):
+            box.write("daemon.log", "\n".join(daemon) + "\n")
+            box.write("gateway.log", "\n".join(gateway) + "\n")
+            bundle, _, _, _ = run_diagnose(box, output=box.base / case)
+            return [event["msg"] for event in documents(open_bundle(bundle))["events.jsonl"]]
+
+        def bad(msg, role, value):
+            return logged("provider.restart", msg, role=role, level="INFO", time=value)
+
+        daemon = [bad("dA", "daemon", "yesterday"), stamped(10, "dB", "daemon"), bad("dC", "daemon", 12345), bad("dD", "daemon", "2026-13-40T00:00:00Z"), stamped(30, "dE", "daemon")]
+        gateway = [stamped(20, "g1", "gateway"), bad("g2", "gateway", ""), stamped(40, "g3", "gateway")]
+        # dA takes the first later time (10), dC and dD the one before; g2 is at 20.
+        # On equal times the Daemon's event comes first.
+        assert written("mixed", daemon, gateway) == ["dA", "dB", "dC", "dD", "g1", "g2", "dE", "g3"]
+        # Times that go back inside a role are not sorted: the role's order stays.
+        daemon = [stamped(50, "d1", "daemon"), stamped(5, "d2", "daemon")]
+        assert written("backwards", daemon, [stamped(30, "g1", "gateway")]) == ["d1", "d2", "g1"]
+        gateway = [bad("g1", "gateway", "x"), bad("g2", "gateway", "y")]
+        assert written("untimed", [stamped(10, "d1", "daemon")], gateway) == ["g1", "g2", "d1"]
 
 
 def check_links():
@@ -829,7 +914,7 @@ def check_links():
         assert not found(needles + [ACCOUNT], bundle_texts(members)), found(needles + [ACCOUNT], bundle_texts(members))
         docs = documents(members)
         logs = docs["manifest.json"]["logs"]
-        assert logs["daemon.log"] == "a symbolic link" and logs["gateway.log"] == "not a regular file" and logs["gateway.log.1"] == "events: 1", logs
+        assert logs["daemon.log"] == "a symbolic link" and logs["gateway.log"] == "not a regular file" and logs["gateway.log.1"] == "events: 1 (1 kept)", logs
         assert docs["manifest.json"]["members"]["supervisor.json"] == {"included": False, "reason": "supervisor.json is a symbolic link"}
         assert "supervisor.json left out: supervisor.json is a symbolic link" in lines, lines
         assert docs["crashes.json"] == [], docs["crashes.json"]
@@ -957,6 +1042,8 @@ try:
     check_older_daemon(live, ended.pid)
     check_version_and_no_collector(live, ended.pid)
     check_event_selection()
+    check_event_merge()
+    check_event_times()
     check_links()
     check_scrub()
     check_output_locations()

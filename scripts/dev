@@ -1268,14 +1268,13 @@ def event_of(line):
     return {key: item[key] for key in EVENT_KEYS if isinstance(item.get(key), (str, int, float))}
 
 
-def recent_events(sources):
-    """The last EVENT_LIMIT events of the role logs, the oldest first, as if
-    daemon.log.1, daemon.log, gateway.log.1 and gateway.log followed each
-    other."""
+def role_events(role, sources, notes):
+    """Up to EVENT_LIMIT events of one role, the oldest first, as (event,
+    file) pairs, read newest-first from <role>.log, then <role>.log.1."""
     found = []
-    for name in reversed(EVENT_LOGS):
+    for name in (f"{role}.log", f"{role}.log.1"):
         if len(found) >= EVENT_LIMIT:
-            sources[name] = "not read: later events filled the limit"
+            sources[name] = f"not read: {role}.log already gave the {EVENT_LIMIT} events taken for the {role}"
             continue
         try:
             fd = open_instance(name)
@@ -1283,21 +1282,68 @@ def recent_events(sources):
             sources[name] = str(reason)
             continue
         taken = 0
+        notes[name] = [0, None]
         try:
             for line in lines_from_end(fd):
                 event = event_of(line)
                 if event is not None:
-                    found.append(event)
+                    found.append((event, name))
                     taken += 1
                     if len(found) >= EVENT_LIMIT:
                         break
-            sources[name] = f"events: {taken}"
         except OSError as error:
-            sources[name] = f"events: {taken}, then {failure(error)}"
+            notes[name][1] = failure(error)
         finally:
+            notes[name][0] = taken
             os.close(fd)
     found.reverse()
     return found
+
+
+def event_times(found):
+    """The time of each event of one role, oldest first, in milliseconds.
+    An event whose time is missing or does not parse takes the time of the
+    event before it in the same role, or of the first later one that has a
+    time (0 if none has), so it never moves against its role's neighbours."""
+    times = []
+    for event, _ in found:
+        text = event.get("time")
+        times.append(rfc3339_ms(text) if isinstance(text, str) else None)
+    later = next((moment for moment in times if moment is not None), 0)
+    for index, moment in enumerate(times):
+        if moment is None:
+            times[index] = later
+        else:
+            later = moment
+    return times
+
+
+def recent_events(sources):
+    """The last EVENT_LIMIT events of both roles by event time, the oldest
+    first. Each role gives at most EVENT_LIMIT events (daemon.log, then
+    daemon.log.1; the same for the Gateway), and the two are merged. Each
+    role keeps its own order, and on equal times the Daemon event comes
+    first."""
+    notes = {}
+    roles = []
+    for role in ("daemon", "gateway"):
+        found = role_events(role, sources, notes)
+        roles.append(list(zip(found, event_times(found))))
+    daemon, gateway = roles
+    merged = []
+    while len(merged) < EVENT_LIMIT and (daemon or gateway):
+        # From the newest end: the Gateway wins a tie, so it ends up later.
+        if daemon and (not gateway or daemon[-1][1] > gateway[-1][1]):
+            merged.append(daemon.pop()[0])
+        else:
+            merged.append(gateway.pop()[0])
+    merged.reverse()
+    kept = {}
+    for _, name in merged:
+        kept[name] = kept.get(name, 0) + 1
+    for name, (taken, error) in notes.items():
+        sources[name] = f"events: {taken} ({kept.get(name, 0)} kept)" + (f", then {error}" if error else "")
+    return [event for event, _ in merged]
 
 
 def rfc3339_ms(text):
