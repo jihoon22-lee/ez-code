@@ -356,6 +356,11 @@ def main():
         outcome = "ok" if REPLY in transcript(path) else "failed"
         types = event_types(provider)
         retries = types.get(RETRY_EVENT, {}).get("count", 0) - retries_before
+        # Both pinned versions try again by themselves: two retries announced,
+        # and the third request answers.
+        assert (requests, outcome, retries) == (3, "ok", 2), (
+            f"{version}: model 503 x2 -> {requests} model requests, outcome={outcome}, retry events={retries}"
+        )
         print(
             f"{version}: model 503 x2 -> {requests} model requests, outcome={outcome}, retry events={retries}",
             flush=True,

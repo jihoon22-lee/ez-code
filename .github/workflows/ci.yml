@@ -215,3 +215,55 @@ jobs:
           path: ${{ runner.temp }}/smoke-diagnostics
           if-no-files-found: ignore
           retention-days: 7
+
+  # The release before the previous one does not record what runs, export
+  # usage, notify browsers or answer A2A: the upgrade check expects other
+  # things of it than of the previous release, and only this job takes that
+  # side of each expectation.
+  upgrade-oldest:
+    name: Upgrade from v0.7.1 and back
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install build tools in the runner temporary directory
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ez-release-tools" pnpm@9.15.9
+          echo "$RUNNER_TEMP/ez-release-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Fetch the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLDEST_RELEASE: v0.7.1
+          OLDEST_SHA256: 7d2e17e23585036335a1fa46505dc31d551e1b1b8830ebf2ab410b9cfd80654a
+        run: |
+          oldest="$RUNNER_TEMP/oldest-release"
+          mkdir "$oldest"
+          archive="ez-code-$OLDEST_RELEASE-linux-amd64.tar.gz"
+          gh release download "$OLDEST_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --dir "$oldest"
+          echo "$OLDEST_SHA256  $oldest/$archive" | sha256sum -c -
+          tar -xzf "$oldest/$archive" -C "$oldest"
+          echo "OLDEST_BUNDLE=$oldest/${archive%.tar.gz}" >> "$GITHUB_ENV"
+      - name: Upgrade a private instance from it and go back
+        env:
+          EZ_RELEASE_API_TOKEN: ${{ github.token }}
+          EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
+        run: |
+          fixtures=$(mktemp -d)
+          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers dual-v2
+          ./scripts/release-smoke --runtimes "$fixtures/runtimes" --previous-bundle "$OLDEST_BUNDLE" --upgrade-only
+      - name: Keep role logs of a failed upgrade check
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: upgrade-oldest-diagnostics
+          path: ${{ runner.temp }}/smoke-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
