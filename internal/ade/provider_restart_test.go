@@ -735,6 +735,42 @@ func TestAHangDuringAResponseTakesLongerToTell(t *testing.T) {
 	}
 }
 
+// The exporter takes a session for idle only while its Provider's state is
+// Native's (State.reconciledLocked). A real process gets there by itself:
+// its stream connects, a reconcile reads it under that connection. It is
+// lost when the process ends and reached again by the next process. Without
+// a stream it is never reached.
+func TestProviderStateIsNativesOnlyUnderAReconciledStream(t *testing.T) {
+	shortenRestartTimings(t, func() {
+		providerRestartDelay = 1500 * time.Millisecond
+		providerHealthEvery = 30 * time.Millisecond
+		providerHealthTimeout = 400 * time.Millisecond
+	})
+	h := newRestartHarness(t, nil, nil)
+	reconciled := func() bool {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		return h.s.reconciledLocked("native")
+	}
+	pid, _ := h.running()
+	// Running and answering, but the fixture offers no stream yet.
+	h.quiet(500 * time.Millisecond)
+	if reconciled() {
+		t.Fatal("the state counts as Native's without an event stream")
+	}
+	h.mark("events", true)
+	h.waitFor("the state never became Native's under the stream", 15*time.Second, func(obj) bool { return reconciled() })
+	h.kill(pid)
+	h.waitFor("the Provider was not seen ending", 10*time.Second, func(v obj) bool { return v["lifecycle"] == "restarting" })
+	if reconciled() {
+		t.Fatal("the state still counts as Native's after the process ended")
+	}
+	h.waitFor("the next process did not start", 15*time.Second, func(v obj) bool {
+		return v["lifecycle"] == "running" && v["pid"].(int) != 0 && v["pid"] != pid
+	})
+	h.waitFor("the state never became Native's again", 15*time.Second, func(obj) bool { return reconciled() })
+}
+
 // TestProviderRestartFixture is the Native process of the tests above. It
 // answers just enough of the API for launch, and reads marker files in its
 // working directory: "crash" exits before serving, "hang" holding its PID
