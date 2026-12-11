@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-python3 scripts/access-mode-test.py
-python3 scripts/launcher-env-test.py
-python3 scripts/release-recover-test.py
-python3 scripts/supervisor-test.py
-python3 scripts/diagnose-test.py
+# These load the launcher and put stand-ins in the place of its instance root.
+# They get an empty root of their own, so that a call one of them forgot to
+# redirect neither reaches the operating instance nor goes unnoticed.
+unused=$(mktemp -d)
+for check in access-mode launcher-env release-recover supervisor diagnose; do
+  EZ_CODE_INSTANCE_ROOT="$unused" python3 "scripts/$check-test.py"
+done
+if [[ -n $(ls -A "$unused") ]]; then
+  echo "A launcher test wrote into the instance root it was given: $(ls -A "$unused" | tr '\n' ' ')" >&2
+  exit 1
+fi
+rmdir "$unused"
 export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN

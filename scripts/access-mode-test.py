@@ -6,6 +6,8 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import unused_root  # noqa: F401  Before the launcher is loaded.
+
 scope = runpy.run_path(str(Path(__file__).with_name("dev")))["access"].__globals__
 with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
     root = Path(directory)

@@ -274,6 +274,15 @@ def main():
         )
         assert running_release("daemon") == old and running_release("gateway") == old
         old_index = served_index()
+        # What the published release already does decides what the candidate
+        # can be seen to add, and what the published release is seen to leave
+        # alone. Its Daemon says which features it has; its start has or has
+        # not recorded what the operator wants running.
+        announced = set(api("/ipc")["features"])
+        exports, notifies, answers_agents = (
+            name in announced for name in ("telemetry-otlp-v1", "push-v1", "a2a-v1")
+        )
+        records_intent = (ROOT / "run-intent.json").exists()
 
         directory = ROOT / "test-workspaces" / "upgrade"
         directory.mkdir(parents=True)
@@ -341,14 +350,20 @@ def main():
         # texts() reuses the browser session paired with the published Gateway.
         assert {key: texts(path) for key, path in paths.items()} == before
 
-        # The published release recorded no start, so a supervisor of the
-        # candidate stands by. Writing the unit records what runs now, and
-        # the unit's copy of the scripts supervises from then on.
-        assert not (ROOT / "run-intent.json").exists()
         supervisor = supervise(new_control)
         report = supervisor_rounds()
-        assert "recorded" in report.get("standingBy", ""), report
+        if records_intent:
+            # The published release recorded its start, and a supervisor of
+            # the candidate goes by that record at once.
+            assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
+        else:
+            # The published release recorded no start, so a supervisor of the
+            # candidate stands by.
+            assert not (ROOT / "run-intent.json").exists()
+            assert "recorded" in report.get("standingBy", ""), report
         end(supervisor)
+        # Writing the unit records what runs now where nothing was recorded,
+        # and the unit's copy of the scripts supervises from then on.
         unit = run(new_control, "supervisor-unit")
         assert f'"{ROOT}/control/scripts/dev" supervise' in unit, unit
         intent = json.loads((ROOT / "run-intent.json").read_text())
@@ -381,12 +396,17 @@ def main():
         run(new_control, "release", "rollback", "daemon")
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the rollback")
-        # The published release's stop records nothing. The supervisor leaves
-        # a release it cannot follow alone instead of undoing that stop.
+        # A published release that records what the operator wants is
+        # supervised, and its stop is respected. One whose stop records
+        # nothing is a release the supervisor cannot follow: it leaves that
+        # release alone instead of undoing the stop.
         stopped = json.loads((ROOT / "gateway.pid").read_text())["pid"]
         run(old_control, "stop")
         report = supervisor_rounds()
-        assert "not supervised" in report["roles"]["gateway"], report
+        if records_intent:
+            assert report["roles"]["gateway"] == "stopped by the operator", report
+        else:
+            assert "not supervised" in report["roles"]["gateway"], report
         assert not Path(f"/proc/{stopped}").exists()
         assert json.loads((ROOT / "gateway.pid").read_text())["pid"] == stopped, "The supervisor started a Gateway"
         run(old_control, "start")
@@ -595,19 +615,45 @@ def main():
         )
         assert listed_sessions() >= set(paths)
         assert (ROOT / "telemetry.json").exists() and (ROOT / "daemon.log.1").exists() and bundles[0].exists()
-        assert len(collector.ids) == sent, "the published release sent usage"
-        # The published release opens its own page on the candidate's data;
-        # it has no service worker to offer (a browser keeps the one it has,
-        # which handles only push and notificationclick) and sends nothing.
+        if exports:
+            # It exports what it records itself, to the collector the
+            # candidate was given.
+            wait_until(
+                lambda: len(collector.ids) == sent + len(paths),
+                timeout=60,
+                message="The published release did not export what it recorded",
+            )
+        else:
+            assert len(collector.ids) == sent, "the published release sent usage"
+        # The published release opens its own page on the candidate's data.
         assert served_index() == old_index
-        assert served("/sw.js")[0] == 404
         assert ledger("SELECT count(*) FROM push_devices")[0][0] == 1 and (ROOT / "push.json").exists()
-        assert len(pushes.got) == 1, "the published release sent a notification"
+        if notifies:
+            # It notifies the browser the candidate registered, with the
+            # candidate's key, of the runs it finished.
+            assert served("/sw.js")[0] == 200
+            wait_until(
+                lambda: len(pushes.got) == 1 + len(paths),
+                timeout=30,
+                message="The published release did not notify the registered browser",
+            )
+        else:
+            # It has no service worker to offer (a browser keeps the one it
+            # has, which handles only push and notificationclick) and sends
+            # nothing.
+            assert served("/sw.js")[0] == 404
+            assert len(pushes.got) == 1, "the published release sent a notification"
+        notified = len(pushes.got)
         kept = ledger("SELECT id, next, last_at FROM prompt_schedules")
         assert kept == [(planned["id"], planned["next"], 0)], kept
-        # The published release has no A2A route: the token opens nothing
-        # there, and its row is left alone.
-        assert not served(card, bearer)[1].startswith("application/json"), served(card, bearer)
+        if answers_agents:
+            # The token the candidate issued opens the same Project there.
+            assert served(card, bearer) == (200, "application/json"), served(card, bearer)
+        else:
+            # The published release has no A2A route: the token opens nothing
+            # there.
+            assert not served(card, bearer)[1].startswith("application/json"), served(card, bearer)
+        # Either way its row is left alone.
         assert ledger("SELECT project FROM a2a_tokens") == [(again["id"],)]
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
@@ -619,7 +665,8 @@ def main():
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the candidate again")
         # The settings were kept; what the published release recorded goes
-        # out once, and nothing sent before is sent again.
+        # out once (from whichever release exported it), and nothing sent
+        # before is sent again.
         wait_until(
             lambda: len(collector.ids) == sent + len(paths) and exported(),
             timeout=60,
@@ -628,7 +675,11 @@ def main():
         assert len(set(collector.ids)) == len(collector.ids), "a span was sent twice"
         assert [d["id"] for d in api("/api/push")["devices"]] == [device["id"]]
         api(f"/api/push/devices/{device['id']}/test", {})
-        wait_until(lambda: len(pushes.got) == 2, timeout=30, message="The candidate sent no notification after the round trip")
+        wait_until(
+            lambda: len(pushes.got) == notified + 1,
+            timeout=30,
+            message="The candidate sent no notification after the round trip",
+        )
         for request in pushes.got:
             assert request["path"] == "/push/upgrade" and request["encoding"] == "aes128gcm", request
             assert request["authorization"].startswith("vapid t="), request
@@ -659,8 +710,12 @@ def main():
         print(
             f"{old} -> {new}: sessions, timelines and checkpoints of the published "
             "release survived activation, rollback, reactivation and a "
-            "re-registration of their path. A supervisor stood by until its unit "
-            "recorded what runs, and left the published release alone after the rollback.",
+            "re-registration of their path. "
+            + (
+                "A supervisor went by what the published release recorded, and respected its stop after the rollback."
+                if records_intent
+                else "A supervisor stood by until its unit recorded what runs, and left the published release alone after the rollback."
+            ),
             flush=True,
         )
     finally:

@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import unused_root  # noqa: F401  Before the launcher is loaded.
+
 CONTROL = Path(__file__).with_name("dev")
 
 # The launcher tightens its own mask on import; read the mask it saw from a
