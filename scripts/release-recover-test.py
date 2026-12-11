@@ -486,32 +486,51 @@ with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
         assert not (root / "gateway.pid").exists()
 
         # A held Daemon that is still coming up is waited for before a signal
-        # ends the switch: its recovery needs a Daemon that answers.
-        (root / "started").unlink()
-        answers = []
+        # ends the switch: its recovery needs a Daemon that answers. That
+        # holds wherever the signal arrives, while the process is being
+        # started and recorded or while it is not listening yet.
+        record_role = scope["save"]
 
-        def slow_daemon(path, *_, **__):
-            pid = json.loads((root / "daemon.pid").read_text())["pid"]
-            if time.monotonic() < ready_at:
-                raise ConnectionRefusedError("not listening yet")
-            answers.append(pid)
-            return {"pid": pid}
+        def held_start(signal_at):
+            (root / "started").unlink(missing_ok=True)
+            (root / "daemon.pid").unlink(missing_ok=True)
+            answers, sent = [], []
+
+            def tell():
+                if not sent:
+                    sent.append(True)
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+            def recording(name, value):
+                if signal_at == "record":
+                    tell()
+                return record_role(name, value)
+
+            def slow_daemon(path, *_, **__):
+                pid = json.loads((root / "daemon.pid").read_text())["pid"]
+                if signal_at == "wait":
+                    tell()
+                if time.monotonic() < ready_at:
+                    raise ConnectionRefusedError("not listening yet")
+                answers.append(pid)
+                return {"pid": pid}
+
+            release._ending = False
+            ready_at = time.monotonic() + 0.8
+            with patch.dict(scope, role_paths=lambda role, version=None: (lasting, root), daemon_json=slow_daemon, save=recording):
+                try:
+                    scope["start"]("daemon", {}, hold="t" * 64)
+                except release.Interrupted:
+                    assert sent, "the start ended for a signal nobody sent"
+                    assert answers, f"the switch was ended while its Daemon was half-way up (signal during the {signal_at})"
+                else:
+                    raise AssertionError(f"the signal that arrived during the {signal_at} was dropped")
+                finally:
+                    os.kill(json.loads((root / "daemon.pid").read_text())["pid"], signal.SIGKILL)
 
         release.catch_signals()
-        release._ending = False
-        ready_at = time.monotonic() + 0.8
-        timer = threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGTERM))
-        with patch.dict(scope, role_paths=lambda role, version=None: (lasting, root), daemon_json=slow_daemon):
-            timer.start()
-            try:
-                scope["start"]("daemon", {}, hold="t" * 64)
-            except release.Interrupted:
-                assert answers, "the switch was ended while its Daemon was half-way up"
-            else:
-                raise AssertionError("the signal that arrived during the start was dropped")
-            finally:
-                timer.join()
-                os.kill(json.loads((root / "daemon.pid").read_text())["pid"], signal.SIGKILL)
+        held_start("wait")
+        held_start("record")
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, signal.SIG_DFL)
         release._ending = False

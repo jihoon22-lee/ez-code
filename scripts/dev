@@ -2,6 +2,7 @@
 """Manage only the local ez-code development processes and their own Serve route."""
 
 import argparse
+import contextlib
 import datetime
 import errno
 import fcntl
@@ -241,35 +242,36 @@ def start(role, cfg, *, hold=None, version=release.SELECTED):
     occupied(role, cfg)
     record = root / (role + ".pid")
     earlier = record.read_bytes() if record.exists() else None
-    # A signal between starting the process and recording it would leave a
-    # role running that no later command knows about.
-    with release.shielded():
-        with role_log(role) as log:
-            proc = subprocess.Popen(
-                args,
-                start_new_session=True,
-                stdout=log,
-                stderr=log,
-                stdin=subprocess.DEVNULL,
-                env=env,
-            )
-        try:
-            current = identity(proc.pid)
-            if current:
-                save(role + ".pid", dict(pid=proc.pid, start=current[0], exe=str(executable)))
-        except BaseException:
-            # It could not be recorded (a full disk, for one), so no later
-            # command could stop it.
-            proc.kill()
-            proc.wait()
-            raise
-    if not current:
-        raise RuntimeError(f"{role} exited on startup")
-    if hold is not None:
-        # A release switch recovers the moment it is told to end. Let that
-        # happen once the held Daemon answers or is known to have failed, not
-        # while it is half-way up.
+    # A release switch recovers the moment it is told to end. Let that happen
+    # once the held Daemon answers or is known to have failed, not while it is
+    # half-way up: a signal that arrives while the process is being started
+    # waits for that as well.
+    with release.shielded() if hold is not None else contextlib.nullcontext():
+        # A signal between starting the process and recording it would leave
+        # a role running that no later command knows about.
         with release.shielded():
+            with role_log(role) as log:
+                proc = subprocess.Popen(
+                    args,
+                    start_new_session=True,
+                    stdout=log,
+                    stderr=log,
+                    stdin=subprocess.DEVNULL,
+                    env=env,
+                )
+            try:
+                current = identity(proc.pid)
+                if current:
+                    save(role + ".pid", dict(pid=proc.pid, start=current[0], exe=str(executable)))
+            except BaseException:
+                # It could not be recorded (a full disk, for one), so no later
+                # command could stop it.
+                proc.kill()
+                proc.wait()
+                raise
+        if not current:
+            raise RuntimeError(f"{role} exited on startup")
+        if hold is not None:
             return await_role(role, cfg, proc, earlier, record, hold)
     return await_role(role, cfg, proc, earlier, record, hold)
 

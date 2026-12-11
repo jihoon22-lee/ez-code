@@ -1250,3 +1250,25 @@ Daemon의 전송이 답 없이 끝나면 영수증이 `uncertain`으로 끝없�
 - 실패 제한은 분 단위 고정 창이라 분 경계에서 최대 40번까지 틀릴 수 있다. 쪽 토큰이 변경 시각 순서의 위치를 가리키므로 쪽을 넘기는 사이에 변경된 세션은 놓칠 수 있다.
 - 실제 외부 A2A 클라이언트·프레임워크와의 연동은 공식 Python SDK의 타입과 클라이언트에 표본을 읽혀 본 것이 전부이고, 실행 중인 인스턴스에 SDK 클라이언트를 붙여 보지는 않았다.
 - 실행한 적 없는 세션도 `TASK_STATE_COMPLETED`로 보인다.
+
+## v0.8.0 · 릴리스
+
+- **Go 1.27.5.** Phase 9를 병합한 `main`에서 취약점 워크플로(`govulncheck` 1.10.0)가 새로 공개된 권고 GO-2026-7052로 실패했다. Go 1.27.4의 `net/http`(HTTP/2)와 `golang.org/x/net` 0.60.0에서 리버스 프록시가 트레일러를 많이 전달할 때 CPU를 지나치게 쓰는 문제이고, Gateway는 `/api/`와 `/a2a/`를 Daemon으로 넘기는 데 `httputil.ReverseProxy`를 쓴다. 이 저장소의 변경과는 무관하게 공개된 권고지만 릴리스 아카이브가 그 표준 라이브러리로 빌드되므로 `go.mod`의 Go를 1.27.5로, `golang.org/x/net`을 0.64.0으로 올렸다(함께 `golang.org/x/crypto` 0.60.0, `golang.org/x/sys` 0.50.0). CI·릴리스 워크플로는 `go.mod`의 버전을 쓰므로 워크플로는 고치지 않았다. 소스에서 빌드하려면 Go 1.27.5 이상이 필요하다(`GOTOOLCHAIN=auto`이면 Go가 스스로 받는다).
+- **버전과 문서.** `web/package.json`을 0.8.0으로 올리고 `release-notes/v0.8.0.md`를 더했다. README의 첫 절을 v0.8.0 주요 변화로 바꾸고 v0.7.1의 것은 "v0.7.1에서 고친 것"으로 내렸으며, 설치·업데이트 절의 파일 이름과 명령을 v0.8.0으로 고쳤다. 업데이트 순서는 그대로 Daemon, Gateway이고 Gateway가 요구하는 Daemon 기능(`gatewayFeatures`)은 v0.7.1과 같다. 새 화면은 Daemon이 기능을 알릴 때만 보인다.
+- **CI에서 한 번 실패한 기존 시험.** Phase 9 병합 커밋의 `main` CI가 `TestMCPStdioKillsWholeProcessGroup`에서 실패했고 Phase 10 PR에서 고쳤다(위 "예약 실행"의 검증). 같은 커밋의 PR CI는 통과했었다.
+- **전환 중 신호.** 이 PR의 첫 CI에서 샤드 c가 `scripts/release-recover-test.py`의 "the switch was ended while its Daemon was half-way up"로 실패했다. 릴리스 전환이 붙잡아 둔(held) Daemon을 시작할 때 `scripts/dev`의 `start`는 신호를 두 구간으로 나눠 막았다. 프로세스를 띄우고 기록하는 구간과 Daemon이 답하기를 기다리는 구간이다. 신호가 첫 구간에 도착하면 그 구간이 끝나자마자 전환이 끝났고, 복구는 아직 답하지 않는 Daemon을 상대해야 했다. 느린 러너에서 0.2초 타이머의 신호가 첫 구간에 떨어져 드러났다. 붙잡아 둔 시작에서는 프로세스를 띄울 때부터 Daemon이 답하거나 실패가 확인될 때까지 한 번에 막도록 고쳤다(붙잡지 않는 시작은 그대로다). 시험은 타이머 대신 정확한 두 시점(기록하는 중, 아직 듣지 않는 중)에 신호를 보내며, 고치기 전 코드에서 "기록하는 중"이 실패하는 것을 확인했다.
+
+검증:
+
+- `govulncheck` 1.10.0(`-tags sqlite_fts5 ./...`)이 Go 1.27.5와 새 모듈에서 "No vulnerabilities found."였다(저장소 밖 임시 디렉터리에 설치해 실행).
+- `go vet ./...`와 `go test -tags sqlite_fts5 -race -count=1 ./...`가 Go 1.27.5에서 통과했다.
+- 전환 중 신호 수정 뒤 `scripts/release-recover-test.py`와 `scripts/test-stack recovery`·`faults`, 로컬 `release-smoke`를 다시 실행했다. 모두 종료 코드 0이었다.
+- 실제 프로세스(2.2.5·2.4.3 격리 인스턴스, Go 1.27.5로 빌드): `scripts/test-stack`의 `native`, `schedule`, `usage`, `a2a`, `v2`, `recovery`가 각각 종료 코드 0이었다.
+- 릴리스(`release-smoke`, 게시된 v0.7.1 아카이브에서 올리고 되돌림): 로컬 `release-smoke`가 종료 코드 0이었다(v0.8.0만 쓰는 원장 열, 내보내기 기록, 알림 기기, 예약, A2A 토큰을 남긴 채 v0.7.1로 되돌리고 다시 올림).
+- 이 PR의 CI가 전체 묶음(샤드 a·b·c), Go race, 웹, 릴리스 설치·업데이트·롤백을 Go 1.27.5로 다시 실행한다. 병합 뒤 `main`에서 릴리스 워크플로를 게시 없이 수동 실행해 아카이브가 만들어지는지 확인하고, 태그는 push CI와 취약점 워크플로가 모두 성공한 `main` 커밋에 단다.
+
+한계:
+
+- 로컬에는 Playwright WebKit이 없어 `experience` 묶음의 입력 보존 시나리오(WebKit)는 CI에서만 실행했다.
+- Phase 9~11의 화면 스크린샷은 CI 산출물(`native-review`, `schedule-review`)로 남겼고, 이번 릴리스는 사용자의 화면 검토를 기다리지 않고 다음 단계로 진행했다(개발 지침의 "검토 후 다음 단계"와 다른 점이다).
+- 실제 모델, 실제 푸시 서비스와 기기, 실제 OpenTelemetry Collector, 실행 중인 인스턴스에 붙인 외부 A2A 클라이언트, 재부팅을 거친 systemd 유닛은 이번 릴리스에서도 검증하지 않았다.

@@ -2,7 +2,25 @@
 
 ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.7.1 주요 변화
+## v0.8.0 주요 변화
+
+v0.7.1 전체 검토에서 나온 결함을 고치고, 자가 복구·진단·푸시 알림과 예약 실행을 더했습니다.
+
+- **프롬프트 전송과 대기열** · 답 없이 끝난 전송을 Daemon이 스스로 확인해 닫아 세션이 "전송 중"으로 잠기지 않습니다. 자동으로 다시 보내지 않으며, 답하지 않는 Provider 하나가 다른 세션의 대기열을 세우지 않습니다.
+- **Git 안전과 체크포인트** · ez-code가 실행하는 Git 명령은 저장소 설정이 지정한 프로그램(필터, 훅, 서명 등)을 실행하지 않고, 필요한 작업은 이유와 함께 거절합니다. 다른 worktree의 `git gc --prune=now` 뒤에도 체크포인트가 남고, 만들거나 복원하지 못한 경우는 이유를 보여 줍니다.
+- **입력과 화면 상태** · 큰 붙여넣기, 실패한 전송 뒤의 초안, 새 세션 화면의 글을 잃지 않고 한글 조합 중의 Enter는 전송하지 않습니다. 한 패널의 오류가 앱 전체를 오류 화면으로 바꾸지 않습니다.
+- **자동 재시작과 자가 점검** · 끝나거나 응답하지 않는 Provider를 Daemon이 간격을 늘려 다시 시작합니다. panic이나 상태 잠금 정체에서 Daemon은 스택을 남기고 스스로 끝나며, `scripts/dev supervise`로 선택해 다시 띄울 수 있습니다.
+- **업데이트 복구와 시작** · `release recover`가 Provider가 준비되지 않았거나 전환 중 강제 종료된 경우에도 이전 버전을 되돌립니다. `scripts/dev start`는 포트나 잠금이 사용 중이면 이유를 알립니다.
+- **진단** · 사이드바의 **진단** 화면에서 Daemon·Provider 상태, 진행 중인 작업, 최근 문제를 봅니다. `scripts/dev diagnose`는 Daemon이 꺼져 있어도 프롬프트·키·계정명·경로를 뺀 묶음을 만듭니다.
+- **사용량 내보내기 (실험, 기본 꺼짐)** · 진단 화면에서 켜면 끝난 실행을 질문 하나당 trace 하나의 OpenTelemetry span(OTLP/HTTP JSON)으로 지정한 수신기에 보냅니다. 프롬프트·응답 내용과 도구 입력·출력은 보내지 않습니다.
+- **푸시 알림 (기본 꺼짐)** · 설정에서 기기별로 켜면 화면을 닫아 두어도 응답 필요, 작업 완료·실패, Provider 중단 알림이 옵니다. 알림을 누르면 그 세션이 열립니다.
+- **재시도·실행 중 출력·백그라운드 전환·대화 압축** · 재시도를 기다리는 동안 남은 시간을 보여 주고, 실행 중인 셸 도구의 출력 끝부분을 갱신하며, **백그라운드로 전환**과 **대화 압축**을 제공합니다. 백그라운드 전환과 대화 압축은 ez-code가 관리하는 OpenCode 2.2.5와 2.4.3 Provider에서만 쓸 수 있습니다.
+- **예약 실행** · 사이드바의 **예약** 화면에서 정한 시각(한 번·매일·평일·매주)에 세션으로 보낼 프롬프트를 예약합니다. Daemon이 예약을 소유하고 시각이 되면 프롬프트를 그 세션의 대기열에 넣으며, 놓친 실행과 연기된 실행은 이유와 함께 목록에 남습니다.
+- **A2A 조회 (실험, 기본 꺼짐)** · 다른 Agent가 A2A 프로토콜 v1.0.1의 JSON-RPC로 한 Project의 세션 상태를 읽습니다. 화면에서는 켤 수 없고 Project마다 `./scripts/dev a2a enable`로만 켜며, 메시지 본문·파일·경로는 내주지 않습니다.
+
+각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 v0.8.0 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.8.0.md)에 있습니다.
+
+### v0.7.1에서 고친 것
 
 v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 
@@ -15,7 +33,7 @@ v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 - **등록과 삭제** · 등록된 경로의 위·아래 폴더는 따로 등록할 수 없습니다. 세션을 영구 삭제하면 그 세션의 체크포인트·검색 색인·대기열도 지웁니다.
 - **릴리스** · GitHub Actions가 태그에서 아카이브를 빌드하고 빌드 출처 증명을 남깁니다. CI는 공개된 이전 릴리스에서 올리고 되돌리는 경로를 매번 실행합니다.
 
-각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 v0.7.1 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.7.1.md)에 있습니다.
+자세한 내용은 [릴리스 노트](release-notes/v0.7.1.md)에 있습니다.
 
 ### v0.7.0에서 도입한 기능
 
@@ -44,14 +62,14 @@ v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
 - **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](ROADMAP.md)
 
-## v0.7.1 설치 및 운영
+## v0.8.0 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 릴리스 아카이브 검증 및 압축 해제
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.7.1-linux-amd64.tar.gz
-cd ez-code-v0.7.1-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.8.0-linux-amd64.tar.gz
+cd ez-code-v0.8.0-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3) 또는 `v2`(2.4.3 단독) / `external`(사내·커스텀 바이너리 전용) 프리셋을 선택합니다.
@@ -64,13 +82,13 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**v0.7.0 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.7.1은 v0.7.0과 Daemon·Gateway 사이의 계약이 같습니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다.
+**v0.7.1 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.0은 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0에서만 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0을 다시 활성화하면 이어서 쓰입니다.
 
 ```sh
 ./scripts/dev check-idle
 ./scripts/dev release stage ./app
-./scripts/dev release activate daemon v0.7.1
-./scripts/dev release activate gateway v0.7.1
+./scripts/dev release activate daemon v0.8.0
+./scripts/dev release activate gateway v0.8.0
 ./scripts/dev status
 ```
 
@@ -234,7 +252,7 @@ v0.6.1에서 이름을 지정해 만든 Worktree의 원본 브랜치가 잘못 �
 
 ## 소스에서 빌드해 실행
 
-검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.4, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. 빌드에는 Python 3.12 이상, C 컴파일러, curl, make가 필요합니다. 휴대폰 접속을 추가할 때는 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한이 필요합니다.
+검증 환경은 Ubuntu 26.04.1 WSL2 x86_64, Go 1.27.5, Node 24.18.0, pnpm 9.15.9, Git 2.53, Python 3.14입니다. 빌드에는 Python 3.12 이상, C 컴파일러, curl, make가 필요합니다. 휴대폰 접속을 추가할 때는 개인 Tailscale 노드와 MagicDNS HTTPS 인증서 접근 권한이 필요합니다.
 
 ```sh
 make setup
@@ -301,14 +319,14 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.7.1로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.8.0으로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.7.1
-./scripts/dev release activate gateway v0.7.1
+./scripts/dev release activate daemon v0.8.0
+./scripts/dev release activate gateway v0.8.0
 ./scripts/dev release status
 ```
 
