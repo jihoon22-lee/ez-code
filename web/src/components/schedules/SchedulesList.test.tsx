@@ -2,9 +2,9 @@
 // and the dialog's helpers that keep choices to what the server reports.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { blankForm, type Schedule, type ZoneSpec } from "../../lib/schedules";
+import { blankForm, formBody, formFromSchedule, formProblem, type Schedule, type ZoneSpec } from "../../lib/schedules";
 import type { Project, Provider, Session } from "../../lib/types";
-import { schedulableSessions, settleChoices } from "./ScheduleDialog";
+import { schedulableSessions, settleChoices, settleEdit, unavailableNotes } from "./ScheduleDialog";
 import { SchedulesList, type SchedulesListProps } from "./SchedulesList";
 
 const SEOUL: ZoneSpec = { name: "Asia/Seoul", offset: 540 };
@@ -134,5 +134,63 @@ describe("the dialog's choices", () => {
       session({ key: "d", parentNative: "s1" }),
     ]).map((s) => s.key);
     expect(keys).toEqual(["a"]);
+  });
+
+  describe("editing a schedule that starts a new session", () => {
+    const other = provider({ id: "q", name: "Codex", models: ["b/one", "b/two"], agents: ["plan"] });
+    const stored = (over: Partial<Schedule> = {}) =>
+      formFromSchedule(schedule({ session: "", provider: "p", model: "x/old", agent: "build", repeat: "daily", minute: 7 * 60, ...over }), SEOUL, NOW);
+    const target = (b: ReturnType<typeof formBody>) => ({ project: b.project, workspace: b.workspace, session: b.session, provider: b.provider, model: b.model, agent: b.agent });
+    const unchanged = { project: "proj", workspace: "ws", session: "", provider: "p", model: "x/old", agent: "build" };
+
+    it("keeps the stored target when its Provider is not online, and sends it unchanged", () => {
+      const form = { ...stored(), time: "09:30" };
+      const { shown, unavailable } = settleEdit(form, [other], [project], stored());
+      expect(unavailable).toEqual({ provider: true, model: true, agent: true });
+      expect(shown).toMatchObject({ provider: "p", model: "x/old", agent: "build" });
+      expect(target(formBody(shown, SEOUL))).toEqual(unchanged);
+      expect(formBody(shown, SEOUL).minute).toBe(9 * 60 + 30);
+    });
+
+    it("keeps a stored model or agent the Provider no longer lists, and marks only that one", () => {
+      const form = stored({ agent: "plan" });
+      const { shown, unavailable } = settleEdit(form, [provider({})], [project], form);
+      expect(unavailable).toEqual({ provider: false, model: true, agent: false });
+      expect(shown).toMatchObject({ provider: "p", model: "x/old", agent: "plan" });
+      expect(target(formBody(shown, SEOUL))).toEqual({ ...unchanged, agent: "plan" });
+    });
+
+    it("settles the model and agent to the Provider the user picks instead", () => {
+      const form = { ...stored(), provider: "q" };
+      const { shown, unavailable } = settleEdit(form, [provider({}), other], [project], stored());
+      expect(unavailable).toEqual({ provider: false, model: false, agent: false });
+      expect(shown).toMatchObject({ provider: "q", model: "b/one", agent: "plan" });
+    });
+
+    it("does not block a time-only edit when no Provider is online", () => {
+      const form = { ...stored(), time: "10:00" };
+      const { shown } = settleEdit(form, [], [project], stored());
+      expect(formProblem(shown, SEOUL, NOW)).toBeUndefined();
+      expect(target(formBody(shown, SEOUL))).toEqual(unchanged);
+      // Creating still needs an online Provider.
+      expect(formProblem(settleEdit({ ...blankForm(SEOUL, NOW), target: "new", text: "t" }, [], [project]).shown, SEOUL, NOW)).toBe("사용 가능한 모델과 Agent 모드를 다시 선택하세요.");
+    });
+
+    it("settles a new schedule to the online defaults, with nothing marked unavailable", () => {
+      const form = { ...blankForm(SEOUL, NOW), target: "new" as const, provider: "gone", model: "x/old", agent: "build" };
+      const { shown, unavailable } = settleEdit(form, [provider({})], [project]);
+      expect(shown).toMatchObject({ provider: "p", model: "a/one", agent: "build" });
+      expect(unavailable).toEqual({ provider: false, model: false, agent: false });
+      // Not even when the form happens to equal a stored schedule: only editing passes one.
+      expect(settleEdit(stored(), [provider({})], [project]).shown.model).toBe("a/one");
+    });
+
+    it("words the notice by what is unavailable", () => {
+      expect(unavailableNotes({ provider: true, model: true, agent: true })).toEqual([
+        "이 예약의 Provider가 지금 실행 중이 아닙니다. 그대로 저장하면 Provider·모델·에이전트 설정은 바뀌지 않습니다.",
+      ]);
+      expect(unavailableNotes({ provider: false, model: true, agent: true })).toHaveLength(2);
+      expect(unavailableNotes({ provider: false, model: false, agent: false })).toEqual([]);
+    });
   });
 });
