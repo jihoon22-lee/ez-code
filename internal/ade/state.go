@@ -1050,13 +1050,17 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	if !ok {
 		return nil
 	}
-	row = s.sessionActivity(row, typ, data, e)
+	if p.nativeFeaturesVerified() {
+		row = s.sessionActivity(row, typ, data, e)
+	}
 	shellCallDone := false
 	switch typ {
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
 	case "session.tool.progress":
-		s.startShellFollow(ctx, p, row, data, e)
+		if p.nativeFeaturesVerified() {
+			s.startShellFollow(ctx, p, row, data, e)
+		}
 	case "session.tool.success", "session.tool.failed":
 		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.error":

@@ -39,9 +39,15 @@ type SessionCompaction struct {
 	Message string `json:"message,omitempty"`
 }
 
-// Verified on both pinned OpenCode versions (see ROADMAP, v0.8.0 · Native 기능).
+// nativeFeaturesVerified reports whether the Native features of v0.8.0 were
+// observed on this Provider's version (see ROADMAP, v0.8.0 · Native 기능): an
+// official 2.2.5 or 2.4.3. On any other version they stay hidden.
+func (p *Provider) nativeFeaturesVerified() bool {
+	return p.upstream && (p.Version == "2.2.5" || p.Version == "2.4.3")
+}
+
 func (p *Provider) supportsSessionControls() bool {
-	return p.manageSessions && p.upstream && (p.Version == "2.2.5" || p.Version == "2.4.3")
+	return p.manageSessions && p.nativeFeaturesVerified()
 }
 
 // sessionActivity applies a stream event's retry and compaction to a session
@@ -507,6 +513,9 @@ func shellSession(info obj) string {
 func (s *State) mcpChanged(p *Provider, server string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !p.nativeFeaturesVerified() {
+		return
+	}
 	if current := s.providers[p.ID]; current == nil || current.epoch != p.epoch {
 		return
 	}
