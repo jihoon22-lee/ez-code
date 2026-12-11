@@ -829,9 +829,13 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 		retry := owed > 0 && batch.health && online && !time.Now().Before(retryAt)
 		resync := batch.resync || retry
 		if resync || batch.health && online && (!healthBefore.Stream || !healthBefore.API) {
+			connection := s.reconcileConnection(p)
 			err := s.reconcile(ctx, p)
 			if ctx.Err() != nil {
 				return
+			}
+			if err == nil {
+				s.markReconciled(p, connection)
 			}
 			announce := false
 			switch {
@@ -879,6 +883,82 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 // How often a failed resync is tried again before it is announced anyway.
 const resyncRetries = 3
 
+// streamConnected counts a new event stream connection of the current process.
+func (s *State) streamConnected(p *Provider) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.controls[p.ID]; c != nil && s.providers[p.ID] == p {
+		c.streams++
+		c.streamed = p
+	}
+}
+
+// reconcileConnection is the stream connection a reconcile starting now
+// reads under, or 0 when the stream is down: what Native did before the
+// stream came back could be missing from that read.
+func (s *State) reconcileConnection(p *Provider) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.controls[p.ID]; c != nil && s.providers[p.ID] == p && s.health[p.ID].Stream {
+		return c.streams
+	}
+	return 0
+}
+
+// markReconciled records a reconcile that read every workspace without error,
+// when the stream it began under is still the current one.
+func (s *State) markReconciled(p *Provider, connection uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.controls[p.ID]; c != nil && connection != 0 && s.providers[p.ID] == p && c.streams == connection {
+		c.reconciled = connection
+	}
+}
+
+// reconciledLocked reports that the Provider's state is Native's: it runs,
+// answers, streams, and was reconciled since its stream last connected (so
+// also since it or the Daemon started). The caller holds s.mu.
+func (s *State) reconciledLocked(id string) bool {
+	c, p, h := s.controls[id], s.providers[id], s.health[id]
+	return c != nil && p != nil && c.streamed == p && c.lifecycle == "running" && h.Process && h.API && h.Stream &&
+		c.streams != 0 && c.reconciled == c.streams
+}
+
+// knownIdle reports which of the sessions the Daemon knows to have no run in
+// flight, for the exporter (telemetry.idle). Anything it cannot vouch for is
+// left out: a Provider not running, unhealthy or not reconciled yet, a
+// session running, sending, or with requests pending or not known, and one
+// whose usage the ledger still owes a read. A session that is not in the
+// state (deleted, or its Project unregistered) is not followed, so nothing is
+// known of it either. Takes s.mu, then the ledger's lock.
+func (s *State) knownIdle(keys []string) map[string]bool {
+	idle := map[string]bool{}
+	s.mu.Lock()
+	sending := map[string]bool{}
+	for _, d := range s.dispatches {
+		sending[d.session] = true
+	}
+	for _, key := range keys {
+		provider, _, ok := splitSessionKey(key)
+		if !ok || !s.reconciledLocked(provider) {
+			continue
+		}
+		row, found := s.sessions[key]
+		if !found || executing(row.Status) || s.submitting[key] || sending[key] ||
+			!row.Attention.Known || row.Attention.Permissions+row.Attention.Questions > 0 || row.Compaction.State == "running" {
+			continue
+		}
+		idle[key] = true
+	}
+	s.mu.Unlock()
+	for key := range idle {
+		if !s.usage.caughtUp(key) {
+			delete(idle, key)
+		}
+	}
+	return idle
+}
+
 // monitor follows one Native process until it exits or ctx ends. It reports
 // hung when the process is still there but stopped answering, so the caller
 // ends it.
@@ -895,6 +975,9 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 	workers.Go(func() {
 		for ctx.Err() == nil {
 			s.nativeEventTest.subscribe(ctx, p, func() {
+				// Counted before the stream shows healthy, so that a
+				// reconcile begun on an earlier connection does not count.
+				s.streamConnected(p)
 				s.setHealth(p, func(h *Health) { h.Stream = true })
 				queue.add(nil, false, true)
 			}, func(e obj) {

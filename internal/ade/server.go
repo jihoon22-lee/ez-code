@@ -289,6 +289,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	s.usage.onSave = s.telemetry.poke
+	// An open response stops holding its turn once the Daemon knows the
+	// session has no run in flight.
+	s.telemetry.idle = s.knownIdle
 	if s.push, err = openPush(Root(), registry.db, s.note, testModel); err != nil {
 		return err
 	}

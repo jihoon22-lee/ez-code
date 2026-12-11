@@ -26,7 +26,9 @@ import (
 //
 //   - invoke_agent (INTERNAL): one per user turn, the root of its trace. It is
 //     sent once the turn has settled: every ledger row of the turn is
-//     completed and none completed in the last telemetrySettle.
+//     completed, or the Daemon knows its session has no run in flight (a
+//     response Native will not finish), and none completed in the last
+//     telemetrySettle.
 //   - chat {model} (CLIENT): one per assistant message with usage, sent once
 //     its usage is complete (stage 1), a child of its turn's span.
 //   - execute_tool {tool} (INTERNAL): one per tool call the execution tracker
@@ -69,6 +71,10 @@ type telemetry struct {
 	client        *http.Client
 	note          func(level, code string, e diagEvent)
 	wake          chan struct{}
+	// idle, when set, reports which sessions the Daemon knows to have no run
+	// in flight (State.knownIdle); nil knows none. It takes State.mu, so it is
+	// called with no lock of the exporter held and no query open.
+	idle func(sessions []string) map[string]bool
 
 	saving     sync.Mutex // one settings change at a time
 	mu         sync.Mutex
@@ -80,6 +86,9 @@ type telemetry struct {
 	errorAt    int64
 	retryAt    time.Time
 	delay      time.Duration
+	// idleSince is when this process first saw, without a break, the session
+	// of a turn with an open response idle (session and turn -> ms).
+	idleSince map[[2]string]int64
 }
 
 func openTelemetry(root, version string, db *sql.DB, note func(level, code string, e diagEvent)) (*telemetry, error) {
@@ -304,8 +313,9 @@ func (t *telemetry) status(ctx context.Context) obj {
 }
 
 // owed counts the spans still to be sent: completed responses (chat), turns
-// whose responses have all completed, including those still settling, and
-// tool calls whose turn is sent or owed.
+// whose responses have all completed or whose open ones no longer hold them
+// (see released), including those still settling, and tool calls whose turn
+// is sent or owed.
 func (t *telemetry) owed(ctx context.Context, since int64) (int64, error) {
 	var chats int64
 	if err := t.db.QueryRowContext(ctx, `SELECT count(*) FROM usage_ledger l WHERE `+telemetryPendingSQL, since).Scan(&chats); err != nil {
@@ -315,10 +325,12 @@ func (t *telemetry) owed(ctx context.Context, since int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	released := t.released(turns, time.Now(), false)
 	complete := map[[2]string]bool{}
 	for _, turn := range turns {
-		if turn.complete {
-			complete[[2]string{turn.Session, turn.Turn}] = true
+		key := [2]string{turn.Session, turn.Turn}
+		if _, ok := released[key]; turn.complete || ok {
+			complete[key] = true
 		}
 	}
 	tools, err := t.toolsOwed(ctx, since)
@@ -466,16 +478,22 @@ func (t *telemetry) collect(ctx context.Context, since int64, now time.Time) (te
 	if err != nil {
 		return work, next, err
 	}
+	released := t.released(turns, now, true)
 	cutoff := now.Add(-telemetrySettle).UnixMilli()
 	batched := map[[2]string]bool{}
 	for _, turn := range turns {
+		settled := turn.Completed
 		if !turn.complete {
-			continue
+			idle, ok := released[[2]string{turn.Session, turn.Turn}]
+			if !ok {
+				continue
+			}
+			settled = max(settled, idle)
 		}
-		if turn.Completed > cutoff {
+		if settled > cutoff {
 			// A millisecond past the boundary, so that the turn has settled
 			// when the wait ends.
-			next = min(next, time.Duration(turn.Completed-cutoff+1)*time.Millisecond)
+			next = min(next, time.Duration(settled-cutoff+1)*time.Millisecond)
 			continue
 		}
 		if room == 0 {
@@ -512,15 +530,19 @@ func telemetryTurnOf(a string) string {
 }
 
 // turnsOwed lists the turns with a response owed or sent since the export was
-// turned on (the stage-1 predicate) whose span was not sent, with all their
-// rows, oldest last completion first.
+// turned on (the stage-1 predicate) whose span was not sent, oldest last
+// completion first. Times, session and agent are those of the completed rows
+// (all of them once the turn is complete); an open row only makes the turn
+// incomplete.
 func (t *telemetry) turnsOwed(ctx context.Context, since int64) ([]telemetryTurn, error) {
+	done := func(column string) string { return "CASE WHEN r.completed>0 THEN r." + column + " END" }
 	result, err := t.db.QueryContext(ctx, `WITH owed AS (
 		SELECT DISTINCT l.session AS session, `+telemetryTurnOf("l")+` AS turn FROM usage_ledger l
 		WHERE l.completed >= ? AND l.completed > 0 AND (l.input+l.output+l.reasoning+l.cache_read+l.cache_write>0 OR l.cost>0)
 		AND NOT EXISTS (SELECT 1 FROM usage_turn_export x WHERE x.session=l.session AND x.turn=`+telemetryTurnOf("l")+`))
-	SELECT o.session, o.turn, max(r.native), CASE WHEN min(r.agent)=max(r.agent) THEN min(r.agent) ELSE '' END,
-		min(r.created), max(r.completed), min(r.completed)
+	SELECT o.session, o.turn, coalesce(max(`+done("native")+`), ''),
+		CASE WHEN min(`+done("agent")+`)=max(`+done("agent")+`) THEN min(`+done("agent")+`) ELSE '' END,
+		min(`+done("created")+`), max(r.completed), min(r.completed)
 	FROM owed o JOIN usage_ledger r ON r.session=o.session AND `+telemetryTurnOf("r")+`=o.turn
 	GROUP BY o.session, o.turn ORDER BY max(r.completed), o.session, o.turn`, since)
 	if err != nil {
@@ -538,6 +560,55 @@ func (t *telemetry) turnsOwed(ctx context.Context, since int64) ([]telemetryTurn
 		turns = append(turns, turn)
 	}
 	return turns, result.Err()
+}
+
+// released lists the turns whose open responses no longer hold them back,
+// with when their settling may start. A response Native never finishes (its
+// process ended mid-answer) stays open in the ledger; once the Daemon knows
+// the session has no run in flight, the turn settles from the later of its
+// last completed response and when this process first saw the session idle,
+// so that a response the ledger has yet to read as completed is not cut off.
+// Without that knowledge (Provider down or not reconciled since it or the
+// Daemon started, a run in flight) the turn waits. remember keeps the first
+// sightings (collect); owed only looks.
+func (t *telemetry) released(turns []telemetryTurn, now time.Time, remember bool) map[[2]string]int64 {
+	open := map[[2]string]bool{}
+	asked := map[string]bool{}
+	var sessions []string
+	for _, turn := range turns {
+		if turn.complete {
+			continue
+		}
+		if !asked[turn.Session] {
+			asked[turn.Session] = true
+			sessions = append(sessions, turn.Session)
+		}
+		open[[2]string{turn.Session, turn.Turn}] = true
+	}
+	idle := map[string]bool{}
+	if len(sessions) > 0 && t.idle != nil {
+		// No lock of the exporter is held: this takes State.mu.
+		idle = t.idle(sessions)
+	}
+	released := map[[2]string]int64{}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := map[[2]string]int64{}
+	for key := range open {
+		if !idle[key[0]] {
+			continue
+		}
+		at := t.idleSince[key]
+		if at == 0 {
+			at = now.UnixMilli()
+		}
+		released[key], seen[key] = at, at
+	}
+	if remember {
+		// A turn seen not idle, or no longer open, starts over.
+		t.idleSince = seen
+	}
+	return released
 }
 
 // toolsOwed lists queued tool calls that ended since the export was turned
