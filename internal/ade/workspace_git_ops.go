@@ -647,11 +647,13 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The diff the patch was cut from names paths from the Workspace's
-	// folder, and Git reads a patch's paths from the top of the repository:
-	// in a sub-folder Workspace it would pass over every one of them and
-	// report success. The folder is put back in front.
+	// folder, and Git reads the paths of a patch with "diff --git" headers
+	// from the top of the repository: in a sub-folder Workspace it would
+	// pass over every one of them and report success. The folder is put
+	// back in front. A patch without those headers Git reads from the
+	// folder it runs in already.
 	apply := []string{"apply"}
-	if g.prefix != "" {
+	if g.prefix != "" && gitHeaderPatch(patch) {
 		apply = append(apply, "--directory="+g.prefix)
 	}
 	if in.Action != "unstage" {
@@ -685,6 +687,14 @@ func (s *State) gitHunk(w http.ResponseWriter, r *http.Request) {
 		s.emitWorkspaceChanged(workspace.ID, "git")
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// gitHeaderPatch reports whether the patch names a file with a "diff --git"
+// line, which is how Git tells its own format from a plain unified diff. The
+// lines of a hunk start with a space, a sign or a backslash, so such a line
+// is a header.
+func gitHeaderPatch(patch string) bool {
+	return strings.HasPrefix(patch, "diff --git ") || strings.Contains(patch, "\ndiff --git ")
 }
 
 // patchPaths returns the paths, relative to the Workspace, that the patch
