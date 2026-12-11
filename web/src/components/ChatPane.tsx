@@ -138,6 +138,16 @@ const HISTORY_RETRY_MS = 1500;
 const HISTORY_RETRY_MAX_MS = 30000;
 const EMPTY_ATTENTION: AttentionItem[] = [];
 
+/** Key handling of the session title input; Enter submits the form natively. */
+export function titleKeyDown(
+  e: { key: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void },
+  stopRename: () => void,
+) {
+  // Committing an IME syllable must not submit the form with half a title.
+  if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
+  else if (e.key === "Escape") stopRename();
+}
+
 export function ChatPane({
   session,
   parent,
@@ -1148,11 +1158,7 @@ export function ChatPane({
               <input
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  // Committing an IME syllable must not submit the form with half a title.
-                  if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
-                  else if (e.key === "Escape") stopRename();
-                }}
+                onKeyDown={(e) => titleKeyDown(e, stopRename)}
                 onBlur={(e) => {
                   if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) stopRename();
                 }}

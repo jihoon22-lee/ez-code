@@ -69,6 +69,11 @@ type SidebarRow =
     }
   | { kind: "empty"; key: string };
 
+/** The Enter that commits an IME syllable must not submit half a name. */
+export function renameKeyDown(e: { key: string; isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void }) {
+  if (e.key === "Enter" && isImeEnter(e)) e.preventDefault();
+}
+
 export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
@@ -567,8 +572,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           <Input
             value={renameText}
             onChange={(e) => setRenameText(e.target.value)}
-            // The Enter that commits an IME syllable must not submit half a name.
-            onKeyDown={(e) => { if (e.key === "Enter" && isImeEnter(e)) e.preventDefault(); }}
+            onKeyDown={renameKeyDown}
             placeholder="새 세션 이름"
             autoFocus
           />

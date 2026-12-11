@@ -9,6 +9,8 @@ the session. For each pinned version:
 - a schedule for an existing session, due in a few seconds, reaches the
   session through the prompt queue (its receipt is the run's ID), and the run
   ends;
+- the run's turn has a Git checkpoint, as one sent by hand has (the harness
+  workspaces are Git repositories);
 - a schedule that opens a new session does so and its prompt runs there;
 - a schedule that is off does not run;
 - 지금 실행 queues one run and leaves the due time as it was.
@@ -238,6 +240,12 @@ def check_existing_session(ctx, provider):
     # It went through the queue: the receipt is under the run's ID.
     receipt = api(session_path(key) + "/prompt-receipts/" + run_id(sc["id"], due))
     assert receipt["status"] == "accepted", receipt
+    # Its turn was checkpointed like a prompt sent by hand: one checkpoint,
+    # for the message the receipt names, labelled with the start of the prompt.
+    listed = api(session_path(key) + "/checkpoints")["checkpoints"]
+    turn = [c for c in listed if c["messageId"] == receipt["messageID"]]
+    assert receipt["messageID"] and len(turn) == 1, (version, receipt, listed)
+    assert turn[0]["session"] == key and turn[0]["label"].startswith(f"{MARKER} {mark}") and not turn[0].get("unavailable"), turn
     ctx.sessions[provider["id"]] = key
     print(f"{version}: an existing-session schedule ran once through the queue (receipt accepted, run succeeded, schedule done)", flush=True)
 
@@ -422,6 +430,15 @@ def check_unregister_and_delete(ctx):
     print("delete: every schedule removed; deleting again answers 404", flush=True)
 
 
+def git_workspace(directory):
+    """Make a fixture workspace a Git repository with one commit, so a turn
+    in it gets a checkpoint, as in a user's project."""
+    env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    commit = ("-c", "user.name=fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "fixture")
+    for words in (("init", "-q", "-b", "main"), ("add", "--", "fixture.txt"), commit):
+        subprocess.run(["git", *words], env=env, cwd=directory, check=True)
+
+
 def run(fixture):
     features = api("/ipc")["features"]
     assert "schedule-v1" in features, features
@@ -432,7 +449,9 @@ def run(fixture):
     print(f"Daemon time zone {listing['timezone'] or '(unnamed)'}, offset {listing['offset']} min", flush=True)
     ctx = SimpleNamespace(fixture=fixture, providers=providers, projects={}, sessions={}, created=[], offset=listing["offset"])
     for provider in providers:
-        ctx.projects[provider["id"]] = api("/api/projects", {"directory": str(ROOT / f"attention-{provider['id']}")})
+        workspace = ROOT / f"attention-{provider['id']}"
+        git_workspace(workspace)
+        ctx.projects[provider["id"]] = api("/api/projects", {"directory": str(workspace)})
         check_existing_session(ctx, provider)
         check_new_session(ctx, provider)
         check_off(ctx, provider)

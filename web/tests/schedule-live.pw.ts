@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
@@ -280,5 +280,77 @@ test.describe("예약", () => {
     await expect(page.getByText("예약이 없습니다", { exact: true })).toBeVisible({ timeout: 15_000 });
     const left = (await (await page.request.get(`${base}/api/schedules`)).json()) as { schedules: unknown[] };
     expect(left.schedules).toEqual([]);
+
+    // The edit dialog for a schedule whose Provider is not online. No Provider is stopped here:
+    // the list answer gets one more schedule, naming a Provider the Daemon does not run, and
+    // nothing is saved, so the Daemon still holds no schedules.
+    const orphanName = "Provider 없는 예약";
+    const orphan = {
+      id: "sch_00000000deadbeef",
+      project: first.project,
+      workspace: first.workspace,
+      session: "",
+      provider: "retired-provider",
+      agent: "build",
+      model: "retired/model",
+      title: orphanName,
+      text: "화면 확인용 예약",
+      repeat: "daily",
+      days: 0,
+      minute: 12 * 60,
+      at: 0,
+      enabled: false,
+      next: 0,
+      created: 1,
+      updated: 1,
+      lastAt: 0,
+      lastStatus: "",
+      lastDetail: "",
+      lastSession: "",
+    };
+    const withOrphan = async (route: Route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      const body = (await res.json()) as { schedules: unknown[] };
+      return route.fulfill({ response: res, json: { ...body, schedules: [...body.schedules, orphan] } });
+    };
+    const isList = (url: URL) => url.pathname === "/api/schedules";
+    await page.route(isList, withOrphan);
+    try {
+      for (const [size, label] of [
+        [{ width: 1440, height: 900 }, "desktop"],
+        [{ width: 390, height: 844 }, "mobile"],
+      ] as const) {
+        await page.setViewportSize(size);
+        await page.getByRole("button", { name: "새로고침", exact: true }).click();
+        await expect(card(orphanName)).toBeVisible({ timeout: 15_000 });
+        await card(orphanName).getByRole("button", { name: "편집", exact: true }).click();
+        const stale = page.getByRole("dialog", { name: "예약 편집" });
+        await expect(stale).toBeVisible();
+        const provider = stale.getByRole("combobox", { name: "Provider 선택" });
+        await expect(provider).toHaveValue("retired-provider");
+        await expect(provider.locator("option:checked")).toHaveText("retired-provider (지금 사용할 수 없음)");
+        await expect(stale.getByRole("combobox", { name: "모델 선택" })).toHaveValue("retired/model");
+        await expect(stale.getByRole("combobox", { name: "에이전트 모드 선택" })).toHaveValue("build");
+        const note = stale.getByRole("note");
+        await expect(note).toContainText("이 예약의 Provider가 지금 실행 중이 아닙니다");
+        await withinScreen(page, stale, "the dialog");
+        await withinWidth(page, note, "the notice");
+        if (label === "mobile") {
+          const sideways = await stale.evaluate((node) => document.documentElement.scrollWidth - window.innerWidth + Math.max(0, node.scrollWidth - node.clientWidth));
+          expect(sideways, "nothing scrolls sideways in the dialog").toBeLessThanOrEqual(0);
+        }
+        await shot(page, `schedule-edit-unavailable-${label}`);
+        // The notice makes the dialog taller than a phone screen: its buttons are reached by scrolling it.
+        const save = stale.getByRole("button", { name: "저장", exact: true });
+        await save.scrollIntoViewIfNeeded();
+        await expect(save).toBeInViewport({ ratio: 1 });
+        await save.click({ trial: true });
+        await stale.getByRole("button", { name: "취소", exact: true }).click();
+        await expect(stale).toHaveCount(0);
+      }
+    } finally {
+      await page.unroute(isList, withOrphan);
+    }
   });
 });

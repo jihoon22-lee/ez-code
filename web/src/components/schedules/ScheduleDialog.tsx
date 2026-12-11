@@ -52,6 +52,50 @@ export function settleChoices(form: ScheduleForm, providers: readonly Provider[]
   return next;
 }
 
+export interface Unavailable {
+  provider: boolean;
+  model: boolean;
+  agent: boolean;
+}
+
+/**
+ * Like settleChoices, but when `stored` (the schedule being edited) names a
+ * Provider, model or agent the user has not changed, that value is kept as it
+ * is even if it is not online or not listed; `unavailable` says which ones.
+ */
+export function settleEdit(
+  form: ScheduleForm,
+  providers: readonly Provider[],
+  projects: readonly Project[],
+  stored?: ScheduleForm,
+): { shown: ScheduleForm; unavailable: Unavailable } {
+  const shown = settleChoices(form, providers, projects);
+  const none = { provider: false, model: false, agent: false };
+  if (!stored || stored.target !== "new" || !stored.provider || form.provider !== stored.provider) return { shown, unavailable: none };
+  shown.provider = stored.provider;
+  const online = providers.find((p) => p.id === stored.provider);
+  if (form.model === stored.model) shown.model = stored.model;
+  if (form.agent === stored.agent) shown.agent = stored.agent;
+  return {
+    shown,
+    unavailable: {
+      provider: !online,
+      model: Boolean(shown.model) && form.model === stored.model && !online?.models.includes(shown.model),
+      agent: Boolean(shown.agent) && form.agent === stored.agent && !online?.agents.includes(shown.agent),
+    },
+  };
+}
+
+const GONE = " (지금 사용할 수 없음)";
+
+export function unavailableNotes(u: Unavailable): string[] {
+  if (u.provider) return ["이 예약의 Provider가 지금 실행 중이 아닙니다. 그대로 저장하면 Provider·모델·에이전트 설정은 바뀌지 않습니다."];
+  const notes: string[] = [];
+  if (u.model) notes.push("이 예약의 모델이 Provider의 목록에 더 이상 없습니다. 그대로 저장하면 모델 설정은 바뀌지 않습니다.");
+  if (u.agent) notes.push("이 예약의 에이전트 모드가 Provider의 목록에 더 이상 없습니다. 그대로 저장하면 에이전트 설정은 바뀌지 않습니다.");
+  return notes;
+}
+
 export function ScheduleDialog({
   open,
   onOpenChange,
@@ -92,7 +136,11 @@ export function ScheduleDialog({
   }, [open, initial]);
 
   const choices = useMemo(() => schedulableSessions(sessions), [sessions]);
-  const shown = form.target === "new" ? settleChoices(form, providers, projects) : form;
+  // Editing keeps the stored Provider, model and agent until the user changes them.
+  const settled = form.target === "new" ? settleEdit(form, providers, projects, editing ? initial : undefined) : undefined;
+  const shown = settled?.shown ?? form;
+  const gone = settled?.unavailable ?? { provider: false, model: false, agent: false };
+  const notes = unavailableNotes(gone);
   const project = projects.find((p) => p.id === shown.project);
   const provider = providers.find((p) => p.id === shown.provider);
   const set = (patch: Partial<ScheduleForm>) => setForm((f) => ({ ...f, ...patch }));
@@ -173,7 +221,7 @@ export function ScheduleDialog({
                 </option>
               ))}
             </Select>
-          ) : providers.length === 0 ? (
+          ) : providers.length === 0 && !gone.provider ? (
             <p className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
               실행 중인 Provider가 없어 모델과 Agent 모드를 고를 수 없습니다. Provider를 시작한 뒤 다시 여세요.
             </p>
@@ -194,6 +242,7 @@ export function ScheduleDialog({
                 ))}
               </Select>
               <Select aria-label="Provider 선택" value={shown.provider} onChange={(e) => set({ provider: e.target.value })} disabled={busy}>
+                {gone.provider && <option value={shown.provider}>{shown.provider + GONE}</option>}
                 {providers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -201,6 +250,7 @@ export function ScheduleDialog({
                 ))}
               </Select>
               <Select aria-label="모델 선택" value={shown.model} onChange={(e) => set({ model: e.target.value })} disabled={busy}>
+                {gone.model && <option value={shown.model}>{shown.model + GONE}</option>}
                 {(provider?.models ?? []).map((m) => (
                   <option key={m} value={m}>
                     {m}
@@ -208,12 +258,20 @@ export function ScheduleDialog({
                 ))}
               </Select>
               <Select aria-label="에이전트 모드 선택" value={shown.agent} onChange={(e) => set({ agent: e.target.value })} disabled={busy}>
+                {gone.agent && <option value={shown.agent}>{shown.agent + GONE}</option>}
                 {(provider?.agents ?? []).map((a) => (
                   <option key={a} value={a}>
                     {a}
                   </option>
                 ))}
               </Select>
+              {notes.length > 0 && (
+                <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words sm:col-span-2">
+                  {notes.map((n) => (
+                    <p key={n}>{n}</p>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </fieldset>

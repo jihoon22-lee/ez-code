@@ -504,6 +504,27 @@ func TestScheduleAPIValidation(t *testing.T) {
 	if w := f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"minute": 10 * 60}); w.Code != 200 {
 		t.Fatalf("a time edit while the Provider is away = %d %s", w.Code, w.Body)
 	}
+	// The edit dialog sends every field. With the target as it is stored the
+	// edit is taken while the Provider is stopped, and once the Provider no
+	// longer lists the stored model or agent; the stored target stays.
+	before := f.row(t, sc.ID)
+	f.lifecycle("stopped")
+	if w := f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, newSessionSchedule(obj{"minute": 11 * 60, "text": "고친 메시지"})); w.Code != 200 {
+		t.Fatalf("a full edit with the stored target while the Provider is stopped = %d %s", w.Code, w.Body)
+	}
+	f.lifecycle("running")
+	f.p.catalog.Store(&nativeCatalog{agents: []string{"plan"}, listedAgents: []string{"plan"}, models: []string{"demo/other"}})
+	if w := f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, newSessionSchedule(obj{"minute": 12 * 60, "text": "고친 메시지"})); w.Code != 200 {
+		t.Fatalf("a full edit with the stored target the Provider no longer lists = %d %s", w.Code, w.Body)
+	}
+	if got := f.row(t, sc.ID); got.Provider != before.Provider || got.Model != before.Model || got.Agent != before.Agent || got.Minute != 12*60 || got.Text != "고친 메시지" {
+		t.Fatalf("after the edits %+v, target before %+v", got, before)
+	}
+	// A target that does change is checked against what the Provider lists.
+	if w := f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, newSessionSchedule(obj{"model": "demo/gone"})); w.Code == 200 {
+		t.Fatalf("a model the Provider does not list was taken: %s", w.Body)
+	}
+	f.p.catalog.Store(&nativeCatalog{})
 	// Turning a once schedule back on needs a time ahead.
 	once := f.create(t, sessionSchedule(obj{"repeat": "once", "at": seoul(t, f, 11, 9, 0, 0).UnixMilli()}))
 	f.call(t, http.MethodPatch, "/api/schedules/"+once.ID, obj{"enabled": false})
@@ -1238,5 +1259,154 @@ func TestReleaseAdmissionEnterRecordsActivityAndHonoursTheHold(t *testing.T) {
 	a.holder = strings.Repeat("cd", 32)
 	if _, err := a.enter(context.Background()); err != errUpdateHeld || stored() != 1 || !a.held() {
 		t.Fatalf("enter while held = %v, watermark %d", err, stored())
+	}
+}
+
+// gitWorkspace makes the fixture's workspace a Git repository with one commit,
+// as a checkpoint needs.
+func (f *scheduleFixture) gitWorkspace(t *testing.T) {
+	t.Helper()
+	t.Setenv("EZ_CODE_INSTANCE_ROOT", t.TempDir())
+	if err := os.WriteFile(filepath.Join(f.dir, "app.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@local", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@local"}
+	for _, args := range [][]string{{"init", "-b", "main"}, {"add", "-A"}, {"commit", "-m", "initial"}} {
+		if _, err := gitCommand(t.Context(), f.dir, 64<<10, env, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+}
+
+// checkpointsOf is what the session has stored for the turn of one message.
+func (f *scheduleFixture) checkpointsOf(t *testing.T, message string) []SessionCheckpoint {
+	t.Helper()
+	rows, err := f.db.Query("SELECT id,session,project,workspace,message_id,label,tree_oid FROM session_checkpoints WHERE message_id=?", message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []SessionCheckpoint
+	for rows.Next() {
+		var cp SessionCheckpoint
+		if err := rows.Scan(&cp.ID, &cp.Session, &cp.Project, &cp.Workspace, &cp.MessageID, &cp.Label, &cp.TreeOID); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, cp)
+	}
+	return out
+}
+
+// receiptMessage is the message a request's receipt names.
+func (f *scheduleFixture) receiptMessage(t *testing.T, id string) string {
+	t.Helper()
+	var message string
+	if err := f.db.QueryRow("SELECT message_id FROM prompt_receipts WHERE request_id=?", id).Scan(&message); err != nil || message == "" {
+		t.Fatalf("receipt of %s: %q, %v", id, message, err)
+	}
+	return message
+}
+
+// A scheduled prompt is sent through the same path as one typed by hand, so
+// its turn is checkpointed the same way: one row for the message the receipt
+// names, in the session's workspace, labelled with the prompt.
+func TestScheduledPromptRecordsOneTurnCheckpointLikeAManualPrompt(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.gitWorkspace(t)
+	f.s.checkpointRoutes(f.mux)
+
+	// The manual prompt first, as the yardstick.
+	manual := queueID(0)
+	f.insert(t, manual, "waiting")
+	f.drain(t, manual)
+	f.drain(t, manual)
+	f.turnEnds()
+	manualMessage := f.receiptMessage(t, manual)
+	want := f.checkpointsOf(t, manualMessage)
+	if len(want) != 1 || want[0].Label != "다음 단계를 진행해" || len(want[0].TreeOID) != 40 {
+		t.Fatalf("the manual prompt's checkpoint: %+v", want)
+	}
+
+	sc := f.create(t, sessionSchedule(nil))
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	id := scheduleRunID(sc.ID, sc.Next)
+	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != id {
+		t.Fatalf("queue = %+v", rows)
+	}
+	f.drain(t, id)
+	f.drain(t, id)
+	if f.native.sent() != 2 || len(f.queueRows(t)) != 0 {
+		t.Fatalf("Native writes %d, queue %+v", f.native.sent(), f.queueRows(t))
+	}
+	message := f.receiptMessage(t, id)
+	got := f.checkpointsOf(t, message)
+	if len(got) != 1 {
+		t.Fatalf("the scheduled turn has %d checkpoints, want 1: %+v", len(got), got)
+	}
+	cp := got[0]
+	if cp.Session != want[0].Session || cp.Project != want[0].Project || cp.Workspace != want[0].Workspace ||
+		cp.Label != scheduleText || len(cp.TreeOID) != 40 || cp.MessageID != message || cp.MessageID == manualMessage {
+		t.Fatalf("scheduled checkpoint %+v, manual %+v", cp, want[0])
+	}
+
+	// The API a client reads lists both turns for the session.
+	w := f.call(t, http.MethodGet, "/api/sessions/"+f.queueFixture.row.Key+"/checkpoints", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("checkpoints = %d: %s", w.Code, w.Body)
+	}
+	var answer struct {
+		Checkpoints []SessionCheckpoint `json:"checkpoints"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	listed := answer.Checkpoints
+	var found bool
+	for _, l := range listed {
+		found = found || (l.ID == cp.ID && l.MessageID == message && l.Unavailable == "")
+	}
+	if len(listed) != 2 || !found {
+		t.Fatalf("listed %+v, want both turns including %s", listed, cp.ID)
+	}
+}
+
+// The update check counts a scheduled prompt waiting in the queue like one
+// typed by hand: same reason, naming the session and its rows. Once the queue
+// has sent it, it is not a reason any more.
+func TestUpdateReadinessBlocksOnAScheduledPromptInTheQueueLikeAManualOne(t *testing.T) {
+	f := newScheduleFixture(t)
+	manual := queueID(0)
+	f.insert(t, manual, "waiting")
+	manualLines := queueBlockerLines(readinessBlockers(t, f.s))
+	if _, err := f.db.Exec("DELETE FROM prompt_queue WHERE id=?", manual); err != nil {
+		t.Fatal(err)
+	}
+	if len(manualLines) != 1 || !strings.Contains(manualLines[0], "대기 프롬프트 1개") {
+		t.Fatalf("a manual prompt: %v", manualLines)
+	}
+
+	sc := f.create(t, sessionSchedule(nil))
+	if lines := queueBlockerLines(readinessBlockers(t, f.s)); len(lines) != 0 {
+		t.Fatalf("a schedule not yet due blocks: %v", lines)
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	id := scheduleRunID(sc.ID, sc.Next)
+	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != id || rows[0].State != "waiting" {
+		t.Fatalf("queue = %+v", rows)
+	}
+	lines := queueBlockerLines(readinessBlockers(t, f.s))
+	if len(lines) != 1 || lines[0] != manualLines[0] {
+		t.Fatalf("a scheduled prompt: %v, a manual one: %v", lines, manualLines)
+	}
+
+	f.drain(t, id)
+	f.drain(t, id)
+	if len(f.queueRows(t)) != 0 {
+		t.Fatalf("queue = %+v", f.queueRows(t))
+	}
+	if lines := queueBlockerLines(readinessBlockers(t, f.s)); len(lines) != 0 {
+		t.Fatalf("after it was sent: %v", lines)
 	}
 }

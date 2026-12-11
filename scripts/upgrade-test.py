@@ -513,8 +513,12 @@ def main():
             {"enabled": True, "endpoint": endpoint, "headers": [{"name": "Authorization", "value": authorization}]},
             method="PUT",
         )
-        for path in paths.values():
+        by_candidate = {}
+        for key, path in paths.items():
             prompt(path, "Exported by the candidate.")
+            turn = [row["id"] for row in api(path + "/checkpoints")["checkpoints"] if row["label"] == "Exported by the candidate."]
+            assert len(turn) == 1, (key, turn)
+            by_candidate[key] = turn[0]
         wait_until(
             lambda: len(collector.ids) >= len(paths) and exported(),
             timeout=60,
@@ -606,6 +610,19 @@ def main():
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")
         assert "parent_message" in [row[1] for row in ledger("PRAGMA table_info(usage_ledger)")]
+        # The published release lists and restores a checkpoint the candidate
+        # recorded: where the candidate keeps it is where the published
+        # release looks.
+        for key, path in paths.items():
+            listed = {row["id"]: row for row in api(path + "/checkpoints")["checkpoints"]}
+            assert by_candidate[key] in listed and not listed[by_candidate[key]].get("unavailable"), (key, listed)
+            note.write_text("changed by hand under the published release\n")
+            restored = api(path + f"/checkpoints/{by_candidate[key]}/restore", {})
+            assert restored["ok"] and restored["undo"], restored
+            assert note.read_text() == "written before the upgrade\n"
+            assert api(path + f"/checkpoints/{restored['undo']}/restore", {})["ok"]
+            assert note.read_text() == "changed by hand under the published release\n"
+            note.write_text("written before the upgrade\n")
         for path in paths.values():
             prompt(path, "Recorded by the published release on the candidate's data.")
         wait_until(
@@ -702,7 +719,8 @@ def main():
         print(
             f"{new} -> {old} -> {new} without a restore: the published release ran on the "
             "candidate's ledger column, export records, settings, set-aside log, "
-            "diagnostics bundle, notification devices, scheduled prompt and A2A token; the "
+            "diagnostics bundle, notification devices, scheduled prompt and A2A token, and "
+            "restored a checkpoint the candidate recorded; the "
             "candidate sent only what it had not sent, notified the same browser again and "
             "kept the schedule and the token",
             flush=True,
