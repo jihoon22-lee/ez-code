@@ -29,6 +29,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
+import unused_root  # noqa: F401  Before the launcher is loaded.
 import instance
 import release
 

@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
+import unused_root  # noqa: F401  Before the launcher is loaded.
 import release
 
 scope = runpy.run_path(str(Path(__file__).with_name("dev")))["start"].__globals__
