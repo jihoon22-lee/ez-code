@@ -1272,3 +1272,19 @@ Daemon의 전송이 답 없이 끝나면 영수증이 `uncertain`으로 끝없�
 - 로컬에는 Playwright WebKit이 없어 `experience` 묶음의 입력 보존 시나리오(WebKit)는 CI에서만 실행했다.
 - Phase 9~11의 화면 스크린샷은 CI 산출물(`native-review`, `schedule-review`)로 남겼고, 이번 릴리스는 사용자의 화면 검토를 기다리지 않고 다음 단계로 진행했다(개발 지침의 "검토 후 다음 단계"와 다른 점이다).
 - 실제 모델, 실제 푸시 서비스와 기기, 실제 OpenTelemetry Collector, 실행 중인 인스턴스에 붙인 외부 A2A 클라이언트, 재부팅을 거친 systemd 유닛은 이번 릴리스에서도 검증하지 않았다.
+
+## v0.8.0 게시와 운영 교체
+
+`main`의 커밋 `06347ce`에서 push CI, 취약점 워크플로, 게시 없는 릴리스 워크플로 실행이 모두 성공한 것을 확인한 뒤 그 커밋에 `v0.8.0` 태그를 푸시했다. 게시 없는 실행이 만든 아카이브의 바이너리가 Go 1.27.5와 `golang.org/x/net` 0.64.0으로 빌드된 것도 태그 전에 확인했다. 릴리스 워크플로는 빌드·인계 확인·게시의 세 job이 모두 성공했다(게시 job이 따로 나뉜 뒤 첫 실행).
+
+| 항목 | 결과 |
+|---|---|
+| 게시된 아카이브 | 빈 디렉터리에 받아 `sha256sum -c SHA256SUMS` 통과(SHA-256 `f80db280…bd34d61e`). `gh attestation verify`가 통과했고, 증명은 이 저장소의 `release.yml`이 `refs/tags/v0.8.0`에서 만든 파일임을 가리킨다. `manifest.json`의 커밋이 태그의 것(`06347ce`)이고 `go version -m`이 go1.27.5와 `golang.org/x/net v0.64.0`을 보인다. |
+| 운영 인스턴스 교체 | 게시된 아카이브의 `scripts/dev`로 `check-idle`("Daemon 업데이트 가능") → `release stage` → Daemon 활성화 → Gateway 활성화 순으로 진행했다. 교체 전후로 Project 1개·세션 2개가 같다. 두 역할 모두 v0.8.0이고 이전 버전 v0.7.1로 `rollbackAvailable: true`다. 이전 Daemon·Gateway와 두 `opencode serve`는 끝났고 새 프로세스가 `releases/v0.8.0/ez-code`로 돈다. |
+| 교체 뒤 상태 | Daemon 소켓의 `/api/state`가 새 기능 토큰 11개(`health-v1`부터 `a2a-v1`까지)를 알리고, `/api/diagnostics`가 v0.8.0·go1.27.5와 사건 0건을, `/api/schedules`가 빈 목록과 `Asia/Seoul`·오프셋 540을 돌려준다. Gateway는 첫 문서에 200, 페어링 없는 API에 401로 답한다. `check-idle`이 다시 통과했고 `telemetry.json`·`push.json`은 없으며(둘 다 꺼짐) 크래시 기록은 비어 있다. |
+| 감시 유닛 | `supervisor-unit`의 출력을 읽어 본 뒤(`ExecStart`가 `<인스턴스 루트>/control/scripts/dev supervise`, 환경은 실행 중인 Daemon에서 가져옴) `~/.config/systemd/user/ez-code-supervisor.service`로 설치하고 `enable --now`했다. `run-intent.json`은 두 역할 모두 `running`, `supervisor.json`은 두 역할 `running`과 `daemonAnswers: true`이며, 유닛을 켠 뒤에도 역할의 PID는 그대로다. |
+| 다음 릴리스의 기준 | CI가 받는 이전 릴리스를 v0.8.0으로 올렸다. `scripts/upgrade-test.py`는 이전 릴리스가 하지 않는 일(실행 의도 기록, 사용량 내보내기, 푸시 알림, A2A)을 전제로 단언했으므로, 이전 릴리스의 Daemon이 알리는 기능과 그 `start`가 실행 의도를 남겼는지에 따라 기대를 나누었다. 단언을 지우지 않았다. 이전 릴리스가 그 일을 하면 "하지 않는다" 대신 "후보가 남긴 설정으로 한다"를 확인한다(자기가 기록한 사용량을 같은 수신기로 내보냄, 후보가 등록한 브라우저에 끝난 실행을 알림, 후보가 발급한 토큰으로 카드를 내줌, 자기 `stop`을 감시가 존중함). `scripts/release-smoke --previous-bundle`을 게시된 v0.8.0 아카이브와 게시된 v0.7.1 아카이브로 각각 실행해 둘 다 종료 코드 0이었다. |
+
+**운영 루트에 남았던 시험 기록.** 교체 전에 운영 루트에서 `run-intent.json`(두 역할 모두 `stopped`, 2026-12-10 22:20 KST)을 발견했다. 두 역할은 그 뒤로도 계속 돌고 있었고 v0.7.1은 이 파일을 쓰지도 읽지도 않는다. Phase 6(자가 복구) 개발 중 `scripts/supervisor-test.py`의 중간 버전이 `intend`를 인스턴스 루트를 바꿔 끼우기 전에 한 번 불렀고, 환경에 루트가 없어 기본 루트(운영 인스턴스)에 썼다. 시험은 곧 고쳐졌지만 파일은 남았다. 그대로 두면 `supervisor-unit`이 이 기록을 운영자의 뜻으로 보아 감시가 아무 역할도 다시 띄우지 않으므로, 내용을 적어 둔 뒤 교체 전에 그 파일 하나를 지웠다. 다시 생기지 않게, 제어 스크립트를 프로세스 안에서 불러 쓰는 시험 다섯 개(`access-mode`, `launcher-env`, `release-recover`, `supervisor`, `diagnose`)는 스크립트를 부르기 전에 `scripts/unused_root.py`를 불러, 환경에 인스턴스 루트가 없으면 빈 임시 디렉터리를 루트로 삼는다. `scripts/test-stack`은 이 다섯 시험에 빈 루트를 주고 끝난 뒤 비어 있지 않으면 실패한다. 바꿔 끼우기를 빠뜨린 `intend` 호출을 일부러 넣어, 혼자 실행하면 운영 루트가 아니라 임시 루트에 쓰이고 `test-stack`의 방식으로는 남은 파일이 드러나는 것을 확인했다.
+
+한계: 운영 인스턴스는 페어링 없이 볼 수 있는 범위(Daemon 소켓의 조회, 첫 문서 응답, `/proc`, 유닛 상태)만 확인했고 화면 조작과 실제 모델 호출은 하지 않았다. 감시 유닛은 재부팅을 거쳐 시험하지 않았고, 감시가 역할을 다시 띄우는 것은 운영 인스턴스에서 일으켜 보지 않았다(격리 인스턴스의 `upgrade-test.py`와 `recovery` 묶음이 확인한다). 롤백 대상인 v0.7.1 릴리스 디렉터리는 남겨 두었다. CI는 이제 v0.8.0에서 올리는 경로만 실행하므로, 이전 릴리스가 위의 일을 하지 않는 쪽의 단언(v0.7.1에서 직접 올리는 경로)은 이 기록의 로컬 실행이 마지막 검증이다. 소스에서 빌드하는 개발 환경은 Go 1.27.5가 필요하며 이 저장소의 개발 PC에서는 `GOTOOLCHAIN=auto`가 Go 모듈 캐시에 받아 두었다.
