@@ -26,11 +26,17 @@ var (
 	// process counts as hung after providerHangChecks failed checks in a row
 	// that also span providerHangAfter without any answer: a single slow
 	// answer, a long pause or a burst of load is not enough, and 30 s is the
-	// time a fresh process gets to answer its first check.
+	// time a fresh process gets to answer its first check. An event received
+	// from the process's stream is an answer too: a process that still sends
+	// events is working, however long its health check takes.
 	providerHealthEvery   = 5 * time.Second
 	providerHealthTimeout = 20 * time.Second
 	providerHangAfter     = 30 * time.Second
 	providerHangChecks    = 3
+	// Ending the process also ends the responses running on it, and a busy
+	// process answers late. While a session of the Provider is responding,
+	// the time without any answer that counts as a hang is this one.
+	providerHangBusyAfter = 3 * time.Minute
 )
 
 // restartDelay is the wait before an automatic restart that follows n
@@ -85,6 +91,19 @@ func (s *State) settledRunning(p *Provider) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.providers[p.ID] == p && c.lifecycle == "running"
+}
+
+// responding reports whether a session of p's Provider has a response or a
+// compaction running, as far as the Daemon has been told.
+func (s *State) responding(p *Provider) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, session := range s.sessions {
+		if session.Provider == p.ID && (executing(session.Status) || session.Compaction.State == "running") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *State) stoppedIntent(c Config) (bool, error) {

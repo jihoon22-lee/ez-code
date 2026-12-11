@@ -39,12 +39,13 @@ type restartHarness struct {
 // shortenRestartTimings replaces the package timings for one test and puts
 // them back after the harness has shut down (cleanups run last-in first-out).
 func shortenRestartTimings(t *testing.T, change func()) {
-	saved := []any{providerRestartDelay, providerRestartMaxDelay, providerRestartLimit, providerRestartWindow, providerHealthEvery, providerHealthTimeout, providerHangAfter, providerHangChecks}
+	saved := []any{providerRestartDelay, providerRestartMaxDelay, providerRestartLimit, providerRestartWindow, providerHealthEvery, providerHealthTimeout, providerHangAfter, providerHangChecks, providerHangBusyAfter}
 	t.Cleanup(func() {
 		providerRestartDelay, providerRestartMaxDelay = saved[0].(time.Duration), saved[1].(time.Duration)
 		providerRestartLimit, providerRestartWindow = saved[2].(int), saved[3].(time.Duration)
 		providerHealthEvery, providerHealthTimeout = saved[4].(time.Duration), saved[5].(time.Duration)
 		providerHangAfter, providerHangChecks = saved[6].(time.Duration), saved[7].(int)
+		providerHangBusyAfter = saved[8].(time.Duration)
 	})
 	change()
 }
@@ -628,10 +629,118 @@ func TestFailedChecksWithinTheGraceAreNotAHang(t *testing.T) {
 	}
 }
 
+// ended reports whether the process behind fd, a pidfd, ends within wait.
+func ended(t *testing.T, fd int, wait time.Duration) bool {
+	t.Helper()
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	deadline := time.Now().Add(wait)
+	for {
+		n, err := unix.Poll(fds, 50)
+		if err == nil && n == 1 {
+			return true
+		}
+		if err != nil && !errors.Is(err, unix.EINTR) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+}
+
+// A Provider whose health check does not answer but whose stream still
+// delivers events is at work, not hung. Once the events stop too, it is.
+func TestAProviderThatStillSendsEventsIsNotHung(t *testing.T) {
+	shortenRestartTimings(t, func() {
+		providerRestartDelay = 300 * time.Millisecond
+		providerHealthEvery = 30 * time.Millisecond
+		providerHealthTimeout = 100 * time.Millisecond
+		providerHangAfter = 400 * time.Millisecond
+		providerHangChecks = 2
+	})
+	h := newRestartHarness(t, nil, nil)
+	h.mark("events", true)
+	pid, _ := h.running()
+	h.waitFor("the event stream did not open", 10*time.Second, func(obj) bool {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		return h.s.health["native"].Stream
+	})
+	fd := testPIDFD(t, pid)
+	h.hang(pid)
+	// Several times the threshold, with every check failing.
+	if ended(t, fd, 2*time.Second) {
+		t.Fatalf("a Provider that still sends events was ended: %v", h.view()["lifecycle"])
+	}
+	if v := h.view(); v["pid"] != pid || v["lifecycle"] != "running" {
+		t.Fatalf("a Provider that still sends events was replaced: lifecycle=%v pid=%v", v["lifecycle"], v["pid"])
+	}
+	h.mark("events", false)
+	if !ended(t, fd, 10*time.Second) {
+		t.Fatalf("the Provider that went silent was not ended: %v", h.view()["lifecycle"])
+	}
+	if v := h.view(); v["lifecycle"] != "restarting" || !strings.Contains(v["error"].(string), "응답하지 않아") {
+		t.Fatalf("after ending the silent process: lifecycle=%v error=%q", v["lifecycle"], v["error"])
+	}
+}
+
+// While a response runs on the Provider, a silence that would end an idle
+// process does not end it; the longer threshold does. Another Provider's
+// response does not lengthen the wait.
+func TestAHangDuringAResponseTakesLongerToTell(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		session Session
+		patient bool
+	}{
+		{"a response on this Provider", Session{Key: "k", Provider: "native", Status: "running"}, true},
+		{"a retry on this Provider", Session{Key: "k", Provider: "native", Status: "retry"}, true},
+		{"a compaction on this Provider", Session{Key: "k", Provider: "native", Status: "idle", Compaction: SessionCompaction{State: "running"}}, true},
+		{"a response on another Provider", Session{Key: "k", Provider: "other", Status: "running"}, false},
+		{"a finished response", Session{Key: "k", Provider: "native", Status: "succeeded"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			shortenRestartTimings(t, func() {
+				providerRestartDelay = 300 * time.Millisecond
+				providerHealthEvery = 30 * time.Millisecond
+				providerHealthTimeout = 100 * time.Millisecond
+				providerHangAfter = 400 * time.Millisecond
+				providerHangBusyAfter = 3 * time.Second
+				providerHangChecks = 2
+			})
+			h := newRestartHarness(t, nil, nil)
+			pid, _ := h.running()
+			h.s.mu.Lock()
+			h.s.sessions[test.session.Key] = test.session
+			h.s.mu.Unlock()
+			fd := testPIDFD(t, pid)
+			h.hang(pid)
+			hung := time.Now()
+			early := ended(t, fd, 1800*time.Millisecond)
+			if early == test.patient {
+				t.Fatalf("ended within 1.8 s = %v, want %v", early, !test.patient)
+			}
+			if !test.patient {
+				return
+			}
+			if !ended(t, fd, 10*time.Second) {
+				t.Fatalf("the Provider that hung during a response was never ended: %v", h.view()["lifecycle"])
+			}
+			// The Daemon counts from the last answer, which is up to a
+			// check and its wait earlier than the mark was written.
+			if took, least := time.Since(hung), providerHangBusyAfter-providerHealthEvery-providerHealthTimeout; took < least {
+				t.Fatalf("ended after %s, before the %s a response is given", took, providerHangBusyAfter)
+			}
+		})
+	}
+}
+
 // TestProviderRestartFixture is the Native process of the tests above. It
 // answers just enough of the API for launch, and reads marker files in its
 // working directory: "crash" exits before serving, "hang" holding its PID
-// never answers the health check, "slow" answers it late.
+// never answers the health check, "slow" answers it late, "events" opens an
+// event stream that sends an event every 20 ms for as long as the file is
+// there.
 func TestProviderRestartFixture(t *testing.T) {
 	args := flag.Args()
 	if len(args) != 5 || args[0] != "serve" {
@@ -657,6 +766,19 @@ func TestProviderRestartFixture(t *testing.T) {
 			time.Sleep(150 * time.Millisecond)
 		}
 		_, _ = io.WriteString(w, `{"data":{"version":"2.4.3"}}`)
+	})
+	mux.HandleFunc("GET /api/event", func(w http.ResponseWriter, r *http.Request) {
+		if !exists("events") {
+			http.NotFound(w, r)
+			return
+		}
+		for n := 0; exists("events") && r.Context().Err() == nil; n++ {
+			_, _ = fmt.Fprintf(w, "data: {\"id\":\"e%d\",\"type\":\"server.heartbeat\"}\n\n", n)
+			w.(http.Flusher).Flush()
+			time.Sleep(20 * time.Millisecond)
+		}
+		// Left open and silent, as a stopped process leaves it.
+		<-r.Context().Done()
 	})
 	mux.HandleFunc("GET /api/model", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":[{"providerID":"demo","id":"demo","enabled":true}]}`)

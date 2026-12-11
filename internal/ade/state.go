@@ -696,6 +696,9 @@ type refreshQueue struct {
 	wake    chan struct{}
 	// hung tells monitor that the process stopped answering; nil disables it.
 	hung chan struct{}
+	// heard is when the last event arrived from the process's stream, in
+	// Unix nanoseconds: 0 before the first one.
+	heard atomic.Int64
 }
 
 func (q *refreshQueue) add(scope *Provider, health, resync bool) {
@@ -785,7 +788,8 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 	owed := 0
 	var retryAt time.Time
 	// A hang is told apart from a slow answer by both a run of failed
-	// checks and the time since the last answer (see providerHangAfter).
+	// checks and the time since the process last answered a check or sent
+	// an event (see providerHangAfter).
 	failed, answered := 0, time.Now()
 	for {
 		select {
@@ -814,10 +818,20 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 				failed, answered = 0, time.Now()
 			} else {
 				failed++
-				if queue.hung != nil && failed >= providerHangChecks && time.Since(answered) >= providerHangAfter && s.settledRunning(p) {
-					log.Printf("provider %s: no answer for %s, ending the process", p.ID, time.Since(answered).Round(time.Second))
-					queue.hung <- struct{}{}
-					return
+				if queue.hung != nil && failed >= providerHangChecks {
+					silent := time.Since(answered)
+					if heard := queue.heard.Load(); heard != 0 {
+						silent = min(silent, time.Since(time.Unix(0, heard)))
+					}
+					after := providerHangAfter
+					if after < providerHangBusyAfter && silent >= after && s.responding(p) {
+						after = providerHangBusyAfter
+					}
+					if silent >= after && s.settledRunning(p) {
+						log.Printf("provider %s: no answer for %s, ending the process", p.ID, silent.Round(time.Second))
+						queue.hung <- struct{}{}
+						return
+					}
 				}
 			}
 		}
@@ -981,6 +995,7 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
 				queue.add(nil, false, true)
 			}, func(e obj) {
+				queue.heard.Store(time.Now().UnixNano())
 				nativeFaults.Load().sample(p.ID, e)
 				select {
 				case ch <- e:
