@@ -37,4 +37,14 @@ describe("sameNameHints", () => {
   it("ignores a trailing slash", () => {
     expect(sameNameHints([p("1", "api", "/s/a/api/"), p("2", "api", "/s/b/api")]).get("1")).toBe("…/a");
   });
+
+  it("tells apart Projects renamed to the same name in one folder by their own folder", () => {
+    const hints = sameNameHints([p("1", "앱", "/srv/work/first"), p("2", "앱", "/srv/work/second")]);
+    expect(hints).toEqual(new Map([["1", "…/first"], ["2", "…/second"]]));
+  });
+
+  it("keeps the folder named like the Project when that folder is what differs", () => {
+    const hints = sameNameHints([p("1", "api", "/srv/work/api"), p("2", "api", "/srv/work/backend")]);
+    expect(hints).toEqual(new Map([["1", "…/api"], ["2", "…/backend"]]));
+  });
 });
