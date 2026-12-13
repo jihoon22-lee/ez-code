@@ -16,6 +16,7 @@ from instance import ISOLATED, ROOT, daemon_request, registered_providers, wait_
 from instance import daemon_json as api
 
 REPLY = "완료했습니다."
+UNDECLARED = set(json.loads((Path(__file__).resolve().parents[1] / "internal/ade/native_contract.json").read_text())["undeclared"])
 RUNNING = ("running", "busy", "retry", "queued")
 TERMINAL = ("succeeded", "failed", "interrupted")
 PROMPT_PATH = "^/api/session/[^/]+/prompt$"
@@ -547,6 +548,12 @@ def main():
         # 9. The Native event types this provider sent since the Daemon started.
         types = event_types(provider)
         print(f"{version} native event types: " + ", ".join(sorted(types)), flush=True)
+        # The Daemon still accepts event names no pinned schema declares
+        # (native_contract.json "undeclared"). A pinned binary that sent one
+        # would mean the schema summaries are not the whole of what it sends.
+        legacy = sorted(set(types) & UNDECLARED)
+        assert not legacy, f"{version} sent events its schema does not declare: {legacy}"
+        print(f"{version}: {len(types)} event types, none of the {len(UNDECLARED)} names kept for servers older than the pins", flush=True)
         target = os.environ.get("EZ_FAULT_EVENT_SAMPLES")
         if target:
             Path(target, f"native-events-{version}.json").write_text(

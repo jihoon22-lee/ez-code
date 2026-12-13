@@ -300,8 +300,10 @@ class Prompts:
             "edit": f"Use your write tool to create {journey_model.EDIT_FILE} containing exactly the word hello, then read it back and reply with one short sentence.",
             "parallel": f"Use your read tool to read {journey_model.PARALLEL_FILES[0]} and {journey_model.PARALLEL_FILES[1]} (both at once if you can), then reply with one short sentence.",
             "approval": f"Use your bash tool to run `{journey_model.APPROVAL_COMMAND}` and reply with one short sentence.",
-            "long": "Write the numbers from 1 to 2000, one per line, with no other text.",
-            "slow": "Write the numbers from 1 to 3000, one per line, with no other text.",
+            # A model may reach for its shell (`seq`) to count, and then the run
+            # waits for an approval these steps do not give.
+            "long": "Without using any tool, write the numbers from 1 to 2000 yourself, one per line, with no other text.",
+            "slow": "Without using any tool, write the numbers from 1 to 3000 yourself, one per line, with no other text.",
         }[scenario] + (f" ({nonce})" if scenario != "plain" else f" Reference {nonce}.")
 
 
