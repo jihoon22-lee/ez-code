@@ -41,6 +41,7 @@
     {"method": "GET", "path": "/api/shell"},
     {"method": "GET", "path": "/api/shell/{}"},
     {"method": "GET", "path": "/api/shell/{}/output"},
+    {"method": "GET", "path": "/api/experimental/session/{}/context/usage", "pins": ["2.5.1"], "note": "probed at run time; older versions do not serve it"},
     {"method": "GET", "path": "/api/experimental/job", "pins": ["2.4.3", "2.5.1"], "note": "probed at run time; 2.2.5 has no Job API"},
     {"method": "POST", "path": "/api/experimental/job/{}/cancel", "pins": ["2.4.3", "2.5.1"], "note": "probed at run time; 2.2.5 has no Job API"}
   ],

@@ -10,7 +10,9 @@ import { openPrivateBrowser } from "./private-browser";
 //
 // Runs only with EZ_CODE_TEST_JOURNEY=1 on the harness's isolated instance.
 // EZ_JOURNEY_LIVE is {"sessions": [{version, key, title, project, real,
-// prompts and mobile: {plain, reasoning, edit, approval}}]}, one set per size:
+// contextUsage, prompts and mobile: {plain, reasoning, edit, approval}}]},
+// one set per size (contextUsage: the Provider serves the session's context
+// window usage):
 // the prompts the harness's model answers (with a real model, `real` is true
 // and the reasoning block may be absent). With EZ_JOURNEY_SCREENSHOTS set,
 // desktop-*.png and mobile-*.png are saved there.
@@ -27,6 +29,7 @@ interface JourneySession {
   title: string;
   project: string;
   real: boolean;
+  contextUsage: boolean;
   prompts: { plain: string; reasoning: string; edit: string; approval: string };
   mobile: { plain: string; reasoning: string; edit: string; approval: string };
 }
@@ -196,12 +199,46 @@ async function terminal(page: Page, pane: Locator, s: JourneySession, size: Size
   await closeTools(page, pane, size);
 }
 
+/**
+ * The usage tool shows the session's context window where the Provider
+ * serves it (a bar of measured against limit, the compaction trigger, the
+ * largest parts), and nothing where it does not.
+ */
+async function contextUsage(page: Page, base: string, pane: Locator, s: JourneySession, size: Size) {
+  // What the Daemon answers. The panel may have asked already: the tools can
+  // open on the usage tab the last journey left selected.
+  const response = await page.request.get(`${base}/api/sessions/${encodeURIComponent(s.key)}/context-usage`);
+  expect(response.status()).toBe(s.contextUsage ? 200 : 409);
+  const panel = await openTools(page, size);
+  await panel.getByRole("tab", { name: "사용량", exact: true }).click();
+  const section = panel.locator("[data-context-usage]");
+  if (!s.contextUsage) {
+    await expect(panel.getByText("프로젝트 사용량", { exact: true })).toBeVisible();
+    await expect(section).toHaveCount(0);
+    await closeTools(page, pane, size);
+    return;
+  }
+  await expect(section).toBeVisible({ timeout: 30_000 });
+  await expect(section.getByRole("heading", { name: "컨텍스트 사용량" })).toBeVisible();
+  if (!s.real) {
+    // The fixture model reports 10 input tokens against its 200,000 limit and a trigger at 170,000.
+    await expect(section).toContainText("10 / 200K · <1%");
+    await expect(section.getByRole("meter")).toBeVisible();
+    await expect(section).toContainText("자동 압축 지점 170K");
+    await expect(section.getByRole("list", { name: "구성" }).getByRole("listitem")).toHaveCount(4);
+  }
+  await section.scrollIntoViewIfNeeded();
+  await shot(page, `${size}-${s.version}-context-usage.png`);
+  await closeTools(page, pane, size);
+}
+
 async function journey(page: Page, base: string, s: JourneySession, size: Size) {
   await page.setViewportSize(size === "mobile" ? MOBILE : DESKTOP);
   const pane = await openFromOverview(page, base, s, size);
   await conversation(page, base, pane, s, size, size === "mobile" ? s.mobile : s.prompts);
   await gitReview(page, pane, s, size);
   await terminal(page, pane, s, size);
+  await contextUsage(page, base, pane, s, size);
 }
 
 test.describe("사용자 여정", () => {

@@ -82,6 +82,7 @@ func readHeapAllocKiB() int64 {
 func (s *State) contextInspectorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{project}/usage", s.projectUsage)
 	mux.HandleFunc("GET /api/sessions/{key}/extensions", s.sessionExtensions)
+	mux.HandleFunc("GET /api/sessions/{key}/context-usage", s.sessionContextUsage)
 	mux.HandleFunc("GET /api/workspaces/{workspace}/extensions", s.workspaceExtensions)
 }
 

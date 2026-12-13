@@ -11,6 +11,7 @@ import { formatCompact, formatExact, isoDate } from "../../ui/charts/chart-math"
 import { Meter, Sparkline } from "../../ui/charts/Sparkline";
 import { Badge, Button } from "../../ui/primitives";
 import { useUsageData } from "../usage/use-usage-data";
+import { ContextUsageSection } from "./ContextUsageSection";
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -70,6 +71,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
   const [focused, setFocused] = useState<UsageSessionRow | null>(null);
   const [load, setLoad] = useState<ProjectUsageResponse | null>(null);
   const [loadBusy, setLoadBusy] = useState(false);
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     if (!stamp || !projectId) return;
@@ -135,12 +137,15 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
             onClick={() => {
               usage.reload();
               void loadData();
+              setRefresh((n) => n + 1);
             }}
           >
             <RefreshCw size={12} className={usage.loading || loadBusy ? "animate-spin" : ""} />
           </Button>
         </div>
       </div>
+
+      {focusedKey && <ContextUsageSection key={focusedKey} sessionKey={focusedKey} refresh={refresh} />}
 
       {usage.error && !summary ? (
         <p className="text-[12px] text-faint">

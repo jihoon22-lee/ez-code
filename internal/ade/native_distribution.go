@@ -274,6 +274,10 @@ func (p *Provider) nativeCapabilities() obj {
 		reasons["jobs"] = "이 OpenCode 버전에서는 백그라운드 Job API가 확인되지 않았습니다."
 		reasons["jobCancellation"] = reasons["jobs"]
 	}
+	contextUsage := p.contextUsage != nil && p.contextUsage.Load() == 1
+	if !contextUsage {
+		reasons["contextUsage"] = contextUsageReason(p)
+	}
 	speeds := p.choices().speeds
 	if len(speeds) == 0 {
 		reasons["modelSpeed"] = "속도 메타데이터를 보고한 모델이 없습니다."
@@ -305,5 +309,6 @@ func (p *Provider) nativeCapabilities() obj {
 		"readOnlyGitReview":    p.supportsReadOnlyReview(),
 		"compaction":           controls,
 		"backgroundTools":      controls,
+		"contextUsage":         contextUsage,
 	}
 }

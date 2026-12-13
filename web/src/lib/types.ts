@@ -45,6 +45,8 @@ export interface ProviderCapabilities {
   compaction?: boolean;
   /** Moving a run's blocking tool to the background (`POST …/background`); the reason in `reasons.backgroundTools`. */
   backgroundTools?: boolean;
+  /** A session's context window usage (`GET …/context-usage`); true once Native served it, the reason in `reasons.contextUsage`. */
+  contextUsage?: boolean;
   scopedReview?: {
     available: boolean;
     mode?: string;

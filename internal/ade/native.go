@@ -101,6 +101,7 @@ type Provider struct {
 	comparison      *schemaComparison
 	manageSessions  bool
 	jobSupport      *atomic.Int32
+	contextUsage    *atomic.Int32 // 0 not yet known, 1 served, -1 not served by this process
 	recovery        chan struct{}
 	refreshRequests chan *Provider
 	Config
@@ -210,7 +211,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		logs = newNativeLogBuffer()
 	}
 	p := &Provider{
-		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		Config: c, jobSupport: new(atomic.Int32), contextUsage: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		logs: logs, requests: &uncontractedRequests{},
 		client: &http.Client{
 			Transport:     nativeTransport(c.ID),
