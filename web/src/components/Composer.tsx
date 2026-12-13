@@ -47,6 +47,7 @@ import {
   type PromptPayload,
 } from "../store/pending-prompts";
 import { readMemory, subscribeMemory, writeMemory, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
+import { sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
@@ -578,19 +579,15 @@ export function Composer({
         baselineUserIds: transcriptUserIds?.() ?? [],
       });
       onSending?.();
-      try {
-        await submitPrompt(key, { session, epoch: provider.epoch, generation });
-      } catch (err) {
-        // Restore draft/attachments only if the user hasn't started typing a new message
-        if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+      // Restore draft/attachments only if the user hasn't started typing a new message
+      await sendTakenDraft(session.key, sentDraft, () => submitPrompt(key, { session, epoch: provider.epoch, generation }), () => {
         setAttachments((prev) => (prev.length === 0 ? pendingAttachments : prev));
         setReferences((prev) => (prev.length === 0 ? pendingRefs : prev));
         restoredRef.current = { key, draft: sentDraft, attachments: pendingAttachments, references: pendingRefs };
-        throw err;
-      }
+      });
       onSent?.();
     } catch (err) {
-      toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
+      toastSendFailure(err);
     } finally {
       setSubmitting(false);
     }
