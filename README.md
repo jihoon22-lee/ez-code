@@ -96,7 +96,7 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**v0.8.0 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.0에서 v0.8.1로 올릴 때는 Daemon·Gateway 사이의 계약(`ipcVersion` 1), 레지스트리 스키마, 기능 토큰이 같아 교체 순서에 새 제약이 없고, v0.8.0으로 롤백할 때 옮기거나 복원할 데이터가 없습니다(검증한 순서는 Daemon, Gateway입니다). systemd 사용자 유닛을 등록해 쓴다면 새 릴리스에서 `scripts/dev supervisor-unit`을 다시 실행하고 유닛을 다시 시작하세요. v0.8.0과 v0.8.1은 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0부터 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0 이후 버전을 다시 활성화하면 이어서 쓰입니다.
+**v0.8.0 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.0에서 v0.8.1로 올릴 때는 Daemon·Gateway 사이의 계약(`ipcVersion` 1), 레지스트리 스키마, 기능 토큰이 같아 교체 순서에 새 제약이 없고, v0.8.0으로 롤백할 때 옮기거나 복원할 데이터가 없습니다(검증한 순서는 Daemon, Gateway입니다). systemd 사용자 유닛을 등록해 쓴다면 새 릴리스에서 `scripts/dev supervisor-unit --write <유닛 파일>`을 한 번 실행하고 유닛을 다시 시작하세요(그 뒤의 전환은 사본과 유닛 파일을 스스로 맞춥니다. 아래 "로그, 자가 복구와 자동 시작" 참고). v0.8.0과 v0.8.1은 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0부터 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0 이후 버전을 다시 활성화하면 이어서 쓰입니다.
 
 ```sh
 ./scripts/dev check-idle
@@ -400,12 +400,20 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
-./scripts/dev supervisor-unit > ~/.config/systemd/user/ez-code-supervisor.service
+./scripts/dev supervisor-unit --write ~/.config/systemd/user/ez-code-supervisor.service
 systemctl --user daemon-reload
 systemctl --user enable --now ez-code-supervisor
 ```
 
-`supervisor-unit`은 선택된 릴리스가 v0.8.0 이상일 때만 실행됩니다. 제어 스크립트를 `<인스턴스 루트>/control/`에 복사하고 그 사본을 실행하는 유닛을 출력합니다. 유닛이 임시로 푼 릴리스 디렉터리나 브랜치가 바뀌는 체크아웃을 가리키지 않게 하기 위해서입니다. 실행 의도가 아직 기록되지 않았으면(이전 릴리스에서 올린 인스턴스) 지금 실행 중인 역할을 실행 의도로 기록합니다. 새 릴리스로 올린 뒤에는 같은 명령을 다시 실행해 사본을 갱신하고 `systemctl --user restart ez-code-supervisor`를 실행합니다. 유닛은 `KillMode=process`라서 감시를 멈추거나 다시 시작해도 Daemon·Gateway·Provider는 계속 실행됩니다.
+`supervisor-unit`은 선택된 릴리스가 v0.8.0 이상일 때만 실행됩니다. 제어 스크립트를 `<인스턴스 루트>/control/`에 복사하고 그 사본을 실행하는 유닛을 출력합니다. 유닛이 임시로 푼 릴리스 디렉터리나 브랜치가 바뀌는 체크아웃을 가리키지 않게 하기 위해서입니다. 실행 의도가 아직 기록되지 않았으면(이전 릴리스에서 올린 인스턴스) 지금 실행 중인 역할을 실행 의도로 기록합니다. `--write <파일>`은 유닛을 그 파일에 쓰고 `control/unit.json`에 기록합니다(`--write` 없이 실행하면 전처럼 출력만 합니다). 유닛은 `KillMode=process`라서 감시를 멈추거나 다시 시작해도 Daemon·Gateway·Provider는 계속 실행됩니다.
+
+**릴리스를 바꾼 뒤.** `release activate`와 `release rollback`이 성공하면 같은 명령이 이어서 세 가지를 맞춥니다. 실패해도 전환은 그대로이고 경고만 출력합니다.
+
+- `control/`의 제어 스크립트 사본을 전환을 실행한 프로그램의 것으로 바꿉니다. 그 프로그램이 사본이나 실행 중인 릴리스보다 오래된 버전이면 사본을 그대로 둡니다(새 제어 프로그램은 이전 릴리스를 감시할 수 있지만 반대는 아닙니다). 사본에서 실행 중인 감시는 다음 확인 때 같은 프로세스로 새 스크립트를 다시 실행하고, 다시 시작 횟수 제한을 이어 갑니다. Daemon·Gateway·Provider는 그대로 실행됩니다.
+- `--write`로 쓴 유닛 파일이 그대로면 새 프로그램의 내용으로 다시 쓰고, 내용이 바뀌었을 때 `systemctl --user daemon-reload`를 실행하라고 알립니다. 유닛의 환경 값은 `--write` 때 기록한 것을 쓰므로 전환을 실행한 셸의 환경이 섞이지 않습니다(환경을 바꾸려면 `--write`를 다시 실행). 손으로 고친 유닛 파일과 `--write`로 쓰지 않은 유닛 파일은 건드리지 않고 그 사실을 알립니다. ez-code는 `systemctl`을 실행하지 않습니다.
+- `releases/`에서 각 역할의 현재·이전 릴리스와 롤백 기록이 가리키는 릴리스가 아닌 디렉터리를 지우고 지운 이름을 출력합니다. `release stage`만 하고 활성화하지 않은 릴리스도 여기에 들어가므로, 나중에 쓰려면 다시 stage합니다. 끝나지 않은 전환이나 설치가 있으면 아무것도 지우지 않습니다.
+
+v0.8.x에서 처음 올릴 때는 실행 중인 감시가 이전 프로그램이라 스스로 새 스크립트로 넘어가지 못합니다. 한 번 `scripts/dev supervisor-unit --write <유닛 파일>`, `systemctl --user daemon-reload`, `systemctl --user restart ez-code-supervisor`를 실행합니다.
 
 감시가 다시 띄운 Daemon은 운영자의 셸이 아니라 유닛의 환경을 물려받습니다. `supervisor-unit`은 실행 중인 Daemon의 환경(Daemon이 없으면 명령을 실행한 셸의 환경)에서 `PATH`, `SHELL`, 로캘, `TZ`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `GH_CONFIG_DIR`, `CODEX_HOME`과 도구 경로 변수를 가져와 유닛에 적고, 어느 환경에서 가져왔는지 출력 첫 줄에 적습니다. systemd가 따로 해석하는 문자(`%`, `$`, 따옴표, 역슬래시)가 든 값은 적지 않습니다. 그 밖에 Daemon의 Git 작업이나 Provider가 필요로 하는 값(`SSH_AUTH_SOCK`, 프록시, Provider의 `allowEnv`에 적은 변수)은 `<인스턴스 루트>/supervisor.env`에 `이름=값` 형식으로 적고 소유자만 읽게 둡니다.
 
