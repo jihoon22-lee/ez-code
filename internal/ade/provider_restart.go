@@ -106,7 +106,13 @@ func (s *State) responding(p *Provider) bool {
 	return false
 }
 
-func (s *State) stoppedIntent(c Config) (bool, error) {
+func (s *State) stoppedIntent(control *providerControl) (bool, error) {
+	s.mu.Lock()
+	c, unsaved := control.config, control.unsavedIntent
+	s.mu.Unlock()
+	if unsaved != nil {
+		return *unsaved, nil
+	}
 	var stopped bool
 	err := s.registry.db.QueryRow("SELECT stopped FROM provider_intent WHERE id=? AND profile=?", c.ID, c.Profile).Scan(&stopped)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -124,7 +130,7 @@ func (s *State) planRestart(ctx context.Context, c *providerControl, gen uint64,
 	s.mu.Lock()
 	cfg := c.config
 	s.mu.Unlock()
-	stopped, err := s.stoppedIntent(cfg)
+	stopped, err := s.stoppedIntent(c)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c.restartGen != gen {
@@ -186,7 +192,7 @@ func (s *State) autoRestart(ctx context.Context, c *providerControl, gen uint64,
 	s.mu.Lock()
 	cfg := c.config
 	s.mu.Unlock()
-	stopped, err := s.stoppedIntent(cfg)
+	stopped, err := s.stoppedIntent(c)
 	s.mu.Lock()
 	if c.restartGen != gen || !c.autoRestart {
 		s.mu.Unlock()

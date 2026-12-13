@@ -25,6 +25,9 @@ type providerControl struct {
 	confirm   confirmation
 	invalid   string
 	logs      *nativeLogBuffer
+	// unsavedIntent is the user's last stop or start when the store did not
+	// take it (under State.mu). It decides until a later write succeeds.
+	unsavedIntent *bool
 	// lifecycle, problem and lastSeen are published under State.mu.
 	catalogError       bool
 	lifecycle, problem string
@@ -608,13 +611,23 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 		if r.Context().Err() != nil {
 			return
 		}
+		// A stop goes ahead when the store refuses either write: the
+		// summary stays marked for the next flush, the decision is held in
+		// memory, and the answer says so. Starting needs both saved.
+		unsaved := false
 		if err := s.persistProvider(id, true); err != nil {
-			http.Error(w, "세션 요약을 저장하지 못했습니다.", 500)
-			return
+			if action != "stop" {
+				http.Error(w, "세션 요약을 저장하지 못했습니다.", 500)
+				return
+			}
+			unsaved = true
 		}
-		if err := s.setStopped(c.config, action == "stop"); err != nil {
-			http.Error(w, "Provider 설정을 저장하지 못했습니다.", 500)
-			return
+		if err := s.recordIntent(c, action == "stop"); err != nil {
+			if action != "stop" {
+				http.Error(w, "Provider 설정을 저장하지 못했습니다.", 500)
+				return
+			}
+			unsaved = true
 		}
 		// Once before halt, so a waiting restart ends now, and once after it:
 		// a process that ended just before this action may have planned one
@@ -634,7 +647,12 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 			halt()
 			s.publish(c, inactiveProvider(p.Config), "stopped", "", Health{})
 			if err := s.persistProvider(id, true); err != nil {
-				http.Error(w, "Provider를 종료했지만 마지막 세션 요약을 저장하지 못했습니다.", 500)
+				unsaved = true
+			}
+			if unsaved {
+				message := "Provider를 종료했지만 저장소에 기록하지 못했습니다. 기록되기 전에 Daemon이 다시 시작되면 이 Provider도 다시 시작될 수 있습니다."
+				s.note("warn", "store.unsaved", diagEvent{Provider: id, Message: message})
+				writeJSON(w, obj{"lifecycle": "stopped", "unsaved": true, "message": message})
 				return
 			}
 			writeJSON(w, obj{"lifecycle": "stopped"})

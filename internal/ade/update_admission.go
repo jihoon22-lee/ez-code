@@ -20,6 +20,9 @@ type releaseAdmission struct {
 	watermark atomic.Int64
 	flushMu   sync.Mutex
 	persisted int64
+	// unsaved is told when a request was let through although the watermark
+	// that counts it could not be written.
+	unsaved func(error)
 }
 
 func openReleaseAdmission(db *sql.DB) (*releaseAdmission, error) {
@@ -85,8 +88,17 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 		if !volatileTerminalIO(next, r) {
 			a.watermark.Add(1)
 			if err := a.flushWatermark(r.Context()); err != nil {
-				http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
-				return
+				// A full or read-only store must not keep a user from
+				// stopping work. The request stays counted in memory, which
+				// is what an update compares while this Daemon runs, and is
+				// written with the next request the store accepts.
+				if !stopRequest(next, r) {
+					http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
+					return
+				}
+				if a.unsaved != nil {
+					a.unsaved(err)
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -191,13 +203,35 @@ func a2aLookup(next http.Handler, r *http.Request) bool {
 	return pattern == "POST /a2a/{project}"
 }
 
-func volatileTerminalIO(next http.Handler, r *http.Request) bool {
+// routePattern is the pattern the Daemon's routes match this request to.
+func routePattern(next http.Handler, r *http.Request) string {
 	mux, ok := next.(*http.ServeMux)
 	if !ok {
-		return false
+		return ""
 	}
 	_, pattern := mux.Handler(r)
-	switch pattern {
+	return pattern
+}
+
+// stopRequest reports the requests that are admitted even when the activity
+// watermark cannot be written: interrupting a session, cancelling its Job,
+// answering a request a run waits on, stopping a Provider and closing a
+// terminal. Starting or restarting a Provider is not one of them.
+func stopRequest(next http.Handler, r *http.Request) bool {
+	switch routePattern(next, r) {
+	case "POST /api/sessions/{key}/interrupt",
+		"POST /api/sessions/{key}/jobs/{job}/cancel",
+		"POST /api/sessions/{key}/attention/{kind}/{id}",
+		"DELETE /api/workspaces/{workspace}/terminals/{terminal}":
+		return true
+	case "POST /api/providers/{id}/{action}":
+		return strings.HasSuffix(r.URL.Path, "/stop")
+	}
+	return false
+}
+
+func volatileTerminalIO(next http.Handler, r *http.Request) bool {
+	switch routePattern(next, r) {
 	case "POST /api/workspaces/{workspace}/terminals/{terminal}/input",
 		"POST /api/workspaces/{workspace}/terminals/{terminal}/resize",
 		"PUT /api/events/subscription":

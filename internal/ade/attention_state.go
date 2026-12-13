@@ -130,6 +130,12 @@ func (s *State) clearReceipt(p *Provider, key attentionKey) error {
 	return err
 }
 
+func (s *State) receiptHeld(p *Provider, key attentionKey) (bool, error) {
+	var n int
+	err := s.registry.db.QueryRow("SELECT count(*) FROM attention_delivery WHERE provider=? AND profile=? AND session=? AND kind=? AND request=?", p.ID, p.Profile, key.Session, key.Kind, key.ID).Scan(&n)
+	return n > 0, err
+}
+
 func (s *State) claimReceipt(p *Provider, key attentionKey) (bool, error) {
 	result, err := s.registry.db.Exec("INSERT OR IGNORE INTO attention_delivery VALUES(?,?,?,?,?)", p.ID, p.Profile, key.Session, key.Kind, key.ID)
 	if err != nil {
@@ -304,8 +310,23 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 		return "pending", errors.New("요청 확인이 취소되었습니다.")
 	}
 	claimed, err := s.claimReceipt(p, key)
+	recorded := err == nil
 	if err != nil {
-		return "pending", errors.New("응답 전송 기록을 저장할 수 없습니다.")
+		// The store did not take the row (a full disk). It can still be
+		// read: an earlier Daemon's row means that answer's fate is unknown,
+		// as below. Without one the answer goes out unrecorded. Holding it
+		// back would leave the run waiting with no way to refuse it, and
+		// what the row guards against, a second send after a restart, is
+		// refused by Native once the request is answered.
+		var held bool
+		held, err = s.receiptHeld(p, key)
+		if err != nil {
+			return "pending", errors.New("응답 전송 기록을 확인할 수 없습니다.")
+		}
+		claimed = !held
+		if claimed {
+			s.note("warn", "store.unsaved", diagEvent{Provider: p.ID, Session: key.Session, Message: "저장소에 기록하지 못한 채 요청 응답을 보냈습니다."})
+		}
 	}
 	if !claimed {
 		return "uncertain", errors.New("이전 응답의 전달 여부를 확인 중입니다.")
@@ -318,7 +339,7 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	case http.StatusNotFound, http.StatusConflict, http.StatusGone:
 		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		if s.clearReceipt(p, key) == nil {
+		if !recorded || s.clearReceipt(p, key) == nil {
 			return "invalid", errors.New("Provider가 응답을 거절했습니다. 최신 요청 내용을 확인하세요.")
 		}
 	}

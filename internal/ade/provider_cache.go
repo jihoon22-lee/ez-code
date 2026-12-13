@@ -96,6 +96,25 @@ func (s *State) setStopped(c Config, stopped bool) error {
 	_, err := s.registry.db.Exec("INSERT INTO provider_intent VALUES(?,?,?) ON CONFLICT(id,profile) DO UPDATE SET stopped=excluded.stopped", c.ID, c.Profile, stopped)
 	return err
 }
+
+// recordIntent saves whether the user wants this Provider stopped. A
+// decision the store refused is kept on the control, where stoppedIntent
+// reads it first and flushProviderCache tries to save it again.
+func (s *State) recordIntent(c *providerControl, stopped bool) error {
+	s.mu.Lock()
+	cfg := c.config
+	s.mu.Unlock()
+	err := s.setStopped(cfg, stopped)
+	s.mu.Lock()
+	if err != nil {
+		c.unsavedIntent = &stopped
+	} else {
+		c.unsavedIntent = nil
+	}
+	s.mu.Unlock()
+	return err
+}
+
 func (s *State) persistProvider(id string, force bool) error {
 	s.cacheWrite.Lock()
 	defer s.cacheWrite.Unlock()
@@ -184,10 +203,27 @@ func (s *State) writeProviderCache(id, profile string, seen int64, rows []Sessio
 func (s *State) flushProviderCache(force bool) {
 	s.mu.Lock()
 	ids := make([]string, 0, len(s.controls))
-	for id := range s.controls {
+	var intents []*providerControl
+	for id, c := range s.controls {
 		ids = append(ids, id)
+		if c.unsavedIntent != nil {
+			intents = append(intents, c)
+		}
 	}
 	s.mu.Unlock()
+	for _, c := range intents {
+		s.mu.Lock()
+		cfg, held := c.config, c.unsavedIntent
+		s.mu.Unlock()
+		if held == nil || s.setStopped(cfg, *held) != nil {
+			continue
+		}
+		s.mu.Lock()
+		if c.unsavedIntent == held {
+			c.unsavedIntent = nil
+		}
+		s.mu.Unlock()
+	}
 	for _, id := range ids {
 		if err := s.persistProvider(id, force); err != nil {
 			log.Printf("could not save provider session summaries: %v", err)
