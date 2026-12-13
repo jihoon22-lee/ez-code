@@ -15,9 +15,9 @@ const maxProviderLogBytes = 64 << 10
 // nativeLogBuffer retains the most recent stdout/stderr bytes from an OpenCode
 // child process so startup or runtime failures can be diagnosed in the UI.
 type nativeLogBuffer struct {
-	mu   sync.Mutex
-	buf  []byte
-	max  int
+	mu  sync.Mutex
+	buf []byte
+	max int
 }
 
 func newNativeLogBuffer() *nativeLogBuffer {

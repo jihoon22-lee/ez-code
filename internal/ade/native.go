@@ -189,9 +189,6 @@ func startProviderWithLogs(ctx context.Context, c Config, workspace, base string
 	}
 	return startProviderWithBridgeAndLogs(ctx, c, workspace, base, surfaces.startNative, logs)
 }
-func startProviderWithBridge(ctx context.Context, c Config, workspace, base string, bridge func(context.Context, *Provider) (string, string, error)) (*Provider, error) {
-	return startProviderWithBridgeAndLogs(ctx, c, workspace, base, bridge, nil)
-}
 func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, base string, bridge func(context.Context, *Provider) (string, string, error), logs *nativeLogBuffer) (*Provider, error) {
 	if logs == nil {
 		logs = newNativeLogBuffer()

@@ -354,7 +354,7 @@ def check_background(provider, key, stream, project):
     code, body = daemon_request(session_path(key) + "/background", method="POST")
     assert code == 204, (code, body)
     moved = time.time()
-    run = wait_run_end(key, known, 15)
+    wait_run_end(key, known, 15)
     assert time.time() - moved < 10, time.time() - moved
     final = [u for u in tool_updates(stream, mark, key) if u["call"] == running["call"] and u["status"] != "running"]
     assert final and final[-1]["status"] == "completed" and "background" in final[-1].get("output", "").lower(), final

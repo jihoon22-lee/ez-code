@@ -164,10 +164,6 @@ func gitCommandInput(ctx context.Context, dir string, limit int, extraEnv []stri
 	return output.Bytes(), err
 }
 
-func (g gitWorkspace) gitInput(ctx context.Context, limit int, input io.Reader, args ...string) ([]byte, error) {
-	return gitCommandInput(ctx, fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), g.root.Fd()), limit, nil, input, args...)
-}
-
 func (g gitWorkspace) git(ctx context.Context, limit int, args ...string) ([]byte, error) {
 	// Use the pinned Workspace descriptor as cwd, including when a user moves
 	// the directory while a request is open. The fd belongs to this Daemon.

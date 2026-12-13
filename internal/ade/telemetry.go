@@ -450,7 +450,7 @@ func (t *telemetry) round(ctx context.Context) time.Duration {
 	}
 	if outcome.retry {
 		t.mu.Lock()
-		wait := t.retryAt.Sub(time.Now())
+		wait := time.Until(t.retryAt)
 		t.mu.Unlock()
 		return max(wait, 0)
 	}

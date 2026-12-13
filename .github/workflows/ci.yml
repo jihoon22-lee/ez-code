@@ -27,11 +27,26 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - run: go vet ./... && go test -race ./...
-      # Releases are built with this tag. It changes how the registry and
-      # search are compiled, so the whole suite runs once the way it ships.
-      - name: Run the suite as the release binary is built
-        run: go test -tags sqlite_fts5 ./...
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      # Both pass on the code as it is (staticcheck.conf and ruff.toml name
+      # the checks that are set aside and why), so a finding is a new one.
+      - name: Static checks of the Go and Python code
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+          "$RUNNER_TEMP/bin/staticcheck" -tags sqlite_fts5 ./...
+          python3 -m venv "$RUNNER_TEMP/ruff"
+          "$RUNNER_TEMP/ruff/bin/pip" install --quiet ruff==0.17.7
+          "$RUNNER_TEMP/ruff/bin/ruff" check .
+      # Releases are built with this tag: it compiles FTS5 into the SQLite
+      # driver, which the registry and search then use. The race detector runs
+      # on that build, the one that ships.
+      - name: Race tests as the release binary is built
+        run: go vet -tags sqlite_fts5 ./... && go test -race -tags sqlite_fts5 ./...
+      # Without the tag the same code takes its fallback for a SQLite that has
+      # no FTS5, which is what a plain `go build` gives.
+      - name: Run the suite without FTS5
+        run: go vet ./... && go test ./...
 
   native:
     name: Native providers (${{ matrix.shard }})
@@ -49,7 +64,7 @@ jobs:
           - shard: b
             suites: workspace extensions attention surfaces read-only dual-v2 faults push
           - shard: c
-            suites: native schedule a2a
+            suites: native schedule a2a journey
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -69,6 +84,19 @@ jobs:
           if [[ "${{ matrix.shard }}" == a ]]; then
             pnpm -C web exec playwright install --with-deps webkit
           fi
+      # The live browser specs skip themselves unless their harness enabled
+      # them. Such a run must fail, or a harness that lost its variable would
+      # pass without checking anything. It runs here because a spec asks for
+      # its page before it skips, so the job needs a browser to reach the skip.
+      - name: A run with a skipped browser test fails
+        if: ${{ matrix.shard == 'a' }}
+        run: |
+          if pnpm -C web exec playwright test attention-live.pw.ts --output "$RUNNER_TEMP/skip-guard" > "$RUNNER_TEMP/skipped.log" 2>&1; then
+            cat "$RUNNER_TEMP/skipped.log"; echo "A run of a skipped test passed" >&2; exit 1
+          fi
+          if ! grep -q 'a run must execute every test it names' "$RUNNER_TEMP/skipped.log"; then
+            cat "$RUNNER_TEMP/skipped.log"; echo "The run failed for another reason than the skip" >&2; exit 1
+          fi
       - name: Verify single and dual native providers and recovery in private instances
         env:
           EZ_EXPERIENCE_SHOTS: ${{ runner.temp }}/experience-review
@@ -77,6 +105,7 @@ jobs:
           EZ_PUSH_SCREENSHOTS: ${{ runner.temp }}/push-review
           EZ_NATIVE_SCREENSHOTS: ${{ runner.temp }}/native-review
           EZ_SCHEDULE_SCREENSHOTS: ${{ runner.temp }}/schedule-review
+          EZ_JOURNEY_SCREENSHOTS: ${{ runner.temp }}/journey-review
           EZ_CODE_SMOKE_DOWNLOAD: '1'
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
           EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
@@ -125,6 +154,13 @@ jobs:
           name: schedule-review
           path: ${{ runner.temp }}/schedule-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+      - name: Keep journey review screenshots
+        if: ${{ !cancelled() && contains(matrix.suites, 'journey') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: journey-review
+          path: ${{ runner.temp }}/journey-review/*.png
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep logs and browser traces of a failed run
         if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -166,6 +202,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/ez-tools" pnpm@9.15.9
           echo "$RUNNER_TEMP/ez-tools/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm -C web install --frozen-lockfile
+      # The warning count is a ceiling (web/package.json): a new warning fails.
+      - run: pnpm -C web lint
       - run: pnpm -C web build && pnpm -C web test
 
   release:

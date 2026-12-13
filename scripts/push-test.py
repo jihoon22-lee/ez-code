@@ -669,44 +669,31 @@ def check_provider(ctx, provider):
     # A sub-agent's turn is part of its root's work: no push of its own.
     mark = ctx.devices.mark()
     root_known = {run["id"] for run in runs(parent)}
-    child = None
-    try:
-        child = import_child(ctx, provider, parent)
-        turn(ctx, provider, child, "complete", "succeeded")
-    except (AssertionError, RuntimeError, OSError, KeyError, ValueError) as error:
-        if child is not None:
-            # Its turn may still have run and ended otherwise: no push for it either.
-            time.sleep(SETTLE)
-            stray = [
-                (name, summary({name: [record]}))
-                for name, records in ctx.devices.since(mark).items()
-                for record in records
-                if child in json.dumps(record.get("payload"))
-            ]
-            assert not stray, f"{version}: a sub-agent session was pushed: {stray}"
-        print(f"{version}: NOTE the sub-agent check was skipped, a sub-agent session could not be made to run: {error}", flush=True)
-    else:
-        # Never a push for the sub-agent itself. Its root may run a turn of
-        # its own when the sub-agent's result reaches it (2.4.3 does); that
-        # run is announced like any other run of the root.
-        time.sleep(SETTLE)
-        during = ctx.devices.since(mark)
-        tags = [record["payload"]["tag"] for records in during.values() for record in records]
-        assert "ez-done-" + child not in tags, f"{version}: a sub-agent session was pushed: {summary(during)}"
-        assert set(tags) <= {"ez-done-" + parent} and not any(during[name] for name in during if name != "A"), summary(during)
-        root_runs = len(during.get("A", []))
-        # Each of those pushes is a run the Daemon recorded for the root.
-        root_ran = [run for run in runs(parent) if run["id"] not in root_known and run["status"] in TERMINAL]
-        assert len(root_ran) == root_runs, (version, root_runs, root_ran)
-        mark = ctx.devices.mark()
-        turn(ctx, provider, parent, "complete", "succeeded")
-        new = ctx.devices.expect(mark, {"A": 1}, f"{version}: the root's turn after its sub-agent's")
-        assert new["A"][0]["payload"]["tag"] == "ez-done-" + parent, summary(new)
-        print(
-            f"{version}: a sub-agent session's finished turn -> no push for it (its root ran {root_runs} turn(s) of its own "
-            "on the result, each announced as the root's); the root's next turn -> one",
-            flush=True,
-        )
+    # The sub-agent session has to exist and finish a turn: a run that could
+    # not make one has not checked the rule, so it fails instead of noting it.
+    child = import_child(ctx, provider, parent)
+    turn(ctx, provider, child, "complete", "succeeded")
+    # Never a push for the sub-agent itself. Its root may run a turn of
+    # its own when the sub-agent's result reaches it (2.4.3 does); that
+    # run is announced like any other run of the root.
+    time.sleep(SETTLE)
+    during = ctx.devices.since(mark)
+    tags = [record["payload"]["tag"] for records in during.values() for record in records]
+    assert "ez-done-" + child not in tags, f"{version}: a sub-agent session was pushed: {summary(during)}"
+    assert set(tags) <= {"ez-done-" + parent} and not any(during[name] for name in during if name != "A"), summary(during)
+    root_runs = len(during.get("A", []))
+    # Each of those pushes is a run the Daemon recorded for the root.
+    root_ran = [run for run in runs(parent) if run["id"] not in root_known and run["status"] in TERMINAL]
+    assert len(root_ran) == root_runs, (version, root_runs, root_ran)
+    mark = ctx.devices.mark()
+    turn(ctx, provider, parent, "complete", "succeeded")
+    new = ctx.devices.expect(mark, {"A": 1}, f"{version}: the root's turn after its sub-agent's")
+    assert new["A"][0]["payload"]["tag"] == "ez-done-" + parent, summary(new)
+    print(
+        f"{version}: a sub-agent session's finished turn -> no push for it (its root ran {root_runs} turn(s) of its own "
+        "on the result, each announced as the root's); the root's next turn -> one",
+        flush=True,
+    )
 
     # f. A failed turn: the model refuses the request.
     key = create_session(ctx, provider, f"{version} 실패 알림")

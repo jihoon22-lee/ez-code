@@ -25,3 +25,22 @@ jobs:
       - name: Install the pinned scanner in the runner temporary directory
         run: GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
       - run: '"$RUNNER_TEMP/bin/govulncheck" -tags sqlite_fts5 ./...'
+
+  npm:
+    name: Known vulnerabilities in the web dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install pinned pnpm in runner temp
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ez-tools" pnpm@9.15.9
+          echo "$RUNNER_TEMP/ez-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      # What ships is the production bundle; development tools are reported
+      # by the weekly dependency updates instead.
+      - run: pnpm -C web audit --prod --audit-level high
