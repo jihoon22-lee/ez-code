@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -155,6 +156,35 @@ func TestNativeFixturesShowTheRetryUntilTheAttemptRuns(t *testing.T) {
 				t.Fatalf("after the run = %+v", row)
 			}
 		})
+	}
+}
+
+// 2.5.1 declares session.tool.durable; no pinned binary sent it in any run
+// recorded so far, so the event here is written from the schema. It is one
+// of the session events ez-code has no name for: the pane is told to read
+// that message again, and nothing of the event's content is passed on.
+func TestADurableToolEventOnlyAsksForTheMessageAgain(t *testing.T) {
+	h := newFeatureHarness(t, "2.5.1", "ses_fixture0001", "", nil)
+	before, row := h.seq(), h.row()
+	h.replay([]obj{{
+		"id": "evt_fixture0001", "created": float64(1_800_000_000_000), "type": "session.tool.durable",
+		"durable": obj{"aggregateID": "ses_fixture0001", "seq": float64(7), "version": float64(1)},
+		"data": obj{"sessionID": "ses_fixture0001", "assistantMessageID": "msg_fixture0001", "id": "call_fixture0001",
+			"data": obj{"marker": "durable-payload"}},
+	}}, nil)
+	if got := h.row(); !reflect.DeepEqual(got, row) {
+		t.Fatalf("the session row changed: %+v", got)
+	}
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	var emitted []string
+	for _, e := range h.s.history {
+		if e.Seq > before {
+			emitted = append(emitted, e.Kind+" "+string(e.Data))
+		}
+	}
+	if want := []string{`detail {"key":"v2~ses_fixture0001","messageID":"msg_fixture0001","providerEpoch":"ep1"}`}; !reflect.DeepEqual(emitted, want) {
+		t.Fatalf("emitted %q, want %q", emitted, want)
 	}
 }
 
