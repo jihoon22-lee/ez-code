@@ -42,7 +42,7 @@ export function pendingOf(s: Session): number {
 }
 
 export function isLiveRunning(s: Session): boolean {
-  return isRunningStatus(s.status) && !s.offline;
+  return isRunningStatus(s.status);
 }
 
 export function compareChildren(a: Session, b: Session): number {

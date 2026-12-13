@@ -96,10 +96,6 @@ describe("compactionBlock", () => {
     expect(compactionBlock(session({ compaction: { state: "ended", reason: "manual" } }), provider())).toBeUndefined();
     expect(compactionBlock(session({ compaction: { state: "failed", message: "x" } }), provider())).toBeUndefined();
   });
-
-  it("refuses a session whose Provider is offline", () => {
-    expect(compactionBlock(session({ offline: true }), provider())).toBe("Provider가 오프라인입니다");
-  });
 });
 
 describe("compactionMenuState", () => {
@@ -126,7 +122,6 @@ describe("backgroundOffered", () => {
     expect(backgroundOffered(features, provider({}), session({ status: "running" }))).toBe(false);
     expect(backgroundOffered(features, undefined, session({ status: "running" }))).toBe(false);
     expect(backgroundOffered(features, provider(), session({ status: "idle" }))).toBe(false);
-    expect(backgroundOffered(features, provider(), session({ status: "running", offline: true }))).toBe(false);
   });
 });
 

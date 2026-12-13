@@ -273,7 +273,7 @@ export function ChatPane({
   const running = isRunningStatus(session.status);
   // The last run ended with its Provider process (a Daemon with the field).
   const runCut = Boolean(session.cut) && session.status === "interrupted";
-  const meta = statusMeta(session.status, session.offline);
+  const meta = statusMeta(session.status);
   const sessionAttention = useMemo(
     () => attention.filter((a) => a.session === session.key),
     [attention, session.key],
@@ -907,7 +907,7 @@ export function ChatPane({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selecting, focused, endSelection]);
-  const exportReady = exportCapability(features, Boolean(provider?.health.api) && !session.offline);
+  const exportReady = exportCapability(features, Boolean(provider?.health.api));
   const exportBusy = useConversationBusy((s) => Boolean(s.busy[session.key]));
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
@@ -1200,7 +1200,7 @@ export function ChatPane({
                   .join(" · ")}
               >
                 <Badge className={cn("text-[10.5px]", meta.badgeClass)}>
-                  <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && !session.offline && "ez-living-dot")} />
+                  <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && "ez-living-dot")} />
                   {meta.label}
                 </Badge>
               </span>

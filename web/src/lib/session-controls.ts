@@ -30,7 +30,6 @@ export function compactionBlock(session: Session, provider: Provider | undefined
   if (provider?.capabilities?.compaction !== true) {
     return provider?.capabilities?.reasons?.compaction || SESSION_CONTROL_TERMS.compactUnavailable;
   }
-  if (session.offline) return SESSION_CONTROL_TERMS.offline;
   if (session.compaction?.state === "running") return SESSION_CONTROL_TERMS.compactBusy;
   if (isRunningStatus(session.status)) return SESSION_CONTROL_TERMS.compactRunning;
   return undefined;
@@ -57,7 +56,7 @@ export function compactionMenuState(sessionKey: string): CompactionMenuState {
  * the Daemon has the route, the Provider can, and the session runs.
  */
 export function backgroundOffered(features: readonly string[], provider: Provider | undefined, session: Session): boolean {
-  return hasBackground(features) && provider?.capabilities?.backgroundTools === true && isRunningStatus(session.status) && !session.offline;
+  return hasBackground(features) && provider?.capabilities?.backgroundTools === true && isRunningStatus(session.status);
 }
 
 function controlBody(session: Session) {

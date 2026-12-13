@@ -19,7 +19,7 @@ export interface TabEntry {
 
 /** Status dot of a tab or chip; it pulses while the session (or a sub-agent under it) runs. */
 function StatusDot({ session, subtreeRunning = 0 }: { session: Session; subtreeRunning?: number }) {
-  const meta = statusMeta(session.status, session.offline);
+  const meta = statusMeta(session.status);
   const running = isLiveRunning(session) || subtreeRunning > 0;
   return (
     <span

@@ -49,7 +49,6 @@ export function manageBlock(session: Session, provider: Provider | undefined): s
   if (provider.capabilities?.manageSessions !== true) {
     return provider.capabilities?.reasons?.manageSessions ?? "이 Provider는 세션 관리를 지원하지 않습니다";
   }
-  if (session.offline) return "Provider가 오프라인입니다";
   return undefined;
 }
 
@@ -200,9 +199,7 @@ function collabMenu(s: SessionMenuState, a: SessionMenuActions): MenuNode {
     ? "읽기 전용 리뷰 세션에서는 시작할 수 없습니다"
     : s.session.archived
       ? "보관된 세션은 먼저 복원하세요"
-      : s.session.offline
-        ? "Provider가 오프라인입니다"
-        : undefined;
+      : undefined;
   const none = online.length === 0 ? "실행 중인 Provider가 없습니다" : undefined;
   const reviewable = online.some((p) => p.capabilities?.readOnlyGitReview);
   const item = (id: CollabAction, label: string, blocked?: string): MenuNode => ({

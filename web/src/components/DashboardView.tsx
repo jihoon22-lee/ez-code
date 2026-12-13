@@ -418,7 +418,7 @@ function SessionRowCard({
   menu: MenuSource;
   onOpen: (target?: OpenTarget) => void;
 }) {
-  const meta = statusMeta(session.status, session.offline);
+  const meta = statusMeta(session.status);
   const sub = forest.stats(session.key);
   const pending = pendingOf(session) + sub.pending;
   const parentKey = forest.parentOf.get(session.key);

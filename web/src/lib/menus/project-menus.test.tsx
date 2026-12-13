@@ -87,10 +87,6 @@ describe("unregisterBlock", () => {
     expect(unregisterBlock(project(), [], [{ ...ready, lifecycle: "restarting" } as Provider])).toMatch(/OpenCode/);
     expect(unregisterBlock(project(), [], [{ ...ready, health: { api: false } } as Provider])).toMatch(/확인할 수 없습니다/);
   });
-
-  it("does not count an offline session as running", () => {
-    expect(unregisterBlock(project(), [session({ status: "running", offline: true })])).toBeUndefined();
-  });
 });
 
 describe("primaryWorkspace", () => {

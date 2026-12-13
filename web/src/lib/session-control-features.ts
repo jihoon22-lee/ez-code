@@ -20,7 +20,6 @@ export const SESSION_CONTROL_TERMS = {
   compactRunning: "실행 중에는 압축할 수 없습니다.",
   compactBusy: "압축하는 중입니다.",
   compactFailed: "대화 압축 실패",
-  offline: "Provider가 오프라인입니다",
   background: "백그라운드로 전환",
   backgroundPending: "전환하는 중…",
   backgroundDone: "명령을 백그라운드로 옮겼습니다. 끝나면 결과가 이 세션에 이어집니다.",

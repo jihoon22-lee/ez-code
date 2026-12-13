@@ -61,9 +61,9 @@ describe("buildSessionForest", () => {
       s("old", { parentNative: "root", updated: 1 }),
       s("new", { parentNative: "root", updated: 5 }),
       s("busy", { parentNative: "root", updated: 2, status: "running" }),
-      s("offlineBusy", { parentNative: "root", updated: 3, status: "running", offline: true }),
+      s("busyOlder", { parentNative: "root", updated: 3, status: "running" }),
     ]);
-    expect(f.children.get("p~root")?.map((c) => c.native)).toEqual(["busy", "new", "offlineBusy", "old"]);
+    expect(f.children.get("p~root")?.map((c) => c.native)).toEqual(["busyOlder", "busy", "new", "old"]);
   });
 
   it("aggregates running and pending counts of the subtree", () => {

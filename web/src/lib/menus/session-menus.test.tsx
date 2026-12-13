@@ -116,9 +116,8 @@ describe("buildSessionMenu (sidebar root)", () => {
     expect(entry(menu, "pin").disabled).toBeFalsy();
   });
 
-  it("disables management for an unknown provider and an offline session", () => {
+  it("disables management for an unknown provider", () => {
     expect(manageBlock(session(), undefined)).toMatch(/Provider/);
-    expect(manageBlock(session({ offline: true }), provider())).toMatch(/오프라인/);
     expect(manageBlock(session(), provider())).toBeUndefined();
   });
 
@@ -182,7 +181,6 @@ describe("buildSessionMenu (sidebar root)", () => {
   it("mirrors the Daemon's idle rule in one place", () => {
     expect(sessionChangeBlock(session())).toBeUndefined();
     expect(sessionChangeBlock(session({ status: "running" }))).toMatch(/실행 중/);
-    expect(sessionChangeBlock(session({ status: "running", offline: true }))).toBeUndefined();
     expect(sessionChangeBlock(session({ attention: { known: true, permissions: 0, questions: 1 } }))).toMatch(/1건/);
     expect(sessionChangeBlock(session({ attention: { known: false, permissions: 0, questions: 0 } }))).toMatch(/확인할 수 없습니다/);
     expect(sessionChangeBlock(session(), { subtreeRunning: true })).toBeUndefined();

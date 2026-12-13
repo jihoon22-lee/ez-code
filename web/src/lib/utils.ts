@@ -53,14 +53,11 @@ export function isRunningStatus(status?: string): boolean {
   return status === "running" || status === "busy" || status === "retry";
 }
 
-export function statusMeta(status?: string, offline?: boolean): {
+export function statusMeta(status?: string): {
   label: string;
   dotClass: string;
   badgeClass: string;
 } {
-  if (offline) {
-    return { label: "오프라인", dotClass: "bg-faint", badgeClass: "text-faint bg-panel2 border-border" };
-  }
   switch (status) {
     case "running":
     case "busy":
