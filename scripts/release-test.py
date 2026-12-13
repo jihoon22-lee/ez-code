@@ -449,7 +449,8 @@ def check_single_provider(args):
             selected_ready, timeout=75, message=f"{protocol} did not become ready"
         )
         persisted = digest(ROOT / "providers.json")
-        project = api("/api/state")["projects"][0]
+        # A fresh root lists no Project until one is registered.
+        project = api("/api/projects/new", {"directory": str(ROOT / "test-workspaces" / "single")})
         path = new_session(version, project, f"Single Provider release {protocol}")
         api(path + "/prompt", {"text": "Verify the single Provider release."})
         wait_until(

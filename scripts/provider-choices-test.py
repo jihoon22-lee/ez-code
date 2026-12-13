@@ -9,7 +9,7 @@ from pathlib import Path
 from queue import Queue
 from threading import Thread
 
-from instance import ISOLATED, wait_until
+from instance import ISOLATED, demo_project, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -176,6 +176,7 @@ def verify_choices(server):
         session = api(
             "/api/sessions",
             {
+                "project": demo_project()["id"],
                 "provider": provider["id"],
                 "model": model,
                 "agent": agent,

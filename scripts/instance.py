@@ -96,6 +96,20 @@ def check_native_event_types(label):
     return seen
 
 
+def demo_project():
+    """The Project of test-workspaces/demo, registered on first use.
+
+    A fresh root lists no Project; setup-dev-providers.py creates this Git
+    folder (where a test-model Daemon starts Native) and a suite that needs
+    some Project registers it here.
+    """
+    directory = (ROOT / "test-workspaces/demo").resolve()
+    for project in daemon_json("/api/state")["projects"]:
+        if any(Path(w["directory"]).resolve() == directory for w in project["workspaces"]):
+            return project
+    return daemon_json("/api/projects", {"directory": str(directory)})
+
+
 def registered_providers():
     """The Providers this instance registered (providers.json), oldest version first.
 

@@ -201,8 +201,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err := prepareInstanceRoot(); err != nil {
 		return err
 	}
-	// The test model registers a demo project and an unauthenticated loopback
-	// model. Refuse it before touching the lock or the socket of an operating
+	// The test model starts an unauthenticated loopback model. Refuse it before touching the lock or the socket of an operating
 	// instance.
 	testModel := os.Getenv("EZ_CODE_TEST_MODEL_CONTROL") == "1"
 	if testModel && !isolatedInstanceRoot() {
@@ -247,15 +246,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		s.note("error", "daemon.crashed", diagEvent{Message: "이전 Daemon이 비정상 종료됐습니다 (" + kind + "). 기록: daemon-crash.log.1"})
 	}
 	defer s.terminals.closeAll()
-	demoDir := ""
-	if testModel {
-		demoDir = filepath.Join(Root(), "test-workspaces/demo")
-	}
 	// SQLite would create the registry 0644 under the user's umask.
 	if err := preparePrivateSQLite(filepath.Join(Root(), "projects.sqlite")); err != nil {
 		return err
 	}
-	registry, projects, err := openProjects(Root(), demoDir)
+	registry, projects, demoDir, err := openDaemonRegistry(Root(), testModel)
 	if err != nil {
 		return err
 	}
@@ -799,6 +794,19 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 	}
 	s.save(p, m, "", nil)
 	return p.ID + "~" + str(m["id"]), reviewID != "", nil
+}
+
+// openDaemonRegistry opens the registry of an instance root. A fresh root
+// lists no Project until one is registered, the test model's included. A
+// test-model Daemon still starts its Native serve processes in
+// test-workspaces/demo, which the harness creates (serveDir); an operating
+// Daemon starts them in each profile's home (serveDir is empty).
+func openDaemonRegistry(root string, testModel bool) (registry *projectRegistry, projects []Project, serveDir string, err error) {
+	if testModel {
+		serveDir = filepath.Join(root, "test-workspaces/demo")
+	}
+	registry, projects, err = openProjects(root, "")
+	return registry, projects, serveDir, err
 }
 
 // promptRoute accepts a prompt for a session and hands it to Native.

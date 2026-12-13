@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from instance import ISOLATED, wait_until
+from instance import ISOLATED, demo_project, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -42,6 +42,7 @@ def session_run(provider):
     key = api(
         "/api/sessions",
         {
+            "project": demo_project()["id"],
             "provider": provider["id"],
             "agent": provider["agents"][0],
             "model": "demo/demo",
@@ -97,6 +98,9 @@ def check_single(protocol):
     listing = subprocess.check_output([control, "provider", "list"], text=True)
     assert listing.split()[:3] == [ident, versions[protocol], "running"]
     running = wait_for_provider(ident, "running")
+    # A fresh root lists no Project until one is registered, the test
+    # model's root included.
+    assert api("/api/state")["projects"] == [], api("/api/state")["projects"]
     key, previous = session_run(running)
     url = "/api/sessions/" + key
     count = api("/ipc")["modelRequests"]
