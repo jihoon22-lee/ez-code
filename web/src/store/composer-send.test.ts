@@ -13,10 +13,10 @@ const IN_FLIGHT = "이 세션에 먼저 보낸 요청을 전달하는 중입니�
 const KEY = "s1";
 const target = { session: { key: KEY, project: "p", workspace: "w" }, epoch: "e", generation: "g" };
 
-function refusingStore(sentence: string) {
+function refusingStore(sentence: string, code?: string) {
   const deps: PendingDeps = {
     async request() {
-      throw new ApiError(409, sentence);
+      throw new ApiError(409, sentence, undefined, code);
     },
     async sleep() {},
     newId: () => "req1",
@@ -26,8 +26,8 @@ function refusingStore(sentence: string) {
 }
 
 /** The composer's send as Composer.tsx does it: take the text out, send, restore on failure, toast. */
-async function send(sentence: string, typed: string, typedMeanwhile = "") {
-  const store = refusingStore(sentence);
+async function send(sentence: string, typed: string, typedMeanwhile = "", code?: string) {
+  const store = refusingStore(sentence, code);
   useUI.getState().setDraft(KEY, typed);
   const sent = useUI.getState().drafts[KEY];
   useUI.getState().clearDraft(KEY);
@@ -40,6 +40,7 @@ async function send(sentence: string, typed: string, typedMeanwhile = "") {
     baselineUserIds: [],
   });
   let restored = 0;
+  let caughtUp = 0;
   try {
     await sendTakenDraft(
       KEY,
@@ -49,11 +50,12 @@ async function send(sentence: string, typed: string, typedMeanwhile = "") {
         await store.submitPrompt(key, target);
       },
       () => restored++,
+      () => caughtUp++,
     );
   } catch (err) {
     toastSendFailure(err);
   }
-  return { store, key, restored };
+  return { store, key, restored, caughtUp };
 }
 
 // Without browser storage ui-store adds a toast of its own; only the send's count here.
@@ -80,6 +82,14 @@ describe("a prompt the Daemon refuses with 409", () => {
     expect(sendToasts()).toEqual([expect.objectContaining({ kind: "error", title: "전송 실패", detail: sentence })]);
     // The bubble stays failed with the same sentence; nothing was stored.
     expect(store.read(KEY).pending.find((p) => p.key === key)).toMatchObject({ state: "failed", failure: "definite", error: sentence });
+  });
+
+  it("reads the state again when the Daemon names the refusal as a running session: the page showed it idle", async () => {
+    expect((await send(RUNNING, "테스트를 실행해 줘", "", "session-running")).caughtUp).toBe(1);
+    // Another prompt on its way is not a row the page has wrong.
+    expect((await send(IN_FLIGHT, "테스트를 실행해 줘", "", "prompt-in-flight")).caughtUp).toBe(0);
+    // A Daemon that names nothing: the sentence is not read for it.
+    expect((await send(RUNNING, "테스트를 실행해 줘")).caughtUp).toBe(0);
   });
 
   it("leaves what the user typed meanwhile in place", async () => {
