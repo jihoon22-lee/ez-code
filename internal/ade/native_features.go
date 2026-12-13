@@ -40,10 +40,10 @@ type SessionCompaction struct {
 }
 
 // nativeFeaturesVerified reports whether the Native features of v0.8.0 were
-// observed on this Provider's version (see ROADMAP, v0.8.0 · Native 기능): an
-// official 2.2.5 or 2.4.3. On any other version they stay hidden.
+// observed on this Provider's version (see ROADMAP, v0.8.0 · Native 기능): the
+// official binary of a pinned version. On any other they stay hidden.
 func (p *Provider) nativeFeaturesVerified() bool {
-	return p.upstream && (p.Version == "2.2.5" || p.Version == "2.4.3")
+	return p.verifiedPin().features
 }
 
 func (p *Provider) supportsSessionControls() bool {

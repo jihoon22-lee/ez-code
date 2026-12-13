@@ -43,13 +43,21 @@ func TestExternalPolicyFailsClosed(t *testing.T) {
 
 func TestV2UnknownEventDoesNotInterruptOutput(t *testing.T) {
 	// Sanitized Native V2 step and delta fields, plus an unrecognized extension.
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	// firstToken: whether the pinned binary sends session.step.first-token, as
+	// its capture in testdata/native-features-v<version>.json shows. A new pin
+	// fails here until its stream has been looked at.
+	firstToken := map[string]bool{"2.2.5": false, "2.4.3": true, "2.5.1": true}
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
+			sends, known := firstToken[version]
+			if !known {
+				t.Fatalf("no first-token observation for pinned %s", version)
+			}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				for _, kind := range []string{"session.step.started", "fixture.future-event", "session.text.delta"} {
 					fmt.Fprintf(w, "data: {\"type\":%q,\"created\":123,\"data\":{\"sessionID\":\"fixture-session\",\"assistantMessageID\":\"fixture-message\",\"delta\":\"sample\"}}\n\n", kind)
 				}
-				if version == "2.4.3" {
+				if sends {
 					fmt.Fprint(w, "data: {\"type\":\"session.step.first-token\",\"created\":124,\"data\":{\"sessionID\":\"fixture-session\",\"assistantMessageID\":\"fixture-message\"}}\n\n")
 				}
 			}))
@@ -61,7 +69,7 @@ func TestV2UnknownEventDoesNotInterruptOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			step := tracker.row("step:fixture-message")
-			if step == nil || step.FirstOutputObserved == 0 || (step.NativeFirstToken > 0) != (version == "2.4.3") {
+			if step == nil || step.FirstOutputObserved == 0 || (step.NativeFirstToken > 0) != sends {
 				t.Fatalf("wrong output provenance: %+v", step)
 			}
 		})

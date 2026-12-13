@@ -11,9 +11,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { distributionNotice, treatAsChoices, versionWith } from "../../lib/provider-distribution";
 import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restart";
 import type { Provider } from "../../lib/types";
-import { formatRelativeTime } from "../../lib/utils";
+import { cn, formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
@@ -54,6 +55,7 @@ export function ProviderManagerView() {
   const [startupPolicy, setStartupPolicy] = useState("auto");
   const [inheritPath, setInheritPath] = useState(true);
   const [enableProjectConfig, setEnableProjectConfig] = useState(true);
+  const [treatAs, setTreatAs] = useState("");
   const [saving, setSaving] = useState(false);
 
   function openAdd() {
@@ -66,6 +68,7 @@ export function ProviderManagerView() {
     setStartupPolicy("auto");
     setInheritPath(true);
     setEnableProjectConfig(true);
+    setTreatAs("");
     setFormOpen(true);
   }
 
@@ -79,6 +82,7 @@ export function ProviderManagerView() {
     setStartupPolicy(p.startupPolicy || "auto");
     setInheritPath(p.inheritPath ?? true);
     setEnableProjectConfig(p.enableProjectConfig ?? true);
+    setTreatAs(p.distribution?.treatAs ?? "");
     setFormOpen(true);
   }
 
@@ -165,6 +169,8 @@ export function ProviderManagerView() {
     }
   }
 
+  const pinChoices = treatAsChoices(editTarget, providers);
+
   async function saveProvider(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -184,6 +190,8 @@ export function ProviderManagerView() {
             startupPolicy,
             inheritPath,
             enableProjectConfig,
+            // Sent only when the form offered it (a Daemon before v0.9.0 does not).
+            ...(pinChoices.length > 0 ? { treatAs } : {}),
           },
         });
         toast("Provider 설정을 저장했습니다. 재시작하면 적용됩니다.", "success");
@@ -199,6 +207,7 @@ export function ProviderManagerView() {
             startupPolicy,
             inheritPath,
             enableProjectConfig,
+            ...(pinChoices.length > 0 && treatAs ? { treatAs } : {}),
             startNow: true,
           },
         });
@@ -249,6 +258,7 @@ export function ProviderManagerView() {
             // in progress: the user may start it now or stop it.
             const waiting = autoRestartWaiting(p);
             const restartNotice = autoRestartNotice(p);
+            const notice = distributionNotice(p);
             const busy = busyId === p.id || p.lifecycle === "starting" || (p.lifecycle === "restarting" && !waiting) || p.lifecycle === "stopping";
             const lifecycleBadge =
               p.lifecycle === "running"
@@ -287,6 +297,12 @@ export function ProviderManagerView() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-faint">설정 파일</span>
                       <span className="font-mono text-text truncate max-w-[220px]" title={p.nativeConfig}>{p.nativeConfig}</span>
+                    </div>
+                  )}
+                  {notice && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-faint shrink-0">배포 확인</span>
+                      <span className={cn("truncate", notice.tone === "warn" ? "text-warning" : "text-text")} title={notice.detail}>{notice.label}</span>
                     </div>
                   )}
                   <div className="flex items-center justify-between gap-2">
@@ -395,6 +411,20 @@ export function ProviderManagerView() {
               </Select>
             </div>
           </div>
+          {pinChoices.length > 0 && (
+            <div className="space-y-1">
+              <label htmlFor="provider-treat-as" className="text-[12px] font-medium text-dim">고정 버전과 같게 취급</label>
+              <Select id="provider-treat-as" value={treatAs} onChange={(e) => setTreatAs(e.target.value)} className="w-full">
+                <option value="">취급하지 않음</option>
+                {pinChoices.map((pin) => (
+                  <option key={pin} value={pin}>OpenCode {versionWith(pin)} 같게</option>
+                ))}
+              </Select>
+              <p className="text-[11px] text-faint">
+                공식 배포 파일이 아닌 실행 파일(직접 빌드, 확인하지 않은 버전)에서 대화 압축과 백그라운드 전환을 켭니다. 시작할 때 이 Provider의 API를 고른 버전과 비교해, 빠진 것이 없을 때만 적용합니다. 읽기 전용 리뷰는 공식 파일에서만 켜집니다.
+              </p>
+            </div>
+          )}
           <div className="space-y-2.5 pt-1">
             <Switch
               checked={inheritPath}

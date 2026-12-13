@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, supervisor_rounds, wait_until
+from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until
 from instance import daemon_json as api
 from release import KEPT_BACKUPS, verify
 
@@ -220,6 +220,11 @@ def registry():
         )
 
 
+def treated(provider):
+    """The pinned version a Provider's registration says it is treated as."""
+    return next(row for row in registered_providers() if row["id"] == provider).get("treatAs")
+
+
 def status(control):
     # A notice about an interrupted switch may follow the JSON document.
     return json.JSONDecoder().raw_decode(run(control, "release", "status"))[0]
@@ -255,6 +260,24 @@ def main():
     old = verify(previous / "app")["version"]
     new = verify(candidate / "app")["version"]
     assert old != new, "The candidate must carry a different version label"
+    # A control program verifies the release a role runs from, and the copy
+    # the supervisor unit runs is the published one until the unit is written
+    # again. So the published control program has to accept the candidate's
+    # manifest, whatever the candidate pins beyond what it knows.
+    checked = subprocess.run(
+        [
+            "python3",
+            "-c",
+            "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+            "import release; release.verify(Path(sys.argv[2]))",
+            previous / "scripts",
+            candidate / "app",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert checked.returncode == 0, ("The published control program refuses the candidate", checked.stderr)
 
     run(
         old_control,
@@ -599,6 +622,11 @@ def main():
         bearer = {"Authorization": "Bearer " + token}
         assert served(card, bearer) == (200, "application/json"), served(card, bearer)
         assert served(card)[0] == 401
+        # A registration field the published release may not know: which
+        # pinned version an operator said a Provider is to be treated as.
+        named = sorted(row["id"] for row in api("/api/state")["providers"])[0]
+        api("/api/providers/" + quote(named, safe=""), {"treatAs": "2.4.3"}, method="PATCH")
+        assert treated(named) == "2.4.3"
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
         wait_until(
             lambda: api("/ipc/update-readiness")["ready"],
@@ -609,6 +637,9 @@ def main():
         run(new_control, "release", "activate", "daemon", old)
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")
+        # The published release started that Provider from a row with a field
+        # it does not read, and left the row as it was.
+        assert treated(named) == "2.4.3", "the published release rewrote the Provider registration"
         assert "parent_message" in [row[1] for row in ledger("PRAGMA table_info(usage_ledger)")]
         # The published release lists and restores a checkpoint the candidate
         # recorded: where the candidate keeps it is where the published
@@ -681,6 +712,10 @@ def main():
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the candidate again")
+        shown = {row["id"]: row["distribution"] for row in api("/api/state")["providers"]}
+        assert shown[named]["treatAs"] == "2.4.3" and treated(named) == "2.4.3", shown
+        api("/api/providers/" + quote(named, safe=""), {"treatAs": ""}, method="PATCH")
+        assert treated(named) is None
         # The settings were kept; what the published release recorded goes
         # out once (from whichever release exported it), and nothing sent
         # before is sent again.

@@ -10,9 +10,9 @@ under the instance root as its workspace. Then, per binary, through the
 Daemon API the web uses: what the registration reports (a), a Project and a
 session (b), a plain prompt (c), reasoning (d), an edit chain and its Git
 review (e), parallel tool calls (f), an approval (g), a prompt queued after a
-running one (h), an interrupt (i), a checkpoint restore (j), a terminal (k)
-and a long answer (l). Then one Daemon restart for all of them (m) and the
-browser half (web/tests/journey-live.pw.ts) on desktop and phone.
+running one (h), an interrupt (i), a checkpoint restore (j), a terminal (k),
+a long answer (l) and the context window usage (n). Then one Daemon restart
+for all of them (m) and the browser half (web/tests/journey-live.pw.ts) on desktop and phone.
 
 Assertions are on structure only (how a run ended, which parts exist, files
 on disk, API state), never on the model's wording.
@@ -46,6 +46,7 @@ sys.path.insert(0, str(SCRIPTS))
 import journey_model  # noqa: E402
 from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until  # noqa: E402
 from instance import daemon_json as api  # noqa: E402
+from provider_registry import RELEASES as PINNED  # noqa: E402
 
 # Steps that fail today because of the product, keyed by step letter (all
 # binaries) or "<letter>@<version>". Each value says what is wrong and where.
@@ -299,8 +300,10 @@ class Prompts:
             "edit": f"Use your write tool to create {journey_model.EDIT_FILE} containing exactly the word hello, then read it back and reply with one short sentence.",
             "parallel": f"Use your read tool to read {journey_model.PARALLEL_FILES[0]} and {journey_model.PARALLEL_FILES[1]} (both at once if you can), then reply with one short sentence.",
             "approval": f"Use your bash tool to run `{journey_model.APPROVAL_COMMAND}` and reply with one short sentence.",
-            "long": "Write the numbers from 1 to 2000, one per line, with no other text.",
-            "slow": "Write the numbers from 1 to 3000, one per line, with no other text.",
+            # A model may reach for its shell (`seq`) to count, and then the run
+            # waits for an approval these steps do not give.
+            "long": "Without using any tool, write the numbers from 1 to 2000 yourself, one per line, with no other text.",
+            "slow": "Without using any tool, write the numbers from 1 to 3000 yourself, one per line, with no other text.",
         }[scenario] + (f" ({nonce})" if scenario != "plain" else f" Reference {nonce}.")
 
 
@@ -314,8 +317,9 @@ BROWSER_PROMPTS = 8
 
 
 CAPABILITIES = ("verifiedDistribution", "manageSessions", "nativeInputs", "nativeFirstToken", "compaction",
-                "backgroundTools", "readOnlyGitReview", "jobs", "jobCancellation", "modelSpeed")
-SESSION_FEATURES = ("session-compact-v1", "session-background-v1", "session-activity-v1", "read-only-git-review")
+                "backgroundTools", "readOnlyGitReview", "jobs", "jobCancellation", "modelSpeed", "contextUsage")
+SESSION_FEATURES = ("session-compact-v1", "session-background-v1", "session-activity-v1", "read-only-git-review",
+                    "session-context-usage-v1")
 
 
 def step_a(ident, version):
@@ -331,30 +335,35 @@ def step_a(ident, version):
         + json.dumps({name: name in features for name in SESSION_FEATURES}, sort_keys=True))
     # What the code does today (internal/ade):
     #   verifiedDistribution: the executable's SHA-256 matches a pinned
-    #     release asset (native_distribution.go:31-58, set at native.go:403);
+    #     release asset (verifiedExecutable in native_distribution.go);
     #   compaction, backgroundTools: supportsSessionControls() =
-    #     manageSessions && nativeFeaturesVerified() = verified && version is
-    #     exactly 2.2.5 or 2.4.3 (native_features.go:45-51);
-    #   Native activity (retry and compaction rows, live shell output) uses the
-    #     same nativeFeaturesVerified() (state.go:1151-1160), so it is on
-    #     exactly when compaction is;
-    #   readOnlyGitReview: also requires Management == "managed"
-    #     (read_only_review.go:44-46), so it is off under external registration;
+    #     manageSessions && the features of the Provider's verified pin
+    #     (Provider.verifiedPin in native_versions.go): its own row for the
+    #     official file, else the row of the version an operator said to
+    #     treat it as, while its schema agrees (the contract suite covers that);
+    #   Native activity (retry and compaction rows, live shell output) uses
+    #     the same predicate, so it is on exactly when compaction is;
+    #   readOnlyGitReview: the official file of a pinned version, however it
+    #     is registered (supportsReadOnlyReview in read_only_review.go);
     #   jobs, jobCancellation: on once a run has shown the Native's background
-    #     Job API (execution_rest.go:161-217), so not asserted here (see the
-    #     end of the journey); modelSpeed: no model reports speeds.
-    official = version in ("2.2.5", "2.4.3")
+    #     Job API (executionJobs in execution_rest.go), so not asserted here
+    #     (see the end of the journey); modelSpeed: no model reports speeds;
+    #   contextUsage: on once Native served a session's context usage
+    #     (context_usage.go), so asserted in step (n), not here.
+    # The tokens in state()["features"] say what this Daemon can do at all
+    # (the IPC contract); what one Provider offers is in its capabilities.
+    official = version in PINNED
     assert p.get("management") == "external", p.get("management")
     assert caps["manageSessions"] is True and caps["nativeInputs"] is True and caps["nativeFirstToken"] is True, facts
     assert caps["verifiedDistribution"] is official, facts
     assert caps["compaction"] is official and caps["backgroundTools"] is official, facts
-    assert caps["readOnlyGitReview"] is False, facts
+    assert caps["readOnlyGitReview"] is official, facts
     if not REAL:
         assert caps["modelSpeed"] is False, facts
     assert set(SESSION_FEATURES) <= features, sorted(set(SESSION_FEATURES) - features)
     log(version, "a", f"Native activity {'on' if caps['compaction'] else 'off'} (same predicate as compaction); "
-        "read-only review off: it requires management=managed (internal/ade/read_only_review.go:45), "
-        "and its feature token is still announced globally")
+        f"read-only review {'on' if caps['readOnlyGitReview'] else 'off'} under external registration "
+        "(on for the official file of a pinned version)")
 
 
 def step_b(ident, version, workspace, model):
@@ -578,6 +587,48 @@ def step_l(key, version, prompts):
         f"history page truncated={bool(answer.get('truncated'))}")
 
 
+# The context usage endpoint (GET /api/experimental/session/{id}/context/usage)
+# first appears in OpenCode 2.5.1; the Daemon learns it from the first call.
+CONTEXT_USAGE_SINCE = (2, 5, 1)
+CONTEXT_USAGE_KEYS = {"session", "provider", "compacted", "compactionCount", "estimatedTotal", "window", "cache", "buckets"}
+
+
+def serves_context_usage(version):
+    return tuple(int(x) for x in version.split(".")) >= CONTEXT_USAGE_SINCE
+
+
+def step_n(ident, key, version):
+    """The session's context window usage: served and shown on 2.5.1, refused and off before it."""
+    expected = serves_context_usage(version)
+    # The route reads no query: a request for prompt text changes nothing.
+    code, body = daemon_request(session_path(key) + "/context-usage?includeText=true&topItems=50")
+    caps = wait_until(lambda: (c := provider_row(ident)["capabilities"]) and c.get("contextUsage") is expected and c,
+                      timeout=10, message=f"contextUsage did not settle at {expected}")
+    reasons = caps.get("reasons") or {}
+    if not expected:
+        assert code == 409, (code, body[:200])
+        assert "contextUsage" in reasons, reasons
+        again, _ = daemon_request(session_path(key) + "/context-usage")
+        assert again == 409, again
+        log(version, "n", f"context usage: refused with 409 twice, capability contextUsage=false ({reasons['contextUsage']})")
+        return
+    assert code == 200, (code, body[:200])
+    usage = json.loads(body)
+    assert set(usage) == CONTEXT_USAGE_KEYS, sorted(usage)
+    assert usage["session"] == key and usage["provider"] == ident, (usage["session"], usage["provider"])
+    window = usage["window"]
+    assert set(window) <= {"measured", "limit", "compactionTrigger", "reserve", "model"}, sorted(window)
+    assert all(set(b) == {"id", "tokens", "count"} for b in usage["buckets"]), usage["buckets"][:3]
+    assert "contextUsage" not in reasons, reasons
+    if not REAL:
+        assert window["limit"] > 0 and window["measured"] > 0, window
+    buckets = ", ".join(f"{b['id']} {b['tokens']}" for b in usage["buckets"][:4])
+    log(version, "n", f"context usage: 200, measured {window['measured']} of limit {window['limit']}"
+        f"{' (trigger ' + str(window['compactionTrigger']) + ')' if 'compactionTrigger' in window else ''}, "
+        f"estimated {usage['estimatedTotal']}, compactions {usage['compactionCount']}, buckets [{buckets}]; "
+        "capability contextUsage=true")
+
+
 def queue_add(ident, key, project, ws, text):
     s = state()
     provider = next(p for p in s["providers"] if p["id"] == ident)
@@ -680,7 +731,7 @@ def browser(journeys):
         p = j["prompts"]
         sessions.append({
             "version": j["version"], "key": j["key"], "title": f"Journey {j['version']}",
-            "project": j["project"]["name"], "real": REAL,
+            "project": j["project"]["name"], "real": REAL, "contextUsage": j["contextUsage"],
             "prompts": {name: p.text(name) for name in ("plain", "reasoning", "edit", "approval")},
             "mobile": {name: p.text(name) for name in ("plain", "reasoning", "edit", "approval")},
         })
@@ -691,7 +742,8 @@ def browser(journeys):
                    cwd=REPO, env=env, check=True)
     for j in journeys:
         log(j["version"], "browser", "desktop and 390×844 each: overview, session, composer reply, reasoning block, tool cards, "
-            "approval card, Git tool and diff review hunk, terminal echo; on the phone each closed tool returned to the conversation")
+            "approval card, Git tool and diff review hunk, terminal echo, context usage "
+            + ("shown" if j["contextUsage"] else "absent") + " in the usage tool; on the phone each closed tool returned to the conversation")
 
 
 # ---------------------------------------------------------------- main
@@ -722,6 +774,8 @@ def journey(j, model):
         log(version, "l", "long output: skipped (fixture only)")
     else:
         step(version, "l", step_l, key, version, prompts)
+    j["contextUsage"] = serves_context_usage(version)
+    step(version, "n", step_n, ident, key, version)
     caps = provider_row(ident)["capabilities"]
     log(version, "a", f"after the journey: jobs={caps.get('jobs')} jobCancellation={caps.get('jobCancellation')}")
 

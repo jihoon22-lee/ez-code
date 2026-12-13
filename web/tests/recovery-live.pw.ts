@@ -1,16 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Project, Provider, QueueItem, StateSnapshot } from "../src/lib/types";
 import { openPrivateBrowser } from "./private-browser";
 
 // Recovery after restarts, in one private instance (instance-wide actions,
 // so this spec runs on its own): a follow-up queued behind a held run is not
-// sent after its Provider restarts until the user resumes it, and the live
-// stream recovers from a Daemon outage behind a running Gateway without a
-// reload.
+// sent after its Provider restarts until the user resumes it — on every
+// registered version, one session each — and the live stream recovers from a
+// Daemon outage behind a running Gateway without a reload.
 
 const DESKTOP = { width: 1440, height: 900 };
 const MOBILE = { width: 390, height: 844 };
@@ -25,143 +25,162 @@ function controlModel(action: "hold" | "release") {
   { cwd: resolve("../scripts") });
 }
 
-async function healthyProviders(page: Page, base: string): Promise<Provider[]> {
+// Every Provider the instance registered, whatever the preset.
+function registeredCount(root: string): number {
+  return (JSON.parse(readFileSync(join(root, "providers.json"), "utf8")) as unknown[]).length;
+}
+
+async function healthyProviders(page: Page, base: string, count: number): Promise<Provider[]> {
   let providers: Provider[] = [];
   await expect.poll(async () => {
     const res = await page.request.get(base + "/api/state").catch(() => null);
     if (!res?.ok()) return false;
     providers = ((await res.json()) as StateSnapshot).providers;
-    return providers.length >= 2 && providers.every((p) => p.lifecycle === "running" && p.health?.api && p.health?.stream);
+    return count >= 2 && providers.length === count && providers.every((p) => p.lifecycle === "running" && p.health?.api && p.health?.stream);
   }, { timeout: 90000, intervals: [500] }).toBe(true);
   return [...providers].sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
 }
 
 test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 연결은 새로고침 없이 복구된다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_RECOVERY !== "1", "Run scripts/test-stack recovery");
-  test.setTimeout(300000);
+  test.setTimeout(600000);
   const shots = process.env.EZ_PHASE3_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
+  // Screenshots come from the newest version only (one set of file names).
+  let shooting = false;
   const shot = async (name: string) => {
-    if (shots) await page.screenshot({ path: join(shots, name) });
+    if (shots && shooting) await page.screenshot({ path: join(shots, name) });
   };
 
   await page.setViewportSize(DESKTOP);
   const { root, base, headers, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/recovery-"));
   const project: Project = await post("/api/projects", { directory: dir });
-  const provider = (await healthyProviders(page, base))[1];
-  const title = "재시작 복구 검증";
-  const session = await post("/api/sessions", {
-    project: project.id, workspace: project.workspaces[0].id, provider: provider.id, agent: "build", model: "demo/demo", title,
-  });
-  const queueURL = base + "/api/sessions/" + encodeURIComponent(session.key) + "/queue";
-  const queued = async (): Promise<QueueItem[]> => (await page.request.get(queueURL)).json();
+  const registered = registeredCount(root);
+  const providers = await healthyProviders(page, base, registered);
 
-  await page.getByText(title, { exact: true }).first().click();
-  const pane = page.locator(`[data-session-key="${session.key}"]`);
-  const composer = pane.locator("textarea");
-  const queue = pane.getByLabel("대기 중인 후속 요청");
+  // 1. On each version: queue a follow-up behind a held run, then restart
+  // its Provider.
+  const queueAcrossRestart = async (provider: Provider) => {
+    const title = "재시작 복구 검증 " + provider.version;
+    const session = await post("/api/sessions", {
+      project: project.id, workspace: project.workspaces[0].id, provider: provider.id, agent: "build", model: "demo/demo", title,
+    });
+    const queueURL = base + "/api/sessions/" + encodeURIComponent(session.key) + "/queue";
+    const queued = async (): Promise<QueueItem[]> => (await page.request.get(queueURL)).json();
 
-  // 1. Queue a follow-up behind a held run, then restart its Provider.
-  controlModel("hold");
-  try {
-    await composer.fill("첫 실행 작업");
-    await composer.press("Enter");
-    await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible({ timeout: 30000 });
-    await composer.fill("재시작 뒤 후속 요청");
-    await composer.press("Enter");
-    await expect(queue.locator('[data-queue-phase="waiting"]')).toContainText("대기 중");
-    await shot("desktop-queue-waiting.png");
+    await page.getByText(title, { exact: true }).first().click();
+    const pane = page.locator(`[data-session-key="${session.key}"]`);
+    const composer = pane.locator("textarea");
+    const queue = pane.getByLabel("대기 중인 후속 요청");
 
-    const restart = async (confirmation?: string) => {
+    controlModel("hold");
+    try {
+      await composer.fill("첫 실행 작업");
+      await composer.press("Enter");
+      await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible({ timeout: 30000 });
+      await composer.fill("재시작 뒤 후속 요청");
+      await composer.press("Enter");
+      await expect(queue.locator('[data-queue-phase="waiting"]')).toContainText("대기 중");
+      await shot("desktop-queue-waiting.png");
+
+      const restart = async (confirmation?: string) => {
+        const current: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
+        const epoch = current.providers.find((p) => p.id === provider.id)!.epoch;
+        return page.request.post(base + "/api/providers/" + encodeURIComponent(provider.id) + "/restart", {
+          headers, data: { epoch, confirmation },
+        });
+      };
+      let res = await restart();
+      if (res.status() === 409) res = await restart((await res.json()).confirmation);
+      expect(res.status()).toBe(200);
+    } finally {
+      controlModel("release");
+    }
+    await healthyProviders(page, base, registered);
+
+    const stopped = queue.locator('[data-queue-phase="stopped"]');
+    await expect(stopped).toContainText("중단됨", { timeout: 30000 });
+    await expect(stopped).toContainText("Provider가 다시 시작되어 자동 전송을 멈췄습니다.");
+    await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible();
+    await expect(stopped.getByRole("button", { name: /편집/ })).toBeVisible();
+    await expect(stopped.getByRole("button", { name: /삭제/ })).toBeVisible();
+    await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 30000 });
+    // Idle and healthy, yet nothing is sent without the user.
+    await page.waitForTimeout(4000);
+    const stuck = await queued();
+    expect(stuck.map((q) => [q.text, q.state])).toEqual([["재시작 뒤 후속 요청", "waiting"]]);
+    await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" })).toHaveCount(0);
+    await shot("desktop-queue-stopped.png");
+    await page.setViewportSize(MOBILE);
+    await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible();
+    await shot("mobile-queue-stopped.png");
+    await page.setViewportSize(DESKTOP);
+
+    // 편집 takes the text back into the composer (and out of the queue).
+    await stopped.getByRole("button", { name: /편집/ }).click();
+    await expect(composer).toHaveValue("재시작 뒤 후속 요청");
+    await expect.poll(async () => (await queued()).length).toBe(0);
+    // Queue it again while a run holds, restart again, then resume it.
+    controlModel("hold");
+    try {
+      await composer.fill("두 번째 실행 작업");
+      await composer.press("Enter");
+      await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible({ timeout: 30000 });
+      await composer.fill("재시작 뒤 후속 요청");
+      await composer.press("Enter");
+      await expect(queue.locator('[data-queue-phase="waiting"]')).toBeVisible();
       const current: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
       const epoch = current.providers.find((p) => p.id === provider.id)!.epoch;
-      return page.request.post(base + "/api/providers/" + encodeURIComponent(provider.id) + "/restart", {
-        headers, data: { epoch, confirmation },
-      });
-    };
-    let res = await restart();
-    if (res.status() === 409) res = await restart((await res.json()).confirmation);
-    expect(res.status()).toBe(200);
-  } finally {
-    controlModel("release");
+      const url = base + "/api/providers/" + encodeURIComponent(provider.id) + "/restart";
+      let res = await page.request.post(url, { headers, data: { epoch } });
+      if (res.status() === 409) res = await page.request.post(url, { headers, data: { epoch, confirmation: (await res.json()).confirmation } });
+      expect(res.status()).toBe(200);
+    } finally {
+      controlModel("release");
+    }
+    await healthyProviders(page, base, registered);
+    await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible({ timeout: 30000 });
+    await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 30000 });
+    // A row queued now is bound, but the Daemon only drains the first row: it
+    // says it waits on the stopped one (and the queue is not polled).
+    const live: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
+    const added = await page.request.post(queueURL, { headers, data: {
+      id: randomBytes(16).toString("hex"), project: project.id, workspace: project.workspaces[0].id,
+      epoch: live.providers.find((p) => p.id === provider.id)!.epoch, generation: (live as StateSnapshot & { epoch?: string }).epoch ?? live.generation, action: "add", text: "뒤에 기다리는 요청",
+    } });
+    expect(added.ok(), await added.text()).toBeTruthy();
+    // Added behind the UI's back: reload so the pane reads the queue again.
+    await page.reload();
+    await expect(pane).toBeVisible();
+    const held = queue.locator("[data-queue-held]");
+    await expect(held).toContainText("앞 항목이 중단되어 기다리고 있습니다", { timeout: 15000 });
+    let queueReads = 0;
+    const countQueue = (req: { url(): string }) => { if (new URL(req.url()).pathname.endsWith("/queue")) queueReads++; };
+    page.on("request", countQueue);
+    await page.waitForTimeout(6000);
+    page.off("request", countQueue);
+    expect(queueReads).toBe(0);
+    expect((await queued()).map((q) => q.text)).toEqual(["재시작 뒤 후속 요청", "뒤에 기다리는 요청"]);
+    await shot("desktop-queue-held.png");
+    await page.setViewportSize(MOBILE);
+    await expect(held).toBeVisible();
+    await shot("mobile-queue-held.png");
+    await page.setViewportSize(DESKTOP);
+    await stopped.getByRole("button", { name: /다시 보내기/ }).click();
+    await expect.poll(async () => (await queued()).length, { timeout: 90000 }).toBe(0);
+    await expect(queue).toBeHidden({ timeout: 15000 });
+    await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" }).first()).toBeVisible({ timeout: 30000 });
+    await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "뒤에 기다리는 요청" }).first()).toBeVisible({ timeout: 60000 });
+    await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 60000 });
+    return pane;
+  };
+  const panes = [];
+  for (const provider of providers) {
+    shooting = provider === providers.at(-1);
+    panes.push(await queueAcrossRestart(provider));
   }
-  await healthyProviders(page, base);
-
-  const stopped = queue.locator('[data-queue-phase="stopped"]');
-  await expect(stopped).toContainText("중단됨", { timeout: 30000 });
-  await expect(stopped).toContainText("Provider가 다시 시작되어 자동 전송을 멈췄습니다.");
-  await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible();
-  await expect(stopped.getByRole("button", { name: /편집/ })).toBeVisible();
-  await expect(stopped.getByRole("button", { name: /삭제/ })).toBeVisible();
-  await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 30000 });
-  // Idle and healthy, yet nothing is sent without the user.
-  await page.waitForTimeout(4000);
-  const stuck = await queued();
-  expect(stuck.map((q) => [q.text, q.state])).toEqual([["재시작 뒤 후속 요청", "waiting"]]);
-  await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" })).toHaveCount(0);
-  await shot("desktop-queue-stopped.png");
-  await page.setViewportSize(MOBILE);
-  await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible();
-  await shot("mobile-queue-stopped.png");
-  await page.setViewportSize(DESKTOP);
-
-  // 편집 takes the text back into the composer (and out of the queue).
-  await stopped.getByRole("button", { name: /편집/ }).click();
-  await expect(composer).toHaveValue("재시작 뒤 후속 요청");
-  await expect.poll(async () => (await queued()).length).toBe(0);
-  // Queue it again while a run holds, restart again, then resume it.
-  controlModel("hold");
-  try {
-    await composer.fill("두 번째 실행 작업");
-    await composer.press("Enter");
-    await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeVisible({ timeout: 30000 });
-    await composer.fill("재시작 뒤 후속 요청");
-    await composer.press("Enter");
-    await expect(queue.locator('[data-queue-phase="waiting"]')).toBeVisible();
-    const current: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
-    const epoch = current.providers.find((p) => p.id === provider.id)!.epoch;
-    const url = base + "/api/providers/" + encodeURIComponent(provider.id) + "/restart";
-    let res = await page.request.post(url, { headers, data: { epoch } });
-    if (res.status() === 409) res = await page.request.post(url, { headers, data: { epoch, confirmation: (await res.json()).confirmation } });
-    expect(res.status()).toBe(200);
-  } finally {
-    controlModel("release");
-  }
-  await healthyProviders(page, base);
-  await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible({ timeout: 30000 });
-  await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 30000 });
-  // A row queued now is bound, but the Daemon only drains the first row: it
-  // says it waits on the stopped one (and the queue is not polled).
-  const live: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
-  const added = await page.request.post(queueURL, { headers, data: {
-    id: randomBytes(16).toString("hex"), project: project.id, workspace: project.workspaces[0].id,
-    epoch: live.providers.find((p) => p.id === provider.id)!.epoch, generation: (live as StateSnapshot & { epoch?: string }).epoch ?? live.generation, action: "add", text: "뒤에 기다리는 요청",
-  } });
-  expect(added.ok(), await added.text()).toBeTruthy();
-  // Added behind the UI's back: reload so the pane reads the queue again.
-  await page.reload();
-  await expect(pane).toBeVisible();
-  const held = queue.locator("[data-queue-held]");
-  await expect(held).toContainText("앞 항목이 중단되어 기다리고 있습니다", { timeout: 15000 });
-  let queueReads = 0;
-  const countQueue = (req: { url(): string }) => { if (new URL(req.url()).pathname.endsWith("/queue")) queueReads++; };
-  page.on("request", countQueue);
-  await page.waitForTimeout(6000);
-  page.off("request", countQueue);
-  expect(queueReads).toBe(0);
-  expect((await queued()).map((q) => q.text)).toEqual(["재시작 뒤 후속 요청", "뒤에 기다리는 요청"]);
-  await shot("desktop-queue-held.png");
-  await page.setViewportSize(MOBILE);
-  await expect(held).toBeVisible();
-  await shot("mobile-queue-held.png");
-  await page.setViewportSize(DESKTOP);
-  await stopped.getByRole("button", { name: /다시 보내기/ }).click();
-  await expect.poll(async () => (await queued()).length, { timeout: 90000 }).toBe(0);
-  await expect(queue).toBeHidden({ timeout: 15000 });
-  await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "재시작 뒤 후속 요청" }).first()).toBeVisible({ timeout: 30000 });
-  await expect(pane.locator("[data-conversation-history] [data-message-id]").filter({ hasText: "뒤에 기다리는 요청" }).first()).toBeVisible({ timeout: 60000 });
-  await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 60000 });
+  const pane = panes.at(-1)!;
 
   // 2. Daemon outage behind the running Gateway.
   const indicator = page.locator("[data-stream-status]");
@@ -196,7 +215,7 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   } finally {
     dev("start");
   }
-  const providersAfter = await healthyProviders(page, base);
+  const providersAfter = await healthyProviders(page, base, registered);
   await expect(indicator).toHaveAttribute("data-stream-status", "open", { timeout: 45000 });
   await expect(page.getByRole("status").filter({ hasText: "Daemon 연결이 끊겼습니다." })).toHaveCount(0);
 

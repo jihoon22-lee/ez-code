@@ -89,11 +89,19 @@ type Config struct {
 	NativeConfig                                     string   `json:"nativeConfig,omitempty"`
 	InheritPath                                      *bool    `json:"inheritPath,omitempty"`
 	EnableProjectConfig                              *bool    `json:"enableProjectConfig,omitempty"`
+	// TreatAs names a pinned version whose verified features the operator
+	// wants on an executable that is not that version's official file. It
+	// takes effect only while the Provider's own schema has everything that
+	// version's contract needs (see examineDistribution).
+	TreatAs string `json:"treatAs,omitempty"`
 }
 type Provider struct {
 	upstream        bool
+	treatedAs       string
+	comparison      *schemaComparison
 	manageSessions  bool
 	jobSupport      *atomic.Int32
+	contextUsage    *atomic.Int32 // 0 not yet known, 1 served, -1 not served by this process
 	recovery        chan struct{}
 	refreshRequests chan *Provider
 	Config
@@ -105,7 +113,12 @@ type Provider struct {
 	catalog                             *atomic.Pointer[nativeCatalog]
 	client                              *http.Client
 	logs                                *nativeLogBuffer
+	requests                            *uncontractedRequests
 }
+
+// observeNativeRequest is set by the package's tests, which fail when a
+// request they drove is not in the contract. It is nil in a running Daemon.
+var observeNativeRequest func(method, endpoint string)
 
 func (p *Provider) call(ctx context.Context, method, path string, body any) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -146,6 +159,10 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	req.SetBasicAuth("opencode", p.password)
 	req.Header.Set("Content-Type", "application/json")
 	endpoint, _, _ := strings.Cut(path, "?")
+	p.requests.note(method, endpoint)
+	if observeNativeRequest != nil {
+		observeNativeRequest(method, endpoint)
+	}
 	r, err := p.client.Do(req)
 	if err != nil {
 		var transport *url.Error
@@ -194,8 +211,8 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		logs = newNativeLogBuffer()
 	}
 	p := &Provider{
-		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
-		logs: logs,
+		Config: c, jobSupport: new(atomic.Int32), contextUsage: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		logs: logs, requests: &uncontractedRequests{},
 		client: &http.Client{
 			Transport:     nativeTransport(c.ID),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -335,8 +352,16 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			return nil, errors.New("external CLI version is older than registered version")
 		}
 		// Allow forward in-place V2 upgrades (e.g. 2.4.3 -> 2.5.0)
+		replaced := reported != c.Version
 		c.Version = reported
 		p.Config.Version = reported
+		if replaced && !verified {
+			// The file was hashed against the pins of the registered
+			// version. It may be the official file of the one it reports.
+			if verified, err = verifiedExecutable(c); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if verified || c.Management == "external" {
 		if err := bindNativeProfile(c); err != nil {
@@ -412,6 +437,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 				<-p.exited
 				return nil, err
 			}
+			p.examineDistribution(probe)
 			return p, nil
 		}
 		select {

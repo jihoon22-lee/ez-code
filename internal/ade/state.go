@@ -293,6 +293,9 @@ func (s *State) providerViews() []obj {
 			if c.config.EnableProjectConfig != nil {
 				cfg.EnableProjectConfig = c.config.EnableProjectConfig
 			}
+			// The stored choice; the running Provider keeps the one it
+			// started with until it is started again.
+			cfg.TreatAs = c.config.TreatAs
 		}
 		v := obj{
 			"id":                  k,
@@ -309,6 +312,7 @@ func (s *State) providerViews() []obj {
 			"defaultModel":        choices.defaultModel,
 			"modelSpeeds":         choices.speeds,
 			"capabilities":        p.nativeCapabilities(),
+			"distribution":        p.distributionView(cfg.TreatAs),
 			"name":                cfg.Name,
 			"version":             p.Version,
 			"agents":              choices.agents,

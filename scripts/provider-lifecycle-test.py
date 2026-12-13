@@ -131,18 +131,23 @@ def recovery_executable():
     return root / "repair/native-opencode"
 
 
-def recovery_pair():
+def recovery_targets():
+    """The Provider whose start is made to fail, and every other registered one.
+
+    provider-v2 (2.4.3) always stays healthy; the first other registration
+    fails. With more than two registered, each peer must keep running.
+    """
     configs = json.loads((root / "providers.json").read_text())
     ids = [p["id"] for p in configs]
-    other = "provider-v2" if "provider-v2" in ids else ids[-1]
-    ident = next(pid for pid in ids if pid != other)
-    return ident, other
+    keep = "provider-v2" if "provider-v2" in ids else ids[-1]
+    ident = next(pid for pid in ids if pid != keep)
+    return ident, [pid for pid in ids if pid != ident]
 
 
 def prepare_failure():
     path = root / "providers.json"
     configs = json.loads(path.read_text())
-    ident, _ = recovery_pair()
+    ident, _ = recovery_targets()
     failed = next(p for p in configs if p["id"] == ident)
     executable = recovery_executable()
     executable.parent.mkdir()
@@ -152,11 +157,12 @@ def prepare_failure():
 
 
 def check_recovery():
-    ident, other = recovery_pair()
+    ident, others = recovery_targets()
     failed = wait_for_provider(ident, "failed")
     assert failed["error"] and not failed.get("pid")
-    healthy = wait_for_provider(other, "running")
-    session_run(healthy)
+    healthy = {other: wait_for_provider(other, "running") for other in others}
+    for peer in healthy.values():
+        session_run(peer)
     assert providers()[ident]["lifecycle"] == "failed"
     assert api("/ipc/check", method="POST", timeout=60) == {
         "crud": True,
@@ -172,11 +178,15 @@ def check_recovery():
     assert repaired["epoch"] and repaired["epoch"] != failed.get("epoch")
     assert config.read_bytes() == old_config
     session_run(repaired)
-    peer = providers()[other]
-    assert (peer["pid"], peer["epoch"]) == (healthy["pid"], healthy["epoch"])
+    now = providers()
+    for other, peer in healthy.items():
+        assert (now[other]["pid"], now[other]["epoch"]) == (peer["pid"], peer["epoch"]), other
     print(
         ident,
-        "startup failure isolated and recovered by API using the same configured executable path",
+        repaired["version"],
+        "startup failure isolated and recovered by API using the same configured executable path;",
+        "peers answered and kept running:",
+        ", ".join(f"{other} {peer['version']}" for other, peer in healthy.items()),
     )
 
 

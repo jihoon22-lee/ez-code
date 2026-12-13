@@ -9,11 +9,16 @@ RELEASES = json.loads(PINS_FILE.read_text())
 TARGETS = {
     "v2": ("provider-v2", "v2", "2.4.3"),
     "v2-225": ("provider-v2-225", "v2", "2.2.5"),
+    "v2-251": ("provider-v2-251", "v2", "2.5.1"),
 }
+# dual-v2 stays 2.2.5 and 2.4.3: it is what installations up to v0.8.1 chose,
+# and what their control programs expect a release manifest to name.
 PRESETS = {
     "v2": ("v2",),
     "v2-225": ("v2-225",),
+    "v2-251": ("v2-251",),
     "dual-v2": ("v2-225", "v2"),
+    "triple-v2": ("v2-225", "v2", "v2-251"),
 }
 
 

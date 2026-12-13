@@ -40,7 +40,7 @@ func runIsolated(m *testing.M) int {
 		defer os.RemoveAll(root)
 		os.Setenv("EZ_CODE_INSTANCE_ROOT", root)
 	}
-	return m.Run()
+	return runObservingNativeRequests(m)
 }
 
 // testRootIsOperatorDefault reports whether the given EZ_CODE_INSTANCE_ROOT

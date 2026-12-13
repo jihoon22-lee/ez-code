@@ -42,6 +42,12 @@ parser.add_argument("--name")
 parser.add_argument("--allow-env", action="append", default=[], metavar="NAME")
 parser.add_argument("--plugins", choices=("disabled", "managed"), default="disabled")
 parser.add_argument("--startup", choices=("auto", "manual"), default="auto")
+parser.add_argument(
+    "--treat-as",
+    choices=tuple(RELEASES),
+    help="with --external: turn on the features verified for this pinned version, "
+    "while the Provider's own API schema has what that version needs",
+)
 args = parser.parse_args()
 if args.external is not None:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.external):
@@ -67,6 +73,7 @@ elif any(
         args.allow_env,
         args.startup != "auto",
         args.plugins != "disabled",
+        args.treat_as,
     )
 ):
     parser.error("external provider options require --external")
@@ -365,6 +372,7 @@ for ident, protocol, version in targets:
                 startupPolicy=args.startup,
                 allowEnv=args.allow_env,
                 pluginPolicy=args.plugins,
+                **({"treatAs": args.treat_as} if args.treat_as else {}),
             )
         )
         continue

@@ -17,11 +17,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native schedule a2a journey); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native schedule a2a journey contract); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|contract) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|contract ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -77,6 +77,7 @@ run_stack() (
   trap stop_stack EXIT
   case "$test" in
     v2) selection=v2; versions=(v2.4.3) ;;
+    journey|contract|read-only|native|recovery|faults|usage|extensions) selection=triple-v2; versions=(v2.2.5 v2.4.3 v2.5.1) ;;
     *) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
   esac
   mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
@@ -111,16 +112,30 @@ run_stack() (
   fi
   if [[ $test == journey ]]; then
     # An operator's registration starts from a root without providers.json:
-    # only the build and the two pinned binaries, registered --external by
+    # only the build and the pinned binaries, registered --external by
     # the harness. The trap above stops and removes this root instead.
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/journey-root.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
     # As an operator's instance runs: without the test model control.
-    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode"
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    exit
+  fi
+  if [[ $test == contract ]]; then
+    # Like the journey: a root without providers.json, the pinned binaries
+    # registered --external by the harness, and no test model control.
+    EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/contract-root.XXXXXX")
+    ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/native-contract-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
     exit
   fi
   if [[ $test == read-only ]]; then
     python3 scripts/read-only-review-test.py
+    # The same checks where ez-code does not own the profile: the pinned
+    # binaries registered --external with a config that allows every tool.
+    ./scripts/dev stop-all
+    EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/read-only-external.XXXXXX")
+    ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
+    python3 scripts/read-only-review-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
     exit
   fi
   if [[ $test == choices ]]; then

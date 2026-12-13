@@ -32,7 +32,10 @@ func (s *State) diagnosticsRoutes(mux *http.ServeMux) {
 
 // Provider fields that hold no text from outside ez-code. "error" is left
 // out: it can end with a Provider's last output line.
-var diagnosticProviderFields = []string{"id", "version", "lifecycle", "health", "restarts", "nextRestartAt", "lastSeen", "catalogState"}
+// distribution says whether the executable is a pinned official file, which
+// pinned version it is treated as and what its schema lacks: contract entry
+// names and fixed texts, no paths.
+var diagnosticProviderFields = []string{"id", "version", "lifecycle", "health", "restarts", "nextRestartAt", "lastSeen", "catalogState", "distribution"}
 
 func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 	out := obj{"generatedAt": time.Now().UnixMilli()}

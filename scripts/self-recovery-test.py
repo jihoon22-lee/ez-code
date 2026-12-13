@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from instance import ISOLATED, gateway_json, supervisor_report, wait_until
+from instance import ISOLATED, gateway_json, registered_providers, supervisor_report, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -177,7 +177,7 @@ def check_daemon_ends():
         # One Provider is stopped first, so that it cannot act on the signal
         # it gets when its Daemon dies: a Provider that has hung outlives the
         # Daemon, keeps its port, and must be ended by the next Daemon.
-        hung = sorted(views)[0]
+        hung = sorted(views)[0]  # provider-v2, 2.4.3
         stopped_provider = recorded()[hung]
         signal_provider(hung, signal.SIGSTOP)
         left = views[hung]["pid"]
@@ -259,13 +259,17 @@ def main():
     if not ISOLATED:
         raise SystemExit("Use scripts/test-stack recovery to run in a private test instance")
     views = providers()
-    assert len(views) == 2 and all(v["lifecycle"] == "running" for v in views.values()), views
+    registered = registered_providers()
+    assert {ident: v["version"] for ident, v in views.items()} == {r["id"]: r["version"] for r in registered}, views
+    assert all(v["lifecycle"] == "running" for v in views.values()), views
     for ident in sorted(views):
         check_provider_ends(ident, {pid: p for pid, p in providers().items() if pid != ident})
-        print(ident, "killed Provider restarted by the Daemon; earlier conversation kept, peer untouched")
-    hung = sorted(views)[-1]
+        print(ident, views[ident]["version"], "killed Provider restarted by the Daemon; earlier conversation kept, peers untouched")
+    # The newest registered version is made to hang (before 2.5.1 was
+    # pinned this was provider-v2-225, 2.2.5); every version is killed above.
+    hung = registered[-1]["id"]
     check_provider_hangs(hung)
-    print(hung, "Provider that stopped answering was ended and restarted")
+    print(hung, views[hung]["version"], "Provider that stopped answering was ended and restarted")
     check_second_daemon_refused()
     print("second Daemon refused; Providers, their record and the crash record unchanged")
     check_daemon_ends()

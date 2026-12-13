@@ -11,6 +11,7 @@ import { formatCompact, formatExact, isoDate } from "../../ui/charts/chart-math"
 import { Meter, Sparkline } from "../../ui/charts/Sparkline";
 import { Badge, Button } from "../../ui/primitives";
 import { useUsageData } from "../usage/use-usage-data";
+import { ContextUsageSection } from "./ContextUsageSection";
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -70,6 +71,10 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
   const [focused, setFocused] = useState<UsageSessionRow | null>(null);
   const [load, setLoad] = useState<ProjectUsageResponse | null>(null);
   const [loadBusy, setLoadBusy] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  // Where the Provider measures the window itself, the estimate from the
+  // usage ledger's last turn is not shown beside it.
+  const [measured, setMeasured] = useState(false);
 
   useEffect(() => {
     if (!stamp || !projectId) return;
@@ -135,12 +140,15 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
             onClick={() => {
               usage.reload();
               void loadData();
+              setRefresh((n) => n + 1);
             }}
           >
             <RefreshCw size={12} className={usage.loading || loadBusy ? "animate-spin" : ""} />
           </Button>
         </div>
       </div>
+
+      {focusedKey && <ContextUsageSection key={focusedKey} sessionKey={focusedKey} refresh={refresh} onMeasured={setMeasured} />}
 
       {usage.error && !summary ? (
         <p className="text-[12px] text-faint">
@@ -178,7 +186,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
                   </span>
                 </div>
                 <Breakdown m={focused} />
-                {ctx && (
+                {ctx && !measured && (
                   <div className="space-y-1 pt-1">
                     <div className="flex justify-between text-[11px]">
                       <span className="text-faint">컨텍스트 창 (마지막 턴)</span>

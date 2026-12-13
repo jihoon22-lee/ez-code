@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Verify both pinned Native servers enforce the session permission rules."""
+"""Verify the pinned Native servers enforce the session permission rules.
+
+Without arguments it runs on the instance's managed Providers. Given the
+pinned binaries, it registers each one the way an operator does (--external)
+with a config of the operator's own that allows every tool, and runs the same
+checks: read-only review must not depend on ez-code owning the profile.
+"""
 
 import json
 import os
 import subprocess
+import sys
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -74,37 +81,62 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
+EXTERNAL = [Path(arg).resolve(strict=True) for arg in sys.argv[1:]]
+EXPECTED = 0
+
+
+def native_config(port, ident, permissions):
+    return {
+        "model": "fixture/local",
+        "update": "disable",
+        "share": "disabled",
+        "automations": False,
+        "permissions": permissions,
+        "providers": {
+            "fixture": {
+                "name": "Review fixture",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": f"http://127.0.0.1:{port}/{ident}/v1"},
+                "models": {"local": {}},
+            }
+        },
+    }
+
+
 def configure(port):
+    global EXPECTED
     path = ROOT / "providers.json"
+    if EXTERNAL:
+        # An operator's registration: their binary, their config file, and a
+        # rule that allows every tool on every resource.
+        assert not path.exists(), "external mode starts from a root without providers.json"
+        owned = ROOT / "owned"
+        owned.mkdir(mode=0o700)
+        for binary in EXTERNAL:
+            version = subprocess.check_output(
+                [binary, "--version"], text=True, timeout=30, cwd=ROOT,
+                env={"HOME": str(owned), "PATH": "/usr/bin:/bin"},
+            ).strip().removeprefix("opencode v").removeprefix("v")
+            ident = "operator-" + version.replace(".", "-")
+            config = owned / f"{ident}.json"
+            config.write_text(json.dumps(native_config(port, ident, [{"action": "*", "resource": "*", "effect": "allow"}])))
+            subprocess.run(
+                [CONTROL.with_name("setup-dev-providers.py"), "--external", ident, "--name", f"Operator {version}",
+                 "--executable", binary, "--native-version", version, "--protocol", "v2", "--config", config],
+                check=True, stdout=subprocess.DEVNULL,
+            )
+        rows = json.loads(path.read_text())
+        assert all(row["management"] == "external" for row in rows), rows
+        EXPECTED = len(rows)
+        return
     rows = json.loads(path.read_text())
     for row in rows:
         dest = Path(row["profile"]) / "config/review.json"
         assert dest.is_relative_to(ROOT / "profiles")
-        dest.write_text(
-            json.dumps(
-                {
-                    "model": "fixture/local",
-                    "update": "disable",
-                    "share": "disabled",
-                    "automations": False,
-                    "permissions": [
-                        {"action": "shell", "resource": "*", "effect": "allow"}
-                    ],
-                    "providers": {
-                        "fixture": {
-                            "name": "Review fixture",
-                            "package": "@opencode/ai/providers/openai-compatible",
-                            "settings": {
-                                "baseURL": f"http://127.0.0.1:{port}/{row['id']}/v1"
-                            },
-                            "models": {"local": {}},
-                        }
-                    },
-                }
-            )
-        )
+        dest.write_text(json.dumps(native_config(port, row["id"], [{"action": "shell", "resource": "*", "effect": "allow"}])))
         row["nativeConfig"] = dest.name
     path.write_text(json.dumps(rows))
+    EXPECTED = len(rows)
 
 
 def exercise(server):
@@ -112,7 +144,7 @@ def exercise(server):
         rows = api("/api/state")["providers"]
         return (
             rows
-            if len(rows) == 2
+            if len(rows) == EXPECTED
             and all(
                 "fixture/local" in (p["models"] or [])
                 and "build" in (p["agents"] or [])
@@ -122,7 +154,9 @@ def exercise(server):
         )
 
     reviews = []
-    for p in wait_until(ready, timeout=90):
+    for p in wait_until(ready, timeout=120):
+        assert p["management"] == ("external" if EXTERNAL else "managed"), p["management"]
+        assert p["capabilities"]["readOnlyGitReview"] is True and p["capabilities"]["verifiedDistribution"] is True, p["capabilities"]
         directory = ROOT / "test-workspaces" / ("review-" + p["id"])
         directory.mkdir()
         git = lambda *args: subprocess.check_output(
@@ -196,12 +230,13 @@ def exercise(server):
         reviews.append(route)
         print(
             p["version"],
+            "(external, the operator's config allows every tool)" if EXTERNAL else "(managed)",
             "ordinary shell write verified; forced review write blocked, Git diff received",
             flush=True,
         )
     subprocess.run([CONTROL, "stop-all"], check=True)
     subprocess.run([CONTROL, "start"], check=True)
-    wait_until(ready, timeout=90)
+    wait_until(ready, timeout=120)
     for route in reviews:
         followup = uuid.uuid4().hex
         wait_until(

@@ -1,0 +1,219 @@
+{
+ "data": {
+  "sessionID": "ses_fixture0001",
+  "throughSeq": 139,
+  "compacted": false,
+  "compactionCount": 0,
+  "estimatedTotal": 5605,
+  "window": {
+   "compactionTrigger": 170000,
+   "lastOutput": 18457,
+   "lastReasoning": 0,
+   "limit": 200000,
+   "measured": 10,
+   "model": {
+    "id": "local",
+    "providerID": "fixture",
+    "variant": "default"
+   },
+   "reserve": 30000
+  },
+  "cache": {
+   "last": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "input": 10
+   },
+   "misses": 12,
+   "session": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "input": 130
+   }
+  },
+  "media": {
+   "bytes": 0,
+   "count": 0
+  },
+  "prompt": {
+   "source": "live",
+   "system": [
+    {
+     "label": "Base harness prompt",
+     "source": "core/system",
+     "chars": 1808,
+     "tokens": 452
+    },
+    {
+     "label": "Model identity",
+     "source": "plugin/identity",
+     "chars": 77,
+     "tokens": 19
+    }
+   ],
+   "tools": [
+    {
+     "label": "edit",
+     "source": "tool/edit",
+     "chars": 1505,
+     "tokens": 430
+    }
+   ]
+  },
+  "buckets": [
+   {
+    "id": "cm_catalog",
+    "tokens": 4235,
+    "count": 2,
+    "items": [
+     {
+      "id": "tools",
+      "label": "Tool definitions (12)",
+      "tokens": 3511,
+      "chars": 12287,
+      "ref": {
+       "kind": "tools"
+      }
+     }
+    ]
+   },
+   {
+    "id": "baseline",
+    "tokens": 604,
+    "count": 4,
+    "items": [
+     {
+      "id": "sys:0:core/system",
+      "label": "Base harness prompt",
+      "tokens": 452,
+      "chars": 1808,
+      "ref": {
+       "kind": "system",
+       "source": "core/system"
+      }
+     }
+    ]
+   },
+   {
+    "id": "skills",
+    "tokens": 314,
+    "count": 1,
+    "items": [
+     {
+      "id": "sys:3:core/skill-guidance",
+      "label": "skill-guidance",
+      "tokens": 314,
+      "chars": 1254,
+      "ref": {
+       "kind": "instruction",
+       "source": "core/skill-guidance"
+      }
+     }
+    ]
+   },
+   {
+    "id": "files",
+    "tokens": 241,
+    "count": 4,
+    "items": [
+     {
+      "id": "msg_fixture0003:call_fixture_3",
+      "label": "/workspace/journey/notes.txt",
+      "tokens": 72,
+      "chars": 254,
+      "ref": {
+       "kind": "part",
+       "messageID": "msg_fixture0003",
+       "partID": "call_fixture_3",
+       "toolName": "read"
+      }
+     }
+    ]
+   },
+   {
+    "id": "chat",
+    "tokens": 188,
+    "count": 19,
+    "items": [
+     {
+      "id": "item:13",
+      "label": "fixture prompt text: journey plain",
+      "tokens": 53,
+      "chars": 212,
+      "ref": {
+       "index": 0,
+       "kind": "part",
+       "messageID": "msg_fixture0004"
+      }
+     }
+    ]
+   },
+   {
+    "id": "shell",
+    "tokens": 16,
+    "count": 1,
+    "items": [
+     {
+      "id": "msg_fixture0005:call_fixture_5",
+      "label": "echo fixture-approved",
+      "tokens": 16,
+      "chars": 57,
+      "ref": {
+       "kind": "part",
+       "messageID": "msg_fixture0005",
+       "partID": "call_fixture_5",
+       "toolName": "shell"
+      }
+     }
+    ]
+   },
+   {
+    "id": "reasoning",
+    "tokens": 7,
+    "count": 1,
+    "items": [
+     {
+      "id": "item:4",
+      "label": "fixture reasoning text",
+      "tokens": 7,
+      "chars": 77,
+      "ref": {
+       "index": 0,
+       "kind": "part",
+       "messageID": "msg_fixture0006",
+       "name": "reasoning"
+      }
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "delta": 10,
+    "input": 10,
+    "label": "fixture prompt text: journey step",
+    "messageID": "msg_fixture0100",
+    "output": 12,
+    "primary": "chat",
+    "prompt": 10,
+    "reasoning": 0,
+    "seq": 5
+   },
+   {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "delta": 0,
+    "input": 10,
+    "label": "fixture prompt text: journey step",
+    "messageID": "msg_fixture0101",
+    "output": 5,
+    "primary": "chat",
+    "prompt": 10,
+    "reasoning": 7,
+    "seq": 15
+   }
+  ]
+ }
+}

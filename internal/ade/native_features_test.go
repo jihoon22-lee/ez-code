@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -122,7 +123,7 @@ func isType(typ string) func(obj) bool {
 }
 
 func TestNativeFixturesShowTheRetryUntilTheAttemptRuns(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			f := loadNativeFixture(t, version)
 			events := f.Sections["retry"]
@@ -158,8 +159,37 @@ func TestNativeFixturesShowTheRetryUntilTheAttemptRuns(t *testing.T) {
 	}
 }
 
+// 2.5.1 declares session.tool.durable; no pinned binary sent it in any run
+// recorded so far, so the event here is written from the schema. It is one
+// of the session events ez-code has no name for: the pane is told to read
+// that message again, and nothing of the event's content is passed on.
+func TestADurableToolEventOnlyAsksForTheMessageAgain(t *testing.T) {
+	h := newFeatureHarness(t, "2.5.1", "ses_fixture0001", "", nil)
+	before, row := h.seq(), h.row()
+	h.replay([]obj{{
+		"id": "evt_fixture0001", "created": float64(1_800_000_000_000), "type": "session.tool.durable",
+		"durable": obj{"aggregateID": "ses_fixture0001", "seq": float64(7), "version": float64(1)},
+		"data": obj{"sessionID": "ses_fixture0001", "assistantMessageID": "msg_fixture0001", "id": "call_fixture0001",
+			"data": obj{"marker": "durable-payload"}},
+	}}, nil)
+	if got := h.row(); !reflect.DeepEqual(got, row) {
+		t.Fatalf("the session row changed: %+v", got)
+	}
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	var emitted []string
+	for _, e := range h.s.history {
+		if e.Seq > before {
+			emitted = append(emitted, e.Kind+" "+string(e.Data))
+		}
+	}
+	if want := []string{`detail {"key":"v2~ses_fixture0001","messageID":"msg_fixture0001","providerEpoch":"ep1"}`}; !reflect.DeepEqual(emitted, want) {
+		t.Fatalf("emitted %q, want %q", emitted, want)
+	}
+}
+
 func TestNativeFixturesShowACompactionAndItsOutcome(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range []struct{ section, state, message string }{
 			{"compactEnded", "ended", ""},
 			{"compactFailed", "failed", "Compaction summary did not match the required template"},
@@ -291,7 +321,7 @@ func TestStreamedActivityIsNotStoredInTheProviderCache(t *testing.T) {
 }
 
 func TestNativeFixturesAnnounceMCPChanges(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			f := loadNativeFixture(t, version)
 			h := newFeatureHarness(t, version, "ses_1", "", nil)
@@ -432,7 +462,7 @@ func (h *featureHarness) reading() int {
 }
 
 func TestNativeFixturesStreamARunningShellToolsOutput(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			fastShellFollow(t)
 			f := loadNativeFixture(t, version)
@@ -489,7 +519,7 @@ func TestNativeFixturesStreamARunningShellToolsOutput(t *testing.T) {
 }
 
 func TestNativeFixturesMoveABlockingShellToTheBackground(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			fastShellFollow(t)
 			f := loadNativeFixture(t, version)
@@ -538,7 +568,7 @@ var unverifiedFeatureCases = []struct {
 }
 
 func TestUnverifiedNativeShowsNoRetryOrCompaction(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range unverifiedFeatureCases {
 			for _, section := range []string{"retry", "compactEnded", "compactFailed"} {
 				t.Run(version+"/"+tc.name+"/"+section, func(t *testing.T) {
@@ -560,7 +590,7 @@ func TestUnverifiedNativeShowsNoRetryOrCompaction(t *testing.T) {
 }
 
 func TestUnverifiedNativeDoesNotFollowAShellTool(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range unverifiedFeatureCases {
 			t.Run(version+"/"+tc.name, func(t *testing.T) {
 				fastShellFollow(t)
@@ -595,7 +625,7 @@ func TestUnverifiedNativeDoesNotFollowAShellTool(t *testing.T) {
 }
 
 func TestUnverifiedNativeAnnouncesNoMCPChange(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range unverifiedFeatureCases {
 			t.Run(version+"/"+tc.name, func(t *testing.T) {
 				f := loadNativeFixture(t, version)
@@ -766,6 +796,7 @@ func TestSessionControlCapabilities(t *testing.T) {
 	}{
 		{"2.2.5", Provider{Config: Config{Version: "2.2.5"}, manageSessions: true, upstream: true}, true, ""},
 		{"2.4.3", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true, upstream: true}, true, ""},
+		{"2.5.1", Provider{Config: Config{Version: "2.5.1"}, manageSessions: true, upstream: true}, true, ""},
 		{"other version", Provider{Config: Config{Version: "2.5.0"}, manageSessions: true, upstream: true}, false, "이 OpenCode 버전에서는 확인되지 않았습니다."},
 		{"not the official build", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true}, false, "이 OpenCode 버전에서는 확인되지 않았습니다."},
 		{"not ready", Provider{Config: Config{Version: "2.4.3"}, upstream: true}, false, "OpenCode V2 서버가 준비되면 활성화됩니다."},

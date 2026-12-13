@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inject model and Native faults on two pinned V2 servers and follow each prompt receipt."""
+"""Inject model and Native faults on every pinned V2 server the instance registered and follow each prompt receipt."""
 
 import contextlib
 import json
@@ -12,10 +12,11 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, daemon_request, wait_until
+from instance import ISOLATED, ROOT, daemon_request, registered_providers, wait_until
 from instance import daemon_json as api
 
 REPLY = "완료했습니다."
+UNDECLARED = set(json.loads((Path(__file__).resolve().parents[1] / "internal/ade/native_contract.json").read_text())["undeclared"])
 RUNNING = ("running", "busy", "retry", "queued")
 TERMINAL = ("succeeded", "failed", "interrupted")
 PROMPT_PATH = "^/api/session/[^/]+/prompt$"
@@ -179,23 +180,25 @@ RECORDED = {"transcript": "", "error": ""}
 
 def main():
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1"
+    registered = registered_providers()
 
     def ready_providers():
         rows = api("/api/state")["providers"]
-        if len(rows) == 2 and all(
+        if len(rows) == len(registered) and all(
             p["lifecycle"] == "running" and all(p["health"].values()) and p["models"]
             for p in rows
         ):
             return rows
         return None
 
+    order = [r["id"] for r in registered]
     providers = sorted(
         wait_until(ready_providers, timeout=80, message="Native providers were not ready"),
-        key=lambda p: p["version"],
+        key=lambda p: order.index(p["id"]) if p["id"] in order else len(order),
     )
-    assert {p["version"] for p in providers} == {"2.2.5", "2.4.3"}, [
-        p["version"] for p in providers
-    ]
+    assert [(p["id"], p["version"]) for p in providers] == [(r["id"], r["version"]) for r in registered], (
+        [p["version"] for p in providers], [r["version"] for r in registered]
+    )
     clear_faults()
 
     for provider in providers:
@@ -355,8 +358,9 @@ def main():
         outcome = "ok" if REPLY in transcript(path) else "failed"
         types = event_types(provider)
         retries = types.get(RETRY_EVENT, {}).get("count", 0) - retries_before
-        # Both pinned versions try again by themselves: two retries announced,
-        # and the third request answers.
+        # Every pinned version tries again by itself: two retries announced,
+        # and the third request answers (observed on 2.2.5, 2.4.3 and 2.5.1;
+        # each sends session.retry.scheduled twice, attempt 2 then 3).
         assert (requests, outcome, retries) == (3, "ok", 2), (
             f"{version}: model 503 x2 -> {requests} model requests, outcome={outcome}, retry events={retries}"
         )
@@ -544,6 +548,12 @@ def main():
         # 9. The Native event types this provider sent since the Daemon started.
         types = event_types(provider)
         print(f"{version} native event types: " + ", ".join(sorted(types)), flush=True)
+        # The Daemon still accepts event names no pinned schema declares
+        # (native_contract.json "undeclared"). A pinned binary that sent one
+        # would mean the schema summaries are not the whole of what it sends.
+        legacy = sorted(set(types) & UNDECLARED)
+        assert not legacy, f"{version} sent events its schema does not declare: {legacy}"
+        print(f"{version}: {len(types)} event types, none of the {len(UNDECLARED)} names kept for servers older than the pins", flush=True)
         target = os.environ.get("EZ_FAULT_EVENT_SAMPLES")
         if target:
             Path(target, f"native-events-{version}.json").write_text(
@@ -558,7 +568,7 @@ def main():
         raise
     # The export stays on with usage it could not send: the browser step
     # (diagnostics-live.pw.ts) sees it fail again after saving, then turns it off.
-    print("Fault injection reached both pinned providers.", flush=True)
+    print(f"Fault injection reached every registered provider: {', '.join(p['version'] for p in providers)}.", flush=True)
 
 
 if __name__ == "__main__":

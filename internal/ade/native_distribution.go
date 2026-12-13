@@ -194,7 +194,7 @@ func bindNativeProfile(c Config) error {
 	if err := match(); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if c.Version == "2.2.5" || c.Management == "external" {
+	if pin, _ := pinnedNative(c.Version); c.Management == "external" || !pin.adoptsUnboundDatabase {
 		_, err := os.Lstat(filepath.Join(c.Profile, "data", "opencode", "opencode.db"))
 		if !errors.Is(err, os.ErrNotExist) {
 			return errors.New("existing Native database has no verified version binding")
@@ -274,6 +274,10 @@ func (p *Provider) nativeCapabilities() obj {
 		reasons["jobs"] = "이 OpenCode 버전에서는 백그라운드 Job API가 확인되지 않았습니다."
 		reasons["jobCancellation"] = reasons["jobs"]
 	}
+	contextUsage := p.contextUsage != nil && p.contextUsage.Load() == 1
+	if !contextUsage {
+		reasons["contextUsage"] = contextUsageReason(p)
+	}
 	speeds := p.choices().speeds
 	if len(speeds) == 0 {
 		reasons["modelSpeed"] = "속도 메타데이터를 보고한 모델이 없습니다."
@@ -281,10 +285,17 @@ func (p *Provider) nativeCapabilities() obj {
 	controls := p.supportsSessionControls()
 	if !controls {
 		reason := "이 OpenCode 버전에서는 확인되지 않았습니다."
+		if c := p.comparison; c != nil && p.TreatAs == c.Pin && !c.agrees() {
+			// The operator asked for this pin and the schema did not agree.
+			reason = "Provider의 API가 OpenCode " + versionWith(c.Pin) + " 달라 켜지 않았습니다."
+		}
 		if !p.manageSessions {
 			reason = reasons["manageSessions"]
 		}
 		reasons["compaction"], reasons["backgroundTools"] = reason, reason
+	}
+	if !p.supportsReadOnlyReview() {
+		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
 	}
 	return obj{
 		"nativeInputs":         p.manageSessions,
@@ -298,5 +309,6 @@ func (p *Provider) nativeCapabilities() obj {
 		"readOnlyGitReview":    p.supportsReadOnlyReview(),
 		"compaction":           controls,
 		"backgroundTools":      controls,
+		"contextUsage":         contextUsage,
 	}
 }
