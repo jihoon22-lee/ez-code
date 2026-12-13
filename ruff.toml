@@ -1,0 +1,12 @@
+target-version = "py311"
+line-length = 160
+extend-include = ["scripts/dev", "scripts/release-smoke"]
+
+[lint]
+select = ["E9", "F", "B"]
+ignore = [
+  # B023, 78 findings: lambdas/closures built in a loop body and run inside the same iteration (wait_until polls); not a late-binding bug, and rewriting them would change test code.
+  "B023",
+  # B905, 5 findings: zip() without strict=; adding it would raise on length mismatch, a behaviour change.
+  "B905",
+]

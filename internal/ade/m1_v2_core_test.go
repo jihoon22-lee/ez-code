@@ -106,13 +106,13 @@ func TestConversationPartsSuppressesIdleAndPreservesRichToolData(t *testing.T) {
 	}
 	// 2. Assistant message with reasoning, tool input/output/diff, usage, and finish
 	msg, ok := p.conversationMessage(obj{
-		"id":      "msg_a",
-		"type":    "assistant",
-		"model":   obj{"providerID": "pics", "id": "PICS LLM"},
-		"finish":  "stop",
-		"cost":    0.0,
-		"tokens":  obj{"input": float64(1200), "output": float64(340), "reasoning": float64(80)},
-		"text":    "Done",
+		"id":     "msg_a",
+		"type":   "assistant",
+		"model":  obj{"providerID": "pics", "id": "PICS LLM"},
+		"finish": "stop",
+		"cost":   0.0,
+		"tokens": obj{"input": float64(1200), "output": float64(340), "reasoning": float64(80)},
+		"text":   "Done",
 		"content": []any{
 			obj{"id": "r1", "type": "reasoning", "text": "checking main.py"},
 			obj{

@@ -383,15 +383,15 @@ def check_restart_and_missed(ctx):
     stopped_at = time.time()
     start()
     print(f"Daemon restarted in {time.time() - stopped_at:.1f}s", flush=True)
-    for provider, key, mark, sc, known in pending:
+    for provider, key, mark, _sc, known in pending:
         version = provider["version"]
         wait_seen(ctx, mark, what=f"{version}: a run due across a restart")
         wait_run_ended(key, known, f"{version}: a run due across a restart")
-    for provider, key, mark, sc, known in pending:
+    for provider, key, mark, sc, _known in pending:
         settled_once(ctx, key, mark, f"{provider['version']}: a run due across a restart")
         after = schedule(sc["id"])
         assert after["lastStatus"] == "queued" and not after["enabled"], after
-    for provider, mark, sc in missed:
+    for provider, _mark, sc in missed:
         after = wait_until(lambda sid=sc["id"]: (row := schedule(sid)) and row["lastStatus"] and row, timeout=30, message=f"{provider['version']}: no result")
         assert after["lastStatus"] == "missed" and after["lastAt"] == past, after
         assert after["lastDetail"] == "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다.", after
@@ -400,7 +400,7 @@ def check_restart_and_missed(ctx):
         else:
             assert after["enabled"] and after["next"] > time.time() * 1000, after
     time.sleep(SETTLE)
-    for provider, mark, sc in missed:
+    for provider, mark, _sc in missed:
         assert ctx.fixture.seen[mark] == 0, (provider["version"], mark, ctx.fixture.seen[mark])
     events = api("/api/diagnostics")["events"]
     codes = Counter(e["code"] for e in events)

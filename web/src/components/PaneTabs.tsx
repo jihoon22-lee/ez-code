@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { CornerDownRight, List, MoreHorizontal, SquareSplitHorizontal, Workflow, X } from "lucide-react";
 import type { PaneId } from "../lib/pane-layout";
 import type { SessionForest } from "../lib/session-forest";
@@ -105,7 +105,7 @@ export function PaneTabStrip({
   projectNames,
   canSplit,
   splitHint,
-  place,
+  place: _place,
   tabMenu,
   onActivate,
   onClose,

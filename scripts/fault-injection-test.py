@@ -2,7 +2,6 @@
 """Inject model and Native faults on two pinned V2 servers and follow each prompt receipt."""
 
 import contextlib
-import io
 import json
 import os
 import secrets

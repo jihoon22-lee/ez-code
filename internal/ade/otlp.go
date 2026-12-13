@@ -44,10 +44,6 @@ func otlpBool(key string, value bool) otlpAttribute {
 	return otlpAttribute{Key: key, Value: otlpValue{Bool: &value}}
 }
 
-func otlpDouble(key string, value float64) otlpAttribute {
-	return otlpAttribute{Key: key, Value: otlpValue{Double: &value}}
-}
-
 const (
 	otlpSpanKindInternal = 1
 	otlpSpanKindClient   = 3

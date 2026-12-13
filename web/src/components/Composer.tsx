@@ -46,7 +46,7 @@ import {
   wasResolved,
   type PromptPayload,
 } from "../store/pending-prompts";
-import { readMemory, subscribeMemory, writeMemory, type AttachedFile, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
+import { readMemory, subscribeMemory, writeMemory, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";

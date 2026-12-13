@@ -13,7 +13,7 @@ import {
 import { api, ApiError } from "../../lib/api";
 import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restart";
 import type { Provider } from "../../lib/types";
-import { cn, formatRelativeTime } from "../../lib/utils";
+import { formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";

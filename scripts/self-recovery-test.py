@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from instance import ISOLATED, gateway_json, supervisor_report, supervisor_rounds, wait_until
+from instance import ISOLATED, gateway_json, supervisor_report, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
