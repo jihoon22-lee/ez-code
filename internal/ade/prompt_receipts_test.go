@@ -194,6 +194,11 @@ func TestPromptReceiptFenceRacesOriginal(t *testing.T) {
 	s, p, row, writes := fenceTestSetup(t)
 	ctx := context.Background()
 	for i := range 24 {
+		// Each round is its own prompt. This Native reports no run, so the
+		// round before would hold the session; its run is taken as over.
+		s.mu.Lock()
+		delete(s.submitting, row.Key)
+		s.mu.Unlock()
 		id := token()[:32]
 		before := writes.Load()
 		var sent, fenced promptReceipt
@@ -315,6 +320,46 @@ func TestASecondPromptIsRefusedWhileOneIsOnItsWayToAnIdleSession(t *testing.T) {
 	// The same request again is the first one's replay, not a second prompt.
 	if rec, err := s.submitIdentifiedPrompt(ctx, p, row, first, "from the queue"); errors.Is(err, errDispatchInFlight) {
 		t.Fatalf("replay of the prompt on its way: %+v %v", rec, err)
+	}
+}
+
+// Two prompts that both found the session free are decided after each has
+// written its receipt: the one that lost sends nothing and takes its row
+// back. Whatever read that row meanwhile holds: a replay of the refused
+// request is refused the same way, and a fence of its ID owns the ID.
+func TestAPromptThatLosesTheSessionTakesItsReceiptBack(t *testing.T) {
+	s, p, row, arrived, _ := heldDispatchSetup(t)
+	ctx := context.Background()
+	first, second := token()[:32], token()[:32]
+	go s.submitIdentifiedPrompt(ctx, p, row, first, "arrived first")
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first prompt did not reach Native")
+	}
+	// The second passed the look before the first took the session: it is
+	// already noted as a request under way, as one that far along would be.
+	release := s.holdDispatch(second, row.Key, p.epoch)
+	_, err := s.submitIdentifiedPrompt(ctx, p, row, second, "arrived with it")
+	release()
+	if !errors.Is(err, errDispatchInFlight) {
+		t.Fatalf("the prompt that lost the session: %v", err)
+	}
+	select {
+	case path := <-arrived:
+		t.Fatalf("Native received the prompt that lost: %s", path)
+	case <-time.After(200 * time.Millisecond):
+	}
+	binding := mustBinding(t, p, row)
+	if _, err := findPromptReceipt(ctx, s.registry.db, second, binding); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("the refused prompt's receipt is still stored: %v", err)
+	}
+	fenced, err := s.abandonPromptReceipt(ctx, p, row, second)
+	if err != nil || fenced.Status != "abandoned" {
+		t.Fatalf("a fence of the refused ID: %+v %v", fenced, err)
+	}
+	if _, err := s.submitIdentifiedPrompt(ctx, p, row, second, "arrived with it"); !errors.Is(err, errPromptConflict) {
+		t.Fatalf("the fenced ID sent again: %v", err)
 	}
 }
 

@@ -133,17 +133,24 @@ func findPromptReceipt(ctx context.Context, db *sql.DB, id, binding string) (pro
 // under a new ID or queues it. The reservation uses the same atomic INSERT as
 // submitNativePrompt, so exactly one of them owns the ID: either the fence
 // ("abandoned") or the original prompt, whose receipt is returned unchanged.
+// A prompt refused before it was sent takes its row back (errDispatchInFlight);
+// a fence that met that row finds it gone and writes its own.
 func (s *State) abandonPromptReceipt(ctx context.Context, p *Provider, row Session, id string) (promptReceipt, error) {
 	db := s.registry.db
 	binding, err := promptBinding(p, row.Native)
 	if err != nil {
 		return promptReceipt{}, err
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'rejected') ON CONFLICT(request_id) DO NOTHING`,
-		id, binding, abandonedBodyHash, "abandoned_"+id); err != nil {
-		return promptReceipt{}, err
+	var rec promptReceipt
+	for range 3 {
+		if _, err = db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'rejected') ON CONFLICT(request_id) DO NOTHING`,
+			id, binding, abandonedBodyHash, "abandoned_"+id); err != nil {
+			return promptReceipt{}, err
+		}
+		if rec, err = findPromptReceipt(ctx, db, id, binding); !errors.Is(err, sql.ErrNoRows) {
+			break
+		}
 	}
-	rec, err := findPromptReceipt(ctx, db, id, binding)
 	if err != nil {
 		return rec, err
 	}
@@ -359,6 +366,16 @@ func (s *State) reserveDispatch(key string) (turn uint64, free bool) {
 		return 0, false
 	}
 	return s.markSubmittingLocked(key), true
+}
+
+// dispatchHeld reports whether another request's prompt is on its way to
+// the session, before anything is written for this one. A request already
+// noted under the same ID is this one arriving again, which the receipt row
+// sorts out. reserveDispatch decides between two that pass here together.
+func (s *State) dispatchHeld(key, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.submitting[key] && !executing(s.sessions[key].Status) && s.dispatches[id] == nil
 }
 
 func (s *State) markSubmittingLocked(key string) uint64 {
@@ -690,6 +707,9 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return rec, err
 	}
+	if s.dispatchHeld(row.Key, id) {
+		return rec, errDispatchInFlight
+	}
 	if opt.Delivery == "steer" && !executing(row.Status) {
 		return rec, errSteerIdle
 	}
@@ -726,6 +746,12 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	}
 	if n == 0 {
 		old, err := findPromptReceipt(ctx, db, id, binding)
+		if errors.Is(err, sql.ErrNoRows) {
+			// The request that owned this ID was refused below and took its
+			// row back between the two statements; this replay of it gets
+			// the same answer.
+			return rec, errDispatchInFlight
+		}
 		if err != nil {
 			return old, err
 		}
@@ -736,8 +762,9 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		return old, err
 	}
 	// The row is this request's own (a replay of the same ID returned
-	// above). If another prompt holds the session, nothing is sent and the
-	// row just written is taken back, so the same ID can be sent later.
+	// above). If another prompt took the session since dispatchHeld looked,
+	// nothing is sent and the row just written is taken back, so the same
+	// ID can be sent later.
 	turn, free := s.reserveDispatch(row.Key)
 	if !free {
 		if _, err := db.ExecContext(ctx, `DELETE FROM prompt_receipts WHERE request_id=? AND message_id=? AND status='uncertain'`, id, rec.Message); err != nil {
