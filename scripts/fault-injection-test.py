@@ -12,11 +12,10 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, daemon_request, registered_providers, wait_until
+from instance import ISOLATED, RETIRED_EVENTS, ROOT, daemon_request, registered_providers, wait_until
 from instance import daemon_json as api
 
 REPLY = "완료했습니다."
-UNDECLARED = set(json.loads((Path(__file__).resolve().parents[1] / "internal/ade/native_contract.json").read_text())["undeclared"])
 RUNNING = ("running", "busy", "retry", "queued")
 TERMINAL = ("succeeded", "failed", "interrupted")
 PROMPT_PATH = "^/api/session/[^/]+/prompt$"
@@ -369,6 +368,28 @@ def main():
             flush=True,
         )
 
+        # 2b. The model refuses the request outright: the run ends failed. A
+        # failed run is where a server older than the pins sent the retired
+        # session.error; the pinned version announces it its own way.
+        path = fresh("model refusal")
+        failed_before = event_types(provider).get("session.execution.failed", {}).get("count", 0)
+        try:
+            code, detail = daemon_request("/ipc/test-model/fail", {"status": 400, "count": 20})
+            assert code == 204, (version, code, detail)
+            receipt, _ = post(path, body("Fault model refusal"))
+            assert receipt["status"] == "accepted", (version, receipt)
+            wait_until(
+                lambda: ended(path) and any(e["status"] == "failed" for e in runs(path)),
+                timeout=120,
+                message=f"{version}: the refused turn did not end failed",
+            )
+        finally:
+            clear_faults()
+        types = event_types(provider)
+        failed = types.get("session.execution.failed", {}).get("count", 0) - failed_before
+        assert failed >= 1 and not set(types) & RETIRED_EVENTS, (version, failed, sorted(types))
+        print(f"{version}: model 400 -> the run ended failed with session.execution.failed x{failed}, no retired event", flush=True)
+
         # 3. The Daemon's prompt never reaches Native.
         path = fresh("reject")
         try:
@@ -548,12 +569,12 @@ def main():
         # 9. The Native event types this provider sent since the Daemon started.
         types = event_types(provider)
         print(f"{version} native event types: " + ", ".join(sorted(types)), flush=True)
-        # The Daemon still accepts event names no pinned schema declares
-        # (native_contract.json "undeclared"). A pinned binary that sent one
-        # would mean the schema summaries are not the whole of what it sends.
-        legacy = sorted(set(types) & UNDECLARED)
+        # Names of servers older than the pins (instance.RETIRED_EVENTS). A
+        # pinned binary that sent one would mean the schema summaries are not
+        # the whole of what it sends.
+        legacy = sorted(set(types) & RETIRED_EVENTS)
         assert not legacy, f"{version} sent events its schema does not declare: {legacy}"
-        print(f"{version}: {len(types)} event types, none of the {len(UNDECLARED)} names kept for servers older than the pins", flush=True)
+        print(f"{version}: {len(types)} event types, none of the {len(RETIRED_EVENTS)} retired names", flush=True)
         target = os.environ.get("EZ_FAULT_EVENT_SAMPLES")
         if target:
             Path(target, f"native-events-{version}.json").write_text(

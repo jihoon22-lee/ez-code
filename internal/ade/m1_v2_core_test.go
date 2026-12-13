@@ -68,7 +68,7 @@ func TestReasoningAndToolStreamingEvents(t *testing.T) {
 		"data": obj{"sessionID": "ses_1", "assistantMessageID": "msg_1", "delta": "thinking step 1"},
 	})
 	s.nativeEvent(context.Background(), p, obj{
-		"type": "session.tool.started",
+		"type": "session.tool.failed",
 		"data": obj{
 			"sessionID":          "ses_1",
 			"assistantMessageID": "msg_1",
@@ -86,7 +86,7 @@ func TestReasoningAndToolStreamingEvents(t *testing.T) {
 		if ev.Kind == "reasoning-delta" && strings.Contains(string(ev.Data), "thinking step 1") {
 			sawReasoning = true
 		}
-		if ev.Kind == "tool-update" && strings.Contains(string(ev.Data), "go test ./...") {
+		if ev.Kind == "tool-update" && strings.Contains(string(ev.Data), "go test ./...") && strings.Contains(string(ev.Data), `"status":"error"`) {
 			sawTool = true
 		}
 	}

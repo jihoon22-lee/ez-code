@@ -1,5 +1,5 @@
 {
-  "note": "What ez-code asks of an OpenCode serve process: the operations it requests and the events it acts on. {} stands for one path segment. An entry without pins holds for every pinned version. undeclared lists event names the code still accepts that no pinned schema declares.",
+  "note": "What ez-code asks of an OpenCode serve process: the operations it requests and the events it acts on. {} stands for one path segment. An entry without pins holds for every pinned version. The code acts on no event a pinned schema does not declare.",
   "operations": [
     {"method": "GET", "path": "/api/info"},
     {"method": "GET", "path": "/api/model"},
@@ -88,6 +88,5 @@
     {"type": "session.compaction.failed"},
     {"type": "experimental.job.updated", "pins": ["2.4.3", "2.5.1"]},
     {"type": "session.step.first-token", "pins": ["2.4.3", "2.5.1"]}
-  ],
-  "undeclared": ["session.updated", "session.error", "message.updated", "message.part.updated", "session.tool.started", "session.tool.updated", "session.tool.completed", "session.tool.error"]
+  ]
 }

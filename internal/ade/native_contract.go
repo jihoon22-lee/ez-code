@@ -33,8 +33,6 @@ type contractEvent struct {
 type nativeContractSpec struct {
 	Operations []contractOperation `json:"operations"`
 	Events     []contractEvent     `json:"events"`
-	// Undeclared events are accepted by the code and named by no pinned schema.
-	Undeclared []string `json:"undeclared"`
 }
 
 var nativeContract = func() nativeContractSpec {

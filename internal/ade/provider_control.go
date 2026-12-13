@@ -365,7 +365,6 @@ func (s *State) forgetLive(provider string) {
 		if row.Provider == provider {
 			delete(s.live, key)
 			delete(s.liveReasoning, key)
-			delete(s.textParts, key)
 			delete(s.submitting, key)
 		}
 	}

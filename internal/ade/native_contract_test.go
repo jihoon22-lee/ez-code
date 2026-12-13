@@ -111,8 +111,7 @@ func TestContractReportsWhatASchemaLacks(t *testing.T) {
 }
 
 // A pins list says the other pinned versions do not have the entry. One that
-// they do have is a stale restriction; an undeclared event that a schema
-// now declares belongs in events.
+// they do have is a stale restriction.
 func TestContractRestrictionsMatchTheSchemas(t *testing.T) {
 	for _, version := range pinnedVersions() {
 		schema := loadSchemaSummary(t, version)
@@ -124,11 +123,6 @@ func TestContractRestrictionsMatchTheSchemas(t *testing.T) {
 		for _, e := range nativeContract.Events {
 			if !contractHolds(e.Pins, version) && slices.Contains(schema.Events, e.Type) {
 				t.Errorf("%s declares %s, which the contract says it lacks", version, e.Type)
-			}
-		}
-		for _, name := range nativeContract.Undeclared {
-			if slices.Contains(schema.Events, name) {
-				t.Errorf("%s declares %s, which the contract lists as undeclared", version, name)
 			}
 		}
 	}

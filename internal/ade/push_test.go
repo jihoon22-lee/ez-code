@@ -698,7 +698,7 @@ func TestStatePostsAttentionAndRunEnds(t *testing.T) {
 	// Failure, reported twice, is one notification.
 	event("session.execution.started")
 	event("session.execution.failed")
-	event("session.error")
+	event("session.execution.failed")
 	if got := posted(); len(got) != 1 || got[0].Kind != "failed" {
 		t.Fatalf("failed: %+v", got)
 	}
@@ -714,7 +714,7 @@ func TestStatePostsAttentionAndRunEnds(t *testing.T) {
 	event("session.execution.started")
 	p.epoch = "provider-epoch-2"
 	s.providers["provider"].epoch = "provider-epoch-2"
-	event("session.error")
+	event("session.execution.failed")
 	if got := posted(); len(got) != 0 {
 		t.Fatalf("a run of the earlier process: %+v", got)
 	}
