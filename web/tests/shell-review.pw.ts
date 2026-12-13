@@ -152,12 +152,10 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await expect(reviewPane.getByText("읽기 전용 리뷰", { exact: true })).toBeVisible();
   if (screenshots) await page.screenshot({ path: join(screenshots, "desktop-read-only-review.png") });
 
-  // Phone and boundary checks (v0.9.0 Phase 4). EZ_PHASE4_MOBILE_SHOTS names a directory for their frames.
-  const phase4 = process.env.EZ_PHASE4_MOBILE_SHOTS;
+  // Phone and boundary checks. Their frames go beside the review's others.
   const shot4 = async (name: string, target?: Locator) => {
-    if (!phase4) return;
-    mkdirSync(phase4, { recursive: true });
-    const path = join(phase4, `${name}.png`);
+    if (!screenshots) return;
+    const path = join(screenshots, `${name}.png`);
     if (target) await target.screenshot({ path, animations: "disabled" });
     else await page.screenshot({ path, animations: "disabled" });
   };
