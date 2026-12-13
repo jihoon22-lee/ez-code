@@ -129,7 +129,7 @@ func (a *releaseAdmission) enter(ctx context.Context) (release func(), err error
 		a.gate.RUnlock()
 		return nil, err
 	}
-	return a.gate.RUnlock, nil
+	return a.gate.RUnlocker(), nil
 }
 
 // held reports whether an update holds the Daemon right now. It changes

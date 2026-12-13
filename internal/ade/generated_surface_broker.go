@@ -208,7 +208,7 @@ func (b *surfaceBroker) acquireOwner(key string) (surfaceOwner, *Provider, func(
 		lock.RUnlock()
 		return surfaceOwner{}, nil, nil, false
 	}
-	return owner, p, lock.RUnlock, true
+	return owner, p, lock.RUnlocker(), true
 }
 
 func validNativeSurface(r nativeSurfaceRequest) bool {

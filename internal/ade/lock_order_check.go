@@ -60,23 +60,28 @@ func lockOrderTook[P lockPlace](lock any) {
 	lockOrder.Unlock()
 }
 
-// lockOrderLeft forgets one hold of the lock. A lock handed to another
-// goroutine to release (a request's admission, released when its dispatch
-// ends) is forgotten where it was taken.
+// lockOrderLeft forgets the calling goroutine's hold of the lock.
 func lockOrderLeft[P lockPlace](lock any) {
-	id := goroutineID()
+	lockOrderLeftBy[P](lock, lockOrderHolder())
+}
+
+// lockOrderHolder names the calling goroutine for a release handed on to
+// another one.
+func lockOrderHolder() lockHolder { return lockHolder(goroutineID()) }
+
+// lockOrderLeftBy forgets the hold of the lock that holder's goroutine took.
+// A release nobody recorded a hold for (one called from another goroutine
+// than the one that took the lock, without Unlocker or RUnlocker) stops the
+// process: forgetting some other goroutine's hold instead would leave the
+// check blind to what that goroutine waits for next.
+func lockOrderLeftBy[P lockPlace](lock any, holder lockHolder) {
 	lockOrder.Lock()
 	defer lockOrder.Unlock()
-	if lockOrderForget(id, lock) {
+	if lockOrderForget(int64(holder), lock) {
 		return
 	}
-	for other := range lockOrder.held {
-		if lockOrderForget(other, lock) {
-			return
-		}
-	}
 	var place P
-	panic(fmt.Sprintf("lock order: the %s lock was released without a recorded hold", place.rank()))
+	panic(fmt.Sprintf("lock order: the %s lock was released by a goroutine with no recorded hold of it", place.rank()))
 }
 
 func lockOrderForget(id int64, lock any) bool {

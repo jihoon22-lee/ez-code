@@ -24,6 +24,13 @@ import "sync"
 // TryLock and TryRLock do not wait, so they may be attempted in any order;
 // once taken, the lock counts as held for whatever is waited for next.
 //
+// A lock is released by the goroutine that took it. Where the release is
+// handed on as a function (a request's admission, released when the work it
+// admitted ends), it comes from Unlocker or RUnlocker, which may be called
+// from any goroutine and counts against the one that took the lock. Where
+// another goroutine goes on under the lock (a Provider's start at boot), the
+// hold itself is passed with handOver.
+//
 // The other mutexes of this package guard one structure each and are taken
 // last, around code that takes no lock from the list above except where their
 // own comments say so; they are not checked.
@@ -65,6 +72,10 @@ func (r lockRank) String() string {
 	}
 	return "unranked"
 }
+
+// lockHolder names the goroutine that took a lock, for a release handed on to
+// another one. It is zero in builds that do not check the order.
+type lockHolder int64
 
 // lockPlace puts a lock's place in the order into its type, so a zero value
 // is already in place.
@@ -112,6 +123,14 @@ func (m *orderedMutex[P]) Unlock() {
 	lockOrderLeft[P](m)
 }
 
+// handOver passes the calling goroutine's hold of the lock to the goroutine
+// that calls the returned function, which goes on under the lock and releases
+// it with Unlock.
+func (m *orderedMutex[P]) handOver() (taken func()) {
+	lockOrderLeft[P](m)
+	return func() { lockOrderTook[P](m) }
+}
+
 // orderedRWMutex is a sync.RWMutex with a place in the lock order.
 type orderedRWMutex[P lockPlace] struct{ sync.RWMutex }
 
@@ -150,3 +169,27 @@ func (m *orderedRWMutex[P]) RUnlock() {
 	m.RWMutex.RUnlock()
 	lockOrderLeft[P](m)
 }
+
+// Unlocker returns the release of the write lock the calling goroutine holds,
+// for any goroutine to call once.
+func (m *orderedRWMutex[P]) Unlocker() func() {
+	holder := lockOrderHolder()
+	return func() {
+		m.RWMutex.Unlock()
+		lockOrderLeftBy[P](m, holder)
+	}
+}
+
+// RUnlocker returns the release of the read lock the calling goroutine holds,
+// for any goroutine to call once.
+func (m *orderedRWMutex[P]) RUnlocker() func() {
+	holder := lockOrderHolder()
+	return func() {
+		m.RWMutex.RUnlock()
+		lockOrderLeftBy[P](m, holder)
+	}
+}
+
+// RLocker hides sync.RWMutex's own, which would take the read lock outside
+// the order; it returns nothing, so a use of it does not compile.
+func (m *orderedRWMutex[P]) RLocker() {}

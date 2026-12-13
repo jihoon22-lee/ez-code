@@ -126,9 +126,11 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 	// All slots are visible before any native process becomes ready.
 	for _, c := range boot {
 		c.op.Lock()
+		taken := c.op.handOver()
 		s.background.Add(1)
 		go func() {
 			defer s.background.Done()
+			taken()
 			defer c.op.Unlock()
 			c.admission.Lock()
 			defer c.admission.Unlock()
@@ -438,7 +440,7 @@ func (s *State) admitProvider(id string) (*Provider, func(), *requestError) {
 		c.admission.RUnlock()
 		return nil, nil, refuse(409, "Provider가 오프라인입니다. 설정에서 시작하세요.")
 	}
-	return p, c.admission.RUnlock, nil
+	return p, c.admission.RUnlocker(), nil
 }
 func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	s.mu.Lock()

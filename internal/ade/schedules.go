@@ -852,7 +852,7 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 			sc.Next, _ = c.following(*sc, now)
 		}
 	}
-	return lock.RUnlock, nil
+	return lock.RUnlocker(), nil
 }
 
 func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
