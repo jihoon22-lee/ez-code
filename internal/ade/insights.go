@@ -145,6 +145,9 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if withheld(w, p, scope.Directory) {
+		return
+	}
 	var table insightTable
 	var plan sessionPlan
 	switch kind {

@@ -172,15 +172,15 @@ func TestProjectWorkspaceAttachDetachPreservesFilesAndIdentity(t *testing.T) {
 	lifecycleGit(t, "clone", "-q", "--local", main, clone)
 	plain := lifecycleDirectory(t, filepath.Join(root, "plain"))
 	for _, dir := range []string{clone, plain} {
-		if _, err := reg.attachWorkspace(initial.ID, dir); err == nil {
+		if _, err := reg.attachWorkspace(initial.ID, dir, false); err == nil {
 			t.Fatalf("independent directory attached: %s", dir)
 		}
 	}
-	added, err := reg.attachWorkspace(initial.ID, linked)
+	added, err := reg.attachWorkspace(initial.ID, linked, false)
 	if err != nil || len(added.Workspaces) != 2 || added.Workspaces[0] != initial.Workspaces[0] {
 		t.Fatalf("linked worktree = %+v, %v", added, err)
 	}
-	duplicate, err := reg.attachWorkspace(initial.ID, linked)
+	duplicate, err := reg.attachWorkspace(initial.ID, linked, false)
 	if err != nil || !slices.Equal(added.Workspaces, duplicate.Workspaces) {
 		t.Fatalf("repeating workspace attach = %+v, %v", duplicate, err)
 	}

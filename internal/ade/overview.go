@@ -131,6 +131,10 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, work := range workspaces {
 			scope := p.inWorkspace(project.ID, work)
+			if scope.configUntrusted() {
+				// Nothing of this Provider runs there (see configTrust).
+				continue
+			}
 			if err := s.refreshScope(r.Context(), scope, true); err != nil {
 				http.Error(w, p.Name+"의 작업 상태를 확인한 후 다시 시도하세요.", 409)
 				return
@@ -210,6 +214,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.projects[id] = updated
 	}
+	s.projectsChanged()
 	s.forgetWorkspaceSessions(id, target, workspaces)
 	s.emit("", "projects", s.projectList())
 	s.mu.Unlock()

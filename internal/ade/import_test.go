@@ -67,7 +67,7 @@ func TestImportedWorkspaceSelectionsPersistAndUnlink(t *testing.T) {
 		paths:    map[string]importLocalPath{path: {info: importPathInfo(path)}},
 		sessions: map[string][]obj{path: {{"id": "ses_selected", "title": "selected"}}},
 	}
-	result, err := s.applyImport(p, selection)
+	result, err := s.applyImport(p, selection, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestImportedWorkspaceSelectionsPersistAndUnlink(t *testing.T) {
 		s.importAllows(ws.ID, "v1", "ses_selected") {
 		t.Fatal("import applied beyond the exact provider and session")
 	}
-	result, err = s.applyImport(p, selection)
+	result, err = s.applyImport(p, selection, false)
 	if err != nil || !slices.Equal(result["sessions"].([]string), []string{"v2~ses_selected"}) {
 		t.Fatalf("repeat import failed: %+v %v", result, err)
 	}
@@ -145,14 +145,14 @@ func TestImportRejectsReplacedDirectoryAndPreservesExistingWorkspacePolicy(t *te
 	if err := os.Mkdir(replaced, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.applyImport(p, selected); err != errImportPath {
+	if _, err := s.applyImport(p, selected, false); err != errImportPath {
 		t.Fatalf("replaced directory accepted: %v", err)
 	}
 	if len(s.sessions) != 0 {
 		t.Fatal("failed batch indexed a session")
 	}
 	selected.dirs = []string{original}
-	if _, err := s.applyImport(p, selected); err != nil {
+	if _, err := s.applyImport(p, selected, false); err != nil {
 		t.Fatal(err)
 	}
 	workspace := existing.Workspaces[0].ID

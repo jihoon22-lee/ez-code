@@ -38,6 +38,9 @@ type Project struct {
 	Workspaces      []Workspace `json:"workspaces"`
 	Order           int         `json:"order"`
 	Favorite        bool        `json:"favorite"`
+	// ConfigTrusted says that the user accepted the repository's own
+	// OpenCode config (see configTrust).
+	ConfigTrusted bool `json:"configTrusted"`
 }
 
 func (p Project) workspace(id string) (Workspace, bool) {
@@ -60,7 +63,7 @@ type projectReader interface {
 }
 
 func listProjects(db projectReader, id string) ([]Project, error) {
-	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,
+	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,
 w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
 FROM projects p JOIN workspaces w ON p.id=w.project
 WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,p.id,(w.directory=p.directory) DESC,w.directory`, id, id)
@@ -72,7 +75,7 @@ WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,
 	for rows.Next() {
 		var p Project
 		var w Workspace
-		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
 			return nil, err
 		}
 		if len(projects) == 0 || projects[len(projects)-1].ID != p.ID {
@@ -152,10 +155,20 @@ func (e *workspaceOverlapError) Error() string {
 
 func registrationStatus(err error) int {
 	var overlap *workspaceOverlapError
-	if errors.As(err, &overlap) {
+	if errors.As(err, &overlap) || errors.Is(err, errWideProjectDirectory) {
 		return http.StatusConflict
 	}
 	return http.StatusBadRequest
+}
+
+// refuseRegistration answers a registration that was refused, with the code
+// of the refusals a client can act on.
+func refuseRegistration(w http.ResponseWriter, err error) {
+	if errors.Is(err, errWideProjectDirectory) {
+		refuseWithCode(w, codeProjectPathWide, err.Error(), registrationStatus(err))
+		return
+	}
+	http.Error(w, err.Error(), registrationStatus(err))
 }
 
 func localHostID() (string, error) {
@@ -346,10 +359,47 @@ func registeredProjectDirectory(path string) (string, error) {
 	return path, nil
 }
 
-func (r *projectRegistry) register(id, path, repo string) (Project, error) {
+// registration is what the user said about the path they register.
+type registration struct {
+	// trustConfig: they accept the repository's own OpenCode config.
+	trustConfig bool
+	// confirmWide: they were told the path is a wide one and still want it.
+	confirmWide bool
+}
+
+// errWideProjectDirectory refuses a path that takes in far more than one
+// project until the user confirms it (codeProjectPathWide).
+var errWideProjectDirectory = errors.New("홈 폴더, 그 상위 폴더 또는 시스템 폴더 전체를 등록하려고 합니다. 이 경로 아래 모든 파일이 Project의 범위가 됩니다. 그대로 등록하려면 확인하세요.")
+
+// wideProjectDirectory reports whether a resolved path is the user's home
+// folder, a folder that contains it, a folder directly under the root, or the
+// root of a mounted drive (/mnt/c, /media/x). A session, a terminal and the
+// file tools of a Project reach everything below its path.
+func wideProjectDirectory(path string) bool {
+	path = filepath.Clean(path)
+	if home, err := os.UserHomeDir(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(home); err == nil {
+			home = resolved
+		}
+		if path == home || pathContains(path, home) {
+			return true
+		}
+	}
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	return len(parts) <= 1 || len(parts) == 2 && (parts[0] == "mnt" || parts[0] == "media")
+}
+
+func (r *projectRegistry) register(id, path, repo string, said ...registration) (Project, error) {
+	var how registration
+	if len(said) > 0 {
+		how = said[0]
+	}
 	path, err := registeredProjectDirectory(path)
 	if err != nil {
 		return Project{}, err
+	}
+	if !how.confirmWide && wideProjectDirectory(path) {
+		return Project{}, errWideProjectDirectory
 	}
 	common := commonGitDirectory(path)
 	tx, err := r.db.Begin()
@@ -357,7 +407,7 @@ func (r *projectRegistry) register(id, path, repo string) (Project, error) {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, repo, common)
+	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, repo, common, how.trustConfig)
 	if err != nil {
 		return Project{}, err
 	}
@@ -370,9 +420,24 @@ func (r *projectRegistry) register(id, path, repo string) (Project, error) {
 	return p, err
 }
 
-func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, common string) (workspaceID, ownerProjectID string, created bool, err error) {
+// registerWorkspaceTx registers path as a workspace: of the Project that owns
+// its Git repository, or of a new Project. trustConfig is the user's word
+// that they accept the repository's own OpenCode config; it marks the owning
+// Project trusted, whether the Project is new or was there. Without it a new
+// Project starts untrusted and an existing one stays as it was.
+func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, common string, trustConfig bool) (workspaceID, ownerProjectID string, created bool, err error) {
+	trust := func() error {
+		if !trustConfig {
+			return nil
+		}
+		_, err := tx.Exec("UPDATE projects SET config_trusted=1 WHERE id=?", ownerProjectID)
+		return err
+	}
 	err = tx.QueryRow("SELECT id,project FROM workspaces WHERE directory=?", path).Scan(&workspaceID, &ownerProjectID)
 	if !errors.Is(err, sql.ErrNoRows) {
+		if err == nil {
+			err = trust()
+		}
 		return workspaceID, ownerProjectID, false, err
 	}
 	if ownerProjectID, err = registeredOwner(tx, path, common); err != nil {
@@ -385,6 +450,9 @@ VALUES(?,?,?,?,(SELECT COALESCE(MAX(sort_order),-1)+1 FROM projects))`, id, file
 		if err != nil {
 			return "", "", false, err
 		}
+	}
+	if err = trust(); err != nil {
+		return "", "", false, err
 	}
 	workspaceID = "ws-" + id
 	_, err = tx.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES(?,?,?,?)", workspaceID, ownerProjectID, path, common)
@@ -544,7 +612,7 @@ func repositoryName(input string) (string, error) {
 	}
 	return strings.ToLower(value), nil
 }
-func (r *projectRegistry) clone(ctx context.Context, input string, authenticated bool) (Project, error) {
+func (r *projectRegistry) clone(ctx context.Context, input string, authenticated bool, how registration) (Project, error) {
 	var p Project
 	name, err := repositoryName(input)
 	if err != nil {
@@ -559,7 +627,7 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 		if statErr != nil || !info.IsDir() {
 			return p, errors.New("기존 프로젝트의 복제 폴더를 찾을 수 없습니다.")
 		}
-		return r.register(token()[:24], dest, name)
+		return r.register(token()[:24], dest, name, how)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return p, err
@@ -574,7 +642,7 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 			out, e := readGit(check, dest, 4096, "config", "--local", "--get", "remote.origin.url")
 			cancel()
 			if e == nil && strings.TrimSpace(string(out)) == "https://github.com/"+name+".git" {
-				return r.register(token()[:24], dest, name)
+				return r.register(token()[:24], dest, name, how)
 			}
 		}
 		return p, errors.New("복제 대상 경로가 이미 존재합니다. 로컬 폴더로 등록하세요.")
@@ -617,7 +685,7 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 	if err = os.Rename(stage, dest); err != nil {
 		return p, errors.New("복제한 폴더를 저장하지 못했습니다.")
 	}
-	p, err = r.register(token()[:24], dest, name)
+	p, err = r.register(token()[:24], dest, name, how)
 	if err != nil {
 		os.RemoveAll(dest)
 	}
@@ -647,6 +715,10 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 		var in struct {
 			Directory, Repository string
 			UseGitHubLogin        bool
+			// Trust and ConfirmWide are what the user answered in the
+			// registration dialog (see registration). A client that does not
+			// know the questions registers an untrusted Project.
+			Trust, ConfirmWide bool
 		}
 		if !input(w, r, &in) {
 			return
@@ -655,15 +727,16 @@ func (s *State) projectRoutes(mux *http.ServeMux, ctx context.Context) {
 			http.Error(w, "등록 방식을 선택하세요.", 400)
 			return
 		}
+		how := registration{trustConfig: in.Trust, confirmWide: in.ConfirmWide}
 		var p Project
 		var err error
 		if in.Directory != "" {
-			p, err = s.registry.register(token()[:24], in.Directory, "")
+			p, err = s.registry.register(token()[:24], in.Directory, "", how)
 		} else {
-			p, err = s.registry.clone(ctx, in.Repository, in.UseGitHubLogin)
+			p, err = s.registry.clone(ctx, in.Repository, in.UseGitHubLogin, how)
 		}
 		if err != nil {
-			http.Error(w, err.Error(), registrationStatus(err))
+			refuseRegistration(w, err)
 			return
 		}
 		p, err = s.updatedProject(p.ID)

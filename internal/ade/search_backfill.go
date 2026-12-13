@@ -104,7 +104,8 @@ func (s *State) backfillMessages(ctx context.Context) {
 
 func (s *State) indexSessionPage(ctx context.Context, key string, prev indexProgress, verified map[string]string) bool {
 	scope, provider, _, _, online := s.historyReady(key)
-	if provider == nil || !online {
+	// Nothing is read for a session of a Project without the answer.
+	if provider == nil || !online || provider.withholds(scope.Directory) {
 		return false
 	}
 	s.mu.Lock()

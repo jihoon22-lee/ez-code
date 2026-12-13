@@ -239,7 +239,9 @@ func (s *State) runtimeLocations(ctx context.Context, p *Provider) []string {
 	var out []string
 	if raw, err := p.call(callCtx, http.MethodGet, "/api/debug/location", nil); err == nil {
 		for _, item := range rows(raw) {
-			if dir := str(object(item)["directory"]); filepath.IsAbs(dir) {
+			// A location loaded before its Project lost the answer (left and
+			// registered again) is not addressed until it has one.
+			if dir := str(object(item)["directory"]); filepath.IsAbs(dir) && !p.withholds(dir) {
 				out = append(out, dir)
 			}
 		}
@@ -256,7 +258,7 @@ func (s *State) runtimeLocations(ctx context.Context, p *Provider) []string {
 	}
 	for _, project := range s.projects {
 		for _, ws := range project.Workspaces {
-			if used[project.ID+"\x00"+ws.ID] {
+			if used[project.ID+"\x00"+ws.ID] && !p.withholds(ws.Directory) {
 				out = append(out, ws.Directory)
 			}
 		}
@@ -779,6 +781,10 @@ func (s *State) getSkill(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.Unlock()
+	}
+	if p := s.onlineProvider(cfg.ID); p != nil && p.withholds(directory) {
+		nativeError(w, errConfigUntrusted)
+		return
 	}
 	// A location that is rebuilding after a reload lists only some skills;
 	// retry briefly, within one overall bound, and stop if Native errors.

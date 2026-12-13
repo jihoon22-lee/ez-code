@@ -163,7 +163,7 @@ func TestRegistryRejectsOverlapWithFolderThatIsNotWorktreeRoot(t *testing.T) {
 		}
 		// A new folder inside a registered path is refused before it is created.
 		inside := filepath.Join(repo, "new-folder")
-		_, err = reg.createProjectDirectory(inside)
+		_, err = reg.createProjectDirectory(inside, false)
 		overlaps(t, err, repo)
 		if _, statErr := os.Lstat(inside); !os.IsNotExist(statErr) {
 			t.Fatalf("refused new folder exists: %v", statErr)
@@ -231,7 +231,7 @@ func TestOverlappingRegistrationAnswersConflict(t *testing.T) {
 		}
 	}
 	selection := importSelections{dirs: []string{docs}, paths: map[string]importLocalPath{docs: {info: importPathInfo(docs)}}}
-	_, err = state.applyImport(&Provider{Config: Config{ID: "v2", Protocol: "v2"}}, selection)
+	_, err = state.applyImport(&Provider{Config: Config{ID: "v2", Protocol: "v2"}}, selection, false)
 	var overlap *workspaceOverlapError
 	if !errors.As(err, &overlap) || overlap.Directory != repo {
 		t.Fatalf("import of an overlapping folder = %v", err)
@@ -260,7 +260,7 @@ INSERT INTO workspaces(id,project,directory,git_common) VALUES('ws-b-linked','b-
 	}
 	// The managed worktree path attaches to the Project it was created from.
 	for _, name := range []string{"second", "third"} {
-		got, err := reg.attachWorkspace("b-linked", worktree(name))
+		got, err := reg.attachWorkspace("b-linked", worktree(name), false)
 		if err != nil || got.ID != "b-linked" {
 			t.Fatalf("attaching %s to the Project that holds the key = %+v, %v", name, got, err)
 		}
@@ -268,7 +268,7 @@ INSERT INTO workspaces(id,project,directory,git_common) VALUES('ws-b-linked','b-
 	if got, err := reg.register("fourth", worktree("fourth"), ""); err != nil || got.ID != "b-linked" || len(got.Workspaces) != 4 {
 		t.Fatalf("registering another worktree = %+v, %v", got, err)
 	}
-	if got, err := reg.attachWorkspace("b-linked", worktree("fifth")); err != nil || len(got.Workspaces) != 5 {
+	if got, err := reg.attachWorkspace("b-linked", worktree("fifth"), false); err != nil || len(got.Workspaces) != 5 {
 		t.Fatalf("attaching after a registration = %+v, %v", got, err)
 	}
 	// The other Project's row is not rewritten into a second owner of the key.
