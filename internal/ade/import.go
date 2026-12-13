@@ -320,6 +320,15 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Provider가 다시 시작되었습니다. 가져오기 목록을 새로고침하세요.", http.StatusConflict)
 		return
 	}
+	// An import names its own pair of session and folder, and the session is
+	// asked for by its ID. One the Daemon knows to be in a Project without
+	// the answer is not asked for under another folder's name.
+	for _, item := range choice.Items {
+		if item.Native != "" && p.withholds(s.sessionDirectory(p.ID, item.Native)) {
+			nativeError(w, errConfigUntrusted)
+			return
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
@@ -347,6 +356,19 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, result)
+}
+
+// sessionDirectory is the workspace folder of a session the Daemon has a
+// row for, or "".
+func (s *State) sessionDirectory(provider, native string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, known := s.sessions[provider+"~"+native]
+	if !known {
+		return ""
+	}
+	ws, _ := s.projects[row.Project].workspace(row.Workspace)
+	return ws.Directory
 }
 
 func (p *Provider) verifyImport(ctx context.Context, items []importSelection) (importSelections, error) {

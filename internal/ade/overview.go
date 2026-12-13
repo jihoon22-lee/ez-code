@@ -218,6 +218,7 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 	s.forgetWorkspaceSessions(id, target, workspaces)
 	s.emit("", "projects", s.projectList())
 	s.mu.Unlock()
+	s.forgetLeft(r.Context())
 	w.WriteHeader(204)
 }
 

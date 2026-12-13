@@ -21,8 +21,12 @@ import (
 type trustNative struct {
 	mu   sync.Mutex
 	seen []string
-	// loaded is what GET /api/debug/location answers.
+	// loaded is what GET /api/debug/location answers, and own what GET
+	// /api/location answers: the folder the serve was started in.
 	loaded []string
+	own    string
+	// keeps makes it refuse to drop a location.
+	keeps bool
 }
 
 func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,9 +39,26 @@ func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	query, _ := url.QueryUnescape(r.URL.RawQuery)
 	n.seen = append(n.seen, r.Method+" "+r.URL.Path+"?"+query+" "+string(raw))
-	loaded := n.loaded
+	if r.Method == http.MethodDelete && r.URL.Path == "/api/debug/location" {
+		keeps := n.keeps
+		if !keeps {
+			n.loaded = slices.DeleteFunc(slices.Clone(n.loaded), func(dir string) bool { return dir == r.URL.Query().Get("location[directory]") })
+		}
+		n.mu.Unlock()
+		if keeps {
+			http.Error(w, "kept", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	loaded, own := n.loaded, n.own
 	n.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+	if r.URL.Path == "/api/location" {
+		_ = json.NewEncoder(w).Encode(obj{"directory": own})
+		return
+	}
 	if r.URL.Path == "/api/debug/location" {
 		list := []obj{}
 		for _, dir := range loaded {
@@ -53,6 +74,19 @@ func (n *trustNative) forget() {
 	n.mu.Lock()
 	n.seen = nil
 	n.mu.Unlock()
+}
+
+// sent lists the requests whose line starts with prefix.
+func (n *trustNative) sent(prefix string) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var found []string
+	for _, line := range n.seen {
+		if strings.HasPrefix(line, prefix) {
+			found = append(found, line)
+		}
+	}
+	return found
 }
 
 // about lists the requests that name directory, in the query or the body.
@@ -313,6 +347,123 @@ func TestARequestThatNamesAnUnansweredProjectsDirectoryIsNotSent(t *testing.T) {
 }
 
 // The nearest registered folder decides for a directory below it.
+// The second defect: leaving a Project did not take its folder away from
+// Native. A serve keeps what it read of a folder, and a reload that names no
+// location runs the config of every folder it holds. On the three pinned
+// binaries a repository that had been trusted, left and registered again
+// without the answer ran all its plugins and MCP commands when the Provider
+// was reloaded, as the Daemon does after a skill is saved.
+func TestNativeIsToldToDropAFolderTheDaemonWouldNotAskAbout(t *testing.T) {
+	f := newTrustFixture(t)
+	root := t.TempDir()
+	kept := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "kept")), "trust": true}))
+	left := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "left")), "trust": true}))
+	own, below := filepath.Join(root, "home"), filepath.Join(kept.Directory, "pkg")
+	dropped := func() []string { return f.native.sent("DELETE /api/debug/location") }
+	load := func(dirs ...string) {
+		f.native.mu.Lock()
+		f.native.own, f.native.loaded, f.native.seen = own, dirs, nil
+		f.native.mu.Unlock()
+	}
+	// (The double cannot answer what unregistering a trusted Project asks
+	// first, so the registry is told directly.)
+	leave := func(project Project) {
+		t.Helper()
+		if err := f.s.registry.unlink(project.ID, project.Workspaces...); err != nil {
+			t.Fatal(err)
+		}
+		f.s.mu.Lock()
+		delete(f.s.projects, project.ID)
+		f.s.projectsChanged()
+		f.s.mu.Unlock()
+	}
+
+	// Nothing to drop: the serve's own start folder, a trusted folder and
+	// one below it stay.
+	load(own, kept.Directory, below, left.Directory)
+	f.s.forgetLeft(context.Background())
+	if len(dropped()) != 0 {
+		t.Fatalf("with every loaded folder trusted: %q", f.native.seen)
+	}
+
+	// Left: its folder goes, and only that one. The Provider that does not
+	// read project config is not told anything.
+	leave(left)
+	f.s.forgetLeft(context.Background())
+	if got := dropped(); len(got) != 1 || !strings.Contains(got[0], "location[directory]="+left.Directory) {
+		t.Fatalf("after the Project was left: %q", f.native.seen)
+	}
+
+	// Left and registered again without the answer: the gate refuses a
+	// request that names the folder, and this one still goes out.
+	again := f.register(t, jsonText(obj{"directory": left.Directory}))
+	if again.ConfigTrusted {
+		t.Fatalf("registered again without the answer: %+v", again)
+	}
+	load(own, kept.Directory, left.Directory, filepath.Join(left.Directory, "sub"))
+	f.s.forgetLeft(context.Background())
+	if got := dropped(); len(got) != 2 {
+		t.Fatalf("a folder registered again without the answer and one below it: %q", f.native.seen)
+	}
+
+	// Leaving through the route does it.
+	load(own, kept.Directory, left.Directory)
+	f.s.mu.Lock()
+	delete(f.s.providers, "plain")
+	delete(f.s.controls, "plain")
+	f.s.mu.Unlock()
+	if rec := f.do("DELETE", "/api/projects/"+again.ID, ""); rec.Code/100 != 2 {
+		t.Fatalf("unregistering: %d %s", rec.Code, rec.Body)
+	}
+	if got := dropped(); len(got) != 1 || !strings.Contains(got[0], left.Directory) {
+		t.Fatalf("after leaving through the route: %q", f.native.seen)
+	}
+
+	// The reload the Daemon sends after a skill or MCP change: the folder
+	// goes first.
+	// (The double cannot say that nothing waits for an answer, so the
+	// reload is confirmed as a user would.)
+	reload := func() applyResult {
+		control := f.s.controls["reads"]
+		result := f.s.reloadExtensions(context.Background(), control, "reads", "", nil)
+		if result.State == "pending" && result.Confirmation != "" {
+			result = f.s.reloadExtensions(context.Background(), control, "reads", result.Confirmation, nil)
+		}
+		return result
+	}
+	load(own, kept.Directory, left.Directory)
+	if result := reload(); result.State != "live" {
+		t.Fatalf("a reload with a left folder loaded: %+v", result)
+	}
+	f.native.mu.Lock()
+	order := slices.DeleteFunc(slices.Clone(f.native.seen), func(line string) bool {
+		return !strings.HasPrefix(line, "DELETE /api/debug/location") && !strings.HasPrefix(line, "POST /api/location/reload")
+	})
+	f.native.mu.Unlock()
+	if len(order) != 2 || !strings.Contains(order[0], left.Directory) || !strings.HasPrefix(order[1], "POST /api/location/reload") {
+		t.Fatalf("the folder is dropped before the reload: %q", order)
+	}
+	// A serve that does not drop it is not reloaded: the reload would run
+	// what was left.
+	load(own, kept.Directory, left.Directory)
+	f.native.keeps = true
+	if result := reload(); result.State != "failed" {
+		t.Fatalf("a reload while Native keeps a left folder: %+v", result)
+	}
+	if sent := f.native.sent("POST /api/location/reload"); len(sent) != 0 {
+		t.Fatalf("reloaded with a left folder still loaded: %q", sent)
+	}
+	f.native.keeps = false
+
+	// An external serve is the operator's: it is not told to drop anything.
+	load(own, kept.Directory, left.Directory)
+	f.reads.Management = "external"
+	f.s.forgetLeft(context.Background())
+	if len(f.native.seen) != 0 {
+		t.Fatalf("an external Provider was asked: %q", f.native.seen)
+	}
+}
+
 func TestAFolderBelowARegisteredOneFollowsTheNearest(t *testing.T) {
 	trust := &configTrust{}
 	trust.follow(map[string]Project{
@@ -559,6 +710,21 @@ func TestTheImportRouteTakesTheAnswerAndTheConfirmation(t *testing.T) {
 	// session, so the import ends there, for another reason.)
 	if rec := apply(obj{"trust": true}, dir); rec.Header().Get("Ez-Error") == codeProjectUntrusted || len(f.native.about("ses_one")) == 0 {
 		t.Fatalf("an import with the answer: %d %s, asked %v", rec.Code, rec.Body, f.native.about("ses_one"))
+	}
+
+	// The pair is the caller's. A session the Daemon knows to be in a
+	// Project without the answer is not asked for by its ID under the name
+	// of a folder that has one.
+	held := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(t.TempDir(), "held"))}))
+	has := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(t.TempDir(), "has")), "trust": true}))
+	f.s.mu.Lock()
+	f.s.sessions["reads~ses_held"] = Session{Key: "reads~ses_held", Provider: "reads", Native: "ses_held", Project: held.ID, Workspace: held.Workspaces[0].ID}
+	f.s.mu.Unlock()
+	f.native.forget()
+	paired := f.do("POST", "/api/import", jsonText(obj{"provider": "reads", "epoch": "gen", "items": []obj{{"directory": has.Directory, "native": "ses_held"}}}))
+	refusedWith(t, paired, http.StatusConflict, errConfigUntrusted.Error(), codeProjectUntrusted)
+	if sent := f.native.about("ses_held"); len(sent) != 0 {
+		t.Fatalf("a held session paired with a trusted folder was asked for:\n%s", strings.Join(sent, "\n"))
 	}
 }
 

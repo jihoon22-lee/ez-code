@@ -371,7 +371,13 @@ func (s *State) reloadExtensions(ctx context.Context, c *providerControl, id, co
 	}
 	c.confirm = confirmation{}
 	reloadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	_, err := p.call(reloadCtx, http.MethodPost, "/api/location/reload", nil)
+	// The reload names no location and runs the config of every folder
+	// Native holds: the ones the Daemon would not ask about go first, and
+	// the reload waits for that.
+	err := s.forgetLocations(reloadCtx, p)
+	if err == nil {
+		_, err = p.call(reloadCtx, http.MethodPost, "/api/location/reload", nil)
+	}
 	cancel()
 	if err != nil {
 		s.extensions.markPending(id, p.epoch)

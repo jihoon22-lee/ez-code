@@ -523,6 +523,7 @@ func (t *worktreeService) finishReclaim(ctx context.Context, item *managedWorksp
 		s.forgetWorkspaceSessions(item.Project, ws.ID, []Workspace{ws})
 		s.emit("", "projects", s.projectList())
 		s.mu.Unlock()
+		s.forgetLeft(ctx)
 	}
 	item.Status = "archived"
 	item.Directory = dest
