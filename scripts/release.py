@@ -13,6 +13,7 @@ import signal
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -79,13 +80,15 @@ def sync_tree(path):
         sync_directory(directory)
 
 
-def atomic_text(path, text):
+def atomic_text(path, text, mode=None):
     fd, name = tempfile.mkstemp(prefix=".release-", dir=path.parent)
     temporary = Path(name)
     try:
         with os.fdopen(fd, "w") as file:
             file.write(text)
             file.flush()
+            if mode is not None:
+                os.fchmod(file.fileno(), mode)
             os.fsync(file.fileno())
         temporary.replace(path)
         sync_directory(path.parent)
@@ -905,6 +908,210 @@ def prune_backups(root):
     return removed
 
 
+def remove_release(folder, name):
+    """Remove the release directory folder/name, and nothing else.
+
+    Only a real directory that is a direct child of folder is removed: it is
+    first renamed to a name no version can have, so that a removal cut short
+    never leaves something that looks like an installed release, and the tree
+    is then removed without following any symbolic link in it.
+    """
+    require(isinstance(name, str) and VERSION.fullmatch(name), "Invalid release version")
+    path = folder / name
+    require(path.parent == folder, "Not a release directory")
+    require(stat.S_ISDIR(os.lstat(path).st_mode), f"{path} is not a directory")
+    scratch = folder / f".prune-{name}-{secrets.token_hex(4)}"
+    os.rename(path, scratch)
+    sync_directory(folder)
+    remove_scratch(scratch)
+
+
+def remove_scratch(path):
+    require(shutil.rmtree.avoids_symlink_attacks, "This platform cannot remove a tree safely")
+    shutil.rmtree(path)
+
+
+def prune_releases(root):
+    """Delete release directories that no selection can return to.
+
+    Kept: the current and previous release of each role, and any release a
+    rollback receipt names. Nothing is removed while a switch or an
+    installation is unfinished (its journal or marker may name any release).
+    `stage` and `install` write under a dot name and hold the control lock,
+    as the caller does. Symbolic links, files and other names are left alone.
+    Returns the versions removed.
+    """
+    folder = root / "releases"
+    if pending(root) or (root / "release-install.json").exists():
+        return []
+    try:
+        if not stat.S_ISDIR(os.lstat(folder).st_mode):
+            return []
+    except FileNotFoundError:
+        return []
+    keep = set()
+    for role in ("daemon", "gateway"):
+        selection = role_selection(root, role)
+        keep.update(selection.get(field) for field in ("current", "previous"))
+        receipt = selection.get("rollback")
+        if isinstance(receipt, dict):
+            keep.update(receipt.get(field) for field in ("from", "to"))
+    doomed, leftovers = [], []
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if entry.name.startswith(".prune-"):
+                leftovers.append(entry.name)
+            elif VERSION.fullmatch(entry.name) and entry.name not in keep:
+                doomed.append(entry.name)
+    for name in leftovers:
+        # A removal of an earlier run that was cut short.
+        remove_scratch(folder / name)
+    for name in sorted(doomed):
+        remove_release(folder, name)
+    return sorted(doomed)
+
+
+# The copy of the control scripts a supervisor unit runs (<root>/control) is
+# complete when control.json is there and every file it lists has the
+# recorded checksum. It is written last, after the files.
+CONTROL_MARKER = "control.json"
+ORDERED = re.compile(r"v?(\d+)\.(\d+)\.(\d+)\Z")
+
+
+def control_digest(files):
+    """One checksum over the names and checksums of the copied files."""
+    whole = hashlib.sha256()
+    for name in sorted(files):
+        whole.update(f"{name}\0{files[name]}\n".encode())
+    return whole.hexdigest()
+
+
+def control_marker(control):
+    """The marker of a complete control copy, or None.
+
+    None also for a copy without a marker (written by an older program, or
+    one whose writing was cut short) and for one whose files differ from it.
+    """
+    try:
+        marker = read(control / CONTROL_MARKER)
+    except (OSError, ValueError):
+        return None
+    files = marker.get("files") if isinstance(marker, dict) else None
+    if not isinstance(files, dict) or not files:
+        return None
+    for name, checksum in files.items():
+        if not (
+            isinstance(checksum, str)
+            and DIGEST.fullmatch(checksum)
+            and not Path(name).is_absolute()
+            and ".." not in Path(name).parts
+        ):
+            return None
+    if marker.get("digest") != control_digest(files):
+        return None
+    for name, checksum in files.items():
+        try:
+            if not regular(control / name) or digest(control / name) != checksum:
+                return None
+        except OSError:
+            return None
+    return marker
+
+
+def write_control(root, source, names, origin):
+    """Copy the control scripts from source into <root>/control.
+
+    Every file is written through and renamed into place, and the marker is
+    removed first and written last, so a reader never takes a copy that is
+    half old and half new for a finished one. Returns the marker.
+    """
+    control = root / "control"
+    for name in names:
+        require((source / name).is_file(), f"{source / name} is missing, so the control scripts cannot be copied")
+    with shielded():
+        durable_directory(control)
+        (control / CONTROL_MARKER).unlink(missing_ok=True)
+        sync_directory(control)
+        files = {}
+        for name in names:
+            target = control / name
+            if source.resolve() != control.resolve():
+                # Each level in turn, so every new directory name is flushed.
+                for level in reversed([p for p in target.parents if root in p.parents]):
+                    durable_directory(level)
+                atomic_text(target, (source / name).read_text())
+                if name == "scripts/dev":
+                    target.chmod(0o700)
+            files[name] = digest(target)
+        marker = {"files": files, "digest": control_digest(files), "version": origin}
+        atomic_json(control / CONTROL_MARKER, marker)
+    return marker
+
+
+def release_order(label):
+    """(major, minor, patch) of a published release label, else None.
+
+    Labels are chosen by whoever builds a release ("v0.9.0", but also
+    "candidate" or "development"); only the published form has an order.
+    """
+    match = ORDERED.fullmatch(label) if isinstance(label, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def control_downgrade(acting, copied, running):
+    """Why the control program `acting` must not replace a copy that came
+    from `copied` while the roles run the releases `running`; None if it may.
+
+    A newer control program can supervise an older release (it accepts the
+    older manifests), never the other way round. Where either label has no
+    order the versions say nothing, and the copy follows the program that
+    just switched (that program has just read every selected release).
+    """
+    mine = release_order(acting)
+    if mine is None:
+        return None
+    for label in running:
+        if (release_order(label) or mine) > mine:
+            return f"release {label} runs, which is newer than this control program ({acting})"
+    if (release_order(copied) or mine) > mine:
+        return f"the copy came from {copied}, which is newer than this control program ({acting})"
+    return None
+
+
+def upkeep(dev):
+    """Bring the instance in line after a switch that succeeded.
+
+    The control copy, the supervisor unit and the release directories. None
+    of this can undo the switch: a step that fails is reported on stderr and
+    the others still run. Returns the steps that failed.
+    """
+    steps = (
+        ("the control scripts in control/", dev.refresh_control),
+        ("the supervisor unit", dev.maintain_unit),
+        ("old release directories", lambda: removed_releases(dev.root)),
+    )
+    failed = []
+    for what, step in steps:
+        try:
+            line = step()
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            print(f"Warning: {what} could not be brought up to date: {error}", file=sys.stderr, flush=True)
+            failed.append(what)
+        else:
+            if line:
+                print(line, flush=True)
+    return failed
+
+
+def removed_releases(root):
+    removed = prune_releases(root)
+    if removed:
+        return "Removed release directories no selection returns to: " + ", ".join(removed)
+    return None
+
+
 def rollback_outlook(root, role, selection):
     """Whether a rollback of this role can start, and what stops it if not.
 
@@ -1364,4 +1571,9 @@ def run(dev, args):
         else:
             if removed:
                 print(f"Removed {len(removed)} superseded registry backup(s)")
+    # The switch is complete from here on; what follows never undoes it, and
+    # a step that fails leaves the exit status at 0 (see upkeep).
+    failed = upkeep(dev)
     print(f"{args.role}: {version or 'legacy development build'}")
+    if failed:
+        print(f"The switch is complete, but {len(failed)} follow-up step(s) failed; see the warnings above.", flush=True)

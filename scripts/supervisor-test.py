@@ -5,6 +5,7 @@ functions are replaced and every file lives in a temporary directory.
 """
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -13,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -443,5 +445,313 @@ with tempfile.TemporaryDirectory(prefix="ez-supervise-") as directory:
             else:
                 raise AssertionError(f"{command} ran without an instance")
         assert not missing.exists(), f"{command} created the instance directory"
+
+
+def other_program(directory, note):
+    """A copy of this program's control files that differs from it."""
+    source = Path(directory) / ("program-" + note)
+    for name in scope["CONTROL_FILES"]:
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text((scope["repo"] / name).read_text())
+    with (source / "scripts/dev").open("a") as dev:
+        dev.write(f"# {note}\n")
+    return source
+
+
+# The control copy is complete only with its marker, written last, and only
+# while every file has the checksum the marker records.
+with tempfile.TemporaryDirectory(prefix="ez-supervise-") as directory:
+    root = Path(directory) / "instance"
+    root.mkdir()
+    control = root / "control"
+    files = scope["CONTROL_FILES"]
+    marker = release.write_control(root, scope["repo"], files, "v0.9.0")
+    assert release.control_marker(control) == marker and marker["version"] == "v0.9.0"
+    assert all((control / name).read_bytes() == (scope["repo"] / name).read_bytes() for name in files)
+    assert os.access(control / "scripts/dev", os.X_OK)
+    assert scope["control_update"](control, marker["digest"]) is None, "the copy it runs counted as new"
+    assert scope["control_update"](control, None) == marker, "a finished copy was not taken"
+    newer = other_program(directory, "newer")
+    whole = (newer / "scripts/dev").read_text()
+    # Half-written: the marker is removed before the files are replaced.
+    (control / release.CONTROL_MARKER).unlink()
+    (control / "scripts/dev").write_text(whole[: len(whole) // 2])
+    assert release.control_marker(control) is None and scope["control_update"](control, marker["digest"]) is None
+    # Files replaced but the marker of the earlier copy left in place.
+    atomic = release.atomic_json
+    atomic(control / release.CONTROL_MARKER, marker)
+    assert release.control_marker(control) is None, "a marker that does not match the files was taken"
+    assert scope["control_update"](control, None) is None
+    # A marker whose own checksum is wrong.
+    (control / "scripts/dev").write_text((scope["repo"] / "scripts/dev").read_text())
+    atomic(control / release.CONTROL_MARKER, {**marker, "digest": "0" * 64})
+    assert release.control_marker(control) is None
+    # A marker naming a file outside the copy.
+    outside = {**marker["files"], "../escape": "0" * 64}
+    atomic(control / release.CONTROL_MARKER, {**marker, "files": outside, "digest": release.control_digest(outside)})
+    assert release.control_marker(control) is None
+    finished = release.write_control(root, newer, files, "v0.9.1")
+    assert finished["digest"] != marker["digest"] and scope["control_update"](control, marker["digest"]) == finished
+
+# Which program a copy may come from: never one older than the copy or than
+# a release a role runs. Labels without an order do not decide.
+downgrade = release.control_downgrade
+assert downgrade("v0.9.0", "v0.9.0", ["v0.9.0", "v0.8.1"]) is None
+assert downgrade("v0.10.0", "v0.9.0", ["v0.8.1"]) is None, "a newer program may supervise an older release"
+assert "v0.10.0" in downgrade("v0.9.0", "v0.10.0", ["v0.9.0"]), "a copy was downgraded"
+assert "v0.10.0" in downgrade("v0.9.0", None, ["v0.10.0", "v0.9.0"]), "an older program was put over a newer release"
+assert downgrade("development", "v0.10.0", ["v0.10.0"]) is None
+assert downgrade("v0.9.0", "baseline", ["candidate"]) is None
+
+# A switch refreshes the copy a unit runs, according to that rule.
+with tempfile.TemporaryDirectory(prefix="ez-supervise-") as directory:
+    root = Path(directory) / "instance"
+    root.mkdir()
+    control = root / "control"
+    files = scope["CONTROL_FILES"]
+    selected = {"daemon": "v0.9.0", "gateway": "v0.9.0"}
+
+    def select(**roles):
+        selected.update(roles)
+        for role, version in selected.items():
+            (root / f"release-{role}.json").write_text(json.dumps({"current": version, "previous": None}))
+
+    select()
+    verified = []
+    acting = {"version": "v0.9.0"}
+    with (
+        patch.dict(scope, root=root, ISOLATED=True, tool_version=lambda: acting["version"]),
+        patch.object(release, "installed", lambda root, version: verified.append(version)),
+    ):
+        refresh = scope["refresh_control"]
+        assert refresh() is None and not control.exists(), "a copy was made where no unit runs one"
+        # A copy written by a program that knew no marker (v0.8.x).
+        old = other_program(directory, "v0.8.1")
+        for name in files:
+            (control / name).parent.mkdir(parents=True, exist_ok=True)
+            (control / name).write_text((old / name).read_text())
+        assert "Copied" in refresh()
+        assert sorted(verified) == ["v0.9.0", "v0.9.0"], "the program did not read what the roles run"
+        marker = release.control_marker(control)
+        assert marker and marker["version"] == "v0.9.0"
+        assert (control / "scripts/dev").read_bytes() == (scope["repo"] / "scripts/dev").read_bytes()
+        assert refresh() is None, "an identical copy was written again"
+        # A rollback by this program to an older release keeps its copy.
+        select(daemon="v0.8.1", gateway="v0.8.1")
+        assert refresh() is None and release.control_marker(control) == marker
+        # A copy from a newer program is not replaced by an older one ...
+        newer = other_program(directory, "newer")
+        release.write_control(root, newer, files, "v0.10.0")
+        acting["version"] = "v0.9.0"
+        line = refresh()
+        assert "left as they are" in line and "v0.10.0" in line, line
+        assert release.control_marker(control)["version"] == "v0.10.0"
+        # ... nor where a role runs a newer release than the program.
+        release.write_control(root, old, files, "v0.8.1")
+        select(gateway="v0.10.0")
+        line = refresh()
+        assert "left as they are" in line and "release v0.10.0" in line, line
+        assert release.control_marker(control)["version"] == "v0.8.1"
+        # A program that cannot read a selected release leaves the copy.
+        select(gateway="v0.9.0")
+
+        def unreadable(root, version):
+            raise RuntimeError("Release file checksum mismatch")
+
+        with patch.object(release, "installed", unreadable):
+            try:
+                refresh()
+            except RuntimeError as error:
+                assert "checksum" in str(error)
+            else:
+                raise AssertionError("a copy was written by a program that cannot read the selected release")
+        assert release.control_marker(control)["version"] == "v0.8.1"
+        assert "Copied" in refresh()
+        # A copy that runs the command copies nothing.
+        with patch.dict(scope, repo=control):
+            release.write_control(root, old, files, "v0.8.1")
+            assert refresh() is None and release.control_marker(control)["version"] == "v0.8.1"
+
+
+class Exec(Exception):
+    """Raised in the place of os.execve: what the supervisor would have run."""
+
+
+def fake_exec(path, argv, env):
+    raise Exec(path, argv, env)
+
+
+def run_supervisor(root, roles, change, rounds=3):
+    """supervise() for some rounds; `change` runs once, after the first report."""
+    written = []
+
+    def report(value):
+        written.append(value)
+        (root / scope["SUPERVISOR"]).write_text(json.dumps(value))
+        if len(written) == 1:
+            change()
+
+    with patch.dict(scope, report=report), patch.object(os, "execve", fake_exec):
+        try:
+            quiet(scope["supervise"], 0, rounds)
+            outcome = None
+        except Exec as ran:
+            outcome = ran.args
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_DFL)
+    release._ending = False
+    return outcome, written
+
+
+# A supervisor run from the instance's copy runs a new finished copy as the
+# same process, and hands over its lock and its counts. A copy being written
+# is not taken, and a supervisor run from elsewhere stays what it is.
+with tempfile.TemporaryDirectory(prefix="ez-supervise-") as directory, instance() as (root, roles, watch):
+    control = root / "control"
+    files = scope["CONTROL_FILES"]
+    first = release.write_control(root, scope["repo"], files, "v0.9.0")
+    newer = other_program(directory, "newer")
+    scope["intend"](daemon=True, gateway=True)
+    with patch.dict(scope, repo=control):
+
+        def half_written():
+            (control / release.CONTROL_MARKER).unlink()
+            for name in files:
+                (control / name).write_text((newer / name).read_text())
+
+        outcome, written = run_supervisor(root, roles, half_written)
+        assert outcome is None, "a copy without its marker was run"
+        assert [value["control"] for value in written] == [first["digest"]] * 3, written
+
+        def mismatched():
+            # The marker of the new copy, over files that are not (all) its own.
+            theirs = {name: release.digest(newer / name) for name in files}
+            release.atomic_json(control / release.CONTROL_MARKER, {"files": theirs, "digest": release.control_digest(theirs), "version": "v0.9.1"})
+            (control / "scripts/dev").write_text((newer / "scripts/dev").read_text()[:100])
+
+        release.write_control(root, scope["repo"], files, "v0.9.0")
+        outcome, _ = run_supervisor(root, roles, mismatched)
+        assert outcome is None, "a copy whose files differ from its marker was run"
+
+        release.write_control(root, scope["repo"], files, "v0.9.0")
+        mask = os.umask(0o077)
+        os.umask(mask)
+        outcome, written = run_supervisor(root, roles, lambda: release.write_control(root, newer, files, "v0.9.1"))
+        assert outcome, "a finished new copy was not run"
+        path, argv, env = outcome
+        assert path == sys.executable and argv == [sys.executable, str(control / "scripts/dev"), "supervise"], argv
+        handed = json.loads(env[scope["HANDOFF"]])
+        assert handed["boot"] == boot and set(handed["watch"]) == {"attempts", "retryAt", "seen"}, handed
+        assert handed["watch"]["seen"] == json.loads((root / scope["INTENT"]).read_text())["at"]
+        assert scope["HANDOFF"] not in os.environ
+        assert os.umask(mask) == mask, "the launcher's own mask was not put back after a failed exec"
+        # Only one look: the change came after the first report.
+        assert len(written) == 1, written
+
+    # Run from a checkout, the same change is not followed.
+    release.write_control(root, scope["repo"], files, "v0.9.0")
+    outcome, written = run_supervisor(root, roles, lambda: release.write_control(root, newer, files, "v0.9.1"))
+    assert outcome is None and "control" not in written[0], written
+
+# The program a re-execution starts keeps the lock and the counts: a role at
+# its restart limit stays at it, and the operator's record is not news.
+with instance() as (root, roles, watch):
+    scope["intend"](daemon=True, gateway=False)
+    roles.failing = {"daemon"}
+    # As the program before left it: the lock held on an inherited descriptor.
+    held = os.open(root / "supervisor.lock", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    now = time.monotonic()
+    state = {
+        "attempts": {"daemon": [now - 1] * scope["RESTART_LIMIT"], "gateway": []},
+        "retryAt": {"daemon": now + 60, "gateway": 0.0},
+        "seen": json.loads((root / scope["INTENT"]).read_text())["at"],
+    }
+    os.set_inheritable(held, True)
+    handoff = json.dumps({"boot": boot, "lock": held, "watch": state})
+    with patch.dict(os.environ, {scope["HANDOFF"]: handoff}):
+        outcome, written = run_supervisor(root, roles, lambda: None, rounds=1)
+        assert scope["HANDOFF"] not in os.environ, "the handed-over state would reach the roles"
+    assert outcome is None and roles.started == [], ("a role at its limit was started after a re-execution", roles.started)
+    assert "left stopped" in written[0]["roles"]["daemon"], written
+    # Without it (another boot), the counts start from zero, as for a new supervisor.
+    with patch.dict(os.environ, {scope["HANDOFF"]: json.dumps({"boot": "another", "lock": 99, "watch": state})}):
+        outcome, written = run_supervisor(root, roles, lambda: None, rounds=1)
+    assert roles.started == ["daemon"], roles.started
+    assert "HANDOFF" not in str(scope["role_environment"]({scope["HANDOFF"]: "x"}, isolated=True, umask=0o22))
+
+
+def no_process(*args, **kwargs):
+    raise AssertionError(f"a process was started: {args}")
+
+
+# The unit file: written and recorded with --write, kept in line by a switch
+# only while it is as written, and never reloaded from here.
+with tempfile.TemporaryDirectory(prefix="ez-supervise-") as directory:
+    root = Path(directory) / "instance"
+    root.mkdir()
+    unit = Path(directory) / "units" / "ez-code-supervisor.service"
+    unit.parent.mkdir()
+    environment = {"PATH": "/usr/local/bin:/usr/bin", "LANG": "C.UTF-8"}
+    common = dict(root=root, ISOLATED=True, supervised_release=lambda: True, owned=lambda role: None)
+    with patch.dict(scope, common), patch.dict(os.environ, environment, clear=True):
+        maintain = scope["maintain_unit"]
+        assert maintain() is None, "a unit was looked for where no copy runs"
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            scope["supervisor_unit"]()
+        assert not (root / "control" / scope["UNIT_RECORD"]).exists(), "printing the unit recorded a file"
+        assert "not tracked" in maintain() and "--write" in maintain()
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            scope["supervisor_unit"](str(unit))
+        assert unit.read_text() == printed.getvalue(), "the written unit differs from the printed one"
+        assert unit.stat().st_mode & 0o777 == 0o644
+        assert "daemon-reload" in said.getvalue()
+        record = json.loads((root / "control" / scope["UNIT_RECORD"]).read_text())
+        assert record["path"] == str(unit) and record["sha256"] == hashlib.sha256(unit.read_bytes()).hexdigest()
+        assert record["generatedBy"] == scope["tool_version"]()
+        before = unit.stat()
+    # A switch run from another shell, with another Daemon environment, mask
+    # and Python, makes the same text: nothing is rewritten.
+    other = {"PATH": "/elsewhere/bin", "LANG": "ko_KR.UTF-8", "EZ_CODE_USER_UMASK": "027"}
+    with (
+        patch.dict(scope, common),
+        patch.dict(os.environ, other, clear=True),
+        patch.object(sys, "executable", "/opt/other/python3"),
+        patch.object(subprocess, "run", no_process),
+        patch.object(subprocess, "Popen", no_process),
+        patch.object(subprocess, "check_output", no_process),
+    ):
+        assert maintain() is None
+        assert unit.stat().st_ino == before.st_ino and unit.read_text() == printed.getvalue()
+        # A unit this program would write differently (an earlier program's
+        # text, recorded as written) is rewritten from the recorded values.
+        earlier = printed.getvalue().replace("RestartSec=5", "RestartSec=10")
+        unit.write_text(earlier)
+        record["sha256"] = hashlib.sha256(earlier.encode()).hexdigest()
+        release.atomic_json(root / "control" / scope["UNIT_RECORD"], record)
+        line = maintain()
+        assert "Rewrote" in line and "systemctl --user daemon-reload" in line, line
+        assert unit.read_text() == printed.getvalue(), "the rewritten unit took this shell's environment"
+        assert unit.stat().st_mode & 0o777 == 0o644
+        assert json.loads((root / "control" / scope["UNIT_RECORD"]).read_text())["sha256"] == hashlib.sha256(unit.read_bytes()).hexdigest()
+        assert maintain() is None
+        # Changed by hand: left alone, and said so.
+        unit.write_text(printed.getvalue() + "# mine\n")
+        line = maintain()
+        assert "changed after it was written" in line and str(unit) in line, line
+        assert unit.read_text().endswith("# mine\n")
+        # Removed: nothing is written in its place.
+        unit.unlink()
+        assert "is gone" in maintain() and not unit.exists()
+        # A record that is not one is an error for the switch to report.
+        (root / "control" / scope["UNIT_RECORD"]).write_text("[]")
+        try:
+            maintain()
+        except RuntimeError as error:
+            assert "not a unit record" in str(error)
+        else:
+            raise AssertionError("an unreadable unit record was accepted")
 
 print("Supervisor checks passed.")

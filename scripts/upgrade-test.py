@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until
 from instance import daemon_json as api
-from release import KEPT_BACKUPS, verify
+from release import KEPT_BACKUPS, control_marker, verify
 
 REPLY = "완료했습니다."
 
@@ -391,6 +391,9 @@ def main():
         assert f'"{ROOT}/control/scripts/dev" supervise' in unit, unit
         intent = json.loads((ROOT / "run-intent.json").read_text())
         assert intent["daemon"] == intent["gateway"] == "running", intent
+        # The copy says which program it is and that it is complete.
+        copied = control_marker(ROOT / "control")
+        assert copied and copied["version"] == new, copied
         supervisor = supervise(ROOT / "control/scripts/dev")
         report = supervisor_rounds()
         assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
@@ -419,6 +422,11 @@ def main():
         run(new_control, "release", "rollback", "daemon")
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the rollback")
+        # The candidate's program rolled back; the copy stays the candidate's
+        # (a newer program supervising the published release), and both
+        # releases are still there to switch to.
+        assert control_marker(ROOT / "control") == copied
+        assert sorted(item.name for item in (ROOT / "releases").iterdir()) == sorted([old, new])
         # A published release that records what the operator wants is
         # supervised, and its stop is respected. One whose stop records
         # nothing is a release the supervisor cannot follow: it leaves that
