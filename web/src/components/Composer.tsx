@@ -51,6 +51,7 @@ import { sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { workspaceGit } from "../store/workspace-git";
 import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 
@@ -339,9 +340,11 @@ export function Composer({
       if (item.value === "git-diff") {
         setAcQuery(null);
         try {
-          const st = await api<{ branch?: string; staged?: { path: string }[]; unstaged?: { path: string }[] }>(
-            `/api/workspaces/${encodeURIComponent(session.workspace)}/git`,
-          );
+          // Read now, through the shared status: what is typed must name the files as they are.
+          await workspaceGit.reload(session.workspace);
+          const read = workspaceGit.get(session.workspace);
+          if (read.error !== undefined || !read.data) throw read.error ?? new Error("no Git status");
+          const st = read.data;
           const changed = [...(st.staged ?? []), ...(st.unstaged ?? [])].map((f) => f.path);
           const summary = changed.length > 0
             ? `[Git 변경 (${st.branch ?? "HEAD"}): ${changed.slice(0, 12).join(", ")}${changed.length > 12 ? ` 외 ${changed.length - 12}개` : ""}] `

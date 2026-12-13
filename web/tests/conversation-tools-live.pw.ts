@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
+import { openPrivateBrowser } from "./private-browser";
 
 test("두 OpenCode V2 세션의 대화 전송, 큐 및 우측 도구 컨텍스트를 검증한다", async ({ page }) => {
   test.skip(process.env.EZ_EXPERIENCE_TEST !== "1", "Run scripts/test-stack experience");
@@ -83,4 +84,56 @@ test("두 OpenCode V2 세션의 대화 전송, 큐 및 우측 도구 컨텍스�
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: join(shots, "desktop-experience.png") });
   }
+});
+
+// While the event stream is down, changes in the workspace are not reported.
+// Once it is back, everything that shows the workspace's Git status reads it
+// again by itself: the Git tool and the conversation's change bar.
+test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구와 변경 표시줄에 보인다", async ({ page }) => {
+  test.skip(process.env.EZ_EXPERIENCE_TEST !== "1", "Run scripts/test-stack experience");
+  test.setTimeout(120000);
+  const { base, root } = await openPrivateBrowser(page);
+  const headers = { Origin: base };
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const dir = mkdtempSync(join(root, "test-workspaces/git-reconnect-"));
+  execFileSync("git", ["init", "--quiet", dir]);
+  writeFileSync(join(dir, "before.txt"), "before\n");
+  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir } });
+  expect(registered.ok()).toBeTruthy();
+  const project: Project = await registered.json();
+  const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
+  const title = "재연결 뒤 Git 상태";
+  const created = await page.request.post(base + "/api/sessions", {
+    headers,
+    data: { project: project.id, workspace: project.workspaces[0].id, provider: state.providers[0].id, agent: "build", model: "demo/demo", title },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { key } = (await created.json()) as { key: string };
+  await page.reload();
+  await page.getByText(title).first().click();
+  const pane = page.locator(`[data-session-key="${key}"]`);
+  await expect(pane).toBeVisible();
+
+  const tools = page.locator('[id="right-sidebar"]');
+  if (!(await tools.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+  await tools.getByRole("tab", { name: "Git", exact: true }).click();
+  await expect(tools.getByText("before.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(pane.getByText("1개 파일 변경됨")).toBeVisible();
+
+  const reconnected = page.waitForRequest((req) => {
+    const url = new URL(req.url());
+    return url.pathname === "/api/events" && url.searchParams.getAll("session").includes(key);
+  });
+  execFileSync("python3", ["-c", "from instance import kill_gateway; kill_gateway()"], { cwd: resolve("../scripts") });
+  // Nothing can tell the browser about this file: the stream is gone.
+  writeFileSync(join(dir, "while-away.txt"), "written while the stream was down\n");
+  // Long enough for the Daemon's own notice of the change to have gone out to nobody.
+  await page.waitForTimeout(1500);
+  execFileSync(resolve("../scripts/dev"), ["start"]);
+  await reconnected;
+
+  // No refresh button is pressed.
+  await expect(tools.getByText("while-away.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(pane.getByText("2개 파일 변경됨")).toBeVisible({ timeout: 30_000 });
 });

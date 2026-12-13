@@ -71,6 +71,7 @@ import {
 import { buildConversationEntries, CONVERSATION_TERMS } from "../lib/menus/conversation-menus";
 import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
 import { countRender } from "../lib/render-probe";
+import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
 import { createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
 import {
   EMPTY_SELECTION,
@@ -236,7 +237,14 @@ export function ChatPane({
   const [newPlanText, setNewPlanText] = useState("");
   const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
   const [restoreTarget, setRestoreTarget] = useState<{ id: string; label: string } | null>(null);
-  const [gitSummary, setGitSummary] = useState<GitSummary>({ available: false, staged: 0, unstaged: 0, total: 0 });
+  // The change bar reads the workspace's shared Git status, which follows
+  // changes in the workspace and a stream that came back on its own.
+  const git = useWorkspaceGit(session.workspace);
+  const gitSummary = useMemo<GitSummary>(() => {
+    const staged = git.data?.staged?.length ?? 0;
+    const unstaged = git.data?.unstaged?.length ?? 0;
+    return { available: Boolean(git.data?.available), branch: git.data?.branch, staged, unstaged, total: staged + unstaged };
+  }, [git.data]);
   const [diffReviewOpen, setDiffReviewOpen] = useState(false);
 
   // Inline title rename state
@@ -412,24 +420,7 @@ export function ChatPane({
   }, [session.key]);
 
   const fetchGitSummary = useCallback(async () => {
-    if (!session.workspace) return;
-    try {
-      const res = await api<{
-        available: boolean;
-        branch?: string;
-        staged?: unknown[];
-        unstaged?: unknown[];
-      }>(`/api/workspaces/${encodeURIComponent(session.workspace)}/git`);
-      const staged = res.staged?.length ?? 0;
-      const unstaged = res.unstaged?.length ?? 0;
-      setGitSummary({
-        available: Boolean(res.available),
-        branch: res.branch,
-        staged,
-        unstaged,
-        total: staged + unstaged,
-      });
-    } catch { /* ignore */ }
+    if (session.workspace) await workspaceGit.reload(session.workspace);
   }, [session.workspace]);
 
   useEffect(() => {
@@ -438,8 +429,7 @@ export function ChatPane({
     void fetchSurfaces();
     void fetchPlan();
     void fetchCheckpoints();
-    void fetchGitSummary();
-  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
+  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
 
   // Run boundaries: a new run opens a new turn for its first live message; on
   // running -> idle the overlay stays until canonical history covers it.
@@ -597,12 +587,6 @@ export function ChatPane({
       void fetchSurfaces();
       void fetchPlan();
       void fetchCheckpoints();
-      void fetchGitSummary();
-    });
-
-    const unsubWsChanged = streamBus.onWorkspaceChanged((ev) => {
-      if (ev.workspace !== session.workspace) return;
-      void fetchGitSummary();
     });
 
     return () => {
@@ -613,12 +597,11 @@ export function ChatPane({
       unsubDetail();
       unsubSurface();
       unsubResync();
-      unsubWsChanged();
       gapRefetch.cancel();
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       if (detailTimer !== null) window.clearTimeout(detailTimer);
     };
-  }, [session.key, session.workspace, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
+  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
 
   // Persist prompt reconciliation once the new history has rendered.
   useEffect(() => {

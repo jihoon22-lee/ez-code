@@ -22,8 +22,9 @@ import { copyText } from "../../lib/clipboard";
 import { absolutePath, quoteText } from "../../lib/menus/file-menus";
 import { buildGitChangeMenu } from "../../lib/menus/git-menus";
 import { cn } from "../../lib/utils";
-import { streamBus, useAppStore } from "../../store/app-store";
+import { useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
+import { useWorkspaceGit, workspaceGit, type GitChange } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -31,23 +32,6 @@ import { Badge, Button, Input, Select } from "../../ui/primitives";
 import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
 import { commitDrafts } from "./git-panel-state";
 import { latestRequests } from "./terminal-state";
-
-interface GitChange {
-  path: string;
-  status: string;
-  staged: boolean;
-}
-
-interface GitStatusResponse {
-  branch?: string;
-  ahead?: number;
-  behind?: number;
-  branches?: string[];
-  changes?: GitChange[];
-  staged?: GitChange[];
-  unstaged?: GitChange[];
-  commits?: { hash: string; subject: string; author: string; date: string }[];
-}
 
 interface GitDiffResponse {
   path: string;
@@ -83,8 +67,11 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     (s) => s.projects.flatMap((p) => p.workspaces).find((w) => w.id === workspaceId)?.directory ?? "",
   );
 
-  const [status, setStatus] = useState<GitStatusResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Shared with everything else that shows this workspace's status, and
+  // read again when the workspace changes or the event stream comes back.
+  const git = useWorkspaceGit(workspaceId);
+  const status = git.data ?? null;
+  const loading = git.loading;
   const [selected, setSelected] = useState<{ path: string; staged: boolean; commitHash?: string } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
   // An unfinished message stays with its workspace (see git-panel-state.ts).
@@ -106,7 +93,6 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const [dropOpen, setDropOpen] = useState(false);
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
 
-  const statusAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
   // False once this workspace's panel is gone: an action that finishes later
   // reloads nothing and writes nothing.
@@ -115,41 +101,17 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
   const loadStatus = useCallback(async () => {
     if (!workspaceId || !aliveRef.current) return;
-    statusAbortRef.current?.abort();
-    const ac = new AbortController();
-    statusAbortRef.current = ac;
-    setLoading(true);
-    try {
-      const res = await api<GitStatusResponse>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git`, { signal: ac.signal });
-      if (ac.signal.aborted) return;
-      setStatus(res);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setStatus(null);
-    } finally {
-      if (!ac.signal.aborted) setLoading(false);
-    }
+    await workspaceGit.reload(workspaceId);
   }, [workspaceId]);
 
   useEffect(() => {
     aliveRef.current = true;
-    void loadStatus();
     return () => {
       aliveRef.current = false;
-      statusAbortRef.current?.abort();
       diffAbortRef.current?.abort();
       stashRequests.begin();
     };
-  }, [loadStatus, stashRequests]);
-
-  // Real-time fsnotify / mutation auto-refresh via SSE workspace-changed
-  useEffect(() => {
-    if (!workspaceId) return;
-    return streamBus.onWorkspaceChanged((ev) => {
-      if (ev.workspace !== workspaceId) return;
-      void loadStatus();
-    });
-  }, [workspaceId, loadStatus]);
+  }, [workspaceId, stashRequests]);
 
   async function runRemote(action: "fetch" | "pull" | "push") {
     if (!workspaceId || remoteBusy) return;
@@ -345,9 +307,9 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
   const changeMenu = (c: GitChange): MenuSource => () =>
     buildGitChangeMenu(
-      { path: c.path, status: c.status, staged: c.staged, workspaceDirectory, canQuote: Boolean(quoteSessionKey) },
+      { path: c.path, status: c.status, staged: Boolean(c.staged), workspaceDirectory, canQuote: Boolean(quoteSessionKey) },
       {
-        showDiff: () => void openDiff(c.path, c.staged),
+        showDiff: () => void openDiff(c.path, Boolean(c.staged)),
         toggleStage: () => void toggleStage(c.path, !c.staged),
         discard: () => setDiscardTarget(c.path),
         openFile: () => jumpToFile(workspaceId, c.path),
@@ -421,6 +383,12 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
               <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
             </Button>
           </div>
+        </div>
+      )}
+
+      {!showMobileDiff && git.error !== undefined && (
+        <div role="status" className="px-2.5 py-1.5 border-b border-border bg-warning/10 text-[11px] text-warning shrink-0">
+          {status ? "Git 상태를 새로 읽지 못했습니다. 아래 내용은 이전 상태일 수 있습니다." : "Git 상태를 읽지 못했습니다."}
         </div>
       )}
 

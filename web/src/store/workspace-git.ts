@@ -1,0 +1,48 @@
+// A workspace's Git status, read once for everything that shows it (the Git
+// panel, the review dialog, the file tree's change marks, the conversation's
+// change bar, the composer's @git-diff). All of them see a newer status when
+// the Daemon reports a change in the workspace, and when the event stream
+// comes back after a break, during which such reports were missed.
+import { useCallback, useSyncExternalStore } from "react";
+import { api } from "../lib/api";
+import { createKeyedQuery, type QueryState } from "../lib/keyed-query";
+import { streamBus } from "./app-store";
+
+export interface GitChange {
+  path: string;
+  status: string;
+  staged?: boolean;
+}
+
+/** GET /api/workspaces/{id}/git */
+export interface GitStatus {
+  /** False for a folder that is not a Git repository. */
+  available?: boolean;
+  branch?: string;
+  ahead?: number;
+  behind?: number;
+  branches?: string[];
+  changes?: GitChange[];
+  staged?: GitChange[];
+  unstaged?: GitChange[];
+  commits?: { hash: string; subject: string; author: string; date: string }[];
+}
+
+export const workspaceGit = createKeyedQuery<GitStatus>((workspace, signal) =>
+  api<GitStatus>(`/api/workspaces/${encodeURIComponent(workspace)}/git`, { signal }),
+);
+
+streamBus.onWorkspaceChanged((event) => workspaceGit.invalidate(event.workspace));
+streamBus.onResync(() => workspaceGit.invalidateAll());
+
+/** The status of a workspace for a component; an empty id reads nothing. */
+export function useWorkspaceGit(workspace: string): QueryState<GitStatus> {
+  const subscribe = useCallback((listener: () => void) => workspaceGit.subscribe(workspace, listener), [workspace]);
+  return useSyncExternalStore(subscribe, () => workspaceGit.get(workspace));
+}
+
+/** Every changed path of a status, staged or not. */
+export function changedPaths(status: GitStatus | undefined): string[] {
+  if (!status) return [];
+  return (status.changes ?? [...(status.staged ?? []), ...(status.unstaged ?? [])]).map((change) => change.path);
+}
