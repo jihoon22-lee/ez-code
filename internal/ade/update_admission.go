@@ -20,8 +20,9 @@ type releaseAdmission struct {
 	watermark atomic.Int64
 	flushMu   sync.Mutex
 	persisted int64
-	// unsaved is told when a request was let through although the watermark
-	// that counts it could not be written.
+	// refused is told of every watermark write the store did not take, and
+	// unsaved of each request that was let through all the same.
+	refused func(error)
 	unsaved func(error)
 }
 
@@ -85,9 +86,13 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 		}
 		// Volatile workflow previews and high-frequency terminal I/O do not mutate
 		// SQLite state; keep the admission fence without a per-keystroke DB write.
-		if !volatileTerminalIO(next, r) {
+		// A copy of the store changes nothing in it either.
+		if !volatileTerminalIO(next, r) && !storeCopyRequest(next, r) {
 			a.watermark.Add(1)
 			if err := a.flushWatermark(r.Context()); err != nil {
+				if a.refused != nil {
+					a.refused(err)
+				}
 				// A full or read-only store must not keep a user from
 				// stopping work. The request stays counted in memory, which
 				// is what an update compares while this Daemon runs, and is

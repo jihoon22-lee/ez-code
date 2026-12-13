@@ -305,6 +305,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err != nil {
 		return err
 	}
+	admission.refused = s.store.writeRefused
 	admission.unsaved = func(error) {
 		s.note("warn", "store.unsaved", diagEvent{Message: "저장소에 기록하지 못한 채 멈춤 요청을 받았습니다."})
 	}
@@ -387,6 +388,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.insightRoutes(mux)
 	s.usageRoutes(mux)
 	s.diagnosticsRoutes(mux)
+	s.storeRoutes(mux)
 	s.telemetry.routes(mux)
 	s.push.routes(mux)
 	s.schedules.routes(mux)
@@ -530,6 +532,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.push.run(ctx) })
 	s.background.Go(func() { s.schedules.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
+	s.background.Go(func() { s.checkStore(ctx) })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
 	// rather than leaving it answering only GET /ipc (see watchLock).
 	watchdog := make(chan struct{})
