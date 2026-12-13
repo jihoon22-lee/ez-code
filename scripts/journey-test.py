@@ -687,6 +687,8 @@ def after_restart(j, before, old, model):
     assert (cut["status"], cut.get("source")) == ("unknown", "provider.epoch"), (cut["status"], cut.get("source"))
     cut_row = wait_until(lambda: (r := session_row(key)["status"]) == "interrupted" and r, timeout=30 * SLOW,
                          message=f"the session whose answer was cut reads {session_row(key)['status']}, not interrupted")
+    # The row also says why: nobody stopped this run, its Provider process ended under it.
+    assert session_row(key).get("cut") is True, "the row does not say its last run was cut with its Provider"
     # The prompt queued behind it survives the restart, stopped: a new
     # Daemon generation does not send it by itself (prompt_queue.go
     # sendQueueItem); the composer offers 다시 보내기, which is "resume".
@@ -720,6 +722,7 @@ def after_restart(j, before, old, model):
     resumed = wait_run_end(key, known | {cut["id"]}, 90)
     assert resumed["status"] == "succeeded", resumed
     assert session_row(key)["status"] != "interrupted", "the row still reads interrupted after a later run"
+    assert not session_row(key).get("cut"), "the row still says its run was cut after a later run"
     if not REAL:
         count = model.turn_count(j["ident"], j["restart_queued"])
         assert count == 1, f"the prompt queued across the restart reached the model {count} times"

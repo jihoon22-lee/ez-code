@@ -1,5 +1,5 @@
 import { pendingOffersResend, pendingStatusLabel, type PendingState } from "../lib/pending-status";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { copyTurn, writeClipboard, type CopyFormat } from "../lib/conversation-actions";
 import { buildTurnMenu } from "../lib/menus/conversation-menus";
-import { INTERRUPTED, isInterruptPart, partFailed, type SurfaceSummary } from "../lib/conversation-format";
+import { CUT_RUN, INTERRUPTED, isInterruptPart, partFailed, type SurfaceSummary } from "../lib/conversation-format";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
@@ -375,6 +375,13 @@ function turnMenuHeader(turn: GroupedTurn): string {
   return created ? `${who} · ${formatClockTime(created)}` : who;
 }
 
+/**
+ * True inside the turn of a run that ended with its Provider process. A step
+ * Native still records as running did not finish and never will: it is shown
+ * as unfinished, not as running.
+ */
+const RunCutContext = createContext(false);
+
 export const MessageTurn = memo(function MessageTurn({
   turn,
   assistantLabel,
@@ -383,6 +390,7 @@ export const MessageTurn = memo(function MessageTurn({
   surfaces,
   attentionItems,
   streaming,
+  cutShort,
   highlighted,
   checkpointId,
   checkpointUnavailable,
@@ -405,6 +413,8 @@ export const MessageTurn = memo(function MessageTurn({
   surfaces: GeneratedSurfaceEntry[];
   attentionItems: AttentionItem[];
   streaming?: boolean;
+  /** This turn is the answer of a run that ended with its Provider process. */
+  cutShort?: boolean;
   highlighted?: boolean;
   checkpointId?: string;
   checkpointUnavailable?: string;
@@ -800,39 +810,42 @@ export const MessageTurn = memo(function MessageTurn({
           </div>
         )}
 
-        <div data-native-menu={textKeepsNativeMenu} className="pl-6.5 space-y-2.5">
-          {assistantLayout.stepNodes.length > 0 && (
-            <div className="rounded-lg bg-panel2/35 border border-border overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setStepsExpanded((o) => !o)}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
-              >
-                <Layers size={13} className="text-accent shrink-0" />
-                <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
-                {summaryBits.length > 0 && (
-                  <span className="text-[11px] text-faint truncate">· {summaryBits.join(" · ")}</span>
+        <RunCutContext.Provider value={Boolean(cutShort)}>
+          <div data-native-menu={textKeepsNativeMenu} className="pl-6.5 space-y-2.5">
+            {assistantLayout.stepNodes.length > 0 && (
+              <div className="rounded-lg bg-panel2/35 border border-border overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setStepsExpanded((o) => !o)}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
+                >
+                  <Layers size={13} className="text-accent shrink-0" />
+                  <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
+                  {summaryBits.length > 0 && (
+                    <span className="text-[11px] text-faint truncate">· {summaryBits.join(" · ")}</span>
+                  )}
+                  <span className="ml-auto text-faint shrink-0">
+                    {stepsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </span>
+                </button>
+                {stepsExpanded && (
+                  <div className="px-2.5 pb-2.5 pt-1.5 space-y-1.5 border-t border-border/60">
+                    {assistantLayout.stepNodes}
+                  </div>
                 )}
-                <span className="ml-auto text-faint shrink-0">
-                  {stepsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                </span>
-              </button>
-              {stepsExpanded && (
-                <div className="px-2.5 pb-2.5 pt-1.5 space-y-1.5 border-t border-border/60">
-                  {assistantLayout.stepNodes}
-                </div>
-              )}
-            </div>
-          )}
-          {assistantLayout.bodyNodes}
-        </div>
+              </div>
+            )}
+            {assistantLayout.bodyNodes}
+          </div>
+        </RunCutContext.Provider>
       </article>
     </ContextMenuArea>
   );
 });
 
 function ReasoningCard({ part }: { part: ConversationPart }) {
-  const isRunning = part.status === "running" || part.status === "streaming";
+  const cut = useContext(RunCutContext);
+  const isRunning = !cut && (part.status === "running" || part.status === "streaming");
   const [open, setOpen] = useState(isRunning);
 
   useEffect(() => {
@@ -956,7 +969,10 @@ export function ToolOperationCard({
   const isShell = SHELL_TOOLS.has(lower) || part.kind === "shell";
   const isEdit = EDIT_TOOLS.has(lower) || part.kind === "patch";
   const isError = partFailed(part);
-  const isRunning = part.status === "running" || part.status === "pending";
+  const unsettled = part.status === "running" || part.status === "pending";
+  // In a run that ended with its Provider this step did not finish.
+  const unfinished = useContext(RunCutContext) && unsettled && !isError;
+  const isRunning = unsettled && !unfinished;
   // A running command shows what it prints and, when offered, the move to
   // the background, with or without output so far.
   const liveShell = isShell && isRunning && !isError;
@@ -979,7 +995,7 @@ export function ToolOperationCard({
   return (
     <div
       data-tool-card
-      data-tool-status={isError ? "error" : isRunning ? "running" : "done"}
+      data-tool-status={isError ? "error" : isRunning ? "running" : unfinished ? "unfinished" : "done"}
       data-tool-call={part.call || undefined}
       data-tool-shell={isShell || undefined}
       className={cn(
@@ -1030,10 +1046,12 @@ export function ToolOperationCard({
               ? "bg-danger/20 text-danger"
               : isRunning
                 ? "bg-status-running/20 text-status-running"
-                : "bg-panel3 text-dim",
+                : unfinished
+                  ? "bg-warning/15 text-warning"
+                  : "bg-panel3 text-dim",
           )}
         >
-          {isError ? "오류" : isRunning ? "실행 중" : "완료"}
+          {isError ? "오류" : isRunning ? "실행 중" : unfinished ? CUT_RUN.step : "완료"}
         </span>
 
         <button type="button" onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer">

@@ -36,6 +36,10 @@ type Session struct {
 	Agent          string    `json:"agent"`
 	Status         string    `json:"status"`
 	Updated        int64     `json:"updated"`
+	// Cut says why an idle session reads "interrupted" when nobody stopped
+	// it: its last run ended with the Provider process it ran in (a Daemon
+	// or Provider restart), so its answer may stop in the middle.
+	Cut bool `json:"cut,omitempty"`
 	// Shown by the Native stream, in memory only (see native_features.go).
 	Retry      SessionRetry      `json:"retry,omitzero"`
 	Compaction SessionCompaction `json:"compaction,omitzero"`
@@ -457,6 +461,9 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	next.Attention = old.Attention
 	if observation != nil {
 		next.Attention = *observation
+	}
+	if record := s.executions[key]; status == "interrupted" && record != nil {
+		next.Cut = record.tracker.cut()
 	}
 	// The queue sends only once a session's requests are known; a session
 	// just opened (by a schedule, say) becomes known on its first refresh.

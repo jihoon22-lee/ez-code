@@ -269,6 +269,16 @@ export function isInterruptPart(part: ConversationPart): boolean {
 /** How a stop is shown, in the transcript and in exported Markdown: a state, not a failure. */
 export const INTERRUPTED = { label: "중단됨", text: "사용자가 중단했습니다" } as const;
 
+/**
+ * How a run that ended with its Provider process is shown at the end of the
+ * conversation. Nobody stopped it, so it does not read as "the user stopped".
+ */
+export const CUT_RUN = {
+  label: "응답이 끊겼습니다",
+  text: "Provider가 다시 시작되면서 마지막 실행이 끝나지 못했습니다. 위 답변은 도중까지일 수 있습니다. 이어서 하려면 다시 요청하세요.",
+  step: "끝나지 않음",
+} as const;
+
 /** Whether a part reads as a failure in the transcript. A stop the user asked for does not. */
 export function partFailed(part: ConversationPart): boolean {
   if (isInterruptPart(part)) return false;

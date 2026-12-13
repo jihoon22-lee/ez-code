@@ -111,6 +111,7 @@ import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
 import { MessageTurn } from "./MessageTurn";
@@ -270,6 +271,8 @@ export function ChatPane({
   const [showScrollBtn, setShowScrollBtn] = useState(false);
 
   const running = isRunningStatus(session.status);
+  // The last run ended with its Provider process (a Daemon with the field).
+  const runCut = Boolean(session.cut) && session.status === "interrupted";
   const meta = statusMeta(session.status, session.offline);
   const sessionAttention = useMemo(
     () => attention.filter((a) => a.session === session.key),
@@ -1566,6 +1569,7 @@ export function ChatPane({
                     surfaces={turnSurfaces}
                     attentionItems={turnAttention}
                     streaming={isTurnStreaming}
+                    cutShort={runCut && turn.kind === "assistant" && vRow.index === groupedTurns.length - 1}
                     highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
                     checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
                     checkpointUnavailable={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.unavailable : undefined}
@@ -1611,6 +1615,9 @@ export function ChatPane({
               })}
             </div>
           )}
+
+          {/* Nobody stopped the last run: it ended with its Provider process. */}
+          {runCut && groupedTurns.length > 0 && <CutRunNotice />}
 
           {/* Unattached session-level attention requests */}
           {unattachedAttention.length > 0 && (
