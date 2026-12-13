@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage MCP servers and skills on both pinned V2 servers without restarting them."""
+"""Manage MCP servers and skills on every pinned V2 server without restarting them."""
 
 import hashlib
 import json
@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, daemon_json as api, daemon_request, wait_until
+from instance import ISOLATED, ROOT, daemon_json as api, daemon_request, registered_providers, wait_until
 
 SCRIPTS = Path(__file__).resolve().parent
 FIXTURE = SCRIPTS / "mcp-fixture-server.py"
@@ -339,8 +339,10 @@ def main():
         timeout=90,
         message="providers did not start",
     )
-    providers = sorted(api("/api/state")["providers"], key=lambda p: p["version"])
-    assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], providers
+    registered = registered_providers()
+    order = [r["id"] for r in registered]
+    providers = sorted(api("/api/state")["providers"], key=lambda p: order.index(p["id"]) if p["id"] in order else len(order))
+    assert [(p["id"], p["version"]) for p in providers] == [(r["id"], r["version"]) for r in registered], providers
     for item in providers:
         check_provider(item)
     check_external()

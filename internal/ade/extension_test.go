@@ -540,7 +540,7 @@ func TestMCPToolCacheIsKeyedByDefinition(t *testing.T) {
 }
 
 func TestExtensionReadMappingFromNativeFixtures(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		raw, err := os.ReadFile(filepath.Join("testdata", "extensions-native-v"+version+".json"))
 		if err != nil {
 			t.Fatal(err)

@@ -122,7 +122,7 @@ func isType(typ string) func(obj) bool {
 }
 
 func TestNativeFixturesShowTheRetryUntilTheAttemptRuns(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			f := loadNativeFixture(t, version)
 			events := f.Sections["retry"]
@@ -159,7 +159,7 @@ func TestNativeFixturesShowTheRetryUntilTheAttemptRuns(t *testing.T) {
 }
 
 func TestNativeFixturesShowACompactionAndItsOutcome(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range []struct{ section, state, message string }{
 			{"compactEnded", "ended", ""},
 			{"compactFailed", "failed", "Compaction summary did not match the required template"},
@@ -291,7 +291,7 @@ func TestStreamedActivityIsNotStoredInTheProviderCache(t *testing.T) {
 }
 
 func TestNativeFixturesAnnounceMCPChanges(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			f := loadNativeFixture(t, version)
 			h := newFeatureHarness(t, version, "ses_1", "", nil)
@@ -432,7 +432,7 @@ func (h *featureHarness) reading() int {
 }
 
 func TestNativeFixturesStreamARunningShellToolsOutput(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			fastShellFollow(t)
 			f := loadNativeFixture(t, version)
@@ -489,7 +489,7 @@ func TestNativeFixturesStreamARunningShellToolsOutput(t *testing.T) {
 }
 
 func TestNativeFixturesMoveABlockingShellToTheBackground(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {
 			fastShellFollow(t)
 			f := loadNativeFixture(t, version)
@@ -538,7 +538,7 @@ var unverifiedFeatureCases = []struct {
 }
 
 func TestUnverifiedNativeShowsNoRetryOrCompaction(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range unverifiedFeatureCases {
 			for _, section := range []string{"retry", "compactEnded", "compactFailed"} {
 				t.Run(version+"/"+tc.name+"/"+section, func(t *testing.T) {
@@ -560,7 +560,7 @@ func TestUnverifiedNativeShowsNoRetryOrCompaction(t *testing.T) {
 }
 
 func TestUnverifiedNativeDoesNotFollowAShellTool(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range unverifiedFeatureCases {
 			t.Run(version+"/"+tc.name, func(t *testing.T) {
 				fastShellFollow(t)
@@ -595,7 +595,7 @@ func TestUnverifiedNativeDoesNotFollowAShellTool(t *testing.T) {
 }
 
 func TestUnverifiedNativeAnnouncesNoMCPChange(t *testing.T) {
-	for _, version := range []string{"2.2.5", "2.4.3"} {
+	for _, version := range pinnedVersions() {
 		for _, tc := range unverifiedFeatureCases {
 			t.Run(version+"/"+tc.name, func(t *testing.T) {
 				f := loadNativeFixture(t, version)
