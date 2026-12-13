@@ -29,6 +29,12 @@ const (
 	// A change refused because the activity watermark it is counted in could
 	// not be written to the store (503).
 	codeStoreUnavailable = "store-unavailable"
+	// A request that would have a Provider read a Project's own OpenCode
+	// config before the user accepted it (errConfigUntrusted, 409).
+	codeProjectUntrusted = "project-untrusted"
+	// A registration of a home folder, a folder above it or a system folder
+	// that the user has not confirmed (errWideProjectDirectory, 409).
+	codeProjectPathWide = "project-path-wide"
 )
 
 // refuseWithCode answers a refusal with its code and then, unchanged, its

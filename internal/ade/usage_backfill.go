@@ -95,7 +95,8 @@ func splitSessionKey(key string) (string, string, bool) {
 // registered and reachable.
 func (s *State) usageTarget(key string) (Session, historyContext, *Provider, bool) {
 	scope, provider, _, _, online := s.historyReady(key)
-	if provider == nil || !online {
+	// Nothing is read for a session of a Project without the answer.
+	if provider == nil || !online || provider.withholds(scope.Directory) {
 		return Session{}, historyContext{}, nil, false
 	}
 	s.mu.Lock()

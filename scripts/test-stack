@@ -17,11 +17,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native schedule a2a journey contract); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native schedule a2a journey trust contract); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|contract) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|contract ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -83,7 +83,7 @@ run_stack() (
   trap stop_stack EXIT
   case "$test" in
     v2) selection=v2; versions=(v2.4.3) ;;
-    journey|contract|read-only|native|recovery|faults|usage|extensions) selection=triple-v2; versions=(v2.2.5 v2.4.3 v2.5.1) ;;
+    journey|trust|contract|read-only|native|recovery|faults|usage|extensions) selection=triple-v2; versions=(v2.2.5 v2.4.3 v2.5.1) ;;
     *) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
   esac
   mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
@@ -124,6 +124,22 @@ run_stack() (
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
     # As an operator's instance runs: without the test model control.
     env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    exit
+  fi
+  if [[ $test == trust ]]; then
+    # The pinned binaries registered --external by the harness, as in the
+    # journey, beside the managed Providers of the same versions, and no test
+    # model control, so that each Provider reads project config as an
+    # operator's does. (The managed ones have no model: nothing is asked of
+    # them but what the Daemon asks about a registered folder.)
+    EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/trust-root.XXXXXX")
+    ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
+    mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
+    for version in "${versions[@]}"; do
+      ln -s "$suite/runtimes/opencode-$version" "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version"
+    done
+    env -u EZ_CODE_TEST_MODEL_CONTROL ./scripts/setup-dev-providers.py --providers triple-v2
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/config-trust-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
     exit
   fi
   if [[ $test == contract ]]; then

@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, wait_until, identities, kill_gateway, gateway, gateway_cookie, gateway_json
+from instance import accepted, ISOLATED, wait_until, identities, kill_gateway, gateway, gateway_cookie, gateway_json
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -95,7 +95,7 @@ def check_provider(p, expected):
     count = model_count()
     folder = root / ("execution-" + p["version"])
     folder.mkdir()
-    project = api("/api/projects", {"directory": str(folder)})
+    project = api("/api/projects", accepted({"directory": str(folder)}))
     key, url = create_session(p, project, "연결 복구 검증")
     api("/ipc/test-model/hold", method="POST")
     try:

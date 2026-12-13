@@ -10,7 +10,7 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from instance import ISOLATED, ROOT, daemon_json, wait_until, identities, kill_gateway
+from instance import accepted, ISOLATED, ROOT, daemon_json, wait_until, identities, kill_gateway
 
 if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
     raise SystemExit("Requires an isolated test instance")
@@ -171,7 +171,7 @@ def main():
             reports = {}
             for protocol in PROVIDERS:
                 pr = daemon_json(
-                    "/api/projects", {"directory": str(ROOT / f"attention-{protocol}")}
+                    "/api/projects", accepted({"directory": str(ROOT / f"attention-{protocol}")})
                 )
                 (ROOT / f"attention-{protocol}" / "surface-evidence.txt").write_text("Scoped Native evidence.")
                 for kind in ("table", "review", "panel", "form"):

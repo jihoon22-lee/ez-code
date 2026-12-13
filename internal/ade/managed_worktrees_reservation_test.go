@@ -306,7 +306,7 @@ func TestStartupReclaimsHalfMadeManagedWorktrees(t *testing.T) {
 func TestStartupFinishesARegisteredManagedWorktree(t *testing.T) {
 	f := newManagedFixture(t)
 	id, dir := f.leftReservation(t, 1)
-	updated, err := f.state.registry.attachWorkspace(f.projectID(), dir)
+	updated, err := f.state.registry.attachWorkspace(f.projectID(), dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}

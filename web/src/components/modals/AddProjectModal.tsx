@@ -2,6 +2,15 @@ import { useState } from "react";
 import { FolderOpen, FolderPlus, Github, Import, Search } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { buildImportApplyBody } from "../../lib/contracts";
+import {
+  hasProjectTrust,
+  registrationRequest,
+  WIDE_CONFIRM_IMPORT_LABEL,
+  WIDE_CONFIRM_LABEL,
+  wideConfirmable,
+  wideRefusal,
+  withTrustAnswer,
+} from "../../lib/project-trust";
 import type { ImportCandidate, Project } from "../../lib/types";
 import { cn, formatRelativeTime } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
@@ -9,6 +18,7 @@ import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
+import { TrustAnswerField, WideNotice } from "../ProjectTrust";
 
 type Tab = "local" | "new" | "github" | "import";
 
@@ -21,6 +31,8 @@ export function AddProjectModal() {
   const setOpen = useUI((s) => s.setAddProjectOpen);
   const openDraftSession = useUI((s) => s.openDraftSession);
   const providers = useAppStore((s) => s.providers);
+  const features = useAppStore((s) => s.features);
+  const trustAsked = hasProjectTrust(features);
 
   const [tab, setTab] = useState<Tab>("local");
   const [directory, setDirectory] = useState("");
@@ -28,6 +40,20 @@ export function AddProjectModal() {
   const [useGitHubLogin, setUseGitHubLogin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The answer to the repository-config question, asked anew for every
+  // registration: unchecked when the dialog opens and when the tab changes.
+  const [trust, setTrust] = useState(false);
+  // The Daemon's sentence after it called the path wide; while set, the
+  // submit resends with `confirmWide`. Editing the path clears it.
+  const [wide, setWide] = useState("");
+  const [seenOpen, setSeenOpen] = useState(open);
+  if (open !== seenOpen) {
+    setSeenOpen(open);
+    if (open) {
+      setTrust(false);
+      setWide("");
+    }
+  }
 
   // Import state (matches GET/POST /api/import contract)
   const [importProvider, setImportProvider] = useState("");
@@ -42,22 +68,31 @@ export function AddProjectModal() {
   async function submitLocalOrGitHub(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
+    // This form is not shown on the import tab; the narrowing is for the types.
+    const formTab = tab === "import" ? "local" : tab;
     setBusy(true);
     setError("");
     try {
-      const endpoint = tab === "new" ? "/api/projects/new" : "/api/projects";
-      const body =
-        tab === "github"
-          ? { repository: repository.trim(), useGitHubLogin }
-          : { directory: directory.trim() };
+      const { endpoint, body } = registrationRequest(
+        formTab,
+        { directory, repository, useGitHubLogin },
+        { trust, confirmWide: Boolean(wide) },
+        features,
+      );
       const project = await api<Project>(endpoint, { method: "POST", body });
       toast(`"${project.name}" 프로젝트를 등록했습니다`, "success");
       setDirectory("");
       setRepository("");
+      setTrust(false);
+      setWide("");
       setOpen(false);
+      // An untrusted Project opens too: the new-session screen shows the
+      // trust notice there, with the button that answers it.
       openDraftSession(project.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "프로젝트를 등록하지 못했습니다.");
+      const sentence = wideConfirmable(formTab) ? wideRefusal(features, err) : "";
+      if (sentence) setWide(sentence);
+      else setError(err instanceof ApiError ? err.message : "프로젝트를 등록하지 못했습니다.");
     } finally {
       setBusy(false);
     }
@@ -75,6 +110,7 @@ export function AddProjectModal() {
     setImportProvider(pid);
     setLoadingImport(true);
     setError("");
+    setWide("");
     try {
       const params = new URLSearchParams({ provider: pid });
       const q = (opts?.q ?? importQuery).trim();
@@ -104,6 +140,7 @@ export function AddProjectModal() {
 
   function toggleCandidate(item: ImportCandidate) {
     const key = candidateKey(item);
+    setWide("");
     setSelectedKeys((prev) => {
       const next = { ...prev };
       if (next[key]) delete next[key];
@@ -121,12 +158,19 @@ export function AddProjectModal() {
     try {
       await api("/api/import", {
         method: "POST",
-        body: buildImportApplyBody(importProvider, importEpoch, items),
+        body: withTrustAnswer(features, buildImportApplyBody(importProvider, importEpoch, items), {
+          trust,
+          confirmWide: Boolean(wide),
+        }),
       });
       toast("선택한 프로젝트와 세션을 가져왔습니다", "success");
+      setTrust(false);
+      setWide("");
       setOpen(false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "가져오기에 실패했습니다.");
+      const sentence = wideRefusal(features, err);
+      if (sentence) setWide(sentence);
+      else setError(err instanceof ApiError ? err.message : "가져오기에 실패했습니다.");
     } finally {
       setBusy(false);
     }
@@ -149,7 +193,7 @@ export function AddProjectModal() {
             <button
               key={t.id}
               type="button"
-              onClick={() => { setTab(t.id); setError(""); }}
+              onClick={() => { setTab(t.id); setError(""); setTrust(false); setWide(""); }}
               className={cn(
                 "flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-7.5 rounded-md text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap",
                 tab === t.id ? "bg-panel text-text border border-border2 shadow-xs" : "text-dim hover:text-text",
@@ -169,7 +213,7 @@ export function AddProjectModal() {
                   <label className="text-[12px] font-medium text-dim">저장소 (owner/repo 또는 HTTPS URL)</label>
                   <Input
                     value={repository}
-                    onChange={(e) => setRepository(e.target.value)}
+                    onChange={(e) => { setRepository(e.target.value); setWide(""); }}
                     placeholder="예: owner/my-repo"
                     className="font-mono"
                     autoFocus
@@ -193,7 +237,7 @@ export function AddProjectModal() {
                 </label>
                 <Input
                   value={directory}
-                  onChange={(e) => setDirectory(e.target.value)}
+                  onChange={(e) => { setDirectory(e.target.value); setWide(""); }}
                   placeholder="/home/user/projects/my-app"
                   className="font-mono"
                   autoFocus
@@ -205,6 +249,8 @@ export function AddProjectModal() {
               </div>
             )}
 
+            {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} />}
+            {wide && <WideNotice sentence={wide} />}
             {error && (
               <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
                 {error}
@@ -212,8 +258,8 @@ export function AddProjectModal() {
             )}
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>
-              <Button type="submit" variant="primary" disabled={busy}>
-                {busy ? "처리 중…" : tab === "github" ? "복제 및 등록" : tab === "new" ? "폴더 생성 및 등록" : "등록하기"}
+              <Button type="submit" variant="primary" disabled={busy} {...(wide ? { "data-project-wide": "confirm" } : {})}>
+                {busy ? "처리 중…" : wide ? WIDE_CONFIRM_LABEL : tab === "github" ? "복제 및 등록" : tab === "new" ? "폴더 생성 및 등록" : "등록하기"}
               </Button>
             </div>
           </form>
@@ -352,6 +398,8 @@ export function AddProjectModal() {
               </div>
             )}
 
+            {trustAsked && <TrustAnswerField checked={trust} onChange={setTrust} disabled={busy} importing />}
+            {wide && <WideNotice sentence={wide} />}
             {error && (
               <div role="alert" className="text-[12px] text-danger bg-danger/10 border border-danger/30 rounded-md px-2.5 py-2">
                 {error}
@@ -359,8 +407,13 @@ export function AddProjectModal() {
             )}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>
-              <Button variant="primary" disabled={busy || selectedCount === 0} onClick={() => void applyImport()}>
-                {busy ? "가져오는 중…" : `선택 항목 가져오기 (${selectedCount})`}
+              <Button
+                variant="primary"
+                disabled={busy || selectedCount === 0}
+                onClick={() => void applyImport()}
+                {...(wide ? { "data-project-wide": "confirm" } : {})}
+              >
+                {busy ? "가져오는 중…" : wide ? WIDE_CONFIRM_IMPORT_LABEL : `선택 항목 가져오기 (${selectedCount})`}
               </Button>
             </div>
           </div>

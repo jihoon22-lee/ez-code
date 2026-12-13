@@ -55,7 +55,7 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   await page.setViewportSize(DESKTOP);
   const { root, base, headers, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/recovery-"));
-  const project: Project = await post("/api/projects", { directory: dir });
+  const project: Project = await post("/api/projects", { directory: dir, trust: true });
   const registered = registeredCount(root);
   const providers = await healthyProviders(page, base, registered);
 

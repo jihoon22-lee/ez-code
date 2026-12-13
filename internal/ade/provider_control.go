@@ -268,6 +268,8 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		}
 		return fail(nil, code, msg)
 	}
+	// Before the first request: every scoped copy of p carries it.
+	p.trust = s.trust
 	ready, finish := context.WithTimeout(runCtx, 40*time.Second)
 	// V2 may report an empty catalog before applying the profile. Custom
 	// profiles can also deliberately expose no models, e.g. before login.
@@ -461,6 +463,10 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	for _, project := range projects {
 		for _, ws := range project.Workspaces {
 			scope := p.inWorkspace(project.ID, ws)
+			if scope.configUntrusted() {
+				// Nothing of this Provider runs there (see configTrust).
+				continue
+			}
 			status, err := scope.activity(ctx)
 			if err != nil {
 				unknown = true

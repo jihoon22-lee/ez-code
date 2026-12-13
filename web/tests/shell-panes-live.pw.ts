@@ -48,7 +48,7 @@ test("panes own their tabs, restore after reload and nest sub-agent sessions", a
   for (const name of ["Atlas API", "Mobile Client"]) {
     const directory = join(dir, name);
     mkdirSync(directory);
-    const response = await page.request.post(base + "/api/projects", { headers, data: { directory } });
+    const response = await page.request.post(base + "/api/projects", { headers, data: { directory, trust: true } });
     expect(response.ok()).toBeTruthy();
     projects.push(await response.json());
   }

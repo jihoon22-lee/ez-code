@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, daemon_json as api, demo_project, daemon_request, registered_providers, wait_until
+from instance import ISOLATED, ROOT, accepted, daemon_json as api, demo_project, daemon_request, registered_providers, wait_until
 
 SCRIPTS = Path(__file__).resolve().parent
 FIXTURE = SCRIPTS / "mcp-fixture-server.py"
@@ -111,7 +111,7 @@ def check_provider(item):
     ident, version = item["id"], item["version"]
     (ROOT / "test-workspaces").mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix=f"extensions-{version}-", dir=ROOT / "test-workspaces"))
-    project = api("/api/projects", {"directory": str(directory)})
+    project = api("/api/projects", accepted({"directory": str(directory)}))
     workspace = project["workspaces"][0]["id"]
     managed = ROOT / "profiles" / ident / "config" / "opencode" / "opencode.json"
 

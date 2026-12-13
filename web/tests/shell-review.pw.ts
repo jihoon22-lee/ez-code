@@ -42,7 +42,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
       git("commit", "-qm", "Initial routes");
       writeFileSync(join(directory, "routes.ts"), 'export const routes = ["/projects", "/sessions"];\n');
     }
-    const response = await page.request.post(base + "/api/projects", { headers, data: { directory } });
+    const response = await page.request.post(base + "/api/projects", { headers, data: { directory, trust: true } });
     expect(response.ok()).toBeTruthy();
     projects.push(await response.json());
   }
@@ -324,7 +324,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   // Two Projects with the same name are told apart on the overview by their parent directory.
   const forkDir = join(dir, "forks", "Atlas API");
   mkdirSync(forkDir, { recursive: true });
-  const forkResponse = await page.request.post(base + "/api/projects", { headers, data: { directory: forkDir } });
+  const forkResponse = await page.request.post(base + "/api/projects", { headers, data: { directory: forkDir, trust: true } });
   expect(forkResponse.ok()).toBeTruthy();
   const fork: Project = await forkResponse.json();
   try {

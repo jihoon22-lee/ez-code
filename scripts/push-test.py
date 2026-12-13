@@ -36,7 +36,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from instance import ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
 from instance import daemon_json as api
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -629,7 +629,7 @@ def check_provider(ctx, provider):
     version = provider["version"]
     fixture = ctx.fixture
     directory = ROOT / f"attention-{provider['id']}"
-    ctx.projects[provider["id"]] = api("/api/projects", {"directory": str(directory)})
+    ctx.projects[provider["id"]] = api("/api/projects", accepted({"directory": str(directory)}))
 
     # d. A permission request.
     title = f"{version} 승인 알림"

@@ -73,7 +73,7 @@ test("변경 사항 막대와 여러 줄 입력이 공간을 차지해도 대화
   const { root, base, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/follow-"));
   dirtyRepository(dir);
-  const project: Project = await post("/api/projects", { directory: dir });
+  const project: Project = await post("/api/projects", { directory: dir, trust: true });
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
   const provider = [...state.providers].sort((a, b) => a.version.localeCompare(b.version))[0];
   const template = await post("/api/sessions", {

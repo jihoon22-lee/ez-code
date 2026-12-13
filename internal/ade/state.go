@@ -62,6 +62,11 @@ type scopeRefresh struct {
 	changed map[string]bool // guarded by State.mu while a REST refresh is in flight
 }
 type State struct {
+	// trust is the set of directories a config-reading Provider may be
+	// scoped to (see configTrust). It has its own lock, which is taken
+	// after mu or alone.
+	trust *configTrust
+
 	// Queue item ID -> when its session's model or agent was first seen
 	// missing from the catalog (see drainQueueItem).
 	queueUnavailable sync.Map
@@ -152,6 +157,7 @@ type State struct {
 func newState() *State {
 	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.lifetime = context.Background()
+	s.trust = &configTrust{}
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
 	s.resyncRetryDelay = 5 * time.Second
@@ -520,6 +526,11 @@ func (s *State) reconcileProject(ctx context.Context, p *Provider) error {
 	return s.refreshScope(ctx, p, false)
 }
 func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) error {
+	// Nothing of an untrusted Project is at this Provider, and nothing is
+	// asked of it there (see configTrust).
+	if p.configUntrusted() {
+		return nil
+	}
 	scope := p.ID + "~" + p.workspaceID
 	s.mu.Lock()
 	if s.registry != nil {

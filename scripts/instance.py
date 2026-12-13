@@ -50,6 +50,33 @@ def daemon_json(path, body=None, **options):
     return json.loads(data) if data else None
 
 
+def wait_update_ready(timeout=60, message="The Daemon never became ready for an update"):
+    """Wait until the Daemon reports that an update could start.
+
+    When it never does, say what held it back: the blockers it names and each
+    Provider's state with the reason it gives, which ends with the last line
+    of the Provider's own log. (A Provider whose first start fails is not
+    started again by itself, so the reason is all there is to go by.)
+    """
+    try:
+        return wait_until(lambda: daemon_json("/ipc/update-readiness")["ready"], timeout=timeout)
+    except AssertionError:
+        report = daemon_json("/ipc/update-readiness")
+        providers = [(p["id"], p.get("lifecycle"), p.get("error", "")) for p in daemon_json("/api/state")["providers"]]
+        raise AssertionError(f"{message} after {timeout}s: {report}; providers: {providers}") from None
+
+
+def accepted(body):
+    """A registration by a test that owns the folder: its OpenCode config is accepted.
+
+    The answer is sent only to a Daemon that asks for it (project-trust-v1);
+    an earlier one refuses a field it does not know.
+    """
+    if "project-trust-v1" in daemon_json("/ipc")["features"]:
+        return {**body, "trust": True}
+    return body
+
+
 def wait_until(check, *, timeout=18, message="Expected observation did not arrive"):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -107,7 +134,8 @@ def demo_project():
     for project in daemon_json("/api/state")["projects"]:
         if any(Path(w["directory"]).resolve() == directory for w in project["workspaces"]):
             return project
-    return daemon_json("/api/projects", {"directory": str(directory)})
+    # With the answer about its OpenCode config: a suite's Provider may read it.
+    return daemon_json("/api/projects", accepted({"directory": str(directory)}))
 
 
 def registered_providers():

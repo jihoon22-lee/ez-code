@@ -27,7 +27,7 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   const complaints = streamComplaints(page);
   const { base, root, headers } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/shared-"));
-  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir } });
+  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir, trust: true } });
   expect(registered.ok()).toBeTruthy();
   const project: Project = await registered.json();
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();

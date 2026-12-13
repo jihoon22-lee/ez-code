@@ -110,13 +110,15 @@ INSERT INTO projects VALUES ('legacy','Saved display name',?,'owner/repo'),('lin
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Projects from before the question about the repository's config are
+	// trusted without it (applyProjectConfigTrust).
 	want := []Project{
-		{ID: "missing", Name: "Offline project", Directory: missing, Workspaces: []Workspace{{ID: "ws-missing", Directory: missing, Host: host}}},
-		{ID: "legacy", Order: 1, Name: "Saved display name", Directory: main, Repository: "owner/repo", Workspaces: []Workspace{
+		{ID: "missing", Name: "Offline project", Directory: missing, ConfigTrusted: true, Workspaces: []Workspace{{ID: "ws-missing", Directory: missing, Host: host}}},
+		{ID: "legacy", Order: 1, Name: "Saved display name", Directory: main, Repository: "owner/repo", ConfigTrusted: true, Workspaces: []Workspace{
 			{ID: "ws-legacy", Directory: main, Host: host},
 			{ID: "ws-linked", Directory: linked, Host: host, PreviousProject: "linked"},
 		}},
-		{ID: "demo", Order: 2, Name: "demo", Directory: demo, Workspaces: []Workspace{{ID: "ws-demo", Directory: demo, Host: host}}},
+		{ID: "demo", Order: 2, Name: "demo", Directory: demo, ConfigTrusted: true, Workspaces: []Workspace{{ID: "ws-demo", Directory: demo, Host: host}}},
 	}
 	for _, phase := range []string{"migration", "restart"} {
 		t.Run(phase, func(t *testing.T) {
@@ -158,7 +160,7 @@ PRAGMA user_version=1;`, main, main, commonGitDirectory(main), linked, commonGit
 		t.Fatal(err)
 	}
 	defer reg.db.Close()
-	want := []Project{{ID: "main", Name: "Saved name", Directory: main, Repository: "owner/repo", Workspaces: []Workspace{
+	want := []Project{{ID: "main", Name: "Saved name", Directory: main, Repository: "owner/repo", ConfigTrusted: true, Workspaces: []Workspace{
 		{ID: "ws-main", Directory: main, Host: reg.host},
 		{ID: "ws-linked", Directory: linked, Host: reg.host},
 	}}}

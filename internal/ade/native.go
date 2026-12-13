@@ -114,6 +114,14 @@ type Provider struct {
 	client                              *http.Client
 	logs                                *nativeLogBuffer
 	requests                            *uncontractedRequests
+	// trust is the Daemon's set of accepted directories, and trustSaid the
+	// user's word for one that is not registered yet (see configTrust).
+	trust     *configTrust
+	trustSaid bool
+	// startDirectory is the folder the process was started in, when it was
+	// given one (an isolated test instance's demo folder; "" in an operating
+	// instance, whose process starts in its own profile).
+	startDirectory string
 }
 
 // observeNativeRequest is set by the package's tests, which fail when a
@@ -151,6 +159,9 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	case <-p.exited:
 		return nil, errors.New("provider process exited")
 	default:
+	}
+	if p.refuses(path) {
+		return nil, errConfigUntrusted
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.address+path, body)
 	if err != nil {
@@ -211,7 +222,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		logs = newNativeLogBuffer()
 	}
 	p := &Provider{
-		Config: c, jobSupport: new(atomic.Int32), contextUsage: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
+		Config: c, jobSupport: new(atomic.Int32), contextUsage: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, startDirectory: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
 		logs: logs, requests: &uncontractedRequests{},
 		client: &http.Client{
 			Transport:     nativeTransport(c.ID),

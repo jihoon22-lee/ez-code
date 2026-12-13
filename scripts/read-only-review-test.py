@@ -16,7 +16,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from instance import ISOLATED, ROOT, daemon_json as api, daemon_request, wait_until
+from instance import ISOLATED, ROOT, accepted, daemon_json as api, daemon_request, wait_until
 
 CONTROL = Path(__file__).with_name("dev")
 if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
@@ -177,7 +177,7 @@ def exercise(server):
         git("add", "draft.txt")
         git("commit", "-qm", "base")
         draft.write_text("review-only-marker")
-        project = api("/api/projects", {"directory": str(directory)})
+        project = api("/api/projects", accepted({"directory": str(directory)}))
         body = {
             "project": project["id"],
             "workspace": project["workspaces"][0]["id"],

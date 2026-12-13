@@ -302,6 +302,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
+	s.projectsChanged()
 	if err := s.recoverCheckpointRefs(ctx); err != nil {
 		return err
 	}
@@ -658,7 +659,17 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 		http.NotFound(w, r)
 		return row, nil
 	}
-	return row, prov.inWorkspace(row.Project, ws)
+	scoped := prov.inWorkspace(row.Project, ws)
+	// A session can be older than the question about its Project. What a
+	// route would have the Provider do there is refused here with the
+	// reason: a prompt that was taken first and refused at delivery would
+	// leave a receipt nobody can settle. Reads go on; each is refused where
+	// it would name the folder.
+	if r.Method != http.MethodGet && scoped.configUntrusted() {
+		nativeError(w, errConfigUntrusted)
+		return row, nil
+	}
+	return row, scoped
 }
 
 // sessionRequest is what POST /api/sessions accepts, and what a schedule
@@ -754,6 +765,9 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 		return "", false, refuse(409, "프로젝트 폴더를 찾을 수 없습니다.")
 	}
 	p = p.inWorkspace(project.ID, workspace)
+	if p.configUntrusted() {
+		return "", false, errConfigUntrusted
+	}
 	reviewID := ""
 	if in.ReviewSource != "" {
 		s.mu.Lock()
@@ -963,6 +977,11 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 }
 
 func nativeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errConfigUntrusted) {
+		// Refused by the Daemon; Native was not asked.
+		refuseWithCode(w, codeProjectUntrusted, errConfigUntrusted.Error(), http.StatusConflict)
+		return
+	}
 	log.Printf("native API: %v", err)
 	noteNativeFailure(err)
 	status, detail := nativeErrorDetail(err)

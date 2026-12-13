@@ -164,6 +164,10 @@ type importApply struct {
 	Provider string            `json:"provider"`
 	Epoch    string            `json:"epoch"`
 	Items    []importSelection `json:"items"`
+	// Trust and ConfirmWide are the answers of a registration (see
+	// registration): an import registers the folders it brings in.
+	Trust       bool `json:"trust,omitempty"`
+	ConfirmWide bool `json:"confirmWide,omitempty"`
 }
 
 type importSelections struct {
@@ -294,24 +298,50 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !choice.ConfirmWide {
+		for _, item := range choice.Items {
+			// Also as the registry will resolve it: a link to the home folder is the home folder.
+			resolved, err := filepath.EvalSymlinks(item.Directory)
+			if wideProjectDirectory(item.Directory) || err == nil && wideProjectDirectory(resolved) {
+				refuseRegistration(w, errWideProjectDirectory)
+				return
+			}
+		}
+	}
 	p, done := s.admit(w, choice.Provider)
 	if p == nil {
 		return
 	}
 	defer done()
+	if choice.Trust {
+		p = p.trusting()
+	}
 	if choice.Epoch != p.epoch {
 		http.Error(w, "Provider가 다시 시작되었습니다. 가져오기 목록을 새로고침하세요.", http.StatusConflict)
 		return
+	}
+	// An import names its own pair of session and folder, and the session is
+	// asked for by its ID. One the Daemon knows to be in a Project without
+	// the answer is not asked for under another folder's name.
+	for _, item := range choice.Items {
+		if item.Native != "" && p.withholds(s.sessionDirectory(p.ID, item.Native)) {
+			nativeError(w, errConfigUntrusted)
+			return
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	selected, err := p.verifyImport(ctx, choice.Items)
+	if errors.Is(err, errConfigUntrusted) {
+		nativeError(w, err)
+		return
+	}
 	if err != nil {
 		http.Error(w, "선택한 세션 또는 폴더가 변경되었습니다. 목록을 다시 확인하세요.", http.StatusConflict)
 		return
 	}
-	result, err := s.applyImport(p, selected)
+	result, err := s.applyImport(p, selected, choice.Trust)
 	if errors.Is(err, errImportPath) {
 		http.Error(w, "선택한 작업 경로가 변경되었습니다. 목록을 다시 확인하세요.", http.StatusConflict)
 		return
@@ -326,6 +356,19 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, result)
+}
+
+// sessionDirectory is the workspace folder of a session the Daemon has a
+// row for, or "".
+func (s *State) sessionDirectory(provider, native string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, known := s.sessions[provider+"~"+native]
+	if !known {
+		return ""
+	}
+	ws, _ := s.projects[row.Project].workspace(row.Workspace)
+	return ws.Directory
 }
 
 func (p *Provider) verifyImport(ctx context.Context, items []importSelection) (importSelections, error) {
@@ -372,7 +415,7 @@ func (p *Provider) verifyImport(ctx context.Context, items []importSelection) (i
 
 var errImportPath = errors.New("native import directory changed")
 
-func (s *State) applyImport(p *Provider, selected importSelections) (obj, error) {
+func (s *State) applyImport(p *Provider, selected importSelections, trustConfig bool) (obj, error) {
 	// Validate directories (which spawns git rev-parse) and execute the SQLite
 	// transaction outside State.mu; serialize concurrent imports via imports.mu.
 	s.imports.mu.Lock()
@@ -403,7 +446,7 @@ func (s *State) applyImport(p *Provider, selected importSelections) (obj, error)
 	projectsSeen := map[string]bool{}
 	for _, dir := range selected.dirs {
 		path := selected.paths[dir]
-		workspace, project, created, err := s.registry.registerWorkspaceTx(tx, token()[:24], dir, "", path.common)
+		workspace, project, created, err := s.registry.registerWorkspaceTx(tx, token()[:24], dir, "", path.common, trustConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -464,6 +507,7 @@ func (s *State) applyImport(p *Provider, selected importSelections) (obj, error)
 	for _, project := range projects {
 		s.projects[project.ID] = project
 	}
+	s.projectsChanged()
 	s.emit("", "projects", s.projectList())
 	sessions := []string{}
 	for _, dir := range selected.dirs {

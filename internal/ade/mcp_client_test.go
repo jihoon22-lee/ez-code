@@ -276,8 +276,31 @@ func processGone(pid int) bool {
 	if err != nil {
 		return true
 	}
-	fields := strings.Fields(string(raw)[strings.LastIndex(string(raw), ")")+1:])
-	return len(fields) > 0 && fields[0] == "Z"
+	return endedState(string(raw))
+}
+
+// endedState reads the state letter of a /proc/<pid>/stat line: a zombie
+// (Z) and a process being reaped (X) have ended.
+func endedState(stat string) bool {
+	fields := strings.Fields(stat[strings.LastIndex(stat, ")")+1:])
+	return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
+}
+
+// A process that is being reaped reads as X between Z and its entry going
+// away. Taken for alive, it made a group that had just been seen dead look
+// like one that survived.
+func TestAProcessBeingReapedHasEnded(t *testing.T) {
+	for stat, ended := range map[string]bool{
+		"20250 (sleep) Z 20243 20243 20243 0 -1": true,
+		"20250 (sleep) X 20243 20243 20243 0 -1": true,
+		"20250 (sleep) S 20243 20243 20243 0 -1": false,
+		"20243 (a) b) R 1 20243 20243 0 -1":      false,
+		"20243 (Z) X) S 1 20243 20243 0 -1":      false,
+	} {
+		if endedState(stat) != ended {
+			t.Errorf("%q: ended is %v", stat, !ended)
+		}
+	}
 }
 
 func TestMCPStdioKillsWholeProcessGroup(t *testing.T) {
@@ -295,10 +318,13 @@ func TestMCPStdioKillsWholeProcessGroup(t *testing.T) {
 	// The kill reaches the group at once, but each process ends on its own:
 	// either may be seen gone first.
 	gone := func() bool { return processGone(child) && processGone(conn.pgid) }
-	for !gone() && time.Now().Before(deadline) {
+	// An end is not taken back, so the look that saw both ended decides.
+	ended := gone()
+	for !ended && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
+		ended = gone()
 	}
-	if !gone() {
+	if !ended {
 		t.Fatalf("process group survived: leader %d child %d", conn.pgid, child)
 	}
 }

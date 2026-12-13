@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until
+from instance import ISOLATED, ROOT, accepted, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until, wait_update_ready
 from instance import daemon_json as api
 from release import KEPT_BACKUPS, control_marker, verify
 
@@ -220,6 +220,13 @@ def registry():
         )
 
 
+def project_columns():
+    with contextlib.closing(
+        sqlite3.connect((ROOT / "projects.sqlite").as_uri() + "?mode=ro", uri=True)
+    ) as conn:
+        return [row[1] for row in conn.execute("PRAGMA table_info(projects)")]
+
+
 def treated(provider):
     """The pinned version a Provider's registration says it is treated as."""
     return next(row for row in registered_providers() if row["id"] == provider).get("treatAs")
@@ -326,7 +333,9 @@ def main():
             ],
             check=True,
         )
-        project = api("/api/projects", {"directory": str(directory)})
+        # A published release that asks about the repository's own OpenCode
+        # config is answered; one from before the question registers as it did.
+        project = api("/api/projects", accepted({"directory": str(directory)}))
         workspace = project["workspaces"][0]["id"]
         paths = {}
         for provider in api("/api/state")["providers"]:
@@ -354,11 +363,7 @@ def main():
         left_by_previous = registry()
 
         # The documented operator steps, from the candidate bundle.
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The published release never became idle",
-        )
+        wait_update_ready(60, "The published release never became idle")
         run(new_control, "check-idle")
         run(new_control, "release", "stage", candidate / "app")
         run(new_control, "release", "activate", "daemon", new)
@@ -400,7 +405,10 @@ def main():
 
         def inspect():
             state = api("/api/state")
-            assert [row["id"] for row in state["projects"] if row["id"] == project["id"]]
+            kept = [row for row in state["projects"] if row["id"] == project["id"]]
+            # A Project the published release registered was in use before
+            # the question existed: it is not asked about after the update.
+            assert kept and kept[0]["configTrusted"] is True, kept
             listed = {row["key"] for row in state["sessions"]}
             assert set(paths) <= listed, (sorted(paths), sorted(listed))
             for path in paths.values():
@@ -445,11 +453,26 @@ def main():
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
         assert registry() == left_by_previous
+        # The rollback put back the registry as the published release left
+        # it: the candidate's column went with it. A folder the published
+        # release registers now is, to the next update, one more Project from
+        # before the question. That release asked its Provider about the
+        # folder as soon as it was registered, so there is nothing left to
+        # withhold; the update does not ask about it.
+        assert "config_trusted" not in project_columns()
+        during = ROOT / "test-workspaces" / "registered-in-rollback"
+        during.mkdir(parents=True)
+        during_project = api("/api/projects", {"directory": str(during)})
 
         run(new_control, "release", "activate", "daemon", new)
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
+        came_back = next(row for row in api("/api/state")["projects"] if row["id"] == during_project["id"])
+        assert came_back["configTrusted"] is True, came_back
+        # It is left again, so that what follows compares the same registry.
+        wait_update_ready(60, "The candidate never became idle")
+        api("/api/projects/" + quote(during_project["id"], safe=""), method="DELETE")
         report = supervisor_rounds()
         assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
         # The copy the unit runs starts a Gateway that was killed.
@@ -482,11 +505,7 @@ def main():
         inspect()
         assert (directory / "note.txt").read_text() == "written before the upgrade\n"
         # Work recorded by the candidate must not be discarded by a restore.
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The candidate never became idle",
-        )
+        wait_update_ready(60, "The candidate never became idle")
         run(new_control, "release", "rollback", "daemon", fail="Newer activity")
         assert running_release("daemon") == new
         report = status(new_control)
@@ -502,13 +521,9 @@ def main():
         # A path the published release registered is unregistered and
         # registered again. It gets new Project and Workspace IDs; the
         # checkpoints the published release recorded stay listed and restorable.
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The candidate never became idle",
-        )
+        wait_update_ready(60, "The candidate never became idle")
         api("/api/projects/" + quote(project["id"], safe=""), method="DELETE")
-        again = api("/api/projects", {"directory": str(directory)})
+        again = api("/api/projects", accepted({"directory": str(directory)}))
         assert again["id"] != project["id"], again["id"]
         wait_until(
             lambda: {
@@ -636,15 +651,19 @@ def main():
         api("/api/providers/" + quote(named, safe=""), {"treatAs": "2.4.3"}, method="PATCH")
         assert treated(named) == "2.4.3"
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The candidate never became idle",
-        )
+        wait_update_ready(60, "The candidate never became idle")
         run(new_control, "release", "activate", "gateway", old)
         run(new_control, "release", "activate", "daemon", old)
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")
+        # Here nothing was put back: the published release runs on the
+        # registry the candidate opened, and the column is still there. A
+        # folder it registers gets a row without the answer, which the
+        # candidate reads as not answered when it is activated again.
+        assert "config_trusted" in project_columns()
+        unasked = ROOT / "test-workspaces" / "registered-by-published"
+        unasked.mkdir(parents=True)
+        unasked_project = api("/api/projects", {"directory": str(unasked)})
         # The published release started that Provider from a row with a field
         # it does not read, and left the row as it was.
         assert treated(named) == "2.4.3", "the published release rewrote the Provider registration"
@@ -711,15 +730,17 @@ def main():
             assert not served(card, bearer)[1].startswith("application/json"), served(card, bearer)
         # Either way its row is left alone.
         assert ledger("SELECT project FROM a2a_tokens") == [(again["id"],)]
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The published release never became idle",
-        )
+        wait_update_ready(60, "The published release never became idle")
         run(new_control, "release", "activate", "daemon", new)
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the candidate again")
+        answers = {row["id"]: row["configTrusted"] for row in api("/api/state")["projects"]}
+        assert answers[unasked_project["id"]] is False, answers
+        # The answer given to the candidate outlived the published release
+        # writing to the same table.
+        assert answers[again["id"]] is True, answers
+        api("/api/projects/" + quote(unasked_project["id"], safe=""), method="DELETE")
         shown = {row["id"]: row["distribution"] for row in api("/api/state")["providers"]}
         assert shown[named]["treatAs"] == "2.4.3" and treated(named) == "2.4.3", shown
         api("/api/providers/" + quote(named, safe=""), {"treatAs": ""}, method="PATCH")

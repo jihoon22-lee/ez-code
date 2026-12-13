@@ -911,6 +911,9 @@ func (s *State) exportRoutes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
+		if withheld(w, p, scope.Directory) {
+			return
+		}
 		if !online {
 			http.Error(w, "Provider가 오프라인이라 대화 기록을 읽을 수 없습니다. Provider를 다시 시작한 뒤 내보내세요.", http.StatusServiceUnavailable)
 			return

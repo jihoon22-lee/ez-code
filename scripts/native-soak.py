@@ -235,7 +235,7 @@ def seed_native(root, instance, helper, providers, args):
     for protocol in VERSIONS:
         w = root / "test-workspaces" / ("perf-" + protocol)
         w.mkdir()
-        scopes[protocol] = w, instance.daemon_json("/api/projects", {"directory": str(w)})
+        scopes[protocol] = w, instance.daemon_json("/api/projects", instance.accepted({"directory": str(w)}))
     for i in range(args.files):
         (scopes[next(iter(VERSIONS))][0] / f"entry-{i:04d}.md").write_text(f"# Indexed file {i:04d}\n\nDisposable workspace.\n")
 

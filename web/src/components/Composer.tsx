@@ -29,6 +29,7 @@ import { mergeDraft } from "../lib/draft-merge";
 import { pasteDecision } from "../lib/paste-decision";
 import { isImeEnter } from "../lib/shortcuts";
 import { splitSlashCommand } from "../lib/slash-command";
+import { needsProjectTrust } from "../lib/project-trust";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
@@ -54,6 +55,7 @@ import { useUI } from "../store/ui-store";
 import { workspaceGit } from "../store/workspace-git";
 import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
+import { ProjectTrustNotice } from "./ProjectTrust";
 
 
 const queueDeps: QueueDeps = { request: (url, options) => api(url, options), newId: requestId };
@@ -94,6 +96,12 @@ export function Composer({
   onSent?: () => void;
 }) {
   const generation = useAppStore((s) => s.generation);
+  // A session can be older than the question (its Provider did not read
+  // project config then, or an older release registered the Project): its
+  // prompts are refused until the answer is given, so it is asked here too.
+  const features = useAppStore((s) => s.features);
+  const sessionProject = useAppStore((s) => s.projects.find((p) => p.id === session.project));
+  const untrusted = needsProjectTrust(features, sessionProject, provider ? [provider] : []);
   const draft = useUI((s) => s.drafts[session.key] ?? "");
   const setDraft = useUI((s) => s.setDraft);
   const clearDraft = useUI((s) => s.clearDraft);
@@ -661,6 +669,7 @@ export function Composer({
 
   return (
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
+      {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} className="mb-2" />}
       {/* Queued follow-up messages */}
       {(queue.length > 0 || unsettled.length > 0) && (
         <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">

@@ -105,7 +105,7 @@ func TestRegistryFullDoesNotPublishProjectAndCreationRollsBackDirectory(t *testi
 	directory := filepath.Join(parent, "new-project")
 	restore := capSQLite(t, registry.db)
 	revision := state.revision
-	_, err := registry.createProjectDirectory(directory)
+	_, err := registry.createProjectDirectory(directory, false)
 	assertSQLFull(t, err)
 	testJSONRequest(t, mux, "POST", "/api/projects/new", obj{"directory": directory}, 400)
 	if _, err := os.Stat(directory); !os.IsNotExist(err) {

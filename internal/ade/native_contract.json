@@ -11,6 +11,8 @@
     {"method": "GET", "path": "/api/plugin"},
     {"method": "GET", "path": "/api/project"},
     {"method": "GET", "path": "/api/debug/location"},
+    {"method": "DELETE", "path": "/api/debug/location"},
+    {"method": "GET", "path": "/api/location"},
     {"method": "PUT", "path": "/api/experimental/mcp/{}"},
     {"method": "DELETE", "path": "/api/experimental/mcp/{}"},
     {"method": "POST", "path": "/api/location/reload"},

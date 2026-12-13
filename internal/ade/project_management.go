@@ -85,6 +85,7 @@ func (s *State) updatedProject(id string) (Project, error) {
 		return Project{}, err
 	}
 	s.projects[id] = project
+	s.projectsChanged()
 	s.emit("", "projects", s.projectList())
 	return project, nil
 }
@@ -112,6 +113,8 @@ type projectPatch struct {
 	DefaultProvider projectEdit[string]
 	DefaultModel    projectEdit[string]
 	DefaultAgent    projectEdit[string]
+	// ConfigTrusted can only be set to true (see applyProjectPatch).
+	ConfigTrusted projectEdit[bool]
 }
 
 func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string]nativeCatalog) error {
@@ -139,6 +142,15 @@ func applyProjectPatch(project *Project, patch projectPatch, catalogs map[string
 		if provider != project.DefaultProvider {
 			project.DefaultProvider, project.DefaultModel, project.DefaultAgent = provider, "", ""
 		}
+	}
+	if patch.ConfigTrusted.set {
+		// Trust is given, not taken back: a request for a session of an
+		// untrusted Project is refused, a stop among them, so withdrawing it
+		// under a running session would leave that run without a way to end.
+		if !patch.ConfigTrusted.value && project.ConfigTrusted {
+			return errors.New("저장소 설정의 신뢰는 거둘 수 없습니다. Project 등록을 해제한 뒤 다시 등록하세요.")
+		}
+		project.ConfigTrusted = patch.ConfigTrusted.value
 	}
 	catalog := catalogs[project.DefaultProvider]
 	if patch.DefaultModel.set {
@@ -171,15 +183,18 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	if err = applyProjectPatch(&project, patch, catalogs); err != nil {
 		return Project{}, err
 	}
-	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=? WHERE id=?`,
-		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, id)
+	_, err = tx.Exec(`UPDATE projects SET name=?,favorite=?,sort_order=?,default_provider=?,default_model=?,default_agent=?,config_trusted=? WHERE id=?`,
+		project.Name, project.Favorite, project.Order, project.DefaultProvider, project.DefaultModel, project.DefaultAgent, project.ConfigTrusted, id)
 	if err != nil {
 		return Project{}, err
 	}
 	return commitProject(tx, id)
 }
 
-func (r *projectRegistry) createProjectDirectory(path string) (Project, error) {
+// createProjectDirectory makes a new folder and registers it. trustConfig is
+// asked here as well: the folder is empty, but OpenCode also reads the config
+// of the folders above it, and those may be a checkout nobody looked at.
+func (r *projectRegistry) createProjectDirectory(path string, trustConfig bool) (Project, error) {
 	if !filepath.IsAbs(path) {
 		return Project{}, errors.New("새 폴더의 절대 경로를 입력하세요.")
 	}
@@ -226,7 +241,7 @@ func (r *projectRegistry) createProjectDirectory(path string) (Project, error) {
 		}
 	}()
 	id := token()[:24]
-	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, "", "")
+	_, owner, _, err := r.registerWorkspaceTx(tx, id, path, "", "", trustConfig)
 	if err != nil {
 		return Project{}, err
 	}
@@ -235,10 +250,13 @@ func (r *projectRegistry) createProjectDirectory(path string) (Project, error) {
 	return project, err
 }
 
-func (r *projectRegistry) attachWorkspace(id, path string) (Project, error) {
+func (r *projectRegistry) attachWorkspace(id, path string, confirmWide bool) (Project, error) {
 	path, err := registeredProjectDirectory(path)
 	if err != nil {
 		return Project{}, err
+	}
+	if !confirmWide && wideProjectDirectory(path) {
+		return Project{}, errWideProjectDirectory
 	}
 	common := commonGitDirectory(path)
 	if common == "" {
@@ -276,7 +294,8 @@ func (r *projectRegistry) attachWorkspace(id, path string) (Project, error) {
 			return Project{}, err
 		}
 	}
-	_, owner, _, err := r.registerWorkspaceTx(tx, token()[:24], path, "", common)
+	// A worktree of the Project's repository follows the Project's trust.
+	_, owner, _, err := r.registerWorkspaceTx(tx, token()[:24], path, "", common, false)
 	if err != nil {
 		return Project{}, err
 	}
@@ -326,7 +345,7 @@ func (s *State) projectManagementRoutes(mux *http.ServeMux) {
 			return
 		}
 		if err != nil {
-			http.Error(w, err.Error(), registrationStatus(err))
+			refuseRegistration(w, err)
 			return
 		}
 		project, err = s.updatedProject(project.ID)
@@ -363,15 +382,21 @@ func (s *State) projectManagementRoutes(mux *http.ServeMux) {
 		writeProject(w, project, err)
 	})
 	mux.HandleFunc("POST /api/projects/new", func(w http.ResponseWriter, r *http.Request) {
-		var request struct{ Directory string }
+		var request struct {
+			Directory string
+			Trust     bool
+		}
 		if !input(w, r, &request) {
 			return
 		}
-		project, err := s.registry.createProjectDirectory(request.Directory)
+		project, err := s.registry.createProjectDirectory(request.Directory, request.Trust)
 		writeProject(w, project, err)
 	})
 	mux.HandleFunc("POST /api/projects/{project}/workspaces", func(w http.ResponseWriter, r *http.Request) {
-		var request struct{ Directory string }
+		var request struct {
+			Directory   string
+			ConfirmWide bool
+		}
 		if !input(w, r, &request) {
 			return
 		}
@@ -383,7 +408,7 @@ func (s *State) projectManagementRoutes(mux *http.ServeMux) {
 		}
 		lock.Lock()
 		defer lock.Unlock()
-		project, err := s.registry.attachWorkspace(id, request.Directory)
+		project, err := s.registry.attachWorkspace(id, request.Directory, request.ConfirmWide)
 		writeProject(w, project, err)
 	})
 }

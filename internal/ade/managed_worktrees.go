@@ -241,7 +241,7 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 		http.Error(w, errManagedConflict.Error(), 409)
 		return
 	}
-	updated, err := t.state.registry.attachWorkspace(pr.ID, item.Directory)
+	updated, err := t.state.registry.attachWorkspace(pr.ID, item.Directory, false)
 	if err == nil {
 		_, err = t.state.updatedProject(pr.ID)
 	}
@@ -519,9 +519,11 @@ func (t *worktreeService) finishReclaim(ctx context.Context, item *managedWorksp
 		}
 		s.mu.Lock()
 		s.projects[item.Project] = updated
+		s.projectsChanged()
 		s.forgetWorkspaceSessions(item.Project, ws.ID, []Workspace{ws})
 		s.emit("", "projects", s.projectList())
 		s.mu.Unlock()
+		s.forgetLeft(ctx)
 	}
 	item.Status = "archived"
 	item.Directory = dest

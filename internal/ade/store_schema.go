@@ -298,6 +298,36 @@ var registrySteps = []storeStep{
  CREATE TABLE IF NOT EXISTS attention_delivery (
  provider TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL,
  request TEXT NOT NULL, PRIMARY KEY(provider,profile,session,kind,request));`},
+
+	// v0.9.0: whether the user accepted the repository's own OpenCode config
+	// for a Project (see configTrust).
+	{run: applyProjectConfigTrust},
+}
+
+// applyProjectConfigTrust adds projects.config_trusted. A Provider that
+// reads project config loads a registered directory's plugins, MCP commands
+// and permissions with the first request scoped to it, so a Project counts
+// as trusted only when the user said so while registering it or later.
+//
+// The column defaults to 0: a row written by anything that does not know the
+// column, a v0.8.1 Daemon after a rollback included, is untrusted. The
+// Projects that are registered when the column first appears were used
+// without the question and are marked trusted in the same transaction, once.
+func applyProjectConfigTrust(db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='config_trusted')").Scan(&exists); err != nil || exists {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`ALTER TABLE projects ADD COLUMN config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1));
+		UPDATE projects SET config_trusted=1`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // applyMessageSearchTerms brings up the FTS5 terms of the message search.

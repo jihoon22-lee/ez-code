@@ -204,6 +204,9 @@ func (s *State) sessionContextUsage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if withheld(w, p, scope.Directory) {
+		return
+	}
 	if p.contextUsage != nil && p.contextUsage.Load() < 0 {
 		http.Error(w, contextUsageReason(p), http.StatusConflict)
 		return

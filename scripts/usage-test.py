@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, check_native_event_types, daemon_json, wait_until
+from instance import accepted, ISOLATED, ROOT, check_native_event_types, daemon_json, wait_until
 
 spec = importlib.util.spec_from_file_location("history_test", Path(__file__).with_name("history-test.py"))
 history_test = importlib.util.module_from_spec(spec)
@@ -627,7 +627,7 @@ def main():
         provider = providers[config["id"]]
         workspace = ROOT / "test-workspaces" / ("usage-" + config["id"])
         workspace.mkdir()
-        project = daemon_json("/api/projects", {"directory": str(workspace)})
+        project = daemon_json("/api/projects", accepted({"directory": str(workspace)}))
         native = Native(provider, config, workspace)
         key, expected = fixture_run(provider, project, native)
         template = native.request("GET", native.prefix + "/" + key.split("~", 1)[1])

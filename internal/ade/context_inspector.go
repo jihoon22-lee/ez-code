@@ -282,6 +282,10 @@ func (s *State) sessionExtensions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.extensionEnvelope(p.Config, p.epoch, offlineExtensions(p.Config)))
 		return
 	}
+	// The list is asked of the workspace by name, which would load its config.
+	if withheld(w, p, scope.Directory) {
+		return
+	}
 	writeJSON(w, s.extensionEnvelope(p.Config, p.epoch, queryProviderExtensions(r.Context(), p, scope.Directory)))
 }
 
@@ -341,6 +345,10 @@ func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
 			"agents":   []extensionItem{},
 			"commands": []extensionItem{},
 		})
+		return
+	}
+	if chosen.configUntrusted() {
+		nativeError(w, errConfigUntrusted)
 		return
 	}
 	writeJSON(w, s.extensionEnvelope(chosen.Config, chosen.epoch, queryProviderExtensions(r.Context(), chosen, ws.Directory)))

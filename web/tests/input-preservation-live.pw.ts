@@ -78,7 +78,7 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
   await page.setViewportSize({ width: 1440, height: 900 });
   const { root, base, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/input-"));
-  const project: Project = await post("/api/projects", { directory: dir });
+  const project: Project = await post("/api/projects", { directory: dir, trust: true });
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
   const provider = [...state.providers].sort((a, b) => a.version.localeCompare(b.version))[0];
   const createSession = (title: string): Promise<{ key: string }> =>
