@@ -220,6 +220,13 @@ def registry():
         )
 
 
+def project_columns():
+    with contextlib.closing(
+        sqlite3.connect((ROOT / "projects.sqlite").as_uri() + "?mode=ro", uri=True)
+    ) as conn:
+        return [row[1] for row in conn.execute("PRAGMA table_info(projects)")]
+
+
 def treated(provider):
     """The pinned version a Provider's registration says it is treated as."""
     return next(row for row in registered_providers() if row["id"] == provider).get("treatAs")
@@ -446,8 +453,13 @@ def main():
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
         assert registry() == left_by_previous
-        # A folder registered while the published release runs again, without
-        # the answer: a release from before the question cannot have asked it.
+        # The rollback put back the registry as the published release left
+        # it: the candidate's column went with it. A folder the published
+        # release registers now is, to the next update, one more Project from
+        # before the question. That release asked its Provider about the
+        # folder as soon as it was registered, so there is nothing left to
+        # withhold; the update does not ask about it.
+        assert "config_trusted" not in project_columns()
         during = ROOT / "test-workspaces" / "registered-in-rollback"
         during.mkdir(parents=True)
         during_project = api("/api/projects", {"directory": str(during)})
@@ -457,8 +469,9 @@ def main():
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
         came_back = next(row for row in api("/api/state")["projects"] if row["id"] == during_project["id"])
-        assert came_back["configTrusted"] is False, came_back
+        assert came_back["configTrusted"] is True, came_back
         # It is left again, so that what follows compares the same registry.
+        wait_update_ready(60, "The candidate never became idle")
         api("/api/projects/" + quote(during_project["id"], safe=""), method="DELETE")
         report = supervisor_rounds()
         assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
@@ -643,6 +656,14 @@ def main():
         run(new_control, "release", "activate", "daemon", old)
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")
+        # Here nothing was put back: the published release runs on the
+        # registry the candidate opened, and the column is still there. A
+        # folder it registers gets a row without the answer, which the
+        # candidate reads as not answered when it is activated again.
+        assert "config_trusted" in project_columns()
+        unasked = ROOT / "test-workspaces" / "registered-by-published"
+        unasked.mkdir(parents=True)
+        unasked_project = api("/api/projects", {"directory": str(unasked)})
         # The published release started that Provider from a row with a field
         # it does not read, and left the row as it was.
         assert treated(named) == "2.4.3", "the published release rewrote the Provider registration"
@@ -714,6 +735,12 @@ def main():
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the candidate again")
+        answers = {row["id"]: row["configTrusted"] for row in api("/api/state")["projects"]}
+        assert answers[unasked_project["id"]] is False, answers
+        # The answer given to the candidate outlived the published release
+        # writing to the same table.
+        assert answers[again["id"]] is True, answers
+        api("/api/projects/" + quote(unasked_project["id"], safe=""), method="DELETE")
         shown = {row["id"]: row["distribution"] for row in api("/api/state")["providers"]}
         assert shown[named]["treatAs"] == "2.4.3" and treated(named) == "2.4.3", shown
         api("/api/providers/" + quote(named, safe=""), {"treatAs": ""}, method="PATCH")

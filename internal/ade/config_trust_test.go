@@ -391,7 +391,9 @@ func TestRegistrationCarriesTheAnswerAboutTheRepositoryConfig(t *testing.T) {
 }
 
 // The Projects that were there before the question are not asked about
-// again; a row from a Daemon that does not know the column is.
+// again; a row a Daemon that does not know the column adds to a registry
+// that has it is. A registry put back without the column is one from before
+// the question again, with whatever was registered in it since.
 func TestOnlyTheProjectsRegisteredBeforeTheQuestionAreTrustedWithoutIt(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "projects.sqlite")
@@ -431,7 +433,8 @@ func TestOnlyTheProjectsRegisteredBeforeTheQuestionAreTrustedWithoutIt(t *testin
 	if got := trusted(); !got["before"] {
 		t.Fatalf("a Project from before the question: %v", got)
 	}
-	// A rollback: v0.8.1 registers without naming the column.
+	// v0.8.1 activated on this registry, nothing put back: it registers
+	// without naming the column.
 	during := lifecycleDirectory(t, filepath.Join(root, "during"))
 	for _, stmt := range []string{
 		"INSERT INTO projects(id,name,directory,repository) VALUES('during','during','" + during + "','')",
@@ -441,9 +444,18 @@ func TestOnlyTheProjectsRegisteredBeforeTheQuestionAreTrustedWithoutIt(t *testin
 			t.Fatal(err)
 		}
 	}
-	db.Close()
 	if got := trusted(); !got["before"] || got["during"] {
-		t.Fatalf("after a rollback and the update that follows: %v", got)
+		t.Fatalf("after v0.8.1 ran on the registry and the update that follows: %v", got)
+	}
+	// A rollback puts back the copy made before the update, which has no
+	// column, and v0.8.1 keeps registering in it. That release asked its
+	// Provider about each folder when it was registered.
+	if _, err = db.Exec("ALTER TABLE projects DROP COLUMN config_trusted"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if got := trusted(); !got["before"] || !got["during"] {
+		t.Fatalf("after a rollback that put the registry back and the update that follows: %v", got)
 	}
 }
 
