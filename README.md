@@ -2,7 +2,21 @@
 
 ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 2.5.1, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.8.1 주요 변화
+## v0.9.0 주요 변화
+
+v0.8.1을 제품 전체로 다시 본 검토에서 나온 것을 묶었습니다. 저장소를 등록하는 것만으로 그 저장소의 OpenCode 설정이 실행되던 문제를 막았고, OpenCode 2.5.1을 고정 버전에 더했습니다.
+
+- **저장소 설정 신뢰** · v0.8.1에서는 프로젝트 설정을 읽는 Provider(기본값)를 쓰면 Project를 등록하는 것만으로 세션을 열지 않아도 저장소의 OpenCode 설정에 적힌 플러그인과 MCP 로컬 명령이 실행됐고, 세션에서는 저장소의 권한 규칙이 적용됐습니다. 이제 등록할 때 이 설정을 신뢰하는지 묻고, 답하지 않은 Project에서는 프로젝트 설정을 읽는 Provider로 세션을 시작할 수 없습니다. 업데이트 전부터 있던 Project는 한 번 신뢰로 표시해 다시 묻지 않고, 신뢰는 등록 해제로 거둡니다. 홈·시스템 폴더 같은 넓은 경로는 한 번 더 확인합니다. 이전 버전을 쓰고 있다면 업데이트하세요. v0.8.1로 롤백한 Daemon에는 이 확인이 없습니다.
+- **tailnet 접속** · Gateway가 도는 호스트 자신에서 Tailscale 주소로 연 연결은 받지 않습니다. 같은 호스트에서는 localhost 주소로 접속합니다.
+- **OpenCode 2.5.1** · 고정 버전이 2.2.5, 2.4.3, 2.5.1이 되고 `triple-v2`·`v2-251` 프리셋을 더했습니다. 공식 배포 파일이 아닌 바이너리는 **고정 버전과 같게 취급**을 지정하면 API가 그 버전과 맞을 때만 기능을 켭니다. 공식 배포 파일이면 외부 등록에서도 읽기 전용 리뷰가 켜지고, 2.5.1에서는 컨텍스트 사용량을 보여 줍니다.
+- **멈춤 경로와 저장소** · 디스크가 가득 차도 실행 중단, 승인·질문 응답, Provider 정지가 처리됩니다. 진단 화면에서 저장소 상태를 보고 백업을 만들어 내려받습니다. 한 세션에는 한 번에 한 프롬프트만 전달됩니다.
+- **대화와 휴대폰** · 스트리밍 중에 바뀐 턴만 다시 그리고, 재연결 뒤 Git 도구가 새 상태를 보입니다. Provider와 함께 끊긴 응답을 대화가 알립니다. 휴대폰의 알림 위치, 터치 영역, 서랍과 도구 시트를 손봤습니다.
+- **고정과 초안 동기화** · 세션 고정과 입력 초안이 같은 Daemon에 연결한 다른 기기에 나타나고, 한쪽에서 보내면 다른 쪽 입력창도 비워집니다.
+- **검증** · 공식 바이너리를 외부 등록한 격리 인스턴스에서 사용자 여정 묶음을 세 고정 바이너리로 돌리고, 건너뛴 브라우저 시험은 실패로 처리합니다. 저장소에 MIT 라이선스를 더했습니다.
+
+각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 [v0.9.0 · 격리 여정과 정직한 CI](ROADMAP.md#v090--격리-여정과-정직한-ci)·[v0.9.0 · OpenCode 2.5.1과 외부 등록 Provider의 기능 범위](ROADMAP.md#v090--opencode-251과-외부-등록-provider의-기능-범위)·[v0.9.0 · 멈춤 경로, 저장 계층, 운영 복구](ROADMAP.md#v090--멈춤-경로-저장-계층-운영-복구)·[v0.9.0 · 대화 화면, 웹 데이터 계층, 모바일](ROADMAP.md#v090--대화-화면-웹-데이터-계층-모바일)·[v0.9.0 · 신뢰 경계](ROADMAP.md#v090--신뢰-경계) 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.9.0.md)에 있습니다.
+
+### v0.8.1에서 고친 것
 
 v0.8.0을 다시 검토해 찾은 결함과 쓰임새를 해치던 판단을 고쳤습니다. 새 기능은 없습니다.
 
@@ -14,7 +28,7 @@ v0.8.0을 다시 검토해 찾은 결함과 쓰임새를 해치던 판단을 고
 - **진단** · `scripts/dev diagnose` 묶음의 최근 사건 500건을 Daemon과 Gateway를 합쳐 시각순으로 고릅니다.
 - **예약 편집** · "새 세션" 예약을 편집할 때 저장된 Provider·모델·Agent를 말없이 바꾸지 않습니다. 지금 고를 수 없는 값은 **(지금 사용할 수 없음)**으로 표시하며, Provider가 멈춰 있어도 시각만 고칠 수 있습니다.
 
-각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 [v0.8.1 · Daemon과 운영 도구](ROADMAP.md#v081--daemon과-운영-도구)·[v0.8.1 · 웹과 검증 보강](ROADMAP.md#v081--웹과-검증-보강) 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.8.1.md)에 있습니다.
+각 항목의 검증 결과와 한계는 [v0.8.1 기록](docs/roadmap/v0.8.1.md)의 [v0.8.1 · Daemon과 운영 도구](docs/roadmap/v0.8.1.md#v081--daemon과-운영-도구)·[v0.8.1 · 웹과 검증 보강](docs/roadmap/v0.8.1.md#v081--웹과-검증-보강) 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.8.1.md)에 있습니다.
 
 ### v0.8.0에서 바뀐 것
 
@@ -32,7 +46,7 @@ v0.7.1 전체 검토에서 나온 결함을 고치고, 자가 복구·진단·�
 - **예약 실행** · 사이드바의 **예약** 화면에서 정한 시각(한 번·매일·평일·매주)에 세션으로 보낼 프롬프트를 예약합니다. Daemon이 예약을 소유하고 시각이 되면 프롬프트를 그 세션의 대기열에 넣으며, 놓친 실행과 연기된 실행은 이유와 함께 목록에 남습니다.
 - **A2A 조회 (실험, 기본 꺼짐)** · 다른 Agent가 A2A 프로토콜 v1.0.1의 JSON-RPC로 한 Project의 세션 상태를 읽습니다. 화면에서는 켤 수 없고 Project마다 `./scripts/dev a2a enable`로만 켜며, 메시지 본문·파일·경로는 내주지 않습니다.
 
-각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 v0.8.0 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.8.0.md)에 있습니다.
+각 항목의 검증 결과와 한계는 [v0.8.0 기록](docs/roadmap/v0.8.0.md)에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.8.0.md)에 있습니다.
 
 ### v0.7.1에서 고친 것
 
@@ -74,16 +88,16 @@ v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 - **Paseo 스타일 에이전트-퍼스트 콕핏 & 디자인 시스템** · Deep Obsidian(다크)과 Warm Alabaster(라이트) 톤 팔레트, 로컬 번들 폰트(`Pretendard` + `JetBrains Mono`, CDN 0), `40px` 슬림 헤더, 기본 접힘 우측 보조 드로어, **즉시 프롬프트 초안 세션**(`+ 새 세션` 클릭 즉시 입력), 대시보드 인라인 승인·키보드 트리아지(`Y`/`A`/`N`), 모바일 엄지 하단 내비게이션 바(`세션·대화·변경·터미널·응답 필요`)와 오프라인 재연결 배너를 적용했습니다.
 - **중앙 타임라인 · 분할 Diff 리뷰 · Git 턴 체크포인트** · 연속된 에이전트 단계를 단일 턴으로 통합(접이식 작업 과정 요약, 합산 토큰, 실시간 경과 타이머, 인라인 파일 경로 링크·셸 코드 실행 버튼)하고, 입력창 위 **Agent Change Set 바**에서 넓은 **중앙 분할/통합 Diff 리뷰 시트**(Hunk 단위 스테이지·해제·되돌리기, AI 커밋 메시지 생성, 에이전트 수정 요청)를 제공합니다. 각 사용자 턴 직전 워크스페이스 상태를 실제 Git 인덱스를 건드리지 않고 스냅샷해 **이 턴 이전으로 복원**을 지원합니다.
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
-- **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](ROADMAP.md)
+- **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](docs/roadmap/v0.6.md)
 
-## v0.8.1 설치 및 운영
+## v0.9.0 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 릴리스 아카이브 검증 및 압축 해제
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.8.1-linux-amd64.tar.gz
-cd ez-code-v0.8.1-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.9.0-linux-amd64.tar.gz
+cd ez-code-v0.9.0-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3), `triple-v2`(2.2.5 + 2.4.3 + 2.5.1), `v2`(2.4.3 단독), `v2-251`(2.5.1 단독), `external`(사내·커스텀 바이너리 전용) 가운데 프리셋을 선택합니다.
@@ -96,13 +110,13 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**v0.8.0 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.0에서 v0.8.1로 올릴 때는 Daemon·Gateway 사이의 계약(`ipcVersion` 1), 레지스트리 스키마, 기능 토큰이 같아 교체 순서에 새 제약이 없고, v0.8.0으로 롤백할 때 옮기거나 복원할 데이터가 없습니다(검증한 순서는 Daemon, Gateway입니다). systemd 사용자 유닛을 등록해 쓴다면 새 릴리스에서 `scripts/dev supervisor-unit --write <유닛 파일>`을 한 번 실행하고 유닛을 다시 시작하세요(그 뒤의 전환은 사본과 유닛 파일을 스스로 맞춥니다. 아래 "로그, 자가 복구와 자동 시작" 참고). v0.8.0과 v0.8.1은 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0부터 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0 이후 버전을 다시 활성화하면 이어서 쓰입니다.
+**v0.8.1 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.1에서 v0.9.0으로 올릴 때 Daemon·Gateway 사이의 계약(`ipcVersion` 1)은 같고 Gateway가 새로 요구하는 Daemon 기능도 없지만, 레지스트리에 열과 표가 더해지고(`PRAGMA user_version`은 6 그대로) 업데이트할 때 있던 Project는 저장소 설정을 신뢰한 것으로 한 번 표시됩니다. Daemon만 바꾼 동안 이전 화면으로 등록한 Project는 신뢰하지 않은 것으로 등록되므로 Gateway를 바꾼 뒤 답하세요. v0.8.1로 롤백한 Daemon에는 신뢰 확인이 없습니다. `release rollback`이 되돌려 놓은 레지스트리에서 그동안 등록한 Project는 다음 업데이트에서 신뢰로 표시됩니다(자세한 것은 [릴리스 노트](release-notes/v0.9.0.md)). systemd 사용자 유닛을 등록해 쓴다면 v0.8.x에서 처음 올린 뒤 `scripts/dev supervisor-unit --write <유닛 파일>`을 한 번 실행하고 `systemctl --user daemon-reload` 뒤 유닛을 다시 시작하세요(그 뒤의 전환은 사본과 유닛 파일을 스스로 맞춥니다. 아래 "로그, 자가 복구와 자동 시작" 참고). v0.8.0부터 v0.9.0까지는 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정, 저장소 상태, 저장소 설정 신뢰, 기기 간 고정·초안 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0부터 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0 이후 버전을 다시 활성화하면 이어서 쓰입니다.
 
 ```sh
 ./scripts/dev check-idle
 ./scripts/dev release stage ./app
-./scripts/dev release activate daemon v0.8.1
-./scripts/dev release activate gateway v0.8.1
+./scripts/dev release activate daemon v0.9.0
+./scripts/dev release activate gateway v0.9.0
 ./scripts/dev status
 ```
 
@@ -202,7 +216,7 @@ OpenCode 2.5.1 Provider의 세션은 **사용량** 도구에 컨텍스트 사용
 
 진단 화면의 **저장소** 영역은 레지스트리(`<인스턴스 루트>/projects.sqlite`)의 파일 크기, WAL 크기, 디스크 여유 공간, 무결성 검사 결과, 저장소가 마지막으로 거절한 쓰기(시각과 종류), 만들어 둔 백업을 보여 줍니다. 같은 값이 `GET /api/diagnostics`의 `store`와 진단 묶음에 크기·시각·정해진 낱말로만 들어갑니다.
 
-- **무결성 검사.** Daemon은 시작한 뒤 백그라운드에서 SQLite `quick_check`를 한 번 실행합니다. 문제가 나오면 진단 사건 `store.damaged`를 남기고 계속 실행합니다(무엇이 잘못됐는지 보고 작업을 멈추려면 Daemon이 떠 있어야 합니다).
+- **무결성 검사.** Daemon은 시작한 뒤와 그 뒤 하루에 한 번 백그라운드에서 SQLite `quick_check`를 실행합니다. 문제가 나오면 진단 사건 `store.damaged`를 남기고 계속 실행합니다(무엇이 잘못됐는지 보고 작업을 멈추려면 Daemon이 떠 있어야 합니다).
 - **백업 만들기.** 실행 중에 일관된 사본을 `<인스턴스 루트>/store-backups/projects-<UTC 시각>.sqlite`(디렉터리 `0700`, 파일 `0600`)에 만들고, 사본을 다시 읽어 무결성 검사를 통과한 뒤에만 그 이름을 줍니다. 최신 3개만 남깁니다. **다운로드**로 내려받을 수 있습니다. 백업은 레지스트리 전체(등록한 Project와 작업 경로, 대기열과 예약의 메시지, 아직 보내지 않은 입력 초안과 세션 고정, 검색 색인에 든 대화 본문, 사용량, 푸시 기기)를 담으므로 대화 기록과 같은 수준으로 다룹니다. Daemon 업데이트가 진행 중이면 만들지 않습니다.
 - **손상된 저장소.** SQLite가 끝까지 읽지 못하는 파일은 이 방식으로 복사할 수 없습니다. 그 전에 만든 백업에서 복구합니다.
 - **백업에서 복구.** ① 진단 화면에서 진행 중인 작업이 없는지 확인하고 `./scripts/dev stop-daemon`으로 Daemon을 멈춥니다. ② `projects.sqlite`와, 남아 있다면 `projects.sqlite-wal`·`projects.sqlite-shm`을 다른 곳으로 옮겨 둡니다. ③ 고른 백업을 `projects.sqlite`로 복사합니다(`0600`). ④ `./scripts/dev start`로 시작합니다. Native 세션과 대화 이력은 OpenCode 프로필에 있어 그대로이고, ez-code 쪽 기록(Project 등록, 대기열, 예약, 보관 표시, 체크포인트 목록, 사용량)은 백업 시점으로 돌아갑니다.
@@ -343,7 +357,7 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 - Provider API와 로컬 모델은 loopback에 바인딩합니다. 브라우저용 HTTPS 포트는 `tailscale0`의 Tailscale 주소에서만 수신하고, 그 인터페이스에 주소가 없으면 켜져 있는 다른 인터페이스의 Tailscale 주소(100.64.0.0/10, fd7a:115c:a1e0::/48)에서 수신합니다. 그 밖의 주소에는 바인딩하지 않습니다. TLS 인증서는 tailscaled의 로컬 API를 통해 메모리에서 사용합니다. 포트·주소 재사용 정보는 `access.json`에 있습니다. Tailscale Serve나 Funnel 등록, sudo, 시스템 서비스 설치는 필요하지 않습니다.
 - Native SSE 텍스트와 완료된 REST 기록을 결합합니다. Daemon은 최대 512개 이벤트를 재생하며 누락 범위를 넘으면 새 스냅샷을 제공합니다. 대화 패널은 최근 기록부터 표시하며 **이전 메시지 불러오기**로 과거 대화를 조회합니다. 세션 이력은 OpenCode가 보관하고, Daemon 재기동 시 Native API에서 다시 조회합니다.
 
-실행 상태와 이후 범위는 [로드맵](ROADMAP.md)에 기록합니다. 버전별 API 계약의 근거는 [OpenCode V1 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json), [V2 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json), [A2UI 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)입니다.
+진행 중인 릴리스의 계획과 검증은 [로드맵](ROADMAP.md)에, 게시한 릴리스의 기록은 [docs/roadmap/](docs/roadmap/)에 둡니다. 버전별 API 계약의 근거는 [OpenCode V1 스키마](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/sdk/openapi.json), [V2 스키마](https://github.com/anomalyco/opencode/blob/v2.4.3/packages/protocol/openapi.json), [A2UI 규격](https://github.com/a2ui-project/a2ui/tree/main/specification/v1_0)입니다.
 
 ## 성능과 복구 시험
 
@@ -353,14 +367,14 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.8.1로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.9.0으로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.8.1
-./scripts/dev release activate gateway v0.8.1
+./scripts/dev release activate daemon v0.9.0
+./scripts/dev release activate gateway v0.9.0
 ./scripts/dev release status
 ```
 
