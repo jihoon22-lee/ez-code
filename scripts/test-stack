@@ -77,6 +77,7 @@ run_stack() (
   trap stop_stack EXIT
   case "$test" in
     v2) selection=v2; versions=(v2.4.3) ;;
+    journey) selection=triple-v2; versions=(v2.2.5 v2.4.3 v2.5.1) ;;
     *) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
   esac
   mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
@@ -111,12 +112,12 @@ run_stack() (
   fi
   if [[ $test == journey ]]; then
     # An operator's registration starts from a root without providers.json:
-    # only the build and the two pinned binaries, registered --external by
+    # only the build and the pinned binaries, registered --external by
     # the harness. The trap above stops and removes this root instead.
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/journey-root.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
     # As an operator's instance runs: without the test model control.
-    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode"
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
     exit
   fi
   if [[ $test == read-only ]]; then

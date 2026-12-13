@@ -46,6 +46,7 @@ sys.path.insert(0, str(SCRIPTS))
 import journey_model  # noqa: E402
 from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until  # noqa: E402
 from instance import daemon_json as api  # noqa: E402
+from provider_registry import RELEASES as PINNED  # noqa: E402
 
 # Steps that fail today because of the product, keyed by step letter (all
 # binaries) or "<letter>@<version>". Each value says what is wrong and where.
@@ -343,7 +344,7 @@ def step_a(ident, version):
     #   jobs, jobCancellation: on once a run has shown the Native's background
     #     Job API (execution_rest.go:161-217), so not asserted here (see the
     #     end of the journey); modelSpeed: no model reports speeds.
-    official = version in ("2.2.5", "2.4.3")
+    official = version in PINNED
     assert p.get("management") == "external", p.get("management")
     assert caps["manageSessions"] is True and caps["nativeInputs"] is True and caps["nativeFirstToken"] is True, facts
     assert caps["verifiedDistribution"] is official, facts
