@@ -174,6 +174,38 @@ def main():
             print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3 and the refused one apart; "
                   "the form offers the choice only where it has an effect", flush=True)
 
+        # An executable replaced in place. A registration made through the API
+        # (as the web form makes it) records no hash of the file, so a newer
+        # OpenCode may take the file's place. The file was checked against the
+        # pins of the version it was registered as; after the restart it is
+        # the official file of the version it reports.
+        versions = sorted(official, key=lambda v: tuple(map(int, v.split("."))))
+        older, newer = versions[-2], versions[-1]
+        folder = ROOT / "in-place"
+        folder.mkdir(mode=0o700)
+        swapped = folder / "opencode"
+        swapped.symlink_to(binaries[older])
+        config = ROOT / "profiles" / "in-place" / "config" / "offline.json"
+        config.parent.mkdir(parents=True, mode=0o700)
+        config.write_bytes(offline_config("in-place").read_bytes())
+        made = api("/api/providers", {"id": "in-place", "executable": str(swapped), "nativeConfig": "offline.json", "startNow": True})
+        assert made.get("id") == "in-place", made
+        p = running("in-place")
+        f = facts(p)
+        assert p["version"] == older and f["verified"] is True and f["applied"] == older and f["compaction"] is True, (p["version"], f)
+        replacement = folder / "opencode.next"
+        replacement.symlink_to(binaries[newer])
+        replacement.replace(swapped)
+        subprocess.run([SCRIPTS / "dev", "provider", "restart", "in-place"], check=True, stdout=subprocess.DEVNULL)
+        p = wait_until(lambda: (lambda p: p if p and p["lifecycle"] == "running" and p["version"] == newer else None)(provider("in-place")),
+                       timeout=120, message="the replaced executable did not start as the version it reports")
+        f = facts(p)
+        assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": True, "verifiedDistribution": True,
+                     "reason": "", "verified": True, "pinned": True, "treatAs": "", "applied": newer,
+                     "compared": None, "missing": None, "problem": None}, f
+        print(f"[in place] registered as {older} through the API, file replaced by the official {newer}: "
+              f"restarted as {newer}, verified again, features and read-only review on", flush=True)
+
         # 4. and 5. The schemas of the official binaries.
         with tempfile.TemporaryDirectory(prefix="ez-contract-") as temp:
             folder = Path(temp)
@@ -196,7 +228,7 @@ def main():
 
         # 6. Nothing outside the contract was requested.
         rows = api("/ipc/native-contract")["providers"]
-        assert len(rows) == len(official) + 2, [r["id"] for r in rows]
+        assert len(rows) == len(official) + 3, [r["id"] for r in rows]
         asked = {r["id"]: r["uncontracted"] for r in rows if r["uncontracted"]}
         assert not asked, f"requests the contract does not name: {asked}"
         print(f"no uncontracted request on {len(rows)} Providers", flush=True)
