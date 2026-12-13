@@ -23,7 +23,16 @@ from instance import ISOLATED, daemon_json, daemon_request
 
 SELECTED = object()
 PROVIDER_VERSIONS = selected_versions("dual-v2")
-PINNED = tuple(RELEASES)
+# A control program verifies the release each role runs from, and after an
+# update or a rollback that release can be newer than the control program
+# (the supervisor unit runs its own copy of these scripts). "runtimes" in a
+# manifest therefore stays one of the lists published control programs accept;
+# "pins" names what the release itself pins.
+LEGACY_RUNTIMES = (
+    list(PROVIDER_VERSIONS.values()),
+    ["1.19.6", *PROVIDER_VERSIONS.values()],
+)
+PIN = re.compile(r"\d+\.\d+\.\d+")
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 JOURNAL = "release-transaction.json"
@@ -261,12 +270,15 @@ def verify(directory):
             re.fullmatch(r"[0-9a-f]{40,64}", manifest.get(name, "")),
             "Invalid Git origin in release manifest",
         )
-    allowed_runtimes = [
-        list(PROVIDER_VERSIONS.values()),
-        list(PINNED),
-        ["1.19.6", *PINNED],
-    ]
-    require(manifest.get("runtimes") in allowed_runtimes, "Unexpected Native runtime pins")
+    require(manifest.get("runtimes") in LEGACY_RUNTIMES, "Unexpected Native runtime pins")
+    pins = manifest.get("pins", manifest["runtimes"])
+    require(
+        isinstance(pins, list)
+        and pins
+        and all(isinstance(pin, str) and PIN.fullmatch(pin) for pin in pins)
+        and len(set(pins)) == len(pins),
+        "Invalid Native runtime pins",
+    )
     require(
         manifest.get("files") == {name: digest(path) for name, path in files.items()},
         "Release file checksum mismatch",
@@ -450,15 +462,17 @@ def build(repo, args):
             write_go_notices(source, artifact / "web")
             files = payload_files(artifact)
             source_pins = source / "internal/ade/native_releases.json"
+            pins = list(read(source_pins)) if source_pins.is_file() else None
             atomic_json(
                 artifact / "manifest.json",
                 {
-                    "format": 2 if source_pins.is_file() else 1,
+                    "format": 2 if pins is not None else 1,
                     "version": version,
                     "commit": commit,
                     "tree": tree,
                     "platform": [platform.system(), platform.machine()],
-                    "runtimes": list(read(source_pins) if source_pins.is_file() else PROVIDER_VERSIONS.values()),
+                    "runtimes": pins if pins in LEGACY_RUNTIMES else LEGACY_RUNTIMES[0],
+                    **({"pins": pins} if pins is not None else {}),
                     "ipc": contract(files["ez-code"]),
                     "files": {name: digest(path) for name, path in files.items()},
                 },
@@ -578,7 +592,7 @@ def install(dev, args):
     }
     selected = selected_versions(args.providers) if args.providers != "external" else {}
     require(
-        set(selected.values()) <= set(manifest["runtimes"]),
+        set(selected.values()) <= set(manifest.get("pins", manifest["runtimes"])),
         "Provider selection exceeds release runtime pins",
     )
     require(args.providers != "external" or manifest["format"] == 2,"External registration requires the new release format")

@@ -251,7 +251,7 @@ jobs:
           EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
         run: |
           fixtures=$(mktemp -d)
-          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers dual-v2
+          EZ_CODE_INSTANCE_ROOT="$fixtures" ./scripts/setup-dev-providers.py --providers triple-v2
           ./scripts/release-smoke --runtimes "$fixtures/runtimes" --previous-bundle "$PREVIOUS_BUNDLE"
       - name: Keep role logs of a failed release check
         if: ${{ failure() }}

@@ -175,7 +175,10 @@ def main():
                 },
                 check=True,
             )
-        for preset in ("dual-v2", "external") if args.providers == "all" and not args.upgrade_only else ():
+        # A fresh instance of every preset an operator can choose, including
+        # the pin that only "pins" in the manifest names.
+        presets = ("dual-v2", "external", "triple-v2", "v2-251")
+        for preset in presets if args.providers == "all" and not args.upgrade_only else ():
             instance = root / ("install-" + preset)
             subprocess.run(
                 [
@@ -192,9 +195,12 @@ def main():
                 env={**os.environ, "EZ_CODE_INSTANCE_ROOT": str(instance)},
             )
             rows = json.loads((instance / "providers.json").read_text())
-            assert sorted(row["version"] for row in rows) == (
-                ["2.2.5", "2.4.3"] if preset == "dual-v2" else []
-            )
+            assert sorted(row["version"] for row in rows) == {
+                "dual-v2": ["2.2.5", "2.4.3"],
+                "triple-v2": ["2.2.5", "2.4.3", "2.5.1"],
+                "v2-251": ["2.5.1"],
+                "external": [],
+            }[preset]
         for selection in selections:
             subprocess.run(
                 [
