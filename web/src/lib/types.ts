@@ -54,6 +54,24 @@ export interface ProviderCapabilities {
   reasons?: Record<string, string>;
 }
 
+/** What the Daemon settled about a Provider's binary. Absent from Daemons before v0.9.0. */
+export interface ProviderDistribution {
+  /** The executable is the official file of its (pinned) version. */
+  verified: boolean;
+  /** The reported version is one ez-code pins. */
+  pinned: boolean;
+  /** The pinned versions, oldest first. */
+  pins: string[];
+  /** The stored choice: a pinned version to treat the binary as, or "". */
+  treatAs: string;
+  /** The pinned version whose verified features are on for the running process, or "". */
+  applied: string;
+  /** Present once a binary that is not a pinned file was compared at start. */
+  compared?: string;
+  missing?: string[];
+  problem?: string;
+}
+
 export interface Provider {
   id: string;
   name: string;
@@ -88,6 +106,7 @@ export interface Provider {
   modelSpeeds?: Record<string, { base: string; id: string; faster: boolean }>;
   health: ProviderHealth;
   capabilities?: ProviderCapabilities;
+  distribution?: ProviderDistribution;
   catalogState?: string;
 }
 

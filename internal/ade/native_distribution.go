@@ -283,7 +283,7 @@ func (p *Provider) nativeCapabilities() obj {
 		reason := "이 OpenCode 버전에서는 확인되지 않았습니다."
 		if c := p.comparison; c != nil && p.TreatAs == c.Pin && !c.agrees() {
 			// The operator asked for this pin and the schema did not agree.
-			reason = "Provider의 API가 OpenCode " + c.Pin + "과 달라 켜지 않았습니다."
+			reason = "Provider의 API가 OpenCode " + versionWith(c.Pin) + " 달라 켜지 않았습니다."
 		}
 		if !p.manageSessions {
 			reason = reasons["manageSessions"]

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -169,4 +170,13 @@ func (p *Provider) distributionView(treatAs string) obj {
 		view["problem"] = c.Problem
 	}
 	return view
+}
+
+// versionWith appends the particle a version takes when its last digit is
+// read aloud: "2.4.3과", "2.2.5와".
+func versionWith(version string) string {
+	if version != "" && strings.ContainsRune("2459", rune(version[len(version)-1])) {
+		return version + "와"
+	}
+	return version + "과"
 }

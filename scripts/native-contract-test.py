@@ -19,6 +19,10 @@ executables that are not pinned files: scripts that start the 2.2.5 and the
      in internal/ade/testdata, and holds the contract;
   5. the same check fails on a 2.5.1 schema with one operation taken out;
   6. no Provider was sent a request the contract does not name.
+
+Between 3 and 4 a browser checks that the Provider cards and the Provider form
+say the same (web/tests/contract-live.pw.ts); EZ_CONTRACT_SCREENSHOTS keeps
+its screenshots.
 """
 
 import json
@@ -162,6 +166,13 @@ def main():
         assert f["treatAs"] == "2.4.3" and f["applied"] == "" and f["compared"] == "2.4.3" and f["missing"] == JOBS, f
         assert f["compaction"] is False and f["readOnlyGitReview"] is False and "2.4.3과 달라" in f["reason"], f
         print(f"[stand-in for 2.2.5] named as 2.4.3: refused, its schema lacks {len(f['missing'])} entries ({f['missing'][0]}, …)", flush=True)
+
+        # The Provider cards and the form say the same, on a desktop and a phone.
+        if os.environ.get("EZ_CONTRACT_SKIP_BROWSER") != "1":
+            subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
+                           cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
+            print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3 and the refused one apart; "
+                  "the form offers the choice only where it has an effect", flush=True)
 
         # 4. and 5. The schemas of the official binaries.
         with tempfile.TemporaryDirectory(prefix="ez-contract-") as temp:
