@@ -22,13 +22,15 @@ PROMPT_PATH = "^/api/session/[^/]+/prompt$"
 RETRY_EVENT = "session.retry.scheduled"
 
 # Text that only reaches ez-code from outside: a prompt, a key in a Native
-# error, an account name, and a collector path that names a tenant. The
-# diagnostics bundle may hold none of it.
+# error, an account name, a collector path that names a tenant, and a draft
+# the Daemon keeps for the user's other browsers. The diagnostics bundle may
+# hold none of it.
 TAG = secrets.token_hex(4)
 SECRET_PROMPT = f"PROMPT-SENTINEL-{TAG} please refactor the billing module"
 SECRET_KEY = "sk-faults" + secrets.token_hex(12)
 SECRET_ACCOUNT = f"someone.{TAG}@example.com"
 SECRET_TENANT = f"acme-tenant-{TAG}"
+SECRET_DRAFT = f"DRAFT-SENTINEL-{TAG} not sent yet, about the pricing page"
 COLLECTOR = f"http://127.0.0.1:9/{SECRET_TENANT}/v1/traces"
 
 
@@ -88,7 +90,7 @@ def log_events(role):
 
 
 def secrets_in(text, provider_ids):
-    words = [SECRET_PROMPT, "PROMPT-SENTINEL", SECRET_KEY, SECRET_ACCOUNT, SECRET_TENANT, str(Path.home()), str(ROOT)]
+    words = [SECRET_PROMPT, "PROMPT-SENTINEL", SECRET_DRAFT, "DRAFT-SENTINEL", SECRET_KEY, SECRET_ACCOUNT, SECRET_TENANT, str(Path.home()), str(ROOT)]
     return [w for w in words + list(provider_ids) if w in text]
 
 
@@ -113,6 +115,11 @@ def check_diagnostics(providers):
     lines = log_events("daemon") + log_events("gateway")
     leaked = secrets_in(json.dumps(lines, ensure_ascii=False), [])
     assert not leaked, f"event lines of the role logs hold {leaked}"
+    # A draft is text the user has not sent to anyone: no line of a role's
+    # log holds it, event line or not.
+    for name in ("daemon.log.1", "daemon.log", "gateway.log.1", "gateway.log"):
+        if (ROOT / name).exists():
+            assert "DRAFT-SENTINEL" not in (ROOT / name).read_text(errors="replace"), f"{name} holds a draft"
 
     # The bundle, read member by member after unpacking.
     out = ROOT / "diagnose-out"
@@ -137,13 +144,15 @@ def check_diagnostics(providers):
     sources = {
         "the prompt in a transcript": (SECRET_PROMPT, RECORDED["transcript"]),
         "the account in the Native error the client saw": (SECRET_ACCOUNT, RECORDED["error"]),
+        "the draft in the list the Daemon keeps for the browsers": (SECRET_DRAFT, RECORDED["draft"]),
         "the key in the collector settings": (SECRET_KEY, (ROOT / "telemetry.json").read_text()),
         "the tenant in the collector address": (SECRET_TENANT, json.dumps(api("/api/telemetry"))),
         "a Provider ID in the API": (ids[0], json.dumps(report, ensure_ascii=False)),
     }
     for what, (word, text) in sources.items():
         assert word in secrets_in(text, ids), f"the scan does not find {what}"
-    print(f"diagnostics API, log event lines and bundle ({len(members)} members): no prompt, key, account, tenant, path or Provider ID", flush=True)
+    print(f"diagnostics API, log event lines and bundle ({len(members)} members): no prompt, draft, key, account, tenant, path or Provider ID; "
+          "no draft in any line of the role logs", flush=True)
 
     # Each fault with its reason, in the API and in the Daemon's log.
     picked = []
@@ -174,7 +183,7 @@ def check_diagnostics(providers):
     )
 
 
-RECORDED = {"transcript": "", "error": ""}
+RECORDED = {"transcript": "", "error": "", "draft": ""}
 
 
 def main():
@@ -564,7 +573,11 @@ def main():
             message=f"{version}: the turn with the prompt sentinel did not settle",
         )
         RECORDED["transcript"] += transcript(path)
-        print(f"{version}: a Native error with outside text and a prompt sentinel were sent", flush=True)
+        # A draft for the same session, as a browser hands it to the Daemon.
+        code, detail = daemon_request(path + "/draft", {"text": SECRET_DRAFT}, method="PUT")
+        assert code == 200, (version, code, detail)
+        RECORDED["draft"] += json.dumps(api("/api/shared"), ensure_ascii=False)
+        print(f"{version}: a Native error with outside text, a prompt sentinel and a draft sentinel were sent", flush=True)
 
         # 9. The Native event types this provider sent since the Daemon started.
         types = event_types(provider)

@@ -226,6 +226,19 @@ describe("stale state in the session rows and the attention list", () => {
     expect(useAppStore.getState().sessions[0]).toBe(row);
   });
 
+  it("a row that no longer says its run was cut clears it: a later stop by the user is not shown as a restart", () => {
+    // Go sends cut with omitempty, only while the newest run ended with its
+    // Provider process and the row reads interrupted.
+    useAppStore.setState({ sessions: [], sessionsByKey: {} });
+    useAppStore.getState().upsertSession({ ...base, key: "pv~cut", native: "cut", status: "interrupted", cut: true });
+    expect(useAppStore.getState().sessionsByKey["pv~cut"].cut).toBe(true);
+    useAppStore.getState().upsertSession({ ...base, key: "pv~cut", native: "cut", status: "running", updated: 2 });
+    useAppStore.getState().upsertSession({ ...base, key: "pv~cut", native: "cut", status: "interrupted", updated: 3 });
+    const row = useAppStore.getState().sessionsByKey["pv~cut"];
+    expect(row.status).toBe("interrupted");
+    expect(row.cut).toBeUndefined();
+  });
+
   it("still keeps what only the client knows when a row has no attention counts", () => {
     useAppStore.setState({ sessions: [], sessionsByKey: {} });
     useAppStore.getState().upsertSession({ ...base, key: "pv~b", native: "b", attention: { known: true, permissions: 2, questions: 0 } });

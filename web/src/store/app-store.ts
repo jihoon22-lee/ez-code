@@ -211,7 +211,8 @@ function normalizeSession(row: Session, prev?: Session): Session {
   // The Daemon leaves these out of a row when they are false or empty
   // (`omitempty`, `omitzero`), so a row that lacks one means it no longer
   // applies. Taking the previous row's value would keep a restored session in
-  // the archive, or a retry and a compaction on screen after they ended.
+  // the archive, a retry and a compaction on screen after they ended, or the
+  // notice of a cut answer under a reply the user stopped later.
   const {
     archived: _archived,
     readOnlyReview: _readOnly,
@@ -219,6 +220,7 @@ function normalizeSession(row: Session, prev?: Session): Session {
     parentNative: _parent,
     retry: _retry,
     compaction: _compaction,
+    cut: _cut,
     ...rest
   } = prev ?? ({} as Session);
   return {
