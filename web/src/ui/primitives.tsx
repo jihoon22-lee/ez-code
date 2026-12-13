@@ -46,7 +46,7 @@ export function IconButton({
       {...props}
       className={cn(
         !hasHidden && "inline-flex",
-        "items-center justify-center rounded-md h-8 w-8 text-dim hover:text-text hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0",
+        "touch-hit items-center justify-center rounded-md h-8 w-8 text-dim hover:text-text hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0",
         active && "bg-panel2 text-text border border-border",
         className,
       )}
