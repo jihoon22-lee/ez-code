@@ -699,6 +699,19 @@ func (s *State) settleStaleReceipts(p *Provider) {
 func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Session, id, text string, files ...promptAttachment) (promptReceipt, error) {
 	return s.submitNativePrompt(ctx, p, row, id, text, nativePromptOptions{}, files...)
 }
+
+// promptSeen reports whether the request ID already has a receipt in this
+// session. When that cannot be told it says yes, and submitNativePrompt
+// reports why.
+func (s *State) promptSeen(ctx context.Context, p *Provider, row Session, id string) bool {
+	binding, err := promptBinding(p, row.Native)
+	if err != nil {
+		return true
+	}
+	_, err = findPromptReceipt(ctx, s.registry.db, id, binding)
+	return !errors.Is(err, sql.ErrNoRows)
+}
+
 func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session, id, text string, opt nativePromptOptions, files ...promptAttachment) (promptReceipt, error) {
 	db := s.registry.db
 	binding, err := promptBinding(p, row.Native)

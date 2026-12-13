@@ -288,7 +288,27 @@ func TestAPlainPromptIsRefusedWhileTheSessionRuns(t *testing.T) {
 	f.s.mu.Lock()
 	f.s.sessions[row.Key] = row
 	f.s.mu.Unlock()
-	if w := f.prompt(obj{"text": "두 번째 요청", "requestId": id}); w.Code != http.StatusAccepted {
-		t.Fatalf("the same prompt once the run ended: %d %s", w.Code, w.Body)
+	first := f.prompt(obj{"text": "두 번째 요청", "requestId": id})
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("the same prompt once the run ended: %d %s", first.Code, first.Body)
+	}
+	// A repeat of it while its own run is under way is answered from the
+	// receipt, and a different prompt is still refused.
+	row.Status = "running"
+	f.s.mu.Lock()
+	f.s.sessions[row.Key] = row
+	f.s.mu.Unlock()
+	again := f.prompt(obj{"text": "두 번째 요청", "requestId": id})
+	if again.Code != first.Code || again.Body.String() != first.Body.String() {
+		t.Fatalf("a repeat during the run: %d %s, first %d %s", again.Code, again.Body, first.Code, first.Body)
+	}
+	if w := f.prompt(obj{"text": "세 번째 요청", "requestId": token()[:32]}); w.Code != http.StatusConflict {
+		t.Fatalf("another prompt during the run: %d %s", w.Code, w.Body)
+	}
+	f.native.mu.Lock()
+	sent = len(f.native.messages)
+	f.native.mu.Unlock()
+	if sent != 1 {
+		t.Fatalf("Native received %d prompts", sent)
 	}
 }

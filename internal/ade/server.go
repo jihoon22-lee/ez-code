@@ -871,11 +871,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 		}
 		// The check and submitNativePrompt's reservation leave a run that
 		// starts in between; that prompt lands as it always did.
-		if in.RequestID != "" && in.Native.Delivery != "steer" && executing(row.Status) {
-			s.mu.Unlock()
-			http.Error(w, errSessionRunning.Error(), 409)
-			return
-		}
+		running := in.Native.Delivery != "steer" && executing(row.Status)
 		if !sessionChoicesAvailable(p, row) {
 			s.mu.Unlock()
 			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
@@ -889,6 +885,12 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			if (explicitOwner && (in.Project != row.Project || in.Workspace != row.Workspace)) ||
 				p.projectID != row.Project || p.workspaceID != row.Workspace {
 				http.Error(w, "세션의 작업 경로가 변경되었습니다. 원래 대화를 확인하세요.", http.StatusConflict)
+				return
+			}
+			// A repeat of a prompt that already has a receipt is answered
+			// from it: the run in the way may be that prompt's own.
+			if running && !s.promptSeen(ctx, p, row, in.RequestID) {
+				http.Error(w, errSessionRunning.Error(), 409)
 				return
 			}
 			untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
