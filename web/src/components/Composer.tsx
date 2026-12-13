@@ -456,7 +456,13 @@ export function Composer({
       // this page did not show yet. Had it shown it, the text would have
       // gone to the queue: it goes there now, through the same steps as a
       // failed prompt sent again while a run is under way.
-      if (!queuesAfterRefusal(err, running, runningSendMode)) {
+      const held = readMemory(session.key);
+      const same = <T,>(a: readonly T[], b: readonly T[]) => a === b || (a.length === 0 && b.length === 0);
+      // The composer holds what was refused, put back, and nothing the user
+      // typed or attached while the request was out.
+      const untouched =
+        useUI.getState().drafts[session.key] === draft && same(held.attachments, pendingAttachments) && same(held.references, pendingRefs);
+      if (!queuesAfterRefusal(err, running, runningSendMode, untouched)) {
         toastSendFailure(err);
       } else {
         try {

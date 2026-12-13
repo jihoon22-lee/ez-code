@@ -103,22 +103,26 @@ describe("whether a refused plain prompt goes to the queue by itself", () => {
   const refusal = (code?: string, status = 409) => new ApiError(status, RUNNING, undefined, code);
 
   it("does when the Daemon names a running session, the page showed it idle and the user's choice for a run is the queue", () => {
-    expect(queuesAfterRefusal(refusal("session-running"), false, "queue")).toBe(true);
+    expect(queuesAfterRefusal(refusal("session-running"), false, "queue", true)).toBe(true);
   });
 
   it("does not put the text into a running turn on the user's behalf", () => {
-    expect(queuesAfterRefusal(refusal("session-running"), false, "steer")).toBe(false);
+    expect(queuesAfterRefusal(refusal("session-running"), false, "steer", true)).toBe(false);
   });
 
   it("does not for any other refusal: another code, the sentence without a code, another failure", () => {
-    expect(queuesAfterRefusal(refusal("prompt-in-flight"), false, "queue")).toBe(false);
-    expect(queuesAfterRefusal(refusal("update-held", 503), false, "queue")).toBe(false);
-    expect(queuesAfterRefusal(refusal(), false, "queue")).toBe(false);
-    expect(queuesAfterRefusal(new ApiError(0, "서버와 연결할 수 없습니다."), false, "queue")).toBe(false);
-    expect(queuesAfterRefusal(new Error("boom"), false, "queue")).toBe(false);
+    expect(queuesAfterRefusal(refusal("prompt-in-flight"), false, "queue", true)).toBe(false);
+    expect(queuesAfterRefusal(refusal("update-held", 503), false, "queue", true)).toBe(false);
+    expect(queuesAfterRefusal(refusal(), false, "queue", true)).toBe(false);
+    expect(queuesAfterRefusal(new ApiError(0, "서버와 연결할 수 없습니다."), false, "queue", true)).toBe(false);
+    expect(queuesAfterRefusal(new Error("boom"), false, "queue", true)).toBe(false);
+  });
+
+  it("does not when the composer no longer holds what was refused: what was typed meanwhile is not what was sent", () => {
+    expect(queuesAfterRefusal(refusal("session-running"), false, "queue", false)).toBe(false);
   });
 
   it("does not a second time: a send made while the page shows the session running already chose", () => {
-    expect(queuesAfterRefusal(refusal("session-running"), true, "queue")).toBe(false);
+    expect(queuesAfterRefusal(refusal("session-running"), true, "queue", true)).toBe(false);
   });
 });
