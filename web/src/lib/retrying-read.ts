@@ -5,6 +5,17 @@
 // screen stayed as it was until some later event asked again, with nothing
 // to say that it was old. The stream can be healthy while one request fails.
 
+import { ApiError } from "./api";
+
+/**
+ * A failure another try can get past: no answer at all, or the server's own
+ * failure. A refusal (4xx: the session is gone, the page is signed out) is an
+ * answer, and asking again gets the same one.
+ */
+export function transient(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
+}
+
 /** The waits before each new try; after the last one it is left to the next caller. */
 export const READ_RETRY_MS: readonly number[] = [2_000, 5_000, 15_000];
 

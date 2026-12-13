@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
 import { onUnauthorized } from "../lib/auth-events";
 import { latestRequests } from "../lib/latest-request";
-import { retryingRead } from "../lib/retrying-read";
+import { retryingRead, transient } from "../lib/retrying-read";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
 import { keepsSessionState, sessionRemoved, sessionsListed } from "./session-lifecycle";
@@ -178,9 +178,10 @@ let attentionApplied = 0;
 // A read of the attention list that failed is tried again by itself: the
 // stream can be healthy while one request fails, and then nothing else would
 // ask until the next request or reply, with the list and its badge left as
-// they were. A 401 is the sign-in check's to settle.
+// they were. A refusal is not asked again (a 401 is the sign-in check's to
+// settle).
 const attentionRead = retryingRead(readAttention, {
-  again: (err) => useAppStore.getState().authState === "authenticated" && !(err instanceof ApiError && err.status === 401),
+  again: (err) => useAppStore.getState().authState === "authenticated" && transient(err),
 });
 
 async function readAttention() {

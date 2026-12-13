@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
-import { retryingRead } from "../lib/retrying-read";
+import { retryingRead, transient } from "../lib/retrying-read";
 import {
   loadCheckpoints,
   matchCheckpoints,
@@ -399,7 +399,7 @@ export function ChatPane({
         const next = res.surfaces ?? [];
         setSurfaces(next);
         setCachedSessionDetail(session.key, { surfaces: next });
-      }),
+      }, { again: transient }),
       plan: retryingRead(async () => {
         const seq = ++planSeqRef.current;
         const res = await api<{ plan?: PlanState }>(
@@ -410,7 +410,7 @@ export function ChatPane({
           setPlan(res.plan);
           setCachedSessionDetail(session.key, { plan: res.plan });
         }
-      }),
+      }, { again: transient }),
     }),
     [session.key],
   );

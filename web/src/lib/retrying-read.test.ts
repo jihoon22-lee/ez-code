@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { READ_RETRY_MS, retryingRead } from "./retrying-read";
+import { ApiError } from "./api";
+import { READ_RETRY_MS, retryingRead, transient } from "./retrying-read";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -104,5 +105,27 @@ describe("a read that is tried again by itself", () => {
     expect(slow).toHaveBeenCalledTimes(1);
     void s.run();
     expect(slow).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a failure another try can get past", () => {
+  it("is no answer at all, or the server's own failure", () => {
+    expect(transient(new ApiError(0, "서버와 연결할 수 없습니다."))).toBe(true);
+    expect(transient(new ApiError(502, "Bad Gateway"))).toBe(true);
+    expect(transient(new ApiError(503, "Daemon 업데이트 중입니다."))).toBe(true);
+    expect(transient(new TypeError("Failed to fetch"))).toBe(true);
+  });
+
+  it("is not a refusal: asking again gets the same answer", () => {
+    expect(transient(new ApiError(401, "로그인이 필요합니다."))).toBe(false);
+    expect(transient(new ApiError(404, "세션을 찾을 수 없습니다."))).toBe(false);
+    expect(transient(new ApiError(409, "세션이 실행 중입니다."))).toBe(false);
+  });
+
+  it("stops a read from being tried again after a refusal", async () => {
+    const read = vi.fn(async () => { throw new ApiError(404, "세션을 찾을 수 없습니다."); });
+    await retryingRead(read, { again: transient }).run();
+    await vi.advanceTimersByTimeAsync(total + 60_000);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });
