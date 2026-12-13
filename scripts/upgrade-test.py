@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, supervisor_rounds, wait_until
+from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until
 from instance import daemon_json as api
 from release import KEPT_BACKUPS, verify
 
@@ -222,10 +222,7 @@ def registry():
 
 def treated(provider):
     """The pinned version a Provider's registration says it is treated as."""
-    # setup-dev-providers.py writes "id"; a Daemon that saved the registry
-    # since wrote "ID". The Daemon reads either.
-    rows = json.loads((ROOT / "providers.json").read_text())
-    return next(row for row in rows if row.get("ID", row.get("id")) == provider).get("treatAs")
+    return next(row for row in registered_providers() if row["id"] == provider).get("treatAs")
 
 
 def status(control):
