@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, daemon_json, gateway_cookie, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_json, gateway_cookie, wait_until
 
 LIMIT = 40
 
@@ -276,7 +276,7 @@ def flatten(session, first):
 def registered_workspace(protocol):
     workspace = ROOT / "test-workspaces" / ("history-" + protocol)
     workspace.mkdir()
-    project = daemon_json("/api/projects", {"directory": str(workspace)})
+    project = daemon_json("/api/projects", accepted({"directory": str(workspace)}))
     return workspace, project
 
 

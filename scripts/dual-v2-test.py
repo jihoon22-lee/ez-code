@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from instance import (
+    accepted,
     ROOT,
     ISOLATED,
     daemon_json as api,
@@ -26,7 +27,7 @@ def native_composer(provider):
         )
     )
     (directory / "sample.txt").write_text("Scoped text reference")
-    project = api("/api/projects", {"directory": str(directory)})
+    project = api("/api/projects", accepted({"directory": str(directory)}))
     workspace = project["workspaces"][0]["id"]
     session = api(
         "/api/sessions",
@@ -117,7 +118,7 @@ def main():
     for index in range(3):
         directory = ROOT / "test-workspaces" / f"project-{index}"
         directory.mkdir()
-        project = api("/api/projects", {"directory": str(directory)})
+        project = api("/api/projects", accepted({"directory": str(directory)}))
         for slot, provider in enumerate(providers):
             assert provider["capabilities"]["manageSessions"]
             assert provider["capabilities"]["nativeInputs"]

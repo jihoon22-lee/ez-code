@@ -17,7 +17,7 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
     .filter(Boolean).map(s => JSON.parse(s)).filter(row => row.protocol === protocol && row.scenario === scenario &&
       row.observation === "tool-result" && row.read).length;
   for (const provider of providers) {
-    const project = await post("/api/projects", { directory: join(root, "attention-" + provider.id) });
+    const project = await post("/api/projects", { directory: join(root, "attention-" + provider.id), trust: true });
     for (const scenario of ["permission-once", "question-answer", ...(provider === providers[0] ? ["permission-always"] : [])]) {
       const title = provider.version + " " + scenario;
       const session = await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id,

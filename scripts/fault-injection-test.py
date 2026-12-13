@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, RETIRED_EVENTS, ROOT, daemon_request, registered_providers, wait_until
+from instance import accepted, ISOLATED, RETIRED_EVENTS, ROOT, daemon_request, registered_providers, wait_until
 from instance import daemon_json as api
 
 REPLY = "완료했습니다."
@@ -213,7 +213,7 @@ def main():
         version = provider["version"]
         directory = ROOT / "test-workspaces" / f"faults-{version}"
         directory.mkdir(parents=True)
-        project = api("/api/projects", {"directory": str(directory)})
+        project = api("/api/projects", accepted({"directory": str(directory)}))
         workspace = project["workspaces"][0]["id"]
 
         def owner():

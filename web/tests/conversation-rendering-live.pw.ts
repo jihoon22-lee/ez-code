@@ -152,7 +152,7 @@ test("대화 전송과 실행 완료가 깜빡이지 않고 오프라인·실패
   });
   const { root, base, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/rendering-"));
-  const project: Project = await post("/api/projects", { directory: dir });
+  const project: Project = await post("/api/projects", { directory: dir, trust: true });
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
   const providers = [...state.providers].sort((a, b) => a.version.localeCompare(b.version));
   expect(providers.length).toBeGreaterThanOrEqual(2);

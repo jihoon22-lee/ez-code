@@ -1,0 +1,184 @@
+import { expect, test, type Page } from "@playwright/test";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { openPrivateBrowser } from "./private-browser";
+
+// The browser half of scripts/config-trust-test.py: the question about a
+// repository's own OpenCode config, as the user meets it. The Providers of
+// that harness read project config, so the question is asked; the fixture
+// suites start theirs without it and would show nothing here.
+//
+// Runs only with EZ_CODE_TEST_TRUST=1 on the harness's isolated instance.
+// EZ_TRUST_LIVE is {"later", "atOnce", "waiting", "session"}, each {name,
+// directory, markers}: repositories whose config touches the marker files
+// when OpenCode loads it. `later` and `atOnce` are not registered yet,
+// `waiting` was registered by the harness without the answer, and `session`
+// (with {key, title}) has a session that was made before its Provider read
+// project config. With EZ_TRUST_SCREENSHOTS set, desktop-*.png and
+// mobile-*.png are saved there.
+
+const enabled = () => process.env.EZ_CODE_TEST_TRUST === "1";
+const shots = process.env.EZ_TRUST_SCREENSHOTS;
+
+const DESKTOP = { width: 1440, height: 900 };
+const MOBILE = { width: 390, height: 844 };
+
+interface Repository {
+  name: string;
+  directory: string;
+  markers: string[];
+}
+
+type Older = Repository & { key: string; title: string };
+
+function repositories(): { later: Repository; atOnce: Repository; waiting: Repository; session: Older } {
+  const parsed = JSON.parse(process.env.EZ_TRUST_LIVE ?? "{}") as Record<string, Partial<Older> | undefined>;
+  const { later, atOnce, waiting, session } = parsed;
+  for (const repo of [later, atOnce, waiting, session]) {
+    if (!repo?.name || !repo.directory || !repo.markers?.length) {
+      throw new Error("EZ_TRUST_LIVE must name the harness's repositories and their markers");
+    }
+  }
+  if (!session?.key || !session.title) throw new Error("EZ_TRUST_LIVE must name the older session");
+  return { later: later as Repository, atOnce: atOnce as Repository, waiting: waiting as Repository, session: session as Older };
+}
+
+async function shot(page: Page, name: string) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, name) });
+}
+
+const ran = (repo: Repository) => repo.markers.filter((path) => existsSync(path));
+
+async function trusted(page: Page, base: string, name: string): Promise<boolean | undefined> {
+  const state = (await (await page.request.get(base + "/api/state")).json()) as {
+    projects: { name: string; configTrusted?: boolean }[];
+  };
+  return state.projects.find((p) => p.name === name)?.configTrusted;
+}
+
+const notice = (page: Page) => page.locator('[data-project-trust="notice"]');
+const prompt = (page: Page) => page.getByRole("textbox", { name: "새 세션 첫 프롬프트" });
+
+/** The registration dialog on its folder tab, with the path typed in. */
+async function openRegistration(page: Page, directory: string) {
+  await page.getByRole("button", { name: "프로젝트 등록" }).filter({ visible: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByPlaceholder("/home/user/projects/my-app").fill(directory);
+  const answer = dialog.locator('[data-project-trust="answer"]');
+  // Asked anew every time, and never answered for the user.
+  await expect(answer).toBeVisible();
+  await expect(answer).not.toBeChecked();
+  return { dialog, answer };
+}
+
+/** The row of a Project's card on the overview: its name and its buttons. */
+function overviewCard(page: Page, name: string) {
+  return page
+    .locator("div")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .filter({ has: page.getByRole("button", { name: "세션" }) })
+    .last();
+}
+
+async function toOverview(page: Page) {
+  await page.getByRole("button", { name: "전체 프로젝트로 이동" }).filter({ visible: true }).first().click();
+  await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible({ timeout: 30_000 });
+}
+
+test("a repository's own config waits for the user's answer, and the answer is given once", async ({ page }) => {
+  test.skip(!enabled(), "Run scripts/config-trust-test.py (./scripts/test-stack trust)");
+  test.setTimeout(180_000);
+  const { later } = repositories();
+  await page.setViewportSize(DESKTOP);
+  const { base } = await openPrivateBrowser(page);
+
+  // Registered without the answer: the Project is there, its config is not read.
+  const { dialog } = await openRegistration(page, later.directory);
+  await shot(page, "desktop-register.png");
+  await dialog.getByRole("button", { name: "등록하기" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(notice(page)).toBeVisible({ timeout: 30_000 });
+  await expect(prompt(page)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "세션 시작 및 전송" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "빈 세션 열기" })).toBeDisabled();
+  expect(await trusted(page, base, later.name)).toBe(false);
+  await shot(page, "desktop-untrusted.png");
+
+  // The screen stayed open on it for a while, and a reload opens it again.
+  await page.reload();
+  await expect(notice(page)).toBeVisible({ timeout: 30_000 });
+  await expect(prompt(page)).toBeDisabled();
+  expect(ran(later)).toEqual([]);
+
+  // The answer, from the same screen.
+  await notice(page).locator('[data-project-trust="accept"]').click();
+  await expect(notice(page)).toHaveCount(0);
+  await expect(prompt(page)).toBeEnabled();
+  expect(await trusted(page, base, later.name)).toBe(true);
+  await shot(page, "desktop-trusted.png");
+
+  // The settings say so, and say how trust ends.
+  await page.getByRole("button", { name: `${later.name} 설정`, exact: true }).click();
+  const settings = page.getByRole("dialog");
+  await expect(settings.locator('[data-project-trust="trusted"]')).toBeVisible();
+  await expect(settings.locator('[data-project-trust="notice"]')).toHaveCount(0);
+  await shot(page, "desktop-settings.png");
+});
+
+test("on a phone the answer is given at registration, and an unanswered Project says so", async ({ page }) => {
+  test.skip(!enabled(), "Run scripts/config-trust-test.py (./scripts/test-stack trust)");
+  test.setTimeout(180_000);
+  const { atOnce, waiting } = repositories();
+  await page.setViewportSize(MOBILE);
+  const { base } = await openPrivateBrowser(page);
+
+  // Answered in the dialog: the new-session screen opens without the notice.
+  const { dialog, answer } = await openRegistration(page, atOnce.directory);
+  await answer.check();
+  await shot(page, "mobile-register.png");
+  await dialog.getByRole("button", { name: "등록하기" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(prompt(page)).toBeEnabled({ timeout: 30_000 });
+  await expect(notice(page)).toHaveCount(0);
+  expect(await trusted(page, base, atOnce.name)).toBe(true);
+
+  // The Project the harness registered without the answer.
+  await toOverview(page);
+  const card = overviewCard(page, waiting.name);
+  await card.getByRole("button", { name: "세션" }).click();
+  await expect(notice(page)).toBeVisible({ timeout: 30_000 });
+  await expect(prompt(page)).toBeDisabled();
+  await shot(page, "mobile-untrusted.png");
+
+  // Its settings ask the same question; it is left unanswered here.
+  await toOverview(page);
+  await overviewCard(page, waiting.name).getByTitle("프로젝트 설정").click();
+  const settings = page.getByRole("dialog");
+  await expect(settings.locator('[data-project-trust="notice"]')).toBeVisible();
+  await expect(settings.locator('[data-project-trust="trusted"]')).toHaveCount(0);
+  await shot(page, "mobile-settings.png");
+  expect(await trusted(page, base, waiting.name)).toBe(false);
+  expect(ran(waiting)).toEqual([]);
+});
+
+test("a session older than the question shows it above its composer", async ({ page }) => {
+  test.skip(!enabled(), "Run scripts/config-trust-test.py (./scripts/test-stack trust)");
+  test.setTimeout(180_000);
+  const { session } = repositories();
+  await page.setViewportSize(DESKTOP);
+  const { base } = await openPrivateBrowser(page);
+  for (const [size, viewport] of [["desktop", DESKTOP], ["mobile", MOBILE]] as const) {
+    await page.setViewportSize(viewport);
+    await toOverview(page);
+    await page.getByText(session.title, { exact: true }).filter({ visible: true }).first().click();
+    const pane = page.locator(`[data-session-key="${session.key.replace(/["\\]/g, "\\$&")}"]`);
+    await expect(pane).toBeVisible({ timeout: 30_000 });
+    await expect(pane.locator('[data-project-trust="notice"]')).toBeVisible({ timeout: 30_000 });
+    await shot(page, `${size}-session.png`);
+  }
+  expect(await trusted(page, base, session.name)).toBe(false);
+  expect(ran(session)).toEqual([]);
+});

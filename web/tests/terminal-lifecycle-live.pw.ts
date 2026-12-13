@@ -25,7 +25,7 @@ test("터미널 탭은 exit와 닫기 버튼으로 사라지고 비정상 종료
   const { root, base, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/terminal-"));
   await page.setViewportSize({ width: 1440, height: 900 });
-  const project = await post("/api/projects", { directory: dir });
+  const project = await post("/api/projects", { directory: dir, trust: true });
   const title = "터미널 수명 " + project.id;
   const { providers } = await (await page.request.get(base + "/api/state")).json();
   await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
@@ -143,7 +143,7 @@ test("1 MiB 붙여넣기는 한 바이트도 빠지지 않고 순서대로 셸�
   const { root, base, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/terminal-paste-"));
   await page.setViewportSize({ width: 1440, height: 900 });
-  const project = await post("/api/projects", { directory: dir });
+  const project = await post("/api/projects", { directory: dir, trust: true });
   const title = "터미널 붙여넣기 " + project.id;
   const { providers } = await (await page.request.get(base + "/api/state")).json();
   await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });

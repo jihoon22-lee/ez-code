@@ -13,7 +13,7 @@ test("늦은 파일 응답과 저장 응답이 현재 편집 내용을 덮어쓰
   mkdirSync(deep, { recursive: true });
   writeFileSync(join(deep, "watched.txt"), "initial deep file");
   await page.setViewportSize({ width: 1440, height: 900 });
-  const project = await post("/api/projects", { directory: dir });
+  const project = await post("/api/projects", { directory: dir, trust: true });
   const title = "편집기 검토 " + project.id;
   const { providers } = await (await page.request.get(base + "/api/state")).json();
   await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
@@ -90,7 +90,7 @@ test("저장하지 않은 편집은 작업 경로·세션 전환 뒤에도 남�
     const dir = mkdtempSync(join(root, `test-workspaces/unsaved-${name}-`));
     writeFileSync(join(dir, `${name}.txt`), `original ${name}`);
     writeFileSync(join(dir, `${name}-other.txt`), "other");
-    const project = await post("/api/projects", { directory: dir });
+    const project = await post("/api/projects", { directory: dir, trust: true });
     const title = `저장 안 됨 검토 ${name} ${project.id}`;
     await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
     sessions.push({ title, dir, workspace: project.workspaces[0].id });

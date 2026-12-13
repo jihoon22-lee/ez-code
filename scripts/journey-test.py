@@ -46,7 +46,7 @@ SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 import journey_model  # noqa: E402
-from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until  # noqa: E402
+from instance import ISOLATED, ROOT, DaemonConnection, accepted, daemon_request, wait_until  # noqa: E402
 from instance import daemon_json as api  # noqa: E402
 from provider_registry import RELEASES as PINNED  # noqa: E402
 
@@ -369,7 +369,7 @@ def step_a(ident, version):
 
 
 def step_b(ident, version, workspace, model):
-    project = api("/api/projects", {"directory": str(workspace)})
+    project = api("/api/projects", accepted({"directory": str(workspace)}))
     assert project["directory"] == str(workspace), project["directory"]
     listed = next((x for x in state()["projects"] if x["id"] == project["id"]), None)
     assert listed and listed["workspaces"][0]["directory"] == str(workspace), listed

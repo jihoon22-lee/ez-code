@@ -38,7 +38,7 @@ from urllib.parse import quote
 
 import importlib.util
 
-from instance import ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
 from instance import daemon_json as api
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -451,7 +451,7 @@ def run(fixture):
     for provider in providers:
         workspace = ROOT / f"attention-{provider['id']}"
         git_workspace(workspace)
-        ctx.projects[provider["id"]] = api("/api/projects", {"directory": str(workspace)})
+        ctx.projects[provider["id"]] = api("/api/projects", accepted({"directory": str(workspace)}))
         check_existing_session(ctx, provider)
         check_new_session(ctx, provider)
         check_off(ctx, provider)

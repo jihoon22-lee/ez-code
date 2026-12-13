@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
 from instance import daemon_json as api
 
 REPLY = "완료했습니다."
@@ -89,7 +89,7 @@ def main():
         ),
     ):
         subprocess.run(["git", *words], env=git_env, cwd=repo, check=True)
-    project = api("/api/projects", {"directory": str(repo)})
+    project = api("/api/projects", accepted({"directory": str(repo)}))
     workspace = project["workspaces"][0]["id"]
     note, extra = repo / "note.txt", repo / "extra.txt"
 

@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from instance import ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
 from instance import daemon_json as api
 
 
@@ -13,7 +13,7 @@ def main():
     if not ISOLATED:
         raise SystemExit("Run this check in a disposable instance")
     directory = ROOT / "test-workspaces" / "managed-project"
-    project = api("/api/projects/new", {"directory": str(directory)})
+    project = api("/api/projects/new", accepted({"directory": str(directory)}))
     assert directory.is_dir() and project["directory"] == str(directory)
     route = "/api/projects/" + project["id"]
     (directory / "keep.txt").write_text("retained")
@@ -89,7 +89,7 @@ def main():
         "fixture",
     )
     git("worktree", "add", "-q", "--detach", str(work))
-    owner = api("/api/projects", {"directory": str(repo)})
+    owner = api("/api/projects", accepted({"directory": str(repo)}))
     workspace_route = "/api/projects/" + owner["id"] + "/workspaces"
     code, _ = daemon_request(workspace_route, {"directory": str(directory)})
     assert code >= 400

@@ -80,7 +80,7 @@ jobs:
           - shard: b
             suites: workspace extensions attention surfaces read-only dual-v2 faults push
           - shard: c
-            suites: native schedule a2a journey contract
+            suites: native schedule a2a journey trust contract
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -123,6 +123,7 @@ jobs:
           EZ_SCHEDULE_SCREENSHOTS: ${{ runner.temp }}/schedule-review
           EZ_JOURNEY_SCREENSHOTS: ${{ runner.temp }}/journey-review
           EZ_CONTRACT_SCREENSHOTS: ${{ runner.temp }}/contract-review
+          EZ_TRUST_SCREENSHOTS: ${{ runner.temp }}/trust-review
           EZ_CODE_SMOKE_DOWNLOAD: '1'
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
           EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
@@ -184,6 +185,13 @@ jobs:
         with:
           name: contract-review
           path: ${{ runner.temp }}/contract-review/*.png
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+      - name: Keep repository-config trust review screenshots
+        if: ${{ !cancelled() && contains(matrix.suites, 'trust') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trust-review
+          path: ${{ runner.temp }}/trust-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep logs and browser traces of a failed run
         if: ${{ failure() }}

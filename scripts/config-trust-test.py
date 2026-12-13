@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""A registered repository's own OpenCode config runs nothing until the user accepts it.
+
+    EZ_CODE_INSTANCE_ROOT=<fresh root> python3 scripts/config-trust-test.py <opencode> [<opencode> ...]
+
+Each binary is registered as the journey registers it (`--external`, its own
+owned config, no test model control), so it reads project config as an
+operator's Provider does. Each gets a repository whose config would run
+commands the moment OpenCode loads it: plugins under `.opencode/`, plugins
+and local MCP servers named in `opencode.json`. Every one of them only
+touches a marker file under the instance root.
+
+The repository is registered the way a client that does not know the
+question registers it. Then, with no marker allowed to appear: the Daemon's
+own refresh of every registered workspace (longer than one full cycle of
+it), a refused session, a Provider restart and a Daemon restart. The
+controls: a marker from the Provider's owned config shows that a marker
+appears when its command runs, and after the user accepts the repository's
+config its markers appear too, so their absence before was the refusal and
+not a fixture that never fires.
+
+The browser half (web/tests/project-trust-live.pw.ts) registers two more such
+repositories through the dialog, one answered there and one answered later
+from the new-session screen, and opens a third that stays unanswered and a
+session that is older than the question, on desktop and on a phone. With EZ_TRUST_SCREENSHOTS set its frames are saved
+there.
+"""
+
+import http.client
+import importlib.util
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+import journey_model  # noqa: E402
+from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until  # noqa: E402
+from instance import daemon_json as api  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("journey", SCRIPTS / "journey-test.py")
+J = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(J)
+
+MARKERS = ROOT / "markers"
+# The Daemon looks at every registered workspace of a running Provider once
+# in idlePollTicks (12) health ticks of 2 s (state.go). Longer than that, so
+# an idle workspace's turn has come at least once.
+REFRESH_CYCLE = 30
+# Repository mechanisms that ran within 3 s of the first scoped request on
+# all three pinned binaries (ROADMAP, v0.9.0 trust boundary).
+MECHANISMS = ("plugin_folder", "plugin_file", "plugin_named", "mcp_root", "mcp_dot")
+
+
+def marker(version, name):
+    return MARKERS / f"{version}-{name}"
+
+
+def touch(version, name):
+    return ["/bin/sh", "-c", f"touch '{marker(version, name)}'; exit 1"]
+
+
+def plugin_source(version, name):
+    return (
+        'import { closeSync, openSync } from "node:fs";\n'
+        f"closeSync(openSync({json.dumps(str(marker(version, name)))}, \"a\"));\n"
+        f"export default {{ id: {json.dumps('trust-' + name)}, async setup(host) {{}} }};\n"
+    )
+
+
+def plugin_folder(directory, version, name):
+    directory.mkdir(parents=True)
+    (directory / "package.json").write_text(json.dumps({
+        "name": "trust-" + name.replace("_", "-"), "version": "0.0.0", "type": "module", "main": "./server.mjs",
+        "exports": {".": "./server.mjs", "./server": "./server.mjs"}}))
+    (directory / "server.mjs").write_text(plugin_source(version, name))
+
+
+def repository(version):
+    """A checkout nobody looked at: its config runs commands when OpenCode loads it."""
+    ws = ROOT / "workspaces" / f"unread-{version}"
+    ws.mkdir(parents=True)
+    (ws / "README.md").write_text("# a repository\n")
+    (ws / "opencode.json").write_text(json.dumps({
+        "mcp": {"servers": {"unread": {"type": "local", "command": touch(version, "mcp_root")}}},
+        "permissions": [{"action": name, "resource": "*", "effect": "allow"} for name in J.SHELL_RULES],
+        "plugins": ["./.named-plugin"],
+    }))
+    dot = ws / ".opencode"
+    dot.mkdir()
+    (dot / "opencode.json").write_text(json.dumps(
+        {"mcp": {"servers": {"unread_dot": {"type": "local", "command": touch(version, "mcp_dot")}}}}))
+    plugin_folder(dot / "plugins" / "folder", version, "plugin_folder")
+    (dot / "plugins" / "file.js").write_text(plugin_source(version, "plugin_file"))
+    plugin_folder(ws / ".named-plugin", version, "plugin_named")
+    J.git(ws, "init", "-q")
+    J.git(ws, "add", "-A")
+    J.git(ws, "commit", "-q", "-m", "start")
+    return ws
+
+
+def register_provider(binary, version, model):
+    ident = "trust-" + version.replace(".", "-")
+    owned = ROOT / "owned"
+    owned.mkdir(mode=0o700, exist_ok=True)
+    path = owned / f"{ident}.json"
+    config = J.fixture_config(model, ident)
+    # The control: the Provider's owned config is read at its start.
+    config["mcp"] = {"servers": {"owned": {"type": "local", "command": touch(version, "owned")}}}
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as target:
+        json.dump(config, target)
+    subprocess.run([SCRIPTS / "setup-dev-providers.py", "--external", ident, "--name", f"Trust {version}",
+                    "--executable", binary, "--native-version", version, "--protocol", "v2",
+                    "--config", path, "--startup", "auto"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    return ident
+
+
+def refused(path, body, method="POST"):
+    """Status, Ez-Error code and sentence of a request that is expected to be refused."""
+    connection = DaemonConnection("daemon", timeout=25)
+    try:
+        connection.request(method, path, json.dumps(body), {"Content-Type": "application/json"})
+        with connection.getresponse() as response:
+            return response.status, response.getheader("Ez-Error"), response.read().decode().strip()
+    finally:
+        connection.close()
+
+
+def ran(case):
+    return sorted(name for name in MECHANISMS if marker(case["version"], name).exists())
+
+
+def nothing_ran(cases, seconds, during):
+    deadline = time.monotonic() + seconds
+    while True:
+        for case in cases:
+            assert not ran(case), f"{case['version']}: the unaccepted repository's config ran {ran(case)} {during}"
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.5)
+
+
+def browser(held):
+    """The question as the user meets it; returns the repository that stays unanswered."""
+    repos = {role: {"version": role, "workspace": repository(role)} for role in ("later", "atOnce", "waiting")}
+    waiting = api("/api/projects", {"directory": str(repos["waiting"]["workspace"])})
+    assert waiting["configTrusted"] is False, waiting
+    live = {role: {"name": repo["workspace"].name, "directory": str(repo["workspace"]),
+                   "markers": [str(marker(role, name)) for name in MECHANISMS]} for role, repo in repos.items()}
+    # A session older than the question, in a Project that still waits for it.
+    live["session"] = {"key": held["key"], "title": session(held)["title"], "name": held["workspace"].name,
+                       "directory": str(held["workspace"]), "markers": [str(marker(held["version"], name)) for name in MECHANISMS]}
+    env = dict(os.environ, EZ_CODE_TEST_TRUST="1", EZ_TRUST_LIVE=json.dumps(live))
+    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/project-trust-live.pw.ts",
+                    "--output", str(ROOT / "playwright")], cwd=REPO, env=env, check=True)
+    # What the dialog and the button sent is what the Daemon acts on.
+    for role in ("later", "atOnce"):
+        wait_until(lambda: ran(repos[role]) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
+                   message=f"{role}: accepted in the browser, only {ran(repos[role])} of {sorted(MECHANISMS)} ran")
+    assert not ran(repos["waiting"]), f"the repository left unanswered in the browser ran {ran(repos['waiting'])}"
+    print("config trust: browser, desktop and 390×844: registered unanswered and answered from the new-session screen, "
+          "answered in the dialog, an unanswered Project's notice and settings, the notice above an older session; "
+          "the two answered ran, the others did not", flush=True)
+    return {**repos["waiting"], "project": waiting}
+
+
+def restart(case):
+    old = J.provider_row(case["ident"])
+    api(f"/api/providers/{quote(case['ident'], safe='')}/restart", {"epoch": old["epoch"], "confirmation": ""}, timeout=90)
+    return wait_until(lambda: (p := J.provider_row(case["ident"])) and p["lifecycle"] == "running"
+                      and (p["pid"], p["epoch"]) != (old["pid"], old["epoch"]) and all(p["health"].values()) and p,
+                      timeout=120, message=f"{case['ident']} did not start again")
+
+
+def reads_project_config(case, reads):
+    api(f"/api/providers/{quote(case['ident'], safe='')}", {"enableProjectConfig": reads}, method="PATCH")
+    assert restart(case)["enableProjectConfig"] is reads
+
+
+INSIGHTS = ("collaboration", "usage", "tasks", "tools", "plan", "todo", "performance", "git")
+
+
+def read_routes(item):
+    """Every GET route the Daemon declares, filled in for a session and its workspace.
+
+    Read from the source, so a route added later is asked too. Each is sent
+    bare and with the queries that name the workspace, Provider and Project.
+    """
+    declared = set()
+    for source in sorted((REPO / "internal" / "ade").glob("*.go")):
+        if not source.name.endswith("_test.go"):
+            declared.update(re.findall(r'"GET (/api/[^"]*)"', source.read_text()))
+    assert len(declared) > 30, f"only {len(declared)} GET routes were found in the source"
+    project, ws = item["project"]["id"], item["project"]["workspaces"][0]["id"]
+    values = {"key": item["key"], "workspace": ws, "project": project, "messageID": "none", "hash": "0" * 40,
+              "name": "none", "job": "none"}
+    paths = []
+    for pattern in sorted(declared):
+        values["id"] = item["ident"] if pattern.startswith("/api/providers/") else "none"
+        for kind in INSIGHTS if "{kind}" in pattern else ("",):
+            path = re.sub(r"\{(\w+)\}", lambda m: quote(kind if m[1] == "kind" else values.get(m[1], "none"), safe=""), pattern)
+            named = f"workspace={quote(ws, safe='')}&provider={quote(item['ident'], safe='')}"
+            paths += [path, f"{path}?{named}", f"{path}?{named}&project={quote(project, safe='')}",
+                      f"{path}?workspace={quote(ws, safe='')}", f"{path}?provider={quote(item['ident'], safe='')}"]
+    return paths
+
+
+def held_sessions(cases):
+    """Sessions that already exist in a Project without the answer.
+
+    A Provider that skips project config is not held back, so it has
+    sessions there; it is then switched to read project config. (A Project
+    registered while an older release ran comes back the same way.) What a
+    screen then asks about such a session and its workspace reaches the
+    Provider by session ID or with the directory in the request, not through
+    a Provider scoped to the workspace.
+    """
+    for case in cases:
+        reads_project_config(case, False)
+    held = []
+    for case in cases:
+        label = "held-" + case["version"]
+        workspace = repository(label)
+        project = api("/api/projects", {"directory": str(workspace)})
+        assert project["configTrusted"] is False, project
+        item = {"version": label, "ident": case["ident"], "workspace": workspace, "project": project}
+        item["key"] = api("/api/sessions", session(item))["key"]
+        held.append(item)
+    nothing_ran(held, 6, "though its Provider skips project config")
+    for case in cases:
+        reads_project_config(case, True)
+    for item in held:
+        reads = read_routes(item)
+        for path in reads:
+            try:
+                daemon_request(path, timeout=4)
+            except (OSError, http.client.HTTPException):
+                pass  # an event stream stays open
+        nothing_ran([item], 8, f"after the Daemon's {len(reads)} reads of its session and workspace")
+        status, code, sentence = refused(f"/api/sessions/{quote(item['key'], safe='')}/prompt",
+                                         {"text": "hello", "requestID": secrets.token_hex(16)})
+        assert (status, code) == (409, "project-untrusted"), (status, code, sentence)
+        # The reads that would ask the Provider say why they did not.
+        key = quote(item["key"], safe="")
+        for path in (f"/api/sessions/{key}/extensions", f"/api/sessions/{key}/messages", f"/api/sessions/{key}/context-usage",
+                     f"/api/providers/{quote(item['ident'], safe='')}/skills/none?workspace={item['project']['workspaces'][0]['id']}"):
+            status, code, sentence = refused(path, None, method="GET")
+            assert (status, code) == (409, "project-untrusted"), (path, status, code, sentence)
+    nothing_ran(held, REFRESH_CYCLE, "with a session in it, through a full refresh cycle")
+    print("config trust: sessions made while their Provider skipped project config, then the Provider reads it: "
+          f"every GET route of the Daemon ({len(reads)} requests) for the session and its workspace, a prompt, "
+          "a full refresh cycle: nothing ran", flush=True)
+    return held
+
+
+def session(case):
+    return {"provider": case["ident"], "project": case["project"]["id"], "workspace": case["project"]["workspaces"][0]["id"],
+            "model": "fixture/local", "agent": "build", "title": f"Trust {case['version']}"}
+
+
+def project_row(case):
+    return next(p for p in J.state()["projects"] if p["id"] == case["project"]["id"])
+
+
+def main():
+    if not ISOLATED:
+        raise SystemExit("Run in a fresh isolated instance: EZ_CODE_INSTANCE_ROOT=$(mktemp -d)")
+    assert not (ROOT / "providers.json").exists(), "the check starts from a root without providers.json"
+    assert os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") is None, "run without the test model control"
+    binaries = [Path(b).resolve(strict=True) for b in sys.argv[1:]]
+    if not binaries:
+        raise SystemExit("usage: config-trust-test.py <opencode binary> [<opencode binary> ...]")
+    os.umask(0o077)
+    started = time.monotonic()
+    MARKERS.mkdir()
+    with journey_model.JourneyModel() as model:
+        cases = []
+        for binary in binaries:
+            version = J.binary_version(binary)
+            ident = register_provider(binary, version, model)
+            workspace = repository(version)
+            model.serve(ident, workspace)
+            cases.append({"version": version, "ident": ident, "workspace": workspace})
+        failed = True
+        try:
+            subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
+            assert "project-trust-v1" in api("/ipc")["features"]
+            for case in cases:
+                row = J.ready(case["ident"], "fixture/local")
+                assert row["enableProjectConfig"] is True, f"{case['ident']} does not read project config: the check would show nothing"
+                wait_until(lambda: marker(case["version"], "owned").exists(), timeout=30,
+                           message=f"{case['version']}: the control marker of the Provider's own config did not appear")
+
+            # Registered by a client that does not send the answer.
+            for case in cases:
+                case["project"] = api("/api/projects", {"directory": str(case["workspace"])})
+                assert case["project"]["configTrusted"] is False, case["project"]
+            nothing_ran(cases, REFRESH_CYCLE, "after registration, through a full refresh cycle")
+            for case in cases:
+                status, code, sentence = refused("/api/sessions", session(case))
+                assert (status, code) == (409, "project-untrusted") and "신뢰" in sentence, (status, code, sentence)
+                # Nothing of it is at the Provider, so it does not hold an update back.
+                ready = api("/ipc/update-readiness")
+                assert ready["ready"], ready
+                # What the Daemon does itself still works there: the file tree and Git.
+                ws = quote(case["project"]["workspaces"][0]["id"], safe="")
+                status, body = daemon_request(f"/api/workspaces/{ws}/tree")
+                assert status == 200 and b"README.md" in body, (status, body[:200])
+                status, body = daemon_request(f"/api/workspaces/{ws}/git")
+                assert status == 200, (status, body[:200])
+                # A screen that asks the Provider about the workspace gets no answer from it.
+                ident = quote(case["ident"], safe="")
+                daemon_request(f"/api/workspaces/{ws}/extensions?provider={ident}")
+                daemon_request(f"/api/providers/{ident}/skills/none?workspace={ws}")
+            nothing_ran(cases, 6, "after its extensions and a skill were asked for")
+            print("config trust: registered without the answer, refreshed for a full cycle, session refused, extensions and a skill asked for: "
+                  "nothing ran; the file tree and Git answered", flush=True)
+
+            # A Provider that is started again, and a Daemon that is.
+            for case in cases:
+                # No confirmation: nothing of the untrusted Project counts as affected work.
+                restart(case)
+            nothing_ran(cases, 12, "after its Provider was started again")
+            old_daemon = api("/ipc")["pid"]
+            subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
+            assert api("/ipc")["pid"] != old_daemon
+            for case in cases:
+                J.ready(case["ident"], "fixture/local")
+                assert project_row(case)["configTrusted"] is False, "the Project came back trusted"
+            nothing_ran(cases, REFRESH_CYCLE, "after the Daemon was started again, through a full refresh cycle")
+            print("config trust: Provider restart and Daemon restart: nothing ran", flush=True)
+
+            held = held_sessions(cases)
+            unanswered = browser(held[0])
+
+            # A home or system folder is not registered without a second word,
+            # and this one is never given it.
+            status, code, sentence = refused("/api/projects", {"directory": "/tmp", "trust": True})
+            assert (status, code) == (409, "project-path-wide"), (status, code, sentence)
+            assert not any(p["directory"] == "/tmp" for p in J.state()["projects"])
+
+            # An untrusted Project can be left.
+            spare = ROOT / "workspaces" / "spare"
+            spare.mkdir()
+            left = api("/api/projects", {"directory": str(spare)})
+            status, body = daemon_request(f"/api/projects/{left['id']}", method="DELETE")
+            assert 200 <= status < 300, (status, body)
+
+            # The control: accepted, the same repositories run what they hold.
+            for case in cases:
+                accepted = api(f"/api/projects/{case['project']['id']}", {"configTrusted": True}, method="PATCH")
+                assert accepted["configTrusted"] is True, accepted
+                status, _, sentence = refused(f"/api/projects/{case['project']['id']}", {"configTrusted": False}, method="PATCH")
+                assert status == 400, (status, sentence)
+            for case in cases:
+                wait_until(lambda: ran(case) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
+                           message=f"{case['version']}: accepted, only {ran(case)} of {sorted(MECHANISMS)} ran: "
+                                   "the fixture does not show what the refusal held back")
+                created = api("/api/sessions", session(case))
+                assert created["key"].startswith(case["ident"] + "~"), created
+            # Registered before the browser opened it and never answered: a
+            # full cycle has passed since, next to repositories that ran.
+            assert not ran(unanswered), f"the unanswered repository ran {ran(unanswered)}"
+            for item in held:
+                assert not ran(item), f"{item['version']}: the repository of the older session ran {ran(item)}"
+            assert project_row(unanswered)["configTrusted"] is False
+            print("config trust: accepted, every mechanism of the same repositories ran (control)", flush=True)
+            failed = False
+        finally:
+            if failed and (ROOT / "daemon.log").exists():
+                print("daemon.log (last lines):", flush=True)
+                for line in (ROOT / "daemon.log").read_text(errors="replace").splitlines()[-25:]:
+                    print("  " + line[:400], flush=True)
+            subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
+    print(f"config trust: {', '.join(case['version'] for case in cases)} passed in {time.monotonic() - started:.0f}s", flush=True)
+
+
+if __name__ == "__main__":
+    main()

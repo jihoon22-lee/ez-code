@@ -66,7 +66,7 @@ async function setup(page: Page, scheme: "dark" | "light" = "dark", viewport: { 
   writeFileSync(join(atlas, "notes.txt"), "todo\n");
   const plain = join(dir, "Mobile Client");
   mkdirSync(plain);
-  const projects: Project[] = [await post("/api/projects", { directory: atlas }), await post("/api/projects", { directory: plain })];
+  const projects: Project[] = [await post("/api/projects", { directory: atlas, trust: true }), await post("/api/projects", { directory: plain, trust: true })];
 
   for (const p of projects) registered.push({ base, id: p.id });
   const state = async (): Promise<StateSnapshot> => (await page.request.get(base + "/api/state")).json();

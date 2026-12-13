@@ -43,7 +43,9 @@ test("확장 탭에서 MCP 서버와 스킬을 추가·확인·삭제하고 외�
   const { root, base, headers, post } = await openPrivateBrowser(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const dir = mkdtempSync(join(root, "test-workspaces/extensions-ui-"));
-  const project = await post("/api/projects", { directory: dir });
+  // With the answer about its own OpenCode config: the externally managed
+  // Provider below reads project config and is asked about this workspace.
+  const project = await post("/api/projects", { directory: dir, trust: true });
   const { providers } = await (await page.request.get(base + "/api/state")).json();
   const managed = providers.find((p: { version: string; management?: string }) => p.version === "2.4.3" && p.management !== "external");
   // Start from a clean managed profile when the spec is re-run on one instance.

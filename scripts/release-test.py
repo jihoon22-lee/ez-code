@@ -21,12 +21,14 @@ from urllib.parse import quote
 from instance import (
     ISOLATED,
     ROOT,
+    accepted,
     gateway,
     gateway_cookie,
     gateway_json,
     identities,
     supervisor_rounds,
     wait_until,
+    wait_update_ready,
 )
 from instance import daemon_json as api
 from release import (
@@ -451,15 +453,13 @@ def check_single_provider(args):
         persisted = digest(ROOT / "providers.json")
         # A fresh root lists no Project until one is registered.
         (ROOT / "test-workspaces").mkdir(exist_ok=True)
-        project = api("/api/projects/new", {"directory": str(ROOT / "test-workspaces" / "single")})
+        project = api("/api/projects/new", accepted({"directory": str(ROOT / "test-workspaces" / "single")}))
         path = new_session(version, project, f"Single Provider release {protocol}")
         api(path + "/prompt", {"text": "Verify the single Provider release."})
         wait_until(
             lambda: "완료했습니다." in str(gateway_json(path)["messages"]), timeout=30
         )
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"], timeout=60
-        )
+        wait_update_ready(60)
         timeline = gateway_json(path)["messages"]
         connection = identities()
         command("activate", "gateway", candidate)
@@ -678,13 +678,13 @@ def check_control_upkeep(args, baseline, candidate, incompatible, failed, previo
         (outside / "web" / "index.html").write_text("not a release")
         (ROOT / "releases" / "linked").symlink_to(outside, target_is_directory=True)
         (ROOT / "releases" / "stray.txt").write_text("not a release")
-        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        wait_update_ready(75)
         out = command("activate", "daemon", candidate)
         assert f"Removed release directories no selection returns to: {failed}, {incompatible}" in out, out
         assert sorted(item.name for item in (ROOT / "releases").iterdir()) == sorted([baseline, candidate, "linked", "stray.txt"])
         assert (outside / "web" / "index.html").read_text() == "not a release"
         assert_daemon_version(candidate)
-        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        wait_update_ready(75)
         command("rollback", "daemon")
         previous_daemon_is_back()
         command("rollback", "gateway")
@@ -756,13 +756,13 @@ def main():
         subprocess.run([CONTROL, "start"], check=True)
         wait_until(ready, timeout=75, message="Pinned Providers did not become ready")
         workspace_path = ROOT / "test-workspaces" / "release"
-        project = api("/api/projects/new", {"directory": str(workspace_path)})
+        project = api("/api/projects/new", accepted({"directory": str(workspace_path)}))
         workspace = project["workspaces"][0]["id"]
         v1_path = new_session("2.2", project, "Active V2.2 Native run")
         v2_path = new_session("2.4", project, "Active V2.4 Native background job")
 
         form_project = api(
-            "/api/projects/new", {"directory": str(ROOT / "test-workspaces/form")}
+            "/api/projects/new", accepted({"directory": str(ROOT / "test-workspaces/form")})
         )
         form_path = new_session("2.4", form_project, "Pending release input")
         api(form_path + "/prompt", {"text": "release form fixture"})
@@ -856,9 +856,7 @@ def main():
             lambda: "완료했습니다." in str(gateway_json(v1_path)["messages"]),
             timeout=30,
         )
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"], timeout=60
-        )
+        wait_update_ready(60)
         timeline = {path: gateway_json(path)["messages"] for path in (v1_path, v2_path)}
         schema = sqlite_state()
         running_gateway = gateway_version(args.baseline)
@@ -937,7 +935,7 @@ def main():
             assert api("/ipc/update/admission")["frozen"] is False
             # A command ended by a signal does not stay to see the Providers
             # come up; the timelines and the next switch need them.
-            wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+            wait_update_ready(75)
             assert all(
                 gateway_json(path)["messages"] == messages
                 for path, messages in timeline.items()
@@ -955,7 +953,7 @@ def main():
         assert not journal.exists()
         assert_daemon_version(candidate)
         assert api("/ipc/update/admission")["frozen"] is False
-        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        wait_update_ready(75)
         command("rollback", "daemon")
         previous_daemon_is_back()
         print("A switch ended by SIGTERM or SIGHUP left one complete release running.", flush=True)
@@ -1008,7 +1006,7 @@ def main():
             row["id"] == registered for row in api("/api/state")["projects"]
         ), "the registry was restored over work admitted after the first recovery"
         assert sqlite_state() == schema
-        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=60)
+        wait_update_ready(60)
         print("A recovery ended part-way was completed without a second restore.", flush=True)
 
         # Every other point a switch can be killed at: one recovery returns to
@@ -1024,7 +1022,7 @@ def main():
         assert not journal.exists()
         assert_daemon_version(candidate)
         assert api("/ipc/update/admission")["frozen"] is False
-        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        wait_update_ready(75)
         command("rollback", "daemon")
         previous_daemon_is_back()
         for name, code in (("KILL", -9), ("TERM", 128 + signal.SIGTERM)):

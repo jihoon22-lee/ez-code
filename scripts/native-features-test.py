@@ -27,7 +27,7 @@ from urllib.parse import quote, urlencode
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
-from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, registered_providers, wait_until  # noqa: E402
+from instance import ISOLATED, ROOT, DaemonConnection, accepted, daemon_request, registered_providers, wait_until  # noqa: E402
 from instance import daemon_json as api  # noqa: E402
 
 
@@ -431,7 +431,7 @@ def check(provider, configs, fixture):
     workspace = ROOT / f"native-{provider['id']}"
     workspace.mkdir()
     (workspace / "notes.txt").write_text("native live workspace\n")
-    project = api("/api/projects", {"directory": str(workspace)})
+    project = api("/api/projects", accepted({"directory": str(workspace)}))
     ws = project["workspaces"][0]["id"]
     key = api("/api/sessions", {"provider": provider["id"], "project": project["id"], "workspace": ws, "model": "fixture/local", "agent": "build", "title": f"{version} native"})["key"]
     native = history_test.Native(provider, configs[provider["id"]], workspace)

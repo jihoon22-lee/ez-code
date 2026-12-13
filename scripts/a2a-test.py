@@ -26,7 +26,7 @@ import tarfile
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, wait_until
+from instance import accepted, ISOLATED, ROOT, wait_until
 from instance import daemon_json as api
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -130,7 +130,7 @@ def providers_ready():
 def register(name):
     folder = ROOT / "test-workspaces" / name
     folder.mkdir(parents=True)
-    return api("/api/projects", {"directory": str(folder)})
+    return api("/api/projects", accepted({"directory": str(folder)}))
 
 
 def create(provider, project, title):

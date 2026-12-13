@@ -39,7 +39,7 @@ test("두 OpenCode V2 세션의 대화 전송, 큐 및 우측 도구 컨텍스�
   await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
 
   const dir = mkdtempSync(join(root, "test-workspaces/conversation-"));
-  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir } });
+  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir, trust: true } });
   expect(registered.ok()).toBeTruthy();
   const project: Project = await registered.json();
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
@@ -115,7 +115,7 @@ test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구�
   const dir = mkdtempSync(join(root, "test-workspaces/git-reconnect-"));
   execFileSync("git", ["init", "--quiet", dir]);
   writeFileSync(join(dir, "before.txt"), "before\n");
-  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir } });
+  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir, trust: true } });
   expect(registered.ok()).toBeTruthy();
   const project: Project = await registered.json();
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
@@ -169,7 +169,7 @@ test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 
   await page.setViewportSize({ width: 1440, height: 900 });
 
   const dir = mkdtempSync(join(root, "test-workspaces/refused-"));
-  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir } });
+  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir, trust: true } });
   expect(registered.ok()).toBeTruthy();
   const project: Project = await registered.json();
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();

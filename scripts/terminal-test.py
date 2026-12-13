@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlencode
 
-from instance import ISOLATED, ROOT, daemon_json as api, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_json as api, daemon_request, wait_until
 from instance import gateway, gateway_cookie, gateway_json, identities, kill_gateway
 
 
@@ -70,7 +70,7 @@ def main():
     terminals = []
     for index in (1, 2):
         directory = ROOT / "test-workspaces" / f"pty-{index}"
-        project = api("/api/projects/new", {"directory": str(directory)})
+        project = api("/api/projects/new", accepted({"directory": str(directory)}))
         ws = project["workspaces"][0]["id"]
         base = f"/api/workspaces/{ws}/terminals"
         term = api(base, {"cols": 88, "rows": 25})
@@ -168,7 +168,7 @@ def main():
 def terminal_cwd():
     """Start a PTY in a workspace folder by request field; the path is never typed."""
     directory = ROOT / "test-workspaces" / "pty-cwd"
-    project = api("/api/projects/new", {"directory": str(directory)})
+    project = api("/api/projects/new", accepted({"directory": str(directory)}))
     base = f"/api/workspaces/{project['workspaces'][0]['id']}/terminals"
     name = "it's a\\back slash"
     nested = directory / "nested" / name

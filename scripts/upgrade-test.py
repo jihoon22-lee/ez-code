@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until
+from instance import ISOLATED, ROOT, accepted, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until, wait_update_ready
 from instance import daemon_json as api
 from release import KEPT_BACKUPS, control_marker, verify
 
@@ -326,7 +326,9 @@ def main():
             ],
             check=True,
         )
-        project = api("/api/projects", {"directory": str(directory)})
+        # A published release that asks about the repository's own OpenCode
+        # config is answered; one from before the question registers as it did.
+        project = api("/api/projects", accepted({"directory": str(directory)}))
         workspace = project["workspaces"][0]["id"]
         paths = {}
         for provider in api("/api/state")["providers"]:
@@ -354,11 +356,7 @@ def main():
         left_by_previous = registry()
 
         # The documented operator steps, from the candidate bundle.
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The published release never became idle",
-        )
+        wait_update_ready(60, "The published release never became idle")
         run(new_control, "check-idle")
         run(new_control, "release", "stage", candidate / "app")
         run(new_control, "release", "activate", "daemon", new)
@@ -400,7 +398,10 @@ def main():
 
         def inspect():
             state = api("/api/state")
-            assert [row["id"] for row in state["projects"] if row["id"] == project["id"]]
+            kept = [row for row in state["projects"] if row["id"] == project["id"]]
+            # A Project the published release registered was in use before
+            # the question existed: it is not asked about after the update.
+            assert kept and kept[0]["configTrusted"] is True, kept
             listed = {row["key"] for row in state["sessions"]}
             assert set(paths) <= listed, (sorted(paths), sorted(listed))
             for path in paths.values():
@@ -445,11 +446,20 @@ def main():
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
         assert registry() == left_by_previous
+        # A folder registered while the published release runs again, without
+        # the answer: a release from before the question cannot have asked it.
+        during = ROOT / "test-workspaces" / "registered-in-rollback"
+        during.mkdir(parents=True)
+        during_project = api("/api/projects", {"directory": str(during)})
 
         run(new_control, "release", "activate", "daemon", new)
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
+        came_back = next(row for row in api("/api/state")["projects"] if row["id"] == during_project["id"])
+        assert came_back["configTrusted"] is False, came_back
+        # It is left again, so that what follows compares the same registry.
+        api("/api/projects/" + quote(during_project["id"], safe=""), method="DELETE")
         report = supervisor_rounds()
         assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
         # The copy the unit runs starts a Gateway that was killed.
@@ -482,11 +492,7 @@ def main():
         inspect()
         assert (directory / "note.txt").read_text() == "written before the upgrade\n"
         # Work recorded by the candidate must not be discarded by a restore.
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The candidate never became idle",
-        )
+        wait_update_ready(60, "The candidate never became idle")
         run(new_control, "release", "rollback", "daemon", fail="Newer activity")
         assert running_release("daemon") == new
         report = status(new_control)
@@ -502,13 +508,9 @@ def main():
         # A path the published release registered is unregistered and
         # registered again. It gets new Project and Workspace IDs; the
         # checkpoints the published release recorded stay listed and restorable.
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The candidate never became idle",
-        )
+        wait_update_ready(60, "The candidate never became idle")
         api("/api/projects/" + quote(project["id"], safe=""), method="DELETE")
-        again = api("/api/projects", {"directory": str(directory)})
+        again = api("/api/projects", accepted({"directory": str(directory)}))
         assert again["id"] != project["id"], again["id"]
         wait_until(
             lambda: {
@@ -636,11 +638,7 @@ def main():
         api("/api/providers/" + quote(named, safe=""), {"treatAs": "2.4.3"}, method="PATCH")
         assert treated(named) == "2.4.3"
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The candidate never became idle",
-        )
+        wait_update_ready(60, "The candidate never became idle")
         run(new_control, "release", "activate", "gateway", old)
         run(new_control, "release", "activate", "daemon", old)
         assert running_release("daemon") == old and running_release("gateway") == old
@@ -711,11 +709,7 @@ def main():
             assert not served(card, bearer)[1].startswith("application/json"), served(card, bearer)
         # Either way its row is left alone.
         assert ledger("SELECT project FROM a2a_tokens") == [(again["id"],)]
-        wait_until(
-            lambda: api("/ipc/update-readiness")["ready"],
-            timeout=60,
-            message="The published release never became idle",
-        )
+        wait_update_ready(60, "The published release never became idle")
         run(new_control, "release", "activate", "daemon", new)
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("daemon") == new and running_release("gateway") == new

@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
 from instance import daemon_json as api
 
 CONTROL = Path(__file__).with_name("dev")
@@ -81,7 +81,7 @@ def seed(provider, directory, index):
             check=True,
         )
     (directory / "keep.txt").write_text("Workspace fixture preserved.\n")
-    project = api("/api/projects", {"directory": str(directory)})
+    project = api("/api/projects", accepted({"directory": str(directory)}))
     selected = create_session(
         provider, project, f"{PREFIX} {provider} {index} selected"
     )
