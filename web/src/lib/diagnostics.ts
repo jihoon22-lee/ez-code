@@ -5,7 +5,8 @@
 // text from outside ez-code (Native error bodies, Provider output, session
 // titles, paths) out of that answer, so nothing here joins it with the app
 // store's providers or sessions.
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import type { ProviderDistribution } from "./types";
 
 export interface DiagnosticsDaemon {
   version?: string;
@@ -33,6 +34,8 @@ export interface DiagnosticsProvider {
   nextRestartAt?: number;
   lastSeen?: number;
   catalogState?: string;
+  /** Whether the executable is a pinned official file (v0.9.0 Daemons and later). */
+  distribution?: ProviderDistribution;
 }
 
 export interface DiagnosticsActivity {
@@ -110,6 +113,35 @@ export interface DiagnosticsEvent {
   message: string;
 }
 
+export type StoreIntegrityState = "" | "checking" | "ok" | "damaged" | "unreadable";
+
+/** One copy of the registry under `<인스턴스 루트>/store-backups`. */
+export interface StoreBackup {
+  name: string;
+  at: number;
+  size: number;
+}
+
+/**
+ * The `store` part of GET /api/diagnostics (`store-status-v1`): sizes,
+ * times, counts and fixed words about projects.sqlite, never a path.
+ */
+export interface StoreStatus {
+  /** Bytes of projects.sqlite. */
+  size?: number;
+  /** Bytes of its -wal file. */
+  walSize?: number;
+  /** Free bytes on the disk that holds it. */
+  free?: number;
+  integrity?: { state?: StoreIntegrityState; checkedAt?: number; findings?: number };
+  /** The last write the store refused since this Daemon started. */
+  writeRefused?: { at: number; kind: string };
+  /** Newest first. */
+  backups?: StoreBackup[];
+  /** How many backups are kept. */
+  backupKeep?: number;
+}
+
 export interface Diagnostics {
   generatedAt?: number;
   daemon?: DiagnosticsDaemon;
@@ -122,6 +154,8 @@ export interface Diagnostics {
   supervisor?: SupervisorReport;
   /** Newest first, at most 100. */
   events?: DiagnosticsEvent[];
+  /** Absent from Daemons without `store-status-v1`. */
+  store?: StoreStatus;
 }
 
 export const DIAGNOSTICS_REFRESH_MS = 5000;
@@ -133,6 +167,27 @@ export async function fetchDiagnostics(signal?: AbortSignal): Promise<Diagnostic
   const data = await api<unknown>("/api/diagnostics", { signal, timeoutMs: DIAGNOSTICS_TIMEOUT_MS });
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("진단 정보를 읽지 못했습니다.");
   return data as Diagnostics;
+}
+
+/** Where a backup is downloaded from; the browser sends the session cookie with a plain link. */
+export function storeBackupURL(name: string): string {
+  return `/api/diagnostics/store/backups/${encodeURIComponent(name)}`;
+}
+
+export type StoreBackupResult = { ok: true; backup: StoreBackup } | { ok: false; error: string };
+
+/**
+ * Asks the Daemon for a new copy of the registry. A refusal (another copy
+ * under way, a damaged registry, an update holding the Daemon) comes back
+ * as the Daemon's own sentence.
+ */
+export async function makeStoreBackup(): Promise<StoreBackupResult> {
+  try {
+    const backup = await api<StoreBackup>("/api/diagnostics/store/backups", { method: "POST" });
+    return { ok: true, backup };
+  } catch (err) {
+    return { ok: false, error: err instanceof ApiError ? err.message : "백업을 만들지 못했습니다." };
+  }
 }
 
 export interface TelemetryHeaderInput {
@@ -360,6 +415,18 @@ const CRASH_KIND: Record<string, string> = {
   runtime: "런타임 오류",
 };
 export const crashKindLabel = (kind?: string) => label(CRASH_KIND, kind);
+
+const WRITE_REFUSED: Record<string, string> = {
+  full: "디스크 공간 부족",
+  readonly: "읽기 전용",
+  busy: "잠김",
+  io: "입출력 오류",
+  corrupt: "손상",
+  timeout: "시간 초과",
+  other: "기타",
+};
+/** Why the store refused a write, in a word. */
+export const writeRefusedLabel = (kind?: string) => label(WRITE_REFUSED, kind);
 
 const ROLE: Record<string, string> = { daemon: "Daemon", gateway: "Gateway" };
 export const roleLabel = (role?: string) => label(ROLE, role);

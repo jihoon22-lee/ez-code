@@ -58,6 +58,7 @@ func TestV060M5MessageSearchIndexAndGlobalSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	applyTestStoreSchema(t, db)
 
 	idx, err := initMessageSearchIndex(db)
 	if err != nil {

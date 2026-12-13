@@ -32,15 +32,19 @@ from instance import daemon_json as api
 from release import (
     KEPT_BACKUPS,
     PROVIDER_VERSIONS,
+    control_digest,
+    control_marker,
     digest,
     prune_backups,
     restore,
     rollback_outlook,
     sqlite_copy,
     verify,
+    write_control,
 )
 
 CONTROL = Path(__file__).with_name("dev")
+REPO = Path(__file__).resolve().parents[1]
 
 
 def command(*words, fail=None):
@@ -517,6 +521,191 @@ def check_supervisor_keeps_out(candidate, interrupt, previous_daemon_is_back):
     print("A supervisor kept out of a release switch and of a switch that was killed.", flush=True)
 
 
+def supervisor_json():
+    return json.loads((ROOT / "supervisor.json").read_text())
+
+
+def role_record(role):
+    """The PID record of a role, once its process is checked to be the one."""
+    record = json.loads((ROOT / f"{role}.pid").read_text())
+    fields = Path(f"/proc/{record['pid']}/stat").read_text().rsplit(")", 1)[1].split()
+    assert fields[19] == record["start"] and os.path.samefile(f"/proc/{record['pid']}/exe", record["exe"]), record
+    return record
+
+
+def process_state(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return None
+
+
+def check_control_upkeep(args, baseline, candidate, incompatible, failed, previous_daemon_is_back):
+    """A switch keeps the control copy, the unit file and releases/ in order.
+
+    A supervisor runs from <root>/control, as the unit runs it. The copy is
+    first made an earlier program's; a switch replaces it with this
+    program's, and the supervisor runs the new one as the same process
+    while the roles keep running.
+    """
+    control = ROOT / "control"
+    unit = ROOT / "units" / "ez-code-supervisor.service"
+    unit.parent.mkdir()
+    written = subprocess.run(
+        [CONTROL, "supervisor-unit", "--write", unit], capture_output=True, text=True, check=True
+    )
+    assert "daemon-reload" in written.stdout and unit.stat().st_mode & 0o777 == 0o644, written
+    text = unit.read_text()
+    assert f'"{control}/scripts/dev" supervise' in text
+    ours = control_marker(control)
+    names = sorted(ours["files"])
+    assert ours["files"] == {name: digest(REPO / name) for name in names}
+    earlier = ROOT / "earlier-program"
+    for name in names:
+        (earlier / name).parent.mkdir(parents=True, exist_ok=True)
+        (earlier / name).write_text((REPO / name).read_text())
+    with (earlier / "scripts/dev").open("a") as program:
+        program.write("# An earlier control program.\n")
+    first = write_control(ROOT, earlier, names, "earlier")
+    log_path = ROOT / "supervisor.log"
+    offset = log_path.stat().st_size if log_path.exists() else 0
+    log = log_path.open("ab")
+    supervisor = subprocess.Popen(
+        [control / "scripts/dev", "supervise"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True
+    )
+
+    def replaced():
+        with log_path.open("rb") as file:
+            file.seek(offset)
+            return file.read().decode().count("were replaced")
+
+    def following(marker):
+        report = supervisor_json()
+        return report.get("control") == marker["digest"] and report["pid"] == supervisor.pid and report["roles"] == {
+            "daemon": "running",
+            "gateway": "running",
+        }
+
+    try:
+        wait_until(lambda: following(first), timeout=60, message="The supervisor does not run from the earlier copy")
+        daemon = role_record("daemon")
+        newer = REPO / "scripts/dev"
+        # A copy being written, and one whose files are not those its marker
+        # names, are not run.
+        (control / "control.json").unlink()
+        (control / "scripts/dev").write_text(newer.read_text()[:4096])
+        supervisor_rounds()
+        assert following(first) and replaced() == 0, (supervisor_json(), replaced())
+        theirs = {name: digest(REPO / name) for name in names}
+        release_json = {"files": theirs, "digest": control_digest(theirs), "version": "development"}
+        (control / "control.json").write_text(json.dumps(release_json))
+        supervisor_rounds()
+        assert following(first) and replaced() == 0, (supervisor_json(), replaced())
+        assert write_control(ROOT, earlier, names, "earlier")["digest"] == first["digest"]
+
+        # A switch replaces the copy; the supervisor runs it as the same
+        # process, and the Daemon is the one it was.
+        out = command("activate", "gateway", candidate)
+        assert "Copied the control scripts" in out and "Rewrote" not in out and "not tracked" not in out, out
+        assert unit.read_text() == text, "a unit that is up to date was rewritten"
+        current = control_marker(control)
+        assert current and current["files"] == theirs and current["version"] == "development", current
+        gateway_record = role_record("gateway")
+        wait_until(lambda: following(current), timeout=60, message="The supervisor did not run the new control copy")
+        assert supervisor.poll() is None and replaced() == 1, replaced()
+        assert role_record("daemon") == daemon and role_record("gateway") == gateway_record
+        assert gateway_version(args.candidate) == gateway_record["pid"]
+
+        # The supervisor it now is still starts a role that was killed ...
+        os.kill(gateway_record["pid"], signal.SIGKILL)
+
+        def restarted():
+            record = json.loads((ROOT / "gateway.pid").read_text())
+            return record["pid"] != gateway_record["pid"] and Path(f"/proc/{record['pid']}").exists()
+
+        wait_until(restarted, timeout=60, message="The re-executed supervisor did not start the killed Gateway")
+        wait_until(lambda: following(current), timeout=60, message="The restarted Gateway is not reported running")
+        assert gateway_version(args.candidate) == role_record("gateway")["pid"]
+        # ... and leaves one the operator stopped alone.
+        stopped = role_record("gateway")
+        subprocess.run([CONTROL, "stop"], check=True)
+        supervisor_rounds()
+        report = supervisor_rounds()
+        assert report["roles"]["gateway"] == "stopped by the operator", report
+        # Started by the supervisor, the Gateway is its child: until it is
+        # reaped it is a zombie, which is ended all the same.
+        assert process_state(stopped["pid"]) in (None, "Z"), process_state(stopped["pid"])
+        assert json.loads((ROOT / "gateway.pid").read_text())["pid"] == stopped["pid"], "the supervisor started a stopped Gateway"
+        subprocess.run([CONTROL, "start"], check=True, stdout=subprocess.DEVNULL)
+        wait_until(lambda: following(current), timeout=60)
+        assert role_record("daemon") == daemon
+
+        # A rollback refreshes the copy as well (this program is not older
+        # than the copy or the releases: their labels have no order). A unit
+        # this program writes differently is rewritten, from the values it
+        # was written with, and systemd is left to the operator.
+        write_control(ROOT, earlier, names, "earlier")
+        wait_until(lambda: supervisor_json().get("control") == first["digest"], timeout=60)
+        assert replaced() == 2
+        unit.write_text(text.replace("RestartSec=5", "RestartSec=10"))
+        record = json.loads((control / "unit.json").read_text())
+        record["sha256"] = digest(unit)
+        (control / "unit.json").write_text(json.dumps(record))
+        out = command("rollback", "gateway")
+        assert "Copied the control scripts" in out and "systemctl --user daemon-reload" in out, out
+        assert unit.read_text() == text
+        wait_until(lambda: following(current), timeout=60, message="The supervisor did not follow the copy a rollback wrote")
+        assert replaced() == 3
+        # Changed by hand: left as it is.
+        unit.write_text(text + "# changed by hand\n")
+        out = command("activate", "gateway", candidate)
+        assert "changed after it was written" in out and "Copied" not in out, out
+        assert unit.read_text().endswith("# changed by hand\n")
+        # Not tracked: said so.
+        (control / "unit.json").unlink()
+        out = command("rollback", "gateway")
+        assert "not tracked" in out and "--write" in out, out
+        assert role_record("daemon") == daemon and replaced() == 3
+
+        # releases/: what was staged and is not selected goes, links and
+        # other files stay, and both roles can still roll back.
+        for artifact in (args.incompatible, args.failed):
+            command("stage", artifact)
+        outside = ROOT / "outside-releases"
+        (outside / "web").mkdir(parents=True)
+        (outside / "web" / "index.html").write_text("not a release")
+        (ROOT / "releases" / "linked").symlink_to(outside, target_is_directory=True)
+        (ROOT / "releases" / "stray.txt").write_text("not a release")
+        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        out = command("activate", "daemon", candidate)
+        assert f"Removed release directories no selection returns to: {failed}, {incompatible}" in out, out
+        assert sorted(item.name for item in (ROOT / "releases").iterdir()) == sorted([baseline, candidate, "linked", "stray.txt"])
+        assert (outside / "web" / "index.html").read_text() == "not a release"
+        assert_daemon_version(candidate)
+        wait_until(lambda: api("/ipc/update-readiness")["ready"], timeout=75)
+        command("rollback", "daemon")
+        previous_daemon_is_back()
+        command("rollback", "gateway")
+        assert gateway_version(args.candidate)
+        command("activate", "gateway", baseline)
+        assert gateway_version(args.baseline)
+        assert sorted(item.name for item in (ROOT / "releases").iterdir()) == sorted([baseline, candidate, "linked", "stray.txt"])
+        wait_until(lambda: following(current), timeout=60)
+        assert supervisor.poll() is None and replaced() == 3
+    finally:
+        supervisor.terminate()
+        supervisor.wait(timeout=30)
+        log.close()
+    # Ending the supervisor ends no role.
+    assert api("/ipc/health")["ok"] is True and role_record("gateway")
+    print(
+        "A switch refreshed the control copy and the tracked unit; a supervisor run from the copy took up the new "
+        "scripts as the same process, kept the roles, restarted a killed Gateway and respected a stop; "
+        "releases/ kept only what the roles can return to, and both roles rolled back.",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
@@ -615,7 +804,11 @@ def main():
             and gateway_version(args.baseline) == original_gateway
         )
 
-        command("activate", "gateway", candidate)
+        out = command("activate", "gateway", candidate)
+        # The first switch that succeeded removed what was staged and is
+        # neither role's current or previous release.
+        assert "Removed release directories" in out and f"{failed}, {incompatible}" in out, out
+        assert sorted(item.name for item in (ROOT / "releases").iterdir()) == sorted([baseline, candidate])
         assert gateway_version(args.candidate) != original_gateway
         confirm_browser_cookie(browser_cookie)
         assert pending_form()==original_form
@@ -669,6 +862,8 @@ def main():
         running_gateway = gateway_version(args.baseline)
         native_profiles = digest(ROOT / "providers.json")
 
+        # Removed by the switch above; staged again to rehearse a failure.
+        command("stage", args.failed)
         command("activate", "daemon", failed, fail="exited")
         assert sqlite_state() == schema
         assert_daemon_version(baseline)
@@ -842,6 +1037,9 @@ def main():
         print("A switch killed at each of its points was recovered by one command.", flush=True)
 
         check_supervisor_keeps_out(candidate, interrupt, previous_daemon_is_back)
+        check_control_upkeep(args, baseline, candidate, incompatible, failed, previous_daemon_is_back)
+        # That check switched the Gateway and left the baseline running.
+        running_gateway = gateway_version(args.baseline)
 
         command("activate", "daemon", candidate)
         after = new_session("2.4", project, "Keep newer Native session")

@@ -7,24 +7,26 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 )
 
 const releaseHoldEnv = "EZ_CODE_RELEASE_HOLD"
 
 type releaseAdmission struct {
-	gate      sync.RWMutex
+	gate      orderedRWMutex[updateGateLock]
 	holder    string
 	db        *sql.DB
 	watermark atomic.Int64
-	flushMu   sync.Mutex
+	flushMu   orderedMutex[watermarkLock]
 	persisted int64
+	// refused is told of every watermark write the store did not take, and
+	// unsaved of each request that was let through all the same.
+	refused func(error)
+	unsaved func(error)
 }
 
 func openReleaseAdmission(db *sql.DB) (*releaseAdmission, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS release_activity(id INTEGER PRIMARY KEY CHECK(id=1), watermark INTEGER NOT NULL);
- INSERT OR IGNORE INTO release_activity(id,watermark) VALUES(1,0)`)
+	_, err := db.Exec(`INSERT OR IGNORE INTO release_activity(id,watermark) VALUES(1,0)`)
 	if err != nil {
 		return nil, err
 	}
@@ -82,11 +84,24 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 		}
 		// Volatile workflow previews and high-frequency terminal I/O do not mutate
 		// SQLite state; keep the admission fence without a per-keystroke DB write.
-		if !volatileTerminalIO(next, r) {
+		// A copy of the store changes nothing in it either.
+		if !volatileTerminalIO(next, r) && !storeCopyRequest(next, r) {
 			a.watermark.Add(1)
 			if err := a.flushWatermark(r.Context()); err != nil {
-				http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
-				return
+				if a.refused != nil {
+					a.refused(err)
+				}
+				// A full or read-only store must not keep a user from
+				// stopping work. The request stays counted in memory, which
+				// is what an update compares while this Daemon runs, and is
+				// written with the next request the store accepts.
+				if !stopRequest(next, r) {
+					http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
+					return
+				}
+				if a.unsaved != nil {
+					a.unsaved(err)
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -114,7 +129,7 @@ func (a *releaseAdmission) enter(ctx context.Context) (release func(), err error
 		a.gate.RUnlock()
 		return nil, err
 	}
-	return a.gate.RUnlock, nil
+	return a.gate.RUnlocker(), nil
 }
 
 // held reports whether an update holds the Daemon right now. It changes
@@ -191,13 +206,35 @@ func a2aLookup(next http.Handler, r *http.Request) bool {
 	return pattern == "POST /a2a/{project}"
 }
 
-func volatileTerminalIO(next http.Handler, r *http.Request) bool {
+// routePattern is the pattern the Daemon's routes match this request to.
+func routePattern(next http.Handler, r *http.Request) string {
 	mux, ok := next.(*http.ServeMux)
 	if !ok {
-		return false
+		return ""
 	}
 	_, pattern := mux.Handler(r)
-	switch pattern {
+	return pattern
+}
+
+// stopRequest reports the requests that are admitted even when the activity
+// watermark cannot be written: interrupting a session, cancelling its Job,
+// answering a request a run waits on, stopping a Provider and closing a
+// terminal. Starting or restarting a Provider is not one of them.
+func stopRequest(next http.Handler, r *http.Request) bool {
+	switch routePattern(next, r) {
+	case "POST /api/sessions/{key}/interrupt",
+		"POST /api/sessions/{key}/jobs/{job}/cancel",
+		"POST /api/sessions/{key}/attention/{kind}/{id}",
+		"DELETE /api/workspaces/{workspace}/terminals/{terminal}":
+		return true
+	case "POST /api/providers/{id}/{action}":
+		return strings.HasSuffix(r.URL.Path, "/stop")
+	}
+	return false
+}
+
+func volatileTerminalIO(next http.Handler, r *http.Request) bool {
+	switch routePattern(next, r) {
 	case "POST /api/workspaces/{workspace}/terminals/{terminal}/input",
 		"POST /api/workspaces/{workspace}/terminals/{terminal}/resize",
 		"PUT /api/events/subscription":

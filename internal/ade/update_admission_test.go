@@ -16,6 +16,7 @@ func TestReleaseAdmissionDrainsAndPersistsWatermark(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	applyTestStoreSchema(t, db)
 	admission, err := openReleaseAdmission(db)
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +88,7 @@ func TestReleaseGitHubReadsDoNotConsumeRollbackWatermark(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	applyTestStoreSchema(t, db)
 	adm, err := openReleaseAdmission(db)
 	if err != nil {
 		t.Fatal(err)

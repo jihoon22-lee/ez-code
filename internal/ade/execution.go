@@ -95,6 +95,22 @@ func (t *executionTracker) advance(epoch string) bool {
 	return changed
 }
 
+// cut reports that the newest run seen for this session never ended in the
+// Daemon's sight: the Provider process it ran in was replaced (advance), and
+// nothing read since has said how it ended. A later run, or a later reading
+// of this one's outcome, ends that.
+func (t *executionTracker) cut() bool {
+	// Rows restored from the store are not in the order they were made in;
+	// the newest run is the one observed last (advance stamps the cut).
+	var newest *executionEntry
+	for i := range t.rows {
+		if row := &t.rows[i]; row.Kind == "run" && (newest == nil || row.Observed >= newest.Observed) {
+			newest = row
+		}
+	}
+	return newest != nil && newest.Status == "unknown" && newest.Source == "provider.epoch"
+}
+
 func (t *executionTracker) row(id string) *executionEntry {
 	for i := range t.rows {
 		if t.rows[i].ID == id {

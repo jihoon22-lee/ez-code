@@ -1,0 +1,377 @@
+package ade
+
+import "database/sql"
+
+// This file declares the store: every table, index and virtual table ez-code
+// keeps in projects.sqlite (the registry) and in gateway-sessions.sqlite (the
+// Gateway's browser sessions), and the order in which they are brought up.
+// No other file declares schema (TestOnlyTheStoreSchemaDeclaresSchema).
+//
+// The registry has two parts:
+//
+//   - the versioned part, which migrate() runs once, in one transaction, for
+//     a database whose PRAGMA user_version is below 6, and which then sets
+//     user_version to 6;
+//   - the additive part (registrySteps), which applyStoreSchema runs on every
+//     open after migrate(). Each step creates only what is missing, so it
+//     leaves user_version at 6: a v0.7.1 Daemon refuses anything higher, and
+//     a rollback to v0.8.1 or v0.7.1 must still open the file.
+//
+// The SQL text is kept as it was first written: SQLite stores it in
+// sqlite_master, and an ALTER TABLE ADD COLUMN appends its column text to the
+// stored CREATE statement. A column that was added by ALTER stays an ALTER
+// step after its CREATE, also for a new database, so that a new database
+// declares what an upgraded one does (testdata/store-schema.json).
+
+// ---------------------------------------------------------------------------
+// Registry, versioned part: run only by migrate() below user_version 6.
+
+// registry_host names the host the registry belongs to. migrate() runs this
+// before it reads user_version, on every open.
+const registryHostTable = "CREATE TABLE IF NOT EXISTS registry_host(id TEXT PRIMARY KEY)"
+
+// projects, workspaces and workspace_common, for a version 0 database whose
+// project rows migrateLegacyProjectRows moves into workspaces.
+const registryWorkspaceTables = `CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL);
+ CREATE TABLE workspaces(id TEXT PRIMARY KEY,project TEXT NOT NULL,directory TEXT UNIQUE NOT NULL,git_common TEXT NOT NULL,previous_project TEXT NOT NULL DEFAULT '');
+ CREATE INDEX workspace_common ON workspaces(git_common);`
+
+// workspaces.previous_project, for a version 1 database: version 1 used
+// identical workspace rows for migrated and new registrations.
+const registryWorkspacePreviousProject = "ALTER TABLE workspaces ADD COLUMN previous_project TEXT NOT NULL DEFAULT ''"
+
+// The project settings columns, below version 3. migrateProjectSettings then
+// numbers the existing projects.
+const registryProjectSettingsColumns = `
+ALTER TABLE projects ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1));
+ALTER TABLE projects ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0);
+ALTER TABLE projects ADD COLUMN default_provider TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN default_model TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN default_agent TEXT NOT NULL DEFAULT '';
+`
+
+// import_workspaces and import_sessions, below version 3.
+const registryImportTables = `
+CREATE TABLE IF NOT EXISTS import_workspaces(workspace TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS import_sessions(workspace TEXT NOT NULL,provider TEXT NOT NULL,native TEXT NOT NULL,PRIMARY KEY(workspace,provider,native));`
+
+// generated_surfaces and its indexes, below version 6.
+const registrySurfaceTables = `
+CREATE TABLE IF NOT EXISTS generated_surfaces (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL, native TEXT NOT NULL,
+  epoch TEXT NOT NULL, message TEXT NOT NULL, call_id TEXT NOT NULL,
+  created INTEGER NOT NULL, document TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS generated_surfaces_owner
+  ON generated_surfaces(project,workspace,provider,native,created,id);
+CREATE UNIQUE INDEX IF NOT EXISTS generated_surfaces_call
+  ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id<>'';
+`
+
+// session_plans, below version 6.
+const registryPlanTable = `CREATE TABLE IF NOT EXISTS session_plans (
+project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL,
+revision INTEGER NOT NULL, items TEXT NOT NULL, PRIMARY KEY(project,workspace,session))`
+
+// managed_worktrees and managed_source, below version 6. verified_source is
+// an additive step (registrySteps).
+const registryManagedWorktrees = `CREATE TABLE IF NOT EXISTS managed_worktrees (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '',
+    base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL,
+    status TEXT NOT NULL, commit_oid TEXT NOT NULL DEFAULT ''
+    ); CREATE INDEX IF NOT EXISTS managed_source ON managed_worktrees(source)`
+
+// ---------------------------------------------------------------------------
+// Registry, additive part: run by applyStoreSchema on every open.
+
+// A storeStep is one Exec. With column set it runs only when table has no
+// column of that name. With run set it is a step that is more than one
+// statement: it brings up a table together with the rows that say what state
+// the table is in.
+type storeStep struct {
+	stmt          string
+	table, column string
+	run           func(*sql.DB) error
+	// bestEffort steps had their error ignored when they were written, and
+	// still have.
+	bestEffort bool
+}
+
+// registrySteps is the additive part of the registry, in the order it has
+// always been brought up: first what openProjects added, then what the Daemon
+// start added, then the Provider cache.
+var registrySteps = []storeStep{
+	// v0.6.1: a named worktree may store its child branch in ref. Existing
+	// databases and rows created by an older Daemon keep the default zero.
+	{table: "managed_worktrees", column: "verified_source", stmt: "ALTER TABLE managed_worktrees ADD COLUMN verified_source INTEGER NOT NULL DEFAULT 0"},
+
+	// The prompt queue; v0.7.1 neither knows nor reads it.
+	{stmt: `CREATE TABLE IF NOT EXISTS prompt_queue(id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, epoch TEXT NOT NULL, generation TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL);
+	CREATE INDEX IF NOT EXISTS ix_prompt_queue_session ON prompt_queue(session,position);`},
+
+	// Prompt schedules; v0.7.1 neither knows nor reads them.
+	{stmt: `CREATE TABLE IF NOT EXISTS prompt_schedules(id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL,
+		session TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, repeat TEXT NOT NULL, days INTEGER NOT NULL DEFAULT 0,
+		minute INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, next INTEGER NOT NULL DEFAULT 0,
+		created INTEGER NOT NULL, updated INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '',
+		last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '')`},
+
+	// A2A tokens, one per Project. A Project unregistered by a release that
+	// does not know the table leaves its row behind; initA2ATokens prunes it.
+	{stmt: `CREATE TABLE IF NOT EXISTS a2a_tokens(project TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created INTEGER NOT NULL)`},
+
+	// Lookup indexes for workspaces and managed worktrees.
+	{bestEffort: true, stmt: `
+		CREATE INDEX IF NOT EXISTS idx_workspaces_project ON workspaces(project);
+		CREATE INDEX IF NOT EXISTS idx_managed_worktrees_child ON managed_worktrees(child);
+	`},
+
+	// Sessions opened as read-only reviews.
+	{stmt: `CREATE TABLE IF NOT EXISTS read_only_reviews(project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL PRIMARY KEY)`},
+
+	// Archived sessions.
+	{stmt: "CREATE TABLE IF NOT EXISTS session_archives(project TEXT NOT NULL,workspace TEXT NOT NULL,session TEXT NOT NULL, PRIMARY KEY(project,workspace,session))"},
+
+	// What a prompt request became at the Native API.
+	{stmt: `CREATE TABLE IF NOT EXISTS prompt_receipts(
+		request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL,
+		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')));
+		CREATE INDEX IF NOT EXISTS idx_prompt_receipts_binding_status ON prompt_receipts(binding, status)`},
+	// v0.9.0: when the receipt was written, which is what lets a settled one
+	// be dropped once no client can still ask about it (pruneReceipts). An
+	// earlier version writes rows without the column and so leaves it 0.
+	{table: "prompt_receipts", column: "created", stmt: "ALTER TABLE prompt_receipts ADD COLUMN created INTEGER NOT NULL DEFAULT 0"},
+
+	// Checkpoints, the turns that could not take one, and the restores that
+	// failed.
+	{stmt: `
+		CREATE TABLE IF NOT EXISTS session_checkpoints (
+			id TEXT PRIMARY KEY,
+			session TEXT NOT NULL,
+			project TEXT NOT NULL,
+			workspace TEXT NOT NULL,
+			message_id TEXT NOT NULL DEFAULT '',
+			label TEXT NOT NULL DEFAULT '',
+			tree_oid TEXT NOT NULL,
+			created INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_session_checkpoints_session ON session_checkpoints(session, created);
+		CREATE TABLE IF NOT EXISTS checkpoint_failures (
+			id TEXT PRIMARY KEY,
+			session TEXT NOT NULL,
+			project TEXT NOT NULL,
+			workspace TEXT NOT NULL,
+			message_id TEXT NOT NULL DEFAULT '',
+			label TEXT NOT NULL DEFAULT '',
+			reason TEXT NOT NULL,
+			created INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_checkpoint_failures_session ON checkpoint_failures(session, created);
+		CREATE TABLE IF NOT EXISTS checkpoint_restore_failures (
+			session TEXT PRIMARY KEY,
+			project TEXT NOT NULL,
+			workspace TEXT NOT NULL,
+			checkpoint TEXT NOT NULL,
+			undo TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			created INTEGER NOT NULL
+		);
+	`},
+	// v0.8.0: a checkpoint tree that holds the files as they are, not as a
+	// Git filter made them. An earlier version writes rows without the
+	// column and so leaves it 0.
+	{table: "session_checkpoints", column: "unfiltered", stmt: "ALTER TABLE session_checkpoints ADD COLUMN unfiltered INTEGER NOT NULL DEFAULT 0"},
+
+	// The message search index, which every SQLite build has (and which a
+	// rollback to v0.5.0 still reads), the state of the FTS5 terms, and how
+	// far each session has been read. The seed row of message_search_backend
+	// belongs here: the next step reads it.
+	{stmt: `
+		CREATE TABLE IF NOT EXISTS session_messages_index (
+			session TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			project TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			role TEXT NOT NULL DEFAULT '',
+			body TEXT NOT NULL DEFAULT '',
+			updated INTEGER NOT NULL,
+			PRIMARY KEY (session, message_id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_session_messages_updated ON session_messages_index(updated DESC);
+		CREATE TABLE IF NOT EXISTS message_search_backend(
+			id INTEGER PRIMARY KEY CHECK(id=1), terms_current INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT OR IGNORE INTO message_search_backend(id) VALUES(1);
+		CREATE TABLE IF NOT EXISTS message_index_progress(
+			session TEXT PRIMARY KEY, owner TEXT NOT NULL, updated INTEGER NOT NULL,
+			cursor TEXT NOT NULL, anchor TEXT NOT NULL, newest TEXT NOT NULL,
+			stop_at TEXT NOT NULL, complete INTEGER NOT NULL
+		);
+	`},
+	// The FTS5 terms, when this build has the module.
+	{run: applyMessageSearchTerms},
+
+	// The usage ledger and how far each session has been read.
+	{stmt: `
+		CREATE TABLE IF NOT EXISTS usage_ledger(
+			session TEXT NOT NULL, message_id TEXT NOT NULL,
+			project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL,
+			native TEXT NOT NULL, parent_native TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '', variant TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '',
+			created INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0,
+			input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+			reasoning INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
+			cache_write INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
+			PRIMARY KEY(session, message_id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_usage_ledger_created ON usage_ledger(created);
+		CREATE INDEX IF NOT EXISTS idx_usage_ledger_project_created ON usage_ledger(project, created);
+		CREATE INDEX IF NOT EXISTS idx_usage_ledger_session_created ON usage_ledger(session, created);
+		CREATE TABLE IF NOT EXISTS usage_sessions(
+			session TEXT PRIMARY KEY,
+			project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL,
+			native TEXT NOT NULL, parent_native TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
+			owner TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0,
+			cursor TEXT NOT NULL DEFAULT '', anchor TEXT NOT NULL DEFAULT '',
+			newest TEXT NOT NULL DEFAULT '', stop_at TEXT NOT NULL DEFAULT '',
+			complete INTEGER NOT NULL DEFAULT 0, ingested INTEGER NOT NULL DEFAULT 0,
+			fork_known INTEGER NOT NULL DEFAULT 0, fork_of TEXT NOT NULL DEFAULT '', fork_at INTEGER NOT NULL DEFAULT 0
+		);
+	`},
+	// Development databases created before the fork columns existed.
+	{table: "usage_sessions", column: "fork_known", stmt: "ALTER TABLE usage_sessions ADD COLUMN fork_known INTEGER NOT NULL DEFAULT 0"},
+	{table: "usage_sessions", column: "fork_of", stmt: "ALTER TABLE usage_sessions ADD COLUMN fork_of TEXT NOT NULL DEFAULT ''"},
+	{table: "usage_sessions", column: "fork_at", stmt: "ALTER TABLE usage_sessions ADD COLUMN fork_at INTEGER NOT NULL DEFAULT 0"},
+	// v0.8.0: the user message a response answers, which names its turn in
+	// exported traces; and an index for the exporter's "completed since".
+	{table: "usage_ledger", column: "parent_message", stmt: "ALTER TABLE usage_ledger ADD COLUMN parent_message TEXT NOT NULL DEFAULT ''"},
+	{stmt: "CREATE INDEX IF NOT EXISTS idx_usage_ledger_completed ON usage_ledger(completed)"},
+
+	// usage_export: chat spans sent. usage_turn_export: turn spans sent.
+	// usage_tool_export: tool calls that ended while the export was on; a row
+	// with exported=0 is still to be sent. All are additive tables v0.7.1
+	// does not read.
+	{stmt: `CREATE TABLE IF NOT EXISTS usage_export(
+		session TEXT NOT NULL, message_id TEXT NOT NULL, exported INTEGER NOT NULL,
+		accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, message_id));
+	CREATE TABLE IF NOT EXISTS usage_turn_export(
+		session TEXT NOT NULL, turn TEXT NOT NULL, exported INTEGER NOT NULL,
+		accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, turn));
+	CREATE TABLE IF NOT EXISTS usage_tool_export(
+		session TEXT NOT NULL, call_id TEXT NOT NULL, message_id TEXT NOT NULL,
+		name TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL,
+		exported INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(session, call_id));
+	CREATE INDEX IF NOT EXISTS idx_usage_tool_export_queue ON usage_tool_export(exported, ended);`},
+
+	// Push devices and the markers of notifications already sent.
+	{stmt: `CREATE TABLE IF NOT EXISTS push_devices(
+			id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+			label TEXT NOT NULL DEFAULT '', events TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+			last_success INTEGER NOT NULL DEFAULT 0, last_failure INTEGER NOT NULL DEFAULT 0,
+			failure_status INTEGER NOT NULL DEFAULT 0, failure TEXT NOT NULL DEFAULT '')`},
+	{stmt: `CREATE TABLE IF NOT EXISTS push_sent(marker TEXT PRIMARY KEY, at INTEGER NOT NULL)`},
+
+	// The release watermark an update and a rollback compare; its one row is
+	// seeded by openReleaseAdmission.
+	{stmt: `CREATE TABLE IF NOT EXISTS release_activity(id INTEGER PRIMARY KEY CHECK(id=1), watermark INTEGER NOT NULL)`},
+
+	// The Provider cache. The Native conversation remains in OpenCode; only
+	// the user's intent and the last observed session summaries are needed
+	// to present a stopped profile.
+	{stmt: `CREATE TABLE IF NOT EXISTS provider_intent(
+ id TEXT NOT NULL, profile TEXT NOT NULL, stopped INTEGER NOT NULL, PRIMARY KEY(id,profile));
+ CREATE TABLE IF NOT EXISTS provider_summary(
+ id TEXT NOT NULL, profile TEXT NOT NULL, observed INTEGER NOT NULL, sessions BLOB NOT NULL, PRIMARY KEY(id,profile));
+ CREATE TABLE IF NOT EXISTS execution_summary(
+ id TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, items BLOB NOT NULL,
+ PRIMARY KEY(id,profile,session));
+ CREATE TABLE IF NOT EXISTS attention_delivery (
+ provider TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL,
+ request TEXT NOT NULL, PRIMARY KEY(provider,profile,session,kind,request));`},
+}
+
+// applyMessageSearchTerms brings up the FTS5 terms of the message search.
+// A build without the module marks the terms stale, so that a later build
+// with it rebuilds them once; a build with it creates the virtual table and,
+// when the terms are stale (a new database, or one an untagged or previous
+// release wrote), fills it from session_messages_index in the same
+// transaction.
+func applyMessageSearchTerms(db *sql.DB) error {
+	var fts bool
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&fts); err != nil {
+		return err
+	}
+	if !fts {
+		_, err := db.Exec("UPDATE message_search_backend SET terms_current=0 WHERE id=1 AND terms_current<>0")
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("CREATE VIRTUAL TABLE IF NOT EXISTS message_search_terms USING fts5(title,body,tokenize='unicode61')"); err != nil {
+		return err
+	}
+	var current bool
+	if err = tx.QueryRow("SELECT terms_current FROM message_search_backend WHERE id=1").Scan(&current); err != nil {
+		return err
+	}
+	if !current {
+		// Both tables use the same rowid for indexed lookups and replacements.
+		if _, err = tx.Exec(`DELETE FROM message_search_terms;
+			INSERT INTO message_search_terms(rowid,title,body) SELECT rowid,title,body FROM session_messages_index;
+			UPDATE message_search_backend SET terms_current=1 WHERE id=1`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// applyStoreSchema brings a registry database that migrate() has brought to
+// user_version 6 up to the current schema. It does not change user_version.
+func applyStoreSchema(db *sql.DB) error {
+	return applyStoreSteps(db, registrySteps)
+}
+
+// ---------------------------------------------------------------------------
+// Gateway: gateway-sessions.sqlite, which only the Gateway opens.
+
+var gatewaySteps = []storeStep{
+	// The browser sessions the Gateway issued.
+	{stmt: `CREATE TABLE IF NOT EXISTS browser_sessions(
+		id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+		created INTEGER NOT NULL, expires INTEGER NOT NULL, legacy INTEGER NOT NULL)`},
+}
+
+// applyGatewaySchema brings the Gateway's database up to the current schema.
+func applyGatewaySchema(db *sql.DB) error {
+	return applyStoreSteps(db, gatewaySteps)
+}
+
+func applyStoreSteps(db *sql.DB, steps []storeStep) error {
+	for _, step := range steps {
+		if step.run != nil {
+			if err := step.run(db); err != nil {
+				return err
+			}
+			continue
+		}
+		if step.column != "" {
+			var exists bool
+			if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)", step.table, step.column).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+		}
+		if _, err := db.Exec(step.stmt); err != nil && !step.bestEffort {
+			return err
+		}
+	}
+	return nil
+}

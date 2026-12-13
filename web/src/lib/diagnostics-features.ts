@@ -20,3 +20,10 @@ export function hasTelemetry(features: readonly string[]): boolean {
 export function hasTelemetrySpans(features: readonly string[]): boolean {
   return features.includes(TELEMETRY_SPANS_FEATURE);
 }
+
+/** The `store` part of GET /api/diagnostics and the backup requests under /api/diagnostics/store. */
+export const STORE_STATUS_FEATURE = "store-status-v1";
+
+export function hasStoreStatus(features: readonly string[]): boolean {
+  return features.includes(STORE_STATUS_FEATURE);
+}

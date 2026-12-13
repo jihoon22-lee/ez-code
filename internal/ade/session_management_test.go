@@ -14,6 +14,7 @@ func TestArchiveRestoresOnlyTheSameWorkspaceAndSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		applyTestStoreSchema(t, db)
 		s := newState()
 		s.registry = &projectRegistry{db: db}
 		if err := s.loadArchives(); err != nil {

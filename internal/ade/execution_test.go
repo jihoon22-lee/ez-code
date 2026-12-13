@@ -1,6 +1,9 @@
 package ade
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestExecutionV2ProjectedRecovery(t *testing.T) {
 	p := &Provider{Config: Config{Protocol: "v2"}, epoch: "one"}
@@ -114,5 +117,39 @@ func TestExecutionV2RestoreKeepsProjectedIdentity(t *testing.T) {
 	if got := restored.items(); len(got) != 1 || got[0].ID != "run:start" || got[0].Epoch != "old" ||
 		got[0].Status != "interrupted" || got[0].Started != 1000 {
 		t.Fatalf("restore created a duplicate or changed prior observation: %+v", got)
+	}
+}
+
+// A run whose Provider process was replaced while it ran is the session's
+// newest run until another one starts, also after the rows were stored and
+// read back by a new Daemon.
+func TestARunCutWithItsProviderProcessIsRecognised(t *testing.T) {
+	p := &Provider{Config: Config{Protocol: "v2"}, epoch: "one"}
+	var tracker executionTracker
+	tracker.reconcile(p, Session{Status: "running"})
+	tracker.finishRun(tracker.current, "succeeded", "sse.session.execution.succeeded", time.Now().UnixMilli())
+	tracker.reconcile(p, Session{Status: "running"})
+	if len(tracker.rows) != 2 || tracker.cut() {
+		t.Fatalf("a run under way reads as cut: %+v", tracker.items())
+	}
+	var restored executionTracker
+	restored.restore(tracker.items())
+	time.Sleep(2 * time.Millisecond)
+	if !restored.advance("two") || !restored.cut() {
+		t.Fatalf("the run of the replaced process is not the cut one: %+v", restored.items())
+	}
+	p.epoch = "two"
+	restored.reconcile(p, Session{Status: "running"})
+	if restored.cut() {
+		t.Fatalf("a later run did not end it: %+v", restored.items())
+	}
+
+	var finished executionTracker
+	p.epoch = "one"
+	finished.reconcile(p, Session{Status: "running"})
+	finished.finishRun(finished.current, "succeeded", "sse.session.execution.succeeded", time.Now().UnixMilli())
+	finished.advance("two")
+	if finished.cut() {
+		t.Fatalf("a run that had ended reads as cut: %+v", finished.items())
 	}
 }

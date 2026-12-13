@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { distributionNotice, treatAsChoices, versionWith } from "../../lib/provider-distribution";
+import { lifecycleToast } from "../../lib/provider-lifecycle";
 import { autoRestartNotice, autoRestartWaiting } from "../../lib/provider-restart";
 import type { Provider } from "../../lib/types";
 import { cn, formatRelativeTime } from "../../lib/utils";
@@ -89,11 +90,12 @@ export function ProviderManagerView() {
   async function lifecycleAction(p: Provider, action: "start" | "restart" | "stop", confirmation?: string) {
     setBusyId(p.id);
     try {
-      await api(`/api/providers/${encodeURIComponent(p.id)}/${action}`, {
+      const answer = await api(`/api/providers/${encodeURIComponent(p.id)}/${action}`, {
         method: "POST",
         body: { epoch: p.epoch, confirmation: confirmation ?? "" },
       });
-      toast(`${p.name} ${action === "start" ? "시작" : action === "restart" ? "재시작" : "종료"} 완료`, "success");
+      const done = lifecycleToast(p.name, action, answer);
+      toast(done.title, done.kind, done.detail);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.payload && typeof err.payload === "object" && "confirmation" in err.payload) {
         const payload = err.payload as {

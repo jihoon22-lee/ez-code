@@ -30,6 +30,7 @@ describe("export requests", () => {
     expect(formatBytes(4300)).toBe("4.2KB");
     expect(formatBytes(40_000)).toBe("39KB");
     expect(formatBytes(3 * 1024 * 1024 + 200_000)).toBe("3.2MB");
+    expect(formatBytes(48 * 1024 ** 3 + 300 * 1024 ** 2)).toBe("48.3GB");
   });
 
   test("feedback names what was copied, the format and the size", () => {

@@ -15,13 +15,13 @@ import (
 	"unicode"
 )
 
+// migrateProjectSettings adds the project settings columns and numbers the
+// existing projects in the order they used to be listed.
 func migrateProjectSettings(tx *sql.Tx) error {
+	if _, err := tx.Exec(registryProjectSettingsColumns); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`
-ALTER TABLE projects ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1));
-ALTER TABLE projects ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0);
-ALTER TABLE projects ADD COLUMN default_provider TEXT NOT NULL DEFAULT '';
-ALTER TABLE projects ADD COLUMN default_model TEXT NOT NULL DEFAULT '';
-ALTER TABLE projects ADD COLUMN default_agent TEXT NOT NULL DEFAULT '';
 WITH old_order AS (SELECT id, ROW_NUMBER() OVER (ORDER BY name,directory,id)-1 AS position FROM projects)
 UPDATE projects SET sort_order=(SELECT position FROM old_order WHERE old_order.id=projects.id);
 `)

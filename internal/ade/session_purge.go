@@ -46,6 +46,12 @@ var keptSessionTables = map[string]string{
 	// reportable after the session is deleted (see usage_query.go).
 	"usage_ledger":   "accounting record",
 	"usage_sessions": "accounting record",
+	// What the usage export has sent, and the tool calls it has still to
+	// send. They go with the ledger rows they describe: without the sent
+	// marks the exporter would send a kept row again.
+	"usage_export":      "sent marks of kept ledger rows",
+	"usage_turn_export": "sent marks of kept ledger rows",
+	"usage_tool_export": "tool calls of kept ledger rows, sent or still to send",
 	// A schedule is the user's own setting. One whose session is gone turns
 	// itself off with the reason on its next run, where the user sees it and
 	// deletes or retargets it (see scheduler.target).
@@ -124,7 +130,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 		if table.name == "session_messages_index" {
 			// The full-text table shares rowids with the index. Without the
 			// FTS5 module it cannot be written; the next start with the
-			// module rebuilds it from the index (initMessageSearchIndex).
+			// module rebuilds it from the index (applyMessageSearchTerms).
 			var terms bool
 			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_search_terms')
 				AND EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&terms); err != nil {

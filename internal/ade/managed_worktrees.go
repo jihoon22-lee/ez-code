@@ -2,7 +2,6 @@ package ade
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log"
 	"net/http"
@@ -15,26 +14,6 @@ import (
 type worktreeService struct {
 	state *State
 	mu    sync.Mutex
-}
-
-func initManagedWorktrees(tx *sql.Tx) error {
-	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS managed_worktrees (
-    id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '',
-    base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL,
-    status TEXT NOT NULL, commit_oid TEXT NOT NULL DEFAULT ''
-    ); CREATE INDEX IF NOT EXISTS managed_source ON managed_worktrees(source)`)
-	return err
-}
-
-// A v0.6.1 named worktree may store its child branch in ref. Existing
-// databases and rows created by an older daemon retain the default zero.
-func ensureWorktreeSourceFlag(db *sql.DB) error {
-	var exists bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('managed_worktrees') WHERE name='verified_source')").Scan(&exists); err != nil || exists {
-		return err
-	}
-	_, err := db.Exec("ALTER TABLE managed_worktrees ADD COLUMN verified_source INTEGER NOT NULL DEFAULT 0")
-	return err
 }
 
 func managedDir(id string, archived bool) string {

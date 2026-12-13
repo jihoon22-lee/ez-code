@@ -57,9 +57,6 @@ const (
 var a2aAbsentHash = hex.EncodeToString(make([]byte, sha256.Size))
 
 func initA2ATokens(db *sql.DB) error {
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS a2a_tokens(project TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created INTEGER NOT NULL)`); err != nil {
-		return err
-	}
 	// A Project unregistered by a release that does not know this table
 	// (a rollback to v0.7.1) leaves its row behind.
 	_, err := db.Exec(`DELETE FROM a2a_tokens WHERE project NOT IN (SELECT id FROM projects)`)

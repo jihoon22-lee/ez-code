@@ -47,6 +47,22 @@ jobs:
       # no FTS5, which is what a plain `go build` gives.
       - name: Run the suite without FTS5
         run: go vet ./... && go test ./...
+      # The lockcheck build stops at the first lock waited for against the
+      # order written in internal/ade/lock_order.go, on whatever paths the
+      # tests take.
+      - name: Run the suite with the lock order checked
+        run: go vet -tags "sqlite_fts5 lockcheck" ./... && go test -tags "sqlite_fts5 lockcheck" ./internal/ade
+      # The stop requests against a registry on a filesystem with no room
+      # left. The test fills the filesystem it is given, so it gets a small
+      # one of its own; the grep fails the step if the test was skipped.
+      - name: Stop requests on a full disk
+        run: |
+          full="$RUNNER_TEMP/full-disk"
+          mkdir -p "$full"
+          sudo mount -t tmpfs -o "size=4m,uid=$(id -u),gid=$(id -g),mode=700" tmpfs "$full"
+          EZ_CODE_TEST_FULL_DISK="$full" go test -tags sqlite_fts5 ./internal/ade -run '^TestStoppingWorksOnAFullDisk$' -count=1 -v > "$RUNNER_TEMP/full-disk.log" 2>&1 || { cat "$RUNNER_TEMP/full-disk.log"; exit 1; }
+          grep -- '--- PASS: TestStoppingWorksOnAFullDisk' "$RUNNER_TEMP/full-disk.log"
+          sudo umount "$full"
 
   native:
     name: Native providers (${{ matrix.shard }})

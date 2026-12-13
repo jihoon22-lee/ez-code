@@ -57,55 +57,6 @@ type SessionCheckpoint struct {
 	Unfiltered bool `json:"-"`
 }
 
-func initCheckpoints(db *sql.DB) error {
-	if db == nil {
-		return nil
-	}
-	_, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS session_checkpoints (
-			id TEXT PRIMARY KEY,
-			session TEXT NOT NULL,
-			project TEXT NOT NULL,
-			workspace TEXT NOT NULL,
-			message_id TEXT NOT NULL DEFAULT '',
-			label TEXT NOT NULL DEFAULT '',
-			tree_oid TEXT NOT NULL,
-			created INTEGER NOT NULL
-		);
-		CREATE INDEX IF NOT EXISTS idx_session_checkpoints_session ON session_checkpoints(session, created);
-		CREATE TABLE IF NOT EXISTS checkpoint_failures (
-			id TEXT PRIMARY KEY,
-			session TEXT NOT NULL,
-			project TEXT NOT NULL,
-			workspace TEXT NOT NULL,
-			message_id TEXT NOT NULL DEFAULT '',
-			label TEXT NOT NULL DEFAULT '',
-			reason TEXT NOT NULL,
-			created INTEGER NOT NULL
-		);
-		CREATE INDEX IF NOT EXISTS idx_checkpoint_failures_session ON checkpoint_failures(session, created);
-		CREATE TABLE IF NOT EXISTS checkpoint_restore_failures (
-			session TEXT PRIMARY KEY,
-			project TEXT NOT NULL,
-			workspace TEXT NOT NULL,
-			checkpoint TEXT NOT NULL,
-			undo TEXT NOT NULL,
-			reason TEXT NOT NULL,
-			created INTEGER NOT NULL
-		);
-	`)
-	if err != nil {
-		return err
-	}
-	// An earlier version writes rows without the column and so leaves it 0.
-	var exists bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_checkpoints') WHERE name='unfiltered')").Scan(&exists); err != nil || exists {
-		return err
-	}
-	_, err = db.Exec("ALTER TABLE session_checkpoints ADD COLUMN unfiltered INTEGER NOT NULL DEFAULT 0")
-	return err
-}
-
 func newCheckpointID() string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])

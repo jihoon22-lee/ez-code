@@ -61,6 +61,7 @@ func testAdmission(t *testing.T) *releaseAdmission {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	applyTestStoreSchema(t, db)
 	admission, err := openReleaseAdmission(db)
 	if err != nil {
 		t.Fatal(err)

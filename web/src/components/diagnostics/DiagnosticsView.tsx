@@ -20,7 +20,9 @@ import {
   type DiagnosticsProvider,
   type LevelFilter,
 } from "../../lib/diagnostics";
-import { hasDiagnostics, hasTelemetry, hasTelemetrySpans } from "../../lib/diagnostics-features";
+import { hasDiagnostics, hasStoreStatus, hasTelemetry, hasTelemetrySpans } from "../../lib/diagnostics-features";
+import { distributionNotice } from "../../lib/provider-distribution";
+import type { Provider } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { useUI } from "../../store/ui-store";
@@ -29,6 +31,7 @@ import { useElementWidth } from "../../ui/charts/use-width";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { Segmented } from "../usage/controls";
 import { Field, Section, toneOfLevel, toneOfLifecycle, Until, When } from "./parts";
+import { StoreSection } from "./StoreSection";
 import { TelemetrySection } from "./TelemetrySection";
 import { diagnosticsLoader, useDiagnostics, useNow } from "./use-diagnostics";
 
@@ -121,6 +124,7 @@ export function DiagnosticsView() {
             <CrashesSection crashes={data.crashes ?? []} now={daemonClock} />
           </div>
         </div>
+        {hasStoreStatus(features) && data.store && <StoreSection store={data.store} now={daemonClock} onMade={retry} />}
         {hasTelemetry(features) && <TelemetrySection status={data.telemetry} now={daemonClock} spans={hasTelemetrySpans(features)} onSaved={retry} />}
       </div>
     );
@@ -306,6 +310,22 @@ function HealthDots({ health, stopped }: { health?: DiagnosticsHealth; stopped: 
   );
 }
 
+/** What the Provider manager says about the binary, from the diagnostics answer. */
+function Distribution({ provider, className }: { provider: DiagnosticsProvider; className?: string }) {
+  const notice = distributionNotice({
+    version: provider.version ?? "",
+    // Only "running" changes the wording; anything else reads as not running.
+    lifecycle: (provider.lifecycle ?? "stopped") as Provider["lifecycle"],
+    distribution: provider.distribution,
+  });
+  if (!notice) return null;
+  return (
+    <span className={cn(notice.tone === "warn" ? "text-warning" : "text-dim", className)} title={notice.detail}>
+      {notice.label}
+    </span>
+  );
+}
+
 /** The table's least width (its min-w class); narrower content shows cards instead of scrolling sideways. */
 const PROVIDER_TABLE_MIN = 760;
 
@@ -348,7 +368,10 @@ function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; n
               <th scope="row" className="py-2 pr-3 text-left font-mono font-medium text-text break-all">
                 {p.id}
               </th>
-              <td className="py-2 pr-3 font-mono text-dim">{p.version || "—"}</td>
+              <td className="py-2 pr-3">
+                <div className="font-mono text-dim">{p.version || "—"}</div>
+                <Distribution provider={p} className="block text-[11.5px]" />
+              </td>
               <td className="py-2 pr-3">
                 <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
               </td>
@@ -393,6 +416,11 @@ function ProviderCards({ providers, now }: { providers: DiagnosticsProvider[]; n
             ) : null}
             <Field label="마지막 응답">{p.lastSeen ? <When at={p.lastSeen} now={now} /> : "—"}</Field>
             <Field label="모델 목록">{catalogLabel(p.catalogState)}</Field>
+            {p.distribution && (
+              <Field label="배포 확인">
+                <Distribution provider={p} />
+              </Field>
+            )}
           </dl>
         </li>
       ))}

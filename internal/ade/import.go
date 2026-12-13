@@ -25,13 +25,6 @@ type importState struct {
 	cursor  cipher.AEAD
 }
 
-func initImportTables(tx *sql.Tx) error {
-	_, err := tx.Exec(`
-CREATE TABLE IF NOT EXISTS import_workspaces(workspace TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS import_sessions(workspace TEXT NOT NULL,provider TEXT NOT NULL,native TEXT NOT NULL,PRIMARY KEY(workspace,provider,native));`)
-	return err
-}
-
 func unlinkImportWorkspace(tx *sql.Tx, workspaceID string) error {
 	if _, err := tx.Exec("DELETE FROM import_sessions WHERE workspace=?", workspaceID); err != nil {
 		return err

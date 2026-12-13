@@ -32,6 +32,15 @@ type promptReceipt struct {
 
 var errSteerIdle = errors.New("실행이 끝났습니다. 일반 메시지로 보내세요.")
 var errPromptConflict = errors.New("다른 세션 또는 메시지에 사용된 전송 ID입니다.")
+
+// errSessionRunning refuses a plain prompt sent to a session whose run is
+// under way. Native places such a prompt inside that turn; ez-code's ways to
+// say something during a run are the queue and an immediate instruction.
+var errSessionRunning = errors.New("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.")
+
+// errDispatchInFlight refuses a prompt for an idle session that another
+// prompt is on its way to (see reserveDispatch).
+var errDispatchInFlight = errors.New("이 세션에 먼저 보낸 요청을 전달하는 중입니다. 실행이 시작된 뒤 다시 보내세요.")
 var (
 	errHandoffScope     = errors.New("Native scope could not be verified")
 	errHandoffRejected  = errors.New("Native rejected the request")
@@ -78,14 +87,6 @@ func handoffWriteError(err error) error {
 	}
 }
 
-func initPromptReceipts(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_receipts(
-		request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL,
-		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')));
-		CREATE INDEX IF NOT EXISTS idx_prompt_receipts_binding_status ON prompt_receipts(binding, status)`)
-	return err
-}
-
 func validPromptID(id string) bool {
 	if len(id) != 32 || id != strings.ToLower(id) {
 		return false
@@ -124,17 +125,24 @@ func findPromptReceipt(ctx context.Context, db *sql.DB, id, binding string) (pro
 // under a new ID or queues it. The reservation uses the same atomic INSERT as
 // submitNativePrompt, so exactly one of them owns the ID: either the fence
 // ("abandoned") or the original prompt, whose receipt is returned unchanged.
+// A prompt refused before it was sent takes its row back (errDispatchInFlight);
+// a fence that met that row finds it gone and writes its own.
 func (s *State) abandonPromptReceipt(ctx context.Context, p *Provider, row Session, id string) (promptReceipt, error) {
 	db := s.registry.db
 	binding, err := promptBinding(p, row.Native)
 	if err != nil {
 		return promptReceipt{}, err
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'rejected') ON CONFLICT(request_id) DO NOTHING`,
-		id, binding, abandonedBodyHash, "abandoned_"+id); err != nil {
-		return promptReceipt{}, err
+	var rec promptReceipt
+	for range 3 {
+		if _, err = db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created) VALUES(?,?,?,?,'rejected',?) ON CONFLICT(request_id) DO NOTHING`,
+			id, binding, abandonedBodyHash, "abandoned_"+id, time.Now().UnixMilli()); err != nil {
+			return promptReceipt{}, err
+		}
+		if rec, err = findPromptReceipt(ctx, db, id, binding); !errors.Is(err, sql.ErrNoRows) {
+			break
+		}
 	}
-	rec, err := findPromptReceipt(ctx, db, id, binding)
 	if err != nil {
 		return rec, err
 	}
@@ -167,6 +175,29 @@ func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http
 		}
 		writeJSON(w, rec)
 	}
+}
+
+// receiptKeep is how long a settled receipt stays. A receipt answers a
+// client that asks again about a request it sent, and keeps a request ID
+// from being sent twice; the longest a client holds a request it is unsure
+// of is as long as its browser keeps the page's storage, so the time is
+// generous.
+const receiptKeep = 90 * 24 * time.Hour
+
+// pruneReceipts drops the settled receipts older than receiptKeep and
+// returns how many. An uncertain one is never dropped: it is still to be
+// decided. Rows without a time were written by a release before v0.9.0 (or
+// after a rollback to one) and are given this moment, so they age from when
+// this release first saw them.
+func pruneReceipts(ctx context.Context, db *sql.DB, now time.Time) (int64, error) {
+	if _, err := db.ExecContext(ctx, "UPDATE prompt_receipts SET created=? WHERE created=0", now.UnixMilli()); err != nil {
+		return 0, err
+	}
+	dropped, err := db.ExecContext(ctx, "DELETE FROM prompt_receipts WHERE status<>'uncertain' AND created<?", now.Add(-receiptKeep).UnixMilli())
+	if err != nil {
+		return 0, err
+	}
+	return dropped.RowsAffected()
 }
 
 func (rec *promptReceipt) settle(ctx context.Context, db *sql.DB, status string) error {
@@ -334,6 +365,32 @@ func (s *State) markSubmitting(key string) uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.markSubmittingLocked(key)
+}
+
+// reserveDispatch marks the session as having a prompt on its way, unless
+// one already is and its turn has not started. Native folds a prompt that
+// arrives before the previous one's turn began into that turn, so the two
+// senders that can both find a session idle, the queue and a direct send,
+// take this mark in one step instead of reading it and setting it later.
+// Once a run is under way the mark does not hold a prompt back: where that
+// one lands is Native's decision, as it was.
+func (s *State) reserveDispatch(key string) (turn uint64, free bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.submitting[key] && !executing(s.sessions[key].Status) {
+		return 0, false
+	}
+	return s.markSubmittingLocked(key), true
+}
+
+// dispatchHeld reports whether another request's prompt is on its way to
+// the session, before anything is written for this one. A request already
+// noted under the same ID is this one arriving again, which the receipt row
+// sorts out. reserveDispatch decides between two that pass here together.
+func (s *State) dispatchHeld(key, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.submitting[key] && !executing(s.sessions[key].Status) && s.dispatches[id] == nil
 }
 
 func (s *State) markSubmittingLocked(key string) uint64 {
@@ -642,6 +699,19 @@ func (s *State) settleStaleReceipts(p *Provider) {
 func (s *State) submitIdentifiedPrompt(ctx context.Context, p *Provider, row Session, id, text string, files ...promptAttachment) (promptReceipt, error) {
 	return s.submitNativePrompt(ctx, p, row, id, text, nativePromptOptions{}, files...)
 }
+
+// promptSeen reports whether the request ID already has a receipt in this
+// session. When that cannot be told it says yes, and submitNativePrompt
+// reports why.
+func (s *State) promptSeen(ctx context.Context, p *Provider, row Session, id string) bool {
+	binding, err := promptBinding(p, row.Native)
+	if err != nil {
+		return true
+	}
+	_, err = findPromptReceipt(ctx, s.registry.db, id, binding)
+	return !errors.Is(err, sql.ErrNoRows)
+}
+
 func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session, id, text string, opt nativePromptOptions, files ...promptAttachment) (promptReceipt, error) {
 	db := s.registry.db
 	binding, err := promptBinding(p, row.Native)
@@ -664,6 +734,9 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		return existing, err
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return rec, err
+	}
+	if s.dispatchHeld(row.Key, id) {
+		return rec, errDispatchInFlight
 	}
 	if opt.Delivery == "steer" && !executing(row.Status) {
 		return rec, errSteerIdle
@@ -691,7 +764,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 			release()
 		}
 	}()
-	insert, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain') ON CONFLICT(request_id) DO NOTHING`, id, binding, rec.bodyHash, rec.Message)
+	insert, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created) VALUES(?,?,?,?,'uncertain',?) ON CONFLICT(request_id) DO NOTHING`, id, binding, rec.bodyHash, rec.Message, time.Now().UnixMilli())
 	if err != nil {
 		return rec, err
 	}
@@ -701,6 +774,12 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	}
 	if n == 0 {
 		old, err := findPromptReceipt(ctx, db, id, binding)
+		if errors.Is(err, sql.ErrNoRows) {
+			// The request that owned this ID was refused below and took its
+			// row back between the two statements; this replay of it gets
+			// the same answer.
+			return rec, errDispatchInFlight
+		}
 		if err != nil {
 			return old, err
 		}
@@ -710,7 +789,17 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		err = old.observe(ctx, db, p, row.Native)
 		return old, err
 	}
-	turn := s.markSubmitting(row.Key)
+	// The row is this request's own (a replay of the same ID returned
+	// above). If another prompt took the session since dispatchHeld looked,
+	// nothing is sent and the row just written is taken back, so the same
+	// ID can be sent later.
+	turn, free := s.reserveDispatch(row.Key)
+	if !free {
+		if _, err := db.ExecContext(ctx, `DELETE FROM prompt_receipts WHERE request_id=? AND message_id=? AND status='uncertain'`, id, rec.Message); err != nil {
+			_ = rec.settle(ctx, db, "rejected")
+		}
+		return rec, errDispatchInFlight
+	}
 	if opt.Delivery != "steer" && !row.ReadOnlyReview {
 		s.recordTurnCheckpoint(ctx, row, rec.Message, text)
 	}

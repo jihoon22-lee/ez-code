@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func promptTestState(t *testing.T, file string) *State {
@@ -21,9 +22,7 @@ func promptTestState(t *testing.T, file string) *State {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	if err := initPromptReceipts(db); err != nil {
-		t.Fatal(err)
-	}
+	applyTestStoreSchema(t, db)
 	s := newState()
 	lifetime, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
@@ -47,9 +46,6 @@ func TestPromptReceiptReservationSurvivesConcurrentLostResponses(t *testing.T) {
 	p := &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", workspace: t.TempDir(), epoch: "first", client: native.Client(), address: native.URL}
 	file := filepath.Join(t.TempDir(), "receipts.sqlite")
 	s := promptTestState(t, file)
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	p.workspace = initTestGitRepo(t)
 	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
 	row := Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}
@@ -113,9 +109,6 @@ func fenceTestSetup(t *testing.T) (*State, *Provider, Session, *atomic.Int32) {
 	t.Cleanup(native.Close)
 	p := &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", epoch: "first", client: native.Client(), address: native.URL}
 	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	p.workspace = initTestGitRepo(t)
 	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
 	row := Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}
@@ -193,6 +186,11 @@ func TestPromptReceiptFenceRacesOriginal(t *testing.T) {
 	s, p, row, writes := fenceTestSetup(t)
 	ctx := context.Background()
 	for i := range 24 {
+		// Each round is its own prompt. This Native reports no run, so the
+		// round before would hold the session; its run is taken as over.
+		s.mu.Lock()
+		delete(s.submitting, row.Key)
+		s.mu.Unlock()
 		id := token()[:32]
 		before := writes.Load()
 		var sent, fenced promptReceipt
@@ -254,5 +252,127 @@ func TestPromptReceiptAbandonRoute(t *testing.T) {
 	// The same request ID belongs to another session: no access to it.
 	if w := call(other.Key, id); w.Code != 409 {
 		t.Fatal("foreign session", w.Code, w.Body.String())
+	}
+}
+
+// heldDispatchSetup is fenceTestSetup with a Native that keeps each prompt
+// waiting until the test lets it answer.
+func heldDispatchSetup(t *testing.T) (s *State, p *Provider, row Session, arrived chan string, answer chan struct{}) {
+	t.Helper()
+	arrived, answer = make(chan string, 8), make(chan struct{})
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		arrived <- r.URL.Path
+		<-answer
+		w.WriteHeader(502)
+	}))
+	t.Cleanup(native.Close)
+	t.Cleanup(func() { close(answer) })
+	p = &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", epoch: "first", client: native.Client(), address: native.URL}
+	s = promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
+	p.workspace = initTestGitRepo(t)
+	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
+	row = Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}
+	s.sessions[row.Key] = row
+	return s, p, row, arrived, answer
+}
+
+// Native folds a prompt that arrives before the previous one's turn has
+// started into that turn: two user messages, one run, one answer. A queue
+// row being handed over and a prompt sent directly both saw the session
+// idle and met there. While one prompt is on its way to an idle session, a
+// second one is refused before anything is stored for it.
+func TestASecondPromptIsRefusedWhileOneIsOnItsWayToAnIdleSession(t *testing.T) {
+	s, p, row, arrived, _ := heldDispatchSetup(t)
+	ctx := context.Background()
+	first, second := token()[:32], token()[:32]
+	go s.submitIdentifiedPrompt(ctx, p, row, first, "from the queue")
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first prompt did not reach Native")
+	}
+	if _, err := s.submitIdentifiedPrompt(ctx, p, row, second, "sent directly"); !errors.Is(err, errDispatchInFlight) {
+		t.Fatalf("second prompt while the first is on its way: %v", err)
+	}
+	select {
+	case path := <-arrived:
+		t.Fatalf("Native received a second prompt: %s", path)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := findPromptReceipt(ctx, s.registry.db, second, mustBinding(t, p, row)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a receipt was stored for the refused prompt: %v", err)
+	}
+	// The same request again is the first one's replay, not a second prompt.
+	if rec, err := s.submitIdentifiedPrompt(ctx, p, row, first, "from the queue"); errors.Is(err, errDispatchInFlight) {
+		t.Fatalf("replay of the prompt on its way: %+v %v", rec, err)
+	}
+}
+
+// Two prompts that both found the session free are decided after each has
+// written its receipt: the one that lost sends nothing and takes its row
+// back. Whatever read that row meanwhile holds: a replay of the refused
+// request is refused the same way, and a fence of its ID owns the ID.
+func TestAPromptThatLosesTheSessionTakesItsReceiptBack(t *testing.T) {
+	s, p, row, arrived, _ := heldDispatchSetup(t)
+	ctx := context.Background()
+	first, second := token()[:32], token()[:32]
+	go s.submitIdentifiedPrompt(ctx, p, row, first, "arrived first")
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first prompt did not reach Native")
+	}
+	// The second passed the look before the first took the session: it is
+	// already noted as a request under way, as one that far along would be.
+	release := s.holdDispatch(second, row.Key, p.epoch)
+	_, err := s.submitIdentifiedPrompt(ctx, p, row, second, "arrived with it")
+	release()
+	if !errors.Is(err, errDispatchInFlight) {
+		t.Fatalf("the prompt that lost the session: %v", err)
+	}
+	select {
+	case path := <-arrived:
+		t.Fatalf("Native received the prompt that lost: %s", path)
+	case <-time.After(200 * time.Millisecond):
+	}
+	binding := mustBinding(t, p, row)
+	if _, err := findPromptReceipt(ctx, s.registry.db, second, binding); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("the refused prompt's receipt is still stored: %v", err)
+	}
+	fenced, err := s.abandonPromptReceipt(ctx, p, row, second)
+	if err != nil || fenced.Status != "abandoned" {
+		t.Fatalf("a fence of the refused ID: %+v %v", fenced, err)
+	}
+	// Both ways a receipt is written give it its time (see pruneReceipts).
+	var untimed int
+	if err := s.registry.db.QueryRow("SELECT count(*) FROM prompt_receipts WHERE created=0 OR request_id NOT IN (?,?)", first, second).Scan(&untimed); err != nil || untimed != 0 {
+		t.Fatalf("%d receipts without a time, or not of this test (%v)", untimed, err)
+	}
+	if _, err := s.submitIdentifiedPrompt(ctx, p, row, second, "arrived with it"); !errors.Is(err, errPromptConflict) {
+		t.Fatalf("the fenced ID sent again: %v", err)
+	}
+}
+
+// The mark does not hold back what is sent while a run is under way (an
+// immediate instruction, or a prompt that raced the run's start): where
+// that lands is Native's to decide, as before.
+func TestAPromptDuringARunIsNotHeldBack(t *testing.T) {
+	s, p, row, arrived, _ := heldDispatchSetup(t)
+	ctx := context.Background()
+	row.Status = "running"
+	s.mu.Lock()
+	s.sessions[row.Key] = row
+	s.mu.Unlock()
+	for range 2 {
+		go s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "during the run")
+		select {
+		case <-arrived:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a prompt during a run did not reach Native")
+		}
 	}
 }

@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -123,12 +124,6 @@ func followSetup(t *testing.T) (*State, *Provider, Session, *followNative) {
 	native := httptest.NewServer(n)
 	t.Cleanup(native.Close)
 	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
-	if err := initQueue(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	lifetime, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	s.lifetime = lifetime
@@ -284,6 +279,35 @@ func TestSendingMarkOfATakenPromptEndsWithoutEvents(t *testing.T) {
 				t.Fatalf("receipt %s", got)
 			}
 		})
+	}
+}
+
+// The hold a prompt puts on its session is bounded when no run ever reports
+// in: Native took the prompt, no event followed, and two looks in a row find
+// it idle. Until then a second prompt is refused; after that the next one is
+// taken. Under a Daemon the looks are receiptIdle apart.
+func TestAHeldSessionTakesTheNextPromptOnceNativeIsIdle(t *testing.T) {
+	if idle := newState().receiptIdle; idle != 3*time.Second {
+		t.Fatalf("the looks that end a hold are %s apart; the hold without a run lasts two of them", idle)
+	}
+	s, p, row, native := followSetup(t)
+	native.set(func() { native.post = "ok" })
+	ctx := context.Background()
+	if rec, err := s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "first"); err != nil || rec.Status != "accepted" {
+		t.Fatalf("first prompt = %+v %v", rec, err)
+	}
+	if _, err := s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "second"); !errors.Is(err, errDispatchInFlight) {
+		t.Fatalf("a prompt right behind the first: %v", err)
+	}
+	if got := native.posts.Load(); got != 1 {
+		t.Fatalf("Native received %d prompts while the first held the session", got)
+	}
+	eventually(t, "the hold stayed although Native is idle and no run began", func() bool { return !sending(s, row.Key) })
+	if rec, err := s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "third"); err != nil || rec.Status != "accepted" {
+		t.Fatalf("a prompt after the hold ended = %+v %v", rec, err)
+	}
+	if got := native.posts.Load(); got != 2 {
+		t.Fatalf("Native received %d prompts, want the first and the third", got)
 	}
 }
 

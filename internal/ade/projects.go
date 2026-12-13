@@ -187,28 +187,15 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
-	if err = ensureWorktreeSourceFlag(db); err != nil {
-		db.Close()
-		return nil, nil, err
-	}
-	if err = initQueue(db); err != nil {
-		db.Close()
-		return nil, nil, err
-	}
-	if err = initSchedules(db); err != nil {
-		db.Close()
-		return nil, nil, err
-	}
 	// Additive and outside migrate: user_version stays where v0.7.1 reads it.
+	if err = applyStoreSchema(db); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
 	if err = initA2ATokens(db); err != nil {
 		db.Close()
 		return nil, nil, err
 	}
-	// Ensure performance indexes exist without bumping PRAGMA user_version (keeps rollback compatibility).
-	_, _ = db.Exec(`
-		CREATE INDEX IF NOT EXISTS idx_workspaces_project ON workspaces(project);
-		CREATE INDEX IF NOT EXISTS idx_managed_worktrees_child ON managed_worktrees(child);
-	`)
 	items, err := listProjects(db, "")
 	if err != nil {
 		db.Close()
@@ -231,7 +218,7 @@ func (r *projectRegistry) migrate(demo string) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS registry_host(id TEXT PRIMARY KEY)"); err != nil {
+	if _, err = tx.Exec(registryHostTable); err != nil {
 		return err
 	}
 	var stored string
@@ -256,7 +243,7 @@ func (r *projectRegistry) migrate(demo string) error {
 		}
 	case 1:
 		// Version 1 used identical workspace rows for migrated and new registrations.
-		if _, err = tx.Exec("ALTER TABLE workspaces ADD COLUMN previous_project TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err = tx.Exec(registryWorkspacePreviousProject); err != nil {
 			return err
 		}
 	case 6:
@@ -266,18 +253,14 @@ func (r *projectRegistry) migrate(demo string) error {
 		if err = migrateProjectSettings(tx); err != nil {
 			return err
 		}
-		if err = initImportTables(tx); err != nil {
+		if _, err = tx.Exec(registryImportTables); err != nil {
 			return err
 		}
 	}
-	if err = initSurfaceTables(tx); err != nil {
-		return err
-	}
-	if err = initPlanTable(tx); err != nil {
-		return err
-	}
-	if err = initManagedWorktrees(tx); err != nil {
-		return err
+	for _, stmt := range []string{registrySurfaceTables, registryPlanTable, registryManagedWorktrees} {
+		if _, err = tx.Exec(stmt); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec("PRAGMA user_version=6"); err != nil {
 		return err
@@ -286,9 +269,7 @@ func (r *projectRegistry) migrate(demo string) error {
 }
 
 func migrateLegacyProjectRows(tx *sql.Tx, demo string) error {
-	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL);
- CREATE TABLE workspaces(id TEXT PRIMARY KEY,project TEXT NOT NULL,directory TEXT UNIQUE NOT NULL,git_common TEXT NOT NULL,previous_project TEXT NOT NULL DEFAULT '');
- CREATE INDEX workspace_common ON workspaces(git_common);`)
+	_, err := tx.Exec(registryWorkspaceTables)
 	if err != nil {
 		return err
 	}

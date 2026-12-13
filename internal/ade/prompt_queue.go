@@ -59,12 +59,6 @@ func scanQueue(rows interface{ Scan(...any) error }) (queueItem, error) {
 	err := rows.Scan(&q.ID, &q.Session, &q.Project, &q.Workspace, &q.Epoch, &q.Generation, &q.Text, &q.State, &q.Revision)
 	return q, err
 }
-func initQueue(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_queue(id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, epoch TEXT NOT NULL, generation TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL);
-	CREATE INDEX IF NOT EXISTS ix_prompt_queue_session ON prompt_queue(session,position);`)
-	return err
-}
-
 func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
 	db := s.registry.db
 	path := "/api/sessions/{key}/queue"
@@ -492,6 +486,13 @@ func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provid
 		_, _ = db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
 		s.queueUnavailable.Delete(queueStall(q.ID))
 		s.note("warn", "queue.blocked", diagEvent{Session: q.Session, Message: "Native가 받을 수 없는 프롬프트라 대기열에서 멈췄습니다."})
+	case errors.Is(err, errDispatchInFlight):
+		// A prompt sent directly took the session between the look above
+		// and the dispatch. Nothing was stored or sent for this row, and
+		// that is no failure of its own: it waits for that turn like any
+		// other row behind a run.
+		_, _ = db.Exec("UPDATE prompt_queue SET state='waiting',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
+		time.AfterFunc(queueRetryDelay, s.notifyQueue)
 	case err != nil:
 		s.releaseQueueClaim(ctx, db, q)
 	default:

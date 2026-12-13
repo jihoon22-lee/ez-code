@@ -12,19 +12,21 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
 type providerControl struct {
 	config    Config
-	op        sync.Mutex   // serializes control requests for this provider
-	admission sync.RWMutex // session submissions and lifecycle transitions
+	op        orderedMutex[providerOpLock]          // serializes control requests for this provider
+	admission orderedRWMutex[providerAdmissionLock] // session submissions and lifecycle transitions
 	cancel    context.CancelFunc
 	done      chan struct{}
 	confirm   confirmation
 	invalid   string
 	logs      *nativeLogBuffer
+	// unsavedIntent is the user's last stop or start when the store did not
+	// take it (under State.mu). It decides until a later write succeeds.
+	unsavedIntent *bool
 	// lifecycle, problem and lastSeen are published under State.mu.
 	catalogError       bool
 	lifecycle, problem string
@@ -82,9 +84,6 @@ func (s *State) control(id string) *providerControl {
 }
 
 func (s *State) initProviders(ctx context.Context, configs []Config, workspace, model string) error {
-	if err := s.openProviderCache(); err != nil {
-		return err
-	}
 	s.controls = make(map[string]*providerControl, len(configs))
 	profiles := map[string]*providerControl{}
 	var boot []*providerControl
@@ -127,9 +126,11 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 	// All slots are visible before any native process becomes ready.
 	for _, c := range boot {
 		c.op.Lock()
+		taken := c.op.handOver()
 		s.background.Add(1)
 		go func() {
 			defer s.background.Done()
+			taken()
 			defer c.op.Unlock()
 			c.admission.Lock()
 			defer c.admission.Unlock()
@@ -439,7 +440,7 @@ func (s *State) admitProvider(id string) (*Provider, func(), *requestError) {
 		c.admission.RUnlock()
 		return nil, nil, refuse(409, "Provider가 오프라인입니다. 설정에서 시작하세요.")
 	}
-	return p, c.admission.RUnlock, nil
+	return p, c.admission.RUnlocker(), nil
 }
 func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	s.mu.Lock()
@@ -608,13 +609,23 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 		if r.Context().Err() != nil {
 			return
 		}
+		// A stop goes ahead when the store refuses either write: the
+		// summary stays marked for the next flush, the decision is held in
+		// memory, and the answer says so. Starting needs both saved.
+		unsaved := false
 		if err := s.persistProvider(id, true); err != nil {
-			http.Error(w, "세션 요약을 저장하지 못했습니다.", 500)
-			return
+			if action != "stop" {
+				http.Error(w, "세션 요약을 저장하지 못했습니다.", 500)
+				return
+			}
+			unsaved = true
 		}
-		if err := s.setStopped(c.config, action == "stop"); err != nil {
-			http.Error(w, "Provider 설정을 저장하지 못했습니다.", 500)
-			return
+		if err := s.recordIntent(c, action == "stop"); err != nil {
+			if action != "stop" {
+				http.Error(w, "Provider 설정을 저장하지 못했습니다.", 500)
+				return
+			}
+			unsaved = true
 		}
 		// Once before halt, so a waiting restart ends now, and once after it:
 		// a process that ended just before this action may have planned one
@@ -634,7 +645,12 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 			halt()
 			s.publish(c, inactiveProvider(p.Config), "stopped", "", Health{})
 			if err := s.persistProvider(id, true); err != nil {
-				http.Error(w, "Provider를 종료했지만 마지막 세션 요약을 저장하지 못했습니다.", 500)
+				unsaved = true
+			}
+			if unsaved {
+				message := "Provider를 종료했지만 저장소에 기록하지 못했습니다. 기록되기 전에 Daemon이 다시 시작되면 이 Provider도 다시 시작될 수 있습니다."
+				s.note("warn", "store.unsaved", diagEvent{Provider: id, Message: message})
+				writeJSON(w, obj{"lifecycle": "stopped", "unsaved": true, "message": message})
 				return
 			}
 			writeJSON(w, obj{"lifecycle": "stopped"})

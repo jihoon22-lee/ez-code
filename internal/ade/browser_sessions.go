@@ -146,9 +146,7 @@ func openBrowserSessions(root string) (*browserSessions, error) {
 		return nil, err
 	}
 	b := &browserSessions{db: db, root: root, live: make(map[string]map[*http.Request]context.CancelFunc), cache: make(map[string]cachedBrowserSession)}
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS browser_sessions(
-		id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
-		created INTEGER NOT NULL, expires INTEGER NOT NULL, legacy INTEGER NOT NULL)`)
+	err = applyGatewaySchema(db)
 	if err == nil {
 		err = b.importSharedCookie()
 	}

@@ -530,6 +530,7 @@ export function saveLargeAsFile(large: LargeCopy) {
 
 export function formatBytes(bytes: number): string {
   const trim = (n: number) => n.toFixed(1).replace(/\.0$/, "");
+  if (bytes >= 1024 ** 3) return `${trim(bytes / 1024 ** 3)}GB`;
   if (bytes >= 1 << 20) return `${trim(bytes / (1 << 20))}MB`;
   if (bytes >= 10 * 1024) return `${Math.round(bytes / 1024)}KB`;
   if (bytes >= 1024) return `${trim(bytes / 1024)}KB`;

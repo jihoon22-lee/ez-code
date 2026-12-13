@@ -38,14 +38,12 @@ func newPurgeFixture(t *testing.T) *purgeFixture {
 	f := &purgeFixture{t: t, s: newState(), dir: initTestGitRepo(t), mux: http.NewServeMux(), deleted: map[string]bool{}, answered: make(chan string, 16)}
 	s := f.s
 	s.registry = reg
-	// The same tables server.go opens, in its order.
+	// The same openers server.go runs, in its order.
 	for _, open := range []func() error{
 		s.loadReadOnlyReviews, s.loadArchives,
-		func() error { return initPromptReceipts(reg.db) },
-		func() error { return initCheckpoints(reg.db) },
 		func() (err error) { s.searchIndex, err = initMessageSearchIndex(reg.db); return },
 		func() (err error) { s.usage, err = initUsageLedger(reg.db); return },
-		s.openProviderCache, s.initImports,
+		s.initImports,
 	} {
 		if err := open(); err != nil {
 			t.Fatal(err)

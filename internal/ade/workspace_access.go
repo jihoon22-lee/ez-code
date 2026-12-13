@@ -1,9 +1,6 @@
 package ade
 
-import (
-	"net/http"
-	"sync"
-)
+import "net/http"
 
 // Hold the registration while resolving a workspace-scoped request. Filesystem
 // paths come from the registry even if another project is selected in the UI.
@@ -26,19 +23,22 @@ func (s *State) lockWorkspace(w http.ResponseWriter, r *http.Request, exclusive 
 	s.mu.Unlock()
 	if owner != "" {
 		if lock := s.projectLock(owner); lock != nil {
-			var guard sync.Locker = lock.RLocker()
+			var release func()
 			if exclusive {
-				guard = lock
+				lock.Lock()
+				release = lock.Unlocker()
+			} else {
+				lock.RLock()
+				release = lock.RUnlocker()
 			}
-			guard.Lock()
 			s.mu.Lock()
 			project, ok := s.projects[owner]
 			workspace, registered := project.workspace(id)
 			s.mu.Unlock()
 			if ok && registered {
-				return project, workspace, guard.Unlock, true
+				return project, workspace, release, true
 			}
-			guard.Unlock()
+			release()
 		}
 	}
 	http.NotFound(w, r)

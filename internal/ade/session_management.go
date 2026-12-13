@@ -13,11 +13,7 @@ import (
 type archiveKey struct{ Project, Workspace, Session string }
 
 func (s *State) loadArchives() error {
-	db := s.registry.db
-	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS session_archives(project TEXT NOT NULL,workspace TEXT NOT NULL,session TEXT NOT NULL, PRIMARY KEY(project,workspace,session))"); err != nil {
-		return err
-	}
-	rows, err := db.Query("SELECT project,workspace,session FROM session_archives")
+	rows, err := s.registry.db.Query("SELECT project,workspace,session FROM session_archives")
 	if err != nil {
 		return err
 	}

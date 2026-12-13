@@ -535,4 +535,79 @@ with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
             signal.signal(number, signal.SIG_DFL)
         release._ending = False
 
+# After a switch, release directories no selection returns to are removed:
+# only real directories directly in releases/ with a version name, and none
+# while a switch or an installation is unfinished.
+with tempfile.TemporaryDirectory(prefix="ez-release-prune-") as directory:
+    base = Path(directory)
+    root = base / "instance"
+    folder = root / "releases"
+    outside = base / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not the instance's")
+    for version in ("v1", "v2", "v3", "v4", "v5", "v6", "v9"):
+        (folder / version / "web").mkdir(parents=True)
+        (folder / version / "ez-code").write_text(version)
+    # Inside a release that goes: a link out of the instance, not followed.
+    (folder / "v9" / "web" / "elsewhere").symlink_to(outside, target_is_directory=True)
+    (folder / "v7").symlink_to(outside, target_is_directory=True)
+    (folder / "v8").write_text("a stray file with a version's name")
+    (folder / ".stage-abc" / "artifact").mkdir(parents=True)
+    (folder / ".prune-v0-0000").mkdir()
+    (root / "release-daemon.json").write_text(
+        json.dumps({"current": "v1", "previous": "v2", "rollback": {"from": "v1", "to": "v2", "backup": "x"}})
+    )
+    (root / "release-gateway.json").write_text(json.dumps({"current": "v3", "previous": "v4", "rollbackAvailable": True}))
+    listing = lambda: sorted(item.name for item in folder.iterdir())  # noqa: E731
+    everything = listing()
+    for unfinished in (release.JOURNAL, "release-install.json"):
+        (root / unfinished).write_text("{}")
+        assert release.prune_releases(root) == [] and listing() == everything, unfinished
+        (root / unfinished).unlink()
+    assert release.prune_releases(root) == ["v5", "v6", "v9"]
+    assert listing() == [".stage-abc", "v1", "v2", "v3", "v4", "v7", "v8"], listing()
+    assert (outside / "keep.txt").read_text() == "not the instance's", "a link was followed"
+    assert release.prune_releases(root) == []
+    # What a rollback needs is there.
+    selection = json.loads((root / "release-gateway.json").read_text())
+    assert release.rollback_outlook(root, "gateway", selection) == ""
+    for name, why in (("../outside", "Invalid release version"), ("v7", "not a directory"), ("v8", "not a directory")):
+        try:
+            release.remove_release(folder, name)
+        except RuntimeError as error:
+            assert why in str(error), (name, error)
+        else:
+            raise AssertionError(f"{name} was removed")
+    assert (outside / "keep.txt").exists() and (folder / "v7").is_symlink() and (folder / "v8").is_file()
+    # A releases/ that is a link is not looked into.
+    moved = base / "moved"
+    folder.rename(moved)
+    (moved / "v5").mkdir()
+    folder.symlink_to(moved, target_is_directory=True)
+    assert release.prune_releases(root) == [] and (moved / "v5").is_dir()
+
+# A step after a switch that fails is reported and does not stop the others
+# or the command.
+with tempfile.TemporaryDirectory(prefix="ez-release-upkeep-") as directory:
+    root = Path(directory)
+    (root / "releases" / "gone").mkdir(parents=True)
+    (root / "release-daemon.json").write_text(json.dumps({"current": None, "previous": None}))
+
+    class Steps:
+        def __init__(self):
+            self.root = root
+
+        def refresh_control(self):
+            raise OSError("No space left on device")
+
+        def maintain_unit(self):
+            return "The supervisor unit file is not tracked"
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        failed = release.upkeep(Steps())
+    assert failed == ["the control scripts in control/"], failed
+    assert "No space left" in err.getvalue() and "not tracked" in out.getvalue(), (out.getvalue(), err.getvalue())
+    assert "gone" in out.getvalue() and not (root / "releases" / "gone").exists()
+
 print("Release recovery, signals and launcher start-up checks passed.")

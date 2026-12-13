@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, openSync, readFileSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 
@@ -13,6 +13,8 @@ interface Harness {
 }
 
 const shots = process.env.EZ_DIAGNOSTICS_SCREENSHOTS;
+/** Where the store section's own screenshots go (store-desktop.png, store-mobile.png); set only by hand. */
+const storeShots = process.env.EZ_CODE_SHOT_DIR;
 const SECRET = "diag-test-value";
 const COLLECTOR = "http://127.0.0.1:9";
 
@@ -156,6 +158,62 @@ test("진단: 최근 문제에 주입한 장애가 이유와 함께 보이고, �
   }
 });
 
+/** The 저장소 region, once the Daemon's integrity check has finished clean (the poll is 5 s). */
+async function storeRegion(page: Page) {
+  const store = page.getByRole("region", { name: "저장소", exact: true });
+  await expect(store).toBeVisible({ timeout: 15_000 });
+  await expect(store.getByText("이상 없음", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(store.getByText("<인스턴스 루트>/store-backups")).toBeVisible();
+  return store;
+}
+
+async function storeShot(page: Page, store: Locator, name: string) {
+  if (!storeShots) return;
+  mkdirSync(storeShots, { recursive: true });
+  const close = page.getByRole("button", { name: "알림 닫기" });
+  while ((await close.count()) > 0) await close.first().evaluate((el) => (el as HTMLElement).click());
+  await store.scrollIntoViewIfNeeded();
+  await store.screenshot({ path: join(storeShots, `${name}.png`) });
+}
+
+function firstBytes(path: string, n: number): string {
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(n);
+    const read = readSync(fd, buf, 0, n, 0);
+    return buf.subarray(0, read).toString("latin1");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+test("진단: 저장소 무결성이 보이고, 백업을 만들어 내려받으면 SQLite 파일이다 (데스크톱)", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_DIAGNOSTICS !== "1", "Run scripts/test-stack faults");
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const { root } = await openPrivateBrowser(page);
+  await openDiagnostics(page);
+
+  const store = await storeRegion(page);
+  await expect(store.getByText("파일 크기", { exact: true })).toBeVisible();
+  // A fresh instance root: no backup yet.
+  await expect(store.getByText("아직 만든 백업이 없습니다.")).toBeVisible();
+  await store.getByRole("button", { name: "백업 만들기", exact: true }).click();
+  const links = store.getByRole("link", { name: "다운로드" });
+  await expect(links).toHaveCount(1, { timeout: 15_000 });
+  await expect(store.getByRole("alert")).toHaveCount(0);
+  await expect(store.getByText("최근 3개를 보관", { exact: false })).toBeVisible();
+
+  const [download] = await Promise.all([page.waitForEvent("download"), links.first().click()]);
+  expect(download.suggestedFilename()).toMatch(/^projects-\d{8}T\d{6}Z\.sqlite$/);
+  const saved = await download.path();
+  expect(firstBytes(saved, 15)).toBe("SQLite format 3");
+  // The section never names a path of this machine.
+  expect(await store.innerText()).not.toContain(root);
+  await storeShot(page, store, "store-desktop");
+});
+
 test("진단: 모바일 390×844에서 한 열로 보인다", async ({ browser }) => {
   test.skip(process.env.EZ_CODE_TEST_DIAGNOSTICS !== "1", "Run scripts/test-stack faults");
   test.setTimeout(90_000);
@@ -176,5 +234,27 @@ test("진단: 모바일 390×844에서 한 열로 보인다", async ({ browser }
   expect(overflow.page).toBeLessThanOrEqual(0);
   expect(overflow.pane).toBeLessThanOrEqual(0);
   await shot(page, "diagnostics-mobile");
+
+  // The store section, with the backup the desktop test made: one column, and
+  // its controls as tall as the screen's refresh button.
+  const store = await storeRegion(page);
+  await expect(store.getByRole("link", { name: "다운로드" })).toHaveCount(1);
+  const header = page.locator("header").filter({ has: page.getByRole("heading", { name: "진단", exact: true }) });
+  const refresh = await header.getByRole("button", { name: "새로고침", exact: true }).boundingBox();
+  const make = await store.getByRole("button", { name: "백업 만들기", exact: true }).boundingBox();
+  const link = await store.getByRole("link", { name: "다운로드" }).boundingBox();
+  expect(refresh && make && link).toBeTruthy();
+  expect(make!.height).toBeGreaterThanOrEqual(refresh!.height);
+  expect(link!.height).toBeGreaterThanOrEqual(refresh!.height);
+  const box = await store.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  const wide = await page.getByRole("heading", { name: "진단", exact: true }).evaluate((heading) => {
+    const pane = heading.closest(".overflow-y-auto") as HTMLElement;
+    return { page: document.documentElement.scrollWidth - window.innerWidth, pane: pane.scrollWidth - pane.clientWidth };
+  });
+  expect(wide.page).toBeLessThanOrEqual(0);
+  expect(wide.pane).toBeLessThanOrEqual(0);
+  await storeShot(page, store, "store-mobile");
   await context.close();
 });

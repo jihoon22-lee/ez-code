@@ -24,62 +24,13 @@ func initMessageSearchIndex(db *sql.DB) (*messageSearchIndex, error) {
 	if db == nil {
 		return nil, nil
 	}
-	// Always keep a standard normalized table (compatible with every SQLite build + v0.5.0 rollback)
-	_, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS session_messages_index (
-			session TEXT NOT NULL,
-			message_id TEXT NOT NULL,
-			project TEXT NOT NULL,
-			title TEXT NOT NULL DEFAULT '',
-			role TEXT NOT NULL DEFAULT '',
-			body TEXT NOT NULL DEFAULT '',
-			updated INTEGER NOT NULL,
-			PRIMARY KEY (session, message_id)
-		);
-		CREATE INDEX IF NOT EXISTS idx_session_messages_updated ON session_messages_index(updated DESC);
-		CREATE TABLE IF NOT EXISTS message_search_backend(
-			id INTEGER PRIMARY KEY CHECK(id=1), terms_current INTEGER NOT NULL DEFAULT 0
-		);
-		INSERT OR IGNORE INTO message_search_backend(id) VALUES(1);
-		CREATE TABLE IF NOT EXISTS message_index_progress(
-			session TEXT PRIMARY KEY, owner TEXT NOT NULL, updated INTEGER NOT NULL,
-			cursor TEXT NOT NULL, anchor TEXT NOT NULL, newest TEXT NOT NULL,
-			stop_at TEXT NOT NULL, complete INTEGER NOT NULL
-		);
-	`)
-	if err != nil {
-		return nil, err
-	}
+	// applyStoreSchema has brought up the index and, when this build has
+	// FTS5, its terms.
 	idx := &messageSearchIndex{db: db}
 	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&idx.useFTS); err != nil {
 		return nil, err
 	}
-	if !idx.useFTS {
-		_, err := db.Exec("UPDATE message_search_backend SET terms_current=0 WHERE id=1 AND terms_current<>0")
-		return idx, err
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec("CREATE VIRTUAL TABLE IF NOT EXISTS message_search_terms USING fts5(title,body,tokenize='unicode61')"); err != nil {
-		return nil, err
-	}
-	var current bool
-	if err = tx.QueryRow("SELECT terms_current FROM message_search_backend WHERE id=1").Scan(&current); err != nil {
-		return nil, err
-	}
-	if !current {
-		// Rebuild once when moving from an untagged or previous release.
-		// Both tables use the same rowid for indexed lookups and replacements.
-		if _, err = tx.Exec(`DELETE FROM message_search_terms;
-			INSERT INTO message_search_terms(rowid,title,body) SELECT rowid,title,body FROM session_messages_index;
-			UPDATE message_search_backend SET terms_current=1 WHERE id=1`); err != nil {
-			return nil, err
-		}
-	}
-	return idx, tx.Commit()
+	return idx, nil
 }
 
 const searchMessageLimit = 4000

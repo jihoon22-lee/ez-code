@@ -176,6 +176,7 @@ func newPushHarness(t *testing.T) *pushHarness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	applyTestStoreSchema(t, db)
 	h := &pushHarness{t: t, db: db, root: root, mock: newMockPushService(t)}
 	h.open()
 	return h

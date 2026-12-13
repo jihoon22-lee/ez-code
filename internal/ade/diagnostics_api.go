@@ -25,7 +25,8 @@ var runningDaemon atomic.Pointer[State]
 
 // diagnosticsRoutes serves what the diagnostics screen and scripts/dev
 // diagnose read. GET only: any other method counts as activity after an
-// update and would hold back an automatic rollback.
+// update and would hold back an automatic rollback. (The store's copy
+// request in storeRoutes is a POST that admission does not count.)
 func (s *State) diagnosticsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/diagnostics", s.diagnostics)
 }
@@ -90,6 +91,9 @@ func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.push != nil {
 		out["push"] = s.push.status(r.Context())
+	}
+	if s.registry != nil {
+		out["store"] = s.storeStatus()
 	}
 	out["crashes"] = crashRecords(Root())
 	if report := supervisorReport(Root()); report != nil {

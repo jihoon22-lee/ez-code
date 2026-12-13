@@ -93,9 +93,7 @@ func TestQueueBlocksOnlyOnAConfirmedMissingChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := initQueue(db); err != nil {
-		t.Fatal(err)
-	}
+	applyTestStoreSchema(t, db)
 	s := newState()
 	s.generation = "gen"
 	p := &Provider{Config: Config{ID: "native", Protocol: "v2"}, address: srv.URL, client: srv.Client(), catalog: new(atomic.Pointer[nativeCatalog]), epoch: "ep"}

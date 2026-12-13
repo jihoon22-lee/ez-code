@@ -445,9 +445,6 @@ func TestSavedTrackersQueueTheirEndedToolCalls(t *testing.T) {
 	}
 	defer reg.db.Close()
 	s.registry = reg
-	if err := s.openProviderCache(); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := initUsageLedger(reg.db); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import datetime
 import errno
 import fcntl
 import gzip
+import hashlib
 import http.client
 import io
 import json
@@ -215,6 +216,7 @@ def role_environment(source, *, isolated, umask, hold=None):
     """Build the environment of a role from the caller's environment."""
     env = dict(source)
     env.pop("EZ_CODE_RELEASE_HOLD", None)
+    env.pop(HANDOFF, None)
     if not isolated:
         # Test hooks exported in the operator's shell must never reach the
         # operating instance.
@@ -373,6 +375,12 @@ def urls(cfg):
 
 INTENT = "run-intent.json"
 SUPERVISOR = "supervisor.json"
+# What a supervisor that re-executes itself from a new control copy hands to
+# the new program: the lock it holds and what it counted. Taken out of the
+# environment before anything is started.
+HANDOFF = "EZ_CODE_SUPERVISOR_HANDOFF"
+# Where `supervisor-unit --write` records the unit file it wrote.
+UNIT_RECORD = "unit.json"
 # A role that keeps ending is left alone after this many restarts within the
 # window, until the operator starts or stops something. The waits between
 # them (2, 4, 8, 16, 32 s, then 60 s) add up to about five minutes: long
@@ -459,6 +467,34 @@ class Watch:
         self.retry_at = {"daemon": 0.0, "gateway": 0.0}
         self.notes = {}
         self.seen = None
+
+    def state(self):
+        """What the limits depend on, for the program a re-execution starts.
+
+        The times are of the monotonic clock, which runs on across exec.
+        """
+        return {"attempts": self.attempts, "retryAt": self.retry_at, "seen": self.seen}
+
+    def restore(self, state):
+        """Take over what an earlier program of this supervisor counted.
+
+        `seen` matters as much as the counts: a new record of intent clears
+        them, and an unknown one would count as new.
+        """
+        attempts, retry_at = state.get("attempts"), state.get("retryAt")
+        number = (int, float)
+        for role in self.attempts:
+            times = attempts.get(role)
+            if not (isinstance(times, list) and all(isinstance(at, number) and not isinstance(at, bool) for at in times)):
+                raise ValueError("unreadable restart record")
+            if not (isinstance(retry_at.get(role), number) and not isinstance(retry_at.get(role), bool)):
+                raise ValueError("unreadable restart record")
+        if not (state.get("seen") is None or isinstance(state.get("seen"), number)):
+            raise ValueError("unreadable restart record")
+        for role in self.attempts:
+            self.attempts[role] = list(attempts[role])
+            self.retry_at[role] = retry_at[role]
+        self.seen = state["seen"]
 
     def round(self):
         """Look once. Returns why nothing was done, or None."""
@@ -548,15 +584,97 @@ def report(value):
     os.replace(scratch, target)
 
 
-def supervise(interval=5.0, rounds=None):
-    guard = (root / "supervisor.lock").open("a")
+def take_handoff():
+    """What the program before this one handed over, if this supervisor was
+    re-executed. Removed from the environment either way."""
+    raw = os.environ.pop(HANDOFF, None)
+    if not raw:
+        return None
+    try:
+        state = json.loads(raw)
+        if isinstance(state, dict) and state.get("boot") == boot_id() and isinstance(state.get("watch"), dict):
+            return state
+    except (OSError, ValueError):
+        pass
+    print("The state handed over by the earlier supervisor program could not be read; counting from zero", flush=True)
+    return None
+
+
+def supervisor_guard(handoff):
+    """The supervisor lock, taken over from the program before if it held it."""
+    path = root / "supervisor.lock"
+    held = handoff.get("lock") if handoff else None
+    if isinstance(held, int) and not isinstance(held, bool) and held > 2:
+        try:
+            same = os.path.samestat(os.fstat(held), os.stat(path))
+        except OSError:
+            same = False
+        if same:
+            os.set_inheritable(held, False)
+            guard = open(held, "a")
+            # The same open file already holds the lock: this cannot block.
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return guard
+    guard = path.open("a")
     try:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise RuntimeError(f"A supervisor is already running for {root}") from None
+    return guard
+
+
+def control_update(control, running):
+    """The marker of a finished control copy other than the one with digest
+    `running`, or None. A copy without a marker, or whose files differ from
+    it, is one being written (or cut short) and is never taken."""
+    try:
+        recorded = json.loads((control / release.CONTROL_MARKER).read_text()).get("digest")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if recorded is None or recorded == running:
+        return None
+    return release.control_marker(control)
+
+
+def reexec(guard, watch):
+    """Run this supervisor again from the control copy, as the same process.
+
+    The roles are separate processes and keep running. The lock and the
+    restart counts are handed over; a failure to exec returns here.
+    """
+    state = {"boot": boot_id(), "lock": guard.fileno(), "watch": watch.state()}
+    env = {**os.environ, HANDOFF: json.dumps(state)}
+    program = root / "control" / "scripts" / "dev"
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.set_inheritable(guard.fileno(), True)
+    # The new program takes the mask it finds as the user's.
+    os.umask(USER_UMASK)
+    try:
+        os.execve(sys.executable, [sys.executable, str(program), "supervise"], env)
+    finally:
+        os.umask(0o077)
+        os.set_inheritable(guard.fileno(), False)
+
+
+def supervise(interval=5.0, rounds=None):
+    handoff = take_handoff()
+    guard = supervisor_guard(handoff)
     # A start in progress records its process before a signal ends this one.
     release.catch_signals()
     watch = Watch()
+    if handoff:
+        try:
+            watch.restore(handoff["watch"])
+        except (ValueError, AttributeError, KeyError, TypeError) as error:
+            print(f"The restart counts of the earlier supervisor program were not taken over: {error}", flush=True)
+    # Only a supervisor run from the instance's own copy follows that copy. One
+    # run from a checkout or a bundle stays what it was started as.
+    control = root / "control"
+    following = repo == control
+    started = release.control_marker(control) if following else None
+    running = started["digest"] if started else None
+    refused = None
     me = identity(os.getpid())
     done = 0
     while rounds is None or done < rounds:
@@ -571,10 +689,25 @@ def supervise(interval=5.0, rounds=None):
             status["standingBy"] = idle
         elif watch.notes.get("daemon") in ("running", "restarted"):
             status["daemonAnswers"] = healthy()
+        if following:
+            status["control"] = running
         try:
             report(status)
         except OSError as error:
             print(f"supervisor.json could not be written: {error}", flush=True)
+        if following:
+            update = control_update(control, running)
+            if update and update["digest"] != refused:
+                print(
+                    f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} the control scripts in {control} were replaced "
+                    f"(from {update.get('version')}); the supervisor runs them from now on",
+                    flush=True,
+                )
+                try:
+                    reexec(guard, watch)
+                except OSError as error:
+                    print(f"The supervisor could not run the new control scripts and keeps running the old ones: {error}", flush=True)
+                    refused = update["digest"]
         done += 1
         if rounds is None or done < rounds:
             time.sleep(interval)
@@ -599,19 +732,103 @@ def unit_environment():
     return dict(os.environ), "the shell that ran supervisor-unit"
 
 
-def supervisor_unit():
+# systemd reads %, $, quotes and backslashes in a unit specially.
+UNIT_UNSAFE = frozenset('%"\\\n$')
+
+
+def unit_inputs():
+    """Everything the unit text depends on besides this program's template.
+
+    Recorded by `supervisor-unit --write`, so that the text can be made again
+    from the same values when a switch checks the unit: the environment of
+    whoever ran the switch (and of the Daemon it started) is not the
+    operator's choice for the unit.
+    """
+    environment, source = unit_environment()
+    return {
+        "python": sys.executable,
+        "home": str(Path.home()),
+        "source": source,
+        "umask": f"{user_umask(environment, USER_UMASK):03o}",
+        # Such a value is left out and can be given in supervisor.env instead.
+        "environment": {
+            key: environment[key] for key in UNIT_ENVIRONMENT if environment.get(key) and not set(environment[key]) & UNIT_UNSAFE
+        },
+    }
+
+
+def unit_text(inputs):
+    """The systemd user unit for this instance, from unit_inputs()."""
+    control = root / "control"
+    for path in (root, inputs["python"]):
+        if not isinstance(path, str | Path) or set(str(path)) & UNIT_UNSAFE:
+            raise RuntimeError(f"{path} holds a character systemd reads specially; a unit cannot name it")
+    if not (isinstance(inputs["umask"], str) and re.fullmatch(r"[0-7]{3,4}", inputs["umask"])):
+        raise RuntimeError("Invalid umask for the unit")
+    environment = inputs["environment"]
+    if not isinstance(environment, dict) or any(not isinstance(value, str) or set(value) & UNIT_UNSAFE for value in environment.values()):
+        raise RuntimeError("Invalid environment for the unit")
+    lines = [f'Environment="EZ_CODE_INSTANCE_ROOT={root}"', f'Environment="EZ_CODE_USER_UMASK={inputs["umask"]}"']
+    lines += [f'Environment="{key}={environment[key]}"' for key in UNIT_ENVIRONMENT if environment.get(key)]
+    return "\n".join(
+        [
+            f"# Environment= lines below are taken from {inputs['source']}.",
+            "[Unit]",
+            f"Description=ez-code supervisor for {root}",
+            "",
+            "[Service]",
+            "Type=simple",
+            f'ExecStart="{inputs["python"]}" "{control}/scripts/dev" supervise',
+            f'WorkingDirectory={inputs["home"]}',
+            *lines,
+            f"EnvironmentFile=-{root}/supervisor.env",
+            "UMask=0022",
+            # Stopping or restarting the supervisor leaves the Daemon,
+            # the Gateway and the Providers running.
+            "KillMode=process",
+            # Told to end, the supervisor exits with 128 + the signal.
+            "SuccessExitStatus=143 129 130",
+            "Restart=on-failure",
+            "RestartSec=5",
+            "",
+            "[Install]",
+            "WantedBy=default.target",
+        ]
+    ) + "\n"
+
+
+def write_unit(path, text, inputs):
+    """Write the unit file (0644, renamed into place) and record it."""
+    release.atomic_text(path, text, mode=0o644)
+    release.atomic_json(
+        root / "control" / UNIT_RECORD,
+        {
+            "path": str(path),
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "generatedBy": tool_version(),
+            "inputs": inputs,
+        },
+    )
+
+
+def supervisor_unit(write=None):
     """Print a systemd user unit that runs the supervisor from a stable copy.
 
     The unit must not run from a release bundle that is unpacked somewhere
     temporary, nor from a checkout whose branch changes. The scripts are
-    copied into the instance, and the unit names that copy.
+    copied into the instance, and the unit names that copy. With `write`
+    the unit is written to that file instead and recorded in
+    control/unit.json, so that a later switch can keep it up to date.
     """
-    control = root / "control"
-    # systemd reads %, $, quotes and backslashes in a unit specially.
-    unsafe = set('%"\\\n$')
     for path in (root, Path(sys.executable)):
-        if set(str(path)) & unsafe:
+        if set(str(path)) & UNIT_UNSAFE:
             raise RuntimeError(f"{path} holds a character systemd reads specially; a unit cannot name it")
+    if write is not None:
+        write = Path(write).absolute()
+        if write.is_dir():
+            raise RuntimeError(f"{write} is a directory")
+        if not write.parent.is_dir():
+            raise RuntimeError(f"{write.parent} does not exist")
     if not supervised_release():
         # Also keeps a root that holds no installation yet empty: release
         # install refuses a root with anything in it.
@@ -619,18 +836,11 @@ def supervisor_unit():
             f"The Daemon selected in {root} does not record run intent (v0.8.0 or later does). "
             "Install or activate that release first."
         )
-    for name in CONTROL_FILES:
-        source = repo / name
-        if not source.is_file():
-            raise RuntimeError(f"{source} is missing, so the control scripts cannot be copied")
-    for name in CONTROL_FILES:
-        target = control / name
-        # Each level in turn, so every new directory name is flushed.
-        for level in reversed([p for p in target.parents if root in p.parents]):
-            release.durable_directory(level)
-        release.atomic_text(target, (repo / name).read_text())
-        if name == "scripts/dev":
-            target.chmod(0o700)
+    marker = release.control_marker(root / "control")
+    # A copy that runs this command copies nothing and keeps saying where it
+    # came from.
+    origin = marker["version"] if marker and repo == root / "control" else tool_version()
+    release.write_control(root, repo, CONTROL_FILES, origin)
     try:
         known = isinstance(read(INTENT), dict)
     except (FileNotFoundError, ValueError):
@@ -639,39 +849,90 @@ def supervisor_unit():
         # Roles started before intent was recorded (an instance updated from
         # an older release): what runs now is what the operator wants.
         intend(daemon=bool(owned("daemon")), gateway=bool(owned("gateway")))
-    environment, source = unit_environment()
-    lines = [f'Environment="EZ_CODE_INSTANCE_ROOT={root}"', f'Environment="EZ_CODE_USER_UMASK={user_umask(environment, USER_UMASK):03o}"']
-    for key in UNIT_ENVIRONMENT:
-        value = environment.get(key, "")
-        # Such a value is left out and can be given in supervisor.env instead.
-        if value and not set(value) & unsafe:
-            lines.append(f'Environment="{key}={value}"')
-    print(
-        "\n".join(
-            [
-                f"# Environment= lines below are taken from {source}.",
-                "[Unit]",
-                f"Description=ez-code supervisor for {root}",
-                "",
-                "[Service]",
-                "Type=simple",
-                f'ExecStart="{sys.executable}" "{control}/scripts/dev" supervise',
-                f'WorkingDirectory={Path.home()}',
-                *lines,
-                f"EnvironmentFile=-{root}/supervisor.env",
-                "UMask=0022",
-                # Stopping or restarting the supervisor leaves the Daemon,
-                # the Gateway and the Providers running.
-                "KillMode=process",
-                # Told to end, the supervisor exits with 128 + the signal.
-                "SuccessExitStatus=143 129 130",
-                "Restart=on-failure",
-                "RestartSec=5",
-                "",
-                "[Install]",
-                "WantedBy=default.target",
-            ]
+    inputs = unit_inputs()
+    text = unit_text(inputs)
+    if write is None:
+        print(text, end="")
+        return
+    write_unit(write, text, inputs)
+    print(f"Wrote {write}. Run systemctl --user daemon-reload before starting or restarting the unit.")
+
+
+def refresh_control():
+    """After a switch: replace <root>/control with this program's scripts.
+
+    Only where a unit runs the supervisor from that copy, and never with a
+    program older than the copy or than a release a role runs (see
+    release.control_downgrade). Returns a line for the operator, or None
+    when there was nothing to do.
+    """
+    control = root / "control"
+    if not (control / "scripts/dev").exists():
+        return None
+    if repo == control:
+        # This program is the copy.
+        return None
+    acting = tool_version()
+    running = []
+    for role in ("daemon", "gateway"):
+        version = release.role_selection(root, role)["current"]
+        if version is not None:
+            # The copy will verify this release whenever it starts the role.
+            release.installed(root, version)
+            running.append(version)
+    marker = release.control_marker(control)
+    copied = marker.get("version") if marker else None
+    why = release.control_downgrade(acting, copied, running)
+    if why:
+        return f"The control scripts in {control} were left as they are: {why}."
+    ours = {name: release.digest(repo / name) for name in CONTROL_FILES}
+    if marker and marker["files"] == ours:
+        return None
+    release.write_control(root, repo, CONTROL_FILES, acting)
+    return (
+        f"Copied the control scripts of {acting} to {control}. "
+        "A supervisor started from there runs them from its next look on."
+    )
+
+
+def maintain_unit():
+    """After a switch: keep a unit file written by `supervisor-unit --write`
+    in line with this program. Returns a line for the operator, or None.
+
+    Never runs systemctl: a new unit text takes effect when the operator
+    reloads systemd, and the running supervisor is not affected by it.
+    """
+    control = root / "control"
+    if not (control / "scripts/dev").exists():
+        return None
+    try:
+        record = read("control/" + UNIT_RECORD)
+    except FileNotFoundError:
+        return (
+            "The supervisor unit file is not tracked, so it was not checked. To have switches keep it up to date, "
+            "write it with: scripts/dev supervisor-unit --write <unit file>"
         )
+    if not isinstance(record, dict) or not all(isinstance(record.get(key), str) for key in ("path", "sha256")):
+        raise RuntimeError(f"{control / UNIT_RECORD} is not a unit record")
+    path = Path(record["path"])
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise FileNotFoundError(path)
+        current = path.read_bytes()
+    except FileNotFoundError:
+        return f"The supervisor unit file {path} is gone; nothing was written. Write it again with scripts/dev supervisor-unit --write {path}"
+    if hashlib.sha256(current).hexdigest() != record["sha256"]:
+        return (
+            f"The supervisor unit file {path} was changed after it was written; it was left as it is. "
+            f"Compare it with scripts/dev supervisor-unit and write it again with --write {path} if wanted."
+        )
+    text = unit_text(record.get("inputs"))
+    if text.encode() == current:
+        return None
+    write_unit(path, text, record["inputs"])
+    return (
+        f"Rewrote the supervisor unit file {path} for this control program. "
+        "Run systemctl --user daemon-reload so that systemd reads it; the running supervisor is not affected."
     )
 
 
@@ -1691,7 +1952,10 @@ def main():
     ):
         commands.add_parser(name)
     commands.add_parser("supervise", help="keep the roles the operator started running")
-    commands.add_parser("supervisor-unit", help="copy the control scripts into the instance and print a systemd user unit")
+    unit_cmd = commands.add_parser("supervisor-unit", help="copy the control scripts into the instance and print a systemd user unit")
+    unit_cmd.add_argument(
+        "--write", metavar="PATH", help="write the unit to this file instead and record it, so that release switches keep it up to date"
+    )
     diagnose_cmd = commands.add_parser("diagnose", help="write a diagnostics bundle to share, without keys, account names, paths or prompt text")
     diagnose_cmd.add_argument("--output", metavar="DIR", help="directory for the bundle (default: <instance root>/diagnostics)")
     access_cmd = commands.add_parser("access", help="select localhost or optional Tailscale HTTPS")
@@ -1841,7 +2105,7 @@ def main():
         print(value)
         return
     if command == "supervisor-unit":
-        supervisor_unit()
+        supervisor_unit(args.write)
         return
     # Recorded before the role is stopped or started: a supervisor that looks
     # in between must already know what the operator wants.

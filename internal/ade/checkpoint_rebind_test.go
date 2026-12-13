@@ -24,9 +24,6 @@ func newCheckpointFixture(t *testing.T) *checkpointFixture {
 	t.Helper()
 	t.Setenv("EZ_CODE_INSTANCE_ROOT", t.TempDir())
 	s := promptTestState(t, filepath.Join(t.TempDir(), "checkpoints.db"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	f := &checkpointFixture{t: t, s: s, mux: http.NewServeMux(), dir: initTestGitRepo(t)}
 	s.checkpointRoutes(f.mux)
 	f.register("project-1", "ws-1")
