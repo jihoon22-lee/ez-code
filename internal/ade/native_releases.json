@@ -18,5 +18,15 @@
       "archive": "sha256:1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7",
       "executable": "a96b460eb050b92ae49ab6598d6652790870c8e211c325ad907f89ebd54ea184"
     }
+  },
+  "2.5.1": {
+    "opencode-linux-x64-baseline.tar.gz": {
+      "archive": "sha256:44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def",
+      "executable": "68a16c6e3c1ee6d1872bfdc8d5f42aeedfed863cfff3fc4a69e895678d9e025b"
+    },
+    "opencode-linux-x64.tar.gz": {
+      "archive": "sha256:44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def",
+      "executable": "68a16c6e3c1ee6d1872bfdc8d5f42aeedfed863cfff3fc4a69e895678d9e025b"
+    }
   }
 }

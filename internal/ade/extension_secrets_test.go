@@ -228,7 +228,7 @@ func TestMaskedURLThroughRoutes(t *testing.T) {
 }
 
 func TestMCPDefaultProtocolFollowsBinary(t *testing.T) {
-	for version, want := range map[string]string{"2.2.5": "legacy", "2.3.0": "legacy", "2.4.3": "auto", "3.0.0": "auto", "": "auto"} {
+	for version, want := range map[string]string{"2.2.5": "legacy", "2.3.0": "legacy", "2.4.3": "auto", "2.5.1": "auto", "3.0.0": "auto", "": "auto"} {
 		if got := mcpDefaultProtocol(version); got != want {
 			t.Errorf("%s: %s, want %s", version, got, want)
 		}

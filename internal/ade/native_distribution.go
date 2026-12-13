@@ -194,7 +194,7 @@ func bindNativeProfile(c Config) error {
 	if err := match(); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if c.Version == "2.2.5" || c.Management == "external" {
+	if pin, _ := pinnedNative(c.Version); c.Management == "external" || !pin.adoptsUnboundDatabase {
 		_, err := os.Lstat(filepath.Join(c.Profile, "data", "opencode", "opencode.db"))
 		if !errors.Is(err, os.ErrNotExist) {
 			return errors.New("existing Native database has no verified version binding")

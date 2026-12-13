@@ -918,16 +918,6 @@ func probeMCPTools(ctx context.Context, c Config, entry map[string]any) (*mcpToo
 	return result, err
 }
 
-// mcpDefaultProtocol is the binary's default for an unset protocol: the
-// pinned 2.2.5 schema documents "legacy" as default, 2.4.3 documents "auto".
-func mcpDefaultProtocol(version string) string {
-	var major, minor int
-	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err == nil && major == 2 && minor < 4 {
-		return "legacy"
-	}
-	return "auto"
-}
-
 // mcpErrorText returns a displayable error with every secret removed.
 func mcpErrorText(err error, secrets []string) string {
 	var user *mcpUserError
