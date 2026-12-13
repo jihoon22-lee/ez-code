@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"time"
 )
@@ -84,6 +85,12 @@ func (r *projectRegistry) writeShared(ctx context.Context, kind, session, value 
 		return 0, false, errSharedFull
 	}
 	return revision, false, err
+}
+
+// dropShared removes every shared value of one session.
+func (r *projectRegistry) dropShared(ctx context.Context, session string) error {
+	_, err := r.db.ExecContext(ctx, "DELETE FROM shared_values WHERE session=?", session)
+	return err
 }
 
 func (r *projectRegistry) listShared(ctx context.Context, kind string) ([]sharedValue, error) {
@@ -172,6 +179,12 @@ func (s *State) sharedRoutes(mux *http.ServeMux) {
 }
 
 func (s *State) putShared(w http.ResponseWriter, r *http.Request, kind, value string, ifAbsent bool) {
+	s.putSharedAfter(w, r, kind, value, ifAbsent, nil)
+}
+
+// putSharedAfter is putShared with a step a test puts between the check of
+// the session and the write of the row.
+func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, value string, ifAbsent bool, checked func()) {
 	key := r.PathValue("key")
 	s.mu.Lock()
 	_, known := s.sessions[key]
@@ -179,6 +192,9 @@ func (s *State) putShared(w http.ResponseWriter, r *http.Request, kind, value st
 	if !known {
 		http.NotFound(w, r)
 		return
+	}
+	if checked != nil {
+		checked()
 	}
 	revision, taken, err := s.registry.writeShared(r.Context(), kind, key, value, ifAbsent)
 	switch {
@@ -190,11 +206,22 @@ func (s *State) putShared(w http.ResponseWriter, r *http.Request, kind, value st
 		refuseWithCode(w, codeStoreUnavailable, "초안과 고정을 저장하지 못했습니다.", http.StatusServiceUnavailable)
 		return
 	}
-	if taken {
+	s.mu.Lock()
+	_, known = s.sessions[key]
+	if known && taken {
 		// Which row changed, never its text: every browser reads the rows.
-		s.mu.Lock()
 		s.emit("", "shared", obj{"kind": kind, "session": key, "revision": revision})
-		s.mu.Unlock()
+	}
+	s.mu.Unlock()
+	if !known {
+		// The session went while the row was written. A deletion forgets the
+		// session before it removes its rows (purgeSession), so its removal
+		// may have run before this write: the row is taken out here.
+		if err := s.registry.dropShared(context.WithoutCancel(r.Context()), key); err != nil {
+			log.Printf("could not remove the shared values of a session that is gone: %v", err)
+		}
+		http.NotFound(w, r)
+		return
 	}
 	writeJSON(w, obj{"revision": revision, "taken": taken})
 }

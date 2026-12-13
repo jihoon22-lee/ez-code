@@ -300,3 +300,48 @@ func TestSharedRequestsOverAStoreThatFailsCarryTheStoreCode(t *testing.T) {
 		t.Fatalf("write: %d with code %q", rec.Code, rec.Header().Get(errorCodeHeader))
 	}
 }
+
+// A session deleted while its draft is being written leaves no row: a
+// deletion forgets the session first and removes its rows after, so a write
+// that lands in between is taken out by the write itself.
+func TestASharedWriteForASessionThatGoesMeanwhileLeavesNoRow(t *testing.T) {
+	f := newSharedFixture(t)
+	f.put("/api/sessions/v2~b/draft", obj{"text": "다른 세션의 글"})
+	// The moment between the check and the row: the session is forgotten
+	// and its rows are purged, as a deletion does, before the write lands.
+	var once bool
+	forget := func() {
+		if once {
+			return
+		}
+		once = true
+		f.s.mu.Lock()
+		f.s.removeSession("v2~a")
+		f.s.mu.Unlock()
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /api/sessions/{key}/draft", func(w http.ResponseWriter, r *http.Request) {
+		f.s.putSharedAfter(w, r, sharedDrafts, "지워지는 세션의 글", false, forget)
+	})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/sessions/v2~a/draft", strings.NewReader("{}")))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("a write for a session that went meanwhile: %d %s", rec.Code, rec.Body)
+	}
+	got := f.list()
+	if len(got.Drafts) != 1 || got.Drafts[0].Session != "v2~b" {
+		t.Fatalf("drafts = %+v, want only the other session's", got.Drafts)
+	}
+	// Nobody is told of a row that is not there.
+	f.s.mu.Lock()
+	announced := 0
+	for _, event := range f.s.history {
+		if event.Kind == "shared" {
+			announced++
+		}
+	}
+	f.s.mu.Unlock()
+	if announced != 1 {
+		t.Fatalf("%d shared events, want only the other session's write", announced)
+	}
+}
