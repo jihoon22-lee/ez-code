@@ -1420,13 +1420,13 @@ v0.8.1을 코드 결함이 아니라 제품 전체로 다시 본 검토(2026-12-
 - **출시 형태로 race.** CI와 `make test`가 `go vet`과 `go test -race`를 `sqlite_fts5` 태그로 돌리고(출시 바이너리와 같은 빌드), 태그 없는 빌드는 race 없이 한 번 더 돌린다. 전에는 race가 태그 없는 빌드만, 태그 빌드는 race 없이 돌았다.
 - **정적 검사.** gofmt, staticcheck 2026.2.2(`staticcheck.conf`), ruff 0.17.7(`ruff.toml`), ESLint 10(`web/eslint.config.js`, React Hooks 규칙)을 필수 검사에 속한 job 안에서 돌린다. 오늘 통과하는 상태에서 시작해 새 위반만 실패하게 했다: 건수가 많은 규칙은 설정에서 끄고 건수를 적었고(ST1005 148, ST1013 125, B023 78 등), `react-hooks/exhaustive-deps` 경고 14건은 상한(`--max-warnings 14`)으로 묶었다. 맞추면서 고친 것은 gofmt 공백 2개 파일, 쓰이지 않던 함수·필드 3개(`startProviderWithBridge`, `otlpDouble`, `gitWorkspace.gitInput`) 삭제, `time.Until`, 쓰이지 않는 import와 변수(Python 5개, 웹 3개 파일)이고 동작은 바꾸지 않았다.
 - **의존성.** 취약점 워크플로에 `pnpm audit --prod --audit-level high`를 더했다. Dependabot이 Go 모듈, 웹 패키지(minor·patch 묶음), GitHub Actions를 주마다 본다.
-- **LICENSE(MIT)와 호스트 이름.** 릴리스 아카이브는 릴리스 커밋에 LICENSE가 있으면 함께 싣는다(`scripts/package-release.py`; 없는 이전 커밋의 아카이브는 전과 같다). 이 문서의 현재 본문에서 사내 모델 서비스의 호스트 이름을 지웠다. 사용자 결정에 따라 Git 이력은 고쳐 쓰지 않아 이전 커밋에는 남아 있다.
+- **LICENSE(MIT)와 호스트 이름.** 릴리스 아카이브는 릴리스 커밋에 LICENSE가 있으면 함께 싣는다(`scripts/package-release.py`; 없는 이전 커밋의 아카이브는 전과 같다). 이 문서의 현재 본문에서 사내 모델 서비스의 호스트 이름을 지웠다. Git 이력은 고쳐 쓰지 않는다(사용자 결정).
 
 검증:
 
 - 시험 모델 여정: 로컬에서 네 번(만든 뒤 세 번 연속, 통합한 트리에서 한 번) 종료 코드 0, 한 번에 50~82초. CI Native 묶음 (c)에서 "journey: 2.2.5, 2.4.3 passed in 54s", 스크린샷 28장이 산출물 `journey-review`로 올라갔다.
 - 외부 등록이 알리는 것(공식 2.4.3, 여정의 첫 단언): `verifiedDistribution: true`, `management: external`, 압축·백그라운드 전환·세션 제어·Native 입력·첫 토큰 표시는 켜짐, `readOnlyGitReview: false`, `modelSpeed: false`. `jobs`·`jobCancellation`은 등록 직후 꺼져 있다가 2.4.3에서 한 번 실행한 뒤 켜진다(2.2.5는 끝까지 꺼짐). 계획에 적은 "외부 등록에서 무엇이 실제로 보고되는가"의 답이다: 공식 파일이면 외부 등록이어도 기능 판정은 통과하고, 숨는 것은 관리형 등록을 따로 요구하는 읽기 전용 리뷰 하나다.
-- 실제 모델 여정(사용자가 승인한 사내 모델, 공식 2.4.3을 외부 등록, 일회용 루트): 종료 코드 0, "journey: 2.4.3 passed in 1310s", 브라우저 단계 5.2분. 프롬프트는 API 12개와 브라우저 8개였고 사용량 원장에는 모델 턴 32건이 남았다(도구 호출을 따라 턴이 늘어난다). (c)·(e)·(f)·(g)·(h)·(i)·(j)·(k)·(m)이 시험 모델과 같은 단언으로 통과했다. (d)는 실행은 성공했으나 reasoning 파트가 없었고, 원장의 32건 모두 reasoning 토큰이 0이었다(모델이 이 설정에서 reasoning을 내지 않은 것이며 화면 결함으로 볼 근거는 없다). 끝난 뒤 그 루트의 프로세스가 남지 않은 것을 확인하고 설정 사본과 함께 디렉터리를 지웠다.
+- 실제 모델 여정(사용자가 승인한 사내 모델, 공식 2.4.3을 외부 등록, 일회용 루트): 종료 코드 0, "journey: 2.4.3 passed in 1310s", 브라우저 단계 5.2분. 프롬프트는 API 12개와 브라우저 8개였고 사용량 원장에는 모델 턴 32건이 남았다(도구 호출을 따라 턴이 늘어난다). (c)·(e)·(f)·(g)·(h)·(i)·(j)·(k)·(m)이 통과했다. 실제 모델에서는 시험 모델만 셀 수 있는 단언을 하지 않는다: 모델 요청 횟수(대기열 프롬프트가 모델에 한 번만 갔는지, 재기동 뒤 멈춘 프롬프트가 재개 전에 가지 않았는지), 중단한 모델 요청이 닫혔는지, 쓴 파일의 내용이 호출과 글자까지 같은지, 병렬 호출이 한 메시지에 있어야 한다는 것(이번 실행에서는 한 메시지에 둘이었다), reasoning 파트가 있어야 한다는 것. Daemon 쪽 상태(실행 결과, 도구 파트의 완료, 권한 요청 한 건, 영수증 `accepted`, 대기열 상태, 체크포인트, 이력 건수)는 같은 단언이다. (d)는 실행은 성공했으나 reasoning 파트가 없었고, 원장의 32건 모두 reasoning 토큰이 0으로 기록됐다. 모델이 내지 않은 것인지 받은 것을 표시하지 못한 것인지는 이 실행으로 가리지 못한다. 끝난 뒤 그 루트의 프로세스가 남지 않은 것을 확인하고 설정 사본과 함께 디렉터리를 지웠다.
 - 건너뛴 시험: 변수 없이 `playwright test attention-live.pw.ts`를 실행하면 종료 코드 1과 "a run must execute every test it names"가 나온다(로컬, 깨끗한 체크아웃 포함). 첫 CI 실행에서는 이 확인을 브라우저가 없는 웹 job에 두어 실패했다. 스펙 대부분이 `page`를 받은 뒤 본문에서 건너뛰므로 브라우저가 없으면 건너뛰기 전에 다른 이유로 실패한다. 확인을 브라우저가 있는 Native 묶음 (a)로 옮기고, 다른 이유로 실패하면 로그를 출력하고 실패하게 했다.
 - 정적 검사와 빌드(통합한 트리): `gofmt -l .` 출력 없음, `staticcheck -tags sqlite_fts5 ./...`와 `go vet -tags sqlite_fts5 ./...` 종료 코드 0, `ruff check .` 통과, `pnpm lint` 오류 0·경고 14, `pnpm build` 통과, Vitest 91개 파일 1,019개 시험 통과, `go test -tags sqlite_fts5 ./...` 통과. `pnpm audit --prod --audit-level high`는 알려진 취약점 없음.
 - 푸시 시험: 직전 main CI(48736251256) 묶음 (b) 로그에 건너뜀 문구가 0번 나온 것을 확인한 뒤 분기를 지웠다.
@@ -1439,7 +1439,7 @@ v0.8.1을 코드 결함이 아니라 제품 전체로 다시 본 검토(2026-12-
 | 2 | 답변 도중 Daemon이 재기동되면 끊긴 실행은 `unknown`(출처 `provider.epoch`)으로 남고 세션 행은 그 전의 완료 상태를 유지해, 사용자는 답이 끊겼다는 것을 화면에서 알 수 없다 | Phase 3(표시는 Phase 4) |
 | 3 | 재기동 뒤 대기열 항목은 사용자가 '다시 보내기'를 누를 때까지 멈춰 있다. 설계대로지만 화면이 이유를 설명하는지, 자동 재개가 맞는지 정한다 | Phase 3 |
 | 4 | 재개한 대기열 항목이 아직 `sending`일 때 새 프롬프트를 보내면 둘이 한 Native 턴으로 합쳐진다(영수증 둘 다 `accepted`, 사용자 메시지 둘, 실행·답·모델 호출은 하나). `sendQueueItem` 주석이 인정한 창이다 | Phase 3 |
-| 5 | 실제 모델에서 reasoning 파트가 없었다. 이 실행에서는 모델이 reasoning 토큰을 내지 않았으므로, reasoning을 내는 설정(variant)으로 한 번 더 보고 표시 경로를 확인한다 | Phase 2 |
+| 5 | 실제 모델에서 reasoning 파트가 없었다. 원장의 reasoning 토큰도 0이었다. 모델이 내지 않은 것인지 `reasoning_content`를 받아 놓고 표시하지 못한 것인지를 Provider가 받은 스트림으로 가린다 | Phase 2 |
 | 6 | `web/tests/shell-controls.ts`의 `workspacePanel` 도우미가 더는 없는 "작업 경로 도구" 영역을 찾는다 | Phase 4 |
 | 7 | 새 루트의 전체 프로젝트 화면에 빈 `demo` Project가 보인다(`state.go`의 기본 workspace 상수와 `demoProfile`) | Phase 4 |
 | 8 | 터미널 스크린샷에는 OS 사용자와 호스트가 든 셸 프롬프트가 찍힌다(터미널이 사용자의 셸 설정을 읽는다). 로컬에서 찍은 터미널 화면은 공개하는 곳에 올리지 않는다. CI 산출물은 러너의 것이다 | 운영 규칙 |
