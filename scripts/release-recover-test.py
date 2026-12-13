@@ -44,6 +44,12 @@ class Instance:
         self.features = IPC["provides"]
         self.watermark = 7  # What the registry holds when a Daemon starts on it.
         self.refusals = 0  # IPC calls a Daemon that is still coming up refuses.
+        # What the Daemon says about its Providers. The reason of the one
+        # that failed ends with the last line of its own log.
+        self.state = {"providers": [
+            {"id": "one", "name": "OpenCode 1", "lifecycle": "running"},
+            {"id": "two", "name": "OpenCode 2", "lifecycle": "failed", "error": "could not start (last line of its log)"},
+        ]}
 
     def role_paths(self, role, version=release.SELECTED):
         if version is None:
@@ -97,6 +103,10 @@ class Instance:
             }
         if path == "/ipc/update-readiness":
             return {"ready": self.ready, "blockers": ["provider 실행 상태 확인 필요"]}
+        if path == "/api/state":
+            if self.state is None:
+                raise RuntimeError("/api/state returned HTTP 500")
+            return self.state
         raise AssertionError(path)
 
     def request(self, path, body=None, **_):
@@ -170,7 +180,27 @@ with interrupted_switch("starting") as instance:
     assert marker(instance.root / "projects.sqlite") == "before the switch"
     assert not release.pending(instance.root)
     assert release.role_selection(instance.root, "daemon") == {"current": "old", "previous": None}
-    assert "provider" in instance.printed.getvalue(), "recovery must say what is not ready"
+    said = instance.printed.getvalue()
+    assert "provider" in said, "recovery must say what is not ready"
+    # And why: the Daemon that held the reason may be ended next, and a
+    # Provider whose first start failed is not started again by itself.
+    assert "OpenCode 2: failed (could not start (last line of its log))" in said, said
+    assert "OpenCode 1" not in said, said
+
+# A candidate that is not accepted says the same before it is ended, and a
+# Daemon that cannot say it does not change what the switch reports.
+for state in ("told", None):
+    with interrupted_switch("starting") as instance:
+        if state is None:
+            instance.state = None
+        try:
+            release.start_held(instance, None, "new", "t" * 64, 7, IPC)
+        except RuntimeError as error:
+            assert "Candidate Daemon did not become ready" in str(error) and "실행 상태 확인 필요" in str(error), error
+            assert ("OpenCode 2: failed (could not start (last line of its log))" in str(error)) == (state == "told"), error
+            assert "OpenCode 1" not in str(error), error
+        else:
+            raise AssertionError("a candidate whose Providers are not ready was accepted")
 
 # The candidate ended before it was up: nothing to stop.
 with interrupted_switch("backed-up") as instance:
