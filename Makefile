@@ -6,7 +6,8 @@ build:
 	go build -tags sqlite_fts5 -o bin/ez-code ./cmd/ez-code
 	pnpm -C web build
 test:
-	go test -race ./...
+	go test -race -tags sqlite_fts5 ./...
+	go test ./...
 	pnpm -C web test
 start: build
 	./scripts/dev start

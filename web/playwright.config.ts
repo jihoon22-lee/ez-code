@@ -16,5 +16,6 @@ export default defineConfig({
   // A failed live test leaves its trace and last screen in the --output
   // directory; passing tests leave nothing.
   use: { browserName: browser, trace: "retain-on-failure", screenshot: "only-on-failure" },
-  reporter: "list",
+  // A skipped test fails the run: see tests/no-skips-reporter.ts.
+  reporter: [["list"], ["./tests/no-skips-reporter.ts"]],
 });

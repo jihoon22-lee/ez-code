@@ -23,6 +23,8 @@ OPERATORS = (
     "scripts/release.py",
     "scripts/setup-dev-providers.py",
 )
+# Shipped when the release commit has it; releases cut before it was added do not.
+OPTIONAL = ("LICENSE",)
 
 
 def package(artifact, output):
@@ -37,7 +39,7 @@ def package(artifact, output):
     # Read operator files directly from the same commit as the release binary.
     operators = OPERATORS + (("scripts/provider_registry.py", "internal/ade/native_releases.json") if manifest["format"] == 2 else ())
     listing = subprocess.check_output(
-        [*git, "ls-tree", "-rz", commit, "--", *operators]
+        [*git, "ls-tree", "-rz", commit, "--", *operators, *OPTIONAL]
     )
     members = {}
     for entry in listing.rstrip(b"\0").split(b"\0"):
@@ -50,7 +52,7 @@ def package(artifact, output):
             int(mode[-3:], 8),
             subprocess.check_output([*git, "show", f"{commit}:{name}"]),
         )
-    require(set(members) == set(operators), "Missing operator files in release commit")
+    require(set(members) - set(OPTIONAL) == set(operators), "Missing operator files in release commit")
 
     for name, expected in manifest["files"].items():
         data = (artifact / name).read_bytes()

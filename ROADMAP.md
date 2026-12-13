@@ -414,7 +414,7 @@ RC2의 다중 프로젝트·단독 및 복수 Provider·작업 복구 기능을 
 - **M6 검증 기록**:
   - `go test -race ./...`: 전체 통과 (M1 SSE 브로커·락 안정성, M4 체크포인트·Hunk 스테이징, M5 `fsnotify`·FTS5·Git 스태시 포함).
   - `cd web && pnpm test && pnpm build`: Vitest **21/21 통과**, `tsc --noEmit` 0오류, 로컬 정적 번들 빌드 완료(외부 CDN 요청 0건).
-  - 격리 Playwright 실모델 E2E QA: OpenCode `2.4.3` + `2.2.5` 양쪽 모두 기본 모델 `pics/PICS LLM`(`demo/demo` 0건) 기동 확인. QA 시점에 `pics-llm.illyilly.win` 업스트림 서버가 일시 점검(`HTTP 503 PICS AI is under maintenance`) 중이어서 실시간 추론·도구 호출 검증은 OpenCode 실시간 모델(`opencode/deepseek-v4.1-flash-free`)로 두 버전 모두 end-to-end 완료. 즉시 초안 세션, 단일 턴 그룹핑, 클릭 가능한 `main.go:1` 인용, Git 체크포인트 기록, `fsnotify` 실시간 Change Set 바 자동 노출, 중앙 분할 Diff 모달 및 Hunk 스테이지, 커밋 메시지 생성, `⌘K` FTS5 대화 검색, 다크/라이트 테마, 영속 멀티 터미널 탭(2개 xterm 유지), 모바일 390×844 하단 바(가로 오버플로 0px) 및 스크린샷 시각 검토 완료.
+  - 격리 Playwright 실모델 E2E QA: OpenCode `2.4.3` + `2.2.5` 양쪽 모두 기본 모델 `pics/PICS LLM`(`demo/demo` 0건) 기동 확인. QA 시점에 사내 모델 서비스의 업스트림 서버가 일시 점검(`HTTP 503 PICS AI is under maintenance`) 중이어서 실시간 추론·도구 호출 검증은 OpenCode 실시간 모델(`opencode/deepseek-v4.1-flash-free`)로 두 버전 모두 end-to-end 완료. 즉시 초안 세션, 단일 턴 그룹핑, 클릭 가능한 `main.go:1` 인용, Git 체크포인트 기록, `fsnotify` 실시간 Change Set 바 자동 노출, 중앙 분할 Diff 모달 및 Hunk 스테이지, 커밋 메시지 생성, `⌘K` FTS5 대화 검색, 다크/라이트 테마, 영속 멀티 터미널 탭(2개 xterm 유지), 모바일 390×844 하단 바(가로 오버플로 0px) 및 스크린샷 시각 검토 완료.
   - `./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes" --providers dual-v2` 릴리스 설치·업데이트·롤백 검증 통과 및 `~/.local/share/ez-code-dev` 운영 `v0.6.0` 무중단 롤링 적용·PC/Tailscale/양쪽 Provider 확인.
 
 ## v0.6.1 · 안정화 · CI/보안 패치

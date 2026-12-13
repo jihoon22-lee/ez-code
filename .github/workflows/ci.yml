@@ -27,11 +27,17 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - run: go vet ./... && go test -race ./...
-      # Releases are built with this tag. It changes how the registry and
-      # search are compiled, so the whole suite runs once the way it ships.
-      - name: Run the suite as the release binary is built
-        run: go test -tags sqlite_fts5 ./...
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      # Releases are built with this tag: it compiles FTS5 into the SQLite
+      # driver, which the registry and search then use. The race detector runs
+      # on that build, the one that ships.
+      - name: Race tests as the release binary is built
+        run: go vet -tags sqlite_fts5 ./... && go test -race -tags sqlite_fts5 ./...
+      # Without the tag the same code takes its fallback for a SQLite that has
+      # no FTS5, which is what a plain `go build` gives.
+      - name: Run the suite without FTS5
+        run: go vet ./... && go test ./...
 
   native:
     name: Native providers (${{ matrix.shard }})
@@ -167,6 +173,15 @@ jobs:
           echo "$RUNNER_TEMP/ez-tools/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm -C web install --frozen-lockfile
       - run: pnpm -C web build && pnpm -C web test
+      # The live browser specs skip themselves unless their harness enabled
+      # them. Such a run must fail, or a harness that lost its variable would
+      # pass without checking anything. No browser is needed: nothing runs.
+      - name: A run with a skipped browser test fails
+        run: |
+          if pnpm -C web exec playwright test attention-live.pw.ts > "$RUNNER_TEMP/skipped.log" 2>&1; then
+            cat "$RUNNER_TEMP/skipped.log"; echo "A run of a skipped test passed" >&2; exit 1
+          fi
+          grep -q 'a run must execute every test it names' "$RUNNER_TEMP/skipped.log"
 
   release:
     name: Local release install, update and rollback
