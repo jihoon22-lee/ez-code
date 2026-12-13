@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { retryingRead } from "../lib/retrying-read";
 import {
   loadCheckpoints,
   matchCheckpoints,
@@ -384,32 +385,44 @@ export function ChatPane({
     };
   }, [session.key, afterCanonical, settleStep]);
 
-  const fetchSurfaces = useCallback(async () => {
-    const seq = ++surfSeqRef.current;
-    try {
-      const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/surfaces`,
-      );
-      if (seq !== surfSeqRef.current) return;
-      const next = res.surfaces ?? [];
-      setSurfaces(next);
-      setCachedSessionDetail(session.key, { surfaces: next });
-    } catch { /* ignore */ }
-  }, [session.key]);
-
-  const fetchPlan = useCallback(async () => {
-    const seq = ++planSeqRef.current;
-    try {
-      const res = await api<{ plan?: PlanState }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`,
-      );
-      if (seq !== planSeqRef.current) return;
-      if (res.plan) {
-        setPlan(res.plan);
-        setCachedSessionDetail(session.key, { plan: res.plan });
-      }
-    } catch { /* ignore */ }
-  }, [session.key]);
+  // The surfaces and the plan are read on an event. A read that fails is
+  // tried again by itself: otherwise what is shown stays as it was until the
+  // next event, with nothing to say that it is old.
+  const sessionReads = useMemo(
+    () => ({
+      surfaces: retryingRead(async () => {
+        const seq = ++surfSeqRef.current;
+        const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
+          `/api/sessions/${encodeURIComponent(session.key)}/surfaces`,
+        );
+        if (seq !== surfSeqRef.current) return;
+        const next = res.surfaces ?? [];
+        setSurfaces(next);
+        setCachedSessionDetail(session.key, { surfaces: next });
+      }),
+      plan: retryingRead(async () => {
+        const seq = ++planSeqRef.current;
+        const res = await api<{ plan?: PlanState }>(
+          `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`,
+        );
+        if (seq !== planSeqRef.current) return;
+        if (res.plan) {
+          setPlan(res.plan);
+          setCachedSessionDetail(session.key, { plan: res.plan });
+        }
+      }),
+    }),
+    [session.key],
+  );
+  useEffect(
+    () => () => {
+      sessionReads.surfaces.stop();
+      sessionReads.plan.stop();
+    },
+    [sessionReads],
+  );
+  const fetchSurfaces = sessionReads.surfaces.run;
+  const fetchPlan = sessionReads.plan.run;
 
   const fetchCheckpoints = useCallback(async () => {
     // Null when the read failed or a newer read of this session overtook it:
