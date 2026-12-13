@@ -163,7 +163,7 @@ async function storeRegion(page: Page) {
   const store = page.getByRole("region", { name: "저장소", exact: true });
   await expect(store).toBeVisible({ timeout: 15_000 });
   await expect(store.getByText("이상 없음", { exact: true })).toBeVisible({ timeout: 20_000 });
-  await expect(store.getByText("<운영 루트>/store-backups")).toBeVisible();
+  await expect(store.getByText("<인스턴스 루트>/store-backups")).toBeVisible();
   return store;
 }
 

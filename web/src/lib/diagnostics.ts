@@ -115,7 +115,7 @@ export interface DiagnosticsEvent {
 
 export type StoreIntegrityState = "" | "checking" | "ok" | "damaged" | "unreadable";
 
-/** One copy of the registry under `<운영 루트>/store-backups`. */
+/** One copy of the registry under `<인스턴스 루트>/store-backups`. */
 export interface StoreBackup {
   name: string;
   at: number;

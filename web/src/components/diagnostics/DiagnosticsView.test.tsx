@@ -307,7 +307,7 @@ describe("the 저장소 section", () => {
     expect(store).toContain("무결성 이상 없음 · 1분 전 검사");
     expect(store).toContain("2분 전 · 80KB");
     expect(store).toContain(backup.name);
-    expect(store).toContain("최근 3개를 보관하고 더 오래된 백업은 지웁니다. 위치: &lt;운영 루트&gt;/store-backups");
+    expect(store).toContain("최근 3개를 보관하고 더 오래된 백업은 지웁니다. 위치: &lt;인스턴스 루트&gt;/store-backups");
     expect(html).toContain(`href="/api/diagnostics/store/backups/${backup.name}" download="${backup.name}"`);
     expect(html).toMatch(/<button[^>]*>백업 만들기<\/button>/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>백업 만들기/);

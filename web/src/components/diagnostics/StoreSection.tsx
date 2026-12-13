@@ -141,7 +141,7 @@ export function StoreSectionView({
               </ul>
             )}
             <p className="mt-2 text-[11.5px] text-faint break-words">
-              최근 {store.backupKeep ?? 3}개를 보관하고 더 오래된 백업은 지웁니다. 위치: <code className="whitespace-nowrap font-mono">&lt;운영 루트&gt;/store-backups</code>
+              최근 {store.backupKeep ?? 3}개를 보관하고 더 오래된 백업은 지웁니다. 위치: <code className="whitespace-nowrap font-mono">&lt;인스턴스 루트&gt;/store-backups</code>
             </p>
           </div>
         </div>
