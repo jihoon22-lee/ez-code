@@ -332,31 +332,31 @@ v0.8.1을 코드 결함이 아니라 제품 전체로 다시 본 검토(2026-12-
 
 | 이슈 | 제목 | 라벨 | 줄 |
 |---|---|---|---|
-| #92 | 신뢰 경계: 저장소 설정 신뢰에 남은 항목 | `security` | 11 |
-| #93 | 신뢰 경계: 로컬 페어링과 리스너 | `security` | 2 |
-| #94 | 신뢰 경계: Git 설정, 필터, 원격 명령 | `security` | 4 |
-| #95 | 협업과 읽기 전용 리뷰의 범위를 서버가 강제하는 곳 | `security` | 2 |
-| #96 | 푸시 알림: 구독 주소 확인과 구독 갱신 | `bug` | 3 |
-| #97 | Provider 시작 실패와 응답 없는 Provider | `bug` | 6 |
-| #98 | 대기열과 전송의 남은 결함 | `bug` | 4 |
-| #99 | 예약 실행의 남은 결함과 시험 | `bug` | 9 |
-| #100 | 사용량 내보내기(OpenTelemetry)와 A2A | `bug` | 8 |
-| #101 | 관리형 Worktree 예약 회수가 남기는 것 | `bug` | 1 |
-| #102 | 모바일과 접근성 손질 | `accessibility` | 7 |
-| #103 | 웹: 탭 사이의 상태, 표시, 구조 | `enhancement` | 10 |
-| #104 | 시험 범위: 브라우저와 화면 | `tests` | 10 |
-| #105 | 시험 범위: 2.5.1에서 돌지 않는 묶음과 릴리스 교체 경로 | `tests` | 7 |
-| #106 | 시험 범위: 실제 바이너리로 만들지 못한 경우 | `tests` | 7 |
-| #107 | 정리: 쓰이지 않는 코드, 파일, 꺼 둔 검사 | `enhancement` | 7 |
-| #108 | AGENTS.md와 구현의 차이 | `enhancement` | 4 |
-| #109 | 운영: 재부팅 뒤 자동 기동과 tailnet 포트 확인 | `enhancement` | 2 |
+| [#92](https://github.com/jihoon22-lee/ez-code/issues/92) | 신뢰 경계: 저장소 설정 신뢰에 남은 항목 | `security` | 11 |
+| [#93](https://github.com/jihoon22-lee/ez-code/issues/93) | 신뢰 경계: 로컬 페어링과 리스너 | `security` | 2 |
+| [#94](https://github.com/jihoon22-lee/ez-code/issues/94) | 신뢰 경계: Git 설정, 필터, 원격 명령 | `security` | 4 |
+| [#95](https://github.com/jihoon22-lee/ez-code/issues/95) | 협업과 읽기 전용 리뷰의 범위를 서버가 강제하는 곳 | `security` | 2 |
+| [#96](https://github.com/jihoon22-lee/ez-code/issues/96) | 푸시 알림: 구독 주소 확인과 구독 갱신 | `bug` | 3 |
+| [#97](https://github.com/jihoon22-lee/ez-code/issues/97) | Provider 시작 실패와 응답 없는 Provider | `bug` | 6 |
+| [#98](https://github.com/jihoon22-lee/ez-code/issues/98) | 대기열과 전송의 남은 결함 | `bug` | 4 |
+| [#99](https://github.com/jihoon22-lee/ez-code/issues/99) | 예약 실행의 남은 결함과 시험 | `bug` | 9 |
+| [#100](https://github.com/jihoon22-lee/ez-code/issues/100) | 사용량 내보내기(OpenTelemetry)와 A2A | `bug` | 8 |
+| [#101](https://github.com/jihoon22-lee/ez-code/issues/101) | 관리형 Worktree 예약 회수가 남기는 것 | `bug` | 1 |
+| [#102](https://github.com/jihoon22-lee/ez-code/issues/102) | 모바일과 접근성 손질 | `accessibility` | 7 |
+| [#103](https://github.com/jihoon22-lee/ez-code/issues/103) | 웹: 탭 사이의 상태, 표시, 구조 | `enhancement` | 10 |
+| [#104](https://github.com/jihoon22-lee/ez-code/issues/104) | 시험 범위: 브라우저와 화면 | `tests` | 10 |
+| [#105](https://github.com/jihoon22-lee/ez-code/issues/105) | 시험 범위: 2.5.1에서 돌지 않는 묶음과 릴리스 교체 경로 | `tests` | 7 |
+| [#106](https://github.com/jihoon22-lee/ez-code/issues/106) | 시험 범위: 실제 바이너리로 만들지 못한 경우 | `tests` | 7 |
+| [#107](https://github.com/jihoon22-lee/ez-code/issues/107) | 정리: 쓰이지 않는 코드, 파일, 꺼 둔 검사 | `enhancement` | 7 |
+| [#108](https://github.com/jihoon22-lee/ez-code/issues/108) | AGENTS.md와 구현의 차이 | `enhancement` | 4 |
+| [#109](https://github.com/jihoon22-lee/ez-code/issues/109) | 운영: 재부팅 뒤 자동 기동과 tailnet 포트 확인 | `enhancement` | 2 |
 
 - **문서를 릴리스별로 나눴다.** 이 문서는 v0.1.0부터의 계획·검증·한계를 모두 담아 537 KB, 1,698줄이었다. 게시한 릴리스의 기록(v0.1.0~v0.8.1, 1,386줄)을 바꾸지 않고 `docs/roadmap/`의 릴리스별 파일 여섯 개로 옮기고, 이 문서에는 v0.9.0의 기록과 옮긴 파일의 표를 둔다. 옮기기 전후의 비어 있지 않은 줄을 견주어, 빠지거나 바뀐 줄이 없고 더한 것은 머리말과 표(9줄)뿐인 것을 확인했다. README의 가리킴 넷과 Go 주석 둘은 새 자리를 가리킨다. 다음 릴리스의 계획을 적을 때 v0.9.0의 기록도 같은 방식으로 옮긴다.
 - **main의 릴리스 검사가 두 번 실패했다.** 신뢰 경계 PR을 병합한 커밋 `a1f0dae`의 push 실행(49170081035)은 '로컬 릴리스 설치·업데이트·롤백' 하나만 실패했다(나머지 작업과 취약점 워크플로 49170080972는 성공). 게시된 v0.8.1에서 후보로 올렸다가 되돌리는 시험의 `release rollback daemon`이 "Candidate Daemon did not become ready: Daemon update blocked: OpenCode 2.4.3 실행 상태 확인 필요"로 끝났다. 올라온 Daemon 로그에서, 되돌아간 v0.8.1 Daemon은 준비를 알린 지 0.41초 뒤 OpenCode 2.4.3 Provider의 시작 실패(`provider.start`)를 남겼고, 제어 프로그램은 65초를 기다린 뒤 후보 Daemon을 되살렸다. 앞 기록의 `33797f5` 실패도 Daemon이 준비를 알린 직후의 Provider 하나의 시작 실패였다. 두 번 모두 같은 인스턴스의 Daemon이 바로 앞에서 멈춘 뒤였고, Daemon은 시작할 때 실패한 Provider를 다시 시작하지 않으므로 준비가 오지 않았다. v0.9.0 동안 이 작업이 첫 시도에서 실패한 것은 main push 실행 다섯 번 가운데 이 둘이고, Phase PR의 실행 열세 번(취소된 둘 제외)에서는 없었다. 시작이 왜 실패했는지는 남은 로그에 없다. Daemon은 그 오류를 Provider의 로그 버퍼(메모리)와 Provider가 내놓는 이유에 적는데, 제어 프로그램은 막는 것의 목록만 알리고 그 Daemon을 끝냈으며, 산출물은 역할 로그만 담았다. 이 호스트에서 같은 왕복(`release-smoke --upgrade-only`, 이전 릴리스 v0.8.1)을 CPU 둘 또는 넷으로 열 번(`a1f0dae` 둘, 아래 변경 뒤 여덟) 돌렸고 모두 통과했다(앞 기록의 199번은 더 좁은 순서였다).
 - **준비 대기가 끝날 때 Provider가 준 이유를 남긴다(커밋 `6301e0b`).** 제어 프로그램이 Daemon을 바꾸거나 되돌린 뒤, 그리고 복구 뒤 준비를 기다리는 자리는 시간이 다 되면 Daemon의 상태를 한 번 더 읽어, 실행 중이 아닌 Provider마다 생애주기와 이유를 함께 알린다(`scripts/release.py`의 `wait_ready`). 이유는 Daemon이 그 Provider의 로그 마지막 줄로 끝맺는 문장이다. v0.8.1 Daemon도 같은 자리(`/api/state`의 `error`)에 같은 것을 두고, 시험에서 v0.8.1로 되돌리는 명령은 후보의 제어 프로그램이 실행하므로 이번과 같은 실패에서도 이유가 나온다. 실패한 릴리스 검사는 역할 로그와 함께 각 Provider의 OpenCode가 스스로 남긴 로그도 산출물에 둔다(`scripts/release-smoke`. 시험 인스턴스의 Provider는 시험 모델과만 이야기한다). 복구 예행(`scripts/release-recover-test.py`)의 대역 Daemon이 상태를 답하게 하고, 되살린 이전 Daemon과 받아들이지 않은 후보 두 자리에서 이유가 나오는지, 상태를 답하지 못하는 Daemon이면 전과 같은 문장인지를 본다. 바꾸기 전에는 이 예행이 실패했다.
 - **버전과 문서.** `web/package.json`을 0.9.0으로 올리고 `release-notes/v0.9.0.md`를 더했다. README의 첫 절을 v0.9.0 주요 변화로 바꾸고 v0.8.1의 것은 "v0.8.1에서 고친 것"으로 내렸으며, 설치·업데이트 절의 파일 이름과 명령을 v0.9.0으로 고쳤다. 업데이트 절에 v0.8.1에서 올릴 때 달라지는 것(레지스트리에 더하는 열과 표, 이미 있던 Project의 신뢰 표시, Daemon만 바뀐 동안의 등록, 롤백)을 더했고, 무결성 검사가 시작한 뒤와 하루에 한 번 돈다고 고쳐 적었다.
 - **v0.8.1과 같은 것과 다른 것.** `ipcVersion` 1, Gateway가 요구하는 Daemon 기능(`gatewayFeatures`), 레지스트리의 `PRAGMA user_version` 6, Go 1.27.5는 같다. Daemon이 알리는 기능은 다섯 개가 늘고(`session-context-usage-v1`, `store-status-v1`, `error-codes-v1`, `shared-state-v1`, `project-trust-v1`) 둘이 빠졌다(`workflows`, `parallel-review`). 레지스트리에는 `projects.config_trusted`, `prompt_receipts.created` 열과 `shared_values` 표가 더해진다. 고정한 OpenCode는 2.2.5, 2.4.3, 2.5.1이다.
-- **앞 Phase가 남긴 확인 둘.** 신뢰 경계 PR의 마지막 커밋 `51d39cd`의 실행 49167903804는 모든 작업이 성공했다(앞 기록의 CI 항목은 그 앞 커밋까지다). Provider에 주는 `OPENCODE_DISABLE_DEFAULT_PLUGINS`와 `OPENCODE_DISABLE_LSP_DOWNLOAD`는, 세 고정 바이너리의 문자열에서 `OPENCODE_`로 시작하는 이름을 모두 뽑아 보니 `PLUGIN`이나 `LSP`가 든 이름이 없어 그 바이너리들에서 아무것도 하지 않는다. 그 바이너리들이 기본 플러그인을 설치하거나 언어 서버를 내려받는지, 그것을 끄는 다른 길이 있는지는 보지 않았고 정리와 함께 #107로 옮겼다.
+- **앞 Phase가 남긴 확인 둘.** 신뢰 경계 PR의 마지막 커밋 `51d39cd`의 실행 49167903804는 모든 작업이 성공했다(앞 기록의 CI 항목은 그 앞 커밋까지다). Provider에 주는 `OPENCODE_DISABLE_DEFAULT_PLUGINS`와 `OPENCODE_DISABLE_LSP_DOWNLOAD`는, 세 고정 바이너리의 문자열에서 `OPENCODE_`로 시작하는 이름을 모두 뽑아 보니 `PLUGIN`이나 `LSP`가 든 이름이 없어 그 바이너리들에서 아무것도 하지 않는다. 그 바이너리들이 기본 플러그인을 설치하거나 언어 서버를 내려받는지, 그것을 끄는 다른 길이 있는지는 보지 않았고 정리와 함께 [#107](https://github.com/jihoon22-lee/ez-code/issues/107)로 옮겼다.
 
 검증(커밋 `d7af08a`의 트리에서, 코드 편집을 멈춘 채 실행. 이 기록과 릴리스 노트의 고침은 그 뒤의 것이다):
 
@@ -372,7 +372,7 @@ v0.8.1을 코드 결함이 아니라 제품 전체로 다시 본 검토(2026-12-
 
 - **설계로 정한 한계와 결정은 이슈로 옮기지 않는다.** 이슈에는 고치거나 시험할 수 있는 것만 두고, 남겨 둔 한계는 그것을 적은 릴리스 기록이 설명한다.
 - **옮긴 기록은 고쳐 쓰지 않는다.** 그때의 판단과 검증을 그대로 둔다.
-- **시작에 실패한 Provider를 다시 시작하는 것(#97)은 이번에 넣지 않았다.** 이번 실패의 Daemon은 게시된 v0.8.1이라 v0.9.0에 넣어도 이 검사의 결과는 같고, 원인을 모르는 채 다시 시도하게 하면 원인이 가려진다.
+- **시작에 실패한 Provider를 다시 시작하는 것([#97](https://github.com/jihoon22-lee/ez-code/issues/97))은 이번에 넣지 않았다.** 이번 실패의 Daemon은 게시된 v0.8.1이라 v0.9.0에 넣어도 이 검사의 결과는 같고, 원인을 모르는 채 다시 시도하게 하면 원인이 가려진다.
 - **시험을 느슨하게 하지 않았다.** 기다리는 시간을 늘리거나 작업을 다시 시도하게 하지 않고, 다음에 실패하면 이유가 남게 했다.
 
 한계:
@@ -381,5 +381,5 @@ v0.8.1을 코드 결함이 아니라 제품 전체로 다시 본 검토(2026-12-
 - **옮긴 기록 안의 '이 문서', '위 절' 같은 말은 옮기기 전의 ROADMAP.md를 가리킨다.**
 - **분류는 기록의 문장과 지금 코드를 견준 판단이다.** 기록에 그대로 둔 176건 가운데에도 뒤에 고칠 만한 것이 있을 수 있다.
 - **이 Phase는 화면을 바꾸지 않아 스크린샷을 새로 남기지 않았다.**
-- **재부팅 뒤 감시 유닛의 자동 기동은 확인하지 않았다.** Phase 3의 완료 기준 하나이며, 사용자가 호스트를 다시 시작해야 확인할 수 있다(#109).
+- **재부팅 뒤 감시 유닛의 자동 기동은 확인하지 않았다.** Phase 3의 완료 기준 하나이며, 사용자가 호스트를 다시 시작해야 확인할 수 있다([#109](https://github.com/jihoon22-lee/ez-code/issues/109)).
 - **로컬 실행에서 WebKit 반복을 뺐다.** 앞 Phase와 같다. WebKit 결과는 CI의 것이다.
