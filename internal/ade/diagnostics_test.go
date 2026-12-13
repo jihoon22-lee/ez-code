@@ -95,6 +95,10 @@ func TestDiagnosticsCarryNoTextFromOutside(t *testing.T) {
 	if len(out.Providers) != 1 || out.Providers[0]["lifecycle"] != "failed" || out.Providers[0]["error"] != nil || out.Providers[0]["name"] != nil {
 		t.Fatalf("providers %v", out.Providers)
 	}
+	// Why a Provider's features are off is answered from the bundle alone.
+	if d, _ := out.Providers[0]["distribution"].(map[string]any); d == nil || d["verified"] != false || d["treatAs"] != "" || d["applied"] != "" {
+		t.Fatalf("distribution %v", out.Providers[0]["distribution"])
+	}
 	if len(out.Events) != 3 || out.Events[2].Code != "native.request" || out.Events[2].Status != 500 ||
 		out.Events[2].Level != "error" || out.Events[1].Level != "error" ||
 		!strings.Contains(out.Events[2].Message, "POST /api/session/{}/message (HTTP 500)") ||
