@@ -40,7 +40,7 @@ type SessionCompaction struct {
 }
 
 // nativeFeaturesVerified reports whether the Native features of v0.8.0 were
-// observed on this Provider's version (see ROADMAP, v0.8.0 · Native 기능): the
+// observed on this Provider's version (see docs/roadmap/v0.8.0.md, v0.8.0 · Native 기능): the
 // official binary of a pinned version. On any other they stay hidden.
 func (p *Provider) nativeFeaturesVerified() bool {
 	return p.verifiedPin().features
