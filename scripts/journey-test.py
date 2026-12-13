@@ -12,7 +12,9 @@ session (b), a plain prompt (c), reasoning (d), an edit chain and its Git
 review (e), parallel tool calls (f), an approval (g), a prompt queued after a
 running one (h), an interrupt (i), a checkpoint restore (j), a terminal (k),
 a long answer (l) and the context window usage (n). Then one Daemon restart
-for all of them (m) and the browser half (web/tests/journey-live.pw.ts) on desktop and phone.
+for all of them (m), with the cut answers looked at in the browser before they
+are resumed (web/tests/journey-cut.pw.ts), and the browser half
+(web/tests/journey-live.pw.ts) on desktop and phone.
 
 Assertions are on structure only (how a run ended, which parts exist, files
 on disk, API state), never on the model's wording.
@@ -663,10 +665,27 @@ def step_m(journeys, model):
     subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
     assert api("/ipc")["pid"] != old_daemon
     for j in journeys:
-        step(j["version"], "m", after_restart, j, before[j["key"]], old[j["ident"]], model)
+        step(j["version"], "m", cut_by_restart, j, before[j["key"]], old[j["ident"]])
+    # While every cut session still reads interrupted: what its conversation shows.
+    if os.environ.get("EZ_JOURNEY_SKIP_BROWSER") != "1":
+        cut_in_browser(journeys)
+    for j in journeys:
+        step(j["version"], "m", after_cut, j, before[j["key"]], model)
 
 
-def after_restart(j, before, old, model):
+def cut_in_browser(journeys):
+    cut = [{"version": j["version"], "key": j["key"]} for j in journeys if j.get("cut")]
+    if not cut:
+        return
+    env = dict(os.environ, EZ_CODE_TEST_JOURNEY="1", EZ_JOURNEY_CUT=json.dumps(cut))
+    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/journey-cut.pw.ts", "--output", str(ROOT / "playwright")],
+                   cwd=REPO, env=env, check=True)
+    for item in cut:
+        log(item["version"], "m", "browser, desktop and 390×844: the conversation ends with the notice that its answer was cut, "
+            "under the last message, and nothing in it reads as running")
+
+
+def cut_by_restart(j, before, old):
     p = ready(j["ident"], j["model"])
     assert (p["pid"], p["epoch"]) != old, "the Provider was not started again"
     key = j["key"]
@@ -689,6 +708,13 @@ def after_restart(j, before, old, model):
                          message=f"the session whose answer was cut reads {session_row(key)['status']}, not interrupted")
     # The row also says why: nobody stopped this run, its Provider process ended under it.
     assert session_row(key).get("cut") is True, "the row does not say its last run was cut with its Provider"
+    j["cut"] = {"run": cut, "row": cut_row, "messages": len(after)}
+
+
+def after_cut(j, before, model):
+    key = j["key"]
+    _, known, qid, _ = before
+    cut, cut_row = j["cut"]["run"], j["cut"]["row"]
     # The prompt queued behind it survives the restart, stopped: a new
     # Daemon generation does not send it by itself (prompt_queue.go
     # sendQueueItem); the composer offers 다시 보내기, which is "resume".
@@ -730,7 +756,7 @@ def after_restart(j, before, old, model):
     assert run["status"] == "succeeded", run
     if not REAL:
         assert model.turn_count(j["ident"], follow) == 1, "the prompt sent after the run did not get a turn of its own"
-    log(j["version"], "m", f"Daemon restart mid-answer: session and {len(after)} messages restored, the cut run ended "
+    log(j["version"], "m", f"Daemon restart mid-answer: session and {j['cut']['messages']} messages restored, the cut run ended "
         f"{cut['status']} (session row then {cut_row}), the queued prompt was kept stopped, then resumed and sent once (receipt accepted), "
         f"{'a plain prompt during its run was refused (409), ' if not REAL else ''}"
         "Provider back with a new PID, the prompt sent after it got its own turn")

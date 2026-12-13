@@ -1,0 +1,69 @@
+import { expect, test } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { openPrivateBrowser } from "./private-browser";
+
+// The journey's restart step (scripts/journey-test.py, step m) runs this
+// between the Daemon restart and the resume of the stopped prompt: each
+// session's last answer was cut with its Provider process, the row reads
+// interrupted, and the conversation has to say why. Nothing is sent from
+// here, so the harness finds every session as it left it.
+//
+// Runs only with EZ_CODE_TEST_JOURNEY=1. EZ_JOURNEY_CUT is
+// [{version, key}]. With EZ_JOURNEY_SCREENSHOTS set, desktop-<version>-cut.png
+// and mobile-<version>-cut.png are saved there.
+
+const enabled = () => process.env.EZ_CODE_TEST_JOURNEY === "1";
+const shots = process.env.EZ_JOURNEY_SCREENSHOTS;
+
+const SIZES = [
+  { name: "desktop", viewport: { width: 1440, height: 900 } },
+  { name: "mobile", viewport: { width: 390, height: 844 } },
+] as const;
+
+const css = (value: string) => value.replace(/["\\]/g, "\\$&");
+
+test.describe("사용자 여정: 끊긴 응답", () => {
+  test.skip(!enabled(), "Run scripts/journey-test.py (./scripts/test-stack journey)");
+
+  test("Daemon 재기동으로 끊긴 응답을 대화가 알린다 (데스크톱, 390×844)", async ({ page }) => {
+    const sessions = JSON.parse(process.env.EZ_JOURNEY_CUT ?? "[]") as { version: string; key: string }[];
+    if (sessions.length === 0 || sessions.some((s) => !s.version || !s.key)) {
+      throw new Error("EZ_JOURNEY_CUT must list the sessions whose run the restart cut");
+    }
+    test.setTimeout(60_000 + sessions.length * 120_000);
+    await page.setViewportSize(SIZES[0].viewport);
+    const { base } = await openPrivateBrowser(page);
+    for (const s of sessions) {
+      for (const size of SIZES) {
+        await test.step(`${s.version} ${size.name}`, async () => {
+          await page.setViewportSize(size.viewport);
+          await page.goto(`${base}/?session=${encodeURIComponent(s.key)}`);
+          const pane = page.locator(`[data-session-key="${css(s.key)}"]`);
+          await expect(pane).toBeVisible({ timeout: 30_000 });
+          const notice = pane.locator("[data-run-cut]");
+          await expect(notice).toBeVisible({ timeout: 60_000 });
+          await expect(notice).toContainText("응답이 끊겼습니다");
+          // It closes the conversation: it is drawn under the last message.
+          await notice.scrollIntoViewIfNeeded();
+          const gap = await notice.evaluate((el) => {
+            const history = el.closest("[data-conversation-history]");
+            const messages = history ? [...history.querySelectorAll("[data-message-id]")] : [];
+            if (messages.length === 0) return null;
+            const lowest = Math.max(...messages.map((m) => m.getBoundingClientRect().bottom));
+            return el.getBoundingClientRect().top - lowest;
+          });
+          expect(gap, "the notice has messages drawn above it").not.toBeNull();
+          expect(gap!, "the notice starts under the last message").toBeGreaterThanOrEqual(-1);
+          // Nothing in the conversation still claims to be running.
+          await expect(pane.locator('[data-conversation-history] [data-tool-status="running"]')).toHaveCount(0);
+          await expect(pane.locator("[data-conversation-history]")).toHaveAttribute("data-live", "idle");
+          if (shots) {
+            mkdirSync(shots, { recursive: true });
+            await page.screenshot({ path: join(shots, `${size.name}-${s.version}-cut.png`) });
+          }
+        });
+      }
+    }
+  });
+});
