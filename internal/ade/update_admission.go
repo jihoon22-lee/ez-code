@@ -7,18 +7,17 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 )
 
 const releaseHoldEnv = "EZ_CODE_RELEASE_HOLD"
 
 type releaseAdmission struct {
-	gate      sync.RWMutex
+	gate      orderedRWMutex[updateGateLock]
 	holder    string
 	db        *sql.DB
 	watermark atomic.Int64
-	flushMu   sync.Mutex
+	flushMu   orderedMutex[watermarkLock]
 	persisted int64
 	// refused is told of every watermark write the store did not take, and
 	// unsaved of each request that was let through all the same.

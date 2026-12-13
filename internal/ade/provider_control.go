@@ -12,14 +12,13 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
 type providerControl struct {
 	config    Config
-	op        sync.Mutex   // serializes control requests for this provider
-	admission sync.RWMutex // session submissions and lifecycle transitions
+	op        orderedMutex[providerOpLock]          // serializes control requests for this provider
+	admission orderedRWMutex[providerAdmissionLock] // session submissions and lifecycle transitions
 	cancel    context.CancelFunc
 	done      chan struct{}
 	confirm   confirmation

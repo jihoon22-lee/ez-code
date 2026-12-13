@@ -536,7 +536,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	// A handler or goroutine stuck holding the state lock ends the Daemon
 	// rather than leaving it answering only GET /ipc (see watchLock).
 	watchdog := make(chan struct{})
-	go func() { defer close(watchdog); watchLock(ctx, &s.mu, "state lock") }()
+	go func() { defer close(watchdog); watchLock(ctx, &s.mu.Mutex, "state lock") }()
 	defer func() { cancel(); <-watchdog }()
 	srv := &http.Server{Handler: daemonHandler(admission, mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()

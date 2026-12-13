@@ -47,6 +47,11 @@ jobs:
       # no FTS5, which is what a plain `go build` gives.
       - name: Run the suite without FTS5
         run: go vet ./... && go test ./...
+      # The lockcheck build stops at the first lock waited for against the
+      # order written in internal/ade/lock_order.go, on whatever paths the
+      # tests take.
+      - name: Run the suite with the lock order checked
+        run: go vet -tags "sqlite_fts5 lockcheck" ./... && go test -tags "sqlite_fts5 lockcheck" ./internal/ade
 
   native:
     name: Native providers (${{ matrix.shard }})

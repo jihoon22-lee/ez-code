@@ -62,7 +62,7 @@ type State struct {
 	// missing from the catalog (see drainQueueItem).
 	queueUnavailable sync.Map
 
-	checkpointMu    sync.Mutex
+	checkpointMu    orderedMutex[checkpointsLock]
 	archives        map[archiveKey]bool
 	reviews         map[archiveKey]bool
 	nativeEventTest *nativeEventTestControl
@@ -84,9 +84,9 @@ type State struct {
 	extensions      extensionRuntime
 	background      sync.WaitGroup
 	cacheDirty      map[string]bool
-	cacheWrite      sync.Mutex
+	cacheWrite      orderedMutex[cacheWriteLock]
 	scopeLocks      map[string]*scopeRefresh
-	projectLife     map[string]*sync.RWMutex
+	projectLife     map[string]*orderedRWMutex[projectLifeLock]
 	submitting      map[string]bool
 	store           *storeHealth
 	// submitTurns names the dispatch that set each mark; dispatches lists the
@@ -101,7 +101,7 @@ type State struct {
 	resyncRetryDelay  time.Duration
 	// lifetime ends when the Daemon stops; work that outlives a request uses it.
 	lifetime      context.Context
-	mu            sync.Mutex
+	mu            orderedMutex[stateLock]
 	generation    string
 	projects      map[string]Project
 	registry      *projectRegistry
@@ -147,7 +147,7 @@ type State struct {
 }
 
 func newState() *State {
-	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*sync.RWMutex{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
+	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.lifetime = context.Background()
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
@@ -158,14 +158,14 @@ func newState() *State {
 	s.a2a = newA2AService()
 	return s
 }
-func (s *State) projectLock(id string) *sync.RWMutex {
+func (s *State) projectLock(id string) *orderedRWMutex[projectLifeLock] {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.projects[id]; !ok {
 		return nil
 	}
 	if s.projectLife[id] == nil {
-		s.projectLife[id] = new(sync.RWMutex)
+		s.projectLife[id] = new(orderedRWMutex[projectLifeLock])
 	}
 	return s.projectLife[id]
 }
