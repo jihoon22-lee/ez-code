@@ -47,7 +47,7 @@ import {
   type PromptPayload,
 } from "../store/pending-prompts";
 import { readMemory, subscribeMemory, writeMemory, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
-import { sendTakenDraft, toastSendFailure } from "../store/composer-send";
+import { queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
@@ -449,24 +449,46 @@ export function Composer({
     const pendingRefs = references;
     if ((!text && pendingAttachments.length === 0) || submitting || offline || !provider) return;
     setSubmitting(true);
-    // The unchanged draft restored from a failed bubble is that bubble's
-    // prompt: send it again through the bubble (same request ID), never twice.
-    const restored = restoredRef.current;
-    const restoredEntry = restored
-      ? getPendingPrompts(session.key).pending.find((p) => p.key === restored.key)
-      : undefined;
-    const resend =
-      restored && restoredEntry?.state === "failed" && draft === restored.draft &&
-      pendingAttachments === restored.attachments && pendingRefs === restored.references;
     try {
-      if (resend && !(running && runningSendMode === "queue")) {
+      await deliver(running, false);
+    } catch (err) {
+      // The Daemon refused a plain prompt because the session runs, which
+      // this page did not show yet. Had it shown it, the text would have
+      // gone to the queue: it goes there now, through the same steps as a
+      // failed prompt sent again while a run is under way.
+      if (!queuesAfterRefusal(err, running, runningSendMode)) {
+        toastSendFailure(err);
+      } else {
+        try {
+          await deliver(true, true);
+        } catch (again) {
+          toastSendFailure(again);
+        }
+      }
+    } finally {
+      setSubmitting(false);
+    }
+
+    /** One try at sending what the composer holds; `isRunning` is whether the session runs as far as is known. */
+    async function deliver(isRunning: boolean, afterRefusal: boolean) {
+      if (!provider) return;
+      // The unchanged draft restored from a failed bubble is that bubble's
+      // prompt: send it again through the bubble (same request ID), never twice.
+      const restored = restoredRef.current;
+      const restoredEntry = restored
+        ? getPendingPrompts(session.key).pending.find((p) => p.key === restored.key)
+        : undefined;
+      const resend =
+        restored && restoredEntry?.state === "failed" && draft === restored.draft &&
+        pendingAttachments === restored.attachments && pendingRefs === restored.references;
+      if (resend && !(isRunning && runningSendMode === "queue")) {
         restoredRef.current = null;
         clearDraft(session.key);
         setAttachments([]);
         setReferences([]);
         onSending?.();
         try {
-          await retryPrompt(restored.key, { session, epoch: provider.epoch, generation }, running);
+          await retryPrompt(restored.key, { session, epoch: provider.epoch, generation }, isRunning);
         } catch (err) {
           if (!useUI.getState().drafts[session.key]) setDraft(session.key, restored.draft);
           setAttachments((prev) => (prev.length === 0 ? restored.attachments : prev));
@@ -478,7 +500,7 @@ export function Composer({
         return;
       }
       // Queue mode while running
-      if (running && runningSendMode === "queue") {
+      if (isRunning && runningSendMode === "queue") {
         // Queueing the text of a prompt that may already have reached the
         // Daemon would run it twice: check the stored receipt first.
         if (resend) {
@@ -543,7 +565,7 @@ export function Composer({
         } else if (result.outcome === "delivered") {
           toast("이미 전달된 메시지입니다", "info");
         } else {
-          toast("대기열에 추가했습니다", "info");
+          toast("대기열에 추가했습니다", "info", afterRefusal ? "세션이 실행 중이어서 지금 실행이 끝난 뒤에 보냅니다." : undefined);
         }
         return;
       }
@@ -551,7 +573,7 @@ export function Composer({
       // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
       const refsToSend: { kind: "file" | "agent" | "skill" | "command"; value: string }[] = [...pendingRefs];
       let promptText = text;
-      const slash = !session.readOnlyReview && !running ? splitSlashCommand(text) : null;
+      const slash = !session.readOnlyReview && !isRunning ? splitSlashCommand(text) : null;
       if (slash) {
         const matchedCmd = catalog.commands.find((c) => c.id === slash.name || c.name === slash.name);
         if (matchedCmd) {
@@ -571,13 +593,13 @@ export function Composer({
         text: promptText,
         attachments: pendingAttachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data })),
         references: refsToSend,
-        delivery: running && runningSendMode === "steer" ? "steer" : undefined,
+        delivery: isRunning && runningSendMode === "steer" ? "steer" : undefined,
       };
       const key = beginPrompt(session.key, {
         text,
         payload,
         parts: promptParts(payload, (i) => pendingAttachments[i]?.previewUrl),
-        steer: running,
+        steer: isRunning,
         command: refsToSend.some((r) => r.kind === "command"),
         baselineUserIds: transcriptUserIds?.() ?? [],
       });
@@ -589,10 +611,6 @@ export function Composer({
         restoredRef.current = { key, draft: sentDraft, attachments: pendingAttachments, references: pendingRefs };
       });
       onSent?.();
-    } catch (err) {
-      toastSendFailure(err);
-    } finally {
-      setSubmitting(false);
     }
   }
 

@@ -37,6 +37,18 @@ export async function sendTakenDraft(
   }
 }
 
+/**
+ * After a plain send failed: whether the same text goes to the queue by
+ * itself. Only when the Daemon names the refusal as a running session, the
+ * page showed that session idle, and the user's choice for a running session
+ * is the queue. Immediate delivery is not done on the user's behalf: it puts
+ * the text into a turn the user did not know was under way. Any other 409,
+ * and the same sentence without the code, is shown and nothing more.
+ */
+export function queuesAfterRefusal(err: unknown, shownRunning: boolean, runningSendMode: "queue" | "steer"): boolean {
+  return !shownRunning && runningSendMode === "queue" && err instanceof ApiError && err.code === "session-running";
+}
+
 /** The toast for a send that failed: the Daemon's own sentence when it gave one. */
 export function toastSendFailure(err: unknown) {
   toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);

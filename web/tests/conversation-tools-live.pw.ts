@@ -137,3 +137,78 @@ test("스트림이 끊긴 동안 바뀐 Git 상태가 재연결 뒤 Git 도구�
   await expect(tools.getByText("while-away.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await expect(pane.getByText("2개 파일 변경됨")).toBeVisible({ timeout: 30_000 });
 });
+
+// A plain prompt is sent only while the page shows the session idle. When the
+// Daemon answers that the session runs, the page was behind, and the text
+// goes where it would have gone had the page known: to the queue. The
+// refusal is put in the Daemon's place here (its own tests cover when it is
+// sent, and that the Gateway passes the header on); everything after it is
+// the real Daemon.
+test("실행 중이라 거절된 일반 프롬프트는 대기열로 가서 한 번만 실행된다", async ({ page }) => {
+  test.skip(process.env.EZ_EXPERIENCE_TEST !== "1", "Run scripts/test-stack experience");
+  test.setTimeout(120000);
+  const { base, root } = await openPrivateBrowser(page);
+  const headers = { Origin: base };
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const dir = mkdtempSync(join(root, "test-workspaces/refused-"));
+  const registered = await page.request.post(base + "/api/projects", { headers, data: { directory: dir } });
+  expect(registered.ok()).toBeTruthy();
+  const project: Project = await registered.json();
+  const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
+  const sessionFor = async (title: string) => {
+    const created = await page.request.post(base + "/api/sessions", {
+      headers,
+      data: { project: project.id, workspace: project.workspaces[0].id, provider: state.providers[0].id, agent: "build", model: "demo/demo", title },
+    });
+    expect(created.ok()).toBeTruthy();
+    return ((await created.json()) as { key: string }).key;
+  };
+  const userTexts = async (key: string) => {
+    const { messages } = await (await page.request.get(base + "/api/sessions/" + encodeURIComponent(key) + "/messages")).json();
+    return messages.map((m: { role: string; text: string }) => (m.role === "user" ? m.text : m.role));
+  };
+  /** Answers the session's next plain prompt as the Daemon does for a running session; `code` is the Ez-Error header. */
+  const refuseNextPrompt = async (key: string, code: string | null) => {
+    const sentence = "세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.";
+    let refused = 0;
+    await page.route("**/api/sessions/" + encodeURIComponent(key) + "/prompt", async (route) => {
+      if (refused++ > 0) return route.continue();
+      await route.fulfill({ status: 409, contentType: "text/plain; charset=utf-8", headers: code ? { "Ez-Error": code } : {}, body: sentence + "\n" });
+    });
+    return () => refused;
+  };
+
+  // With the code: queued by itself, run once.
+  const named = await sessionFor("거절 뒤 대기열");
+  await page.reload();
+  await page.getByText("거절 뒤 대기열").first().click();
+  let pane = page.locator(`[data-session-key="${named}"]`);
+  let composer = pane.locator('textarea[placeholder*="메시지"]');
+  const refusals = await refuseNextPrompt(named, "session-running");
+  await composer.fill("거절된 뒤 대기열로 갈 요청");
+  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await expect(page.getByText("대기열에 추가했습니다")).toBeVisible();
+  await expect(page.getByText("세션이 실행 중이어서 지금 실행이 끝난 뒤에 보냅니다.")).toBeVisible();
+  await expect(composer).toHaveValue("");
+  await expect.poll(() => userTexts(named), { timeout: 25000 }).toEqual(["거절된 뒤 대기열로 갈 요청", "assistant"]);
+  expect(refusals()).toBe(1);
+  // The refused bubble is not left behind as a failed message beside the delivered one.
+  await expect(pane.getByRole("button", { name: /다시 시도/ })).toHaveCount(0);
+  await expect(pane.getByText("거절된 뒤 대기열로 갈 요청")).toHaveCount(1);
+
+  // The same sentence from a Daemon that names nothing: shown, and the text stays with the user.
+  const unnamed = await sessionFor("코드 없는 거절");
+  await page.reload();
+  await page.getByText("코드 없는 거절").first().click();
+  pane = page.locator(`[data-session-key="${unnamed}"]`);
+  composer = pane.locator('textarea[placeholder*="메시지"]');
+  await refuseNextPrompt(unnamed, null);
+  await composer.fill("입력창에 남을 요청");
+  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await expect(page.getByText("전송 실패", { exact: true })).toBeVisible();
+  await expect(page.getByText("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("대기열에 추가했습니다")).toHaveCount(0);
+  await expect(composer).toHaveValue("입력창에 남을 요청");
+  expect(await userTexts(unnamed)).toEqual([]);
+});
