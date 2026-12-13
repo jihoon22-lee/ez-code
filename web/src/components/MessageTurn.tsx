@@ -29,6 +29,7 @@ import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
+import { countRender } from "../lib/render-probe";
 import { EzMark } from "../ui/brand";
 import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
@@ -427,6 +428,7 @@ export const MessageTurn = memo(function MessageTurn({
   /** Offered on running shell tools while the session runs and its Provider can move them to the background. */
   background?: ShellBackground;
 }) {
+  countRender("turn");
   const jumpToFile = useUI((s) => s.jumpToFile);
   const reducedMotion = useUI((s) => s.reducedMotion);
   const skipHighlight = Boolean(streaming && reducedMotion);

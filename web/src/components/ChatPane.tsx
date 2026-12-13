@@ -70,7 +70,8 @@ import {
 } from "../lib/conversation-state";
 import { buildConversationEntries, CONVERSATION_TERMS } from "../lib/menus/conversation-menus";
 import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
-import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
+import { countRender } from "../lib/render-probe";
+import { createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
 import {
   EMPTY_SELECTION,
   pruneSelection,
@@ -164,6 +165,7 @@ export function ChatPane({
    */
   leading?: ReactNode;
 }) {
+  countRender("pane");
   const projects = useAppStore((s) => s.projects);
   const features = useAppStore((s) => s.features);
   const providers = useAppStore((s) => s.providers);
@@ -800,7 +802,14 @@ export function ChatPane({
     return map;
   }, [sessionAttention]);
 
-  const groupedTurns = useMemo<GroupedTurn[]>(() => groupMessagesIntoTurns(displayMessages), [displayMessages]);
+  // One grouper for the pane's lifetime: a turn whose messages did not change
+  // stays the object it was, so a streamed batch draws only the live turn.
+  const [groupTurns] = useState(createTurnGrouper);
+  const [turnLists] = useState(() => ({
+    surfaces: createListKeeper<GeneratedSurfaceEntry>(EMPTY_SURFACES),
+    attention: createListKeeper<AttentionItem>(EMPTY_ATTENTION),
+  }));
+  const groupedTurns = useMemo<GroupedTurn[]>(() => groupTurns(displayMessages), [groupTurns, displayMessages]);
   const groupedTurnsRef = useRef(groupedTurns);
   groupedTurnsRef.current = groupedTurns;
 
@@ -1537,13 +1546,16 @@ export function ChatPane({
               {rowVirtualizer.getVirtualItems().map((vRow) => {
                 const turn = groupedTurns[vRow.index];
                 if (!turn) return null;
+                // The same list object while its items are the same, so a
+                // turn with a Surface or a request is not drawn again for
+                // text streamed into another turn.
                 const turnSurfaces =
                   turn.kind === "assistant"
-                    ? turn.messageIds.flatMap((id) => surfacesByMsg.get(id) ?? EMPTY_SURFACES)
+                    ? turnLists.surfaces(turn.key, turn.messageIds.flatMap((id) => surfacesByMsg.get(id) ?? EMPTY_SURFACES))
                     : EMPTY_SURFACES;
                 const turnAttention =
                   turn.kind === "assistant"
-                    ? turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION)
+                    ? turnLists.attention(turn.key, turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION))
                     : EMPTY_ATTENTION;
                 const isTurnStreaming =
                   running &&
@@ -1555,8 +1567,8 @@ export function ChatPane({
                     assistantLabel={provider?.name ?? session.provider}
                     workspaceId={session.workspace}
                     workspaceDir={workspace?.directory}
-                    surfaces={turnSurfaces.length > 0 ? turnSurfaces : EMPTY_SURFACES}
-                    attentionItems={turnAttention.length > 0 ? turnAttention : EMPTY_ATTENTION}
+                    surfaces={turnSurfaces}
+                    attentionItems={turnAttention}
                     streaming={isTurnStreaming}
                     highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
                     checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
