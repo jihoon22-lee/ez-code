@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -115,6 +116,32 @@ func (s *State) checkStore(ctx context.Context) {
 	h.mu.Unlock()
 	if state != "ok" {
 		s.note("error", "store.damaged", diagEvent{Message: "저장소 무결성 검사에서 문제가 나왔습니다. 진단 화면에서 백업을 만들고 최근 백업으로 복구하는 방법을 확인하세요."})
+	}
+}
+
+// keepStore drops what the registry no longer needs, after start and then
+// once a day: a Daemon runs for weeks. Tables that hold the user's own
+// records (usage, schedules, the search index of sessions that still exist)
+// are not touched; what goes with a session is removed when the session is
+// (session_purge.go).
+func (s *State) keepStore(ctx context.Context) {
+	every := time.NewTicker(24 * time.Hour)
+	defer every.Stop()
+	for {
+		dropped, err := pruneReceipts(ctx, s.registry.db, time.Now())
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			s.note("warn", "store.upkeep", diagEvent{Message: "오래된 전송 기록을 정리하지 못했습니다 (" + storeFailure(err) + ")."})
+		case dropped > 0:
+			log.Printf("store upkeep: dropped %d settled prompt receipts older than %d days", dropped, int(receiptKeep.Hours()/24))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-every.C:
+		}
 	}
 }
 

@@ -186,7 +186,7 @@
       "type": "table",
       "name": "prompt_receipts",
       "table": "prompt_receipts",
-      "sql": "CREATE TABLE prompt_receipts( request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')))"
+      "sql": "CREATE TABLE prompt_receipts( request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')), created INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -771,6 +771,12 @@
         "name": "status",
         "type": "TEXT",
         "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
       }
     ],
     "prompt_schedules": [

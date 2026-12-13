@@ -465,3 +465,102 @@ func TestStoreBackupRequests(t *testing.T) {
 		t.Errorf("a backup during an update: %d, want 503", rec.Code)
 	}
 }
+
+// Settled receipts go after their time; one still to be decided never does.
+// A row written the way v0.8.1 writes it (after a rollback, or before the
+// upgrade) has no time and ages from when this release first saw it.
+func TestSettledReceiptsAreDroppedAfterTheirTime(t *testing.T) {
+	s, _ := storeFixture(t)
+	db := s.registry.db
+	ctx := context.Background()
+	now := time.Now()
+	old := now.Add(-receiptKeep - time.Hour).UnixMilli()
+	recent := now.Add(-receiptKeep + time.Hour).UnixMilli()
+	for _, row := range []struct {
+		id, status string
+		created    int64
+	}{
+		{"old-accepted", "accepted", old},
+		{"old-rejected", "rejected", old},
+		{"old-uncertain", "uncertain", old},
+		{"recent-accepted", "accepted", recent},
+	} {
+		if _, err := db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created) VALUES(?,?,?,?,?,?)",
+			row.id, "binding", "hash", "msg_"+row.id, row.status, row.created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'accepted')",
+		"v081-accepted", "binding", "hash", "msg_v081-accepted"); err != nil {
+		t.Fatalf("the statement v0.8.1 writes a receipt with: %v", err)
+	}
+	left := func() string {
+		t.Helper()
+		rows, err := db.Query("SELECT request_id FROM prompt_receipts ORDER BY request_id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		return strings.Join(ids, " ")
+	}
+	dropped, err := pruneReceipts(ctx, db, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := left(), "old-uncertain recent-accepted v081-accepted"; dropped != 2 || got != want {
+		t.Fatalf("dropped %d, left %q, want 2 and %q", dropped, got, want)
+	}
+	var stamped int64
+	if err = db.QueryRow("SELECT created FROM prompt_receipts WHERE request_id='v081-accepted'").Scan(&stamped); err != nil || stamped != now.UnixMilli() {
+		t.Fatalf("the row without a time was stamped %d (%v), want %d", stamped, err, now.UnixMilli())
+	}
+	// A second pass at the same moment changes nothing.
+	if dropped, err = pruneReceipts(ctx, db, now); err != nil || dropped != 0 {
+		t.Fatalf("a second pass dropped %d (%v)", dropped, err)
+	}
+	later := now.Add(receiptKeep + time.Minute)
+	if dropped, err = pruneReceipts(ctx, db, later); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := left(), "old-uncertain"; dropped != 2 || got != want {
+		t.Fatalf("after the time passed: dropped %d, left %q, want 2 and %q", dropped, got, want)
+	}
+}
+
+// The upkeep pass runs when the Daemon starts and ends with it.
+func TestStoreUpkeepRunsAtStartAndStopsWithTheDaemon(t *testing.T) {
+	s, _ := storeFixture(t)
+	old := time.Now().Add(-receiptKeep - time.Hour).UnixMilli()
+	if _, err := s.registry.db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created) VALUES('old','b','h','msg_old','accepted',?)", old); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.keepStore(ctx) }()
+	for wait := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var n int
+		if err := s.registry.db.QueryRow("SELECT count(*) FROM prompt_receipts").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(wait) {
+			t.Fatal("the old receipt is still there")
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("upkeep went on after the Daemon's context ended")
+	}
+}

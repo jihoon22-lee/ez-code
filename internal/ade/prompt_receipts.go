@@ -135,8 +135,8 @@ func (s *State) abandonPromptReceipt(ctx context.Context, p *Provider, row Sessi
 	}
 	var rec promptReceipt
 	for range 3 {
-		if _, err = db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'rejected') ON CONFLICT(request_id) DO NOTHING`,
-			id, binding, abandonedBodyHash, "abandoned_"+id); err != nil {
+		if _, err = db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created) VALUES(?,?,?,?,'rejected',?) ON CONFLICT(request_id) DO NOTHING`,
+			id, binding, abandonedBodyHash, "abandoned_"+id, time.Now().UnixMilli()); err != nil {
 			return promptReceipt{}, err
 		}
 		if rec, err = findPromptReceipt(ctx, db, id, binding); !errors.Is(err, sql.ErrNoRows) {
@@ -175,6 +175,29 @@ func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http
 		}
 		writeJSON(w, rec)
 	}
+}
+
+// receiptKeep is how long a settled receipt stays. A receipt answers a
+// client that asks again about a request it sent, and keeps a request ID
+// from being sent twice; the longest a client holds a request it is unsure
+// of is as long as its browser keeps the page's storage, so the time is
+// generous.
+const receiptKeep = 90 * 24 * time.Hour
+
+// pruneReceipts drops the settled receipts older than receiptKeep and
+// returns how many. An uncertain one is never dropped: it is still to be
+// decided. Rows without a time were written by a release before v0.9.0 (or
+// after a rollback to one) and are given this moment, so they age from when
+// this release first saw them.
+func pruneReceipts(ctx context.Context, db *sql.DB, now time.Time) (int64, error) {
+	if _, err := db.ExecContext(ctx, "UPDATE prompt_receipts SET created=? WHERE created=0", now.UnixMilli()); err != nil {
+		return 0, err
+	}
+	dropped, err := db.ExecContext(ctx, "DELETE FROM prompt_receipts WHERE status<>'uncertain' AND created<?", now.Add(-receiptKeep).UnixMilli())
+	if err != nil {
+		return 0, err
+	}
+	return dropped.RowsAffected()
 }
 
 func (rec *promptReceipt) settle(ctx context.Context, db *sql.DB, status string) error {
@@ -728,7 +751,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 			release()
 		}
 	}()
-	insert, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain') ON CONFLICT(request_id) DO NOTHING`, id, binding, rec.bodyHash, rec.Message)
+	insert, err := db.ExecContext(ctx, `INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status,created) VALUES(?,?,?,?,'uncertain',?) ON CONFLICT(request_id) DO NOTHING`, id, binding, rec.bodyHash, rec.Message, time.Now().UnixMilli())
 	if err != nil {
 		return rec, err
 	}

@@ -139,6 +139,10 @@ var registrySteps = []storeStep{
 		request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL,
 		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')));
 		CREATE INDEX IF NOT EXISTS idx_prompt_receipts_binding_status ON prompt_receipts(binding, status)`},
+	// v0.9.0: when the receipt was written, which is what lets a settled one
+	// be dropped once no client can still ask about it (pruneReceipts). An
+	// earlier version writes rows without the column and so leaves it 0.
+	{table: "prompt_receipts", column: "created", stmt: "ALTER TABLE prompt_receipts ADD COLUMN created INTEGER NOT NULL DEFAULT 0"},
 
 	// Checkpoints, the turns that could not take one, and the restores that
 	// failed.

@@ -273,9 +273,6 @@ func heldDispatchSetup(t *testing.T) (s *State, p *Provider, row Session, arrive
 	t.Cleanup(func() { close(answer) })
 	p = &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", epoch: "first", client: native.Client(), address: native.URL}
 	s = promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	p.workspace = initTestGitRepo(t)
 	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
 	row = Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}
@@ -349,6 +346,11 @@ func TestAPromptThatLosesTheSessionTakesItsReceiptBack(t *testing.T) {
 	fenced, err := s.abandonPromptReceipt(ctx, p, row, second)
 	if err != nil || fenced.Status != "abandoned" {
 		t.Fatalf("a fence of the refused ID: %+v %v", fenced, err)
+	}
+	// Both ways a receipt is written give it its time (see pruneReceipts).
+	var untimed int
+	if err := s.registry.db.QueryRow("SELECT count(*) FROM prompt_receipts WHERE created=0 OR request_id NOT IN (?,?)", first, second).Scan(&untimed); err != nil || untimed != 0 {
+		t.Fatalf("%d receipts without a time, or not of this test (%v)", untimed, err)
 	}
 	if _, err := s.submitIdentifiedPrompt(ctx, p, row, second, "arrived with it"); !errors.Is(err, errPromptConflict) {
 		t.Fatalf("the fenced ID sent again: %v", err)
