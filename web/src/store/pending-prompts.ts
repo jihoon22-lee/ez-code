@@ -11,6 +11,7 @@ import {
 } from "../lib/conversation-state";
 import type { ConversationPart, Message, Session } from "../lib/types";
 import { newRequestID } from "../request-id";
+import { keepsSessionState } from "./session-lifecycle";
 
 // Prompts sent from this browser that are not in canonical history yet, per
 // session key. Kept outside React so the draft flow can register the first
@@ -139,12 +140,12 @@ export function createPendingStore(deps: PendingDeps) {
   }
 
   /**
-   * Removes state of sessions that no longer exist. `exists` decides: a
-   * session missing from a snapshot is not gone for that alone (see
+   * The sessions with pending state. Which of them are gone is not decided
+   * here: a session missing from a snapshot is not gone for that alone (see
    * `sessionSurvival`), and its bubbles are the only copy of what was typed.
    */
-  function pruneSessions(exists: (sessionKey: string) => boolean) {
-    for (const key of [...sessions.keys()]) if (!exists(key)) dropSession(key);
+  function heldSessions(): string[] {
+    return [...sessions.keys()];
   }
 
   /**
@@ -487,7 +488,7 @@ export function createPendingStore(deps: PendingDeps) {
     discardPending,
     wasResolved,
     dropSession,
-    pruneSessions,
+    heldSessions,
     reconcileSessionPending,
     settled,
   };
@@ -509,10 +510,10 @@ export const {
   recheckReceipts,
   discardPending,
   wasResolved,
-  dropSession,
-  pruneSessions,
   reconcileSessionPending,
 } = store;
+
+keepsSessionState({ name: "pending prompts", drop: store.dropSession, sessions: store.heldSessions });
 
 export function getPendingPrompts(sessionKey: string): SessionPending {
   return store.read(sessionKey);

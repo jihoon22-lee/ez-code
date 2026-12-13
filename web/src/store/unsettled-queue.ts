@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { QueueAddOutcome } from "../lib/queue-state";
 import { safeStorage } from "../lib/safe-storage";
+import { keepsSessionState } from "./session-lifecycle";
 
 // Queue adds whose outcome could not be established (Daemon unreachable).
 // Their text is neither in the composer nor known to be queued, so it is
@@ -121,20 +122,13 @@ export function createUnsettledAdds(
     remove,
     refresh,
     /**
-     * Drops entries of sessions that no longer exist. An empty (or not yet
-     * loaded) session list never proves anything and is ignored.
+     * Drops the entries of one session (it is gone). Which sessions are gone
+     * is not decided here: an empty or not yet loaded session list proves
+     * nothing (see `sessionSurvival`).
      */
-    retainSessions(existing: Iterable<string>) {
-      const keep = new Set(existing);
-      if (keep.size === 0) return;
+    dropSession(sessionKey: string) {
       const current = read();
-      let changed = false;
-      for (const key of [...current.keys()]) {
-        if (keep.has(key)) continue;
-        current.delete(key);
-        changed = true;
-      }
-      if (changed) write(current);
+      if (current.delete(sessionKey)) write(current);
       else publish(current);
     },
     /**
@@ -176,6 +170,8 @@ export const unsettledAdds = createUnsettledAdds(
     });
   },
 );
+
+keepsSessionState({ name: "unsettled queue adds", drop: unsettledAdds.dropSession, sessions: unsettledAdds.sessions });
 
 export function useUnsettledAdds(sessionKey: string): readonly UnsettledAdd[] {
   const sub = useCallback((fn: () => void) => unsettledAdds.subscribe(fn), []);

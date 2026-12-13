@@ -515,13 +515,15 @@ describe("pending prompt store", () => {
     expect(calls[0].body).toMatchObject({ text: "첫 요청", requestId: "req1" });
   });
 
-  it("drops sessions that no longer exist", () => {
+  it("lists the sessions it holds something for, and drops one when told", () => {
     const { store } = harness([]);
     begin(store);
     store.beginPrompt("s2", { text: "x", payload, parts: [], steer: false, command: false, baselineUserIds: [] });
     let notified = 0;
     const off = store.subscribe("s1", () => notified++);
-    store.pruneSessions((key) => key === "s2");
+    expect(store.heldSessions().sort()).toEqual(["s1", "s2"]);
+    store.dropSession("s1");
+    expect(store.heldSessions()).toEqual(["s2"]);
     expect(store.read("s1").pending).toEqual([]);
     expect(store.read("s2").pending).toHaveLength(1);
     expect(notified).toBe(1);

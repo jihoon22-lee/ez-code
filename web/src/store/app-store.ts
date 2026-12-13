@@ -4,11 +4,13 @@ import { onUnauthorized } from "../lib/auth-events";
 import { latestRequests } from "../lib/latest-request";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
-import { unsettledAdds } from "./unsettled-queue";
-import { forgetComposerMemory } from "./composer-memory";
-import { noteSessionRemoved, sessionSurvival } from "./removed-sessions";
+import { keepsSessionState, sessionRemoved, sessionsListed } from "./session-lifecycle";
 import { createStateJournal, mergeStateAnswer } from "./state-order";
-import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
+// Each keeps something per session and registers it for cleanup (session-lifecycle.ts).
+import "./attention-drafts";
+import "./composer-memory";
+import "./pending-prompts";
+import "./unsettled-queue";
 import type {
   AttentionItem,
   GeneratedSurfaceEntry,
@@ -94,6 +96,8 @@ export function setCachedSessionDetail(key: string, patch: Partial<CachedSession
 export function deleteCachedSessionDetail(key: string) {
   sessionDetailCache.delete(key);
 }
+
+keepsSessionState({ name: "session detail cache", drop: deleteCachedSessionDetail, sessions: () => sessionDetailCache.keys() });
 
 type StreamListeners = {
   textSnapshot: Set<(e: StreamSnapshotPayload) => void>;
@@ -285,10 +289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeSessionLocal: (key) =>
     set((s) => {
       stateJournal.removed(key);
-      deleteCachedSessionDetail(key);
-      dropPendingPrompts(key);
-      noteSessionRemoved(key);
-      forgetComposerMemory(key);
+      sessionRemoved(key);
       if (!(key in s.sessionsByKey)) return s;
       const sessionsByKey = { ...s.sessionsByKey };
       delete sessionsByKey[key];
@@ -347,13 +348,11 @@ function applyState(snap: StateSnapshot) {
   if (Array.isArray(snap.sessions)) {
     // A key missing from the snapshot is not proof of removal: a provider
     // whose list has not loaded has no rows. Pending bubbles and unsettled
-    // queue adds hold the only copy of what the user sent, so they go only
-    // when the session is provably gone (the rule ui-store prunes tabs by).
-    const keys = sessions.map((s) => s.key);
+    // queue adds hold the only copy of what the user sent, so what is kept
+    // per session goes only when the session is provably gone (the rule
+    // ui-store prunes tabs by).
     const providers = Array.isArray(snap.providers) ? snap.providers : get().providers;
-    const survives = sessionSurvival(keys, providers.map((p) => p.id));
-    prunePendingPrompts(survives);
-    unsettledAdds.retainSessions([...keys, ...unsettledAdds.sessions().filter(survives)]);
+    sessionsListed(sessions.map((s) => s.key), providers.map((p) => p.id));
   }
   if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
   useAppStore.setState({

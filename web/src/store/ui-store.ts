@@ -39,7 +39,7 @@ import { setOpenSessionCheck } from "./composer-memory";
 import { applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
 import { createEmptyProviderWatch } from "./empty-providers";
 import { heldDraftChanged } from "./held-requests";
-import { forgetRemovedSessions, wasSessionRemoved } from "./removed-sessions";
+import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
@@ -542,10 +542,10 @@ export const useUI = create<UIState>()(
         // The wait belongs to an open tab, not to the provider: one that has
         // been empty for an hour must not cost the tab of its first session,
         // seen unlisted once in an answer older than the session, its grace.
-        const tabbed = new Set(allTabs(s.layout).map(providerOf));
+        const tabbed = new Set(allTabs(s.layout).map(providerOfSessionKey));
         const emptied = emptyProviders.observe(
           providers.filter((p) => tabbed.has(p.id)),
-          new Set(existing.map(providerOf)),
+          new Set(existing.map(providerOfSessionKey)),
           now,
         );
         // A provider whose rows have not arrived yet (for example an invalid
@@ -557,7 +557,7 @@ export const useUI = create<UIState>()(
         const registered = new Set(providers.map((p) => p.id));
         // Gone for certain, whatever the list holds: the Daemon reported the
         // removal, or the session's provider is no longer registered.
-        const surelyGone = (k: string) => !known.has(k) && (wasSessionRemoved(k) || !registered.has(providerOf(k)));
+        const surelyGone = (k: string) => !known.has(k) && (wasSessionRemoved(k) || !registered.has(providerOfSessionKey(k)));
         if (existing.length === 0 && emptied.size === 0 && !allTabs(s.layout).some(surelyGone)) {
           // Nothing to prune by, but a session view with no tab has nothing to
           // show. This is the one thing an empty list may still decide, and it
@@ -566,12 +566,10 @@ export const useUI = create<UIState>()(
           if (s.mainView === "session" && s.layout.left.tabs.length === 0) set({ mainView: "overview" });
           return;
         }
-        const listed = new Set(existing.map(providerOf));
-        const exists = (k: string) =>
-          known.has(k) || (registered.has(providerOf(k)) && !listed.has(providerOf(k)) && !wasSessionRemoved(k));
+        const exists = sessionSurvival(existing, registered);
         // A tab is held for a provider that may still be listing, not for one
         // that has had its time. Pins and unfolded rows are kept either way.
-        const held = (k: string) => known.has(k) || !emptied.has(providerOf(k));
+        const held = (k: string) => known.has(k) || !emptied.has(providerOfSessionKey(k));
         // With an empty list exists() holds exactly the definite rules above:
         // no provider has listed, so only a removal or an unregistered
         // provider closes a tab here; a merely missing session waits for held().
@@ -835,12 +833,6 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
       adoptStoredDrafts();
     });
   }
-}
-
-/** The session to put beside a single tab: recent first, then newest root. */
-function providerOf(key: string): string {
-  const at = key.indexOf("~");
-  return at < 0 ? "" : key.slice(0, at);
 }
 
 /** The session "옆으로 분할" would open beside a single tab ("" when none). */
