@@ -100,8 +100,8 @@ type Size = "desktop" | "mobile";
 
 /**
  * The workspace tools: the right sidebar on desktop, a full-screen sheet over
- * the conversation on a phone (AppShell.tsx; neither has an accessible name,
- * and shell-controls.ts workspacePanel names one that no longer exists).
+ * the conversation on a phone (AppShell.tsx; the sheet is the dialog
+ * "작업 경로 도구", the sidebar has no accessible name).
  */
 function toolsPanel(page: Page, size: Size) {
   return size === "mobile"
