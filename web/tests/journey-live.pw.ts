@@ -212,14 +212,21 @@ async function contextUsage(page: Page, base: string, pane: Locator, s: JourneyS
   const panel = await openTools(page, size);
   await panel.getByRole("tab", { name: "사용량", exact: true }).click();
   const section = panel.locator("[data-context-usage]");
+  // The figure the usage ledger derives from the session's last turn. It is
+  // shown where the Provider does not measure the window itself, and gives
+  // way where it does: one figure for the window, not two that disagree.
+  const fromLedger = panel.getByText("컨텍스트 창 (마지막 턴)", { exact: true });
   if (!s.contextUsage) {
     await expect(panel.getByText("프로젝트 사용량", { exact: true })).toBeVisible();
     await expect(section).toHaveCount(0);
+    if (!s.real) await expect(fromLedger).toBeVisible({ timeout: 30_000 });
     await closeTools(page, pane, size);
     return;
   }
   await expect(section).toBeVisible({ timeout: 30_000 });
   await expect(section.getByRole("heading", { name: "컨텍스트 사용량" })).toBeVisible();
+  await expect(panel.getByText("이 세션", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(fromLedger).toHaveCount(0);
   if (!s.real) {
     // The fixture model reports 10 input tokens against its 200,000 limit and a trigger at 170,000.
     await expect(section).toContainText("10 / 200K · <1%");

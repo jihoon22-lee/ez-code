@@ -42,6 +42,7 @@ from instance import daemon_json as api  # noqa: E402
 from provider_registry import RELEASES  # noqa: E402
 
 GO_TEST = "TestPinnedBinariesPublishTheRecordedSchema"
+CONTRACT = json.loads((REPO / "internal/ade/native_contract.json").read_text())
 JOBS = ["GET /api/experimental/job", "POST /api/experimental/job/{}/cancel",
         "event experimental.job.updated", "event session.step.first-token"]
 UNVERIFIED = "이 OpenCode 버전에서는 확인되지 않았습니다."
@@ -205,6 +206,19 @@ def main():
                      "compared": None, "missing": None, "problem": None}, f
         print(f"[in place] registered as {older} through the API, file replaced by the official {newer}: "
               f"restarted as {newer}, verified again, features and read-only review on", flush=True)
+
+        # A version named too high. What 2.5.1 serves and 2.4.3 does not is
+        # asked for only when a session's context usage is first read, but a
+        # binary without it is not "like 2.5.1": the operator names the
+        # version the build is based on.
+        code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": newer}, method="PATCH")
+        assert code == 200, (code, body)
+        subprocess.run([SCRIPTS / "dev", "provider", "restart", "stand-in-243"], check=True, stdout=subprocess.DEVNULL)
+        f = wait_until(lambda: (lambda p: facts(p) if p and p["lifecycle"] == "running" and p["distribution"].get("compared") == newer else None)(provider("stand-in-243")),
+                       timeout=120, message="the stand-in was not compared with the newly named version")
+        only_newer = sorted(f"{op['method']} {op['path']}" for op in CONTRACT["operations"] if op.get("pins") == [newer])
+        assert only_newer and f["missing"] == only_newer and f["applied"] == "" and f["compaction"] is False, (only_newer, f)
+        print(f"[stand-in for 2.4.3] named as {newer}: refused, its schema lacks {f['missing']}", flush=True)
 
         # 4. and 5. The schemas of the official binaries.
         with tempfile.TemporaryDirectory(prefix="ez-contract-") as temp:
