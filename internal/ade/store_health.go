@@ -77,11 +77,14 @@ func (h *storeHealth) writeRefused(err error) {
 // checkStore asks SQLite whether the registry file is intact. It reads the
 // whole file, so the Daemon starts first and this follows; a damaged file
 // does not keep the Daemon from starting, since seeing what is wrong and
-// stopping work both need it running.
+// stopping work both need it running. A later check leaves the earlier
+// result in place until it has its own.
 func (s *State) checkStore(ctx context.Context) {
 	h := s.store
 	h.mu.Lock()
-	h.integrity = "checking"
+	if h.checkedAt == 0 {
+		h.integrity = "checking"
+	}
 	h.mu.Unlock()
 	state, findings := "ok", 0
 	rows, err := s.registry.db.QueryContext(ctx, "PRAGMA quick_check(64)")
@@ -112,15 +115,18 @@ func (s *State) checkStore(ctx context.Context) {
 		state = "damaged"
 	}
 	h.mu.Lock()
+	changed := h.integrity != state
 	h.integrity, h.findings, h.checkedAt = state, findings, time.Now().UnixMilli()
 	h.mu.Unlock()
-	if state != "ok" {
+	if state != "ok" && changed {
 		s.note("error", "store.damaged", diagEvent{Message: "저장소 무결성 검사에서 문제가 나왔습니다. 진단 화면에서 백업을 만들고 최근 백업으로 복구하는 방법을 확인하세요."})
 	}
 }
 
-// keepStore drops what the registry no longer needs, after start and then
-// once a day: a Daemon runs for weeks. Tables that hold the user's own
+// keepStore looks after the registry for as long as the Daemon runs, which
+// is weeks: after start and then once a day it checks the file and, when the
+// check found nothing, drops what is no longer needed. Nothing is deleted
+// from a file SQLite has doubts about. Tables that hold the user's own
 // records (usage, schedules, the search index of sessions that still exist)
 // are not touched; what goes with a session is removed when the session is
 // (session_purge.go).
@@ -128,21 +134,35 @@ func (s *State) keepStore(ctx context.Context) {
 	every := time.NewTicker(24 * time.Hour)
 	defer every.Stop()
 	for {
-		dropped, err := pruneReceipts(ctx, s.registry.db, time.Now())
-		switch {
-		case ctx.Err() != nil:
-			return
-		case err != nil:
-			s.note("warn", "store.upkeep", diagEvent{Message: "오래된 전송 기록을 정리하지 못했습니다 (" + storeFailure(err) + ")."})
-		case dropped > 0:
-			log.Printf("store upkeep: dropped %d settled prompt receipts older than %d days", dropped, int(receiptKeep.Hours()/24))
-		}
+		s.upkeepStore(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-every.C:
 		}
 	}
+}
+
+// upkeepStore is one pass of keepStore.
+func (s *State) upkeepStore(ctx context.Context) {
+	s.checkStore(ctx)
+	if !s.store.intact() {
+		return
+	}
+	dropped, err := pruneReceipts(ctx, s.registry.db, time.Now())
+	switch {
+	case ctx.Err() != nil:
+	case err != nil:
+		s.note("warn", "store.upkeep", diagEvent{Message: "오래된 전송 기록을 정리하지 못했습니다 (" + storeFailure(err) + ")."})
+	case dropped > 0:
+		log.Printf("store upkeep: dropped %d settled prompt receipts older than %d days", dropped, int(receiptKeep.Hours()/24))
+	}
+}
+
+func (h *storeHealth) intact() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.integrity == "ok"
 }
 
 type storeBackup struct {

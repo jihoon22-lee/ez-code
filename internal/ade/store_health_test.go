@@ -66,11 +66,11 @@ func TestTheStoreCheckFindsAnIntactRegistry(t *testing.T) {
 	}
 }
 
-// A registry whose pages no longer hold what SQLite wrote there is reported,
-// and the Daemon that reads it keeps answering.
-func TestTheStoreCheckReportsADamagedRegistry(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("EZ_CODE_INSTANCE_ROOT", root)
+// damagedRegistry is a registry file with a run of pages overwritten, away
+// from its header and schema, opened again. The receipts table lies behind
+// the overwritten pages and can still be read.
+func damagedRegistry(t *testing.T, root string) *sql.DB {
+	t.Helper()
 	path := filepath.Join(root, storeFile)
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
@@ -83,6 +83,12 @@ func TestTheStoreCheckReportsADamagedRegistry(t *testing.T) {
 		if _, err = db.Exec("INSERT INTO filler(body) VALUES(?)", strings.Repeat(string(rune('a'+i%26)), 300)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	old := time.Now().Add(-receiptKeep - time.Hour).UnixMilli()
+	if _, err = db.Exec(`CREATE TABLE prompt_receipts(request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL,
+		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, created INTEGER NOT NULL DEFAULT 0);
+		INSERT INTO prompt_receipts VALUES('old','b','h','msg_old','accepted',?)`, old); err != nil {
+		t.Fatal(err)
 	}
 	var pageSize, pages int64
 	if err = db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil {
@@ -99,17 +105,24 @@ func TestTheStoreCheckReportsADamagedRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Pages 4 to 9 of the table and its index, away from the header and schema.
+	// Pages 4 to 9, of the filler table and its index.
 	if _, err = file.WriteAt(bytes.Repeat([]byte{0xA5}, int(6*pageSize)), 3*pageSize); err != nil {
 		t.Fatal(err)
 	}
 	file.Close()
-
-	db, err = sql.Open("sqlite3", path)
-	if err != nil {
+	if db, err = sql.Open("sqlite3", path); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// A registry whose pages no longer hold what SQLite wrote there is reported,
+// and the Daemon that reads it keeps answering.
+func TestTheStoreCheckReportsADamagedRegistry(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("EZ_CODE_INSTANCE_ROOT", root)
+	db := damagedRegistry(t, root)
 	s := newState()
 	s.registry = &projectRegistry{db: db}
 	s.checkStore(context.Background())
@@ -535,7 +548,8 @@ func TestSettledReceiptsAreDroppedAfterTheirTime(t *testing.T) {
 	}
 }
 
-// The upkeep pass runs when the Daemon starts and ends with it.
+// The upkeep pass runs when the Daemon starts, after the check, and ends
+// with the Daemon.
 func TestStoreUpkeepRunsAtStartAndStopsWithTheDaemon(t *testing.T) {
 	s, _ := storeFixture(t)
 	old := time.Now().Add(-receiptKeep - time.Hour).UnixMilli()
@@ -557,10 +571,35 @@ func TestStoreUpkeepRunsAtStartAndStopsWithTheDaemon(t *testing.T) {
 			t.Fatal("the old receipt is still there")
 		}
 	}
+	if state := s.storeStatus()["integrity"].(obj)["state"]; state != "ok" {
+		t.Fatalf("integrity after the upkeep pass = %v", state)
+	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("upkeep went on after the Daemon's context ended")
+	}
+}
+
+// Nothing is deleted from a registry the check has doubts about, and the
+// doubt is reported once, not on every pass.
+func TestStoreUpkeepLeavesADamagedRegistryAlone(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("EZ_CODE_INSTANCE_ROOT", root)
+	s := newState()
+	s.registry = &projectRegistry{db: damagedRegistry(t, root)}
+	for range 2 {
+		s.upkeepStore(context.Background())
+	}
+	if state := s.storeStatus()["integrity"].(obj)["state"]; state != "damaged" {
+		t.Fatalf("integrity = %v", state)
+	}
+	var n int
+	if err := s.registry.db.QueryRow("SELECT count(*) FROM prompt_receipts").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d receipts left in a damaged registry (%v), want the old one kept", n, err)
+	}
+	if events := s.diag.recent(16); len(events) != 1 || events[0].Code != "store.damaged" {
+		t.Fatalf("diagnostic events after two passes = %+v", events)
 	}
 }

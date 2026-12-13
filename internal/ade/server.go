@@ -526,7 +526,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.background.Go(func() { s.push.run(ctx) })
 	s.background.Go(func() { s.schedules.run(ctx) })
 	s.background.Go(func() { KeepRoleLogSmall(ctx, "daemon") })
-	s.background.Go(func() { s.checkStore(ctx); s.keepStore(ctx) })
+	s.background.Go(func() { s.keepStore(ctx) })
 	// A handler or goroutine stuck holding the state lock ends the Daemon
 	// rather than leaving it answering only GET /ipc (see watchLock).
 	watchdog := make(chan struct{})
