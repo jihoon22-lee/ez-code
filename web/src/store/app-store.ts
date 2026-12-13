@@ -2,12 +2,16 @@ import { create } from "zustand";
 import { api, ApiError } from "../lib/api";
 import { onUnauthorized } from "../lib/auth-events";
 import { latestRequests } from "../lib/latest-request";
+import { retryingRead, transient } from "../lib/retrying-read";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
-import { unsettledAdds } from "./unsettled-queue";
-import { forgetComposerMemory } from "./composer-memory";
-import { noteSessionRemoved, sessionSurvival } from "./removed-sessions";
-import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
+import { keepsSessionState, sessionRemoved, sessionsListed } from "./session-lifecycle";
+import { createStateJournal, mergeStateAnswer } from "./state-order";
+// Each keeps something per session and registers it for cleanup (session-lifecycle.ts).
+import "./attention-drafts";
+import "./composer-memory";
+import "./pending-prompts";
+import "./unsettled-queue";
 import type {
   AttentionItem,
   GeneratedSurfaceEntry,
@@ -94,6 +98,8 @@ export function deleteCachedSessionDetail(key: string) {
   sessionDetailCache.delete(key);
 }
 
+keepsSessionState({ name: "session detail cache", drop: deleteCachedSessionDetail, sessions: () => sessionDetailCache.keys() });
+
 type StreamListeners = {
   textSnapshot: Set<(e: StreamSnapshotPayload) => void>;
   textDelta: Set<(e: StreamDeltaPayload) => void>;
@@ -103,6 +109,7 @@ type StreamListeners = {
   surface: Set<(e: { session: string; id: string }) => void>;
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
+  shared: Set<() => void>;
   resync: Set<() => void>;
 };
 
@@ -115,6 +122,7 @@ const listeners: StreamListeners = {
   surface: new Set(),
   workspaceChanged: new Set(),
   mcp: new Set(),
+  shared: new Set(),
   resync: new Set(),
 };
 
@@ -152,6 +160,11 @@ export const streamBus = {
     listeners.mcp.add(fn);
     return () => { listeners.mcp.delete(fn); };
   },
+  /** A pin or a draft the user's browsers share changed on the Daemon (global `shared` event). */
+  onShared(fn: () => void) {
+    listeners.shared.add(fn);
+    return () => { listeners.shared.delete(fn); };
+  },
   onResync(fn: () => void) {
     listeners.resync.add(fn);
     return () => { listeners.resync.delete(fn); };
@@ -162,15 +175,44 @@ function retainEditorWorkspaces(projects: Project[]) {
   editorBuffers.retain(projects.flatMap((p) => (p.workspaces ?? []).map((w) => w.id)));
 }
 
+// What the stream and the page's own actions changed while a state read was
+// out (see state-order.ts).
+const stateJournal = createStateJournal();
+
 const attentionRequests = latestRequests();
 /** The request number of the attention answer the list shows now. */
 let attentionApplied = 0;
+// A read of the attention list that failed is tried again by itself: the
+// stream can be healthy while one request fails, and then nothing else would
+// ask until the next request or reply, with the list and its badge left as
+// they were. A refusal is not asked again (a 401 is the sign-in check's to
+// settle).
+const attentionRead = retryingRead(readAttention, {
+  again: (err) => useAppStore.getState().authState === "authenticated" && transient(err),
+});
+
+async function readAttention() {
+  // Called from the snapshot, a resync, an attention event and every reply:
+  // an older answer that lands after a newer one was applied would bring an
+  // answered request back, so it is dropped. An older answer that lands
+  // while the newer read is still out (or after it failed) is still newer
+  // than what the list shows, so it is applied.
+  const request = attentionRequests.begin();
+  const res = await api<{ items?: AttentionItem[] }>("/api/attention");
+  if (request < attentionApplied) return;
+  attentionApplied = request;
+  useAppStore.setState({ attention: res.items ?? [] });
+  // Answer drafts are not pruned by this list. Right after a Daemon
+  // restart it is empty until the Providers have reported, and the
+  // request a half-typed answer belongs to comes back a moment later.
+}
 
 function normalizeSession(row: Session, prev?: Session): Session {
   // The Daemon leaves these out of a row when they are false or empty
   // (`omitempty`, `omitzero`), so a row that lacks one means it no longer
   // applies. Taking the previous row's value would keep a restored session in
-  // the archive, or a retry and a compaction on screen after they ended.
+  // the archive, a retry and a compaction on screen after they ended, or the
+  // notice of a cut answer under a reply the user stopped later.
   const {
     archived: _archived,
     readOnlyReview: _readOnly,
@@ -178,6 +220,7 @@ function normalizeSession(row: Session, prev?: Session): Session {
     parentNative: _parent,
     retry: _retry,
     compaction: _compaction,
+    cut: _cut,
     ...rest
   } = prev ?? ({} as Session);
   return {
@@ -248,31 +291,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   applySnapshot: (snap) => {
     if (!snap || typeof snap !== "object") return;
-    const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
-    if (Array.isArray(snap.sessions)) {
-      // A key missing from the snapshot is not proof of removal: a provider
-      // whose list has not loaded has no rows. Pending bubbles and unsettled
-      // queue adds hold the only copy of what the user sent, so they go only
-      // when the session is provably gone (the rule ui-store prunes tabs by).
-      const keys = sessions.map((s) => s.key);
-      const providers = Array.isArray(snap.providers) ? snap.providers : get().providers;
-      const survives = sessionSurvival(keys, providers.map((p) => p.id));
-      prunePendingPrompts(survives);
-      unsettledAdds.retainSessions([...keys, ...unsettledAdds.sessions().filter(survives)]);
-    }
-    if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
-    set({
-      generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
-      projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
-      providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
-      features: Array.isArray(snap.features) ? snap.features : get().features,
-      sessions,
-      sessionsByKey: indexSessions(sessions),
-    });
+    stateJournal.snapshot();
+    applyState(snap);
   },
 
   upsertSession: (rawRow) =>
     set((s) => {
+      stateJournal.upserted(rawRow.key);
       const prev = s.sessionsByKey[rawRow.key];
       const row = normalizeSession(rawRow, prev);
       const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
@@ -297,10 +322,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   removeSessionLocal: (key) =>
     set((s) => {
-      deleteCachedSessionDetail(key);
-      dropPendingPrompts(key);
-      noteSessionRemoved(key);
-      forgetComposerMemory(key);
+      stateJournal.removed(key);
+      sessionRemoved(key);
       if (!(key in s.sessionsByKey)) return s;
       const sessionsByKey = { ...s.sessionsByKey };
       delete sessionsByKey[key];
@@ -314,31 +337,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     await readState();
   },
 
-  refreshAttention: async () => {
-    // Called from the snapshot, a resync, an attention event and every reply:
-    // an older answer that lands after a newer one was applied would bring an
-    // answered request back, so it is dropped. An older answer that lands
-    // while the newer read is still out (or after it failed) is still newer
-    // than what the list shows, so it is applied.
-    const request = attentionRequests.begin();
-    try {
-      const res = await api<{ items?: AttentionItem[] }>("/api/attention");
-      if (request < attentionApplied) return;
-      attentionApplied = request;
-      set({ attention: res.items ?? [] });
-      // Answer drafts are not pruned by this list. Right after a Daemon
-      // restart it is empty until the Providers have reported, and the
-      // request a half-typed answer belongs to comes back a moment later.
-    } catch {
-      // Ignore transient refresh failures; SSE will retry
-    }
-  },
+  refreshAttention: () => attentionRead.run(),
 
   bootstrap: async () => {
     set({ bootstrapError: "" });
     try {
-      const snap = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
-      get().applySnapshot(snap);
+      await fetchState();
       set({ authState: "authenticated", bootstrapError: "" });
       void get().refreshAttention();
     } catch (err) {
@@ -353,6 +357,51 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
+/** Applies a whole state: the stream's snapshot, or a read's answer already put in its place. */
+function applyState(snap: StateSnapshot) {
+  const get = useAppStore.getState;
+  const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
+  if (Array.isArray(snap.sessions)) {
+    // A key missing from the snapshot is not proof of removal: a provider
+    // whose list has not loaded has no rows. Pending bubbles and unsettled
+    // queue adds hold the only copy of what the user sent, so what is kept
+    // per session goes only when the session is provably gone (the rule
+    // ui-store prunes tabs by).
+    const providers = Array.isArray(snap.providers) ? snap.providers : get().providers;
+    sessionsListed(sessions.map((s) => s.key), providers.map((p) => p.id));
+  }
+  if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
+  useAppStore.setState({
+    generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
+    projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
+    providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
+    features: Array.isArray(snap.features) ? snap.features : get().features,
+    sessions,
+    sessionsByKey: indexSessions(sessions),
+  });
+}
+
+/**
+ * Reads the state. Its answer is a picture taken while the stream went on
+ * reporting, so what the stream (or the page) changed since the request left
+ * stays as it is, and an answer overtaken by a whole newer state is not
+ * applied at all. Throws what the request threw.
+ */
+async function fetchState(): Promise<void> {
+  const read = stateJournal.begin();
+  let answer: StateSnapshot;
+  try {
+    answer = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
+  } catch (err) {
+    stateJournal.fail(read);
+    throw err;
+  }
+  const changes = stateJournal.land(read);
+  const { sessions, providers, projects } = useAppStore.getState();
+  const state = mergeStateAnswer(answer, { sessions, providers, projects }, changes, compareSessions);
+  if (state && typeof state === "object") applyState(state);
+}
+
 /**
  * Reads the state and applies it. A 401 here is the browser session itself
  * (the Gateway answers it before anything is proxied): the stream is closed
@@ -360,8 +409,7 @@ export const useAppStore = create<AppState>((set, get) => ({
  */
 async function readState(): Promise<"ok" | "unauthorized" | "failed"> {
   try {
-    const snap = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
-    useAppStore.getState().applySnapshot(snap);
+    await fetchState();
     return "ok";
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
@@ -396,8 +444,52 @@ function checkSignedIn() {
 
 onUnauthorized(checkSignedIn);
 
+/**
+ * Calls every listener of one stream event. One that throws is reported and
+ * does not keep the event from the others: they belong to different panes.
+ */
+function emit<T>(to: Set<(event: T) => void>, event: T) {
+  for (const fn of to) {
+    try {
+      fn(event);
+    } catch (err) {
+      console.error("A listener of the event stream failed", err);
+    }
+  }
+}
+
 function notifyResyncListeners() {
-  for (const fn of listeners.resync) fn();
+  for (const fn of listeners.resync) {
+    try {
+      fn();
+    } catch (err) {
+      console.error("A listener of the event stream failed", err);
+    }
+  }
+}
+
+/** A frame's payload; `undefined` for a frame that is not JSON. */
+function payload(ev: MessageEvent): unknown {
+  try {
+    return JSON.parse(ev.data);
+  } catch {
+    return undefined;
+  }
+}
+
+// A frame about sessions, Providers or Projects that cannot be read leaves
+// the page behind the Daemon with nothing to say so: the next frame may be
+// about something else. One state read catches up, shared by a burst.
+let catchingUp: Promise<void> | null = null;
+
+function catchUpAfterUnreadable(name: string) {
+  console.error(`An unreadable "${name}" frame arrived on the event stream; reading the state again`);
+  catchingUp ??= useAppStore
+    .getState()
+    .refreshState()
+    .finally(() => {
+      catchingUp = null;
+    });
 }
 
 const supervisor = createStreamSupervisor({
@@ -495,14 +587,18 @@ function openStream() {
 
   // Every frame proves the stream is alive; the first one after a loss
   // (applied first) makes open panes refetch what they missed.
-  const on = (name: string, handle: (ev: MessageEvent) => void) => {
+  const on = (name: string, handle: (data: unknown) => void) => {
     es.addEventListener(name, (ev) => {
       if (activeES !== es) return;
       const resync = supervisor.received(name);
-      handle(ev as MessageEvent);
-      if (resync) notifyResyncListeners();
+      try {
+        handle(payload(ev as MessageEvent));
+      } finally {
+        if (resync) notifyResyncListeners();
+      }
     });
   };
+  const record = (data: unknown): data is Record<string, unknown> => typeof data === "object" && data !== null;
 
   es.onopen = () => {
     if (activeES !== es) return;
@@ -517,142 +613,98 @@ function openStream() {
 
   on("heartbeat", () => {});
 
-  on("snapshot", (ev) => {
-    try {
-      const snap = JSON.parse(ev.data) as StateSnapshot | null;
-      if (snap && typeof snap === "object" && Array.isArray(snap.projects)) {
-        useAppStore.getState().applySnapshot(snap);
-        void useAppStore.getState().refreshAttention();
-      }
-      // On reconnects (after initial snapshot), notify open ChatPanes to reconcile canonical history.
-      if (hasReceivedSnapshot) {
-        notifyResyncListeners();
-      }
-      hasReceivedSnapshot = true;
-    } catch { /* ignore malformed frame */ }
-  });
-
-  on("resync", (ev) => {
-    try {
-      const payload = JSON.parse(ev.data) as StateSnapshot | { key?: string; revision?: number } | null;
-      // Backend emits `resync` with `data: null` (global resync) or `{ key, revision }`.
-      if (payload && typeof payload === "object" && Array.isArray((payload as StateSnapshot).projects)) {
-        useAppStore.getState().applySnapshot(payload as StateSnapshot);
-      } else {
-        void useAppStore.getState().refreshState();
-      }
+  on("snapshot", (data) => {
+    const snap = data as StateSnapshot | null | undefined;
+    if (snap && typeof snap === "object" && Array.isArray(snap.projects)) {
+      useAppStore.getState().applySnapshot(snap);
       void useAppStore.getState().refreshAttention();
-      notifyResyncListeners();
-    } catch {
-      void useAppStore.getState().refreshState();
-      void useAppStore.getState().refreshAttention();
+    } else if (snap === undefined) {
+      catchUpAfterUnreadable("snapshot");
+    }
+    // On reconnects (after initial snapshot), notify open ChatPanes to reconcile canonical history.
+    if (hasReceivedSnapshot) {
       notifyResyncListeners();
     }
+    hasReceivedSnapshot = true;
   });
 
-  on("providers", (ev) => {
-    try {
-      const providers = JSON.parse(ev.data) as Provider[];
-      if (Array.isArray(providers)) {
-        useAppStore.setState({ providers });
-      }
-    } catch { /* ignore */ }
+  on("resync", (data) => {
+    // Backend emits `resync` with `data: null` (global resync) or `{ key, revision }`.
+    if (record(data) && Array.isArray(data.projects)) {
+      useAppStore.getState().applySnapshot(data as unknown as StateSnapshot);
+    } else {
+      void useAppStore.getState().refreshState();
+    }
+    void useAppStore.getState().refreshAttention();
+    notifyResyncListeners();
   });
 
-  on("projects", (ev) => {
-    try {
-      const projects = JSON.parse(ev.data) as Project[];
-      if (Array.isArray(projects)) {
-        useAppStore.setState({ projects });
-        retainEditorWorkspaces(projects);
-      }
-    } catch { /* ignore */ }
+  on("providers", (data) => {
+    if (!Array.isArray(data)) return catchUpAfterUnreadable("providers");
+    stateJournal.providers();
+    useAppStore.setState({ providers: data as Provider[] });
   });
 
-  on("session", (ev) => {
-    try {
-      const row = JSON.parse(ev.data) as Session;
-      if (row && row.key) {
-        useAppStore.getState().upsertSession(row);
-      }
-    } catch { /* ignore */ }
+  on("projects", (data) => {
+    if (!Array.isArray(data)) return catchUpAfterUnreadable("projects");
+    stateJournal.projects();
+    useAppStore.setState({ projects: data as Project[] });
+    retainEditorWorkspaces(data as Project[]);
   });
 
-  on("remove", (ev) => {
-    try {
-      const key = JSON.parse(ev.data) as string;
-      if (typeof key === "string") {
-        useAppStore.getState().removeSessionLocal(key);
-      }
-    } catch { /* ignore */ }
+  on("session", (data) => {
+    if (!record(data) || typeof data.key !== "string" || !data.key) return catchUpAfterUnreadable("session");
+    useAppStore.getState().upsertSession(data as unknown as Session);
+  });
+
+  on("remove", (data) => {
+    if (typeof data !== "string") return catchUpAfterUnreadable("remove");
+    useAppStore.getState().removeSessionLocal(data);
   });
 
   on("attention", () => {
     void useAppStore.getState().refreshAttention();
   });
 
-  on("text", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as StreamSnapshotPayload;
-      if (data && data.key && data.id) {
-        for (const fn of listeners.textSnapshot) fn(data);
-      }
-    } catch { /* ignore */ }
+  // The rest carry what a pane shows live. One that cannot be read is left
+  // out: the pane's own gap handling and the next resync make up for it.
+  on("text", (data) => {
+    const event = data as StreamSnapshotPayload | null | undefined;
+    if (event && event.key && event.id) emit(listeners.textSnapshot, event);
   });
 
-  on("text-delta", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as StreamDeltaPayload;
-      for (const fn of listeners.textDelta) fn(data);
-    } catch { /* ignore */ }
+  on("text-delta", (data) => {
+    if (data !== undefined) emit(listeners.textDelta, data as StreamDeltaPayload);
   });
 
-  on("reasoning-delta", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as StreamDeltaPayload;
-      for (const fn of listeners.reasoningDelta) fn(data);
-    } catch { /* ignore */ }
+  on("reasoning-delta", (data) => {
+    if (data !== undefined) emit(listeners.reasoningDelta, data as StreamDeltaPayload);
   });
 
-  on("tool-update", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as LiveToolUpdate;
-      for (const fn of listeners.toolUpdate) fn(data);
-    } catch { /* ignore */ }
+  on("tool-update", (data) => {
+    if (data !== undefined) emit(listeners.toolUpdate, data as LiveToolUpdate);
   });
 
-  on("detail", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as SessionDetailNotice;
-      for (const fn of listeners.detail) fn(data);
-    } catch { /* ignore */ }
+  on("detail", (data) => {
+    if (data !== undefined) emit(listeners.detail, data as SessionDetailNotice);
   });
 
-  on("surface", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as { session: string; id: string };
-      for (const fn of listeners.surface) fn(data);
-    } catch { /* ignore */ }
+  on("surface", (data) => {
+    if (data !== undefined) emit(listeners.surface, data as { session: string; id: string });
   });
 
-  on("workspace-changed", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as WorkspaceChangedEvent;
-      if (data && data.workspace) {
-        for (const fn of listeners.workspaceChanged) fn(data);
-      }
-    } catch { /* ignore */ }
+  on("workspace-changed", (data) => {
+    const event = data as WorkspaceChangedEvent | null | undefined;
+    if (event && event.workspace) emit(listeners.workspaceChanged, event);
   });
 
-  on("mcp", (ev) => {
-    try {
-      const data = JSON.parse(ev.data) as McpChangedEvent | null;
-      if (data && typeof data.provider === "string" && data.provider) {
-        const event: McpChangedEvent = { provider: data.provider, server: typeof data.server === "string" ? data.server : "" };
-        for (const fn of listeners.mcp) fn(event);
-      }
-    } catch { /* ignore */ }
+  on("mcp", (data) => {
+    if (!record(data) || typeof data.provider !== "string" || !data.provider) return;
+    emit(listeners.mcp, { provider: data.provider, server: typeof data.server === "string" ? data.server : "" });
   });
+
+  // Which row changed is in the frame; the rows are read whole (shared-state.ts).
+  on("shared", () => emit(listeners.shared, undefined));
 
   es.onerror = () => {
     if (activeES !== es) return;

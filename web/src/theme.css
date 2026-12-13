@@ -461,6 +461,29 @@
   }
 }
 
+/*
+ * A small icon control that keeps its drawn size but takes a touch in a
+ * 44x44 area around it, on a touch screen or below the desktop width. The
+ * area is an invisible layer centred on the control, so the rows it sits in
+ * keep their height. In the components layer, so a control's own position
+ * utility (absolute, for example) still wins over the relative below.
+ */
+@layer components {
+  @media (pointer: coarse), (max-width: 767.98px) {
+    .touch-hit {
+      position: relative;
+    }
+    .touch-hit::after {
+      content: "";
+      position: absolute;
+      top: min(0px, calc((100% - 44px) / 2));
+      bottom: min(0px, calc((100% - 44px) / 2));
+      left: min(0px, calc((100% - 44px) / 2));
+      right: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+}
+
 /* Pane tab strips & sub-agent strips: horizontally scrollable without a bar */
 .ez-tab-scroller {
   scrollbar-width: none;

@@ -287,13 +287,13 @@ func TestTerminalRouteCwd(t *testing.T) {
 		`{"cwd":"` + strings.Repeat("d/", 1100) + `d"}`,
 	} {
 		response := terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", body, 400)
-		if !strings.Contains(response.Body.String(), "터미널을 열 폴더를 확인하세요.") {
-			t.Fatalf("%s: unexpected message %q", body, response.Body)
+		if response.Body.String() != "터미널을 열 폴더를 확인하세요.\n" || response.Header().Get(errorCodeHeader) != codeTerminalDirectoryInvalid {
+			t.Fatalf("%s: unexpected message %q, code %q", body, response.Body, response.Header().Get(errorCodeHeader))
 		}
 	}
 	response := terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{"cwd":"inner/missing"}`, 404)
-	if !strings.Contains(response.Body.String(), "터미널을 열 폴더를 찾을 수 없습니다.") {
-		t.Fatalf("missing directory: unexpected message %q", response.Body)
+	if response.Body.String() != "터미널을 열 폴더를 찾을 수 없습니다.\n" || response.Header().Get(errorCodeHeader) != codeTerminalDirectoryMissing {
+		t.Fatalf("missing directory: unexpected message %q, code %q", response.Body, response.Header().Get(errorCodeHeader))
 	}
 
 	var list struct {

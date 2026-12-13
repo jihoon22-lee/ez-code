@@ -1,4 +1,5 @@
 import type { AttentionField, AttentionItem } from "../lib/types";
+import { keepsSessionState } from "./session-lifecycle";
 
 // Answers typed into an attention card that was not sent yet. The card
 // remounts whenever it scrolls out of the list, the session changes, or the
@@ -40,6 +41,16 @@ export function writeAttentionDraft(key: string, draft: AttentionDraft) {
 export function clearAttentionDraft(key: string) {
   drafts.delete(key);
 }
+
+/** Drops the answers typed for one session's requests (the session is gone). */
+export function dropAttentionDrafts(sessionKey: string) {
+  for (const key of [...drafts.keys()]) if (key.startsWith(`${sessionKey}|`)) drafts.delete(key);
+}
+
+// No `sessions`: these are not pruned by a list. Right after a Daemon restart
+// the request a half-typed answer belongs to is missing for a moment, and so
+// may its session be; the bound above keeps them few.
+keepsSessionState({ name: "attention answer drafts", drop: dropAttentionDrafts });
 
 export function attentionDraftCount(): number {
   return drafts.size;

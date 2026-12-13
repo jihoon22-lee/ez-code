@@ -28,6 +28,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"prompt_queue", "session=:key"},
 	{"session_archives", "session=:key"},
 	{"read_only_reviews", "session=:key"},
+	// The draft and the pin shared between the user's browsers.
+	{"shared_values", "session=:key"},
 	{"execution_summary", "id=:provider AND session=:key"},
 	{"attention_delivery", "provider=:provider AND session=:key"},
 	{"generated_surfaces", "provider=:provider AND native=:native"},

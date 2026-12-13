@@ -11,7 +11,10 @@ export function ToastHost() {
     <div
       aria-live="polite"
       data-toast-host
-      className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100vw-32px)] pointer-events-none"
+      // On a phone the bottom holds the tab bar and the composer, whose height
+      // changes as the user types: toasts sit under the 40px header instead.
+      // From the desktop width up they stay in the bottom right corner.
+      className="fixed top-12 left-4 right-4 md:left-auto md:top-auto md:bottom-4 z-[60] flex flex-col gap-2 max-w-sm md:w-[calc(100vw-32px)] mx-auto md:mx-0 pointer-events-none"
     >
       {items.map((t) => (
         <div

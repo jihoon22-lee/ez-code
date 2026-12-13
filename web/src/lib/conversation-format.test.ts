@@ -108,16 +108,16 @@ describe("single turn", () => {
     );
   });
 
-  test("a reply the user stopped reads 중단됨, not as an error", () => {
+  test("a stopped reply reads 중단됨, not as an error and without naming who stopped it", () => {
     const stop = (name: string) =>
       assistant("작업 중", [
         { id: "body", kind: "text", end: 4 },
         { id: "error", kind: "error", name, detail: "Step interrupted", error: "Step interrupted" },
       ]);
     for (const name of ["aborted", "MessageAbortedError"]) {
-      expect(turnMarkdown(stop(name))).toBe("작업 중\n\n> **중단됨** 사용자가 중단했습니다");
-      expect(turnMarkdown(stop(name), { tools: true })).toBe("작업 중\n\n> **중단됨** 사용자가 중단했습니다");
-      expect(turnPlainText(stop(name))).toBe("작업 중\n\n> 중단됨 사용자가 중단했습니다");
+      expect(turnMarkdown(stop(name))).toBe("작업 중\n\n> **중단됨** 응답이 끝나기 전에 멈췄습니다");
+      expect(turnMarkdown(stop(name), { tools: true })).toBe("작업 중\n\n> **중단됨** 응답이 끝나기 전에 멈췄습니다");
+      expect(turnPlainText(stop(name))).toBe("작업 중\n\n> 중단됨 응답이 끝나기 전에 멈췄습니다");
     }
     // Exact names only: any other error stays an error.
     for (const name of ["provider_error", "AbortedByProvider", "aborted_tool", ""]) {

@@ -25,6 +25,7 @@ import { cn } from "../../lib/utils";
 import { streamBus, useAppStore } from "../../store/app-store";
 import { editorBuffers, type EditorFile } from "../../store/editor-buffers";
 import { toast } from "../../store/toast-store";
+import { changedPaths as changedPathsOf, useWorkspaceGit } from "../../store/workspace-git";
 import { useUI } from "../../store/ui-store";
 import { ActionMenu, ContextMenuArea } from "../../ui/action-menu";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -57,7 +58,9 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     (s) => s.projects.flatMap((p) => p.workspaces).find((w) => w.id === workspaceId)?.directory ?? "",
   );
   // Paths Git reports as changed, for the row menu's "Diff 보기".
-  const [changedPaths, setChangedPaths] = useState<Set<string>>(() => new Set());
+  // Which files Git reports as changed, from the workspace's shared status.
+  const git = useWorkspaceGit(workspaceId);
+  const changedPaths = useMemo(() => new Set(changedPathsOf(git.data)), [git.data]);
 
   const [entriesByDir, setEntriesByDir] = useState<Record<string, TreeEntry[]>>({});
   const [cursorByDir, setCursorByDir] = useState<Record<string, string>>({});
@@ -151,34 +154,6 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     if (workspaceId) void loadDir("");
     return () => { fileRequest.current++; };
   }, [workspaceId, loadDir]);
-
-  useEffect(() => {
-    if (!workspaceId) return;
-    let alive = true;
-    let timer: number | undefined;
-    const load = () => {
-      void api<{ changes?: { path: string }[]; staged?: { path: string }[]; unstaged?: { path: string }[] }>(
-        `/api/workspaces/${encodeURIComponent(workspaceId)}/git`,
-      )
-        .then((res) => {
-          if (!alive) return;
-          const list = res.changes ?? [...(res.staged ?? []), ...(res.unstaged ?? [])];
-          setChangedPaths(new Set(list.map((c) => c.path)));
-        })
-        .catch(() => alive && setChangedPaths(new Set()));
-    };
-    load();
-    const off = streamBus.onWorkspaceChanged((ev) => {
-      if (ev.workspace !== workspaceId) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(load, 400);
-    });
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-      off();
-    };
-  }, [workspaceId]);
 
   // Real-time fsnotify refresh for workspace file tree
   useEffect(() => {

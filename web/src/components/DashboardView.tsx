@@ -22,6 +22,7 @@ import { cn, formatRelativeTime, shortPath, statusMeta, workspaceLabel } from ".
 import { useAppStore } from "../store/app-store";
 import { setSessionArchived } from "../store/session-actions";
 import { useUI } from "../store/ui-store";
+import { sameNameHints } from "../lib/project-names";
 import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu";
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { Badge, Button, EmptyState } from "../ui/primitives";
@@ -52,6 +53,7 @@ export function DashboardView() {
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
+  const nameHints = useMemo(() => sameNameHints(projects), [projects]);
 
   // Counts and lists are about root sessions; a root runs when it or one of
   // its sub-agents runs. Request counts stay the real number of requests.
@@ -300,6 +302,11 @@ export function DashboardView() {
                         <div className="flex items-center gap-2">
                           <Folder size={15} className="text-folder shrink-0" />
                           <span className="font-semibold text-[14px] text-text truncate">{p.name}</span>
+                          {nameHints.has(p.id) && (
+                            <span data-name-hint className="text-[12px] font-mono text-dim truncate shrink-[2]" title={p.directory}>
+                              {nameHints.get(p.id)}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11.5px] font-mono text-faint mt-1 truncate" title={p.directory}>
                           {shortPath(p.directory)}
@@ -411,7 +418,7 @@ function SessionRowCard({
   menu: MenuSource;
   onOpen: (target?: OpenTarget) => void;
 }) {
-  const meta = statusMeta(session.status, session.offline);
+  const meta = statusMeta(session.status);
   const sub = forest.stats(session.key);
   const pending = pendingOf(session) + sub.pending;
   const parentKey = forest.parentOf.get(session.key);

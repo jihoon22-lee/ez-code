@@ -777,7 +777,7 @@ function SessionItemRow({
   onToggleChildren: () => void;
 }) {
   const { session: s, depth, childCount, expanded, stats } = row;
-  const meta = statusMeta(s.status, s.offline);
+  const meta = statusMeta(s.status);
   const child = depth > 0;
   // A collapsed parent still surfaces its subtree's requests and runs.
   const pending = pendingOf(s) + (expanded ? 0 : stats.pending);

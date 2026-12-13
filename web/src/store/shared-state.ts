@@ -1,0 +1,117 @@
+// The pins and composer drafts this user's browsers share through the
+// Daemon (lib/shared-sync.ts has the rules, lib/shared-sync-engine.ts runs
+// them). This file gives the engine the page: the UI store's drafts and
+// pins, the Daemon's routes, the stream, and a place for the books.
+import { api } from "../lib/api";
+import { safeStorage, trySetItem } from "../lib/safe-storage";
+import { onSharedEdit } from "../lib/shared-edits";
+import { createSharedSync, type SharedAnswer, type SharedKind, type SharedWriteAnswer } from "../lib/shared-sync-engine";
+import type { SyncBook } from "../lib/shared-sync";
+import { streamBus, useAppStore } from "./app-store";
+import { readMemory } from "./composer-memory";
+import { heldRequestText } from "./held-requests";
+import { keepsSessionState } from "./session-lifecycle";
+import { adoptSharedDrafts, adoptSharedPins, useUI } from "./ui-store";
+
+/** A Daemon with GET /api/shared, PUT /api/sessions/{key}/draft and /pin, and the `shared` event. */
+export const SHARED_STATE_FEATURE = "shared-state-v1";
+/** What this browser has seen of the Daemon's copy and what it has still to send; one for all its tabs. */
+export const SHARED_BOOKS_STORAGE_KEY = "ez-code-shared-sync-v1";
+/** How long the page waits after sessions appear before it sends what it held back for them. */
+const LISTED_SYNC_MS = 1_000;
+/** The longest draft sent with keepalive: at most three bytes a character, well under the browser's 64 KiB. */
+const KEEPALIVE_DRAFT_CHARS = 8_000;
+
+// Storage that is blocked or full keeps the books for this page only.
+let memoryBooks: unknown = null;
+let storageRefused = false;
+
+function loadBooks(): unknown {
+  if (storageRefused) return memoryBooks;
+  try {
+    const raw = safeStorage()?.getItem(SHARED_BOOKS_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // Unreadable: what this page remembers.
+  }
+  return memoryBooks;
+}
+
+function saveBooks(books: Record<SharedKind, SyncBook>) {
+  memoryBooks = books;
+  // What is stored is older than the page's copy from the first refused write on.
+  storageRefused = !trySetItem(safeStorage(), SHARED_BOOKS_STORAGE_KEY, JSON.stringify(books));
+}
+
+const sessionPath = (session: string, part: string) => `/api/sessions/${encodeURIComponent(session)}/${part}`;
+
+export const sharedSync = createSharedSync({
+  enabled: () => {
+    const { authState, features } = useAppStore.getState();
+    return authState === "authenticated" && features.includes(SHARED_STATE_FEATURE);
+  },
+  read: () => api<SharedAnswer>("/api/shared"),
+  writeDraft: (session, text, ifAbsent, leaving) =>
+    api<SharedWriteAnswer>(sessionPath(session, "draft"), {
+      method: "PUT",
+      body: { text, ifAbsent },
+      // A browser lets a request outlive its page only while all such
+      // requests stay under 64 KiB; a longer draft is sent the plain way.
+      keepalive: leaving && text.length <= KEEPALIVE_DRAFT_CHARS,
+    }),
+  writePin: (session, pinned, ifAbsent, leaving) =>
+    api<SharedWriteAnswer>(sessionPath(session, "pin"), { method: "PUT", body: { pinned, ifAbsent }, keepalive: leaving }),
+  drafts: () => useUI.getState().drafts,
+  pins: () => useUI.getState().pinnedSessions,
+  adoptDrafts: adoptSharedDrafts,
+  adoptPins: adoptSharedPins,
+  // The composer holds the text of a prompt whose send failed, linked to its
+  // request ID (in this page, or stored for after a reload). On another
+  // device it would be a plain draft, sent under a new ID.
+  withheld: (session, draft) => readMemory(session).restored?.draft === draft || heldRequestText(session) === draft,
+  known: (session) => session in useAppStore.getState().sessionsByKey,
+  loadBooks,
+  saveBooks,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+});
+
+let started = false;
+
+/** Connects the sync to the page. Called once, when the app starts. */
+export function startSharedState() {
+  if (started) return;
+  started = true;
+  onSharedEdit((kind, session, cleared) => sharedSync.edited(kind, session, cleared));
+  streamBus.onShared(() => void sharedSync.sync());
+  // What changed while the stream was out is read again.
+  streamBus.onResync(() => void sharedSync.sync());
+  keepsSessionState({ name: "shared pins and drafts", drop: sharedSync.forget, sessions: () => sharedSync.sessions() });
+
+  let listed: ReturnType<typeof setTimeout> | null = null;
+  useAppStore.subscribe((state, before) => {
+    // Signed in, or the Daemon's features are known now (they arrive with the state).
+    if (state.authState !== before.authState || state.features.join() !== before.features.join()) void sharedSync.sync();
+    // Sessions appeared that something was held back for.
+    if (state.sessionsByKey !== before.sessionsByKey && sharedSync.waiting() && listed === null) {
+      listed = setTimeout(() => {
+        listed = null;
+        void sharedSync.sync();
+      }, LISTED_SYNC_MS);
+    }
+  });
+  void sharedSync.sync();
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    // An edit still resting is sent before the page goes away. A phone that
+    // puts the browser in the background often gives no pagehide, and may
+    // never run the page's timers again: hidden counts as going away. If the
+    // request does not make it, the books say so to the next page.
+    window.addEventListener("pagehide", () => sharedSync.flush());
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") sharedSync.flush();
+      });
+    }
+  }
+}

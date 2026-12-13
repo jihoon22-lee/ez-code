@@ -67,9 +67,8 @@ func TestWorkspaceRefreshKeepsNewerNativeEvents(t *testing.T) {
 				s.nativeEvent(ctx, p, obj{"type": "session.deleted", "data": obj{"info": session}})
 			} else {
 				s.nativeEvent(ctx, p, obj{"type": "session.execution.started", "data": obj{"sessionID": "ses_one"}})
-				s.nativeEvent(ctx, p, obj{"type": "session.updated", "data": obj{
-					"info": obj{"id": "ses_one", "location": obj{"directory": dir}, "title": "After"},
-				}})
+				s.nativeEvent(ctx, p, obj{"type": "session.renamed", "location": obj{"directory": dir},
+					"data": obj{"sessionID": "ses_one", "title": "After"}})
 			}
 			close(release)
 			if err := waitForRefresh(t, done); err != nil {

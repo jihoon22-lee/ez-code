@@ -108,7 +108,12 @@ export function createHeldRequests(deps: HeldRequestDeps) {
     void deps.check(sessionKey, pendingKey).catch(() => undefined);
   }
 
-  return { follow, draftChanged, rehydrate };
+  /** The text of the prompt stored as held for `sessionKey`, or null. */
+  function heldText(sessionKey: string): string | null {
+    return stored()[sessionKey]?.text ?? null;
+  }
+
+  return { follow, draftChanged, rehydrate, heldText };
 }
 
 const held = createHeldRequests({
@@ -124,3 +129,4 @@ const held = createHeldRequests({
 export const followHeldRequest = held.follow;
 export const heldDraftChanged = held.draftChanged;
 export const rehydrateHeldRequest = held.rehydrate;
+export const heldRequestText = held.heldText;

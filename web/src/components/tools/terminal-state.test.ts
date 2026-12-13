@@ -131,6 +131,14 @@ describe("shouldRetryAtRoot", () => {
   it("has nothing to retry without a folder", () => {
     expect(shouldRetryAtRoot("", gone)).toBe(false);
   });
+  it("goes by the Daemon's code when there is one, whatever the sentence says", () => {
+    // The sentence may be reworded; the code is what names the refusal.
+    expect(shouldRetryAtRoot("src/a", { status: 404, message: "그 폴더가 없습니다.", code: "terminal-directory-missing" })).toBe(true);
+    expect(shouldRetryAtRoot("src/a", { status: 400, message: "그 폴더로는 열 수 없습니다.", code: "terminal-directory-invalid" })).toBe(true);
+    // Another refusal that happens to hold the old sentence is not this one.
+    expect(shouldRetryAtRoot("src/a", { status: 404, message: "터미널을 열 폴더를 찾을 수 없습니다.", code: "update-held" })).toBe(false);
+    expect(shouldRetryAtRoot("", { status: 404, message: "", code: "terminal-directory-missing" })).toBe(false);
+  });
 });
 
 describe("closeOthersDescription", () => {

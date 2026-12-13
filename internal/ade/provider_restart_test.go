@@ -297,7 +297,6 @@ func TestProviderRestartsAfterUnexpectedExit(t *testing.T) {
 	h.s.mu.Lock()
 	h.s.sessions[key] = Session{Key: key, Native: "s1", Provider: "native"}
 	h.s.submitting[key] = true
-	h.s.textParts[key] = "part"
 	h.s.live[key] = &textPreview{}
 	h.s.mu.Unlock()
 
@@ -315,10 +314,10 @@ func TestProviderRestartsAfterUnexpectedExit(t *testing.T) {
 		t.Fatalf("a running Provider advertises a pending restart: %v", v["nextRestartAt"])
 	}
 	h.s.mu.Lock()
-	submitting, part, live := h.s.submitting[key], h.s.textParts[key], h.s.live[key]
+	submitting, live := h.s.submitting[key], h.s.live[key]
 	h.s.mu.Unlock()
-	if submitting || part != "" || live != nil {
-		t.Fatalf("state of the ended process survived: submitting=%v textPart=%q live=%v", submitting, part, live)
+	if submitting || live != nil {
+		t.Fatalf("state of the ended process survived: submitting=%v live=%v", submitting, live)
 	}
 	if n := len(h.starts()); n != 2 {
 		t.Fatalf("%d fixture starts, want 2", n)

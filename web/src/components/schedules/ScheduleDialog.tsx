@@ -227,44 +227,54 @@ export function ScheduleDialog({
             </p>
           ) : (
             <div className="grid gap-2 sm:grid-cols-2">
-              <Select aria-label="프로젝트 선택" value={shown.project} onChange={(e) => set({ project: e.target.value, workspace: "" })} disabled={busy}>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-              <Select aria-label="작업 경로 선택" value={shown.workspace} onChange={(e) => set({ workspace: e.target.value })} disabled={busy}>
-                {(project?.workspaces ?? []).map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {workspaceLabel(w, project?.name)}
-                  </option>
-                ))}
-              </Select>
-              <Select aria-label="Provider 선택" value={shown.provider} onChange={(e) => set({ provider: e.target.value })} disabled={busy}>
-                {gone.provider && <option value={shown.provider}>{shown.provider + GONE}</option>}
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-              <Select aria-label="모델 선택" value={shown.model} onChange={(e) => set({ model: e.target.value })} disabled={busy}>
-                {gone.model && <option value={shown.model}>{shown.model + GONE}</option>}
-                {(provider?.models ?? []).map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-              <Select aria-label="에이전트 모드 선택" value={shown.agent} onChange={(e) => set({ agent: e.target.value })} disabled={busy}>
-                {gone.agent && <option value={shown.agent}>{shown.agent + GONE}</option>}
-                {(provider?.agents ?? []).map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-              </Select>
+              <Field label="프로젝트">
+                <Select className="w-full" value={shown.project} onChange={(e) => set({ project: e.target.value, workspace: "" })} disabled={busy}>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="작업 경로">
+                <Select className="w-full" value={shown.workspace} onChange={(e) => set({ workspace: e.target.value })} disabled={busy}>
+                  {(project?.workspaces ?? []).map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {workspaceLabel(w, project?.name)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Provider">
+                <Select className="w-full" value={shown.provider} onChange={(e) => set({ provider: e.target.value })} disabled={busy}>
+                  {gone.provider && <option value={shown.provider}>{shown.provider + GONE}</option>}
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="모델">
+                <Select className="w-full" value={shown.model} onChange={(e) => set({ model: e.target.value })} disabled={busy}>
+                  {gone.model && <option value={shown.model}>{shown.model + GONE}</option>}
+                  {(provider?.models ?? []).map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="에이전트 모드">
+                <Select className="w-full" value={shown.agent} onChange={(e) => set({ agent: e.target.value })} disabled={busy}>
+                  {gone.agent && <option value={shown.agent}>{shown.agent + GONE}</option>}
+                  {(provider?.agents ?? []).map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
               {notes.length > 0 && (
                 <div role="note" className="space-y-1 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words sm:col-span-2">
                   {notes.map((n) => (

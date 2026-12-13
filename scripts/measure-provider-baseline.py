@@ -45,10 +45,15 @@ def api(root, route, payload=None):
 
 
 def first_text(root, pid, barrier):
+    # A fresh root lists no Project; the folder Native starts in is one.
+    directory = str((root / "test-workspaces/demo").resolve())
+    project = next(
+        (p for p in api(root, "/api/state")["projects"] if p["directory"] == directory), None
+    ) or api(root, "/api/projects", {"directory": directory})
     key = api(
         root,
         "/api/sessions",
-        {"provider": pid, "agent": "build", "model": "demo/demo", "title": "지연 측정"},
+        {"project": project["id"], "provider": pid, "agent": "build", "model": "demo/demo", "title": "지연 측정"},
     )["key"]
     conn = LocalHTTP(root)
     try:

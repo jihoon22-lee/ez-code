@@ -3,6 +3,8 @@
 // pane changes (move, merge, split, sub-agent chip), so this lives outside it,
 // like drafts and pending bubbles do. It is not persisted across reloads.
 
+import { keepsSessionState } from "./session-lifecycle";
+
 export interface AttachedFile {
   id: string;
   name: string;
@@ -74,6 +76,8 @@ function evict() {
     notify(key);
   }
 }
+
+keepsSessionState({ name: "composer memory", drop: forgetComposerMemory, sessions: () => composerMemory.keys() });
 
 export function subscribeMemory(key: string, fn: () => void): () => void {
   let set = listeners.get(key);

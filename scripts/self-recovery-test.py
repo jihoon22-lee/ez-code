@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from instance import ISOLATED, gateway_json, registered_providers, supervisor_report, wait_until
+from instance import ISOLATED, demo_project, gateway_json, registered_providers, supervisor_report, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -79,7 +79,7 @@ def answer(provider, title):
     """Run one prompt to completion and return the session key."""
     key = api(
         "/api/sessions",
-        {"provider": provider["id"], "agent": provider["agents"][0], "model": "demo/demo", "title": title},
+        {"project": demo_project()["id"], "provider": provider["id"], "agent": provider["agents"][0], "model": "demo/demo", "title": title},
     )["key"]
     url = "/api/sessions/" + key
     api(url + "/prompt", {"text": "데모 응답을 확인해 줘."})

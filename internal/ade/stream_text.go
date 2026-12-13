@@ -91,7 +91,9 @@ func (s *State) appendLiveReasoning(key, id, chunk string) {
 	s.emit(key, "reasoning-delta", textDelta{ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated})
 }
 
-func (s *State) emitToolUpdate(key, typ string, data obj) {
+// emitToolUpdate shows a failed tool call (session.tool.failed) at once; the
+// other tool events reach the screen through the message history.
+func (s *State) emitToolUpdate(key string, data obj) {
 	state := object(data["state"])
 	args := object(state["input"])
 	if args == nil {
@@ -110,16 +112,7 @@ func (s *State) emitToolUpdate(key, typ string, data obj) {
 	}
 	status := str(state["status"])
 	if status == "" {
-		switch typ {
-		case "session.tool.started":
-			status = "running"
-		case "session.tool.completed":
-			status = "completed"
-		case "session.tool.failed", "session.tool.error":
-			status = "error"
-		default:
-			status = "running"
-		}
+		status = "error"
 	}
 	summary := ""
 	for _, k := range []string{"command", "filePath", "path", "pattern", "query", "url"} {
@@ -130,7 +123,7 @@ func (s *State) emitToolUpdate(key, typ string, data obj) {
 	}
 	payload := obj{
 		"key":       key,
-		"messageID": eventMessageID(typ, data),
+		"messageID": eventMessageID(data),
 		"call":      callID,
 		"name":      clippedText(name, 120),
 		"status":    status,

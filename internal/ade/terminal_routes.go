@@ -57,7 +57,7 @@ func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validTerminalCwd(in.Cwd) {
-		http.Error(w, "터미널을 열 폴더를 확인하세요.", http.StatusBadRequest)
+		refuseWithCode(w, codeTerminalDirectoryInvalid, "터미널을 열 폴더를 확인하세요.", http.StatusBadRequest)
 		return
 	}
 	if in.terminalSize == (terminalSize{}) {
@@ -87,11 +87,11 @@ func (s *State) startTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, errTerminalCwdMissing) {
-		http.Error(w, "터미널을 열 폴더를 찾을 수 없습니다.", http.StatusNotFound)
+		refuseWithCode(w, codeTerminalDirectoryMissing, "터미널을 열 폴더를 찾을 수 없습니다.", http.StatusNotFound)
 		return
 	}
 	if errors.Is(err, errTerminalCwd) {
-		http.Error(w, "터미널을 열 폴더를 확인하세요.", http.StatusBadRequest)
+		refuseWithCode(w, codeTerminalDirectoryInvalid, "터미널을 열 폴더를 확인하세요.", http.StatusBadRequest)
 		return
 	}
 	if err != nil {

@@ -149,12 +149,17 @@ export interface Session {
   workspace: string;
   title: string;
   status: string;
+  /**
+   * Why an idle session reads "interrupted" when nobody stopped it: its last
+   * run ended with the Provider process it ran in, so its answer may stop in
+   * the middle. Absent from Daemons before v0.9.0.
+   */
+  cut?: boolean;
   model?: string;
   agent?: string;
   variant?: string;
   updated: number;
   archived?: boolean;
-  offline?: boolean;
   /** Native ID of the parent session when this is a sub-agent session. */
   parentNative?: string;
   attention: SessionAttention;

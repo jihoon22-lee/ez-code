@@ -74,18 +74,19 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 			return
 		}
 		if !a.gate.TryRLock() {
-			http.Error(w, "Daemon 업데이트 중입니다.", http.StatusServiceUnavailable)
+			refuseWithCode(w, codeUpdateHeld, "Daemon 업데이트 중입니다.", http.StatusServiceUnavailable)
 			return
 		}
 		defer a.gate.RUnlock()
 		if a.holder != "" {
-			http.Error(w, "Daemon 업데이트 중입니다.", http.StatusServiceUnavailable)
+			refuseWithCode(w, codeUpdateHeld, "Daemon 업데이트 중입니다.", http.StatusServiceUnavailable)
 			return
 		}
 		// Volatile workflow previews and high-frequency terminal I/O do not mutate
 		// SQLite state; keep the admission fence without a per-keystroke DB write.
-		// A copy of the store changes nothing in it either.
-		if !volatileTerminalIO(next, r) && !storeCopyRequest(next, r) {
+		// A copy of the store changes nothing in it either, and a draft or a
+		// pin is no activity a rollback has to keep (see sharedStateWrite).
+		if !volatileTerminalIO(next, r) && !storeCopyRequest(next, r) && !sharedStateWrite(next, r) {
 			a.watermark.Add(1)
 			if err := a.flushWatermark(r.Context()); err != nil {
 				if a.refused != nil {
@@ -96,7 +97,7 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 				// is what an update compares while this Daemon runs, and is
 				// written with the next request the store accepts.
 				if !stopRequest(next, r) {
-					http.Error(w, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
+					refuseWithCode(w, codeStoreUnavailable, "Daemon 작업 요청을 저장하지 못했습니다.", http.StatusServiceUnavailable)
 					return
 				}
 				if a.unsaved != nil {

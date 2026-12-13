@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSplitRows, groupMessagesIntoTurns, parseUnifiedDiffHunks } from "./turn-grouping";
+import { buildSplitRows, createListKeeper, createTurnGrouper, groupMessagesIntoTurns, parseUnifiedDiffHunks } from "./turn-grouping";
 import type { Message } from "./types";
 
 describe("groupMessagesIntoTurns", () => {
@@ -58,6 +58,95 @@ describe("groupMessagesIntoTurns", () => {
       expect(turns[1].parts[2].kind).toBe("text");
       expect(turns[1].text.slice(turns[1].parts[2].start, turns[1].parts[2].end)).toBe("Done fixing!");
     }
+  });
+});
+
+describe("createTurnGrouper", () => {
+  const user = (id: string, text = "질문"): Message => ({ id, role: "user", text });
+  const assistant = (id: string, text: string, more: Partial<Message> = {}): Message => ({ id, role: "assistant", text, ...more });
+
+  it("keeps every turn but the streamed one as the object it was", () => {
+    const history = Array.from({ length: 41 }, (_, i) => (i % 2 ? assistant("a" + i, "답 " + i) : user("u" + i)));
+    const group = createTurnGrouper();
+    const first = group([...history, assistant("live", "스트")]);
+    const second = group([...history, assistant("live", "스트리밍")]);
+    expect(second).toEqual(groupMessagesIntoTurns([...history, assistant("live", "스트리밍")]));
+    expect(second).toHaveLength(first.length);
+    for (let i = 0; i < first.length - 1; i++) expect(second[i]).toBe(first[i]);
+    expect(second.at(-1)).not.toBe(first.at(-1));
+    expect(second.at(-1)).toMatchObject({ kind: "assistant", text: "스트리밍" });
+  });
+
+  it("groups the turn at the change again when the new message joins it", () => {
+    const group = createTurnGrouper();
+    const base = [user("u1"), assistant("a1", "첫 단계")];
+    const first = group(base);
+    const second = group([...base, assistant("a2", "둘째 단계")]);
+    expect(second).toEqual(groupMessagesIntoTurns([...base, assistant("a2", "둘째 단계")]));
+    expect(second).toHaveLength(2);
+    expect(second[0]).toBe(first[0]);
+    // The earlier answer is not changed under whoever still holds it.
+    expect(first[1]).toMatchObject({ messageIds: ["a1"], text: "첫 단계" });
+    expect(second[1]).toMatchObject({ messageIds: ["a1", "a2"] });
+  });
+
+  it("keeps a turn after the change when its messages are the same objects", () => {
+    const group = createTurnGrouper();
+    const tail = [user("u2"), assistant("a2", "둘째 답")];
+    const first = group([user("u1"), assistant("a1", "첫 답"), ...tail]);
+    const second = group([user("u1"), assistant("a1", "첫 답을 고침"), ...tail]);
+    expect(second[1]).not.toBe(first[1]);
+    expect(second[2]).toBe(first[2]);
+    expect(second[3]).toBe(first[3]);
+    // The same list again: the same turns.
+    const again = group(second.flatMap((t) => (t.kind === "user" ? [t.message] : t.messages)));
+    again.forEach((turn, i) => expect(turn).toBe(second[i]));
+  });
+
+  it("agrees with a fresh grouping through appended, changed, removed and re-keyed messages", () => {
+    const group = createTurnGrouper();
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+    let list: Message[] = [];
+    let serial = 0;
+    for (let step = 0; step < 400; step++) {
+      const next = [...list];
+      const at = next.length ? random(next.length) : 0;
+      switch (random(6)) {
+        case 0:
+        case 1:
+          next.push(random(3) ? assistant("m" + ++serial, "답 " + serial, random(5) ? {} : { turnStart: true }) : user("m" + ++serial));
+          break;
+        case 2:
+          if (next.length) next[at] = { ...next[at], text: next[at].text + " 더" };
+          break;
+        case 3:
+          if (next.length) next.splice(at, 1);
+          break;
+        case 4:
+          if (next.length) next[at] = { ...next[at], clientKey: "k" + ++serial };
+          break;
+        default:
+          next.splice(at, 0, random(2) ? assistant("m" + ++serial, "끼어든 답") : user("m" + ++serial));
+      }
+      list = next;
+      expect(group(list)).toEqual(groupMessagesIntoTurns(list));
+    }
+  });
+});
+
+describe("createListKeeper", () => {
+  it("gives back the earlier list while the items are the same", () => {
+    const empty: string[] = [];
+    const keep = createListKeeper(empty);
+    const first = keep("turn", ["a", "b"]);
+    expect(keep("turn", ["a", "b"])).toBe(first);
+    expect(keep("other", ["a", "b"])).not.toBe(first);
+    const changed = keep("turn", ["a", "c"]);
+    expect(changed).toEqual(["a", "c"]);
+    expect(keep("turn", ["a", "c"])).toBe(changed);
+    expect(keep("turn", [])).toBe(empty);
+    expect(keep("turn", ["a", "c"])).not.toBe(changed);
   });
 });
 

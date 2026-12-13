@@ -40,6 +40,12 @@ go build -tags sqlite_fts5 -o "$suite/build/ez-code" ./cmd/ez-code
 pnpm -C web exec tsc --noEmit
 pnpm -C web exec vite build --outDir "$suite/build/web"
 
+# What each running Provider sent since the Daemon last started, read through
+# the test model control: no retired event name (instance.RETIRED_EVENTS).
+native_events() {
+  python3 -c 'import sys; sys.path.insert(0, "scripts"); import instance; instance.check_native_event_types(sys.argv[1])' "$1"
+}
+
 run_stack() (
   local test=$1 version selection versions runtime installed
   export EZ_CODE_INSTANCE_ROOT
@@ -130,12 +136,14 @@ run_stack() (
   fi
   if [[ $test == read-only ]]; then
     python3 scripts/read-only-review-test.py
+    native_events read-only
     # The same checks where ez-code does not own the profile: the pinned
     # binaries registered --external with a config that allows every tool.
     ./scripts/dev stop-all
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/read-only-external.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
     python3 scripts/read-only-review-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
+    native_events read-only-external
     exit
   fi
   if [[ $test == choices ]]; then
@@ -156,6 +164,7 @@ run_stack() (
     # starts the instance itself. EZ_PUSH_SCREENSHOTS, when set, reaches the
     # browser step through the environment.
     python3 scripts/push-test.py
+    native_events push
     EZ_CODE_TEST_PUSH=1 pnpm -C web exec playwright test push-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
     exit
   fi
@@ -164,6 +173,7 @@ run_stack() (
     # the browser check (native-live.pw.ts) while that model still answers.
     # EZ_NATIVE_SCREENSHOTS, when set, reaches the browser step.
     python3 scripts/native-features-test.py
+    native_events native
     exit
   fi
   if [[ $test == schedule ]]; then
@@ -183,19 +193,25 @@ run_stack() (
   case "$test" in
     dual-v2)
       python3 scripts/dual-v2-test.py
+      native_events dual-v2
       external=$(mktemp -d "$suite/external.XXXXXX")
       ln -s "$suite/build" "$external/build"
       EZ_CODE_INSTANCE_ROOT="$external" python3 scripts/external-provider-test.py "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-v2.4.3/opencode"
       ;;
     recovery)
       EZ_CODE_TEST_RECOVERY=1 pnpm -C web exec playwright test recovery-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      native_events recovery
       python3 scripts/self-recovery-test.py
+      native_events recovery-restarted
       ;;
     experience)
-      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts transcript-follow-live.pw.ts input-preservation-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts transcript-follow-live.pw.ts input-preservation-live.pw.ts shared-state-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       # Safari reports an IME's Enter differently from Chromium, so what the
       # user typed is checked on WebKit as well. Only a developer machine
       # without WebKit may leave it out, and has to say so.
+      # The built bundle against a long conversation served by the spec
+      # itself: what a streamed batch of text costs.
+      EZ_CODE_TEST_RENDER=1 EZ_CODE_WEB_DIST="$suite/build/web" pnpm -C web exec playwright test stream-render.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/render"
       if [[ ${EZ_SKIP_WEBKIT:-0} == 1 ]]; then
         echo "WebKit was left out of this run (EZ_SKIP_WEBKIT=1). CI runs it." >&2
       else
@@ -211,11 +227,16 @@ run_stack() (
       ;;
     usage)
       python3 scripts/usage-test.py
+      native_events usage-restarted
       EZ_CODE_TEST_USAGE=1 pnpm -C web exec playwright test usage-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
-    v1|v2) python3 scripts/provider-lifecycle-test.py "$test" ;;
+    v1|v2)
+      python3 scripts/provider-lifecycle-test.py "$test"
+      native_events "$test"
+      ;;
     extensions)
       python3 scripts/extensions-test.py
+      native_events extensions
       EZ_CODE_TEST_EXTENSIONS=1 pnpm -C web exec playwright test extensions-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
     workspace)
@@ -229,6 +250,7 @@ run_stack() (
       ;;
     faults)
       python3 scripts/fault-injection-test.py
+      native_events faults
       EZ_CODE_TEST_DIAGNOSTICS=1 pnpm -C web exec playwright test diagnostics-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       ;;
   esac

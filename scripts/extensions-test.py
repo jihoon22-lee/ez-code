@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import ISOLATED, ROOT, daemon_json as api, daemon_request, registered_providers, wait_until
+from instance import ISOLATED, ROOT, daemon_json as api, demo_project, daemon_request, registered_providers, wait_until
 
 SCRIPTS = Path(__file__).resolve().parent
 FIXTURE = SCRIPTS / "mcp-fixture-server.py"
@@ -136,7 +136,7 @@ def check_provider(item):
     assert connected["origin"] == "managed" and connected["editable"] and connected["type"] == "local", connected
     assert provider(ident)["pid"] == pid, "adding a server must not restart the provider"
     # The profile is shared, so another loaded workspace gets the server too.
-    other = next(w["id"] for p in api("/api/state")["projects"] for w in p["workspaces"] if w["id"] != workspace)
+    other = demo_project()["workspaces"][0]["id"]
     wait_status(other, ident, "fixture", "connected")
     stored = json.loads(managed.read_text())["mcp"]["servers"]["fixture"]
     assert stored["environment"]["FIXTURE_TOKEN"] == SECRET and "enabled" not in stored, stored
@@ -306,7 +306,7 @@ def check_external():
             "startupPolicy": "manual",
         },
     )
-    project = api("/api/state")["projects"][0]
+    project = demo_project()
     current = provider("external-readonly")
     status, data = request("POST", "/api/providers/external-readonly/start", {"epoch": current["epoch"], "confirmation": ""})
     assert status == 200, (status, data)

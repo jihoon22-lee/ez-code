@@ -27,6 +27,7 @@ import { CompactionConfirm } from "./SessionActivity";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useIsDesktop } from "../ui/use-is-desktop";
+import { closesOverlay, useOverlayFocus } from "../ui/overlay";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
@@ -72,6 +73,7 @@ export function AppShell() {
   const reducedMotion = useUI((s) => s.reducedMotion);
   const desktopNotifications = useUI((s) => s.desktopNotifications);
   const mainView = useUI((s) => s.mainView);
+  const collection = useUI((s) => s.collection);
   const leftSidebarOpen = useUI((s) => s.leftSidebarOpen);
   const rightSidebarOpen = useUI((s) => s.rightSidebarOpen);
   const mobileNavOpen = useUI((s) => s.mobileNavOpen);
@@ -275,6 +277,13 @@ export function AppShell() {
     if (mobileToolsOpen) setMobileToolsVisited(true);
   }, [mobileToolsOpen]);
 
+  // The phone's drawer and tools sheet are dialogs: focus goes in when one
+  // opens and back to the control that opened it when it closes.
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(!isDesktop && mobileNavOpen, drawerRef);
+  useOverlayFocus(!isDesktop && mobileToolsOpen, sheetRef);
+
   const showRightSidebarAvailable = mainView !== "providers" && projects.length > 0;
   const showDesktopRightSidebar = rightSidebarOpen && showRightSidebarAvailable;
 
@@ -299,31 +308,48 @@ export function AppShell() {
     return <PairingGate />;
   }
 
+  // Each view has its own boundary, keyed by the view, so a crash stays in
+  // the centre pane (the header and the sidebar keep working) and does not
+  // follow the user to the next view.
   const centerContent =
     mainView === "providers" ? (
-      <Suspense fallback={<LazyFallback />}>
-        <ProviderManagerView />
-      </Suspense>
+      <ErrorBoundary key="providers" scope="Provider 관리 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <ProviderManagerView />
+        </Suspense>
+      </ErrorBoundary>
     ) : mainView === "usage" ? (
-      <Suspense fallback={<LazyFallback />}>
-        <UsageView />
-      </Suspense>
+      <ErrorBoundary key="usage" scope="사용량 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <UsageView />
+        </Suspense>
+      </ErrorBoundary>
     ) : mainView === "diagnostics" ? (
-      <Suspense fallback={<LazyFallback />}>
-        <DiagnosticsView />
-      </Suspense>
+      <ErrorBoundary key="diagnostics" scope="진단 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <DiagnosticsView />
+        </Suspense>
+      </ErrorBoundary>
     ) : mainView === "schedules" ? (
-      <Suspense fallback={<LazyFallback />}>
-        <SchedulesView />
-      </Suspense>
+      <ErrorBoundary key="schedules" scope="예약 화면" compact>
+        <Suspense fallback={<LazyFallback />}>
+          <SchedulesView />
+        </Suspense>
+      </ErrorBoundary>
     ) : mainView === "draft" ? (
-      <DraftSessionPane />
+      <ErrorBoundary key="draft" scope="새 세션 화면" compact>
+        <DraftSessionPane />
+      </ErrorBoundary>
     ) : mainView === "session" ? (
       <Suspense fallback={<LazyFallback />}>
         <SessionWorkspace />
       </Suspense>
     ) : (
-      <DashboardView />
+      // The overview and the collections (실행 중, 고정됨, ...) are one component:
+      // a crash in one is cleared when the user moves to another.
+      <ErrorBoundary key="overview" resetKey={`${mainView}:${collection}`} scope="전체 프로젝트 화면" compact>
+        <DashboardView />
+      </ErrorBoundary>
     );
 
   return (
@@ -454,7 +480,9 @@ export function AppShell() {
             {leftSidebarOpen && (
               <>
                 <Panel id="left-sidebar" defaultSize="20%" minSize="15%" maxSize="32%" className="min-w-0 h-full">
-                  <LeftSidebar />
+                  <ErrorBoundary scope="사이드바" compact>
+                    <LeftSidebar />
+                  </ErrorBoundary>
                 </Panel>
                 <Separator className="w-1 bg-border hover:bg-accent/60 transition-colors cursor-col-resize" />
               </>
@@ -469,13 +497,15 @@ export function AppShell() {
                   </Panel>
                   <Separator className="h-1 bg-border hover:bg-accent/60 transition-colors cursor-row-resize" />
                   <Panel id="bottom-terminal" defaultSize="34%" minSize="18%" className="min-h-0">
-                    <Suspense fallback={<LazyFallback label="터미널 불러오는 중…" />}>
-                      <TerminalPanel
-                        workspaceId={focusedWorkspaceId}
-                        dockedBottom
-                        quoteSessionKey={sessions.find((x) => x.key === focusedKey && x.workspace === focusedWorkspaceId)?.key}
-                      />
-                    </Suspense>
+                    <ErrorBoundary resetKey={focusedWorkspaceId} scope="하단 터미널" compact>
+                      <Suspense fallback={<LazyFallback label="터미널 불러오는 중…" />}>
+                        <TerminalPanel
+                          workspaceId={focusedWorkspaceId}
+                          dockedBottom
+                          quoteSessionKey={sessions.find((x) => x.key === focusedKey && x.workspace === focusedWorkspaceId)?.key}
+                        />
+                      </Suspense>
+                    </ErrorBoundary>
                   </Panel>
                 </Group>
               ) : (
@@ -557,23 +587,53 @@ export function AppShell() {
           {mobileNavOpen && (
             <div className="fixed inset-0 z-40 flex">
               <div className="fixed inset-0 bg-scrim" onClick={() => setMobileNavOpen(false)} />
-              <div className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col">
+              <div
+                ref={drawerRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="mobile-drawer-title"
+                tabIndex={-1}
+                onKeyDown={(e) => {
+                  if (closesOverlay({ key: e.key, defaultPrevented: e.nativeEvent.defaultPrevented, isComposing: e.nativeEvent.isComposing, target: e.target })) {
+                    e.preventDefault();
+                    setMobileNavOpen(false);
+                  }
+                }}
+                className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col outline-none"
+              >
                 <div className="h-10 px-3 border-b border-border flex items-center justify-between shrink-0">
-                  <span className="font-semibold text-[13.5px] text-text">프로젝트와 세션</span>
+                  <span id="mobile-drawer-title" className="font-semibold text-[13.5px] text-text">프로젝트와 세션</span>
                   <IconButton aria-label="사이드바 닫기" onClick={() => setMobileNavOpen(false)}>
                     <X size={16} />
                   </IconButton>
                 </div>
                 <div className="flex-1 min-h-0">
-                  <LeftSidebar mobile />
+                  <ErrorBoundary scope="사이드바" compact>
+                    <LeftSidebar mobile />
+                  </ErrorBoundary>
                 </div>
               </div>
             </div>
           )}
 
           {/* Mobile Full-Screen Context Tools Sheet (kept mounted via CSS hidden once visited so scroll/terminal state persists!) */}
-          {mobileToolsVisited && (
-            <div className={cn("fixed inset-0 z-40 bg-panel flex flex-col", !mobileToolsOpen && "hidden")}>
+          {/* A dialog while open; hidden and inert (out of the tab order and the accessibility tree) while closed. */}
+          {(mobileToolsVisited || mobileToolsOpen) && (
+            <div
+              ref={sheetRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="작업 경로 도구"
+              tabIndex={-1}
+              inert={!mobileToolsOpen}
+              onKeyDown={(e) => {
+                if (closesOverlay({ key: e.key, defaultPrevented: e.nativeEvent.defaultPrevented, isComposing: e.nativeEvent.isComposing, target: e.target })) {
+                  e.preventDefault();
+                  setMobileToolsOpen(false);
+                }
+              }}
+              className={cn("fixed inset-0 z-40 bg-panel flex flex-col outline-none", !mobileToolsOpen && "hidden")}
+            >
               <ErrorBoundary resetKey={focusedWorkspaceId} scope="도구" compact>
                 <Suspense fallback={<LazyFallback />}>
                   <RightSidebar mobile onClose={() => setMobileToolsOpen(false)} />
@@ -644,7 +704,12 @@ function MobileNavTab({
     <button
       type="button"
       disabled={disabled}
-      onClick={onClick}
+      onClick={(e) => {
+        // Safari does not focus a tapped button; the drawer and the tools
+        // sheet give focus back to the tab that opened them.
+        e.currentTarget.focus({ preventScroll: true });
+        onClick();
+      }}
       className={cn(
         "relative flex flex-col items-center justify-center gap-0.5 flex-1 h-11 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
         active ? "text-accent" : "text-dim hover:text-text",

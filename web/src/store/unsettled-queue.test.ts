@@ -113,14 +113,15 @@ describe("unsettled queue adds", () => {
     expect(returned).toHaveLength(1);
   });
 
-  it("drops entries of sessions that no longer exist, never on an empty list", () => {
+  it("drops the entries of one session when told, and nothing for a session it holds nothing for", () => {
     const a = createUnsettledAdds(memory());
     a.add("p~s", { id: "x", text: "kept", at: 1 });
     a.add("p~gone", { id: "y", text: "gone", at: 2 });
-    a.retainSessions([]);
+    a.dropSession("p~other");
     expect(a.sessions().sort()).toEqual(["p~gone", "p~s"]);
-    a.retainSessions(["p~s"]);
+    a.dropSession("p~gone");
     expect(a.sessions()).toEqual(["p~s"]);
+    expect(a.list("p~gone")).toEqual([]);
   });
 });
 

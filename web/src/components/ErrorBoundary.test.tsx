@@ -100,6 +100,45 @@ describe("ErrorBoundary call sites", () => {
 
   it("resets the tool panels' boundaries with the focused workspace", () => {
     expect(src("RightSidebar.tsx")).toMatch(/<ErrorBoundary scope=\{label\} resetKey=\{resetKey\}/);
-    expect(src("AppShell.tsx").match(/<ErrorBoundary resetKey=\{focusedWorkspaceId\}/g)).toHaveLength(2);
+    // The right sidebar on desktop, the tools sheet on a phone, the bottom-docked terminal.
+    expect(src("AppShell.tsx").match(/<ErrorBoundary resetKey=\{focusedWorkspaceId\}/g)).toHaveLength(3);
+    expect(src("AppShell.tsx")).toMatch(/<ErrorBoundary resetKey=\{focusedWorkspaceId\} scope="하단 터미널" compact>\s*<Suspense fallback=\{[^}]*\}>\s*<TerminalPanel/);
+  });
+
+  // A crash outside the conversation stays in its own area: the header and the
+  // "전체 프로젝트" button around it keep working. Each centre view is keyed, so
+  // a crashed view does not follow the user to the next one.
+  it.each([
+    ["overview", "전체 프로젝트 화면", "DashboardView"],
+    ["draft", "새 세션 화면", "DraftSessionPane"],
+    ["usage", "사용량 화면", "UsageView"],
+    ["diagnostics", "진단 화면", "DiagnosticsView"],
+    ["schedules", "예약 화면", "SchedulesView"],
+    ["providers", "Provider 관리 화면", "ProviderManagerView"],
+  ])("gives the %s view its own keyed, compact boundary", (key, scope, view) => {
+    const re = new RegExp(`<ErrorBoundary key="${key}"(?: resetKey=\\{.*?\\})? scope="${scope}" compact>\\s*(?:<Suspense fallback=\\{[^}]*\\}>\\s*)?<${view} />`);
+    expect(src("AppShell.tsx")).toMatch(re);
+  });
+
+  it("clears a crash of the overview when the user moves between it and a collection", () => {
+    expect(src("AppShell.tsx")).toMatch(/<ErrorBoundary key="overview" resetKey=\{`\$\{mainView\}:\$\{collection\}`\}/);
+  });
+
+  it("gives the left sidebar a compact boundary on desktop and inside the phone's drawer", () => {
+    expect(src("AppShell.tsx").match(/<ErrorBoundary scope="사이드바" compact>\s*<LeftSidebar( mobile)? \/>/g)).toHaveLength(2);
+    // In the drawer the boundary sits below the drawer's own header, so its close button survives.
+    expect(src("AppShell.tsx")).toMatch(/aria-label="사이드바 닫기"[\s\S]*?<\/IconButton>[\s\S]*?<ErrorBoundary scope="사이드바" compact>\s*<LeftSidebar mobile \/>/);
+  });
+
+  it("keeps the header outside every boundary of the shell", () => {
+    const app = src("AppShell.tsx");
+    const header = app.indexOf("<header");
+    const end = app.indexOf("</header>");
+    expect(header).toBeGreaterThan(0);
+    expect(app.slice(header, end)).not.toContain("<ErrorBoundary");
+    // No boundary of the shell is full-screen: each one outside a dialog is compact.
+    for (const tag of app.match(/<ErrorBoundary [^>]*>/g)!) {
+      expect(tag.includes("compact") || tag.includes("onClose="), tag).toBe(true);
+    }
   });
 });

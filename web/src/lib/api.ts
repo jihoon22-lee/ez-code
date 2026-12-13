@@ -1,12 +1,31 @@
 import { reportUnauthorized } from "./auth-events";
 
+/** The response header in which the Daemon names a refusal (a Daemon with "error-codes-v1"). */
+export const ERROR_CODE_HEADER = "Ez-Error";
+
+/**
+ * The refusals the Daemon names, as the page uses them. The sentence in the
+ * body is for the user; code that has to tell refusals apart reads this, and
+ * falls back to what it did before only for a Daemon that sends no code.
+ */
+export type ApiErrorCode =
+  | "session-running"
+  | "prompt-in-flight"
+  | "terminal-directory-missing"
+  | "terminal-directory-invalid"
+  | "update-held"
+  | "store-unavailable";
+
 export class ApiError extends Error {
   status: number;
   payload?: unknown;
-  constructor(status: number, message: string, payload?: unknown) {
+  /** Which refusal this is, when the Daemon said so; a name this page does not know is kept as it came. */
+  code?: ApiErrorCode | (string & {});
+  constructor(status: number, message: string, payload?: unknown, code?: string) {
     super(message);
     this.status = status;
     this.payload = payload;
+    if (code) this.code = code;
   }
 }
 
@@ -65,6 +84,8 @@ export interface ApiOptions {
   timeoutMs?: number | false;
   /** "caller": this call handles its own 401 (the sign-in check itself). */
   unauthorized?: "caller";
+  /** The request may finish after the page is gone (small bodies only; see fetch's keepalive). */
+  keepalive?: boolean;
 }
 
 export async function api<T = unknown>(url: string, options?: ApiOptions): Promise<T> {
@@ -95,6 +116,7 @@ export async function api<T = unknown>(url: string, options?: ApiOptions): Promi
       signal: controller.signal,
       headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
       body,
+      ...(options?.keepalive ? { keepalive: true } : {}),
     });
   } catch (err) {
     // An answer that did arrive keeps its status; anything else cut by the limit is a timeout.
@@ -138,7 +160,7 @@ async function exchange<T>(url: string, init: RequestInit): Promise<T> {
       const text = (await res.text().catch(() => "")).trim();
       if (text) message = text;
     }
-    throw new ApiError(res.status, message, payload);
+    throw new ApiError(res.status, message, payload, res.headers.get(ERROR_CODE_HEADER)?.trim() || undefined);
   }
   if (isJSON) {
     return (await res.json()) as T;

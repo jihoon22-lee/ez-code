@@ -566,7 +566,7 @@ export function conversationExportState(sessionKey: string): ConversationExportS
   const { features, providers, sessionsByKey } = useAppStore.getState();
   const session = sessionsByKey[sessionKey];
   const provider = session ? providers.find((p) => p.id === session.provider) : undefined;
-  const capability = exportCapability(features, Boolean(provider?.health?.api) && !session?.offline);
+  const capability = exportCapability(features, Boolean(provider?.health?.api));
   return { ...capability, busy: conversationBusy(sessionKey) };
 }
 

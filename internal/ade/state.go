@@ -36,6 +36,10 @@ type Session struct {
 	Agent          string    `json:"agent"`
 	Status         string    `json:"status"`
 	Updated        int64     `json:"updated"`
+	// Cut says why an idle session reads "interrupted" when nobody stopped
+	// it: its last run ended with the Provider process it ran in (a Daemon
+	// or Provider restart), so its answer may stop in the middle.
+	Cut bool `json:"cut,omitempty"`
 	// Shown by the Native stream, in memory only (see native_features.go).
 	Retry      SessionRetry      `json:"retry,omitzero"`
 	Compaction SessionCompaction `json:"compaction,omitzero"`
@@ -111,7 +115,6 @@ type State struct {
 	liveReasoning map[string]*textPreview
 	// liveGap marks runs that may have streamed text while the stream was down.
 	liveGap     map[string]bool
-	textParts   map[string]string
 	sessions    map[string]Session
 	revision    uint64
 	history     []Event
@@ -147,7 +150,7 @@ type State struct {
 }
 
 func newState() *State {
-	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, textParts: map[string]string{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
+	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.lifetime = context.Background()
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
@@ -459,6 +462,9 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 	if observation != nil {
 		next.Attention = *observation
 	}
+	if record := s.executions[key]; status == "interrupted" && record != nil {
+		next.Cut = record.tracker.cut()
+	}
 	// The queue sends only once a session's requests are known; a session
 	// just opened (by a schedule, say) becomes known on its first refresh.
 	if next.Attention.Known && !old.Attention.Known {
@@ -480,7 +486,6 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		delete(s.live, key)
 		delete(s.liveReasoning, key)
 		delete(s.liveGap, key)
-		delete(s.textParts, key)
 		s.stopShellFollows(p.ID, key, "")
 		s.forgetToolNames(key, "")
 		s.notifyQueue()
@@ -688,7 +693,6 @@ func (s *State) removeSession(key string) {
 	delete(s.live, key)
 	delete(s.liveReasoning, key)
 	delete(s.liveGap, key)
-	delete(s.textParts, key)
 	delete(s.submitting, key)
 	delete(s.submitTurns, key)
 	delete(s.pushArmed, key)
@@ -1073,7 +1077,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			id = str(object(data[field])["sessionID"])
 		}
 	}
-	lifecycle := typ == "session.created" || typ == "session.updated" || typ == "session.deleted" || typ == "session.renamed" || typ == "session.agent.selected" || typ == "session.model.selected"
+	lifecycle := typ == "session.created" || typ == "session.deleted" || typ == "session.renamed" || typ == "session.agent.selected" || typ == "session.model.selected"
 	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "question.") || strings.HasPrefix(typ, "form.")
 	if id == "" && typ == "experimental.job.updated" {
 		id = str(object(data["info"])["sessionID"])
@@ -1171,16 +1175,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 	case "session.tool.success", "session.tool.failed":
 		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
-	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.error":
+	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		s.stopShellFollows(p.ID, key, "")
 		s.forgetToolNames(key, "")
-	}
-	// V1 exposes text and reasoning through the same delta type. Pin the text part first.
-	if typ == "message.part.updated" {
-		part := object(data["part"])
-		if part["type"] == "text" {
-			s.textParts[key] = str(part["id"])
-		}
 	}
 	if typ == "session.reasoning.delta" {
 		mid := str(data["assistantMessageID"])
@@ -1193,8 +1190,8 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		return nil
 	}
 	// A followed shell call's result was sent with its name and command.
-	if !shellCallDone && (typ == "session.tool.started" || typ == "session.tool.updated" || typ == "session.tool.completed" || typ == "session.tool.failed" || typ == "session.tool.error") {
-		s.emitToolUpdate(key, typ, data)
+	if !shellCallDone && typ == "session.tool.failed" {
+		s.emitToolUpdate(key, data)
 	}
 	if typ == "session.text.delta" {
 		mid := str(data["assistantMessageID"])
@@ -1213,7 +1210,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		s.pushArmed[key] = p.epoch
 	case "session.execution.succeeded":
 		status = "succeeded"
-	case "session.execution.failed", "session.error":
+	case "session.execution.failed":
 		status = "failed"
 	case "session.execution.interrupted":
 		status = "interrupted"
@@ -1242,7 +1239,6 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		delete(s.live, key)
 		delete(s.liveReasoning, key)
 		delete(s.liveGap, key)
-		delete(s.textParts, key)
 		s.notifyQueue()
 	}
 	if status != "" && status != row.Status {
@@ -1268,7 +1264,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	// Send only selected session detail notices; canonical history comes from native REST.
 	if strings.HasPrefix(typ, "message.") || strings.HasPrefix(typ, "session.") {
 		notice := obj{"key": key}
-		if mid := eventMessageID(typ, data); mid != "" {
+		if mid := eventMessageID(data); mid != "" {
 			notice["messageID"] = mid
 		}
 		s.emit(key, "detail", notice)
@@ -1276,16 +1272,12 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	return nil
 }
 
-// V1 message metadata and parts refer to the same Native message, while V2
-// session events identify the assistant message directly.
-func eventMessageID(typ string, data obj) string {
+// eventMessageID is the Native message a session event is about.
+func eventMessageID(data obj) string {
 	for _, value := range []any{data["assistantMessageID"], data["messageID"], object(data["part"])["messageID"]} {
 		if id := str(value); id != "" {
 			return id
 		}
-	}
-	if typ == "message.updated" {
-		return str(object(data["info"])["id"])
 	}
 	return ""
 }

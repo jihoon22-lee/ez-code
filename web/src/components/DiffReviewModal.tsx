@@ -18,28 +18,15 @@ import {
 import { api, ApiError } from "../lib/api";
 import { buildSplitRows, parseUnifiedDiffHunks, type DiffHunk } from "../lib/turn-grouping";
 import { cn } from "../lib/utils";
-import { streamBus } from "../store/app-store";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
+import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { keepOpenForToast } from "../ui/dialog";
 import { reportFailure } from "../lib/refusal";
 import { Badge, Button, Input } from "../ui/primitives";
 import { answersDiffTarget, diffOfSelection, hunkActionRefusal, type DiffTarget, type HunkAction, type LoadedDiff } from "./diff-review-state";
 import { latestRequests } from "./tools/terminal-state";
-
-interface GitChange {
-  path: string;
-  status: string;
-  staged?: boolean;
-}
-
-interface GitStatusResp {
-  available: boolean;
-  branch?: string;
-  staged?: GitChange[];
-  unstaged?: GitChange[];
-}
 
 interface GitDiffResp {
   path: string;
@@ -65,14 +52,15 @@ export function DiffReviewModal({
 }) {
   const insertQuote = useUI((s) => s.insertQuote);
 
-  const [status, setStatus] = useState<GitStatusResp | null>(null);
-  const [loading, setLoading] = useState(false);
+  // The workspace's shared status; nothing is read while the dialog is closed.
+  const git = useWorkspaceGit(open ? workspaceId : "");
+  const status = git.data ?? null;
+  const loading = git.loading;
   const [selected, setSelected] = useState<DiffTarget | null>(null);
   const [diffRev, setDiffRev] = useState(0);
   // The diff is kept with the file and side it was asked for: only the selected
   // file's own diff is shown or acted on, whatever order the answers arrive in.
   const [loaded, setLoaded] = useState<LoadedDiff<GitDiffResp> | null>(null);
-  const [statusRequests] = useState(latestRequests);
   const [diffRequests] = useState(latestRequests);
   const [diffLoading, setDiffLoading] = useState(false);
   const [viewMode, setViewMode] = useState<"split" | "unified">("split");
@@ -85,28 +73,21 @@ export function DiffReviewModal({
   const [generatingMsg, setGeneratingMsg] = useState(false);
   const [committing, setCommitting] = useState(false);
 
-  const loadStatus = useCallback(async () => {
-    const request = statusRequests.begin();
-    if (!workspaceId) return;
-    setLoading(true);
-    try {
-      const res = await api<GitStatusResp>(`/api/workspaces/${encodeURIComponent(workspaceId)}/git`);
-      if (!statusRequests.isLatest(request)) return;
-      setStatus(res);
-      setSelected((prev) => {
-        const all: { path: string; staged: boolean }[] = [
-          ...(res.unstaged ?? []).map((f) => ({ path: f.path, staged: false })),
-          ...(res.staged ?? []).map((f) => ({ path: f.path, staged: true })),
-        ];
-        if (all.length === 0) return null;
-        if (prev && all.some((x) => x.path === prev.path && x.staged === prev.staged)) return prev;
-        return all[0];
-      });
-    } catch { /* ignore */ }
-    finally {
-      if (statusRequests.isLatest(request)) setLoading(false);
-    }
-  }, [workspaceId, statusRequests]);
+  const loadStatus = useCallback(() => workspaceGit.reload(workspaceId), [workspaceId]);
+
+  // Keep the selection on a file that is still changed, else take the first.
+  useEffect(() => {
+    if (!status) return;
+    setSelected((prev) => {
+      const all: { path: string; staged: boolean }[] = [
+        ...(status.unstaged ?? []).map((f) => ({ path: f.path, staged: false })),
+        ...(status.staged ?? []).map((f) => ({ path: f.path, staged: true })),
+      ];
+      if (all.length === 0) return null;
+      if (prev && all.some((x) => x.path === prev.path && x.staged === prev.staged)) return prev;
+      return all[0];
+    });
+  }, [status]);
 
   const loadDiff = useCallback(async (target: DiffTarget | null) => {
     // Every call supersedes the ones before it, so an older answer is dropped.
@@ -142,14 +123,6 @@ export function DiffReviewModal({
     // Closing or re-pointing the dialog leaves no answer in flight to land later.
     return () => { diffRequests.begin(); };
   }, [open, selected, diffRev, loadDiff, diffRequests]);
-
-  useEffect(() => {
-    if (!open) return;
-    return streamBus.onWorkspaceChanged((ev) => {
-      if (ev.workspace !== workspaceId) return;
-      void loadStatus();
-    });
-  }, [open, workspaceId, loadStatus]);
 
   const diffResp = diffOfSelection(loaded, selected);
   const parsed = useMemo(() => parseUnifiedDiffHunks(diffResp?.diff ?? ""), [diffResp?.diff]);

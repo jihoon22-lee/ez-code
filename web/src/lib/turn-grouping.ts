@@ -29,9 +29,13 @@ export type GroupedTurn =
  * cohesive visual Turn, preserving chronological part order and text offsets.
  */
 export function groupMessagesIntoTurns(messages: Message[]): GroupedTurn[] {
-  const turns: GroupedTurn[] = [];
+  return groupFrom(messages, 0, []);
+}
 
-  for (const msg of messages) {
+/** Groups messages[from..] onto `turns`, which holds the turns of messages[..from). */
+function groupFrom(messages: Message[], from: number, turns: GroupedTurn[]): GroupedTurn[] {
+  for (let index = from; index < messages.length; index++) {
+    const msg = messages[index];
     if (msg.role === "user") {
       turns.push({ kind: "user", id: msg.id, key: msg.clientKey ?? msg.id, message: msg });
       continue;
@@ -72,6 +76,84 @@ export function groupMessagesIntoTurns(messages: Message[]): GroupedTurn[] {
   }
 
   return turns;
+}
+
+function turnSize(turn: GroupedTurn): number {
+  return turn.kind === "user" ? 1 : turn.messages.length;
+}
+
+/**
+ * A grouper for one conversation that is asked again and again as text
+ * streams in. It gives the same turns as groupMessagesIntoTurns, and a turn
+ * whose messages are the objects they were last time is the object it was
+ * last time: a streamed batch changes the last turn and leaves every other
+ * one alone, so only that one is drawn again.
+ *
+ * Messages are compared by identity, so a caller must not change a message it
+ * has passed in; buildDisplayMessages makes a new object for one it changes.
+ */
+export function createTurnGrouper(): (messages: Message[]) => GroupedTurn[] {
+  let lastMessages: Message[] = [];
+  let lastTurns: GroupedTurn[] = [];
+  return (messages) => {
+    let same = 0;
+    const limit = Math.min(messages.length, lastMessages.length);
+    while (same < limit && messages[same] === lastMessages[same]) same++;
+    // A turn that ends before the first changed message is followed by the
+    // message that followed it last time, so it is the turn it was. The one
+    // that ends right at the change may grow, and is grouped again.
+    const turns: GroupedTurn[] = [];
+    let covered = 0;
+    for (const turn of lastTurns) {
+      const end = covered + turnSize(turn);
+      if (end >= same) break;
+      turns.push(turn);
+      covered = end;
+    }
+    const kept = turns.length;
+    groupFrom(messages, covered, turns);
+    // Past the change, a turn can still be what it was (history read again
+    // around a message that did not change).
+    if (lastTurns.length > kept) {
+      const before = new Map<string, GroupedTurn>();
+      for (let i = kept; i < lastTurns.length; i++) before.set(lastTurns[i].key, lastTurns[i]);
+      for (let i = kept; i < turns.length; i++) {
+        const was = before.get(turns[i].key);
+        if (was && sameTurn(was, turns[i])) turns[i] = was;
+      }
+    }
+    lastMessages = messages;
+    lastTurns = turns;
+    return turns;
+  };
+}
+
+/**
+ * Keeps, for each key, the list last given for it: a list with the same
+ * items in the same order comes back as the earlier object, and an empty one
+ * as `empty`. For lists built anew on every render and handed to a memoized
+ * component.
+ */
+export function createListKeeper<T>(empty: T[]): (key: string, list: T[]) => T[] {
+  const kept = new Map<string, T[]>();
+  return (key, list) => {
+    if (list.length === 0) {
+      kept.delete(key);
+      return empty;
+    }
+    const was = kept.get(key);
+    if (was && was.length === list.length && was.every((item, i) => item === list[i])) return was;
+    kept.set(key, list);
+    return list;
+  };
+}
+
+/** Whether two turns of one key were grouped from the same message objects. */
+function sameTurn(a: GroupedTurn, b: GroupedTurn): boolean {
+  if (a.kind === "user") return b.kind === "user" && a.message === b.message;
+  if (b.kind === "user") return false;
+  const other = b.messages;
+  return a.messages.length === other.length && a.messages.every((m, i) => m === other[i]);
 }
 
 function normalizeMessageParts(msg: Message, baseOffset: number): ConversationPart[] {

@@ -1,6 +1,8 @@
 package ade
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -151,5 +153,57 @@ func TestARunCutWithItsProviderProcessIsRecognised(t *testing.T) {
 	finished.advance("two")
 	if finished.cut() {
 		t.Fatalf("a run that had ended reads as cut: %+v", finished.items())
+	}
+}
+
+// The session row says when its "interrupted" is that of a run cut with its
+// Provider process, which nobody stopped, and stops saying so with the next
+// run. A run the user stopped is not marked, and its row carries no field.
+func TestTheSessionRowSaysItsRunWasCut(t *testing.T) {
+	s := newState()
+	p := &Provider{Config: Config{ID: "p", Protocol: "v2"}, epoch: "one", projectID: "project", workspaceID: "ws"}
+	s.providers[p.ID] = p
+	const key = "p~ses_1"
+	native := obj{"id": "ses_1", "title": "t"}
+	row := func() Session {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.sessions[key]
+	}
+	save := func(status string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.saveSession(p, key, native, status, nil)
+	}
+
+	save("running")
+	save("interrupted")
+	if got := row(); got.Status != "interrupted" || got.Cut {
+		t.Fatalf("a run the user stopped: %+v", got)
+	}
+	if raw, _ := json.Marshal(row()); strings.Contains(string(raw), `"cut"`) {
+		t.Fatalf("the row of a run nobody cut carries the field: %s", raw)
+	}
+
+	// The Provider process is replaced under a run.
+	save("running")
+	s.mu.Lock()
+	s.executions[key].tracker.advance("two")
+	p.epoch = "two"
+	s.mu.Unlock()
+	save("interrupted")
+	if got := row(); !got.Cut {
+		t.Fatalf("the row of a run cut with its Provider: %+v", got)
+	}
+	s.mu.Lock()
+	last := s.history[len(s.history)-1]
+	s.mu.Unlock()
+	if last.Kind != "session" || !strings.Contains(string(last.Data), `"cut":true`) {
+		t.Fatalf("the browsers were not told: %s %s", last.Kind, last.Data)
+	}
+
+	save("running")
+	if got := row(); got.Cut {
+		t.Fatalf("a later run did not end it: %+v", got)
 	}
 }

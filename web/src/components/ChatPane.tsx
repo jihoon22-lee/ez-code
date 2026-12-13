@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { retryingRead, transient } from "../lib/retrying-read";
 import {
   loadCheckpoints,
   matchCheckpoints,
@@ -70,7 +71,9 @@ import {
 } from "../lib/conversation-state";
 import { buildConversationEntries, CONVERSATION_TERMS } from "../lib/menus/conversation-menus";
 import { backgroundOffered, requestBackground, useSessionControls } from "../lib/session-controls";
-import { groupMessagesIntoTurns, type GroupedTurn } from "../lib/turn-grouping";
+import { countRender } from "../lib/render-probe";
+import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
+import { createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
 import {
   EMPTY_SELECTION,
   pruneSelection,
@@ -108,6 +111,7 @@ import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
 import { DiffReviewModal } from "./DiffReviewModal";
 import { MessageTurn } from "./MessageTurn";
@@ -164,6 +168,7 @@ export function ChatPane({
    */
   leading?: ReactNode;
 }) {
+  countRender("pane");
   const projects = useAppStore((s) => s.projects);
   const features = useAppStore((s) => s.features);
   const providers = useAppStore((s) => s.providers);
@@ -234,7 +239,14 @@ export function ChatPane({
   const [newPlanText, setNewPlanText] = useState("");
   const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
   const [restoreTarget, setRestoreTarget] = useState<{ id: string; label: string } | null>(null);
-  const [gitSummary, setGitSummary] = useState<GitSummary>({ available: false, staged: 0, unstaged: 0, total: 0 });
+  // The change bar reads the workspace's shared Git status, which follows
+  // changes in the workspace and a stream that came back on its own.
+  const git = useWorkspaceGit(session.workspace);
+  const gitSummary = useMemo<GitSummary>(() => {
+    const staged = git.data?.staged?.length ?? 0;
+    const unstaged = git.data?.unstaged?.length ?? 0;
+    return { available: Boolean(git.data?.available), branch: git.data?.branch, staged, unstaged, total: staged + unstaged };
+  }, [git.data]);
   const [diffReviewOpen, setDiffReviewOpen] = useState(false);
 
   // Inline title rename state
@@ -259,7 +271,9 @@ export function ChatPane({
   const [showScrollBtn, setShowScrollBtn] = useState(false);
 
   const running = isRunningStatus(session.status);
-  const meta = statusMeta(session.status, session.offline);
+  // The last run ended with its Provider process (a Daemon with the field).
+  const runCut = Boolean(session.cut) && session.status === "interrupted";
+  const meta = statusMeta(session.status);
   const sessionAttention = useMemo(
     () => attention.filter((a) => a.session === session.key),
     [attention, session.key],
@@ -374,32 +388,44 @@ export function ChatPane({
     };
   }, [session.key, afterCanonical, settleStep]);
 
-  const fetchSurfaces = useCallback(async () => {
-    const seq = ++surfSeqRef.current;
-    try {
-      const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/surfaces`,
-      );
-      if (seq !== surfSeqRef.current) return;
-      const next = res.surfaces ?? [];
-      setSurfaces(next);
-      setCachedSessionDetail(session.key, { surfaces: next });
-    } catch { /* ignore */ }
-  }, [session.key]);
-
-  const fetchPlan = useCallback(async () => {
-    const seq = ++planSeqRef.current;
-    try {
-      const res = await api<{ plan?: PlanState }>(
-        `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`,
-      );
-      if (seq !== planSeqRef.current) return;
-      if (res.plan) {
-        setPlan(res.plan);
-        setCachedSessionDetail(session.key, { plan: res.plan });
-      }
-    } catch { /* ignore */ }
-  }, [session.key]);
+  // The surfaces and the plan are read on an event. A read that fails is
+  // tried again by itself: otherwise what is shown stays as it was until the
+  // next event, with nothing to say that it is old.
+  const sessionReads = useMemo(
+    () => ({
+      surfaces: retryingRead(async () => {
+        const seq = ++surfSeqRef.current;
+        const res = await api<{ surfaces?: GeneratedSurfaceEntry[] }>(
+          `/api/sessions/${encodeURIComponent(session.key)}/surfaces`,
+        );
+        if (seq !== surfSeqRef.current) return;
+        const next = res.surfaces ?? [];
+        setSurfaces(next);
+        setCachedSessionDetail(session.key, { surfaces: next });
+      }, { again: transient }),
+      plan: retryingRead(async () => {
+        const seq = ++planSeqRef.current;
+        const res = await api<{ plan?: PlanState }>(
+          `/api/sessions/${encodeURIComponent(session.key)}/insights/plan`,
+        );
+        if (seq !== planSeqRef.current) return;
+        if (res.plan) {
+          setPlan(res.plan);
+          setCachedSessionDetail(session.key, { plan: res.plan });
+        }
+      }, { again: transient }),
+    }),
+    [session.key],
+  );
+  useEffect(
+    () => () => {
+      sessionReads.surfaces.stop();
+      sessionReads.plan.stop();
+    },
+    [sessionReads],
+  );
+  const fetchSurfaces = sessionReads.surfaces.run;
+  const fetchPlan = sessionReads.plan.run;
 
   const fetchCheckpoints = useCallback(async () => {
     // Null when the read failed or a newer read of this session overtook it:
@@ -410,24 +436,7 @@ export function ChatPane({
   }, [session.key]);
 
   const fetchGitSummary = useCallback(async () => {
-    if (!session.workspace) return;
-    try {
-      const res = await api<{
-        available: boolean;
-        branch?: string;
-        staged?: unknown[];
-        unstaged?: unknown[];
-      }>(`/api/workspaces/${encodeURIComponent(session.workspace)}/git`);
-      const staged = res.staged?.length ?? 0;
-      const unstaged = res.unstaged?.length ?? 0;
-      setGitSummary({
-        available: Boolean(res.available),
-        branch: res.branch,
-        staged,
-        unstaged,
-        total: staged + unstaged,
-      });
-    } catch { /* ignore */ }
+    if (session.workspace) await workspaceGit.reload(session.workspace);
   }, [session.workspace]);
 
   useEffect(() => {
@@ -436,8 +445,7 @@ export function ChatPane({
     void fetchSurfaces();
     void fetchPlan();
     void fetchCheckpoints();
-    void fetchGitSummary();
-  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
+  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
 
   // Run boundaries: a new run opens a new turn for its first live message; on
   // running -> idle the overlay stays until canonical history covers it.
@@ -595,12 +603,6 @@ export function ChatPane({
       void fetchSurfaces();
       void fetchPlan();
       void fetchCheckpoints();
-      void fetchGitSummary();
-    });
-
-    const unsubWsChanged = streamBus.onWorkspaceChanged((ev) => {
-      if (ev.workspace !== session.workspace) return;
-      void fetchGitSummary();
     });
 
     return () => {
@@ -611,12 +613,11 @@ export function ChatPane({
       unsubDetail();
       unsubSurface();
       unsubResync();
-      unsubWsChanged();
       gapRefetch.cancel();
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       if (detailTimer !== null) window.clearTimeout(detailTimer);
     };
-  }, [session.key, session.workspace, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints, fetchGitSummary]);
+  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
 
   // Persist prompt reconciliation once the new history has rendered.
   useEffect(() => {
@@ -800,7 +801,14 @@ export function ChatPane({
     return map;
   }, [sessionAttention]);
 
-  const groupedTurns = useMemo<GroupedTurn[]>(() => groupMessagesIntoTurns(displayMessages), [displayMessages]);
+  // One grouper for the pane's lifetime: a turn whose messages did not change
+  // stays the object it was, so a streamed batch draws only the live turn.
+  const [groupTurns] = useState(createTurnGrouper);
+  const [turnLists] = useState(() => ({
+    surfaces: createListKeeper<GeneratedSurfaceEntry>(EMPTY_SURFACES),
+    attention: createListKeeper<AttentionItem>(EMPTY_ATTENTION),
+  }));
+  const groupedTurns = useMemo<GroupedTurn[]>(() => groupTurns(displayMessages), [groupTurns, displayMessages]);
   const groupedTurnsRef = useRef(groupedTurns);
   groupedTurnsRef.current = groupedTurns;
 
@@ -899,7 +907,7 @@ export function ChatPane({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selecting, focused, endSelection]);
-  const exportReady = exportCapability(features, Boolean(provider?.health.api) && !session.offline);
+  const exportReady = exportCapability(features, Boolean(provider?.health.api));
   const exportBusy = useConversationBusy((s) => Boolean(s.busy[session.key]));
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
@@ -1192,7 +1200,7 @@ export function ChatPane({
                   .join(" · ")}
               >
                 <Badge className={cn("text-[10.5px]", meta.badgeClass)}>
-                  <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && !session.offline && "ez-living-dot")} />
+                  <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && "ez-living-dot")} />
                   {meta.label}
                 </Badge>
               </span>
@@ -1537,13 +1545,16 @@ export function ChatPane({
               {rowVirtualizer.getVirtualItems().map((vRow) => {
                 const turn = groupedTurns[vRow.index];
                 if (!turn) return null;
+                // The same list object while its items are the same, so a
+                // turn with a Surface or a request is not drawn again for
+                // text streamed into another turn.
                 const turnSurfaces =
                   turn.kind === "assistant"
-                    ? turn.messageIds.flatMap((id) => surfacesByMsg.get(id) ?? EMPTY_SURFACES)
+                    ? turnLists.surfaces(turn.key, turn.messageIds.flatMap((id) => surfacesByMsg.get(id) ?? EMPTY_SURFACES))
                     : EMPTY_SURFACES;
                 const turnAttention =
                   turn.kind === "assistant"
-                    ? turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION)
+                    ? turnLists.attention(turn.key, turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION))
                     : EMPTY_ATTENTION;
                 const isTurnStreaming =
                   running &&
@@ -1555,9 +1566,10 @@ export function ChatPane({
                     assistantLabel={provider?.name ?? session.provider}
                     workspaceId={session.workspace}
                     workspaceDir={workspace?.directory}
-                    surfaces={turnSurfaces.length > 0 ? turnSurfaces : EMPTY_SURFACES}
-                    attentionItems={turnAttention.length > 0 ? turnAttention : EMPTY_ATTENTION}
+                    surfaces={turnSurfaces}
+                    attentionItems={turnAttention}
                     streaming={isTurnStreaming}
+                    cutShort={runCut && turn.kind === "assistant" && vRow.index === groupedTurns.length - 1}
                     highlighted={Boolean(activeMatchTurnId && turn.id === activeMatchTurnId)}
                     checkpointId={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.id : undefined}
                     checkpointUnavailable={turn.kind === "user" ? checkpointByUserTurn.get(turn.id)?.unavailable : undefined}
@@ -1603,6 +1615,9 @@ export function ChatPane({
               })}
             </div>
           )}
+
+          {/* Nobody stopped the last run: it ended with its Provider process. */}
+          {runCut && groupedTurns.length > 0 && <CutRunNotice />}
 
           {/* Unattached session-level attention requests */}
           {unattachedAttention.length > 0 && (

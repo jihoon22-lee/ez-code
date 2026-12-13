@@ -60,6 +60,56 @@ def wait_until(check, *, timeout=18, message="Expected observation did not arriv
     raise AssertionError(message)
 
 
+# Event names of servers older than the pinned OpenCode releases. No pinned
+# schema declares them; a pinned binary that sent one would mean the schema
+# summaries under internal/ade/testdata are not the whole of what it sends.
+RETIRED_EVENTS = frozenset({
+    "session.updated", "session.error", "message.updated", "message.part.updated",
+    "session.tool.started", "session.tool.updated", "session.tool.completed", "session.tool.error",
+})
+SCHEMA_SUMMARIES = Path(__file__).resolve().parents[1] / "internal/ade/testdata"
+
+
+def check_native_event_types(label):
+    """Read what each running Provider sent since the Daemon started.
+
+    Needs the test model control (the counts are kept only then). Fails on a
+    retired event name and prints, without failing, any other type its
+    pinned schema summary does not declare. Returns {provider: {type: count}}.
+    """
+    seen = {}
+    for provider in daemon_json("/api/state")["providers"]:
+        if provider.get("lifecycle") != "running":
+            continue
+        query = "/ipc/test-model/native-event-samples?provider=" + provider["id"]
+        types = {name: item["count"] for name, item in (daemon_json(query)["types"] or {}).items()}
+        seen[provider["id"]] = types
+        retired = sorted(set(types) & RETIRED_EVENTS)
+        assert not retired, f"{label}: {provider['id']} ({provider['version']}) sent retired events {retired}"
+        summary = SCHEMA_SUMMARIES / f"native-schema-v{provider['version']}.json"
+        extra = sorted(set(types) - set(json.loads(summary.read_text())["events"])) if summary.exists() else ["(no summary)"]
+        print(
+            f"{label}: {provider['id']} ({provider['version']}) sent {sum(types.values())} events of {len(types)} types, "
+            f"none retired; outside its schema summary: {', '.join(extra) or 'none'}",
+            flush=True,
+        )
+    return seen
+
+
+def demo_project():
+    """The Project of test-workspaces/demo, registered on first use.
+
+    A fresh root lists no Project; setup-dev-providers.py creates this Git
+    folder (where a test-model Daemon starts Native) and a suite that needs
+    some Project registers it here.
+    """
+    directory = (ROOT / "test-workspaces/demo").resolve()
+    for project in daemon_json("/api/state")["projects"]:
+        if any(Path(w["directory"]).resolve() == directory for w in project["workspaces"]):
+            return project
+    return daemon_json("/api/projects", {"directory": str(directory)})
+
+
 def registered_providers():
     """The Providers this instance registered (providers.json), oldest version first.
 

@@ -133,7 +133,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             type="button"
             aria-label="우측 도구 닫기"
             onClick={onClose}
-            className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
+            className="touch-hit h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer shrink-0"
           >
             <X size={14} />
           </button>

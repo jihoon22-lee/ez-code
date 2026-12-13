@@ -83,7 +83,7 @@ func (s *State) sessionActivity(row Session, typ string, data, event obj) Sessio
 		if next.Compaction.State != "running" {
 			next.Compaction = SessionCompaction{}
 		}
-	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.error":
+	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		next.Retry = SessionRetry{}
 		// Its end was not seen: the outcome is unknown.
 		if next.Compaction.State == "running" {

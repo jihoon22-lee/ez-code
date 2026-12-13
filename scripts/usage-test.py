@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, daemon_json, wait_until
+from instance import ISOLATED, ROOT, check_native_event_types, daemon_json, wait_until
 
 spec = importlib.util.spec_from_file_location("history_test", Path(__file__).with_name("history-test.py"))
 history_test = importlib.util.module_from_spec(spec)
@@ -654,6 +654,8 @@ def main():
         "under their turns; no prompt, path or tool argument in any request; imported history not sent",
         flush=True,
     )
+    # The counts start again with the Daemon.
+    check_native_event_types("usage")
     subprocess.run(["scripts/dev", "stop-all"], check=True)
     subprocess.run(["scripts/dev", "start"], check=True)
     wait_until(

@@ -327,11 +327,20 @@ test.describe("예약", () => {
         await card(orphanName).getByRole("button", { name: "편집", exact: true }).click();
         const stale = page.getByRole("dialog", { name: "예약 편집" });
         await expect(stale).toBeVisible();
-        const provider = stale.getByRole("combobox", { name: "Provider 선택" });
+        // Each choice of a new session has a label on screen, and that label is its name.
+        for (const name of ["프로젝트", "작업 경로", "Provider", "모델", "에이전트 모드"]) {
+          const choice = stale.getByRole("combobox", { name, exact: true });
+          await expect(choice, `${label}: the ${name} choice is named by its label`).toBeVisible();
+          const shown = stale.locator("label", { has: page.getByRole("combobox", { name, exact: true }) }).getByText(name, { exact: true });
+          await expect(shown, `${label}: the ${name} label is shown`).toBeVisible();
+          const [box, text] = [await choice.boundingBox(), await shown.boundingBox()];
+          expect(text!.y + text!.height, `${label}: the ${name} label sits above its box`).toBeLessThanOrEqual(box!.y + 1);
+        }
+        const provider = stale.getByRole("combobox", { name: "Provider", exact: true });
         await expect(provider).toHaveValue("retired-provider");
         await expect(provider.locator("option:checked")).toHaveText("retired-provider (지금 사용할 수 없음)");
-        await expect(stale.getByRole("combobox", { name: "모델 선택" })).toHaveValue("retired/model");
-        await expect(stale.getByRole("combobox", { name: "에이전트 모드 선택" })).toHaveValue("build");
+        await expect(stale.getByRole("combobox", { name: "모델", exact: true })).toHaveValue("retired/model");
+        await expect(stale.getByRole("combobox", { name: "에이전트 모드", exact: true })).toHaveValue("build");
         const note = stale.getByRole("note");
         await expect(note).toContainText("이 예약의 Provider가 지금 실행 중이 아닙니다");
         await withinScreen(page, stale, "the dialog");
