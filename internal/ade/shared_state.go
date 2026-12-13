@@ -1,0 +1,213 @@
+package ade
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"time"
+)
+
+// The pins and composer drafts a user's browsers share.
+//
+// Each browser keeps its own copy and renders from it. The Daemon holds one
+// more, and a browser treats it as it treats another tab: it sends what the
+// user edited there and takes over what changed elsewhere (see
+// web/src/lib/shared-sync.ts). Two things make that safe against answers
+// that arrive late:
+//
+//   - every change gets a revision greater than any given before, for drafts
+//     and pins together;
+//   - a cleared draft and a removed pin stay as rows with an empty value, so
+//     that "it was cleared" is newer than the text it cleared. A row goes
+//     only with its session (purgedSessionTables).
+//
+// A draft is text the user has not sent. It is stored in the registry and so
+// is part of a store backup; it is written to no log, diagnostics event,
+// telemetry span or stream event.
+
+const (
+	sharedDrafts = "draft"
+	sharedPins   = "pin"
+	// sharedDraftBytes is the longest draft kept. A longer one stays in the
+	// browser that holds it.
+	sharedDraftBytes = 128 << 10
+	// sharedKeys is how many sessions may have a row of one kind. Rows go
+	// with their sessions, so this is reached only by an instance with more
+	// sessions than that carrying a draft or a pin each.
+	sharedKeys = 4096
+)
+
+var (
+	errSharedFull = errors.New("공유할 수 있는 항목 수를 넘었습니다.")
+)
+
+// sharedValue is one row: a draft's text, or "1" for a pin; "" when cleared.
+type sharedValue struct {
+	Session  string
+	Value    string
+	Revision int64
+}
+
+// sharedRevisionFloor is the wall clock in microseconds. A revision is the
+// greater of it and one more than the newest row's, so a revision given after
+// a restart, or after a rollback restored an older registry, is still greater
+// than any a browser has seen. It stays below 2^53 until the year 2255.
+func sharedRevisionFloor() int64 { return time.Now().UnixMicro() }
+
+// writeShared stores value for one session under kind and returns the row's
+// revision. With ifAbsent it writes only when the session has no row of that
+// kind, and reports whether it did; the revision is then the existing row's.
+// The statement is one write, so two writers cannot be given one revision.
+func (r *projectRegistry) writeShared(ctx context.Context, kind, session, value string, ifAbsent bool) (revision int64, taken bool, err error) {
+	conflict := "DO UPDATE SET value=excluded.value, revision=excluded.revision, updated=excluded.updated"
+	if ifAbsent {
+		conflict = "DO NOTHING"
+	}
+	now := time.Now()
+	err = r.db.QueryRowContext(ctx, `INSERT INTO shared_values(kind,session,value,revision,updated)
+		SELECT ?1,?2,?3, max(?4, 1+coalesce((SELECT max(revision) FROM shared_values),0)), ?5
+		WHERE EXISTS(SELECT 1 FROM shared_values WHERE kind=?1 AND session=?2)
+			OR (SELECT count(*) FROM shared_values WHERE kind=?1) < ?6
+		ON CONFLICT(kind,session) `+conflict+` RETURNING revision`,
+		kind, session, value, sharedRevisionFloor(), now.UnixMilli(), sharedKeys).Scan(&revision)
+	if err == nil {
+		return revision, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	// Nothing was written: the row was there already (an offer), or there is
+	// no room for a new one.
+	err = r.db.QueryRowContext(ctx, "SELECT revision FROM shared_values WHERE kind=? AND session=?", kind, session).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, errSharedFull
+	}
+	return revision, false, err
+}
+
+func (r *projectRegistry) listShared(ctx context.Context, kind string) ([]sharedValue, error) {
+	rows, err := r.db.QueryContext(ctx, "SELECT session,value,revision FROM shared_values WHERE kind=? ORDER BY session", kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []sharedValue{}
+	for rows.Next() {
+		var v sharedValue
+		if err = rows.Scan(&v.Session, &v.Value, &v.Revision); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+type sharedDraftRow struct {
+	Session  string `json:"session"`
+	Text     string `json:"text"`
+	Revision int64  `json:"revision"`
+}
+
+type sharedPinRow struct {
+	Session  string `json:"session"`
+	Pinned   bool   `json:"pinned"`
+	Revision int64  `json:"revision"`
+}
+
+func (s *State) sharedRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/shared", func(w http.ResponseWriter, r *http.Request) {
+		drafts, err := s.registry.listShared(r.Context(), sharedDrafts)
+		var pins []sharedValue
+		if err == nil {
+			pins, err = s.registry.listShared(r.Context(), sharedPins)
+		}
+		if err != nil {
+			refuseWithCode(w, codeStoreUnavailable, "공유한 초안과 고정을 읽지 못했습니다.", http.StatusServiceUnavailable)
+			return
+		}
+		out := struct {
+			Drafts []sharedDraftRow `json:"drafts"`
+			Pins   []sharedPinRow   `json:"pins"`
+		}{make([]sharedDraftRow, 0, len(drafts)), make([]sharedPinRow, 0, len(pins))}
+		for _, v := range drafts {
+			out.Drafts = append(out.Drafts, sharedDraftRow{v.Session, v.Value, v.Revision})
+		}
+		for _, v := range pins {
+			out.Pins = append(out.Pins, sharedPinRow{v.Session, v.Value != "", v.Revision})
+		}
+		// A draft is the user's unsent text: no cache keeps it.
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, out)
+	})
+	mux.HandleFunc("PUT /api/sessions/{key}/draft", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Text     string `json:"text"`
+			IfAbsent bool   `json:"ifAbsent"`
+		}
+		// JSON may write one byte of text as six.
+		if !inputLimit(w, r, &in, 6*sharedDraftBytes+4096) {
+			return
+		}
+		if len(in.Text) > sharedDraftBytes {
+			http.Error(w, "초안이 너무 길어 다른 기기와 공유하지 않습니다.", http.StatusRequestEntityTooLarge)
+			return
+		}
+		s.putShared(w, r, sharedDrafts, in.Text, in.IfAbsent)
+	})
+	mux.HandleFunc("PUT /api/sessions/{key}/pin", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Pinned   bool `json:"pinned"`
+			IfAbsent bool `json:"ifAbsent"`
+		}
+		if !input(w, r, &in) {
+			return
+		}
+		value := ""
+		if in.Pinned {
+			value = "1"
+		}
+		s.putShared(w, r, sharedPins, value, in.IfAbsent)
+	})
+}
+
+func (s *State) putShared(w http.ResponseWriter, r *http.Request, kind, value string, ifAbsent bool) {
+	key := r.PathValue("key")
+	s.mu.Lock()
+	_, known := s.sessions[key]
+	s.mu.Unlock()
+	if !known {
+		http.NotFound(w, r)
+		return
+	}
+	revision, taken, err := s.registry.writeShared(r.Context(), kind, key, value, ifAbsent)
+	switch {
+	case errors.Is(err, errSharedFull):
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	case err != nil:
+		// The value stays in the browser, which sends it again.
+		refuseWithCode(w, codeStoreUnavailable, "초안과 고정을 저장하지 못했습니다.", http.StatusServiceUnavailable)
+		return
+	}
+	if taken {
+		// Which row changed, never its text: every browser reads the rows.
+		s.mu.Lock()
+		s.emit("", "shared", obj{"kind": kind, "session": key, "revision": revision})
+		s.mu.Unlock()
+	}
+	writeJSON(w, obj{"revision": revision, "taken": taken})
+}
+
+// sharedStateWrite reports the two requests that store a draft or a pin. An
+// update still holds them back, but they are not Daemon activity: typing in a
+// composer after an update must not stand in the way of a rollback. A
+// rollback that restores the registry loses only the Daemon's copy of what
+// was typed since; each browser still holds its own.
+func sharedStateWrite(next http.Handler, r *http.Request) bool {
+	switch routePattern(next, r) {
+	case "PUT /api/sessions/{key}/draft", "PUT /api/sessions/{key}/pin":
+		return true
+	}
+	return false
+}

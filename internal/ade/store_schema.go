@@ -278,6 +278,13 @@ var registrySteps = []storeStep{
 	// seeded by openReleaseAdmission.
 	{stmt: `CREATE TABLE IF NOT EXISTS release_activity(id INTEGER PRIMARY KEY CHECK(id=1), watermark INTEGER NOT NULL)`},
 
+	// v0.9.0: the pins and composer drafts the user's browsers share
+	// (shared_state.go). kind is "draft" or "pin"; a cleared value stays as a
+	// row with value ''. Releases before v0.9.0 neither know nor read it.
+	{stmt: `CREATE TABLE IF NOT EXISTS shared_values(
+		kind TEXT NOT NULL, session TEXT NOT NULL, value TEXT NOT NULL,
+		revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind, session))`},
+
 	// The Provider cache. The Native conversation remains in OpenCode; only
 	// the user's intent and the last observed session summaries are needed
 	// to present a stopped profile.

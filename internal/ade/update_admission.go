@@ -84,8 +84,9 @@ func (a *releaseAdmission) wrap(next http.Handler) http.Handler {
 		}
 		// Volatile workflow previews and high-frequency terminal I/O do not mutate
 		// SQLite state; keep the admission fence without a per-keystroke DB write.
-		// A copy of the store changes nothing in it either.
-		if !volatileTerminalIO(next, r) && !storeCopyRequest(next, r) {
+		// A copy of the store changes nothing in it either, and a draft or a
+		// pin is no activity a rollback has to keep (see sharedStateWrite).
+		if !volatileTerminalIO(next, r) && !storeCopyRequest(next, r) && !sharedStateWrite(next, r) {
 			a.watermark.Add(1)
 			if err := a.flushWatermark(r.Context()); err != nil {
 				if a.refused != nil {

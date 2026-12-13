@@ -378,6 +378,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.usageRoutes(mux)
 	s.diagnosticsRoutes(mux)
 	s.storeRoutes(mux)
+	s.sharedRoutes(mux)
 	s.telemetry.routes(mux)
 	s.push.routes(mux)
 	s.schedules.routes(mux)
