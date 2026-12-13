@@ -121,7 +121,7 @@ func TestExportShowsAStopAsInterruptedNotAsAnError(t *testing.T) {
 	for _, name := range []string{"aborted", "MessageAbortedError"} {
 		for _, tools := range []bool{false, true} {
 			blocks := exportMessageBlocks(stop(name), tools, "/w")
-			if want := []string{"작업 중", "> **중단됨** 사용자가 중단했습니다"}; !slices.Equal(blocks, want) {
+			if want := []string{"작업 중", "> **중단됨** 응답이 끝나기 전에 멈췄습니다"}; !slices.Equal(blocks, want) {
 				t.Fatalf("%s tools=%v blocks = %q", name, tools, blocks)
 			}
 		}

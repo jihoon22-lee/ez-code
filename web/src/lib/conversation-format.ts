@@ -261,13 +261,20 @@ function summaryLine(part: ConversationPart, dir?: string) {
 // (exportInterruptNames).
 const INTERRUPT_NAMES = new Set(["aborted", "MessageAbortedError"]);
 
-/** A reply's error part that only says the run was stopped (the user pressed 중단). */
+/**
+ * A reply's error part that only says the run was stopped. Native writes the
+ * same part when the user pressed 중단 and when the reply ended with its
+ * Provider process, so the part does not say who stopped it.
+ */
 export function isInterruptPart(part: ConversationPart): boolean {
   return part.kind === "error" && INTERRUPT_NAMES.has(part.name ?? "");
 }
 
-/** How a stop is shown, in the transcript and in exported Markdown: a state, not a failure. */
-export const INTERRUPTED = { label: "중단됨", text: "사용자가 중단했습니다" } as const;
+/**
+ * How a stop is shown, in the transcript and in exported Markdown: a state,
+ * not a failure, and without naming who stopped it (see isInterruptPart).
+ */
+export const INTERRUPTED = { label: "중단됨", text: "응답이 끝나기 전에 멈췄습니다" } as const;
 
 /**
  * How a run that ended with its Provider process is shown at the end of the
@@ -279,7 +286,7 @@ export const CUT_RUN = {
   step: "끝나지 않음",
 } as const;
 
-/** Whether a part reads as a failure in the transcript. A stop the user asked for does not. */
+/** Whether a part reads as a failure in the transcript. A stopped reply does not. */
 export function partFailed(part: ConversationPart): boolean {
   if (isInterruptPart(part)) return false;
   return part.kind === "error" || part.status === "error" || part.status === "failed" || Boolean(part.error);

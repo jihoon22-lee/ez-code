@@ -467,8 +467,10 @@ func exportStep(part conversationPart, dir string) string {
 var exportInterruptNames = []string{"aborted", "MessageAbortedError"}
 
 // A stop is a state of the reply, not a failure: Markdown says so in words.
+// Native writes the same part for a reply the user stopped and for one that
+// ended with its Provider process, so the words do not say who stopped it.
 // The JSON export keeps the error part as Native reported it.
-const exportInterrupted = "**중단됨** 사용자가 중단했습니다"
+const exportInterrupted = "**중단됨** 응답이 끝나기 전에 멈췄습니다"
 
 func exportIsInterrupt(part conversationPart) bool {
 	return part.Kind == "error" && slices.Contains(exportInterruptNames, part.Name)

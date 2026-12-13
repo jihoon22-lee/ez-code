@@ -55,6 +55,10 @@ test.describe("사용자 여정: 끊긴 응답", () => {
           });
           expect(gap, "the notice has messages drawn above it").not.toBeNull();
           expect(gap!, "the notice starts under the last message").toBeGreaterThanOrEqual(-1);
+          // Native closes a reply that ended with its process the way it
+          // closes one the user stopped, so no line of a conversation says
+          // who stopped a reply. Nobody pressed 중단 on this one.
+          await expect(pane.locator("[data-conversation-history]")).not.toContainText("사용자가 중단");
           // Nothing in the conversation still claims to be running.
           await expect(pane.locator('[data-conversation-history] [data-tool-status="running"]')).toHaveCount(0);
           await expect(pane.locator("[data-conversation-history]")).toHaveAttribute("data-live", "idle");

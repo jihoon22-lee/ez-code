@@ -941,7 +941,7 @@ function ReadGroupCard({
   );
 }
 
-/** The reply ended because the user pressed 중단: a quiet line, not an error card. */
+/** The reply was stopped, by the user or with its Provider process: a quiet line, not an error card. */
 function InterruptedMark() {
   return (
     <div data-turn-interrupted className="flex items-center gap-1.5 text-[12px] text-dim select-none">
