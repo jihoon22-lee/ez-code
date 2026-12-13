@@ -105,7 +105,12 @@ type Provider struct {
 	catalog                             *atomic.Pointer[nativeCatalog]
 	client                              *http.Client
 	logs                                *nativeLogBuffer
+	requests                            *uncontractedRequests
 }
+
+// observeNativeRequest is set by the package's tests, which fail when a
+// request they drove is not in the contract. It is nil in a running Daemon.
+var observeNativeRequest func(method, endpoint string)
 
 func (p *Provider) call(ctx context.Context, method, path string, body any) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -146,6 +151,10 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	req.SetBasicAuth("opencode", p.password)
 	req.Header.Set("Content-Type", "application/json")
 	endpoint, _, _ := strings.Cut(path, "?")
+	p.requests.note(method, endpoint)
+	if observeNativeRequest != nil {
+		observeNativeRequest(method, endpoint)
+	}
 	r, err := p.client.Do(req)
 	if err != nil {
 		var transport *url.Error
