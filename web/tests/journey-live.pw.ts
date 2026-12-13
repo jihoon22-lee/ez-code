@@ -1,0 +1,220 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { openPrivateBrowser } from "./private-browser";
+
+// The browser half of the journey (scripts/journey-test.py): what a user of an
+// externally registered OpenCode does in the app, on desktop (1440×900) and
+// on a phone (390×844). The harness has already walked each session through
+// the Daemon API and restarted the Daemon; this opens the same sessions.
+//
+// Runs only with EZ_CODE_TEST_JOURNEY=1 on the harness's isolated instance.
+// EZ_JOURNEY_LIVE is {"sessions": [{version, key, title, project, real,
+// prompts and mobile: {plain, reasoning, edit, approval}}]}, one set per size:
+// the prompts the harness's model answers (with a real model, `real` is true
+// and the reasoning block may be absent). With EZ_JOURNEY_SCREENSHOTS set,
+// desktop-*.png and mobile-*.png are saved there.
+
+const enabled = () => process.env.EZ_CODE_TEST_JOURNEY === "1";
+const shots = process.env.EZ_JOURNEY_SCREENSHOTS;
+
+const DESKTOP = { width: 1440, height: 900 };
+const MOBILE = { width: 390, height: 844 };
+
+interface JourneySession {
+  version: string;
+  key: string;
+  title: string;
+  project: string;
+  real: boolean;
+  prompts: { plain: string; reasoning: string; edit: string; approval: string };
+  mobile: { plain: string; reasoning: string; edit: string; approval: string };
+}
+
+function journeySessions(): JourneySession[] {
+  const parsed = JSON.parse(process.env.EZ_JOURNEY_LIVE ?? "{}") as { sessions?: JourneySession[] };
+  const sessions = parsed.sessions ?? [];
+  if (sessions.length === 0 || sessions.some((s) => !s.key || !s.prompts?.plain || !s.mobile?.approval)) {
+    throw new Error("EZ_JOURNEY_LIVE must list the harness's sessions and their prompts");
+  }
+  return sessions;
+}
+
+const css = (value: string) => value.replace(/["\\]/g, "\\$&");
+const history = (pane: Locator) => pane.locator("[data-conversation-history]");
+
+async function shot(page: Page, name: string) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, name) });
+}
+
+/** The newest message the Daemon has for the session; null when a read fails. */
+async function lastMessage(page: Page, base: string, key: string) {
+  const res = await page.request.get(`${base}/api/sessions/${encodeURIComponent(key)}/messages`);
+  if (!res.ok()) return null;
+  const list = ((await res.json()) as { messages?: { id: string; role: string; text: string }[] }).messages ?? [];
+  return list[list.length - 1] ?? null;
+}
+
+/** From the overview: the Project is listed, and the session opens from it. */
+async function openFromOverview(page: Page, base: string, s: JourneySession, size: Size): Promise<Locator> {
+  // A browser that has been here before restores its last session; the
+  // overview is one action away from anywhere (AGENTS.md).
+  await page.goto(base);
+  await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
+  await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(s.project).first()).toBeVisible({ timeout: 30_000 });
+  await shot(page, `${size}-${s.version}-overview.png`);
+  await page.getByText(s.title, { exact: true }).first().click();
+  const pane = page.locator(`[data-session-key="${css(s.key)}"]`);
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout: 90_000 });
+  return pane;
+}
+
+/** Sends from the composer and waits until a new answer is in the history and the pane is idle. */
+async function send(page: Page, base: string, pane: Locator, key: string, text: string, timeout = 90_000) {
+  await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout });
+  const before = (await lastMessage(page, base, key))?.id ?? "";
+  await pane.locator('textarea[placeholder*="메시지"]').fill(text);
+  await pane.getByRole("button", { name: "메시지 전송" }).click();
+  await expect(pane.getByText(text, { exact: true }).last()).toBeVisible({ timeout: 30_000 });
+  return before;
+}
+
+async function settled(page: Page, base: string, pane: Locator, key: string, before: string, timeout = 90_000) {
+  await expect
+    .poll(async () => {
+      const last = await lastMessage(page, base, key);
+      return Boolean(last && last.id !== before && last.role === "assistant");
+    }, { message: "the answer reached the history", timeout, intervals: [500] })
+    .toBe(true);
+  await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout });
+}
+
+type Size = "desktop" | "mobile";
+
+/**
+ * The workspace tools: the right sidebar on desktop, a full-screen sheet over
+ * the conversation on a phone (AppShell.tsx; neither has an accessible name,
+ * and shell-controls.ts workspacePanel names one that no longer exists).
+ */
+function toolsPanel(page: Page, size: Size) {
+  return size === "mobile"
+    ? page.locator("div.fixed.inset-0").filter({ has: page.getByRole("button", { name: "우측 도구 닫기" }) })
+    : page.locator("#right-sidebar");
+}
+
+async function openTools(page: Page, size: Size) {
+  const panel = toolsPanel(page, size);
+  if (size === "mobile") {
+    await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: "변경" }).click();
+  } else if (!(await panel.isVisible())) {
+    await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+  }
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** On a phone, closing the tools returns to the conversation (AGENTS.md). */
+async function closeTools(page: Page, pane: Locator, size: Size) {
+  if (size !== "mobile") return;
+  await page.getByRole("button", { name: "우측 도구 닫기" }).click();
+  await expect(toolsPanel(page, size)).toBeHidden();
+  await expect(pane.locator('textarea[placeholder*="메시지"]')).toBeVisible();
+  await expect(history(pane)).toBeVisible();
+}
+
+/** Prompts from the composer: each answer renders as the newest row, with its reasoning block, tool cards and approval card. */
+async function conversation(page: Page, base: string, pane: Locator, s: JourneySession, size: Size, prompts: JourneySession["prompts"]) {
+  const newest = () => pane.locator("[data-transcript-row]").last();
+  let before = await send(page, base, pane, s.key, prompts.plain);
+  await settled(page, base, pane, s.key, before);
+  await expect(newest()).not.toBeEmpty();
+
+  before = await send(page, base, pane, s.key, prompts.reasoning);
+  await settled(page, base, pane, s.key, before);
+  const reasoning = newest().getByRole("button", { name: /생각 과정/ });
+  if (s.real) {
+    test.info().annotations.push({ type: "reasoning", description: `${s.version} ${size}: ${(await reasoning.count()) > 0 ? "shown" : "absent"} (real model)` });
+  } else {
+    await expect(reasoning).toBeVisible();
+    await reasoning.click(); // opened, so the screenshot shows it
+  }
+  await shot(page, `${size}-${s.version}-reasoning.png`);
+
+  before = await send(page, base, pane, s.key, prompts.edit);
+  await settled(page, base, pane, s.key, before);
+  const cards = newest().locator("[data-tool-card]");
+  await expect(cards.first()).toBeVisible();
+  await expect(cards.first()).toHaveAttribute("data-tool-status", "done");
+  await shot(page, `${size}-${s.version}-conversation.png`);
+
+  before = await send(page, base, pane, s.key, prompts.approval);
+  const allow = pane.getByRole("button", { name: /이번만 허용/ }).first();
+  await expect(allow).toBeVisible({ timeout: 60_000 });
+  await shot(page, `${size}-${s.version}-approval.png`);
+  await allow.click();
+  await expect(allow).toBeHidden({ timeout: 30_000 });
+  await settled(page, base, pane, s.key, before);
+}
+
+/** The Git tool lists the file the edit chain wrote; the diff review shows its hunk. */
+async function gitReview(page: Page, pane: Locator, s: JourneySession, size: Size) {
+  const panel = await openTools(page, size);
+  await panel.getByRole("tab", { name: "Git", exact: true }).click();
+  await expect(panel.getByText("journey.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await shot(page, `${size}-${s.version}-git.png`);
+  await closeTools(page, pane, size);
+  await pane.getByRole("button", { name: /Diff 리뷰/ }).click();
+  const review = page.getByRole("dialog", { name: "변경 사항 리뷰" });
+  await expect(review).toBeVisible();
+  await review.getByTitle("journey.txt", { exact: true }).first().click();
+  await expect(review.getByText(/^@@ /).first()).toBeVisible({ timeout: 30_000 });
+  await shot(page, `${size}-${s.version}-diff.png`);
+  await review.getByRole("button", { name: "닫기", exact: true }).click();
+  await expect(review).toHaveCount(0);
+}
+
+/** The terminal tool runs a command in the workspace. */
+async function terminal(page: Page, pane: Locator, s: JourneySession, size: Size) {
+  const panel = await openTools(page, size);
+  await panel.getByRole("tab", { name: "터미널", exact: true }).click();
+  await panel.getByRole("button", { name: "새 터미널 열기" }).click();
+  const tabs = page.getByRole("button", { name: /^터미널 \d+ 닫기$/ });
+  await expect(tabs).toHaveCount(1);
+  const token = `journey-browser-${Date.now().toString(36)}`;
+  await panel.locator(".xterm:visible textarea").first().focus();
+  // The shell computes the suffix, so only its output, not the typed line, has it.
+  await page.keyboard.type(`echo ${token}-$((40+2))\n`);
+  await expect(panel.locator(".xterm:visible .xterm-rows")).toContainText(`${token}-42`, { timeout: 15_000 });
+  await shot(page, `${size}-${s.version}-terminal.png`);
+  await tabs.first().click();
+  await page.getByRole("dialog", { name: "실행 중인 터미널 닫기" }).getByRole("button", { name: "터미널 닫기", exact: true }).click();
+  await expect(tabs).toHaveCount(0);
+  await closeTools(page, pane, size);
+}
+
+async function journey(page: Page, base: string, s: JourneySession, size: Size) {
+  await page.setViewportSize(size === "mobile" ? MOBILE : DESKTOP);
+  const pane = await openFromOverview(page, base, s, size);
+  await conversation(page, base, pane, s, size, size === "mobile" ? s.mobile : s.prompts);
+  await gitReview(page, pane, s, size);
+  await terminal(page, pane, s, size);
+}
+
+test.describe("사용자 여정", () => {
+  test.skip(!enabled(), "Run scripts/journey-test.py (./scripts/test-stack journey)");
+
+  test("외부 등록 OpenCode: 전체 프로젝트, 대화, 도구와 승인, Git 리뷰, 터미널 (데스크톱, 390×844)", async ({ page }) => {
+    const sessions = journeySessions();
+    test.setTimeout(60_000 + sessions.length * (sessions[0].real ? 900_000 : 240_000));
+    await page.setViewportSize(DESKTOP);
+    const { base } = await openPrivateBrowser(page);
+    for (const s of sessions) {
+      await test.step(`${s.version} 데스크톱`, () => journey(page, base, s, "desktop"));
+      await test.step(`${s.version} 390×844`, () => journey(page, base, s, "mobile"));
+    }
+  });
+});

@@ -17,11 +17,11 @@ export EZ_CODE_TEST_MODEL_CONTROL=1
 release_token=${EZ_RELEASE_API_TOKEN:-}
 unset EZ_RELEASE_API_TOKEN
 tests=("$@")
-if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native schedule a2a); fi
+if [[ $# -eq 0 ]]; then tests=(v2 recovery choices shell experience history usage workspace extensions attention surfaces read-only dual-v2 faults push native schedule a2a journey); fi
 for test in "${tests[@]}"; do
   case "$test" in
-    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a) ;;
-    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a ...]" >&2; exit 2 ;;
+    v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey) ;;
+    *) echo "Usage: $0 [v2|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey ...]" >&2; exit 2 ;;
   esac
 done
 
@@ -108,6 +108,16 @@ run_stack() (
     cp "$EZ_CODE_INSTANCE_ROOT/providers.json" "$EZ_CODE_INSTANCE_ROOT/providers.first.json"
     ./scripts/setup-dev-providers.py
     cmp "$EZ_CODE_INSTANCE_ROOT/providers.first.json" "$EZ_CODE_INSTANCE_ROOT/providers.json"
+  fi
+  if [[ $test == journey ]]; then
+    # An operator's registration starts from a root without providers.json:
+    # only the build and the two pinned binaries, registered --external by
+    # the harness. The trap above stops and removes this root instead.
+    EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/journey-root.XXXXXX")
+    ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
+    # As an operator's instance runs: without the test model control.
+    env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/journey-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode"
+    exit
   fi
   if [[ $test == read-only ]]; then
     python3 scripts/read-only-review-test.py

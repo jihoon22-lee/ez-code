@@ -1,4 +1,4 @@
-.PHONY: setup build test start restart stop stop-all smoke
+.PHONY: setup build test lint start restart stop stop-all smoke
 setup:
 	./scripts/setup-dev-providers.py $(if $(PROVIDERS),--providers "$(PROVIDERS)")
 	pnpm -C web install --frozen-lockfile
@@ -9,6 +9,11 @@ test:
 	go test -race -tags sqlite_fts5 ./...
 	go test ./...
 	pnpm -C web test
+# CI also runs staticcheck and ruff at the versions pinned in .github/workflows/ci.yml.
+lint:
+	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
+	go vet -tags sqlite_fts5 ./...
+	pnpm -C web lint
 start: build
 	./scripts/dev start
 restart:
