@@ -116,8 +116,12 @@ describe("ErrorBoundary call sites", () => {
     ["schedules", "예약 화면", "SchedulesView"],
     ["providers", "Provider 관리 화면", "ProviderManagerView"],
   ])("gives the %s view its own keyed, compact boundary", (key, scope, view) => {
-    const re = new RegExp(`<ErrorBoundary key="${key}" scope="${scope}" compact>\\s*(?:<Suspense fallback=\\{[^}]*\\}>\\s*)?<${view} />`);
+    const re = new RegExp(`<ErrorBoundary key="${key}"(?: resetKey=\\{.*?\\})? scope="${scope}" compact>\\s*(?:<Suspense fallback=\\{[^}]*\\}>\\s*)?<${view} />`);
     expect(src("AppShell.tsx")).toMatch(re);
+  });
+
+  it("clears a crash of the overview when the user moves between it and a collection", () => {
+    expect(src("AppShell.tsx")).toMatch(/<ErrorBoundary key="overview" resetKey=\{`\$\{mainView\}:\$\{collection\}`\}/);
   });
 
   it("gives the left sidebar a compact boundary on desktop and inside the phone's drawer", () => {

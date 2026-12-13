@@ -211,7 +211,6 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(drawer).toBeVisible();
-  await drawer.focus();
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
   await expect(sessionsTab).toBeFocused();

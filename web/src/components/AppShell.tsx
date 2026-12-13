@@ -73,6 +73,7 @@ export function AppShell() {
   const reducedMotion = useUI((s) => s.reducedMotion);
   const desktopNotifications = useUI((s) => s.desktopNotifications);
   const mainView = useUI((s) => s.mainView);
+  const collection = useUI((s) => s.collection);
   const leftSidebarOpen = useUI((s) => s.leftSidebarOpen);
   const rightSidebarOpen = useUI((s) => s.rightSidebarOpen);
   const mobileNavOpen = useUI((s) => s.mobileNavOpen);
@@ -344,7 +345,9 @@ export function AppShell() {
         <SessionWorkspace />
       </Suspense>
     ) : (
-      <ErrorBoundary key="overview" scope="전체 프로젝트 화면" compact>
+      // The overview and the collections (실행 중, 고정됨, ...) are one component:
+      // a crash in one is cleared when the user moves to another.
+      <ErrorBoundary key="overview" resetKey={`${mainView}:${collection}`} scope="전체 프로젝트 화면" compact>
         <DashboardView />
       </ErrorBoundary>
     );
@@ -701,7 +704,12 @@ function MobileNavTab({
     <button
       type="button"
       disabled={disabled}
-      onClick={onClick}
+      onClick={(e) => {
+        // Safari does not focus a tapped button; the drawer and the tools
+        // sheet give focus back to the tab that opened them.
+        e.currentTarget.focus({ preventScroll: true });
+        onClick();
+      }}
       className={cn(
         "relative flex flex-col items-center justify-center gap-0.5 flex-1 h-11 rounded-lg transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
         active ? "text-accent" : "text-dim hover:text-text",
