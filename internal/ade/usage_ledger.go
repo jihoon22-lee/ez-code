@@ -3,7 +3,6 @@ package ade
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"sync"
 	"time"
 )
@@ -72,62 +71,6 @@ func (f usageFork) keep(r usageRecord) bool {
 func initUsageLedger(db *sql.DB) (*usageLedger, error) {
 	if db == nil {
 		return nil, nil
-	}
-	_, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS usage_ledger(
-			session TEXT NOT NULL, message_id TEXT NOT NULL,
-			project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL,
-			native TEXT NOT NULL, parent_native TEXT NOT NULL DEFAULT '',
-			model TEXT NOT NULL DEFAULT '', variant TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '',
-			created INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0,
-			input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
-			reasoning INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
-			cache_write INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
-			PRIMARY KEY(session, message_id)
-		);
-		CREATE INDEX IF NOT EXISTS idx_usage_ledger_created ON usage_ledger(created);
-		CREATE INDEX IF NOT EXISTS idx_usage_ledger_project_created ON usage_ledger(project, created);
-		CREATE INDEX IF NOT EXISTS idx_usage_ledger_session_created ON usage_ledger(session, created);
-		CREATE TABLE IF NOT EXISTS usage_sessions(
-			session TEXT PRIMARY KEY,
-			project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL,
-			native TEXT NOT NULL, parent_native TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
-			owner TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0,
-			cursor TEXT NOT NULL DEFAULT '', anchor TEXT NOT NULL DEFAULT '',
-			newest TEXT NOT NULL DEFAULT '', stop_at TEXT NOT NULL DEFAULT '',
-			complete INTEGER NOT NULL DEFAULT 0, ingested INTEGER NOT NULL DEFAULT 0,
-			fork_known INTEGER NOT NULL DEFAULT 0, fork_of TEXT NOT NULL DEFAULT '', fork_at INTEGER NOT NULL DEFAULT 0
-		);
-	`)
-	if err != nil {
-		return nil, err
-	}
-	// Development databases created before the fork columns existed.
-	for _, column := range []string{"fork_known INTEGER NOT NULL DEFAULT 0", "fork_of TEXT NOT NULL DEFAULT ''", "fork_at INTEGER NOT NULL DEFAULT 0"} {
-		var n int
-		name := column[:strings.IndexByte(column, ' ')]
-		if err := db.QueryRow("SELECT count(*) FROM pragma_table_info('usage_sessions') WHERE name=?", name).Scan(&n); err != nil {
-			return nil, err
-		}
-		if n == 0 {
-			if _, err := db.Exec("ALTER TABLE usage_sessions ADD COLUMN " + column); err != nil {
-				return nil, err
-			}
-		}
-	}
-	// v0.8.0: the user message a response answers, which names its turn in
-	// exported traces; and an index for the exporter's "completed since".
-	var n int
-	if err := db.QueryRow("SELECT count(*) FROM pragma_table_info('usage_ledger') WHERE name='parent_message'").Scan(&n); err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		if _, err := db.Exec("ALTER TABLE usage_ledger ADD COLUMN parent_message TEXT NOT NULL DEFAULT ''"); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_usage_ledger_completed ON usage_ledger(completed)"); err != nil {
-		return nil, err
 	}
 	return &usageLedger{db: db, ctx: context.Background(), dirty: map[string]bool{}, failed: map[string]usageFailure{}, forks: map[string]usageFork{}, wake: make(chan struct{}, 1), reads: make(chan struct{}, 1)}, nil
 }

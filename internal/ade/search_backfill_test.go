@@ -32,6 +32,7 @@ func TestSearchResumesUnreadHistoryAcrossRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		applyTestStoreSchema(t, db)
 		idx, err := initMessageSearchIndex(db)
 		if err != nil {
 			t.Fatal(err)
@@ -75,6 +76,7 @@ func TestSearchRebuildsTermsFromAnUntaggedDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	applyTestStoreSchema(t, db)
 	idx, err := initMessageSearchIndex(db)
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +92,7 @@ func TestSearchRebuildsTermsFromAnUntaggedDatabase(t *testing.T) {
 	if _, err = db.Exec("UPDATE message_search_backend SET terms_current=0"); err != nil {
 		t.Fatal(err)
 	}
+	applyTestStoreSchema(t, db)
 	idx, err = initMessageSearchIndex(db)
 	if err != nil {
 		t.Fatal(err)

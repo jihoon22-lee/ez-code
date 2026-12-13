@@ -87,14 +87,6 @@ func handoffWriteError(err error) error {
 	}
 }
 
-func initPromptReceipts(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_receipts(
-		request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL,
-		message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')));
-		CREATE INDEX IF NOT EXISTS idx_prompt_receipts_binding_status ON prompt_receipts(binding, status)`)
-	return err
-}
-
 func validPromptID(id string) bool {
 	if len(id) != 32 || id != strings.ToLower(id) {
 		return false

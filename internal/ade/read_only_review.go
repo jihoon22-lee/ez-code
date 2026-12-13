@@ -12,11 +12,7 @@ import (
 var errReadOnlyReview = errors.New("고정 Native의 읽기 전용 리뷰 권한 또는 작업 경로를 확인할 수 없습니다")
 
 func (s *State) loadReadOnlyReviews() error {
-	db := s.registry.db
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS read_only_reviews(project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL PRIMARY KEY)`); err != nil {
-		return err
-	}
-	rows, err := db.Query("SELECT project,workspace,session FROM read_only_reviews")
+	rows, err := s.registry.db.Query("SELECT project,workspace,session FROM read_only_reviews")
 	if err != nil {
 		return err
 	}

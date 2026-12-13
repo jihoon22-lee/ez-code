@@ -123,12 +123,6 @@ func followSetup(t *testing.T) (*State, *Provider, Session, *followNative) {
 	native := httptest.NewServer(n)
 	t.Cleanup(native.Close)
 	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
-	if err := initQueue(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	lifetime, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	s.lifetime = lifetime

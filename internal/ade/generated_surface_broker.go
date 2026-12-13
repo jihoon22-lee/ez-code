@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -77,22 +76,6 @@ type surfaceBroker struct {
 
 func newSurfaceBroker(state *State) *surfaceBroker {
 	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, 24)}
-}
-
-func initSurfaceTables(tx *sql.Tx) error {
-	_, err := tx.Exec(`
-CREATE TABLE IF NOT EXISTS generated_surfaces (
-  id TEXT PRIMARY KEY,
-  project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL, native TEXT NOT NULL,
-  epoch TEXT NOT NULL, message TEXT NOT NULL, call_id TEXT NOT NULL,
-  created INTEGER NOT NULL, document TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS generated_surfaces_owner
-  ON generated_surfaces(project,workspace,provider,native,created,id);
-CREATE UNIQUE INDEX IF NOT EXISTS generated_surfaces_call
-  ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id<>'';
-`)
-	return err
 }
 
 func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, string, error) {

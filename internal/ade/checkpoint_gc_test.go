@@ -13,9 +13,6 @@ func TestCheckpointGCRetentionAndLegacyRecovery(t *testing.T) {
 	dir := initTestGitRepo(t)
 	t.Setenv("EZ_CODE_INSTANCE_ROOT", t.TempDir())
 	s := promptTestState(t, filepath.Join(t.TempDir(), "checkpoints.db"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	s.projects["p"] = Project{ID: "p", Workspaces: []Workspace{{ID: "w", Directory: dir}}}
 	row := Session{Project: "p", Workspace: "w", Key: "provider~session"}
 	ctx := context.Background()

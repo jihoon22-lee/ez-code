@@ -124,7 +124,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 		if table.name == "session_messages_index" {
 			// The full-text table shares rowids with the index. Without the
 			// FTS5 module it cannot be written; the next start with the
-			// module rebuilds it from the index (initMessageSearchIndex).
+			// module rebuilds it from the index (applyMessageSearchTerms).
 			var terms bool
 			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_search_terms')
 				AND EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&terms); err != nil {

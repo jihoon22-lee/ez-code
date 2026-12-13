@@ -26,9 +26,6 @@ func TestAttentionDeliveryOwnershipAndRecovery(t *testing.T) {
 			}
 			defer reg.db.Close()
 			s.registry = reg
-			if err := s.openProviderCache(); err != nil {
-				t.Fatal(err)
-			}
 			project := projects[0]
 			ws := project.Workspaces[0]
 			s.projects[project.ID] = project

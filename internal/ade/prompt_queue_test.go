@@ -101,11 +101,6 @@ func newQueueFixture(t *testing.T) *queueFixture {
 	}
 	db := registry.db
 	t.Cleanup(func() { db.Close() })
-	for _, init := range []func(*sql.DB) error{initPromptReceipts, initCheckpoints} {
-		if err := init(db); err != nil {
-			t.Fatal(err)
-		}
-	}
 	s := newState()
 	lifetime, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)

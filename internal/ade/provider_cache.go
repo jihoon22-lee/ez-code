@@ -10,21 +10,6 @@ import (
 	"time"
 )
 
-// The native conversation remains in OpenCode. Only the user's intent and the
-// last observed session summaries are needed to present a stopped profile.
-func (s *State) openProviderCache() error {
-	_, err := s.registry.db.Exec(`CREATE TABLE IF NOT EXISTS provider_intent(
- id TEXT NOT NULL, profile TEXT NOT NULL, stopped INTEGER NOT NULL, PRIMARY KEY(id,profile));
- CREATE TABLE IF NOT EXISTS provider_summary(
- id TEXT NOT NULL, profile TEXT NOT NULL, observed INTEGER NOT NULL, sessions BLOB NOT NULL, PRIMARY KEY(id,profile));
- CREATE TABLE IF NOT EXISTS execution_summary(
- id TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, items BLOB NOT NULL,
- PRIMARY KEY(id,profile,session));
- CREATE TABLE IF NOT EXISTS attention_delivery (
- provider TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL,
- request TEXT NOT NULL, PRIMARY KEY(provider,profile,session,kind,request));`)
-	return err
-}
 func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
 	receipts, err := s.registry.db.Query("SELECT session,kind,request FROM attention_delivery WHERE provider=? AND profile=?", p.ID, p.Profile)
 	if err != nil {

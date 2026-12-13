@@ -26,8 +26,7 @@ type releaseAdmission struct {
 }
 
 func openReleaseAdmission(db *sql.DB) (*releaseAdmission, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS release_activity(id INTEGER PRIMARY KEY CHECK(id=1), watermark INTEGER NOT NULL);
- INSERT OR IGNORE INTO release_activity(id,watermark) VALUES(1,0)`)
+	_, err := db.Exec(`INSERT OR IGNORE INTO release_activity(id,watermark) VALUES(1,0)`)
 	if err != nil {
 		return nil, err
 	}

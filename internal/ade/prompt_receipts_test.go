@@ -22,9 +22,7 @@ func promptTestState(t *testing.T, file string) *State {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	if err := initPromptReceipts(db); err != nil {
-		t.Fatal(err)
-	}
+	applyTestStoreSchema(t, db)
 	s := newState()
 	lifetime, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
@@ -48,9 +46,6 @@ func TestPromptReceiptReservationSurvivesConcurrentLostResponses(t *testing.T) {
 	p := &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", workspace: t.TempDir(), epoch: "first", client: native.Client(), address: native.URL}
 	file := filepath.Join(t.TempDir(), "receipts.sqlite")
 	s := promptTestState(t, file)
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	p.workspace = initTestGitRepo(t)
 	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
 	row := Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}
@@ -114,9 +109,6 @@ func fenceTestSetup(t *testing.T) (*State, *Provider, Session, *atomic.Int32) {
 	t.Cleanup(native.Close)
 	p := &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", epoch: "first", client: native.Client(), address: native.URL}
 	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	p.workspace = initTestGitRepo(t)
 	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
 	row := Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}

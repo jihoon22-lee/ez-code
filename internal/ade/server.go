@@ -267,12 +267,6 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err := s.loadArchives(); err != nil {
 		return err
 	}
-	if err := initPromptReceipts(registry.db); err != nil {
-		return err
-	}
-	if err := initCheckpoints(registry.db); err != nil {
-		return err
-	}
 	searchIdx, err := initMessageSearchIndex(registry.db)
 	if err != nil {
 		return err

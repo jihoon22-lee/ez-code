@@ -88,9 +88,6 @@ func newRestartHarness(t *testing.T, edit func(*Config), before func(*State, Con
 	}
 	s.registry = registry
 	if before != nil {
-		if err = s.openProviderCache(); err != nil {
-			t.Fatal(err)
-		}
 		before(s, cfg)
 	}
 	h := &restartHarness{t: t, s: s, dir: dir, cfg: cfg}

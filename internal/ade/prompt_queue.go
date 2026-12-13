@@ -59,12 +59,6 @@ func scanQueue(rows interface{ Scan(...any) error }) (queueItem, error) {
 	err := rows.Scan(&q.ID, &q.Session, &q.Project, &q.Workspace, &q.Epoch, &q.Generation, &q.Text, &q.State, &q.Revision)
 	return q, err
 }
-func initQueue(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_queue(id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, epoch TEXT NOT NULL, generation TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL);
-	CREATE INDEX IF NOT EXISTS ix_prompt_queue_session ON prompt_queue(session,position);`)
-	return err
-}
-
 func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) {
 	db := s.registry.db
 	path := "/api/sessions/{key}/queue"

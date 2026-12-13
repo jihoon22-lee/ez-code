@@ -102,18 +102,6 @@ type pushService struct {
 }
 
 func openPush(root string, db *sql.DB, note func(level, code string, e diagEvent), allowLoopback bool) (*pushService, error) {
-	for _, stmt := range []string{
-		`CREATE TABLE IF NOT EXISTS push_devices(
-			id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
-			label TEXT NOT NULL DEFAULT '', events TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
-			last_success INTEGER NOT NULL DEFAULT 0, last_failure INTEGER NOT NULL DEFAULT 0,
-			failure_status INTEGER NOT NULL DEFAULT 0, failure TEXT NOT NULL DEFAULT '')`,
-		`CREATE TABLE IF NOT EXISTS push_sent(marker TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			return nil, err
-		}
-	}
 	p := &pushService{
 		root: root, db: db, note: note, allowLoopback: allowLoopback,
 		inbox: make(chan pushMessage, 64), slots: make(chan struct{}, pushParallel), now: time.Now,

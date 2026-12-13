@@ -106,9 +106,6 @@ func newTitleFixture(t *testing.T) *titleFixture {
 	server := httptest.NewServer(native)
 	t.Cleanup(server.Close)
 	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
-	if err := initCheckpoints(s.registry.db); err != nil {
-		t.Fatal(err)
-	}
 	native.workspace = initTestGitRepo(t)
 	profile, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

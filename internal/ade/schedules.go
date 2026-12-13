@@ -103,17 +103,6 @@ func scanSchedule(row interface{ Scan(...any) error }) (schedule, error) {
 	return sc, err
 }
 
-// initSchedules adds the table; v0.7.1 neither knows nor reads it.
-func initSchedules(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS prompt_schedules(id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL,
-		session TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
-		title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, repeat TEXT NOT NULL, days INTEGER NOT NULL DEFAULT 0,
-		minute INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, next INTEGER NOT NULL DEFAULT 0,
-		created INTEGER NOT NULL, updated INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '',
-		last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '')`)
-	return err
-}
-
 // scheduleCount counts the schedules of a project, or of one of its
 // workspaces; unregistering either waits until they are deleted.
 func scheduleCount(ctx context.Context, db *sql.DB, project, workspace string) (int, error) {

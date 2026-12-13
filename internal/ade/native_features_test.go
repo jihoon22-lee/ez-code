@@ -289,9 +289,6 @@ func TestStreamedActivityIsNotStoredInTheProviderCache(t *testing.T) {
 	}
 	defer registry.db.Close()
 	s.registry = registry
-	if err = s.openProviderCache(); err != nil {
-		t.Fatal(err)
-	}
 	project := projects[0]
 	s.projects[project.ID] = project
 	p := inactiveProvider(Config{ID: "example", Profile: t.TempDir()})

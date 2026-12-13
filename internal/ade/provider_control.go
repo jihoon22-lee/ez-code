@@ -84,9 +84,6 @@ func (s *State) control(id string) *providerControl {
 }
 
 func (s *State) initProviders(ctx context.Context, configs []Config, workspace, model string) error {
-	if err := s.openProviderCache(); err != nil {
-		return err
-	}
 	s.controls = make(map[string]*providerControl, len(configs))
 	profiles := map[string]*providerControl{}
 	var boot []*providerControl

@@ -92,24 +92,6 @@ type telemetry struct {
 }
 
 func openTelemetry(root, version string, db *sql.DB, note func(level, code string, e diagEvent)) (*telemetry, error) {
-	// usage_export: chat spans sent. usage_turn_export: turn spans sent.
-	// usage_tool_export: tool calls that ended while the export was on; a row
-	// with exported=0 is still to be sent. All are additive tables v0.7.1
-	// does not read.
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS usage_export(
-		session TEXT NOT NULL, message_id TEXT NOT NULL, exported INTEGER NOT NULL,
-		accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, message_id));
-	CREATE TABLE IF NOT EXISTS usage_turn_export(
-		session TEXT NOT NULL, turn TEXT NOT NULL, exported INTEGER NOT NULL,
-		accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, turn));
-	CREATE TABLE IF NOT EXISTS usage_tool_export(
-		session TEXT NOT NULL, call_id TEXT NOT NULL, message_id TEXT NOT NULL,
-		name TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL,
-		exported INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0,
-		PRIMARY KEY(session, call_id));
-	CREATE INDEX IF NOT EXISTS idx_usage_tool_export_queue ON usage_tool_export(exported, ended);`); err != nil {
-		return nil, err
-	}
 	t := &telemetry{
 		root: root, version: version, db: db, note: note, wake: make(chan struct{}, 1),
 		client: &http.Client{

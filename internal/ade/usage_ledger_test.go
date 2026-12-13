@@ -74,6 +74,7 @@ func openUsageTestDB(t *testing.T, path string) (*sql.DB, *usageLedger) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	applyTestStoreSchema(t, db)
 	ledger, err := initUsageLedger(db)
 	if err != nil {
 		t.Fatal(err)
@@ -273,14 +274,14 @@ func TestUsageLedgerMigrationKeepsV062DatabaseOpenable(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := registry.db
+	// A v0.6.2 database has no usage tables yet.
+	for _, table := range []string{"usage_ledger", "usage_sessions"} {
+		if _, err = db.Exec("DROP TABLE " + table); err != nil {
+			t.Fatal(err)
+		}
+	}
 	oldInit := func() {
 		t.Helper()
-		if err := initPromptReceipts(db); err != nil {
-			t.Fatal(err)
-		}
-		if err := initCheckpoints(db); err != nil {
-			t.Fatal(err)
-		}
 		if _, err := initMessageSearchIndex(db); err != nil {
 			t.Fatal(err)
 		}
@@ -309,6 +310,9 @@ func TestUsageLedgerMigrationKeepsV062DatabaseOpenable(t *testing.T) {
 		return strings.Join(out, "\n"), version
 	}
 	beforeSchema, beforeVersion := schema()
+	if err = applyStoreSchema(db); err != nil {
+		t.Fatal(err)
+	}
 	ledger, err := initUsageLedger(db)
 	if err != nil {
 		t.Fatal(err)

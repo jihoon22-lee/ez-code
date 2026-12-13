@@ -24,13 +24,6 @@ type sessionPlan struct {
 	Items    []sessionPlanItem `json:"items"`
 }
 
-func initPlanTable(tx *sql.Tx) error {
-	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS session_plans (
-project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL,
-revision INTEGER NOT NULL, items TEXT NOT NULL, PRIMARY KEY(project,workspace,session))`)
-	return err
-}
-
 func (r *projectRegistry) readPlan(scope historyContext) (sessionPlan, error) {
 	result := sessionPlan{Items: []sessionPlanItem{}}
 	var raw []byte

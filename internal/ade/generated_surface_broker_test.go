@@ -37,17 +37,6 @@ func createSurfaceFixture(t *testing.T, protocol string) surfaceFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { reg.db.Close() })
-	tx, err := reg.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = initSurfaceTables(tx); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 	workspace := projects[0].Workspaces[0]
 	calls := new(atomic.Int32)
 	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -54,6 +54,7 @@ func TestStopRequestsAreAdmittedWhenTheStoreCannotBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	applyTestStoreSchema(t, db)
 	admission, err := openReleaseAdmission(db)
 	if err != nil {
 		t.Fatal(err)
@@ -157,9 +158,6 @@ func newStopHarness(t *testing.T, native http.HandlerFunc) *stopHarness {
 	}
 	t.Cleanup(func() { reg.db.Close() })
 	s.registry = reg
-	if err := s.openProviderCache(); err != nil {
-		t.Fatal(err)
-	}
 	h := &stopHarness{s: s, project: projects[0], ws: projects[0].Workspaces[0], calls: make(chan string, 16)}
 	s.projects[h.project.ID] = h.project
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
