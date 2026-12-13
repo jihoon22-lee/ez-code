@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -24,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"tailscale.com/client/local"
+	"tailscale.com/net/tsaddr"
 	"time"
 )
 
@@ -36,6 +38,34 @@ type gate struct {
 	cfg      Access
 	browsers *browserSessions
 	identify func(context.Context, string) string
+	// own holds the addresses the tailnet listeners are bound to: this
+	// host's own tailnet addresses (see fromThisHost).
+	own map[netip.Addr]bool
+}
+
+// fromThisHost reports whether a request on the tailnet listener was made on
+// this host. Such a connection arrives from the host's own tailnet address
+// (the kernel routes it over loopback with that address as its source), and
+// tailscaled names the node's owner for it whichever OS user opened it. The
+// loopback listener, which asks for a paired browser, is the way in on this
+// host.
+func (g *gate) fromThisHost(r *http.Request) bool {
+	remote, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	from := remote.Addr().Unmap()
+	if g.own[from] {
+		return true
+	}
+	// The listeners are bound to tailnet addresses only, so a tailnet
+	// address that is also where the connection was accepted is this host's.
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || !tsaddr.IsTailscaleIP(from) {
+		return false
+	}
+	at, err := netip.ParseAddrPort(local.String())
+	return err == nil && at.Addr().Unmap() == from
 }
 
 func equal(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
@@ -64,6 +94,10 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 					http.Error(w, "접근 권한이 없습니다.", 403)
 					return
 				}
+			}
+			if g.fromThisHost(r) {
+				http.Error(w, fmt.Sprintf("이 호스트에서는 http://localhost:%d 로 접속하세요.", g.cfg.Local), 403)
+				return
 			}
 			if !equal(g.identify(r.Context(), r.RemoteAddr), g.cfg.Owner) {
 				http.Error(w, "접근 권한이 없습니다.", 403)
@@ -509,7 +543,12 @@ func Gateway(ctx context.Context, dist string) error {
 	}
 	defer browsers.db.Close()
 	ts := new(local.Client)
-	g := gate{cfg: cfg, browsers: browsers, identify: peerLogin(ts)}
+	g := gate{cfg: cfg, browsers: browsers, identify: peerLogin(ts), own: map[netip.Addr]bool{}}
+	for _, l := range listeners {
+		if at, err := netip.ParseAddrPort(l.Addr().String()); err == nil {
+			g.own[at.Addr().Unmap()] = true
+		}
+	}
 	a := http.Server{Handler: g.handler(mux, false), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
 	z := http.Server{Handler: g.handler(mux, true), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
 	defer a.Close()
