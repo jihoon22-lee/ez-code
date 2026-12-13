@@ -84,6 +84,19 @@ jobs:
           if [[ "${{ matrix.shard }}" == a ]]; then
             pnpm -C web exec playwright install --with-deps webkit
           fi
+      # The live browser specs skip themselves unless their harness enabled
+      # them. Such a run must fail, or a harness that lost its variable would
+      # pass without checking anything. It runs here because a spec asks for
+      # its page before it skips, so the job needs a browser to reach the skip.
+      - name: A run with a skipped browser test fails
+        if: ${{ matrix.shard == 'a' }}
+        run: |
+          if pnpm -C web exec playwright test attention-live.pw.ts --output "$RUNNER_TEMP/skip-guard" > "$RUNNER_TEMP/skipped.log" 2>&1; then
+            cat "$RUNNER_TEMP/skipped.log"; echo "A run of a skipped test passed" >&2; exit 1
+          fi
+          if ! grep -q 'a run must execute every test it names' "$RUNNER_TEMP/skipped.log"; then
+            cat "$RUNNER_TEMP/skipped.log"; echo "The run failed for another reason than the skip" >&2; exit 1
+          fi
       - name: Verify single and dual native providers and recovery in private instances
         env:
           EZ_EXPERIENCE_SHOTS: ${{ runner.temp }}/experience-review
@@ -192,15 +205,6 @@ jobs:
       # The warning count is a ceiling (web/package.json): a new warning fails.
       - run: pnpm -C web lint
       - run: pnpm -C web build && pnpm -C web test
-      # The live browser specs skip themselves unless their harness enabled
-      # them. Such a run must fail, or a harness that lost its variable would
-      # pass without checking anything. No browser is needed: nothing runs.
-      - name: A run with a skipped browser test fails
-        run: |
-          if pnpm -C web exec playwright test attention-live.pw.ts > "$RUNNER_TEMP/skipped.log" 2>&1; then
-            cat "$RUNNER_TEMP/skipped.log"; echo "A run of a skipped test passed" >&2; exit 1
-          fi
-          grep -q 'a run must execute every test it names' "$RUNNER_TEMP/skipped.log"
 
   release:
     name: Local release install, update and rollback
