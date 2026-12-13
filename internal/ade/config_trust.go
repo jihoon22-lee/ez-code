@@ -38,7 +38,9 @@ import (
 // scripts/config-trust-test.py sends every GET route of the Daemon for a
 // session of an unanswered Project on each pinned binary.
 //
-// The sets are copied from State.projects whenever that changes.
+// The sets are copied from State.projects whenever that changes. Their keys
+// are cleaned paths: a row from an older registry may end with a slash, and
+// Native names the same folder without it.
 type configTrust struct {
 	mu   sync.RWMutex
 	dirs map[string]bool
@@ -57,7 +59,9 @@ func (t *configTrust) follow(projects map[string]Project) {
 			into = dirs
 		}
 		for _, ws := range project.Workspaces {
-			into[ws.Directory] = true
+			if filepath.IsAbs(ws.Directory) {
+				into[filepath.Clean(ws.Directory)] = true
+			}
 		}
 	}
 	t.mu.Lock()
@@ -66,9 +70,12 @@ func (t *configTrust) follow(projects map[string]Project) {
 }
 
 func (t *configTrust) allows(directory string) bool {
+	if !filepath.IsAbs(directory) {
+		return false
+	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return t.dirs[directory]
+	return t.dirs[filepath.Clean(directory)]
 }
 
 // holds reports whether directory is a workspace of a Project without the
@@ -185,8 +192,11 @@ func (p *Provider) trusting() *Provider {
 // a reload that names no location, which the Daemon sends after a skill or
 // MCP change, runs the config of every folder Native holds: seen on 2.2.5,
 // 2.4.3 and 2.5.1 with a Project that had been left. Native's own start
-// folder stays. The request names only folders Native listed as loaded;
-// naming one it has not loaded would make it read that folder.
+// folder stays. The request names only folders Native listed as loaded. On
+// those binaries one that names a folder Native does not hold, or one that
+// is gone from the disk, is answered 204 and reads nothing, so two of these
+// at once do no harm. Every folder is asked about even when one does not
+// go; the caller holds its reload back on any error.
 //
 // Only a Provider ez-code manages is told: an external serve is the
 // operator's, other clients may be working in those folders, and the Daemon
@@ -202,6 +212,7 @@ func (s *State) forgetLocations(ctx context.Context, p *Provider) error {
 		return err
 	}
 	own := ""
+	var kept []error
 	for _, item := range rows(loaded) {
 		dir := str(object(item)["directory"])
 		if !filepath.IsAbs(dir) || p.trust.covers(dir) {
@@ -223,10 +234,10 @@ func (s *State) forgetLocations(ctx context.Context, p *Provider) error {
 		// answer; this one is what takes the folder away from Native.
 		query := url.Values{"location[directory]": {dir}}.Encode()
 		if _, err := p.trusting().call(ctx, http.MethodDelete, "/api/debug/location?"+query, nil); err != nil {
-			return err
+			kept = append(kept, err)
 		}
 	}
-	return nil
+	return errors.Join(kept...)
 }
 
 // forgetLeft is called, without State.mu, after a Project or a workspace

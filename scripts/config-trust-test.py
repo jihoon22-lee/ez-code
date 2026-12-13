@@ -44,7 +44,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
@@ -463,6 +463,11 @@ def main():
             for case in cases:
                 for name in MECHANISMS:
                     marker(case["version"], name).unlink(missing_ok=True)
+                # Asked to drop a folder it no longer holds, a serve reads
+                # nothing: two such requests at once do no harm.
+                for ident in managed:
+                    status, body = native(ident, "DELETE", "/api/debug/location?" + urlencode({"location[directory]": str(case["workspace"])}))
+                    assert status == 204 and str(case["workspace"]) not in loaded(ident), (ident, status, body[:200])
                 case["project"] = api("/api/projects", {"directory": str(case["workspace"])})
                 assert case["project"]["configTrusted"] is False, case["project"]
             for ident in managed:

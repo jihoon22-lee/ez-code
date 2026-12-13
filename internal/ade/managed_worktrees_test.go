@@ -193,7 +193,23 @@ func TestManagedWorktreeAppliesReviewedCommitAndPreservesUntrackedOnReclaim(t *t
 	if _, err := reg.db.Exec("UPDATE managed_worktrees SET status='reclaiming' WHERE id=?", item.ID); err != nil {
 		t.Fatal(err)
 	}
+	// A managed Provider that reads project config holds the worktree's
+	// folder: archiving it takes the folder away from Native.
+	held := item.Directory
+	native := &trustNative{own: filepath.Join(root, "home"), loaded: []string{filepath.Join(root, "home"), held}}
+	server := httptest.NewServer(native)
+	defer server.Close()
+	reads := &Provider{Config: Config{ID: "reads", Protocol: "v2", Profile: t.TempDir()}, epoch: "gen",
+		address: server.URL, client: server.Client(), exited: make(chan struct{}), trust: s.trust}
+	s.mu.Lock()
+	s.providers[reads.ID] = reads
+	s.controls = map[string]*providerControl{reads.ID: {config: reads.Config, lifecycle: "running"}}
+	s.health[reads.ID] = Health{Process: true, API: true, Stream: true}
+	s.mu.Unlock()
 	call("POST", scoped+"/reclaim", obj{"revision": review.Revision}, 200, &same)
+	if got := native.sent("DELETE /api/debug/location"); len(got) != 1 || !strings.Contains(got[0], "location[directory]="+held+" ") {
+		t.Fatalf("the archived worktree's folder was not taken from the Provider: %q", native.seen)
+	}
 	if info, err := os.Stat(filepath.Join(dest, "large.txt")); err != nil || info.Size() != managedSnapshotBytes+1 {
 		t.Fatalf("oversized file lost during repair: %v", err)
 	}

@@ -25,8 +25,9 @@ type trustNative struct {
 	// /api/location answers: the folder the serve was started in.
 	loaded []string
 	own    string
-	// keeps makes it refuse to drop a location.
+	// keeps makes it refuse to drop a location, and stuck to drop that one.
 	keeps bool
+	stuck string
 }
 
 func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +41,7 @@ func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	query, _ := url.QueryUnescape(r.URL.RawQuery)
 	n.seen = append(n.seen, r.Method+" "+r.URL.Path+"?"+query+" "+string(raw))
 	if r.Method == http.MethodDelete && r.URL.Path == "/api/debug/location" {
-		keeps := n.keeps
+		keeps := n.keeps || (n.stuck != "" && r.URL.Query().Get("location[directory]") == n.stuck)
 		if !keeps {
 			n.loaded = slices.DeleteFunc(slices.Clone(n.loaded), func(dir string) bool { return dir == r.URL.Query().Get("location[directory]") })
 		}
@@ -346,7 +347,6 @@ func TestARequestThatNamesAnUnansweredProjectsDirectoryIsNotSent(t *testing.T) {
 	}
 }
 
-// The nearest registered folder decides for a directory below it.
 // The second defect: leaving a Project did not take its folder away from
 // Native. A serve keeps what it read of a folder, and a reload that names no
 // location runs the config of every folder it holds. On the three pinned
@@ -454,6 +454,21 @@ func TestNativeIsToldToDropAFolderTheDaemonWouldNotAskAbout(t *testing.T) {
 		t.Fatalf("reloaded with a left folder still loaded: %q", sent)
 	}
 	f.native.keeps = false
+	// One folder that does not go does not keep the others: the Provider is
+	// asked about each, and the reload still waits.
+	other := filepath.Join(root, "other")
+	load(own, kept.Directory, other, left.Directory)
+	f.native.stuck = other
+	if result := reload(); result.State != "failed" {
+		t.Fatalf("a reload while Native keeps one folder: %+v", result)
+	}
+	f.native.mu.Lock()
+	still := slices.Clone(f.native.loaded)
+	f.native.mu.Unlock()
+	if got := dropped(); len(got) != 2 || slices.Contains(still, left.Directory) {
+		t.Fatalf("the folder after the one that did not go: asked %q, still loaded %q", got, still)
+	}
+	f.native.stuck = ""
 
 	// An external serve is the operator's: it is not told to drop anything.
 	load(own, kept.Directory, left.Directory)
@@ -464,6 +479,7 @@ func TestNativeIsToldToDropAFolderTheDaemonWouldNotAskAbout(t *testing.T) {
 	}
 }
 
+// The nearest registered folder decides for a directory below it.
 func TestAFolderBelowARegisteredOneFollowsTheNearest(t *testing.T) {
 	trust := &configTrust{}
 	trust.follow(map[string]Project{
@@ -480,6 +496,24 @@ func TestAFolderBelowARegisteredOneFollowsTheNearest(t *testing.T) {
 		if trust.holds(directory) != held {
 			t.Errorf("%q: held is %v", directory, !held)
 		}
+	}
+}
+
+// Native names a folder without the slash a row from an older registry may
+// end with (seen on the three pinned binaries). A trusted folder kept under
+// that spelling is still one the Daemon asks about, so it is not dropped,
+// and an unanswered one is still held.
+func TestARowThatEndsWithASlashIsTheSameFolder(t *testing.T) {
+	trust := &configTrust{}
+	trust.follow(map[string]Project{
+		"old":  {ConfigTrusted: true, Workspaces: []Workspace{{Directory: "/work/old/"}}},
+		"held": {Workspaces: []Workspace{{Directory: "/work/held/"}}},
+	})
+	if !trust.covers("/work/old") || !trust.covers("/work/old/src") || !trust.allows("/work/old/") || !trust.allows("/work/old") {
+		t.Error("a trusted row that ends with a slash is not found under Native's spelling")
+	}
+	if !trust.holds("/work/held") || !trust.holds("/work/held/src") || trust.covers("/work/held") {
+		t.Error("an unanswered row that ends with a slash is not held under Native's spelling")
 	}
 }
 
