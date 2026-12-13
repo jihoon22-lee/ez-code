@@ -172,6 +172,15 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
     }, [x, y] as const);
   /** A small control answers a touch anywhere in the 44x44 square around its centre (the part of it on screen). */
   const expectTouchArea = async (control: Locator, name: string) => {
+    // A dialog scales in: measure and touch once its opening animation has ended.
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+          .map((a) => a.finished.catch(() => {})),
+      ),
+    );
     const box = (await control.boundingBox())!;
     const view = page.viewportSize()!;
     const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
