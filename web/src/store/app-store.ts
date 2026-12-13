@@ -7,6 +7,7 @@ import { editorBuffers } from "./editor-buffers";
 import { unsettledAdds } from "./unsettled-queue";
 import { forgetComposerMemory } from "./composer-memory";
 import { noteSessionRemoved, sessionSurvival } from "./removed-sessions";
+import { createStateJournal, mergeStateAnswer } from "./state-order";
 import { dropSession as dropPendingPrompts, pruneSessions as prunePendingPrompts } from "./pending-prompts";
 import type {
   AttentionItem,
@@ -162,6 +163,10 @@ function retainEditorWorkspaces(projects: Project[]) {
   editorBuffers.retain(projects.flatMap((p) => (p.workspaces ?? []).map((w) => w.id)));
 }
 
+// What the stream and the page's own actions changed while a state read was
+// out (see state-order.ts).
+const stateJournal = createStateJournal();
+
 const attentionRequests = latestRequests();
 /** The request number of the attention answer the list shows now. */
 let attentionApplied = 0;
@@ -248,31 +253,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   applySnapshot: (snap) => {
     if (!snap || typeof snap !== "object") return;
-    const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
-    if (Array.isArray(snap.sessions)) {
-      // A key missing from the snapshot is not proof of removal: a provider
-      // whose list has not loaded has no rows. Pending bubbles and unsettled
-      // queue adds hold the only copy of what the user sent, so they go only
-      // when the session is provably gone (the rule ui-store prunes tabs by).
-      const keys = sessions.map((s) => s.key);
-      const providers = Array.isArray(snap.providers) ? snap.providers : get().providers;
-      const survives = sessionSurvival(keys, providers.map((p) => p.id));
-      prunePendingPrompts(survives);
-      unsettledAdds.retainSessions([...keys, ...unsettledAdds.sessions().filter(survives)]);
-    }
-    if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
-    set({
-      generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
-      projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
-      providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
-      features: Array.isArray(snap.features) ? snap.features : get().features,
-      sessions,
-      sessionsByKey: indexSessions(sessions),
-    });
+    stateJournal.snapshot();
+    applyState(snap);
   },
 
   upsertSession: (rawRow) =>
     set((s) => {
+      stateJournal.upserted(rawRow.key);
       const prev = s.sessionsByKey[rawRow.key];
       const row = normalizeSession(rawRow, prev);
       const sessionsByKey = { ...s.sessionsByKey, [row.key]: row };
@@ -297,6 +284,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   removeSessionLocal: (key) =>
     set((s) => {
+      stateJournal.removed(key);
       deleteCachedSessionDetail(key);
       dropPendingPrompts(key);
       noteSessionRemoved(key);
@@ -337,8 +325,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   bootstrap: async () => {
     set({ bootstrapError: "" });
     try {
-      const snap = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
-      get().applySnapshot(snap);
+      await fetchState();
       set({ authState: "authenticated", bootstrapError: "" });
       void get().refreshAttention();
     } catch (err) {
@@ -353,6 +340,53 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
+/** Applies a whole state: the stream's snapshot, or a read's answer already put in its place. */
+function applyState(snap: StateSnapshot) {
+  const get = useAppStore.getState;
+  const sessions = Array.isArray(snap.sessions) ? snap.sessions.map((s) => normalizeSession(s)) : get().sessions;
+  if (Array.isArray(snap.sessions)) {
+    // A key missing from the snapshot is not proof of removal: a provider
+    // whose list has not loaded has no rows. Pending bubbles and unsettled
+    // queue adds hold the only copy of what the user sent, so they go only
+    // when the session is provably gone (the rule ui-store prunes tabs by).
+    const keys = sessions.map((s) => s.key);
+    const providers = Array.isArray(snap.providers) ? snap.providers : get().providers;
+    const survives = sessionSurvival(keys, providers.map((p) => p.id));
+    prunePendingPrompts(survives);
+    unsettledAdds.retainSessions([...keys, ...unsettledAdds.sessions().filter(survives)]);
+  }
+  if (Array.isArray(snap.projects)) retainEditorWorkspaces(snap.projects);
+  useAppStore.setState({
+    generation: (snap as StateSnapshot & { epoch?: string }).epoch ?? snap.generation ?? get().generation,
+    projects: Array.isArray(snap.projects) ? snap.projects : get().projects,
+    providers: Array.isArray(snap.providers) ? snap.providers : get().providers,
+    features: Array.isArray(snap.features) ? snap.features : get().features,
+    sessions,
+    sessionsByKey: indexSessions(sessions),
+  });
+}
+
+/**
+ * Reads the state. Its answer is a picture taken while the stream went on
+ * reporting, so what the stream (or the page) changed since the request left
+ * stays as it is, and an answer overtaken by a whole newer state is not
+ * applied at all. Throws what the request threw.
+ */
+async function fetchState(): Promise<void> {
+  const read = stateJournal.begin();
+  let answer: StateSnapshot;
+  try {
+    answer = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
+  } catch (err) {
+    stateJournal.fail(read);
+    throw err;
+  }
+  const changes = stateJournal.land(read);
+  const { sessions, providers, projects } = useAppStore.getState();
+  const state = mergeStateAnswer(answer, { sessions, providers, projects }, changes, compareSessions);
+  if (state && typeof state === "object") applyState(state);
+}
+
 /**
  * Reads the state and applies it. A 401 here is the browser session itself
  * (the Gateway answers it before anything is proxied): the stream is closed
@@ -360,8 +394,7 @@ export const useAppStore = create<AppState>((set, get) => ({
  */
 async function readState(): Promise<"ok" | "unauthorized" | "failed"> {
   try {
-    const snap = await api<StateSnapshot>("/api/state", { unauthorized: "caller" });
-    useAppStore.getState().applySnapshot(snap);
+    await fetchState();
     return "ok";
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
@@ -554,6 +587,7 @@ function openStream() {
     try {
       const providers = JSON.parse(ev.data) as Provider[];
       if (Array.isArray(providers)) {
+        stateJournal.providers();
         useAppStore.setState({ providers });
       }
     } catch { /* ignore */ }
@@ -563,6 +597,7 @@ function openStream() {
     try {
       const projects = JSON.parse(ev.data) as Project[];
       if (Array.isArray(projects)) {
+        stateJournal.projects();
         useAppStore.setState({ projects });
         retainEditorWorkspaces(projects);
       }
