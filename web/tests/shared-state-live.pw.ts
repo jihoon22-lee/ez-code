@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
 import { openPrivateBrowser } from "./private-browser";
@@ -110,32 +110,43 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   const phone2 = composerOf(phone, second);
   const desk2 = composerOf(page, second);
   await phoneContext.setOffline(true);
-  await phone2.fill("연결 없이 휴대폰에서 쓴 글");
+  await phone2.fill("연결 없이 휴대폰에서 쓴 글 draft-mark-phone");
   await phone.waitForTimeout(4_000);
   await expect(desk2).toHaveValue("");
-  await expect(phone2).toHaveValue("연결 없이 휴대폰에서 쓴 글");
+  await expect(phone2).toHaveValue("연결 없이 휴대폰에서 쓴 글 draft-mark-phone");
   await phoneContext.setOffline(false);
-  await expect(desk2).toHaveValue("연결 없이 휴대폰에서 쓴 글", { timeout: 60_000 });
+  await expect(desk2).toHaveValue("연결 없이 휴대폰에서 쓴 글 draft-mark-phone", { timeout: 60_000 });
 
   // A reload of the phone shows what the Daemon holds, not an older copy.
-  await desk2.fill("책상에서 고친 글");
-  await expect(phone2).toHaveValue("책상에서 고친 글", { timeout: 15_000 });
+  await desk2.fill("책상에서 고친 글 draft-mark-desk");
+  await expect(phone2).toHaveValue("책상에서 고친 글 draft-mark-desk", { timeout: 15_000 });
   await phone.reload();
-  await expect(composerOf(phone, second)).toHaveValue("책상에서 고친 글", { timeout: 15_000 });
+  await expect(composerOf(phone, second)).toHaveValue("책상에서 고친 글 draft-mark-desk", { timeout: 15_000 });
+  // The Daemon holds the marked text now (the logs are read for it at the end).
+  expect(JSON.stringify(await shared())).toContain("draft-mark-desk");
 
   // A send whose answer is lost: the desktop gets its text back next to the
   // failed request, which it can resend under the same ID. The phone must
   // not hold that text as a plain draft, to be sent a second time.
   await page.route("**/api/sessions/" + encodeURIComponent(second) + "/prompt", (route) => route.abort());
   await page.locator(`[data-session-key="${second}"]`).getByRole("button", { name: "메시지 전송" }).click();
-  await expect(desk2).toHaveValue("책상에서 고친 글", { timeout: 15_000 });
+  await expect(desk2).toHaveValue("책상에서 고친 글 draft-mark-desk", { timeout: 15_000 });
   await expect.poll(async () => (await shared()).drafts.find((d) => d.session === second)?.text, { timeout: 15_000 }).toBe("");
   await expect(composerOf(phone, second)).toHaveValue("", { timeout: 15_000 });
   await page.waitForTimeout(6_000);
-  await expect(desk2).toHaveValue("책상에서 고친 글");
+  await expect(desk2).toHaveValue("책상에서 고친 글 draft-mark-desk");
   expect((await shared()).drafts.find((d) => d.session === second)?.text).toBe("");
   // The pin made at the start is still the only one.
   expect(await pinnedOnDaemon()).toEqual([second]);
+
+  // A draft is text nobody has sent. The two marked ones went to the Daemon
+  // through the Gateway, were held there, and never left as a prompt:
+  // neither role's log has them.
+  for (const name of ["gateway.log", "daemon.log"]) {
+    const log = readFileSync(join(root, name), "utf8");
+    expect(log.length, `${name} is where the role writes`).toBeGreaterThan(0);
+    expect(log.includes("draft-mark"), `${name} holds a draft`).toBe(false);
+  }
 
   expect(complaints, "the desktop's stream").toEqual([]);
   expect(phoneComplaints.filter((text) => !text.includes("unreadable")), "the phone's stream").toEqual([]);
