@@ -22,6 +22,8 @@ export interface Project {
   defaultProvider?: string;
   defaultModel?: string;
   defaultAgent?: string;
+  /** The user accepts the repository's own OpenCode config. Absent from a Daemon without "project-trust-v1". */
+  configTrusted?: boolean;
   workspaces: Workspace[];
 }
 

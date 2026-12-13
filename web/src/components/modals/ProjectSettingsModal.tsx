@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { GitBranch, Star, Trash2, Unlink } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
+import { needsProjectTrust, projectTrusted, TRUSTED_LINE, WIDE_CONFIRM_ADD_LABEL, wideRefusal, withTrustAnswer } from "../../lib/project-trust";
 import { workspaceLabel } from "../../lib/utils";
 import { useAppStore } from "../../store/app-store";
 import { unsavedLossNotice, useDirtyEditors } from "../../store/editor-buffers";
@@ -10,6 +11,7 @@ import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
+import { ProjectTrustNotice, WideNotice } from "../ProjectTrust";
 
 export function ProjectSettingsModal() {
   const projectId = useUI((s) => s.projectSettingsId);
@@ -17,6 +19,7 @@ export function ProjectSettingsModal() {
   const openOverview = useUI((s) => s.openOverview);
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
+  const features = useAppStore((s) => s.features);
 
   const project = useMemo(() => projects.find((p) => p.id === projectId), [projects, projectId]);
   const onlineProviders = useMemo(() => providers.filter((p) => p.lifecycle === "running"), [providers]);
@@ -27,6 +30,9 @@ export function ProjectSettingsModal() {
   const [defModel, setDefModel] = useState("");
   const [defAgent, setDefAgent] = useState("");
   const [newWorktreeDir, setNewWorktreeDir] = useState("");
+  // The Daemon's sentence after it called the worktree path wide; while set,
+  // "추가" resends with `confirmWide`. Editing the path clears it.
+  const [worktreeWide, setWorktreeWide] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmUnregister, setConfirmUnregister] = useState(false);
   // Unregistering or detaching drops the unsaved editor buffers of those workspaces.
@@ -53,6 +59,7 @@ export function ProjectSettingsModal() {
     setDefModel(cur.defaultModel ?? "");
     setDefAgent(cur.defaultAgent ?? "");
     setNewWorktreeDir("");
+    setWorktreeWide("");
   }, [projectId]);
 
   const selectedProv = providers.find((p) => p.id === defProvider);
@@ -84,11 +91,16 @@ export function ProjectSettingsModal() {
   async function attachWorktree() {
     if (!project || !newWorktreeDir.trim()) return;
     try {
-      await api("/api/projects", { method: "POST", body: { directory: newWorktreeDir.trim() } });
+      // No `trust` here: a worktree follows the answer of its Project.
+      const body = withTrustAnswer(features, { directory: newWorktreeDir.trim() }, { confirmWide: Boolean(worktreeWide) });
+      await api("/api/projects", { method: "POST", body });
       setNewWorktreeDir("");
+      setWorktreeWide("");
       toast("워크트리를 연결했습니다", "success");
     } catch (err) {
-      toast("워크트리 추가 실패", "error", err instanceof ApiError ? err.message : undefined);
+      const sentence = wideRefusal(features, err);
+      if (sentence) setWorktreeWide(sentence);
+      else toast("워크트리 추가 실패", "error", err instanceof ApiError ? err.message : undefined);
     }
   }
 
@@ -132,6 +144,8 @@ export function ProjectSettingsModal() {
       >
         {project && (
           <div className="space-y-5">
+            {/* Read from the live project, not the form copy, so the answer shows as soon as it lands. */}
+            {needsProjectTrust(features, project, providers) && <ProjectTrustNotice project={project} />}
             <form onSubmit={save} className="space-y-3">
               <div className="flex items-end gap-2">
                 <div className="flex-1 space-y-1">
@@ -208,20 +222,31 @@ export function ProjectSettingsModal() {
               <div className="flex gap-2">
                 <Input
                   value={newWorktreeDir}
-                  onChange={(e) => setNewWorktreeDir(e.target.value)}
+                  onChange={(e) => { setNewWorktreeDir(e.target.value); setWorktreeWide(""); }}
                   placeholder="같은 저장소의 Git Worktree 절대 경로 추가"
                   className="font-mono"
                 />
-                <Button variant="secondary" onClick={() => void attachWorktree()} disabled={!newWorktreeDir.trim()}>
-                  추가
+                <Button
+                  variant="secondary"
+                  onClick={() => void attachWorktree()}
+                  disabled={!newWorktreeDir.trim()}
+                  {...(worktreeWide ? { "data-project-wide": "confirm" } : {})}
+                >
+                  {worktreeWide ? WIDE_CONFIRM_ADD_LABEL : "추가"}
                 </Button>
               </div>
+              {worktreeWide && <WideNotice sentence={worktreeWide} />}
             </div>
 
             {/* Danger Zone */}
             <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
-              <div className="text-[12px] text-dim">
-                등록을 해제해도 로컬 폴더, Git 저장소, 에이전트 대화 기록은 보존됩니다.
+              <div className="space-y-1">
+                <div className="text-[12px] text-dim">
+                  등록을 해제해도 로컬 폴더, Git 저장소, 에이전트 대화 기록은 보존됩니다.
+                </div>
+                {projectTrusted(features, project) && (
+                  <div data-project-trust="trusted" className="text-[11.5px] text-faint">{TRUSTED_LINE}</div>
+                )}
               </div>
               <Button variant="danger" size="sm" onClick={() => setConfirmUnregister(true)}>
                 <Trash2 size={13} /> 등록 해제

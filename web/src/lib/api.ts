@@ -14,7 +14,9 @@ export type ApiErrorCode =
   | "terminal-directory-missing"
   | "terminal-directory-invalid"
   | "update-held"
-  | "store-unavailable";
+  | "store-unavailable"
+  | "project-untrusted"
+  | "project-path-wide";
 
 export class ApiError extends Error {
   status: number;

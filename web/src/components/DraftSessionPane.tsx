@@ -5,6 +5,7 @@ import { mergeDraft } from "../lib/draft-merge";
 import { holdPrompt } from "../lib/held-prompt";
 import { followHeldRequest } from "../store/held-requests";
 import { newSessionDraftKey, writeDraft } from "../lib/new-session-draft";
+import { needsProjectTrust } from "../lib/project-trust";
 import { isImeEnter } from "../lib/shortcuts";
 import { cn, shortPath, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
@@ -15,6 +16,7 @@ import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { EzMark } from "../ui/brand";
 import { Button } from "../ui/primitives";
+import { ProjectTrustNotice } from "./ProjectTrust";
 
 const STARTER_PROMPTS = [
   "이 프로젝트의 핵심 구조와 진입점을 요약해 줘",
@@ -26,6 +28,7 @@ const STARTER_PROMPTS = [
 export function DraftSessionPane() {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
+  const features = useAppStore((s) => s.features);
   const draftProjectId = useUI((s) => s.draftProjectId);
   const draftWorkspaceId = useUI((s) => s.draftWorkspaceId);
   const openSession = useUI((s) => s.openSession);
@@ -143,9 +146,14 @@ export function DraftSessionPane() {
   }, [text]);
 
   const variants = useMemo(() => provider?.variants?.[model] ?? [], [provider, model]);
+  // Asked of the selected Project and Provider: a Provider that reads no
+  // project config starts sessions in an untrusted Project as before, and the
+  // project and Provider pickers stay usable so the user can switch.
+  const untrusted = needsProjectTrust(features, project, provider ? [provider] : []);
+  const inputClosed = busy || untrusted;
 
   async function launch(initialPrompt?: string) {
-    if (!project || !workspaceId || !provider || busy) return;
+    if (!project || !workspaceId || !provider || busy || untrusted) return;
     const promptToSend = (initialPrompt ?? text).trim();
     // The screen's key when the launch began: the text it cleared is that one.
     const launchedKey = draftKey;
@@ -282,6 +290,8 @@ export function DraftSessionPane() {
           )}
         </div>
 
+        {untrusted && project && <ProjectTrustNotice project={project} />}
+
         {/* Hero Prompt-First Composer Card */}
         <div className="rounded-2xl bg-panel border border-border2 shadow-sm focus-within:border-accent/65 transition-colors">
           <textarea
@@ -292,7 +302,7 @@ export function DraftSessionPane() {
             onKeyDown={onKeyDown}
             placeholder="작업을 지시하세요… (Enter로 즉시 세션 시작, Shift+Enter 줄바꿈)"
             aria-label="새 세션 첫 프롬프트"
-            disabled={busy}
+            disabled={inputClosed}
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14.5px] leading-relaxed text-text placeholder:text-faint outline-none"
           />
 
@@ -387,20 +397,20 @@ export function DraftSessionPane() {
             <div className="ml-auto flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={busy}
+                disabled={inputClosed}
                 onClick={() => void launch("")}
-                className="text-[11.5px] text-faint hover:text-text px-2 h-7 rounded-md hover:bg-panel2 transition-colors cursor-pointer"
+                className="text-[11.5px] text-faint hover:text-text px-2 h-7 rounded-md hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 빈 세션 열기
               </button>
               <button
                 type="button"
-                disabled={busy || !text.trim()}
+                disabled={inputClosed || !text.trim()}
                 onClick={() => void launch()}
                 aria-label="세션 시작 및 전송"
                 className={cn(
                   "h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer",
-                  text.trim() && !busy
+                  text.trim() && !inputClosed
                     ? "bg-accent text-accent-fg hover:bg-accent-hover"
                     : "bg-panel2 text-faint cursor-not-allowed",
                 )}
@@ -422,13 +432,13 @@ export function DraftSessionPane() {
               <button
                 key={prompt}
                 type="button"
-                disabled={busy}
+                disabled={inputClosed}
                 onClick={() => {
                   // Added after what was typed, never in its place.
                   setText(mergeDraft(text, prompt));
                   textareaRef.current?.focus();
                 }}
-                className="text-left px-3 py-2.5 rounded-xl bg-panel/70 border border-border hover:border-border2 hover:bg-panel text-[12.5px] text-dim hover:text-text transition-colors cursor-pointer"
+                className="text-left px-3 py-2.5 rounded-xl bg-panel/70 border border-border hover:border-border2 hover:bg-panel text-[12.5px] text-dim hover:text-text transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {prompt}
               </button>
