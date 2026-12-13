@@ -400,6 +400,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
+	mux.HandleFunc("GET /ipc/native-contract", s.nativeContractStatus)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, obj{"version": ipcVersion, "features": daemonFeatures, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
 	})

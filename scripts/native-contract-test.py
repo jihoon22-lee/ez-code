@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""The pinned OpenCode binaries against ez-code's Native contract, and what
+ez-code turns on for a binary that is not a pinned file.
+
+Run through ./scripts/test-stack contract, in a root without providers.json:
+
+    native-contract-test.py <opencode 2.2.5> <opencode 2.4.3> <opencode 2.5.1>
+
+It registers every binary the way an operator does (--external), plus two
+executables that are not pinned files: scripts that start the 2.2.5 and the
+2.4.3 binary. Then, with no model call:
+
+  1. the official files report their own version's features, read-only review
+     included, and are not asked for a schema;
+  2. the stand-in for 2.4.3 has nothing turned on until the operator names a
+     version (treatAs), and read-only review stays off after;
+  3. the stand-in for 2.2.5, named as 2.4.3, is refused with what is missing;
+  4. the schema each official binary publishes reads exactly as the summary
+     in internal/ade/testdata, and holds the contract;
+  5. the same check fails on a 2.5.1 schema with one operation taken out;
+  6. no Provider was sent a request the contract does not name.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+from instance import ISOLATED, ROOT, daemon_request, wait_until  # noqa: E402
+from instance import daemon_json as api  # noqa: E402
+from provider_registry import RELEASES  # noqa: E402
+
+GO_TEST = "TestPinnedBinariesPublishTheRecordedSchema"
+JOBS = ["GET /api/experimental/job", "POST /api/experimental/job/{}/cancel",
+        "event experimental.job.updated", "event session.step.first-token"]
+UNVERIFIED = "이 OpenCode 버전에서는 확인되지 않았습니다."
+
+
+def scratch_env():
+    home = ROOT / "contract-home"
+    home.mkdir(mode=0o700, exist_ok=True)
+    return {"HOME": str(home), "PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": str(home / "config"),
+            "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state")}
+
+
+def binary_version(binary):
+    out = subprocess.check_output([binary, "--version"], env=scratch_env(), cwd=ROOT, text=True, timeout=30).strip()
+    match = re.fullmatch(r"(?:opencode v)?(\d+\.\d+\.\d+)", out)
+    assert match, f"unexpected --version output from {binary}"
+    return match.group(1)
+
+
+def offline_config(ident):
+    """A config whose model is never reached: this suite makes no model call."""
+    owned = ROOT / "owned"
+    owned.mkdir(mode=0o700, exist_ok=True)
+    path = owned / f"{ident}.json"
+    path.write_text(json.dumps({
+        "update": "disable", "share": "disabled", "model": "local/fixture",
+        "providers": {"local": {"name": "Offline", "package": "@opencode/ai/providers/openai-compatible",
+                                "settings": {"baseURL": "http://127.0.0.1:1"}, "models": {"fixture": {}}}},
+    }))
+    return path
+
+
+def register(ident, executable, version, treat_as=None):
+    subprocess.run([SCRIPTS / "setup-dev-providers.py", "--external", ident, "--name", ident,
+                    "--executable", executable, "--native-version", version, "--protocol", "v2",
+                    "--config", offline_config(ident), "--startup", "auto",
+                    *(["--treat-as", treat_as] if treat_as else [])],
+                   cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+
+
+def stand_in(binary, version):
+    """An executable that runs the pinned binary and is not the pinned file."""
+    folder = ROOT / "stand-ins"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / f"opencode-{version}"
+    path.write_text(f"#!/bin/sh\nexec {shlex.quote(str(binary))} \"$@\"\n")
+    path.chmod(0o700)
+    return path
+
+
+def provider(ident):
+    return next((p for p in api("/api/state")["providers"] if p["id"] == ident), None)
+
+
+def running(ident):
+    def check():
+        p = provider(ident)
+        assert not p or p["lifecycle"] != "failed", f"{ident} failed: {p and p.get('error')}"
+        return p if p and p["lifecycle"] == "running" and all(p["health"].values()) else None
+
+    return wait_until(check, timeout=120, message=f"{ident} did not start")
+
+
+def facts(p):
+    caps, d = p["capabilities"], p["distribution"]
+    return {"compaction": caps["compaction"], "backgroundTools": caps["backgroundTools"],
+            "readOnlyGitReview": caps["readOnlyGitReview"], "verifiedDistribution": caps["verifiedDistribution"],
+            "reason": caps["reasons"].get("compaction", ""),
+            **{name: d.get(name) for name in ("verified", "pinned", "treatAs", "applied", "compared", "missing", "problem")}}
+
+
+def go_schema_test(folder):
+    return subprocess.run(["go", "test", "-tags", "sqlite_fts5", "./internal/ade", "-run", f"^{GO_TEST}$", "-count=1", "-v"],
+                          cwd=REPO, env={**os.environ, "EZ_NATIVE_SCHEMAS": str(folder)}, text=True, capture_output=True)
+
+
+def main():
+    if not ISOLATED:
+        raise SystemExit("Run in a fresh isolated instance: EZ_CODE_INSTANCE_ROOT=$(mktemp -d)")
+    assert not (ROOT / "providers.json").exists(), "the suite starts from a root without providers.json"
+    binaries = {binary_version(Path(b).resolve(strict=True)): Path(b).resolve(strict=True) for b in sys.argv[1:]}
+    assert sorted(binaries) == sorted(RELEASES), f"give one binary per pinned version {sorted(RELEASES)}, got {sorted(binaries)}"
+    os.umask(0o077)
+    official = {version: "official-" + version.replace(".", "-") for version in binaries}
+    for version, ident in official.items():
+        register(ident, binaries[version], version)
+    register("stand-in-243", stand_in(binaries["2.4.3"], "2.4.3"), "2.4.3")
+    register("stand-in-225", stand_in(binaries["2.2.5"], "2.2.5"), "2.2.5", treat_as="2.4.3")
+    try:
+        subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
+
+        # 1. The official files.
+        for version, ident in official.items():
+            f = facts(running(ident))
+            assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": True, "verifiedDistribution": True,
+                         "reason": "", "verified": True, "pinned": True, "treatAs": "", "applied": version,
+                         "compared": None, "missing": None, "problem": None}, (version, f)
+            print(f"[{version}] official file, registered --external: features and read-only review on, no schema comparison", flush=True)
+
+        # 2. Not a pinned file: nothing is on until the operator names a version.
+        f = facts(running("stand-in-243"))
+        assert f == {"compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
+                     "reason": UNVERIFIED, "verified": False, "pinned": True, "treatAs": "", "applied": "",
+                     "compared": "2.4.3", "missing": [], "problem": ""}, f
+        print("[stand-in for 2.4.3] not a pinned file: features off, schema compared with 2.4.3 and nothing missing", flush=True)
+        code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.9.9"}, method="PATCH")
+        assert code == 400 and "2.2.5, 2.4.3, 2.5.1" in body.decode(), (code, body)
+        code, body = daemon_request("/api/providers/stand-in-243", {"treatAs": "2.4.3"}, method="PATCH")
+        assert code == 200, (code, body)
+        f = facts(provider("stand-in-243"))
+        assert f["treatAs"] == "2.4.3" and f["applied"] == "" and f["compaction"] is False, ("before the restart", f)
+        subprocess.run([SCRIPTS / "dev", "provider", "restart", "stand-in-243"], check=True, stdout=subprocess.DEVNULL)
+        f = wait_until(lambda: (lambda p: facts(p) if p and p["lifecycle"] == "running" and p["distribution"].get("applied") else None)(provider("stand-in-243")),
+                       timeout=120, message="the named version was not applied after the restart")
+        assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": False, "verifiedDistribution": False,
+                     "reason": "", "verified": False, "pinned": True, "treatAs": "2.4.3", "applied": "2.4.3",
+                     "compared": "2.4.3", "missing": [], "problem": ""}, f
+        print("[stand-in for 2.4.3] named as 2.4.3 and restarted: compaction and background on, read-only review still off", flush=True)
+
+        # 3. A schema that lacks what the named version needs.
+        f = facts(running("stand-in-225"))
+        assert f["treatAs"] == "2.4.3" and f["applied"] == "" and f["compared"] == "2.4.3" and f["missing"] == JOBS, f
+        assert f["compaction"] is False and f["readOnlyGitReview"] is False and "2.4.3과 달라" in f["reason"], f
+        print(f"[stand-in for 2.2.5] named as 2.4.3: refused, its schema lacks {len(f['missing'])} entries ({f['missing'][0]}, …)", flush=True)
+
+        # 4. and 5. The schemas of the official binaries.
+        with tempfile.TemporaryDirectory(prefix="ez-contract-") as temp:
+            folder = Path(temp)
+            for version, ident in official.items():
+                code, raw = daemon_request("/ipc/native-contract?schema=" + ident)
+                assert code == 200 and json.loads(raw)["paths"], (version, code)
+                (folder / f"openapi-{version}.json").write_bytes(raw)
+            result = go_schema_test(folder)
+            assert result.returncode == 0 and f"--- PASS: {GO_TEST}" in result.stdout, result.stdout[-2000:] + result.stderr[-2000:]
+            print(f"schemas of {', '.join(sorted(official))}: read as recorded, the contract holds", flush=True)
+
+            newest = folder / f"openapi-{max(official, key=lambda v: tuple(map(int, v.split('.'))))}.json"
+            document = json.loads(newest.read_text())
+            removed = document["paths"].pop("/api/session/{sessionID}/prompt")
+            assert "post" in removed
+            newest.write_text(json.dumps(document))
+            result = go_schema_test(folder)
+            assert result.returncode != 0 and "POST /api/session/{}/prompt" in result.stdout, result.stdout[-2000:]
+            print(f"{newest.name} without POST /api/session/{{sessionID}}/prompt: the check fails and names it", flush=True)
+
+        # 6. Nothing outside the contract was requested.
+        rows = api("/ipc/native-contract")["providers"]
+        assert len(rows) == len(official) + 2, [r["id"] for r in rows]
+        asked = {r["id"]: r["uncontracted"] for r in rows if r["uncontracted"]}
+        assert not asked, f"requests the contract does not name: {asked}"
+        print(f"no uncontracted request on {len(rows)} Providers", flush=True)
+    finally:
+        subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
+    print("native contract: passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

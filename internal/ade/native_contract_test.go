@@ -183,7 +183,7 @@ func TestContractedRequestMatchesWholeSegments(t *testing.T) {
 		"PUT /api/session/ses_1":                     false,
 		"POST /api/session/ses_1/permission":         false,
 		"GET /api/experimental/blob/b1":              false,
-		"GET /openapi.json":                          false,
+		"GET /openapi.json":                          true,
 	} {
 		method, path, _ := strings.Cut(endpoint, " ")
 		if got := contractedRequest(method, path); got != want {

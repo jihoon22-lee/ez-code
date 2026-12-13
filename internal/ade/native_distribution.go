@@ -281,10 +281,17 @@ func (p *Provider) nativeCapabilities() obj {
 	controls := p.supportsSessionControls()
 	if !controls {
 		reason := "이 OpenCode 버전에서는 확인되지 않았습니다."
+		if c := p.comparison; c != nil && p.TreatAs == c.Pin && !c.agrees() {
+			// The operator asked for this pin and the schema did not agree.
+			reason = "Provider의 API가 OpenCode " + c.Pin + "과 달라 켜지 않았습니다."
+		}
 		if !p.manageSessions {
 			reason = reasons["manageSessions"]
 		}
 		reasons["compaction"], reasons["backgroundTools"] = reason, reason
+	}
+	if !p.supportsReadOnlyReview() {
+		reasons["readOnlyGitReview"] = "공식 배포 파일로 확인한 OpenCode에서만 사용할 수 있습니다."
 	}
 	return obj{
 		"nativeInputs":         p.manageSessions,

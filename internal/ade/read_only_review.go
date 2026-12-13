@@ -42,8 +42,7 @@ func (s *State) reserveReview(ctx context.Context, k archiveKey) error {
 }
 
 func (p *Provider) supportsReadOnlyReview() bool {
-	pin, _ := pinnedNative(p.Version)
-	return p.Management == "managed" && p.upstream && pin.readOnlyReview
+	return p.verifiedPin().readOnlyReview
 }
 
 func readOnlyPolicy(session obj) bool {

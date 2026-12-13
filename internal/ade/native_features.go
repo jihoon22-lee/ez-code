@@ -43,8 +43,7 @@ type SessionCompaction struct {
 // observed on this Provider's version (see ROADMAP, v0.8.0 · Native 기능): the
 // official binary of a pinned version. On any other they stay hidden.
 func (p *Provider) nativeFeaturesVerified() bool {
-	pin, _ := pinnedNative(p.Version)
-	return p.upstream && pin.features
+	return p.verifiedPin().features
 }
 
 func (p *Provider) supportsSessionControls() bool {

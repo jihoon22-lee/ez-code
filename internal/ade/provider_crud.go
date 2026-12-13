@@ -192,6 +192,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			AllowEnv            []string `json:"allowEnv"`
 			InheritPath         *bool    `json:"inheritPath"`
 			EnableProjectConfig *bool    `json:"enableProjectConfig"`
+			TreatAs             string   `json:"treatAs"`
 			StartNow            bool     `json:"startNow"`
 		}
 		if !input(w, r, &in) {
@@ -202,6 +203,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		in.Executable = strings.TrimSpace(in.Executable)
 		in.NativeConfig = strings.TrimSpace(in.NativeConfig)
 		in.Profile = strings.TrimSpace(in.Profile)
+		if !validTreatAs(w, in.TreatAs) {
+			return
+		}
 		if !validProviderID.MatchString(in.ID) {
 			http.Error(w, "Provider ID는 영문·숫자·._- 조합으로 입력하세요.", 400)
 			return
@@ -256,6 +260,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			AllowEnv:            in.AllowEnv,
 			InheritPath:         in.InheritPath,
 			EnableProjectConfig: in.EnableProjectConfig,
+			TreatAs:             in.TreatAs,
 		}
 		nativeConfig, err := apiNativeConfig(cfg, in.NativeConfig)
 		if err != nil {
@@ -341,8 +346,12 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			AllowEnv            *[]string `json:"allowEnv"`
 			InheritPath         *bool     `json:"inheritPath"`
 			EnableProjectConfig *bool     `json:"enableProjectConfig"`
+			TreatAs             *string   `json:"treatAs"`
 		}
 		if !input(w, r, &in) {
+			return
+		}
+		if in.TreatAs != nil && !validTreatAs(w, *in.TreatAs) {
 			return
 		}
 		if !ctrl.op.TryLock() {
@@ -403,6 +412,9 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		if in.EnableProjectConfig != nil {
 			v := *in.EnableProjectConfig
 			next.EnableProjectConfig = &v
+		}
+		if in.TreatAs != nil {
+			next.TreatAs = *in.TreatAs
 		}
 		if _, err := externalEnvironment(next); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -511,4 +523,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		w.WriteHeader(http.StatusNoContent)
 	})
 	s.providerConfigRoutes(mux)
+}
+
+// validTreatAs accepts no choice or a pinned version. What the choice turns
+// on is decided when the Provider starts (examineDistribution).
+func validTreatAs(w http.ResponseWriter, value string) bool {
+	if _, ok := pinnedNative(value); value != "" && !ok {
+		http.Error(w, "'고정 버전과 같게 취급'에는 확인한 버전("+strings.Join(nativePinVersions(), ", ")+") 가운데 하나를 고르세요.", 400)
+		return false
+	}
+	return true
 }

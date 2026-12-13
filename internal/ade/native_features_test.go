@@ -766,6 +766,7 @@ func TestSessionControlCapabilities(t *testing.T) {
 	}{
 		{"2.2.5", Provider{Config: Config{Version: "2.2.5"}, manageSessions: true, upstream: true}, true, ""},
 		{"2.4.3", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true, upstream: true}, true, ""},
+		{"2.5.1", Provider{Config: Config{Version: "2.5.1"}, manageSessions: true, upstream: true}, true, ""},
 		{"other version", Provider{Config: Config{Version: "2.5.0"}, manageSessions: true, upstream: true}, false, "이 OpenCode 버전에서는 확인되지 않았습니다."},
 		{"not the official build", Provider{Config: Config{Version: "2.4.3"}, manageSessions: true}, false, "이 OpenCode 버전에서는 확인되지 않았습니다."},
 		{"not ready", Provider{Config: Config{Version: "2.4.3"}, upstream: true}, false, "OpenCode V2 서버가 준비되면 활성화됩니다."},

@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -64,6 +66,9 @@ func contractPath(path string) string {
 // contractedRequest reports whether a request ez-code sent is an operation of
 // the contract, on any pin. endpoint is the request path without its query.
 func contractedRequest(method, endpoint string) bool {
+	if method == "GET" && endpoint == nativeSchemaPath {
+		return true
+	}
 	parts := strings.Split(endpoint, "/")
 	for _, o := range nativeContract.Operations {
 		if o.Method != method {
@@ -192,4 +197,45 @@ func (u *uncontractedRequests) list() []string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return slices.Clone(u.seen)
+}
+
+// nativeContractStatus answers, for every Provider, what its binary is taken
+// as and which requests it was sent that the contract does not name. The
+// suites that drive real binaries read it before they stop the instance.
+//
+// ?schema=<provider> answers with that Provider's own OpenAPI document
+// instead, which is how the contract suite gets the pinned binaries' schemas.
+func (s *State) nativeContractStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if id := r.URL.Query().Get("schema"); id != "" {
+		s.mu.Lock()
+		p := s.providers[id]
+		s.mu.Unlock()
+		if p == nil {
+			http.NotFound(w, r)
+			return
+		}
+		response, err := p.request(r.Context(), http.MethodGet, nativeSchemaPath, nil)
+		if err != nil {
+			http.Error(w, "Provider의 API 스키마를 읽지 못했습니다.", http.StatusBadGateway)
+			return
+		}
+		defer response.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.Copy(w, io.LimitReader(response.Body, 16<<20))
+		return
+	}
+	s.mu.Lock()
+	providers := make([]obj, 0, len(s.providers))
+	for id, p := range s.providers {
+		providers = append(providers, obj{
+			"id":           id,
+			"version":      p.Version,
+			"distribution": p.distributionView(p.TreatAs),
+			"uncontracted": append([]string{}, p.requests.list()...),
+		})
+	}
+	s.mu.Unlock()
+	slices.SortFunc(providers, func(a, b obj) int { return strings.Compare(str(a["id"]), str(b["id"])) })
+	writeJSON(w, obj{"providers": providers})
 }

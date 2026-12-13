@@ -89,9 +89,16 @@ type Config struct {
 	NativeConfig                                     string   `json:"nativeConfig,omitempty"`
 	InheritPath                                      *bool    `json:"inheritPath,omitempty"`
 	EnableProjectConfig                              *bool    `json:"enableProjectConfig,omitempty"`
+	// TreatAs names a pinned version whose verified features the operator
+	// wants on an executable that is not that version's official file. It
+	// takes effect only while the Provider's own schema has everything that
+	// version's contract needs (see examineDistribution).
+	TreatAs string `json:"treatAs,omitempty"`
 }
 type Provider struct {
 	upstream        bool
+	treatedAs       string
+	comparison      *schemaComparison
 	manageSessions  bool
 	jobSupport      *atomic.Int32
 	recovery        chan struct{}
@@ -204,7 +211,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 	}
 	p := &Provider{
 		Config: c, jobSupport: new(atomic.Int32), recovery: make(chan struct{}, 1), refreshRequests: make(chan *Provider, 8), catalog: new(atomic.Pointer[nativeCatalog]), workspace: workspace, password: token(), epoch: token()[:16], exited: make(chan struct{}),
-		logs: logs,
+		logs: logs, requests: &uncontractedRequests{},
 		client: &http.Client{
 			Transport:     nativeTransport(c.ID),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -344,8 +351,16 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			return nil, errors.New("external CLI version is older than registered version")
 		}
 		// Allow forward in-place V2 upgrades (e.g. 2.4.3 -> 2.5.0)
+		replaced := reported != c.Version
 		c.Version = reported
 		p.Config.Version = reported
+		if replaced && !verified {
+			// The file was hashed against the pins of the registered
+			// version. It may be the official file of the one it reports.
+			if verified, err = verifiedExecutable(c); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if verified || c.Management == "external" {
 		if err := bindNativeProfile(c); err != nil {
@@ -421,6 +436,7 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 				<-p.exited
 				return nil, err
 			}
+			p.examineDistribution(probe)
 			return p, nil
 		}
 		select {

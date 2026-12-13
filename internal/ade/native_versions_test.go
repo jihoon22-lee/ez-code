@@ -1,9 +1,16 @@
 package ade
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -55,6 +62,149 @@ func TestOnlyTheLegacyPinAdoptsAnUnboundDatabase(t *testing.T) {
 		err := bindNativeProfile(Config{ID: "fixture", Protocol: "v2", Version: c.version, Management: c.management, Profile: profile})
 		if (err == nil) != c.adopts {
 			t.Errorf("%s %s: err=%v, adopts want %v", c.version, c.management, err, c.adopts)
+		}
+	}
+}
+
+// schemaDocument is an OpenAPI document that reads back as the given summary.
+func schemaDocument(schema nativeSchema) []byte {
+	paths := map[string]map[string]any{}
+	for _, name := range schema.Operations {
+		method, path, _ := strings.Cut(name, " ")
+		n := 0
+		for strings.Contains(path, "{}") {
+			n++
+			path = strings.Replace(path, "{}", fmt.Sprintf("{p%d}", n), 1)
+		}
+		if paths[path] == nil {
+			paths[path] = map[string]any{}
+		}
+		paths[path][strings.ToLower(method)] = map[string]any{}
+	}
+	if paths["/api/event"] == nil {
+		paths["/api/event"] = map[string]any{}
+	}
+	paths["/api/event"]["get"] = map[string]any{"parameters": []any{map[string]any{"name": "types", "schema": map[string]any{"items": map[string]any{"enum": schema.Events}}}}}
+	raw, _ := json.Marshal(map[string]any{"openapi": "3.1.0", "paths": paths})
+	return raw
+}
+
+// schemaDouble is a Native that serves only its schema, and counts the asks.
+func schemaDouble(t *testing.T, document []byte, status int) (*Provider, *atomic.Int32) {
+	t.Helper()
+	asked := new(atomic.Int32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != nativeSchemaPath {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		asked.Add(1)
+		w.WriteHeader(status)
+		_, _ = w.Write(document)
+	}))
+	t.Cleanup(srv.Close)
+	p := &Provider{manageSessions: true, address: srv.URL, client: srv.Client(), exited: make(chan struct{}),
+		jobSupport: new(atomic.Int32), catalog: new(atomic.Pointer[nativeCatalog]), requests: &uncontractedRequests{}}
+	return p, asked
+}
+
+func TestTreatAsAppliesOnlyWhileTheSchemaAgrees(t *testing.T) {
+	full := loadSchemaSummary(t, "2.4.3")
+	without := func(name string) nativeSchema {
+		return nativeSchema{Operations: slices.DeleteFunc(slices.Clone(full.Operations), func(o string) bool { return o == name }), Events: full.Events}
+	}
+	const differs = "Provider의 API가 OpenCode 2.4.3과 달라 켜지 않았습니다."
+	const unverified = "이 OpenCode 버전에서는 확인되지 않았습니다."
+	for _, c := range []struct {
+		name             string
+		version, treatAs string
+		document         []byte
+		status           int
+		features         bool
+		reason           string
+		compared         string
+		missing          []string
+		problem          bool
+	}{
+		{"a newer build named as 2.4.3", "2.4.6", "2.4.3", schemaDocument(full), 200, true, "", "2.4.3", nil, false},
+		{"a rebuild of the pinned version", "2.4.3", "2.4.3", schemaDocument(full), 200, true, "", "2.4.3", nil, false},
+		{"the schema lacks an operation", "2.4.6", "2.4.3", schemaDocument(without("POST /api/session/{}/compact")), 200, false, differs, "2.4.3", []string{"POST /api/session/{}/compact"}, false},
+		{"an older schema named as 2.4.3", "2.2.9", "2.4.3", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, false, differs, "2.4.3",
+			[]string{"GET /api/experimental/job", "POST /api/experimental/job/{}/cancel", "event experimental.job.updated", "event session.step.first-token"}, false},
+		{"no schema", "2.4.6", "2.4.3", []byte("not found"), 404, false, differs, "2.4.3", nil, true},
+		{"not a schema", "2.4.6", "2.4.3", []byte("<html></html>"), 200, false, differs, "2.4.3", nil, true},
+		{"no choice: compared with the nearest pin, nothing turned on", "2.4.6", "", schemaDocument(full), 200, false, unverified, "2.4.3", nil, false},
+		{"no choice, newer than every pin", "2.9.0", "", schemaDocument(loadSchemaSummary(t, "2.5.1")), 200, false, unverified, "2.5.1", nil, false},
+		{"no choice, older than every pin", "2.1.0", "", schemaDocument(loadSchemaSummary(t, "2.2.5")), 200, false, unverified, "2.2.5", nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, asked := schemaDouble(t, c.document, c.status)
+			p.Config = Config{ID: "fixture", Version: c.version, Management: "external", TreatAs: c.treatAs}
+			p.examineDistribution(context.Background())
+			if asked.Load() != 1 {
+				t.Fatalf("the schema was asked for %d times", asked.Load())
+			}
+			caps := p.nativeCapabilities()
+			reasons := caps["reasons"].(map[string]string)
+			if caps["compaction"] != c.features || caps["backgroundTools"] != c.features || p.nativeFeaturesVerified() != c.features {
+				t.Fatalf("features %v, want %v", caps["compaction"], c.features)
+			}
+			if reasons["compaction"] != c.reason {
+				t.Fatalf("reason %q, want %q", reasons["compaction"], c.reason)
+			}
+			// Naming a version never opens read-only review.
+			if caps["readOnlyGitReview"] != false || caps["verifiedDistribution"] != false || reasons["readOnlyGitReview"] == "" {
+				t.Fatalf("read-only review %v, verified %v", caps["readOnlyGitReview"], caps["verifiedDistribution"])
+			}
+			view := p.distributionView(c.treatAs)
+			applied := ""
+			if c.features {
+				applied = c.treatAs
+			}
+			if view["applied"] != applied || view["compared"] != c.compared || (view["problem"] != "") != c.problem || view["verified"] != false {
+				t.Fatalf("view %+v", view)
+			}
+			if got := view["missing"].([]string); !slices.Equal(got, c.missing) && (len(got) > 0 || len(c.missing) > 0) {
+				t.Fatalf("missing %v, want %v", got, c.missing)
+			}
+			if len(p.requests.list()) != 0 {
+				t.Fatalf("asking for the schema was recorded as uncontracted: %v", p.requests.list())
+			}
+		})
+	}
+}
+
+// The official file of a pinned version is not asked for its schema, and a
+// choice stored with it changes nothing.
+func TestTheOfficialFileNeedsNoSchemaComparison(t *testing.T) {
+	for _, version := range pinnedVersions() {
+		p, asked := schemaDouble(t, nil, 500)
+		p.Config = Config{ID: "fixture", Version: version, Management: "external", TreatAs: "2.2.5"}
+		p.upstream = true
+		p.examineDistribution(context.Background())
+		caps := p.nativeCapabilities()
+		if asked.Load() != 0 || caps["compaction"] != true || caps["readOnlyGitReview"] != true || caps["verifiedDistribution"] != true {
+			t.Fatalf("%s: asked %d times, capabilities %+v", version, asked.Load(), caps)
+		}
+		view := p.distributionView("2.2.5")
+		if view["applied"] != version || view["verified"] != true || view["pinned"] != true || view["compared"] != nil {
+			t.Fatalf("%s: view %+v", version, view)
+		}
+	}
+}
+
+func TestNearestPinAndTreatAsValidation(t *testing.T) {
+	if got := nativePinVersions(); !slices.Equal(got, []string{"2.2.5", "2.4.3", "2.5.1"}) {
+		t.Fatalf("pins %v", got)
+	}
+	for version, want := range map[string]string{"2.0.0": "2.2.5", "2.2.5": "2.2.5", "2.3.9": "2.2.5", "2.4.3": "2.4.3", "2.4.6": "2.4.3", "2.5.1": "2.5.1", "2.10.0": "2.5.1", "3.0.0": "2.5.1", "": "2.2.5"} {
+		if got := nearestPin(version); got != want {
+			t.Errorf("nearestPin(%q) = %s, want %s", version, got, want)
+		}
+	}
+	for value, want := range map[string]bool{"": true, "2.4.3": true, "2.5.1": true, "2.4.6": false, "latest": false, "2.4": false} {
+		w := httptest.NewRecorder()
+		if got := validTreatAs(w, value); got != want || (w.Code == 400) == want {
+			t.Errorf("validTreatAs(%q) = %v, status %d", value, got, w.Code)
 		}
 	}
 }
