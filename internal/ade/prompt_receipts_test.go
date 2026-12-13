@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func promptTestState(t *testing.T, file string) *State {
@@ -254,5 +255,85 @@ func TestPromptReceiptAbandonRoute(t *testing.T) {
 	// The same request ID belongs to another session: no access to it.
 	if w := call(other.Key, id); w.Code != 409 {
 		t.Fatal("foreign session", w.Code, w.Body.String())
+	}
+}
+
+// heldDispatchSetup is fenceTestSetup with a Native that keeps each prompt
+// waiting until the test lets it answer.
+func heldDispatchSetup(t *testing.T) (s *State, p *Provider, row Session, arrived chan string, answer chan struct{}) {
+	t.Helper()
+	arrived, answer = make(chan string, 8), make(chan struct{})
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		arrived <- r.URL.Path
+		<-answer
+		w.WriteHeader(502)
+	}))
+	t.Cleanup(native.Close)
+	t.Cleanup(func() { close(answer) })
+	p = &Provider{Config: Config{ID: "one", Protocol: "v2", Profile: t.TempDir()}, projectID: "project", workspaceID: "workspace", epoch: "first", client: native.Client(), address: native.URL}
+	s = promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err := initCheckpoints(s.registry.db); err != nil {
+		t.Fatal(err)
+	}
+	p.workspace = initTestGitRepo(t)
+	s.projects[p.projectID] = Project{ID: p.projectID, Workspaces: []Workspace{{ID: p.workspaceID, Directory: p.workspace}}}
+	row = Session{Key: "one~ses_1", Native: "ses_1", Project: p.projectID, Workspace: p.workspaceID}
+	s.sessions[row.Key] = row
+	return s, p, row, arrived, answer
+}
+
+// Native folds a prompt that arrives before the previous one's turn has
+// started into that turn: two user messages, one run, one answer. A queue
+// row being handed over and a prompt sent directly both saw the session
+// idle and met there. While one prompt is on its way to an idle session, a
+// second one is refused before anything is stored for it.
+func TestASecondPromptIsRefusedWhileOneIsOnItsWayToAnIdleSession(t *testing.T) {
+	s, p, row, arrived, _ := heldDispatchSetup(t)
+	ctx := context.Background()
+	first, second := token()[:32], token()[:32]
+	go s.submitIdentifiedPrompt(ctx, p, row, first, "from the queue")
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first prompt did not reach Native")
+	}
+	if _, err := s.submitIdentifiedPrompt(ctx, p, row, second, "sent directly"); !errors.Is(err, errDispatchInFlight) {
+		t.Fatalf("second prompt while the first is on its way: %v", err)
+	}
+	select {
+	case path := <-arrived:
+		t.Fatalf("Native received a second prompt: %s", path)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := findPromptReceipt(ctx, s.registry.db, second, mustBinding(t, p, row)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a receipt was stored for the refused prompt: %v", err)
+	}
+	// The same request again is the first one's replay, not a second prompt.
+	if rec, err := s.submitIdentifiedPrompt(ctx, p, row, first, "from the queue"); errors.Is(err, errDispatchInFlight) {
+		t.Fatalf("replay of the prompt on its way: %+v %v", rec, err)
+	}
+}
+
+// The mark does not hold back what is sent while a run is under way (an
+// immediate instruction, or a prompt that raced the run's start): where
+// that lands is Native's to decide, as before.
+func TestAPromptDuringARunIsNotHeldBack(t *testing.T) {
+	s, p, row, arrived, _ := heldDispatchSetup(t)
+	ctx := context.Background()
+	row.Status = "running"
+	s.mu.Lock()
+	s.sessions[row.Key] = row
+	s.mu.Unlock()
+	for range 2 {
+		go s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "during the run")
+		select {
+		case <-arrived:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a prompt during a run did not reach Native")
+		}
 	}
 }

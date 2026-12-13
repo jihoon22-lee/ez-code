@@ -872,6 +872,13 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			http.Error(w, "세션 실행 상태가 바뀌었습니다.", 409)
 			return
 		}
+		// The check and submitNativePrompt's reservation leave a run that
+		// starts in between; that prompt lands as it always did.
+		if in.RequestID != "" && in.Native.Delivery != "steer" && executing(row.Status) {
+			s.mu.Unlock()
+			http.Error(w, errSessionRunning.Error(), 409)
+			return
+		}
 		if !sessionChoicesAvailable(p, row) {
 			s.mu.Unlock()
 			http.Error(w, "저장된 모델 또는 Agent 모드를 사용할 수 없습니다. 설정을 확인하거나 새 세션을 만드세요.", 409)
@@ -897,7 +904,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 				http.Error(w, err.Error(), 400)
 				return
 			}
-			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
+			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) || errors.Is(err, errDispatchInFlight) {
 				http.Error(w, err.Error(), 409)
 				return
 			}

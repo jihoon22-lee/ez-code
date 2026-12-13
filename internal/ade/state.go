@@ -648,6 +648,11 @@ func (s *State) refreshScope(ctx context.Context, p *Provider, strict bool) erro
 		}
 		if observed := active[id]; observed != "" {
 			status = observed
+		} else if record := s.executions[key]; record != nil && record.tracker.cut() {
+			// Native's outcome is that of the last run it finished. The run
+			// after it was cut with its Provider process and has none, so
+			// the row would read as completed with its last answer missing.
+			status = "interrupted"
 		}
 		a := pending[id]
 		a.Known = known

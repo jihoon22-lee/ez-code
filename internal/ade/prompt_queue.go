@@ -492,6 +492,13 @@ func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provid
 		_, _ = db.Exec("UPDATE prompt_queue SET state='blocked',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
 		s.queueUnavailable.Delete(queueStall(q.ID))
 		s.note("warn", "queue.blocked", diagEvent{Session: q.Session, Message: "Native가 받을 수 없는 프롬프트라 대기열에서 멈췄습니다."})
+	case errors.Is(err, errDispatchInFlight):
+		// A prompt sent directly took the session between the look above
+		// and the dispatch. Nothing was stored or sent for this row, and
+		// that is no failure of its own: it waits for that turn like any
+		// other row behind a run.
+		_, _ = db.Exec("UPDATE prompt_queue SET state='waiting',revision=revision+1 WHERE id=? AND state='sending'", q.ID)
+		time.AfterFunc(queueRetryDelay, s.notifyQueue)
 	case err != nil:
 		s.releaseQueueClaim(ctx, db, q)
 	default:

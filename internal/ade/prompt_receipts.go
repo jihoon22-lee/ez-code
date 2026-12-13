@@ -32,6 +32,15 @@ type promptReceipt struct {
 
 var errSteerIdle = errors.New("실행이 끝났습니다. 일반 메시지로 보내세요.")
 var errPromptConflict = errors.New("다른 세션 또는 메시지에 사용된 전송 ID입니다.")
+
+// errSessionRunning refuses a plain prompt sent to a session whose run is
+// under way. Native places such a prompt inside that turn; ez-code's ways to
+// say something during a run are the queue and an immediate instruction.
+var errSessionRunning = errors.New("세션이 실행 중입니다. 대기열에 넣거나 즉시 전달로 보내세요.")
+
+// errDispatchInFlight refuses a prompt for an idle session that another
+// prompt is on its way to (see reserveDispatch).
+var errDispatchInFlight = errors.New("이 세션에 먼저 보낸 요청을 전달하는 중입니다. 실행이 시작된 뒤 다시 보내세요.")
 var (
 	errHandoffScope     = errors.New("Native scope could not be verified")
 	errHandoffRejected  = errors.New("Native rejected the request")
@@ -334,6 +343,22 @@ func (s *State) markSubmitting(key string) uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.markSubmittingLocked(key)
+}
+
+// reserveDispatch marks the session as having a prompt on its way, unless
+// one already is and its turn has not started. Native folds a prompt that
+// arrives before the previous one's turn began into that turn, so the two
+// senders that can both find a session idle, the queue and a direct send,
+// take this mark in one step instead of reading it and setting it later.
+// Once a run is under way the mark does not hold a prompt back: where that
+// one lands is Native's decision, as it was.
+func (s *State) reserveDispatch(key string) (turn uint64, free bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.submitting[key] && !executing(s.sessions[key].Status) {
+		return 0, false
+	}
+	return s.markSubmittingLocked(key), true
 }
 
 func (s *State) markSubmittingLocked(key string) uint64 {
@@ -710,7 +735,16 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		err = old.observe(ctx, db, p, row.Native)
 		return old, err
 	}
-	turn := s.markSubmitting(row.Key)
+	// The row is this request's own (a replay of the same ID returned
+	// above). If another prompt holds the session, nothing is sent and the
+	// row just written is taken back, so the same ID can be sent later.
+	turn, free := s.reserveDispatch(row.Key)
+	if !free {
+		if _, err := db.ExecContext(ctx, `DELETE FROM prompt_receipts WHERE request_id=? AND message_id=? AND status='uncertain'`, id, rec.Message); err != nil {
+			_ = rec.settle(ctx, db, "rejected")
+		}
+		return rec, errDispatchInFlight
+	}
 	if opt.Delivery != "steer" && !row.ReadOnlyReview {
 		s.recordTurnCheckpoint(ctx, row, rec.Message, text)
 	}

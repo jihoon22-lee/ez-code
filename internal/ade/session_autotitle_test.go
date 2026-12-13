@@ -260,3 +260,38 @@ func TestFirstPromptTitleFailureDoesNotFailThePrompt(t *testing.T) {
 		}
 	}
 }
+
+// A plain prompt that reaches a session whose run is under way is refused:
+// Native would fold it into that turn. The sender (a browser whose view was
+// a moment behind, or a script) chooses the queue or an immediate
+// instruction instead. The mirror of errSteerIdle.
+func TestAPlainPromptIsRefusedWhileTheSessionRuns(t *testing.T) {
+	f := newTitleFixture(t)
+	f.s.mu.Lock()
+	row := f.s.sessions[f.row.Key]
+	row.Status = "running"
+	f.s.sessions[row.Key] = row
+	f.s.mu.Unlock()
+	id := token()[:32]
+	w := f.prompt(obj{"text": "두 번째 요청", "requestId": id})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errSessionRunning.Error()) {
+		t.Fatalf("plain prompt during a run: %d %s", w.Code, w.Body)
+	}
+	f.native.mu.Lock()
+	sent := len(f.native.messages)
+	f.native.mu.Unlock()
+	if sent != 0 {
+		t.Fatalf("Native received %d prompts", sent)
+	}
+	var stored int
+	if err := f.s.registry.db.QueryRow("SELECT count(*) FROM prompt_receipts WHERE request_id=?", id).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("receipts stored for the refused prompt: %d %v", stored, err)
+	}
+	row.Status = "succeeded"
+	f.s.mu.Lock()
+	f.s.sessions[row.Key] = row
+	f.s.mu.Unlock()
+	if w := f.prompt(obj{"text": "두 번째 요청", "requestId": id}); w.Code != http.StatusAccepted {
+		t.Fatalf("the same prompt once the run ended: %d %s", w.Code, w.Body)
+	}
+}

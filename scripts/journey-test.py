@@ -649,7 +649,9 @@ def step_m(journeys, model):
         j["restart_prompt"] = j["prompts"].text("slow", cap=60)
         prompt(key, j["restart_prompt"])
         wait_running(key, known)
-        j["restart_queued"] = j["prompts"].text("plain")
+        # Slow under the test model, so that after the restart its run is
+        # still under way when the next prompt arrives (after_restart).
+        j["restart_queued"] = j["prompts"].text("plain" if REAL else "slow", cap=6)
         qid = queue_add(j["ident"], key, j["project"], j["ws"], j["restart_queued"])
         queue = api(session_path(key) + "/queue")
         assert [(q["id"], q["state"]) for q in queue] == [(qid, "waiting")], [(q["id"], q["state"]) for q in queue]
@@ -678,14 +680,13 @@ def after_restart(j, before, old, model):
     # previous epoch is reported "unknown" by design (execution.go advance).
     cut = wait_until(lambda: next((r for r in runs(key) if r["id"] not in known and r["status"] in TERMINAL + ("unknown",)), None),
                      timeout=90 * SLOW, message="the run cut by the restart did not end")
-    cut_row = session_row(key)["status"]
-    # What the code does today, recorded so a change shows up here: the
-    # Daemon cannot tell how the cut run ended and says "unknown"
-    # (execution.go:78-95, source provider.epoch), while the session row
-    # shows a finished status (the one before the cut run), not that its
-    # last answer was cut.
+    # The Daemon cannot tell how the cut run ended and says "unknown"
+    # (execution.go advance, source provider.epoch). Native's outcome for the
+    # session is still that of the run before it, so the row says the last
+    # answer was interrupted instead of repeating that outcome.
     assert (cut["status"], cut.get("source")) == ("unknown", "provider.epoch"), (cut["status"], cut.get("source"))
-    assert cut_row in ("succeeded", "idle"), cut_row
+    cut_row = wait_until(lambda: (r := session_row(key)["status"]) == "interrupted" and r, timeout=30 * SLOW,
+                         message=f"the session whose answer was cut reads {session_row(key)['status']}, not interrupted")
     # The prompt queued behind it survives the restart, stopped: a new
     # Daemon generation does not send it by itself (prompt_queue.go
     # sendQueueItem); the composer offers 다시 보내기, which is "resume".
@@ -705,20 +706,31 @@ def after_restart(j, before, old, model):
     queued = wait_until(lambda: (r := api(session_path(key) + f"/prompt-receipts/{qid}"))["status"] != "uncertain" and r,
                         timeout=60 * SLOW, message="the queued prompt's receipt did not settle")
     assert queued["status"] == "accepted", queued["status"]
-    # Its run is waited for before the next prompt: a prompt sent while the
-    # resumed one is being dispatched is answered in the same Native turn
-    # (both user messages, one answer), which the queue does not prevent
-    # (prompt_queue.go sendQueueItem, "a direct send ... is still possible").
+    # A plain prompt sent while the resumed one is on its way or running is
+    # refused: Native would answer both in one turn (two user messages, one
+    # answer). The sender queues it, sends an immediate instruction, or sends
+    # it again once the run has ended, which is what happens here.
+    follow = j["prompts"].text("plain")
+    if not REAL:
+        wait_until(lambda: session_row(key)["status"] in ("running", "busy"), timeout=60 * SLOW,
+                   message="the resumed prompt's run did not start")
+        busy = daemon_request(session_path(key) + "/prompt", {"text": follow, "requestID": secrets.token_hex(16)})
+        assert busy[0] == 409 and "실행 중" in busy[1].decode(), busy
+        assert model.turn_count(j["ident"], follow) == 0, "the refused prompt reached the model"
     resumed = wait_run_end(key, known | {cut["id"]}, 90)
     assert resumed["status"] == "succeeded", resumed
+    assert session_row(key)["status"] != "interrupted", "the row still reads interrupted after a later run"
     if not REAL:
         count = model.turn_count(j["ident"], j["restart_queued"])
         assert count == 1, f"the prompt queued across the restart reached the model {count} times"
-    run, _ = turn(key, j["prompts"].text("plain"))
+    run, _ = turn(key, follow)
     assert run["status"] == "succeeded", run
+    if not REAL:
+        assert model.turn_count(j["ident"], follow) == 1, "the prompt sent after the run did not get a turn of its own"
     log(j["version"], "m", f"Daemon restart mid-answer: session and {len(after)} messages restored, the cut run ended "
         f"{cut['status']} (session row then {cut_row}), the queued prompt was kept stopped, then resumed and sent once (receipt accepted), "
-        "Provider back with a new PID, a new prompt succeeded")
+        f"{'a plain prompt during its run was refused (409), ' if not REAL else ''}"
+        "Provider back with a new PID, the prompt sent after it got its own turn")
 
 
 # ---------------------------------------------------------------- browser
