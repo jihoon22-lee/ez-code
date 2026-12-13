@@ -1,0 +1,39 @@
+package ade
+
+import "net/http"
+
+// errorCodeHeader names, beside the Korean sentence of a refusal, which
+// refusal it is, so a client can tell them apart without reading the
+// sentence. The status and the plain-text body stay what they always were:
+// a client that does not read the header shows the body as before, and a
+// Daemon without the error-codes-v1 feature sends no header at all.
+const errorCodeHeader = "Ez-Error"
+
+// The codes a refusal carries in Ez-Error. Each is sent only where its
+// sentence says.
+const (
+	// A plain prompt for a session whose run is under way (errSessionRunning,
+	// 409): Native would fold it into that turn.
+	codeSessionRunning = "session-running"
+	// A prompt for an idle session while another prompt to it is still being
+	// handed to Native (errDispatchInFlight, 409).
+	codePromptInFlight = "prompt-in-flight"
+	// A terminal asked to start in a folder of the workspace that does not
+	// exist (404).
+	codeTerminalDirectoryMissing = "terminal-directory-missing"
+	// A terminal asked to start in a folder that is not one inside the
+	// workspace (400).
+	codeTerminalDirectoryInvalid = "terminal-directory-invalid"
+	// A change refused because an update holds the Daemon (503).
+	codeUpdateHeld = "update-held"
+	// A change refused because the activity watermark it is counted in could
+	// not be written to the store (503).
+	codeStoreUnavailable = "store-unavailable"
+)
+
+// refuseWithCode answers a refusal with its code and then, unchanged, its
+// sentence and status.
+func refuseWithCode(w http.ResponseWriter, code, message string, status int) {
+	w.Header().Set(errorCodeHeader, code)
+	http.Error(w, message, status)
+}

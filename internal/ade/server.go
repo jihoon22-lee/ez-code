@@ -890,7 +890,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			// A repeat of a prompt that already has a receipt is answered
 			// from it: the run in the way may be that prompt's own.
 			if running && !s.promptSeen(ctx, p, row, in.RequestID) {
-				http.Error(w, errSessionRunning.Error(), 409)
+				refuseWithCode(w, codeSessionRunning, errSessionRunning.Error(), 409)
 				return
 			}
 			untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
@@ -903,7 +903,11 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 				http.Error(w, err.Error(), 400)
 				return
 			}
-			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) || errors.Is(err, errDispatchInFlight) {
+			if errors.Is(err, errDispatchInFlight) {
+				refuseWithCode(w, codePromptInFlight, err.Error(), 409)
+				return
+			}
+			if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
 				http.Error(w, err.Error(), 409)
 				return
 			}
@@ -917,6 +921,14 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
 			writeJSON(w, rec)
+			return
+		}
+		// A client older than receipts sends no request ID and so cannot
+		// steer (a delivery needs one): during a run its prompt is refused
+		// like any plain prompt, rather than folded into the running turn.
+		if running {
+			s.mu.Unlock()
+			refuseWithCode(w, codeSessionRunning, errSessionRunning.Error(), 409)
 			return
 		}
 		turn := s.markSubmittingLocked(row.Key)
