@@ -254,10 +254,25 @@ def held_sessions(cases):
                      f"/api/providers/{quote(item['ident'], safe='')}/skills/none?workspace={item['project']['workspaces'][0]['id']}"):
             status, code, sentence = refused(path, None, method="GET")
             assert (status, code) == (409, "project-untrusted"), (path, status, code, sentence)
+        # An import names its own pair of session and folder. Paired with a
+        # folder that has the answer, this session is asked for by ID on a
+        # Provider scoped to that folder: the one request of the Daemon's
+        # about a session whose folder its caller chose.
+        paired = ROOT / "workspaces" / f"paired-{item['version']}"
+        paired.mkdir()
+        assert api("/api/projects", {"directory": str(paired), "trust": True})["configTrusted"] is True
+        epoch = api("/api/import?provider=" + quote(item["ident"], safe=""))["epoch"]
+        status, code, sentence = refused("/api/import", {
+            "provider": item["ident"], "epoch": epoch,
+            "items": [{"native": item["key"].split("~", 1)[1], "directory": str(paired)}]})
+        # Refused by what the Provider answered (the session is not in that
+        # folder), not before the Provider was asked.
+        assert status == 409 and code is None and "선택한 세션 또는 폴더가 변경" in sentence, (status, code, sentence)
+        nothing_ran([item], 8, "after an import that paired its session with a folder that has the answer")
     nothing_ran(held, REFRESH_CYCLE, "with a session in it, through a full refresh cycle")
     print("config trust: sessions made while their Provider skipped project config, then the Provider reads it: "
           f"every GET route of the Daemon ({len(reads)} requests) for the session and its workspace, a prompt, "
-          "a full refresh cycle: nothing ran", flush=True)
+          "an import pairing the session with a trusted folder, a full refresh cycle: nothing ran", flush=True)
     return held
 
 
