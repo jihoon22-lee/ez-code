@@ -46,6 +46,8 @@ import { LeftSidebar } from "../LeftSidebar";
 import { DiagnosticsView } from "./DiagnosticsView";
 import telemetrySource from "../../lib/diagnostics-fixture/telemetry.json?raw";
 import { EXPORT_DESCRIPTION, EXPORT_DESCRIPTION_V1 } from "./TelemetrySection";
+import { STORE_DAMAGED_ADVICE, STORE_REFUSED_ADVICE, StoreSectionView } from "./StoreSection";
+import type { StoreStatus } from "../../lib/diagnostics";
 import { diagnosticsLoader, telemetrySettingsLoader } from "./use-diagnostics";
 
 const sample = JSON.parse(diagnosticsSource) as Diagnostics;
@@ -268,6 +270,111 @@ describe("DiagnosticsView with the recorded sample", () => {
     const summary = region(render(BOTH), "상태 요약");
     expect(summary).toContain("사용량 기록을 읽지 못한 세션이 3개 있습니다.");
     expect(summary).toContain("대기열 읽지 못함");
+  });
+});
+
+describe("the 저장소 section", () => {
+  const STORE = [...BOTH, "store-status-v1"];
+  const T = sample.generatedAt!;
+  const backup = { name: "projects-20261213T081500Z.sqlite", at: T - 120_000, size: 81_920 };
+  const healthy: StoreStatus = {
+    size: 4 * 1024 * 1024,
+    walSize: 32 * 1024,
+    free: 48 * 1024 ** 3,
+    integrity: { state: "ok", checkedAt: T - 60_000 },
+    backups: [backup],
+    backupKeep: 3,
+  };
+  const withStore = (store: StoreStatus | undefined) => load({ ...sample, store });
+  const view = (store: StoreStatus, making = false, error = "") =>
+    renderToStaticMarkup(<StoreSectionView store={store} now={T} making={making} error={error} onMake={() => {}} />);
+
+  it("is not shown when the answer has no store, or the Daemon lacks store-status-v1", async () => {
+    await withStore(undefined);
+    expect(render(STORE)).not.toContain('aria-label="저장소"');
+    await withStore(healthy);
+    expect(render(BOTH)).not.toContain('aria-label="저장소"');
+    expect(render(STORE)).toContain('aria-label="저장소"');
+  });
+
+  it("shows the sizes, a clean check with its time, and the backups with download links", async () => {
+    await withStore(healthy);
+    const html = render(STORE);
+    const store = region(html, "저장소");
+    expect(store).toContain("파일 크기 4MB");
+    expect(store).toContain("WAL 크기 32KB");
+    expect(store).toContain("디스크 여유 공간 48GB");
+    expect(store).toContain("무결성 이상 없음 · 1분 전 검사");
+    expect(store).toContain("2분 전 · 80KB");
+    expect(store).toContain(backup.name);
+    expect(store).toContain("최근 3개를 보관하고 더 오래된 백업은 지웁니다. 위치: &lt;운영 루트&gt;/store-backups");
+    expect(html).toContain(`href="/api/diagnostics/store/backups/${backup.name}" download="${backup.name}"`);
+    expect(html).toMatch(/<button[^>]*>백업 만들기<\/button>/);
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>백업 만들기/);
+    expect(store).not.toContain(STORE_DAMAGED_ADVICE);
+    expect(store).not.toContain("마지막으로 거부된 기록");
+  });
+
+  it("says when the check is running or has not run yet, and when there is no backup", () => {
+    const checking = region(view({ ...healthy, integrity: { state: "checking" }, backups: [] }), "저장소");
+    expect(checking).toContain("무결성 검사 중");
+    expect(checking).toContain("아직 만든 백업이 없습니다.");
+    expect(region(view({ ...healthy, integrity: { state: "" } }), "저장소")).toContain("무결성 아직 검사하지 않음");
+  });
+
+  it("marks a damaged or unreadable file and says what recovery starts from", () => {
+    const html = view({ ...healthy, integrity: { state: "damaged", checkedAt: T - 60_000, findings: 7 } });
+    const store = region(html, "저장소");
+    expect(store).toContain("문제 있음");
+    expect(store).toContain("무결성 손상됨");
+    expect(store).toContain("검사에서 나온 문제 7건");
+    expect(html).toMatch(new RegExp(`role="alert"[^>]*>저장소 파일 검사에서 문제가 나왔습니다\\. ${STORE_DAMAGED_ADVICE.replace(/[.]/g, "\\.")}`));
+    const unreadable = region(view({ ...healthy, integrity: { state: "unreadable" } }), "저장소");
+    expect(unreadable).toContain("무결성 읽지 못함");
+    expect(unreadable).toContain(STORE_DAMAGED_ADVICE);
+  });
+
+  it("shows the last refused write with its kind, its time and what still goes through", () => {
+    const store = region(view({ ...healthy, writeRefused: { at: T - 30_000, kind: "full" } }), "저장소");
+    expect(store).toContain("마지막으로 거부된 기록: 디스크 공간 부족 30초 전");
+    expect(store).toContain(STORE_REFUSED_ADVICE);
+    expect(region(view({ ...healthy, writeRefused: { at: T, kind: "readonly" } }), "저장소")).toContain("거부된 기록: 읽기 전용");
+  });
+
+  it("disables the button while a backup is being made and shows the Daemon's sentence when it fails", () => {
+    expect(view(healthy, true)).toMatch(/<button[^>]*disabled=""[^>]*>백업 만드는 중…<\/button>/);
+    const failed = view(healthy, false, "다른 백업을 만드는 중입니다.");
+    expect(failed).toMatch(/role="alert"[^>]*>다른 백업을 만드는 중입니다\.</);
+  });
+
+  it("lists a new backup after the answer is read again", async () => {
+    const made = { name: "projects-20261213T082000Z.sqlite", at: T, size: 90_000 };
+    await withStore({ ...healthy, backups: [made, backup] });
+    const html = render(STORE);
+    expect(html.indexOf(made.name)).toBeLessThan(html.indexOf(backup.name));
+    expect(html.match(/>.{0,40}다운로드<\/a>/g)).toHaveLength(2);
+  });
+});
+
+describe("the Provider's distribution line", () => {
+  const verified = { verified: true, pinned: true, pins: ["2.2.5", "2.4.3", "2.5.1"], treatAs: "", applied: "2.4.3" };
+  const custom = { verified: false, pinned: true, pins: ["2.2.5", "2.4.3", "2.5.1"], treatAs: "", applied: "", compared: "2.2.5", missing: [] };
+
+  it("words each Provider's binary as the Provider manager does", async () => {
+    const [first, second] = sample.providers!;
+    await load({ ...sample, providers: [{ ...first, distribution: verified }, { ...second, distribution: custom }] });
+    const html = render(BOTH);
+    const providers = region(html, "Provider");
+    expect(providers).toContain("공식 2.4.3");
+    expect(providers).toContain("공식 파일 아님");
+    expect(html).toContain('title="확인한 버전의 공식 배포 파일입니다."');
+  });
+
+  it("says nothing for a Daemon that does not report it", async () => {
+    await load();
+    const providers = region(render(BOTH), "Provider");
+    expect(providers).not.toContain("공식");
+    expect(providers).not.toContain("배포 확인");
   });
 });
 

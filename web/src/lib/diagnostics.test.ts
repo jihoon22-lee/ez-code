@@ -11,18 +11,21 @@ import {
   headersToReenter,
   levelLabel,
   lifecycleLabel,
+  makeStoreBackup,
   queueCounts,
   roleLabel,
   sameCollector,
   fetchTelemetrySettings,
   saveTelemetry,
   sessionCounts,
+  storeBackupURL,
   supervisorNote,
   telemetryChanged,
   telemetryForm,
   telemetryUpdate,
   timeAgo,
   timeUntil,
+  writeRefusedLabel,
   type DiagnosticsEvent,
   type Diagnostics,
   type TelemetryForm,
@@ -44,6 +47,46 @@ function stubFetch(answer: () => Response) {
 }
 
 const json = (status: number, body: string) => new Response(body, { status, headers: { "content-type": "application/json" } });
+
+describe("the store backup requests", () => {
+  const plain = (status: number, body: string) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
+
+  it("POSTs to /api/diagnostics/store/backups and returns the new backup", async () => {
+    const made = { name: "projects-20261213T081500Z.sqlite", at: 1796912499000, size: 81920 };
+    const fetch = stubFetch(() => json(200, JSON.stringify(made)));
+    await expect(makeStoreBackup()).resolves.toEqual({ ok: true, backup: made });
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("/api/diagnostics/store/backups");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+  });
+
+  it("returns the Daemon's own sentence when it refuses or fails", async () => {
+    stubFetch(() => plain(409, "다른 백업을 만드는 중입니다.\n"));
+    await expect(makeStoreBackup()).resolves.toEqual({ ok: false, error: "다른 백업을 만드는 중입니다." });
+    stubFetch(() => plain(500, "저장소 백업을 만들지 못했습니다. 디스크 여유 공간과 저장소 상태를 확인하세요.\n"));
+    await expect(makeStoreBackup()).resolves.toEqual({
+      ok: false,
+      error: "저장소 백업을 만들지 못했습니다. 디스크 여유 공간과 저장소 상태를 확인하세요.",
+    });
+  });
+
+  it("links each backup by its name", () => {
+    expect(storeBackupURL("projects-20261213T081500Z.sqlite")).toBe("/api/diagnostics/store/backups/projects-20261213T081500Z.sqlite");
+  });
+
+  it("names each kind of refused write", () => {
+    expect(["full", "readonly", "busy", "io", "corrupt", "timeout", "other"].map((k) => writeRefusedLabel(k))).toEqual([
+      "디스크 공간 부족",
+      "읽기 전용",
+      "잠김",
+      "입출력 오류",
+      "손상",
+      "시간 초과",
+      "기타",
+    ]);
+  });
+});
 
 describe("the diagnostics API", () => {
   it("reads GET /api/diagnostics with the session cookie", async () => {
