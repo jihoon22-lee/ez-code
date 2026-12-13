@@ -127,11 +127,18 @@ run_stack() (
     exit
   fi
   if [[ $test == trust ]]; then
-    # Like the journey: a root without providers.json, the pinned binaries
-    # registered --external by the harness, and no test model control, so
-    # that each Provider reads project config as an operator's does.
+    # The pinned binaries registered --external by the harness, as in the
+    # journey, beside the managed Providers of the same versions, and no test
+    # model control, so that each Provider reads project config as an
+    # operator's does. (The managed ones have no model: nothing is asked of
+    # them but what the Daemon asks about a registered folder.)
     EZ_CODE_INSTANCE_ROOT=$(mktemp -d "$suite/trust-root.XXXXXX")
     ln -s "$suite/build" "$EZ_CODE_INSTANCE_ROOT/build"
+    mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"
+    for version in "${versions[@]}"; do
+      ln -s "$suite/runtimes/opencode-$version" "$EZ_CODE_INSTANCE_ROOT/runtimes/opencode-$version"
+    done
+    env -u EZ_CODE_TEST_MODEL_CONTROL ./scripts/setup-dev-providers.py --providers triple-v2
     env -u EZ_CODE_TEST_MODEL_CONTROL python3 scripts/config-trust-test.py "$suite/runtimes/opencode-v2.2.5/opencode" "$suite/runtimes/opencode-v2.4.3/opencode" "$suite/runtimes/opencode-v2.5.1/opencode"
     exit
   fi

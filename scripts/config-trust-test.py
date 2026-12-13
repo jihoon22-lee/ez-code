@@ -19,6 +19,13 @@ appears when its command runs, and after the user accepts the repository's
 config its markers appear too, so their absence before was the refusal and
 not a fixture that never fires.
 
+The last part is about leaving. A serve keeps what it read of a folder, and
+a reload that names no location runs the config of every folder it holds, so
+the Daemon has a Provider it manages drop the folders it would not ask
+about. The root therefore also has the managed Providers of the three pinned
+versions (test-stack sets them up): the Daemon writes skills only for those,
+and saving a skill is what makes it send that reload.
+
 The browser half (web/tests/project-trust-live.pw.ts) registers two more such
 repositories through the dialog, one answered there and one answered later
 from the new-session screen, and opens a third that stays unanswered and a
@@ -26,6 +33,7 @@ session that is older than the question, on desktop and on a phone. With EZ_TRUS
 there.
 """
 
+import base64
 import http.client
 import importlib.util
 import json
@@ -42,7 +50,8 @@ SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 import journey_model  # noqa: E402
-from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until  # noqa: E402
+from provider_registry import TARGETS  # noqa: E402
+from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until, wait_update_ready  # noqa: E402
 from instance import daemon_json as api  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("journey", SCRIPTS / "journey-test.py")
@@ -57,6 +66,8 @@ REFRESH_CYCLE = 30
 # Repository mechanisms that ran within 3 s of the first scoped request on
 # all three pinned binaries (ROADMAP, v0.9.0 trust boundary).
 MECHANISMS = ("plugin_folder", "plugin_file", "plugin_named", "mcp_root", "mcp_dot")
+# The Providers ez-code manages, by the version each runs.
+MANAGED = {version: ident for ident, _, version in TARGETS.values()}
 
 
 def marker(version, name):
@@ -121,6 +132,41 @@ def register_provider(binary, version, model):
                     "--executable", binary, "--native-version", version, "--protocol", "v2",
                     "--config", path, "--startup", "auto"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
     return ident
+
+
+def native(ident, method, path):
+    """One request sent straight to a Provider's serve, to see what it holds."""
+    row = J.provider_row(ident)
+    process = Path("/proc") / str(row["pid"])
+    args = (process / "cmdline").read_bytes().split(b"\0")
+    assert b"serve" in args and args[args.index(b"--hostname") + 1] == b"127.0.0.1", args
+    environment = dict(entry.split(b"=", 1) for entry in (process / "environ").read_bytes().split(b"\0") if b"=" in entry)
+    credential = base64.b64encode(b"opencode:" + environment[b"OPENCODE_PASSWORD"]).decode()
+    connection = http.client.HTTPConnection("127.0.0.1", int(args[args.index(b"--port") + 1]), timeout=20)
+    try:
+        connection.request(method, path, headers={"Authorization": "Basic " + credential})
+        with connection.getresponse() as response:
+            return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def loaded(ident):
+    """The folders a Provider's serve has loaded."""
+    status, body = native(ident, "GET", "/api/debug/location")
+    assert status == 200, (ident, status, body[:200])
+    return [row["directory"] for row in json.loads(body)]
+
+
+def save_skill(ident):
+    """Save a skill for a managed Provider: the Daemon then reloads it without naming a location."""
+    path = f"/api/providers/{quote(ident, safe='')}/skills/ez-trust-skill"
+    body = {"description": "A skill saved by the trust suite", "content": "# Trust\n", "create": True}
+    status, data = daemon_request(path, body, method="PUT", timeout=60)
+    if status == 409 and json.loads(data).get("confirmation"):
+        # Asked first when it cannot tell that nothing waits for an answer.
+        status, data = daemon_request(path, dict(body, confirmation=json.loads(data)["confirmation"]), method="PUT", timeout=60)
+    assert status == 200 and json.loads(data)["apply"]["state"] == "live", (ident, status, data[:300])
 
 
 def refused(path, body, method="POST"):
@@ -254,10 +300,9 @@ def held_sessions(cases):
                      f"/api/providers/{quote(item['ident'], safe='')}/skills/none?workspace={item['project']['workspaces'][0]['id']}"):
             status, code, sentence = refused(path, None, method="GET")
             assert (status, code) == (409, "project-untrusted"), (path, status, code, sentence)
-        # An import names its own pair of session and folder. Paired with a
-        # folder that has the answer, this session is asked for by ID on a
-        # Provider scoped to that folder: the one request of the Daemon's
-        # about a session whose folder its caller chose.
+        # An import names its own pair of session and folder, and the
+        # session is asked for by its ID on a Provider scoped to that folder.
+        # The Daemon has a row for this one and refuses before it asks.
         paired = ROOT / "workspaces" / f"paired-{item['version']}"
         paired.mkdir()
         assert api("/api/projects", {"directory": str(paired), "trust": True})["configTrusted"] is True
@@ -265,9 +310,7 @@ def held_sessions(cases):
         status, code, sentence = refused("/api/import", {
             "provider": item["ident"], "epoch": epoch,
             "items": [{"native": item["key"].split("~", 1)[1], "directory": str(paired)}]})
-        # Refused by what the Provider answered (the session is not in that
-        # folder), not before the Provider was asked.
-        assert status == 409 and code is None and "선택한 세션 또는 폴더가 변경" in sentence, (status, code, sentence)
+        assert (status, code) == (409, "project-untrusted"), (status, code, sentence)
         nothing_ran([item], 8, "after an import that paired its session with a folder that has the answer")
     nothing_ran(held, REFRESH_CYCLE, "with a session in it, through a full refresh cycle")
     print("config trust: sessions made while their Provider skipped project config, then the Provider reads it: "
@@ -288,7 +331,8 @@ def project_row(case):
 def main():
     if not ISOLATED:
         raise SystemExit("Run in a fresh isolated instance: EZ_CODE_INSTANCE_ROOT=$(mktemp -d)")
-    assert not (ROOT / "providers.json").exists(), "the check starts from a root without providers.json"
+    registered = {row["id"] for row in json.loads((ROOT / "providers.json").read_text())}
+    assert registered == set(MANAGED.values()), f"the check starts from the managed Providers of the pinned versions: {registered}"
     assert os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") is None, "run without the test model control"
     binaries = [Path(b).resolve(strict=True) for b in sys.argv[1:]]
     if not binaries:
@@ -308,6 +352,11 @@ def main():
         try:
             subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
             assert "project-trust-v1" in api("/ipc")["features"]
+            managed = [MANAGED[case["version"]] for case in cases]
+            for ident in managed:
+                row = wait_until(lambda: (p := J.provider_row(ident)) and p["lifecycle"] == "running" and all(p["health"].values()) and p,
+                                 timeout=120, message=f"{ident} did not start")
+                assert row["enableProjectConfig"] is True, f"{ident} does not read project config"
             for case in cases:
                 row = J.ready(case["ident"], "fixture/local")
                 assert row["enableProjectConfig"] is True, f"{case['ident']} does not read project config: the check would show nothing"
@@ -389,6 +438,47 @@ def main():
                 assert not ran(item), f"{item['version']}: the repository of the older session ran {ran(item)}"
             assert project_row(unanswered)["configTrusted"] is False
             print("config trust: accepted, every mechanism of the same repositories ran (control)", flush=True)
+
+            # Trust ends by leaving. From here only the managed Providers
+            # read project config, and each holds the repositories that ran.
+            # One more repository stays trusted: it shows what a reload runs.
+            stays = {"version": "stays", "workspace": repository("stays")}
+            api("/api/projects", {"directory": str(stays["workspace"]), "trust": True})
+            wait_until(lambda: ran(stays) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
+                       message=f"the repository that stays trusted ran only {ran(stays)}")
+            for case in cases:
+                reads_project_config(case, False)
+            for case in cases:
+                for ident in managed:
+                    wait_until(lambda: str(case["workspace"]) in loaded(ident), timeout=REFRESH_CYCLE + 30,
+                               message=f"{ident} does not hold {case['workspace'].name}: leaving it would show nothing")
+                wait_update_ready(60, f"{case['version']}: not idle before its Project is left")
+                status, body = daemon_request(f"/api/projects/{case['project']['id']}", method="DELETE")
+                assert 200 <= status < 300, (status, body)
+                for ident in managed:
+                    assert str(case["workspace"]) not in loaded(ident), f"{ident} still holds {case['workspace'].name} after it was left"
+            # What leaving asked of the Providers has settled before the
+            # markers are cleared.
+            time.sleep(4)
+            for case in cases:
+                for name in MECHANISMS:
+                    marker(case["version"], name).unlink(missing_ok=True)
+                case["project"] = api("/api/projects", {"directory": str(case["workspace"])})
+                assert case["project"]["configTrusted"] is False, case["project"]
+            for ident in managed:
+                for name in MECHANISMS:
+                    marker("stays", name).unlink(missing_ok=True)
+                save_skill(ident)
+                # The reload ran the config of the folder that is still held:
+                # a left one would have run the same way.
+                wait_until(lambda: ran(stays) == sorted(MECHANISMS), timeout=30,
+                           message=f"{ident}: the reload ran only {ran(stays)} of the repository it holds: "
+                                   "the fixture does not show what dropping a folder holds back")
+                nothing_ran(cases, 6, f"after it was left, registered again unanswered and {ident} was reloaded")
+            nothing_ran(cases, REFRESH_CYCLE, "after it was left and registered again unanswered, through a full refresh cycle")
+            print("config trust: left, the managed Providers dropped the folder; registered again without the answer, "
+                  "a skill saved and each Provider reloaded: the repository that stays trusted ran again, the left ones did not",
+                  flush=True)
             failed = False
         finally:
             if failed and (ROOT / "daemon.log").exists():
