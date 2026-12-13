@@ -223,7 +223,7 @@ def registry():
 def treated(provider):
     """The pinned version a Provider's registration says it is treated as."""
     rows = json.loads((ROOT / "providers.json").read_text())
-    return next(row for row in rows if row["id"] == provider).get("treatAs")
+    return next(row for row in rows if row["ID"] == provider).get("treatAs")
 
 
 def status(control):
