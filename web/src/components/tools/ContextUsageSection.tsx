@@ -143,22 +143,24 @@ function UsageBody({ usage }: { usage: ContextUsage }) {
         </p>
       )}
       {parts.length > 0 && (
-        <ul aria-label={T.parts} className="space-y-1 border-t border-border pt-2 text-[11.5px]">
-          <li className="flex items-center justify-between gap-2 text-[11px] text-faint">
+        <div className="space-y-1 border-t border-border pt-2 text-[11.5px]">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-faint">
             <span>{T.parts}</span>
             <span className="tabular-nums" title={`${formatExact(usage.estimatedTotal)} 토큰`}>
               {T.estimated} {formatCompact(usage.estimatedTotal)}
             </span>
-          </li>
-          {parts.map((b) => (
-            <li key={b.id} className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-dim">{b.label}</span>
-              <span className="shrink-0 tabular-nums text-text" title={`${formatExact(b.tokens)} 토큰 · ${b.count.toLocaleString("ko-KR")}개`}>
-                {formatCompact(b.tokens)} <span className="text-faint">· {percentLabel(b.share)}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
+          </div>
+          <ul aria-label={T.parts} className="space-y-1">
+            {parts.map((b) => (
+              <li key={b.id} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-dim">{b.label}</span>
+                <span className="shrink-0 tabular-nums text-text" title={`${formatExact(b.tokens)} 토큰 · ${b.count.toLocaleString("ko-KR")}개`}>
+                  {formatCompact(b.tokens)} <span className="text-faint">· {percentLabel(b.share)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </>
   );
