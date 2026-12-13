@@ -4,7 +4,11 @@
 // edits it made since its last save, and a save applies only those to what is
 // stored at that moment.
 
-export const DRAFT_LIMIT = 40;
+// The drafts are shared with the user's other devices through the Daemon
+// (lib/shared-sync.ts), so one browser can hold the drafts of every device.
+// Over the limit the drafts edited longest ago leave this browser; the
+// Daemon and the other devices still hold them.
+export const DRAFT_LIMIT = 200;
 
 /** Edits of one tab since its last save, oldest first: text, or null for cleared. */
 export type DraftChanges = ReadonlyMap<string, string | null>;
@@ -42,6 +46,15 @@ export function applyDraftChanges(
   const keys = Object.keys(next);
   for (const old of keys.slice(0, Math.max(0, keys.length - limit))) delete next[old];
   return next;
+}
+
+/**
+ * The drafts with values taken over from the Daemon applied (null removes
+ * one). No other draft is touched, whatever the limit: a draft that arrives
+ * must not push out one that was typed here.
+ */
+export function adoptDraftValues(held: Record<string, string>, values: DraftChanges): Record<string, string> {
+  return applyDraftChanges(held, values, Number.POSITIVE_INFINITY);
 }
 
 export function sameDrafts(a: Record<string, string>, b: Record<string, string>): boolean {

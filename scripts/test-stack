@@ -205,7 +205,7 @@ run_stack() (
       native_events recovery-restarted
       ;;
     experience)
-      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts transcript-follow-live.pw.ts input-preservation-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_EXPERIENCE_TEST=1 pnpm -C web exec playwright test conversation-tools-live.pw.ts conversation-rendering-live.pw.ts transcript-follow-live.pw.ts input-preservation-live.pw.ts shared-state-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
       # Safari reports an IME's Enter differently from Chromium, so what the
       # user typed is checked on WebKit as well. Only a developer machine
       # without WebKit may leave it out, and has to say so.

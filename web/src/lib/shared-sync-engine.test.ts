@@ -2,7 +2,14 @@
 // device's user does, and what the other then holds.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { createSharedSync, DRAFT_UPLOAD_MS, UPLOAD_RETRY_MS, type SharedAnswer, type SharedSyncDeps } from "./shared-sync-engine";
+import {
+  createSharedSync,
+  DRAFT_UPLOAD_MS,
+  UNSENT_UPLOAD_MS,
+  UPLOAD_RETRY_MS,
+  type SharedAnswer,
+  type SharedSyncDeps,
+} from "./shared-sync-engine";
 
 /** The Daemon's side, by the rules of its routes: one growing revision, cleared values kept as rows. */
 function daemon() {
@@ -10,7 +17,7 @@ function daemon() {
   const drafts = new Map<string, { text: string; revision: number }>();
   const pins = new Map<string, { pinned: boolean; revision: number }>();
   const listeners = new Set<() => void>();
-  const state = { down: false as boolean | ApiError, writes: 0 };
+  const state = { down: false as boolean | ApiError, writes: 0, leaving: [] as boolean[] };
   const check = () => {
     if (state.down === true) throw new ApiError(0, "서버와 연결할 수 없습니다.");
     if (state.down) throw state.down;
@@ -58,16 +65,32 @@ function daemon() {
 
 type Daemon = ReturnType<typeof daemon>;
 
-/** One browser: its drafts and pins, its remembered books, and the sync that runs for it. */
-function device(server: Daemon, options: { enabled?: () => boolean; read?: () => Promise<SharedAnswer> } = {}) {
-  const drafts: Record<string, string> = {};
-  const pins: Record<string, boolean> = {};
-  let books: unknown = null;
+/** What the pages of one browser share: its storage. */
+function browser() {
+  return { drafts: {} as Record<string, string>, pins: {} as Record<string, boolean>, books: null as unknown };
+}
+
+/** One page of a browser: its drafts and pins, its remembered books, and the sync that runs for it. */
+function device(
+  server: Daemon,
+  options: {
+    enabled?: () => boolean;
+    read?: () => Promise<SharedAnswer>;
+    storage?: ReturnType<typeof browser>;
+    known?: (session: string) => boolean;
+    onAdopt?: () => void;
+  } = {},
+) {
+  const storage = options.storage ?? browser();
+  const { drafts, pins } = storage;
   const withheld = new Set<string>();
   const deps: SharedSyncDeps = {
     enabled: options.enabled ?? (() => true),
     read: options.read ?? (() => server.read()),
-    writeDraft: (session, text, ifAbsent) => server.writeDraft(session, text, ifAbsent),
+    writeDraft: (session, text, ifAbsent, leaving) => {
+      server.state.leaving.push(leaving);
+      return server.writeDraft(session, text, ifAbsent);
+    },
     writePin: (session, pinned, ifAbsent) => server.writePin(session, pinned, ifAbsent),
     drafts: () => drafts,
     pins: () => pins,
@@ -76,6 +99,7 @@ function device(server: Daemon, options: { enabled?: () => boolean; read?: () =>
         if (text) drafts[key] = text;
         else delete drafts[key];
       }
+      options.onAdopt?.();
     },
     adoptPins(changes) {
       for (const [key, on] of changes) {
@@ -84,9 +108,10 @@ function device(server: Daemon, options: { enabled?: () => boolean; read?: () =>
       }
     },
     withheld: (session) => withheld.has(session),
-    loadBooks: () => books,
+    known: options.known ?? (() => true),
+    loadBooks: () => storage.books,
     saveBooks: (next) => {
-      books = JSON.parse(JSON.stringify(next));
+      storage.books = JSON.parse(JSON.stringify(next));
     },
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
@@ -102,7 +127,7 @@ function device(server: Daemon, options: { enabled?: () => boolean; read?: () =>
     type(session: string, text: string) {
       if (text) drafts[session] = text;
       else delete drafts[session];
-      sync.edited("drafts", session);
+      sync.edited("drafts", session, text === "");
     },
     pin(session: string, on: boolean) {
       if (on) pins[session] = true;
@@ -143,7 +168,8 @@ describe("a draft on two devices", () => {
     await settle(DRAFT_UPLOAD_MS);
     expect(phone.drafts).toEqual({ "pv~a": "보낼 글" });
     phone.type("pv~a", ""); // sent from the phone: the composer is cleared
-    await settle(DRAFT_UPLOAD_MS);
+    // Without the pause typing gets: the desktop must not still offer the text for a second send.
+    await settle();
     expect(desk.drafts).toEqual({});
     expect(server.drafts.get("pv~a")?.text).toBe("");
   });
@@ -245,17 +271,32 @@ describe("a draft on two devices", () => {
     desk.sync.stop(); // the page went away before the pause was over
     expect(server.state.writes).toBe(0);
     await desk.sync.sync(); // the next load reads, and finds its own edit still unsent
-    await settle();
+    await settle(UNSENT_UPLOAD_MS);
     expect(server.drafts.get("pv~a")?.text).toBe("닫기 직전에 쓴 글");
   });
 
-  it("is sent at once when the page goes away", async () => {
+  it("is sent at once when the page goes away, as a request that may outlive it", async () => {
     const server = daemon();
     const desk = device(server);
+    desk.type("pv~b", "먼저 쓴 글");
+    await settle(DRAFT_UPLOAD_MS);
     desk.type("pv~a", "닫기 직전에 쓴 글");
     desk.sync.flush();
     await settle();
     expect(server.drafts.get("pv~a")?.text).toBe("닫기 직전에 쓴 글");
+    expect(server.state.leaving).toEqual([false, true]);
+  });
+
+  it("refused because the sign-in ran out stays unsent, and goes out after the next sync", async () => {
+    const server = daemon();
+    const desk = device(server);
+    server.state.down = new ApiError(401, "로그인이 필요합니다.");
+    desk.type("pv~a", "로그인이 끊긴 동안 쓴 글");
+    await settle(DRAFT_UPLOAD_MS + 120_000);
+    server.state.down = false;
+    await desk.sync.sync();
+    await settle(UNSENT_UPLOAD_MS);
+    expect(server.drafts.get("pv~a")?.text).toBe("로그인이 끊긴 동안 쓴 글");
   });
 });
 
@@ -293,13 +334,13 @@ describe("the first time a browser meets the Daemon's copy", () => {
     expect(server.state.writes).toBe(0);
     connected = true;
     await desk.sync.sync();
-    await settle();
+    await settle(UNSENT_UPLOAD_MS);
     expect(server.drafts.get("pv~a")?.text).toBe("기능이 없는 Daemon에서 쓴 글");
   });
 });
 
 describe("what does not leave the browser", () => {
-  it("a draft that is the text of a prompt whose delivery is unsettled, until the user changes it", async () => {
+  it("a draft that is the text of a prompt whose send failed, until the user changes it", async () => {
     const server = daemon();
     const desk = device(server);
     const phone = device(server);
@@ -314,11 +355,69 @@ describe("what does not leave the browser", () => {
     // The phone must not offer the same text for a second send under a new request.
     expect(phone.drafts).toEqual({});
     await desk.sync.sync();
+    await settle(UNSENT_UPLOAD_MS * 2);
     expect(desk.drafts).toEqual({ "pv~a": "보낸 요청" });
+    expect(phone.drafts).toEqual({});
     desk.withheld.delete("pv~a");
     desk.type("pv~a", "고쳐서 다시 쓰는 요청");
     await settle(DRAFT_UPLOAD_MS);
     expect(phone.drafts).toEqual({ "pv~a": "고쳐서 다시 쓰는 요청" });
+  });
+
+  it("and the text as it was typed before the send is taken off the other device when the send fails at once", async () => {
+    const server = daemon();
+    const desk = device(server);
+    const phone = device(server);
+    desk.type("pv~a", "보낸 요청");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(phone.drafts).toEqual({ "pv~a": "보낸 요청" });
+    // Sent and failed within the pause: the Daemon never heard of the clearing.
+    desk.type("pv~a", "");
+    desk.withheld.add("pv~a");
+    desk.type("pv~a", "보낸 요청");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(server.drafts.get("pv~a")?.text).toBe("");
+    expect(phone.drafts).toEqual({});
+    expect(desk.drafts).toEqual({ "pv~a": "보낸 요청" });
+    // Held back no longer (the failed bubble was discarded) without an edit: the next sync sends it.
+    desk.withheld.delete("pv~a");
+    await desk.sync.sync();
+    await settle(UNSENT_UPLOAD_MS);
+    expect(phone.drafts).toEqual({ "pv~a": "보낸 요청" });
+  });
+
+  it("a withheld draft is not sent over and over while it waits", async () => {
+    const server = daemon();
+    const desk = device(server);
+    desk.withheld.add("pv~a");
+    desk.type("pv~a", "보낸 요청");
+    await settle(DRAFT_UPLOAD_MS);
+    const writes = server.state.writes;
+    for (let i = 0; i < 5; i++) {
+      await desk.sync.sync();
+      await settle(UNSENT_UPLOAD_MS);
+    }
+    expect(server.state.writes).toBe(writes);
+  });
+
+  it("anything for a session the page does not list, until it does", async () => {
+    const server = daemon();
+    const listed = new Set<string>();
+    const desk = device(server, { known: (session) => listed.has(session) });
+    desk.drafts["pv~old"] = "등록을 해제한 Project의 세션에 남은 글";
+    desk.type("pv~a", "아직 목록에 없는 세션의 글");
+    desk.pin("pv~a", true);
+    await settle(DRAFT_UPLOAD_MS);
+    await desk.sync.sync();
+    await settle(UNSENT_UPLOAD_MS);
+    expect(server.state.writes).toBe(0);
+    expect(desk.sync.waiting()).toBe(true);
+    listed.add("pv~a");
+    await desk.sync.sync();
+    await settle(UNSENT_UPLOAD_MS);
+    expect(server.drafts.get("pv~a")?.text).toBe("아직 목록에 없는 세션의 글");
+    expect(server.pins.get("pv~a")?.pinned).toBe(true);
+    expect(server.drafts.has("pv~old")).toBe(false);
   });
 
   it("the new-session draft of a Project", async () => {
@@ -329,6 +428,32 @@ describe("what does not leave the browser", () => {
     await desk.sync.sync();
     await settle();
     expect(server.state.writes).toBe(0);
+  });
+});
+
+describe("an offer", () => {
+  it("is never of an empty value: a draft that left this page while others arrived is not offered as cleared", async () => {
+    const server = daemon();
+    const phone = device(server);
+    phone.type("pv~c", "폰에서 쓴 글");
+    phone.pin("pv~c", true);
+    await settle(DRAFT_UPLOAD_MS);
+    const storage = browser();
+    storage.drafts["pv~a"] = "곧 밀려날 글";
+    storage.pins["pv~b"] = true;
+    // Taking over what arrived pushes out what was held (as a store with a limit would).
+    const desk = device(server, {
+      storage,
+      onAdopt: () => {
+        delete storage.drafts["pv~a"];
+        delete storage.pins["pv~b"];
+      },
+    });
+    await desk.sync.sync();
+    await settle(UNSENT_UPLOAD_MS);
+    expect(server.drafts.has("pv~a")).toBe(false);
+    expect(server.pins.has("pv~b")).toBe(false);
+    expect(phone.drafts).toEqual({ "pv~c": "폰에서 쓴 글" });
   });
 });
 
@@ -356,5 +481,53 @@ describe("pins on two devices", () => {
     await settle();
     expect(desk.pins).toEqual({ "pv~desk": true, "pv~phone": true });
     expect(phone.pins).toEqual({ "pv~phone": true, "pv~desk": true });
+  });
+});
+
+describe("two pages of one browser", () => {
+  it("send an edit once: the page that made it, not the one that finds it unsent", async () => {
+    const server = daemon();
+    const storage = browser();
+    const first = device(server, { storage });
+    device(server, { storage });
+    const phone = device(server);
+    first.type("pv~a", "한 탭에서 쓴 글");
+    // Something else changes meanwhile: every page reads, and the other page finds the edit unsent.
+    phone.pin("pv~b", true);
+    await settle(DRAFT_UPLOAD_MS + UNSENT_UPLOAD_MS * 2);
+    expect(server.drafts.get("pv~a")?.text).toBe("한 탭에서 쓴 글");
+    // One write for the draft, one for the phone's pin.
+    expect(server.state.writes).toBe(2);
+  });
+
+  it("the other sends what a closed page left unsent", async () => {
+    const server = daemon();
+    const storage = browser();
+    const first = device(server, { storage });
+    const second = device(server, { storage });
+    first.type("pv~a", "닫힌 탭에서 쓴 글");
+    first.sync.stop();
+    await second.sync.sync();
+    await settle(UNSENT_UPLOAD_MS);
+    expect(server.drafts.get("pv~a")?.text).toBe("닫힌 탭에서 쓴 글");
+    expect(server.state.writes).toBe(1);
+  });
+});
+
+describe("a session that is gone", () => {
+  it("leaves nothing remembered", async () => {
+    const server = daemon();
+    const storage = browser();
+    const desk = device(server, { storage });
+    desk.type("pv~a", "글");
+    desk.pin("pv~a", true);
+    desk.pin("pv~b", true);
+    await settle(DRAFT_UPLOAD_MS);
+    expect(desk.sync.sessions().sort()).toEqual(["pv~a", "pv~b"]);
+    desk.type("pv~a", "보내기 전에 지워진 세션의 글");
+    desk.sync.forget("pv~a");
+    await settle(DRAFT_UPLOAD_MS * 2);
+    expect(desk.sync.sessions()).toEqual(["pv~b"]);
+    expect(server.drafts.get("pv~a")?.text).toBe("글");
   });
 });

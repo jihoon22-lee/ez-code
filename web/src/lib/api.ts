@@ -84,6 +84,8 @@ export interface ApiOptions {
   timeoutMs?: number | false;
   /** "caller": this call handles its own 401 (the sign-in check itself). */
   unauthorized?: "caller";
+  /** The request may finish after the page is gone (small bodies only; see fetch's keepalive). */
+  keepalive?: boolean;
 }
 
 export async function api<T = unknown>(url: string, options?: ApiOptions): Promise<T> {
@@ -114,6 +116,7 @@ export async function api<T = unknown>(url: string, options?: ApiOptions): Promi
       signal: controller.signal,
       headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
       body,
+      ...(options?.keepalive ? { keepalive: true } : {}),
     });
   } catch (err) {
     // An answer that did arrive keeps its status; anything else cut by the limit is a timeout.

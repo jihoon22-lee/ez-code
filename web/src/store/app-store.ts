@@ -109,6 +109,7 @@ type StreamListeners = {
   surface: Set<(e: { session: string; id: string }) => void>;
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
+  shared: Set<() => void>;
   resync: Set<() => void>;
 };
 
@@ -121,6 +122,7 @@ const listeners: StreamListeners = {
   surface: new Set(),
   workspaceChanged: new Set(),
   mcp: new Set(),
+  shared: new Set(),
   resync: new Set(),
 };
 
@@ -157,6 +159,11 @@ export const streamBus = {
   onMcp(fn: (e: McpChangedEvent) => void) {
     listeners.mcp.add(fn);
     return () => { listeners.mcp.delete(fn); };
+  },
+  /** A pin or a draft the user's browsers share changed on the Daemon (global `shared` event). */
+  onShared(fn: () => void) {
+    listeners.shared.add(fn);
+    return () => { listeners.shared.delete(fn); };
   },
   onResync(fn: () => void) {
     listeners.resync.add(fn);
@@ -693,6 +700,9 @@ function openStream() {
     if (!record(data) || typeof data.provider !== "string" || !data.provider) return;
     emit(listeners.mcp, { provider: data.provider, server: typeof data.server === "string" ? data.server : "" });
   });
+
+  // Which row changed is in the frame; the rows are read whole (shared-state.ts).
+  on("shared", () => emit(listeners.shared, undefined));
 
   es.onerror = () => {
     if (activeES !== es) return;

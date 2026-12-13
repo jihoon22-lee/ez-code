@@ -7,6 +7,7 @@ import { installPreloadErrorHandler, showReloadOffer } from "./lib/preload-error
 import { safeStorage } from "./lib/safe-storage";
 import { captureSessionLink } from "./lib/session-link";
 import { editorBuffers, installUnsavedChangesGuard } from "./store/editor-buffers";
+import { startSharedState } from "./store/shared-state";
 
 // A push notification's link (?session=<key>): off the address now, opened
 // once the first snapshot is in (AppShell).
@@ -20,6 +21,9 @@ installPreloadErrorHandler({
   reload: () => window.location.reload(),
   offer: () => showReloadOffer(document, () => window.location.reload()),
 });
+
+// Pins and drafts follow the user to their other devices.
+startSharedState();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

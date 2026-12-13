@@ -36,7 +36,8 @@ import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { safeStorage, trySetItem, type StorageLike } from "../lib/safe-storage";
 import { setOpenSessionCheck } from "./composer-memory";
-import { applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
+import { adoptDraftValues, applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
+import { noteSharedEdit } from "../lib/shared-edits";
 import { createEmptyProviderWatch } from "./empty-providers";
 import { heldDraftChanged } from "./held-requests";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
@@ -296,16 +297,56 @@ function adoptStoredDrafts() {
   if (typeof window === "undefined") return;
   let merged: Record<string, string>;
   try {
-    merged = applyDraftChanges(readStoredDrafts(), draftChanges);
+    // Only a save drops drafts over the limit; showing what is stored does not.
+    merged = adoptDraftValues(readStoredDrafts(), draftChanges);
   } catch {
     return;
   }
   if (!sameDrafts(useUI.getState().drafts, merged)) useUI.setState({ drafts: merged });
 }
 
+/**
+ * Takes over drafts as the Daemon holds them ("" removes one). This is not
+ * an edit of this tab: it goes straight into what is stored, where the
+ * other tabs of this browser find it.
+ */
+export function adoptSharedDrafts(changes: ReadonlyMap<string, string>) {
+  const fromDaemon = new Map<string, string | null>();
+  for (const [key, text] of changes) fromDaemon.set(key, text || null);
+  let stored = false;
+  if (typeof window !== "undefined") {
+    try {
+      const before = readStoredDrafts();
+      const merged = adoptDraftValues(before, fromDaemon);
+      if (!sameDrafts(before, merged)) window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
+      stored = true;
+    } catch {
+      // Storage is full or unavailable: they are shown from memory.
+    }
+  }
+  if (stored) adoptStoredDrafts();
+  else useUI.setState((s) => ({ drafts: adoptDraftValues(s.drafts, fromDaemon) }));
+}
+
+/** Takes over pins as the Daemon holds them (false removes one); not a toggle made here. */
+export function adoptSharedPins(changes: ReadonlyMap<string, boolean>) {
+  useUI.setState((s) => {
+    const next = { ...s.pinnedSessions };
+    let changed = false;
+    for (const [key, pinned] of changes) {
+      if (pinned === Boolean(next[key])) continue;
+      if (pinned) next[key] = true;
+      else delete next[key];
+      changed = true;
+    }
+    return changed ? { pinnedSessions: next } : s;
+  });
+}
+
 function noteDraftChange(sessionKey: string, text: string | null) {
   // A held first prompt's request ID is stored only while the draft is it.
   heldDraftChanged(sessionKey, text ?? "");
+  noteSharedEdit("drafts", sessionKey, text === null);
   if (typeof window === "undefined") return;
   // Re-inserting keeps the edits in the order they were made.
   draftChanges.delete(sessionKey);
@@ -650,13 +691,15 @@ export const useUI = create<UIState>()(
         set((s) => ({
           collapsedProjects: { ...s.collapsedProjects, [projectId]: !s.collapsedProjects[projectId] },
         })),
-      togglePinSession: (key) =>
+      togglePinSession: (key) => {
         set((s) => {
           const next = { ...s.pinnedSessions };
           if (next[key]) delete next[key];
           else next[key] = true;
           return { pinnedSessions: next };
-        }),
+        });
+        noteSharedEdit("pins", key);
+      },
       toggleSessionExpanded: (key) =>
         set((s) => {
           const next = { ...s.expandedSessions };
