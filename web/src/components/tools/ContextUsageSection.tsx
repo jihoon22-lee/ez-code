@@ -25,7 +25,16 @@ type Load = { key: string; usage?: ContextUsage; error?: string };
  * session is opened, after each run and on the panel's refresh; shown only
  * where the session's Provider serves it.
  */
-export function ContextUsageSection({ sessionKey, refresh }: { sessionKey: string; refresh: number }) {
+export function ContextUsageSection({
+  sessionKey,
+  refresh,
+  onMeasured,
+}: {
+  sessionKey: string;
+  refresh: number;
+  /** Told whether this section shows the Provider's own measurement. */
+  onMeasured?: (shown: boolean) => void;
+}) {
   const session = useAppStore((s) => s.sessionsByKey[sessionKey]);
   const provider = useAppStore((s) => (session ? s.providers.find((p) => p.id === session.provider) : undefined));
   const features = useAppStore((s) => s.features);
@@ -61,7 +70,13 @@ export function ContextUsageSection({ sessionKey, refresh }: { sessionKey: strin
 
   const current = load?.key === sessionKey ? load : null;
   const capability = provider?.capabilities?.contextUsage;
-  if (!ask || !contextUsageVisible(capability, Boolean(current?.usage))) return null;
+  const visible = ask && contextUsageVisible(capability, Boolean(current?.usage));
+  const measured = visible && Boolean(current?.usage);
+  useEffect(() => {
+    onMeasured?.(measured);
+    return () => onMeasured?.(false);
+  }, [measured, onMeasured]);
+  if (!visible) return null;
 
   return (
     <section aria-label={T.title} data-context-usage className="space-y-2">
@@ -128,7 +143,13 @@ function UsageBody({ usage }: { usage: ContextUsage }) {
         </p>
       )}
       {parts.length > 0 && (
-        <ul aria-label="구성" className="space-y-1 text-[11.5px]">
+        <ul aria-label={T.parts} className="space-y-1 border-t border-border pt-2 text-[11.5px]">
+          <li className="flex items-center justify-between gap-2 text-[11px] text-faint">
+            <span>{T.parts}</span>
+            <span className="tabular-nums" title={`${formatExact(usage.estimatedTotal)} 토큰`}>
+              {T.estimated} {formatCompact(usage.estimatedTotal)}
+            </span>
+          </li>
           {parts.map((b) => (
             <li key={b.id} className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate text-dim">{b.label}</span>

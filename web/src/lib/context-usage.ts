@@ -41,6 +41,8 @@ export const CONTEXT_USAGE_TERMS = {
   loading: "불러오는 중…",
   trigger: "자동 압축 지점",
   compactions: "압축",
+  parts: "구성",
+  estimated: "추정",
 } as const;
 
 const BUCKET_LABELS: Record<string, string> = {
