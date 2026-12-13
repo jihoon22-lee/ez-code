@@ -331,7 +331,7 @@ test.describe("예약", () => {
         for (const name of ["프로젝트", "작업 경로", "Provider", "모델", "에이전트 모드"]) {
           const choice = stale.getByRole("combobox", { name, exact: true });
           await expect(choice, `${label}: the ${name} choice is named by its label`).toBeVisible();
-          const shown = stale.locator("label", { has: choice }).getByText(name, { exact: true });
+          const shown = stale.locator("label", { has: page.getByRole("combobox", { name, exact: true }) }).getByText(name, { exact: true });
           await expect(shown, `${label}: the ${name} label is shown`).toBeVisible();
           const [box, text] = [await choice.boundingBox(), await shown.boundingBox()];
           expect(text!.y + text!.height, `${label}: the ${name} label sits above its box`).toBeLessThanOrEqual(box!.y + 1);
