@@ -419,7 +419,7 @@ func TestNativeIsToldToDropAFolderTheDaemonWouldNotAskAbout(t *testing.T) {
 		t.Fatalf("after leaving through the route: %q", f.native.seen)
 	}
 
-	// The reload the Daemon sends after a skill or MCP change: the folder
+	// The reload the Daemon sends after a skill change: the folder
 	// goes first.
 	// (The double cannot say that nothing waits for an answer, so the
 	// reload is confirmed as a user would.)

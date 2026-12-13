@@ -187,16 +187,18 @@ func (p *Provider) trusting() *Provider {
 
 // forgetLocations has a Provider drop every folder it has loaded that the
 // Daemon would not ask it about: the folder of a Project that was left, or
-// left and registered again without the answer. Native keeps what it read of
-// a folder (its plugins, its MCP processes) until it is told to drop it, and
-// a reload that names no location, which the Daemon sends after a skill or
-// MCP change, runs the config of every folder Native holds: seen on 2.2.5,
-// 2.4.3 and 2.5.1 with a Project that had been left. Native's own start
-// folder stays. The request names only folders Native listed as loaded. On
-// those binaries one that names a folder Native does not hold, or one that
-// is gone from the disk, is answered 204 and reads nothing, so two of these
-// at once do no harm. Every folder is asked about even when one does not
-// go; the caller holds its reload back on any error.
+// left and registered again without the answer. Native keeps a folder it has
+// read until it is told to drop it, and a reload that names no location,
+// which the Daemon sends after a skill change, runs the config of every
+// folder Native holds: seen on 2.2.5, 2.4.3 and 2.5.1 with a Project that had
+// been left. What was seen of a drop is that the folder leaves Native's list
+// and a later reload does not run its config. Native's own start folder
+// stays. The request names only folders Native listed as loaded. On
+// those binaries one that names a folder Native does not hold is answered
+// 204 and reads nothing, so two of these at once do no harm, and one whose
+// folder is gone from the disk is answered 204 and leaves the list. Every
+// folder is asked about even when one does not go; the caller holds its
+// reload back on any error.
 //
 // Only a Provider ez-code manages is told: an external serve is the
 // operator's, other clients may be working in those folders, and the Daemon
