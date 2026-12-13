@@ -151,8 +151,14 @@ type stopHarness struct {
 
 func newStopHarness(t *testing.T, native http.HandlerFunc) *stopHarness {
 	t.Helper()
+	return newStopHarnessAt(t, t.TempDir(), native)
+}
+
+// newStopHarnessAt keeps the registry in root.
+func newStopHarnessAt(t *testing.T, root string, native http.HandlerFunc) *stopHarness {
+	t.Helper()
 	s := newState()
-	reg, projects, err := openProjects(t.TempDir(), t.TempDir())
+	reg, projects, err := openProjects(root, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,9 +182,12 @@ func newStopHarness(t *testing.T, native http.HandlerFunc) *stopHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	admission.refused = s.store.writeRefused
 	mux := http.NewServeMux()
 	s.stopRoutes(context.Background(), mux, s.sessionLookup)
 	s.attentionRoutes(mux, context.Background())
+	// A change that is not a stop, standing in for all the others.
+	mux.HandleFunc("POST /api/projects", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	h.handler = admission.wrap(mux)
 	return h
 }
