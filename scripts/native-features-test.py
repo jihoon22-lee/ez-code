@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native session features on both pinned OpenCode serve binaries.
+"""Native session features on every pinned OpenCode serve binary the instance registered.
 
 A retry the Native schedules after a rate limit, a shell tool's live output
 (including a burst larger than one read), moving a blocking shell to the
@@ -27,7 +27,7 @@ from urllib.parse import quote, urlencode
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
-from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, wait_until  # noqa: E402
+from instance import ISOLATED, ROOT, DaemonConnection, daemon_request, registered_providers, wait_until  # noqa: E402
 from instance import daemon_json as api  # noqa: E402
 
 
@@ -476,16 +476,20 @@ def main():
         try:
             subprocess.run([SCRIPTS / "dev", "start"], check=True)
 
+            registered = registered_providers()
+
             def ready():
                 state = api("/api/state")
                 providers = state["providers"]
-                return len(providers) == 2 and all(all(p["health"].values()) and "fixture/local" in p["models"] for p in providers) and state
+                return len(providers) == len(registered) and all(all(p["health"].values()) and "fixture/local" in p["models"] for p in providers) and state
 
             state = wait_until(ready, timeout=90, message="providers not ready")
             assert FEATURES <= set(state["features"]), state["features"]
             configs = {c["id"]: c for c in json.loads((ROOT / "providers.json").read_text())}
-            providers = sorted(state["providers"], key=lambda p: p["version"])
-            assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], [p["version"] for p in providers]
+            order = [r["id"] for r in registered]
+            providers = sorted(state["providers"], key=lambda p: order.index(p["id"]) if p["id"] in order else len(order))
+            assert [(p["id"], p["version"]) for p in providers] == [(r["id"], r["version"]) for r in registered], (
+                [p["version"] for p in providers], [r["version"] for r in registered])
             projects = {}
             for provider in providers:
                 projects[provider["id"]] = check(provider, configs, fixture)
@@ -494,7 +498,7 @@ def main():
         finally:
             fixture.shutdown()
             thread.join()
-    print("native features: both versions passed", flush=True)
+    print(f"native features: {', '.join(p['version'] for p in providers)} passed", flush=True)
 
 
 if __name__ == "__main__":

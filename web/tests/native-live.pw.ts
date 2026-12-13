@@ -248,7 +248,7 @@ async function checkCompaction(page: Page, pane: Locator, s: LiveSession) {
 test.describe("Native 기능", () => {
   test.skip(!enabled(), "Run with EZ_CODE_TEST_NATIVE=1 and EZ_NATIVE_LIVE on an isolated instance");
 
-  test("실행 중인 셸 출력, 재시도 예정, 백그라운드 전환, 대화 압축: 두 OpenCode 버전, 데스크톱과 390×844", async ({ page }) => {
+  test("실행 중인 셸 출력, 재시도 예정, 백그라운드 전환, 대화 압축: 등록된 각 OpenCode 버전, 데스크톱과 390×844", async ({ page }) => {
     const sessions = liveSessions();
     test.setTimeout(60_000 + sessions.length * 300_000);
     await page.setViewportSize(DESKTOP);

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Project, Provider, QueueItem, StateSnapshot } from "../src/lib/types";
 import { openPrivateBrowser } from "./private-browser";
@@ -25,13 +25,18 @@ function controlModel(action: "hold" | "release") {
   { cwd: resolve("../scripts") });
 }
 
-async function healthyProviders(page: Page, base: string): Promise<Provider[]> {
+// Every Provider the instance registered, whatever the preset.
+function registeredCount(root: string): number {
+  return (JSON.parse(readFileSync(join(root, "providers.json"), "utf8")) as unknown[]).length;
+}
+
+async function healthyProviders(page: Page, base: string, count: number): Promise<Provider[]> {
   let providers: Provider[] = [];
   await expect.poll(async () => {
     const res = await page.request.get(base + "/api/state").catch(() => null);
     if (!res?.ok()) return false;
     providers = ((await res.json()) as StateSnapshot).providers;
-    return providers.length >= 2 && providers.every((p) => p.lifecycle === "running" && p.health?.api && p.health?.stream);
+    return count >= 2 && providers.length === count && providers.every((p) => p.lifecycle === "running" && p.health?.api && p.health?.stream);
   }, { timeout: 90000, intervals: [500] }).toBe(true);
   return [...providers].sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
 }
@@ -49,7 +54,9 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   const { root, base, headers, post } = await openPrivateBrowser(page);
   const dir = mkdtempSync(join(root, "test-workspaces/recovery-"));
   const project: Project = await post("/api/projects", { directory: dir });
-  const provider = (await healthyProviders(page, base))[1];
+  const registered = registeredCount(root);
+  // The newest pinned version restarts under the queue (2.4.3 before 2.5.1 was pinned).
+  const provider = (await healthyProviders(page, base, registered)).at(-1)!;
   const title = "재시작 복구 검증";
   const session = await post("/api/sessions", {
     project: project.id, workspace: project.workspaces[0].id, provider: provider.id, agent: "build", model: "demo/demo", title,
@@ -86,7 +93,7 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   } finally {
     controlModel("release");
   }
-  await healthyProviders(page, base);
+  await healthyProviders(page, base, registered);
 
   const stopped = queue.locator('[data-queue-phase="stopped"]');
   await expect(stopped).toContainText("중단됨", { timeout: 30000 });
@@ -128,7 +135,7 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   } finally {
     controlModel("release");
   }
-  await healthyProviders(page, base);
+  await healthyProviders(page, base, registered);
   await expect(stopped.getByRole("button", { name: /다시 보내기/ })).toBeVisible({ timeout: 30000 });
   await expect(pane.getByRole("button", { name: "중단", exact: true })).toBeHidden({ timeout: 30000 });
   // A row queued now is bound, but the Daemon only drains the first row: it
@@ -196,7 +203,7 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
   } finally {
     dev("start");
   }
-  const providersAfter = await healthyProviders(page, base);
+  const providersAfter = await healthyProviders(page, base, registered);
   await expect(indicator).toHaveAttribute("data-stream-status", "open", { timeout: 45000 });
   await expect(page.getByRole("status").filter({ hasText: "Daemon 연결이 끊겼습니다." })).toHaveCount(0);
 

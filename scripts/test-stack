@@ -77,7 +77,7 @@ run_stack() (
   trap stop_stack EXIT
   case "$test" in
     v2) selection=v2; versions=(v2.4.3) ;;
-    journey|contract|read-only) selection=triple-v2; versions=(v2.2.5 v2.4.3 v2.5.1) ;;
+    journey|contract|read-only|native|recovery|faults|usage) selection=triple-v2; versions=(v2.2.5 v2.4.3 v2.5.1) ;;
     *) selection=dual-v2; versions=(v2.2.5 v2.4.3) ;;
   esac
   mkdir "$EZ_CODE_INSTANCE_ROOT/runtimes"

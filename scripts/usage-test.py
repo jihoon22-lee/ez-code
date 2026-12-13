@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove the usage ledger end to end on both pinned Native binaries.
+"""Prove the usage ledger end to end on every pinned Native binary the instance registered.
 
 Fixture runs report deterministic non-zero usage; the ledger must equal
 Native's own per-message tokens within seconds of completion. Imported
@@ -278,7 +278,8 @@ def check_export(collectors, authorization, since, tools, hidden):
         assert turn_traces.get(chats[span_id]["parentSpanId"]) == chats[span_id]["traceId"], chats[span_id]
     for span_id in by_kind["tool"]:
         assert turn_traces.get(expected_tools[span_id]["parentSpanId"]) == expected_tools[span_id]["traceId"], expected_tools[span_id]
-    # The fixture's numbers as both pinned binaries report them.
+    # The fixture's numbers as every pinned binary reports them (observed the
+    # same on 2.2.5, 2.4.3 and 2.5.1: input 400 + cache read 800, output 280 + reasoning 60).
     for _, span in received:
         if not span["name"].startswith("chat "):
             continue
@@ -609,6 +610,7 @@ def main():
     configs = json.loads((ROOT / "providers.json").read_text())
     configs.sort(key=lambda c: tuple(int(p) for p in c["version"].split(".")))
     providers = {p["id"]: p for p in daemon_json("/api/state")["providers"]}
+    assert {i: p["version"] for i, p in providers.items()} == {c["id"]: c["version"] for c in configs}, providers
     projects, browser, tools, hidden = [], [], [], []
     # Usage from here on is sent to a local collector. Imported history below
     # completed before this and must not be sent.

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 
-// Seeded by scripts/usage-test.py on both pinned Native binaries.
+// Seeded by scripts/usage-test.py, one record per registered Native binary.
 interface Seeded {
   project: string;
   fixture: string;
@@ -15,6 +15,10 @@ interface Seeded {
 
 function seeded(root: string): Seeded[] {
   return JSON.parse(readFileSync(join(root, "usage-browser.json"), "utf8"));
+}
+
+function registeredCount(root: string): number {
+  return (JSON.parse(readFileSync(join(root, "providers.json"), "utf8")) as unknown[]).length;
 }
 
 async function openUsage(page: Page, mobile = false) {
@@ -36,7 +40,8 @@ test("사용량 보기: 타일·차트·표, 정렬, 기간 전환, 행 클릭 (
   await page.setViewportSize({ width: 1440, height: 900 });
   const { root } = await openPrivateBrowser(page);
   const records = seeded(root);
-  expect(records).toHaveLength(2);
+  expect(records.length).toBeGreaterThanOrEqual(2);
+  expect(records).toHaveLength(registeredCount(root));
   await openUsage(page);
 
   // Tiles carry real non-zero totals and the chart draws stacked bars.
@@ -76,13 +81,14 @@ test("사용량 보기: 타일·차트·표, 정렬, 기간 전환, 행 클릭 (
   await page.getByRole("radio", { name: "모델" }).click();
   await expect(page.getByRole("button", { name: /claude-sonnet-4-5/ }).first()).toBeVisible();
 
-  // A row opens its session; Ctrl+click opens another in the other pane.
+  // A row opens its session; Ctrl+click opens another (the newest binary's) in the other pane.
+  const other = records[records.length - 1];
   await page.locator(`tr[data-session="${records[0].fixture}"]`).getByRole("button", { name: "Usage fixture run" }).click();
   await expect(page.locator(`[data-session-key="${records[0].fixture}"]`)).toBeVisible();
   await openUsage(page);
   await page.getByRole("radio", { name: "7일" }).click();
-  await page.locator(`tr[data-session="${records[1].fixture}"]`).getByRole("button", { name: "Usage fixture run" }).click({ modifiers: ["Control"] });
-  await expect(page.locator(`[data-session-key="${records[1].fixture}"]`)).toBeVisible();
+  await page.locator(`tr[data-session="${other.fixture}"]`).getByRole("button", { name: "Usage fixture run" }).click({ modifiers: ["Control"] });
+  await expect(page.locator(`[data-session-key="${other.fixture}"]`)).toBeVisible();
   await expect(page.locator(`[data-session-key="${records[0].fixture}"]`)).toBeVisible();
 });
 
@@ -118,6 +124,6 @@ test("사용량 보기: 모바일 390×844에서 카드로 표시된다", async 
   await expect(tip).toHaveCount(0);
 
   await cards.getByRole("button", { name: /^Usage fixture run 열기$/ }).first().click();
-  await expect(page.locator(`[data-session-key="${records[0].fixture}"], [data-session-key="${records[1].fixture}"]`).first()).toBeVisible();
+  await expect(page.locator(records.map((r) => `[data-session-key="${r.fixture}"]`).join(", ")).first()).toBeVisible();
   await context.close();
 });
