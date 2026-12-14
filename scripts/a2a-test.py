@@ -381,6 +381,8 @@ def check_privacy(tokens, printed):
         assert not found(text), f"{what} holds {found(text)}"
     for name in ("daemon.log", "daemon.log.1", "gateway.log", "gateway.log.1"):
         path = ROOT / name
+        # The rotated copies exist only once a log has grown past its limit.
+        assert path.exists() or name.endswith(".1"), f"{name} is missing"
         if path.exists():
             assert not found(path.read_text(errors="replace")), f"{name} holds a token"
     for name, text in diagnose_bundle().items():

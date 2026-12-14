@@ -16,7 +16,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from instance import ISOLATED, ROOT, accepted, daemon_json as api, daemon_request, wait_until
+from instance import ISOLATED, ROOT, accepted, check_native_event_types, daemon_json as api, daemon_request, wait_until
 
 CONTROL = Path(__file__).with_name("dev")
 if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
@@ -237,6 +237,8 @@ def exercise(server):
             "ordinary shell write verified; forced review write blocked, Git diff received",
             flush=True,
         )
+    # The Daemon's event counts start again with it.
+    check_native_event_types("read-only, before the Daemon restart")
     subprocess.run([CONTROL, "stop-all"], check=True)
     subprocess.run([CONTROL, "start"], check=True)
     wait_until(ready, timeout=120)

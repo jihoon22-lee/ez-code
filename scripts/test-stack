@@ -24,6 +24,14 @@ for test in "${tests[@]}"; do
     *) echo "Usage: $0 [v2|v2-251|recovery|choices|shell|experience|workspace|extensions|read-only|attention|history|usage|surfaces|dual-v2|dual-attention|dual-surfaces|faults|push|native|schedule|a2a|journey|trust|contract ...]" >&2; exit 2 ;;
   esac
 done
+# What a developer may leave out on a machine of their own (WebKit) or run
+# with a model of their own (the journey) is not left out in CI.
+if [[ -n ${CI:-} ]]; then
+  if [[ ${EZ_SKIP_WEBKIT:-0} == 1 || -n ${EZ_JOURNEY_NATIVE_CONFIG:-} || -n ${EZ_JOURNEY_ALLOW_ENV:-} ]]; then
+    echo "CI runs every check with the test model: unset EZ_SKIP_WEBKIT, EZ_JOURNEY_NATIVE_CONFIG and EZ_JOURNEY_ALLOW_ENV" >&2
+    exit 2
+  fi
+fi
 # Every suite but v2 and v2-251 runs on the triple-v2 preset, which has to
 # name every pinned version (internal/ade/native_releases.json).
 python3 -c 'import sys; sys.path.insert(0, "scripts"); import provider_registry as r
@@ -217,6 +225,7 @@ run_stack() (
   case "$test" in
     dual-v2)
       python3 scripts/dual-v2-test.py
+      python3 scripts/smoke-test.py
       native_events dual-v2
       external=$(mktemp -d "$suite/external.XXXXXX")
       ln -s "$suite/build" "$external/build"
@@ -276,6 +285,10 @@ run_stack() (
       python3 scripts/fault-injection-test.py
       native_events faults
       EZ_CODE_TEST_DIAGNOSTICS=1 pnpm -C web exec playwright test diagnostics-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      ;;
+    *)
+      echo "The suite '$test' has no checks of its own" >&2
+      exit 1
       ;;
   esac
 )

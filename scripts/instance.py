@@ -98,18 +98,25 @@ SCHEMA_SUMMARIES = Path(__file__).resolve().parents[1] / "internal/ade/testdata"
 
 
 def check_native_event_types(label):
-    """Read what each running Provider sent since the Daemon started.
+    """Read what each Provider sent since the Daemon started.
 
-    Needs the test model control (the counts are kept only then). Fails on a
-    retired event name and prints, without failing, any other type its
-    pinned schema summary does not declare. Returns {provider: {type: count}}.
+    Needs the test model control (the counts are kept only then). Every
+    Provider is read, running or not; one that is running has sent at least
+    its stream's first event. Fails on a retired event name and prints,
+    without failing, any other type its pinned schema summary does not
+    declare. Returns {provider: {type: count}}.
     """
     seen = {}
     for provider in daemon_json("/api/state")["providers"]:
-        if provider.get("lifecycle") != "running":
-            continue
         query = "/ipc/test-model/native-event-samples?provider=" + provider["id"]
-        types = {name: item["count"] for name, item in (daemon_json(query)["types"] or {}).items()}
+
+        def read(query=query):
+            return {name: item["count"] for name, item in (daemon_json(query)["types"] or {}).items()}
+
+        types = read()
+        if provider.get("lifecycle") == "running" and not types:
+            # A stream that has only just connected sends its first event next.
+            types = wait_until(read, timeout=10, message=f"{label}: {provider['id']} is running and sent no event")
         seen[provider["id"]] = types
         retired = sorted(set(types) & RETIRED_EVENTS)
         assert not retired, f"{label}: {provider['id']} ({provider['version']}) sent retired events {retired}"

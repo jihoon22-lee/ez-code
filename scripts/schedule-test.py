@@ -15,9 +15,9 @@ the session. For each pinned version:
 - a schedule that is off does not run;
 - 지금 실행 queues one run and leaves the due time as it was.
 
-Then the 예약 screen in a browser (web/tests/schedule-live.pw.ts, skipped with
-EZ_SCHEDULE_SKIP_BROWSER=1), and, for every version at once: a schedule due after the Daemon is stopped
-runs once after it starts again; one whose due time is more than two minutes
+Then the 예약 screen in a browser (web/tests/schedule-live.pw.ts), and, for
+every version at once: a schedule due after the Daemon is stopped runs once
+after it starts again; one whose due time is more than two minutes
 before the start (moved there in the registry while the Daemon was down) is
 missed and not run; an unregister is refused while a schedule exists; and the
 schedules are deleted.
@@ -304,9 +304,6 @@ def browser(ctx):
     runs now (first session only) and deletes its schedules through the UI,
     and starts from the empty state, so the API checks' schedules (each has
     done its part) are deleted first."""
-    if os.getenv("EZ_SCHEDULE_SKIP_BROWSER") == "1":
-        print("browser: skipped (EZ_SCHEDULE_SKIP_BROWSER=1)", flush=True)
-        return
     for sid in list(schedules()):
         code, data = daemon_request(schedule_path(sid), method="DELETE")
         assert code == 204, (sid, code, data)

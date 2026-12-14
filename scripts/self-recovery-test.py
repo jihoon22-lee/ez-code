@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from instance import ISOLATED, demo_project, gateway_json, registered_providers, supervisor_report, wait_until
+from instance import ISOLATED, check_native_event_types, demo_project, gateway_json, registered_providers, supervisor_report, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -172,6 +172,8 @@ def check_daemon_ends():
 
         views = providers()
         earlier = {ident: answer(view, "Daemon 종료 전") for ident, view in views.items()}
+        # The Daemon's event counts end with it.
+        check_native_event_types("recovery, before the Daemon is killed")
         gateway_before = json.loads((root / "gateway.pid").read_text())
 
         # One Provider is stopped first, so that it cannot act on the signal

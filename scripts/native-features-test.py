@@ -493,8 +493,7 @@ def main():
             projects = {}
             for provider in providers:
                 projects[provider["id"]] = check(provider, configs, fixture)
-            if os.getenv("EZ_NATIVE_SKIP_BROWSER") != "1":
-                browser(providers, projects)
+            browser(providers, projects)
         finally:
             fixture.shutdown()
             thread.join()

@@ -176,11 +176,10 @@ def main():
         print(f"[stand-in for 2.2.5] named as 2.4.3: refused, its schema lacks {len(f['missing'])} entries ({f['missing'][0]}, …)", flush=True)
 
         # The Provider cards and the form say the same, on a desktop and a phone.
-        if os.environ.get("EZ_CONTRACT_SKIP_BROWSER") != "1":
-            subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
-                           cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
-            print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3 and the refused one apart; "
-                  "the form offers the choice only where it has an effect", flush=True)
+        subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
+                       cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
+        print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3 and the refused one apart; "
+              "the form offers the choice only where it has an effect", flush=True)
 
         # An executable replaced in place. A registration made through the API
         # (as the web form makes it) records no hash of the file, so a newer
