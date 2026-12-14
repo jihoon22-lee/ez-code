@@ -522,7 +522,10 @@ func (p *Provider) fly(path string, body []byte) *flight {
 		return nil
 	}
 	folders := bodyFolders(body)
-	if p.workspace != "" {
+	// Native's own start folder is never dropped: what a Provider started
+	// in a folder of its own keeps open there, such as its event stream,
+	// holds back no drop.
+	if p.workspace != "" && p.workspace != p.startDirectory {
 		folders = append(folders, p.workspace)
 	}
 	endpoint, raw, _ := strings.Cut(path, "?")

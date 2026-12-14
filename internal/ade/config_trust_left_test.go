@@ -96,6 +96,50 @@ func TestALeftFolderIsDroppedAfterTheRequestsLetThroughBefore(t *testing.T) {
 	}
 }
 
+// A Provider started in a folder of its own (as a Daemon of the test model
+// starts them) keeps requests about that folder open, such as its event
+// stream. That folder is never dropped, and they do not hold back the drop of
+// a folder that left.
+func TestARequestThatStaysOpenAboutTheStartFolderDoesNotHoldBackADrop(t *testing.T) {
+	f := newTrustFixture(t)
+	withoutPlain(f)
+	root := t.TempDir()
+	project := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "mine")), "trust": true}))
+	dir, home := project.Directory, filepath.Join(root, "home")
+	f.reads.workspace, f.reads.startDirectory = home, home
+	var mu sync.Mutex
+	var dropped []string
+	arrived, done := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	f.native.mu.Lock()
+	f.native.own, f.native.loaded = home, []string{home, dir}
+	f.native.on = func(r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/event":
+			close(arrived)
+			<-done
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/debug/location":
+			mu.Lock()
+			dropped = append(dropped, r.URL.Query().Get("location[directory]"))
+			mu.Unlock()
+		}
+	}
+	f.native.mu.Unlock()
+	stream, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go func() { _, _ = f.reads.call(stream, http.MethodGet, "/api/event", nil) }()
+	<-arrived
+	started := time.Now()
+	if rec := f.do("DELETE", "/api/projects/"+project.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("unregistering: %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(dropped, []string{dir}) || time.Since(started) > 4*time.Second {
+		t.Fatalf("dropped %q in %v while the Provider's event stream was open", dropped, time.Since(started).Round(time.Millisecond))
+	}
+}
+
 // A request about a folder that left the registry, or a folder below it, is
 // not sent until the folder is registered again: it was looked up while the
 // folder was registered, and the drop of the folder may have gone first.
