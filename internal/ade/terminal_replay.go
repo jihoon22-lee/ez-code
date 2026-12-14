@@ -15,6 +15,11 @@ func (r *terminalReplay) End() uint64 {
 	return r.end
 }
 
+// oldest is the offset of the first byte the ring still holds.
+func (r *terminalReplay) oldest() uint64 {
+	return r.end - min(r.end, uint64(len(r.buffer)))
+}
+
 func (r *terminalReplay) Append(data []byte) {
 	start := r.end
 	r.end += uint64(len(data))
@@ -31,9 +36,19 @@ func (r *terminalReplay) Append(data []byte) {
 	copy(r.buffer, data[written:])
 }
 
+// copyOut fills dst with the bytes from offset from, which the ring must hold
+// together with the len(dst) bytes after it.
+func (r *terminalReplay) copyOut(dst []byte, from uint64) {
+	if len(dst) == 0 {
+		return
+	}
+	position := int(from % uint64(len(r.buffer)))
+	read := copy(dst, r.buffer[position:])
+	copy(dst[read:], r.buffer)
+}
+
 func (r *terminalReplay) Read(after uint64, limit int) (start, end uint64, data []byte, truncated bool) {
-	oldest := r.end - min(r.end, uint64(len(r.buffer)))
-	start = max(oldest, min(after, r.end))
+	start = max(r.oldest(), min(after, r.end))
 	truncated = start != after
 	size := r.end - start
 	if limit > 0 {
@@ -41,10 +56,6 @@ func (r *terminalReplay) Read(after uint64, limit int) (start, end uint64, data 
 	}
 	end = start + size
 	data = make([]byte, size)
-	if size > 0 {
-		position := int(start % uint64(len(r.buffer)))
-		read := copy(data, r.buffer[position:])
-		copy(data[read:], r.buffer)
-	}
+	r.copyOut(data, start)
 	return start, end, data, truncated
 }

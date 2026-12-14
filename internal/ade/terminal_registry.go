@@ -59,7 +59,7 @@ type terminalSession struct {
 	inputs  sync.Mutex
 	view    terminalView
 	process terminalProcess
-	replay  *terminalReplay
+	history *terminalHistory
 	wake    chan struct{}
 	done    chan struct{}
 	dismiss bool // remove the entry once the process is reaped
@@ -75,10 +75,15 @@ type terminalRegistry struct {
 	starting     int
 	startingByWS map[string]int
 	shutdown     bool
+	// ring is the size of each terminal's replay ring, and segments keeps
+	// what the rings let go within one budget for all of them.
+	ring     int
+	segments *terminalSegments
 }
 
 func newTerminalRegistry(epoch string, spawn terminalFactory) *terminalRegistry {
-	return &terminalRegistry{epoch: epoch, spawn: spawn, entries: map[string]*terminalSession{}, startingByWS: map[string]int{}}
+	return &terminalRegistry{epoch: epoch, spawn: spawn, entries: map[string]*terminalSession{}, startingByWS: map[string]int{},
+		ring: terminalReplayCapacity, segments: newTerminalSegments(terminalSegmentSize, terminalSegmentsEach, terminalSegmentBudget)}
 }
 
 func (r *terminalRegistry) start(project string, workspace Workspace, session, cwd string, cols, rows uint16) (terminalView, error) {
@@ -126,7 +131,7 @@ func (r *terminalRegistry) start(project string, workspace Workspace, session, c
 	id := token()[:24]
 	view := terminalView{ID: id, Epoch: r.epoch, Project: project, Workspace: workspace.ID,
 		Session: session, Cwd: cwd, Status: "running", Started: time.Now().UnixMilli()}
-	terminal := &terminalSession{view: view, process: process, replay: newTerminalReplay(terminalReplayCapacity),
+	terminal := &terminalSession{view: view, process: process, history: r.segments.history(r.ring),
 		wake: make(chan struct{}), done: make(chan struct{})}
 	r.entries[id] = terminal
 	go terminal.run(r.finish)
@@ -195,6 +200,7 @@ func (r *terminalRegistry) trim() {
 		return cmp.Compare(a.ID, b.ID)
 	})
 	for _, view := range ended[terminalEndedLimit:] {
+		r.entries[view.ID].history.release()
 		delete(r.entries, view.ID)
 	}
 }
@@ -213,6 +219,7 @@ func (r *terminalRegistry) forget(terminal *terminalSession) {
 	defer r.mu.Unlock()
 	for id, entry := range r.entries {
 		if entry == terminal {
+			entry.history.release()
 			delete(r.entries, id)
 		}
 	}
@@ -229,6 +236,7 @@ func (r *terminalRegistry) forgetWorkspace(workspaces ...string) {
 	for id, terminal := range r.entries {
 		view := terminal.snapshot()
 		if !isTerminalActive(view) && slices.Contains(workspaces, view.Workspace) {
+			terminal.history.release()
 			delete(r.entries, id)
 		}
 	}
@@ -321,7 +329,7 @@ func (t *terminalSession) run(finish func(*terminalSession, bool)) {
 		n, err := t.process.Read(buffer)
 		if n > 0 {
 			t.mu.Lock()
-			t.replay.Append(buffer[:n])
+			t.history.append(buffer[:n])
 			t.notify()
 			t.mu.Unlock()
 		}

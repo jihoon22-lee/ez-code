@@ -59,7 +59,7 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 
 		for ctx.Err() == nil {
 			terminal.mu.Lock()
-			_, end, data, _ := terminal.replay.Read(after, terminalReadChunk)
+			_, end, data, _ := terminal.history.ring.Read(after, terminalReadChunk)
 			view, wake := terminal.view, terminal.wake
 			terminal.mu.Unlock()
 

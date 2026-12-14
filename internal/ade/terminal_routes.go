@@ -233,7 +233,7 @@ func (s *State) streamTerminal(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	terminal.mu.Lock()
-	beyond := after > terminal.replay.End()
+	beyond := after > terminal.history.ring.End()
 	terminal.mu.Unlock()
 	if beyond {
 		http.Error(w, "터미널 기록 위치가 변경되었습니다.", http.StatusConflict)
@@ -264,7 +264,7 @@ func (s *State) streamTerminal(w http.ResponseWriter, r *http.Request) {
 	var previous string
 	for r.Context().Err() == nil {
 		terminal.mu.Lock()
-		start, end, data, gap := terminal.replay.Read(after, terminalReadChunk)
+		start, end, data, gap := terminal.history.ring.Read(after, terminalReadChunk)
 		view, wake := terminal.view, terminal.wake
 		terminal.mu.Unlock()
 		if gap && !write("gap", 0, obj{"first": start}) {
