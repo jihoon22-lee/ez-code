@@ -1089,7 +1089,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 	}
 	lifecycle := typ == "session.created" || typ == "session.deleted" || typ == "session.renamed" || typ == "session.agent.selected" || typ == "session.model.selected"
-	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "question.") || strings.HasPrefix(typ, "form.")
+	// A question the agent asks arrives as a form (form.*); the question.*
+	// events of OpenCode 1.x are declared by no pinned schema.
+	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "form.")
 	if id == "" && typ == "experimental.job.updated" {
 		id = str(object(data["info"])["sessionID"])
 	}
