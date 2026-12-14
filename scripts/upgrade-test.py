@@ -309,8 +309,8 @@ def main():
         # alone. Its Daemon says which features it has; its start has or has
         # not recorded what the operator wants running.
         announced = set(api("/ipc")["features"])
-        exports, notifies, answers_agents = (
-            name in announced for name in ("telemetry-otlp-v1", "push-v1", "a2a-v1")
+        exports, notifies, answers_agents, asks = (
+            name in announced for name in ("telemetry-otlp-v1", "push-v1", "a2a-v1", "project-trust-v1")
         )
         records_intent = (ROOT / "run-intent.json").exists()
 
@@ -406,8 +406,9 @@ def main():
         def inspect():
             state = api("/api/state")
             kept = [row for row in state["projects"] if row["id"] == project["id"]]
-            # A Project the published release registered was in use before
-            # the question existed: it is not asked about after the update.
+            # A Project the published release registered was answered there,
+            # or was in use before the question existed: either way it is not
+            # asked about after the update.
             assert kept and kept[0]["configTrusted"] is True, kept
             listed = {row["key"] for row in state["sessions"]}
             assert set(paths) <= listed, (sorted(paths), sorted(listed))
@@ -454,12 +455,14 @@ def main():
         assert {key: texts(path) for key, path in paths.items()} == before
         assert registry() == left_by_previous
         # The rollback put back the registry as the published release left
-        # it: the candidate's column went with it. A folder the published
-        # release registers now is, to the next update, one more Project from
-        # before the question. That release asked its Provider about the
-        # folder as soon as it was registered, so there is nothing left to
-        # withhold; the update does not ask about it.
-        assert "config_trusted" not in project_columns()
+        # it. A release from before the question has no column, so the
+        # candidate's went with it, and a folder that release registers now is,
+        # to the next update, one more Project from before the question: that
+        # release asked its Provider about the folder as soon as it was
+        # registered, so there is nothing left to withhold, and the update
+        # does not ask about it. A release that asks keeps its column, and a
+        # folder registered there without an answer stays unanswered.
+        assert ("config_trusted" in project_columns()) == asks
         during = ROOT / "test-workspaces" / "registered-in-rollback"
         during.mkdir(parents=True)
         during_project = api("/api/projects", {"directory": str(during)})
@@ -469,7 +472,7 @@ def main():
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
         came_back = next(row for row in api("/api/state")["projects"] if row["id"] == during_project["id"])
-        assert came_back["configTrusted"] is True, came_back
+        assert came_back["configTrusted"] is (not asks), came_back
         # It is left again, so that what follows compares the same registry.
         wait_update_ready(60, "The candidate never became idle")
         api("/api/projects/" + quote(during_project["id"], safe=""), method="DELETE")
@@ -658,8 +661,8 @@ def main():
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")
         # Here nothing was put back: the published release runs on the
         # registry the candidate opened, and the column is still there. A
-        # folder it registers gets a row without the answer, which the
-        # candidate reads as not answered when it is activated again.
+        # folder it registers without an answer gets a row the candidate reads
+        # as not answered when it is activated again.
         assert "config_trusted" in project_columns()
         unasked = ROOT / "test-workspaces" / "registered-by-published"
         unasked.mkdir(parents=True)
