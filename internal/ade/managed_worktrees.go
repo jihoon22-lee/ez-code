@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
@@ -30,22 +31,30 @@ func (t *worktreeService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+path+"/{id}/review", t.review)
 	mux.HandleFunc("POST "+path+"/{id}/{action}", t.change)
 }
-func (t *worktreeService) records(ctx context.Context, source string) ([]managedWorkspace, error) {
-	rows, err := t.state.registry.db.QueryContext(ctx, `SELECT id,project,source,child,base,ref,common,status,commit_oid,verified_source FROM managed_worktrees WHERE source=? ORDER BY rowid DESC`, source)
-	if err != nil {
-		return nil, err
-	}
+
+// managedColumns are the columns of a managed_worktrees row scanManaged reads.
+const managedColumns = "id,project,source,child,base,ref,common,status,commit_oid,verified_source,created_branch"
+
+func scanManaged(rows *sql.Rows) ([]managedWorkspace, error) {
 	defer rows.Close()
 	items := []managedWorkspace{}
 	for rows.Next() {
 		var w managedWorkspace
-		if err := rows.Scan(&w.ID, &w.Project, &w.Source, &w.Workspace, &w.Base, &w.Branch, &w.Common, &w.Status, &w.Commit, &w.VerifiedSource); err != nil {
+		if err := rows.Scan(&w.ID, &w.Project, &w.Source, &w.Workspace, &w.Base, &w.Branch, &w.Common, &w.Status, &w.Commit, &w.VerifiedSource, &w.CreatedBranch); err != nil {
 			return nil, err
 		}
 		w.Directory = managedDir(w.ID, w.Status == "archived")
 		items = append(items, w)
 	}
 	return items, rows.Err()
+}
+
+func (t *worktreeService) records(ctx context.Context, source string) ([]managedWorkspace, error) {
+	rows, err := t.state.registry.db.QueryContext(ctx, "SELECT "+managedColumns+" FROM managed_worktrees WHERE source=? ORDER BY rowid DESC", source)
+	if err != nil {
+		return nil, err
+	}
+	return scanManaged(rows)
 }
 
 // A reservation is abandoned when its create never produced a directory:
@@ -67,9 +76,102 @@ func (t *worktreeService) dropReservation(id string) error {
 	return err
 }
 
+// releaseReservation drops an abandoned reservation together with what its
+// create made in the repository that is provably its own (clearUnfinishedAdd).
+// The row is read again here, since a caller may know only its ID. It goes
+// last: it is the only record of the branch the create made, and a cleanup
+// that fails keeps it for another try. When the source workspace no longer
+// leads to the reservation's repository nothing there can be proven, and
+// only the row goes.
+func (t *worktreeService) releaseReservation(ctx context.Context, id string) error {
+	rows, err := t.state.registry.db.QueryContext(ctx, "SELECT "+managedColumns+" FROM managed_worktrees WHERE id=? AND status='creating' AND child=''", id)
+	if err != nil {
+		return err
+	}
+	items, err := scanManaged(rows)
+	if err != nil || len(items) == 0 {
+		return err
+	}
+	item := items[0]
+	if !abandonedReservation(item) {
+		return errors.New("the reserved directory exists")
+	}
+	if parent := t.sourceDir(item); parent != "" && sameGitCommon(commonGitDirectory(parent), item.Common) {
+		if err := clearUnfinishedAdd(ctx, parent, item); err != nil {
+			return err
+		}
+	}
+	return t.dropReservation(item.ID)
+}
+
+// clearUnfinishedAdd takes back what an unfinished create of the reservation
+// made in the repository while its directory does not exist. parent is a
+// checkout of that repository.
+func clearUnfinishedAdd(ctx context.Context, parent string, item managedWorkspace) error {
+	return dropCreatedBranch(ctx, parent, item)
+}
+
+// dropCreatedBranch deletes the branch the reservation recorded before its
+// create ran (`git worktree add -b` makes it first), while it is still what
+// that create made of it: at the reserved commit and checked out in no
+// worktree. A branch that moved or is checked out holds someone's work and
+// stays. The reservation recorded the branch only after finding that it did
+// not exist, so a branch that existed before is never this one.
+func dropCreatedBranch(ctx context.Context, parent string, item managedWorkspace) error {
+	if item.CreatedBranch == "" {
+		return nil
+	}
+	branch, err := readManagedBranch(ctx, parent, item.CreatedBranch)
+	if err != nil || !branch.exists {
+		return err
+	}
+	if branch.oid != item.Base || branch.symref != "" || branch.worktree != "" {
+		log.Printf("kept branch %s of managed worktree reservation %s: it moved or is checked out", item.CreatedBranch, item.ID)
+		return nil
+	}
+	// With the old value Git deletes the branch only while it is still there.
+	_, err = managedGit(ctx, parent, "", 1024, "update-ref", "--no-deref", "-d", item.CreatedBranch, item.Base)
+	return err
+}
+
+type managedBranch struct {
+	exists                bool
+	oid, symref, worktree string
+}
+
+// readManagedBranch reads one branch of the repository at dir. worktree is
+// the checkout whose HEAD names it, if any. for-each-ref also matches a
+// pattern as a prefix (refs/heads/a lists refs/heads/a/b), so only the line
+// that names ref itself counts.
+func readManagedBranch(ctx context.Context, dir, ref string) (managedBranch, error) {
+	out, err := managedGit(ctx, dir, "", 64<<10, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)", ref)
+	if err != nil {
+		return managedBranch{}, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Split(line, "\x00"); len(fields) == 4 && fields[0] == ref {
+			return managedBranch{exists: true, oid: fields[1], symref: fields[2], worktree: fields[3]}, nil
+		}
+	}
+	return managedBranch{}, nil
+}
+
+// managedBranchName returns the branch `git worktree add -b name` makes:
+// check-ref-format --branch refuses a name Git would refuse and expands
+// @{-N} to the branch it stands for.
+func managedBranchName(ctx context.Context, dir, name string) (string, error) {
+	out, err := managedGit(ctx, dir, "", 1024, "check-ref-format", "--branch", name)
+	branch := strings.TrimSuffix(string(out), "\n")
+	if err != nil || branch == "" || strings.ContainsAny(branch, "\n\x00") {
+		return "", errors.New("유효하지 않은 Git 브랜치 이름입니다.")
+	}
+	return branch, nil
+}
+
 // liveRecords lists a source workspace's worktrees after clearing abandoned
 // reservations, which could otherwise never be reclaimed. keep names the
-// request that is about to retry its own reservation.
+// request that is about to retry its own reservation. One whose cleanup
+// fails stays listed, for reclaim or a later list to try again.
 func (t *worktreeService) liveRecords(ctx context.Context, source, keep string) ([]managedWorkspace, error) {
 	items, err := t.records(ctx, source)
 	if err != nil {
@@ -78,10 +180,11 @@ func (t *worktreeService) liveRecords(ctx context.Context, source, keep string) 
 	live := items[:0]
 	for _, item := range items {
 		if item.ID != keep && abandonedReservation(item) {
-			if err := t.dropReservation(item.ID); err != nil {
-				return nil, err
+			err := t.releaseReservation(ctx, item.ID)
+			if err == nil {
+				continue
 			}
-			continue
+			log.Printf("kept managed worktree reservation %s: %v", item.ID, err)
 		}
 		live = append(live, item)
 	}
@@ -164,8 +267,8 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 	}
 	targetRef := strings.TrimSpace(string(branch))
 	if customBranch != "" {
-		if _, err := managedGit(ctx, ws.Directory, "", 256, "check-ref-format", "--branch", customBranch); err != nil {
-			http.Error(w, "유효하지 않은 Git 브랜치 이름입니다.", 400)
+		if customBranch, err = managedBranchName(ctx, ws.Directory, customBranch); err != nil {
+			http.Error(w, err.Error(), 400)
 			return
 		}
 	}
@@ -199,14 +302,61 @@ func isHex(id string) bool {
 	return strings.IndexFunc(id, func(r rune) bool { return !(r >= 'a' && r <= 'f' || r >= '0' && r <= '9') }) < 0
 }
 
+// prepareAdd readies a reservation without a directory for `git worktree
+// add`. What an earlier try of the same request left would make Git refuse
+// it, so that goes first where it is provably the reservation's own. A
+// branch to create is recorded before Git runs, and only once it is known
+// not to exist: a branch that exists is someone's, and no row names it. A
+// recorded branch stays the reservation's, whatever a retry names.
+func (t *worktreeService) prepareAdd(ctx context.Context, dir string, item *managedWorkspace, customBranch string) (int, error) {
+	const failed = "Worktree를 만들지 못했습니다. 브랜치 중복 여부와 상태를 확인하세요."
+	if err := clearUnfinishedAdd(ctx, dir, *item); err != nil {
+		return 409, errors.New(failed)
+	}
+	if item.CreatedBranch != "" || customBranch == "" {
+		return 0, nil
+	}
+	name, err := managedBranchName(ctx, dir, customBranch)
+	if err != nil {
+		return 400, err
+	}
+	ref := "refs/heads/" + name
+	branch, err := readManagedBranch(ctx, dir, ref)
+	if err != nil {
+		return 409, errors.New(failed)
+	}
+	if branch.exists {
+		return 409, errors.New("이미 있는 브랜치입니다. 다른 브랜치 이름을 입력하세요.")
+	}
+	result, err := t.state.registry.db.ExecContext(ctx, "UPDATE managed_worktrees SET created_branch=? WHERE id=? AND status='creating' AND child='' AND created_branch=''", ref, item.ID)
+	if err == nil {
+		var n int64
+		if n, err = result.RowsAffected(); err == nil && n != 1 {
+			err = errManagedConflict
+		}
+	}
+	if err != nil {
+		return 500, errors.New("Worktree를 예약하지 못했습니다.")
+	}
+	item.CreatedBranch = ref
+	return 0, nil
+}
+
 // finishCreate completes a reservation, also when the same request retries
 // after a crash. A reservation whose directory exists is kept for that
-// retry. One that fails before any directory exists is released: nothing on
-// disk belongs to it, and a kept row could never be reclaimed.
+// retry. One that fails before any directory exists is released with what
+// Git made of it (releaseReservation): nothing on disk belongs to it, and a
+// kept row could never be reclaimed.
 func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Context, pr Project, ws Workspace, item managedWorkspace, customBranch string) {
 	release := func() {
-		if abandonedReservation(item) {
-			_ = t.dropReservation(item.ID)
+		if !abandonedReservation(item) {
+			return
+		}
+		// ctx may be what stopped Git; the cleanup gets a deadline of its own.
+		cleanup, cancel := managedTimeout(context.WithoutCancel(ctx))
+		defer cancel()
+		if err := t.releaseReservation(cleanup, item.ID); err != nil {
+			log.Printf("kept managed worktree reservation %s: %v", item.ID, err)
 		}
 	}
 	if err := checkManagedRepo(ctx, ws.Directory, item.Common); err != nil {
@@ -215,11 +365,14 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 		return
 	}
 	if _, err := os.Lstat(item.Directory); errors.Is(err, os.ErrNotExist) {
-		var args []string
-		if customBranch != "" {
-			args = []string{"worktree", "add", "-b", customBranch, item.Directory, item.Base}
-		} else {
-			args = []string{"worktree", "add", "--detach", item.Directory, item.Base}
+		if status, err := t.prepareAdd(ctx, ws.Directory, &item, customBranch); err != nil {
+			release()
+			http.Error(w, err.Error(), status)
+			return
+		}
+		args := []string{"worktree", "add", "--detach", item.Directory, item.Base}
+		if branch, ok := strings.CutPrefix(item.CreatedBranch, "refs/heads/"); ok {
+			args = []string{"worktree", "add", "-b", branch, item.Directory, item.Base}
 		}
 		if _, err = managedGit(ctx, ws.Directory, "", 32<<10, args...); err != nil {
 			release()
@@ -329,9 +482,11 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "reclaim" && abandonedReservation(item) {
-		// Nothing was created, so there is no change to review or keep.
-		if err := t.dropReservation(item.ID); err != nil {
-			http.Error(w, "Worktree 등록을 저장할 수 없습니다.", 500)
+		// Nothing was checked out, so there is no change to review or keep.
+		ctx, cancel := managedTimeout(r.Context())
+		defer cancel()
+		if err := t.releaseReservation(ctx, item.ID); err != nil {
+			http.Error(w, "작업을 끝내지 못했습니다. 원본과 Worktree 상태를 다시 확인하세요.", 409)
 			return
 		}
 		item.Status = "removed"
@@ -562,7 +717,14 @@ func (t *worktreeService) busy(workspace string) bool {
 	for _, item := range open {
 		// An abandoned reservation holds nothing; clear it instead of
 		// asking the user to reclaim a worktree that was never made.
-		if !abandonedReservation(item) || t.dropReservation(item.ID) != nil {
+		if !abandonedReservation(item) {
+			return true
+		}
+		ctx, cancel := managedTimeout(context.Background())
+		err := t.releaseReservation(ctx, item.ID)
+		cancel()
+		if err != nil {
+			log.Printf("kept managed worktree reservation %s: %v", item.ID, err)
 			return true
 		}
 	}
@@ -596,21 +758,11 @@ func (t *worktreeService) recoverReservations(ctx context.Context) {
 	if t.state.registry == nil {
 		return
 	}
-	rows, err := t.state.registry.db.QueryContext(ctx, `SELECT id,project,source,child,base,ref,common,status,commit_oid,verified_source FROM managed_worktrees WHERE status='creating'`)
-	if err != nil {
-		log.Printf("could not read managed worktree reservations: %v", err)
-		return
-	}
+	rows, err := t.state.registry.db.QueryContext(ctx, "SELECT "+managedColumns+" FROM managed_worktrees WHERE status='creating'")
 	var items []managedWorkspace
-	for rows.Next() {
-		var w managedWorkspace
-		if err = rows.Scan(&w.ID, &w.Project, &w.Source, &w.Workspace, &w.Base, &w.Branch, &w.Common, &w.Status, &w.Commit, &w.VerifiedSource); err != nil {
-			break
-		}
-		w.Directory = managedDir(w.ID, false)
-		items = append(items, w)
+	if err == nil {
+		items, err = scanManaged(rows)
 	}
-	err = errors.Join(err, rows.Err(), rows.Close())
 	if err != nil {
 		log.Printf("could not read managed worktree reservations: %v", err)
 		return
@@ -632,7 +784,7 @@ func (t *worktreeService) recoverReservation(ctx context.Context, item managedWo
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if abandonedReservation(item) {
-		return t.dropReservation(item.ID)
+		return t.releaseReservation(ctx, item.ID)
 	}
 	if item.Workspace != "" {
 		return errors.New("the row names a workspace but is not finished")
@@ -656,7 +808,7 @@ func (t *worktreeService) recoverReservation(ctx context.Context, item managedWo
 		if err := os.Remove(item.Directory); err != nil {
 			return err
 		}
-		return t.dropReservation(item.ID)
+		return t.releaseReservation(ctx, item.ID)
 	}
 	parent := t.sourceDir(item)
 	if parent == "" {
@@ -669,7 +821,9 @@ func (t *worktreeService) recoverReservation(ctx context.Context, item managedWo
 	if _, err := managedGit(ctx, parent, "", 32<<10, "worktree", "remove", "--force", "--force", item.Directory); err != nil {
 		return err
 	}
-	return t.dropReservation(item.ID)
+	// Without its worktree the branch is checked out nowhere, and goes with
+	// the row.
+	return t.releaseReservation(ctx, item.ID)
 }
 
 // registeredAt returns the ID of the registered workspace at the
