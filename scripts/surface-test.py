@@ -2,15 +2,19 @@
 """Run the managed tool in both Native providers with an isolated local model."""
 
 import collections
+import contextlib
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import threading
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from instance import accepted, ISOLATED, ROOT, daemon_json, wait_until, identities, kill_gateway
+from instance import accepted, ISOLATED, ROOT, daemon_json, daemon_request, wait_until, identities, kill_gateway
 
 if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
     raise SystemExit("Requires an isolated test instance")
@@ -21,6 +25,8 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 PROVIDERS = fixture.fixture_providers()
 records = collections.defaultdict(list)
+# The user messages each request of a scene carried, in order.
+prompts = collections.defaultdict(list)
 gate = threading.Lock()
 document = {
     "kind": "form",
@@ -28,6 +34,59 @@ document = {
     "fields": [{"id": "color", "label": "Color"}, {"id":"format","label":"Format","type":"select","options":["summary","full"]},{"id":"priority","label":"Priority","type":"radio","options":["normal","urgent"]},{"id":"reviewed","label":"Reviewed","type":"checkbox"}],
     "fallback": "Please select the color in the local app.",
 }
+
+
+def build_status(done):
+    return {
+        "scope": "workspace", "slot": "build-status", "kind": "panel", "title": "Build status", "layout": "column",
+        "blocks": [
+            {"kind": "progress", "label": "Checks passed", "value": 100 if done else 50},
+            {"kind": "checklist", "label": "Checks", "items": [{"label": "Compiled", "done": True}, {"label": "Tests", "done": done}]},
+            {"kind": "file", "label": "Evidence file", "path": "surface-evidence.txt"},
+        ],
+        "actions": [{"id": "rerun", "label": "Re-run checks"}],
+        "fallback": "All checks passed." if done else "Half of the checks passed.",
+    }
+
+
+# The panels of a Project and of a Workspace. Each scene runs in a session of
+# its own in each Provider's Project, in this order: the call its agent makes
+# and what the tool tells the agent (None for the form, which waits for the
+# user's answer).
+SCOPED = {
+    "scoped-ws": ("ez_surface", build_status(False), "Shown in the Workspace as build-status, revision 1."),
+    "scoped-project": ("ez_surface", {
+        "scope": "project", "slot": "release", "kind": "panel", "title": "Release checklist",
+        "blocks": [{"kind": "checklist", "label": "Release", "items": [{"label": "Notes written", "done": True}, {"label": "Tagged", "done": False}]}],
+        "actions": [{"id": "ship", "label": "Ship it"}],
+        "fallback": "The release waits for its tag.",
+    }, "Shown in the Project as release, revision 1."),
+    # Another session of the Workspace writes the slot again: the last writer wins.
+    "scoped-update": ("ez_surface", build_status(True), "Shown in the Workspace as build-status, revision 2."),
+    "scoped-scratch": ("ez_surface", {
+        "scope": "project", "slot": "scratch", "kind": "table", "title": "Scratch table",
+        "columns": ["Note"], "rows": [["Temporary"]], "fallback": "A temporary table.",
+    }, "Shown in the Project as scratch, revision 1."),
+    "scoped-remove": ("ez_surface_remove", {"scope": "project", "slot": "scratch"},
+                      "Removed the surface in the slot scratch from the Project."),
+    "scoped-ask": ("ez_surface", {
+        "scope": "project", "slot": "approve", "kind": "form", "title": "Approve the release",
+        "fields": [{"id": "decision", "label": "Decision", "type": "radio", "options": ["ship", "hold"]}],
+        "fallback": "Answer the release question in the local app.",
+    }, None),
+    "scoped-note": ("ez_surface", {
+        "scope": "workspace", "slot": "notes", "kind": "review", "title": "Review notes",
+        "sections": [{"title": "Finding", "text": "Nothing blocks the release."}],
+        "fallback": "Nothing blocks the release.",
+    }, "Shown in the Workspace as notes, revision 1."),
+}
+# What a press of build-status's button queues for the session that wrote the
+# revision shown.
+RERUN = ('[ez-code surface action] The user pressed "Re-run checks" (action rerun) on the workspace surface '
+         '"Build status" in the slot build-status, revision 2.')
+# The answer the browser gives each Provider's form: the first in the tools'
+# Surface tab, the second in the writer's timeline.
+DECISIONS = ("ship", "hold")
 
 
 class Model(BaseHTTPRequestHandler):
@@ -39,7 +98,7 @@ class Model(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         scene = next(
             name
-            for name in ("form", "review", "table", "panel", "cancel")
+            for name in ("form", "review", "table", "panel", "cancel", *SCOPED)
             if any(
                 f"native surface fixture {name}" in str(message["content"])
                 for message in body["messages"]
@@ -54,8 +113,16 @@ class Model(BaseHTTPRequestHandler):
         with gate:
             first = not records[(protocol, scene)]
             records[(protocol, scene)].append((tools, tool_output))
-        if first and "ez_surface" in tools:
-            args = {
+            prompts[(protocol, scene)].append(
+                [str(message["content"]) for message in body["messages"] if message["role"] == "user"]
+            )
+        call = None
+        if first and scene in SCOPED:
+            name, args, _ = SCOPED[scene]
+            if name in tools:
+                call = (name, args)
+        elif first and "ez_surface" in tools:
+            call = ("ez_surface", {
                 "form": document,
                 "cancel": {**document, "title": "Cancel the fixture form"},
                 "review": {
@@ -78,7 +145,8 @@ class Model(BaseHTTPRequestHandler):
                     "rows": [["A local marker."]],
                     "fallback": "A local marker.",
                 },
-            }[scene]
+            }[scene])
+        if call:
             delta = {
                 "tool_calls": [
                     {
@@ -86,8 +154,8 @@ class Model(BaseHTTPRequestHandler):
                         "id": f"call_{protocol}_{scene}",
                         "type": "function",
                         "function": {
-                            "name": "ez_surface",
-                            "arguments": json.dumps(args),
+                            "name": call[0],
+                            "arguments": json.dumps(call[1]),
                         },
                     }
                 ]
@@ -159,6 +227,133 @@ export default { id:"fixture-keep", async setup(ctx) {
         config_path.write_text(json.dumps(config))
 
 
+def panels(project, workspace=""):
+    query = f"?workspace={workspace}" if workspace else ""
+    return daemon_json(f"/api/projects/{project}/surfaces{query}")["surfaces"]
+
+
+def run_scoped(provider, project):
+    """Run each panel scene in a session of its own; return their keys by scene."""
+    keys = {}
+    for scene, (_, _, told) in SCOPED.items():
+        key = daemon_json(
+            "/api/sessions",
+            {
+                "provider": provider,
+                "project": project["id"],
+                "workspace": project["workspaces"][0]["id"],
+                "model": "fixture/local",
+                "agent": "build",
+                "title": f"Panel {provider} {scene.removeprefix('scoped-')}",
+            },
+        )["key"]
+        keys[scene] = key
+        daemon_json(f"/api/sessions/{key}/prompt", {"text": f"native surface fixture {scene}"})
+        if told is None:
+            wait_until(
+                lambda: any(p["slot"] == "approve" and p["state"] == "pending" for p in panels(project["id"])),
+                timeout=40,
+                message=f"{provider} {scene}: the form did not reach the Project's panel",
+            )
+        else:
+            wait_until(
+                lambda: len(records[(provider, scene)]) >= 2,
+                timeout=40,
+                message=f"{provider} {scene}: the tool did not answer the agent",
+            )
+        with gate:
+            calls = list(records[(provider, scene)])
+        assert {"ez_surface", "ez_surface_remove", "fixture_keep"} <= calls[0][0], calls[0][0]
+        assert "bash" not in calls[0][0] and "write" not in calls[0][0]
+        if told is not None:
+            assert told in calls[1][1], (provider, scene, calls[1][1])
+    return keys
+
+
+def check_panels(project, keys):
+    """The panels the scenes leave, and the one timeline among them that lists its surface."""
+    listed = panels(project["id"])
+    workspace = project["workspaces"][0]["id"]
+    assert [(p["scope"], p["slot"], p["kind"], p["revision"], p["state"]) for p in listed] == [
+        ("project", "release", "panel", 1, "ready"),
+        ("project", "approve", "form", 1, "pending"),
+        ("workspace", "build-status", "panel", 2, "ready"),
+        ("workspace", "notes", "review", 1, "ready"),
+    ], listed
+    # Buttons send their prompt to whoever wrote the revision shown.
+    assert {p["slot"]: p["session"] for p in listed} == {
+        "release": keys["scoped-project"],
+        "approve": keys["scoped-ask"],
+        "build-status": keys["scoped-update"],
+        "notes": keys["scoped-note"],
+    }, listed
+    assert {p["slot"]: p["actions"] for p in listed} == {
+        "release": [{"id": "ship", "label": "Ship it"}],
+        "approve": [],
+        "build-status": [{"id": "rerun", "label": "Re-run checks"}],
+        "notes": [],
+    }, listed
+    for p in listed:
+        assert p["project"] == project["id"] and p.get("workspace", "") == (workspace if p["scope"] == "workspace" else "")
+        assert p["sessionTitle"] and not p.get("sessionGone") and p["messages"], p
+    assert panels(project["id"], workspace) == listed
+    approve = listed[1]
+    assert [f["id"] for f in approve["document"]["fields"]] == ["decision"]
+    # A waiting form is listed in its writer's timeline as well (where a
+    # v0.9.0 web answers it); what the other scenes wrote is in the panels alone.
+    for scene, key in keys.items():
+        timeline = daemon_json(f"/api/sessions/{key}/surfaces")["surfaces"]
+        if scene == "scoped-ask":
+            assert [(s["id"], s["scope"], s["slot"], s["state"], s["version"]) for s in timeline] == [
+                (approve["id"], "project", "approve", "pending", approve["version"])
+            ], timeline
+        else:
+            assert timeline == [], (scene, timeline)
+    return listed
+
+
+def kept(project):
+    return [(p["id"], p["slot"], p["version"], p["revision"], p["state"]) for p in panels(project)]
+
+
+def settled(key):
+    row = next(r for r in daemon_json("/api/state")["sessions"] if r["key"] == key)
+    return row["status"] not in {"running", "busy", "retry"} and not daemon_json(f"/api/sessions/{key}/queue")
+
+
+def socket_folders():
+    """The folders of this root's tool sockets in /tmp (internal/ade/surface_sockets.go)."""
+    tag = hashlib.sha256(os.path.normpath(os.environ["EZ_CODE_INSTANCE_ROOT"]).encode()).hexdigest()[:12]
+    return sorted(Path("/tmp").glob(f"ez-surface-{tag}-*"))
+
+
+def plant_socket_folder():
+    """What a killed Daemon of this root leaves: a folder whose socket nobody listens on."""
+    tag = hashlib.sha256(os.path.normpath(os.environ["EZ_CODE_INSTANCE_ROOT"]).encode()).hexdigest()[:12]
+    folder = Path("/tmp") / f"ez-surface-{tag}-killed"
+    folder.mkdir(mode=0o700)
+    with socket.socket(socket.AF_UNIX) as dead:
+        dead.bind(str(folder / "tool.sock"))
+    return folder
+
+
+def leave(project):
+    """Unregister a Project. Right after a start the Daemon refuses (409) until
+    it has confirmed what the sessions wait for; a refusal that lasts fails
+    with its reason."""
+    tries = []
+
+    def gone():
+        tries.append(daemon_request(f"/api/projects/{project}", method="DELETE"))
+        return tries[-1][0] != 409
+
+    try:
+        wait_until(gone, timeout=40)
+    except AssertionError:
+        raise AssertionError(f"The Project stayed registered: {tries[-1]}") from None
+    assert tries[-1][0] == 204, tries[-1]
+
+
 def main():
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
         configure(model.server_port)
@@ -167,12 +362,16 @@ def main():
         try:
             subprocess.run(["./scripts/dev", "start"], check=True)
             wait_until(fixture.providers_ready, timeout=80)
+            # Each Provider's tool socket is in a folder named for this root.
+            wait_until(lambda: len(socket_folders()) == len(PROVIDERS), timeout=20, message="tool socket folders")
             keys = {p: {} for p in PROVIDERS}
             reports = {}
+            projects = {}
             for protocol in PROVIDERS:
                 pr = daemon_json(
                     "/api/projects", accepted({"directory": str(ROOT / f"attention-{protocol}")})
                 )
+                projects[protocol] = pr
                 (ROOT / f"attention-{protocol}" / "surface-evidence.txt").write_text("Scoped Native evidence.")
                 for kind in ("table", "review", "panel", "form"):
                     key = daemon_json(
@@ -209,6 +408,23 @@ def main():
                     assert "bash" not in tools and "write" not in tools
                     if kind == "form":
                         assert len(records[(protocol, kind)]) == 1
+            # The panels of each Provider's Project: the same slots in both.
+            scoped = {p: run_scoped(p, projects[p]) for p in PROVIDERS}
+            written = {p: check_panels(projects[p], scoped[p]) for p in PROVIDERS}
+            first, second = PROVIDERS
+            assert not {s["id"] for s in written[first]} & {s["id"] for s in written[second]}
+            # A Project's route reads none of another Project's Workspaces.
+            code, _ = daemon_request(
+                f"/api/projects/{projects[first]['id']}/surfaces?workspace={projects[second]['workspaces'][0]['id']}"
+            )
+            assert code == 404, code
+            # The app's status counts each Project's slots and what waits in
+            # it: the session's form and the panel's.
+            report = daemon_json("/api/surfaces/status")
+            for p in PROVIDERS:
+                assert report["projects"][projects[p]["id"]] == {"surfaces": 4, "pending": 2}, report["projects"]
+                assert scoped[p]["scoped-ask"] in report["targets"].values(), report["targets"]
+            shown = {p: kept(projects[p]["id"]) for p in PROVIDERS}
             before = identities()
             kill_gateway()
             assert not daemon_json("/ipc/update-readiness")["ready"]
@@ -222,6 +438,7 @@ def main():
                     ]
                     == reports[key]
                 )
+            assert {p: kept(projects[p]["id"]) for p in PROVIDERS} == shown
             subprocess.run(
                 [
                     "pnpm",
@@ -248,9 +465,90 @@ def main():
                     assert len(records[(proto, kind)]) == 2, (
                         "Native tool must execute and settle exactly once"
                     )
+            # The panels in the browser: the first Provider's Project on a
+            # desktop, the second's on a phone (scoped-surfaces-live.pw.ts).
+            subprocess.run(
+                [
+                    "pnpm",
+                    "-C",
+                    "web",
+                    "exec",
+                    "playwright",
+                    "test",
+                    "scoped-surfaces-live.pw.ts",
+                    "--output",
+                    str(ROOT / "playwright"),
+                ],
+                env={
+                    **os.environ,
+                    "EZ_CODE_TEST_SCOPED_SURFACES": json.dumps(
+                        [
+                            {
+                                "provider": p,
+                                "project": projects[p]["id"],
+                                "workspace": projects[p]["workspaces"][0]["id"],
+                                "sessions": scoped[p],
+                            }
+                            for p in PROVIDERS
+                        ]
+                    ),
+                },
+                check=True,
+            )
+            approve = {}
+            for p, decision in zip(PROVIDERS, DECISIONS):
+                wait_until(
+                    lambda: len(records[(p, "scoped-ask")]) >= 2,
+                    timeout=25,
+                    message=f"{p}: the answer to the panel's form did not reach its call",
+                )
+                with gate:
+                    output = records[(p, "scoped-ask")][1][1]
+                assert "decision" in output and decision in output, output
+                assert not any(other in output for other in DECISIONS if other != decision), output
+                approve[p] = next(s for s in panels(projects[p]["id"]) if s["slot"] == "approve")
+            # Answered once: after the panel's route answered, the timeline's
+            # finds nothing to answer, and after the timeline's, the panel's.
+            for path, p in (
+                (f"/api/sessions/{scoped[first]['scoped-ask']}/surfaces/{approve[first]['id']}/answer", first),
+                (f"/api/surfaces/{approve[second]['id']}/answer", second),
+            ):
+                code, _ = daemon_request(path, {"action": "submit", "version": approve[p]["version"], "values": {"decision": "hold"}})
+                assert code == 409, (path, code)
+            # Each press reached the session that wrote the revision shown, once.
+            for p in PROVIDERS:
+                key = scoped[p]["scoped-update"]
+                wait_until(
+                    lambda: any(texts and RERUN in texts[-1] for texts in prompts[(p, "scoped-update")]),
+                    timeout=40,
+                    message=f"{p}: the button's prompt did not reach the session that wrote build-status",
+                )
+                wait_until(lambda: settled(key), timeout=40, message=f"{p}: the button's prompt was not finished")
+                with gate:
+                    asked = list(prompts[(p, "scoped-update")])
+                    others = [text for scene in SCOPED if scene != "scoped-update" for texts in prompts[(p, scene)] for text in texts]
+                assert sum(RERUN in texts[-1] for texts in asked) == 1, asked
+                assert sum(RERUN in text for text in asked[-1]) == 1, asked[-1]
+                assert not any(RERUN in text for text in others)
+                assert len(records[(p, "scoped-ask")]) == 2, "the panel's form must settle its call exactly once"
+            # The first Provider's notes were removed in the browser.
+            after = {p: kept(projects[p]["id"]) for p in PROVIDERS}
+            assert [(row[1], row[4]) for row in after[first]] == [
+                ("release", "ready"), ("approve", "retired"), ("build-status", "ready")
+            ], after[first]
+            assert [(row[1], row[4]) for row in after[second]] == [
+                ("release", "ready"), ("approve", "retired"), ("build-status", "ready"), ("notes", "ready")
+            ], after[second]
+            report = daemon_json("/api/surfaces/status")
+            assert report["projects"][projects[first]["id"]] == {"surfaces": 3, "pending": 0}, report["projects"]
+            assert report["projects"][projects[second]["id"]] == {"surfaces": 4, "pending": 0}, report["projects"]
             subprocess.run(["./scripts/dev", "stop-all"], check=True)
+            planted = plant_socket_folder()
             subprocess.run(["./scripts/dev", "start"], check=True)
             wait_until(fixture.providers_ready, timeout=80)
+            # The start removed what a killed Daemon of this root left.
+            assert not planted.exists()
+            wait_until(lambda: len(socket_folders()) == len(PROVIDERS), timeout=20, message="tool socket folders")
             wait_until(
                 lambda: all(
                     s in {row["key"] for row in daemon_json("/api/state")["sessions"]}
@@ -263,8 +561,22 @@ def main():
                     0
                 ]
                 assert surface["id"] == ident and surface["state"] != "pending"
+            # The panels outlive the Daemon and the Providers.
+            assert {p: kept(projects[p]["id"]) for p in PROVIDERS} == after
+            # Unregistering a Project drops its panels from the registry and
+            # leaves the other Project's.
+            leave(projects[second]["id"])
+            source = (ROOT / "projects.sqlite").as_uri() + "?mode=ro"
+            with contextlib.closing(sqlite3.connect(source, uri=True)) as db:
+                stored = dict(db.execute("SELECT project, count(*) FROM scoped_surfaces GROUP BY project").fetchall())
+            assert stored == {projects[first]["id"]: 3}, stored
+            assert kept(projects[first]["id"]) == after[first]
             print(
                 "Both Native providers published table, review, chart panel and mixed form; owning tools received one browser answer, reports survived restart."
+            )
+            print(
+                "Both Native providers filled Workspace and Project slots (revisions, last writer, agent removal); the browser pressed a button,"
+                " answered a panel form by each route once and removed a slot; panels survived restarts and left with their Project."
             )
         finally:
             model.shutdown()
