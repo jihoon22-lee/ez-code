@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -628,5 +630,42 @@ func TestTerminalHistoryFeatureIsOptionalForGateway(t *testing.T) {
 	}
 	if ipcVersion != 1 {
 		t.Fatalf("ipcVersion %d: a bump fails the check of either release against the other", ipcVersion)
+	}
+}
+
+// Terminal output can carry secrets. A secret printed before the last
+// 256 KiB is served by the history route, and read back through every route
+// and dismissed it reaches neither the Daemon's log, which becomes a role
+// log, nor its diagnostics, which go into the diagnose bundle.
+func TestTerminalOutputReachesNoLog(t *testing.T) {
+	const secret = "TERMINAL-SECRET-41c7f0"
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	t.Setenv("EZ_CODE_INSTANCE_ROOT", t.TempDir())
+	s, mux, processes := setupTerminalRoutes(t)
+	output := append([]byte(secret+"\r\n"), terminalStream(terminalReplayCapacity+64<<10)...)
+	view := endedTerminalWith(t, s, mux, processes, output)
+	target := "/api/workspaces/a/terminals/" + view.ID
+	page := historyPage(t, mux, target+"/history?epoch=daemon-epoch")
+	if page.Start != 0 || !bytes.HasPrefix(page.Data, []byte(secret)) {
+		t.Fatalf("the history route does not serve the secret printed first: page [%d,%d)", page.Start, page.End)
+	}
+	for _, query := range []string{"", "&frames=1&after=0", "&frames=1"} {
+		terminalRequest(t, mux, "GET", target+"/events?epoch=daemon-epoch"+query, "", 200)
+	}
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	for _, query := range []string{"", "&frames=1&after=0"} {
+		readTerminalSocket(t, "ws"+strings.TrimPrefix(server.URL, "http")+target+"/ws?epoch=daemon-epoch"+query)
+	}
+	terminalRequest(t, mux, "DELETE", target+"?epoch=daemon-epoch", "", 204)
+	if bytes.Contains(logs.Bytes(), []byte(secret)) {
+		t.Fatalf("the log holds terminal output: %q", logs.String())
+	}
+	diagnostics := httptest.NewRecorder()
+	s.diagnostics(diagnostics, httptest.NewRequest("GET", "/api/diagnostics", nil))
+	if diagnostics.Code != 200 || strings.Contains(diagnostics.Body.String(), secret) {
+		t.Fatalf("diagnostics (HTTP %d) hold terminal output: %s", diagnostics.Code, diagnostics.Body)
 	}
 }
