@@ -293,10 +293,20 @@ func TestNativeDeletionEventPurgesOnlyAfterTheNativeConfirmsIt(t *testing.T) {
 			t.Fatal("the Native was not asked whether the session still exists")
 		}
 	}
-	// The event arrives but the Native still has the session: nothing is purged.
+	refreshes := make(chan *Provider, 8)
+	f.p.refreshRequests = refreshes
+	// The event arrives but the Native still has the session: nothing is
+	// purged, and its workspace is listed again to put it back.
 	event(kept.Native)
 	wait(kept.Native)
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case scope := <-refreshes:
+		if scope.workspaceID != kept.Workspace || scope.projectID != kept.Project {
+			t.Fatalf("refreshed %s/%s, want %s/%s", scope.projectID, scope.workspaceID, kept.Project, kept.Workspace)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the workspace of the session Native still has was not listed again")
+	}
 	if got := f.stored(kept); got["session_checkpoints"] != 2 || got["session_messages_index"] != 1 || got["refs"] != 2 {
 		t.Fatalf("an unconfirmed deletion purged rows: %v", got)
 	}
@@ -311,6 +321,11 @@ func TestNativeDeletionEventPurgesOnlyAfterTheNativeConfirmsIt(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	f.expectPurged(doomed, kept)
+	select {
+	case scope := <-refreshes:
+		t.Fatalf("a confirmed deletion listed %s again", scope.workspaceID)
+	default:
+	}
 }
 
 func TestSessionAbsentFromAListKeepsItsStoredRows(t *testing.T) {

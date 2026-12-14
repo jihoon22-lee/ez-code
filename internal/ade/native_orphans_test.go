@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -279,6 +281,162 @@ func TestNativeProcessIsRecordedUntilItIsReaped(t *testing.T) {
 	if listed = readNativeRecord(t, root).Processes; len(listed) != 0 {
 		t.Fatalf("record after the process was reaped = %+v, want none", listed)
 	}
+}
+
+// A Daemon can be killed at any step of starting a Native process. Whatever
+// the step, nothing is left running that the next Daemon does not end: a
+// process not yet written down never becomes the Native server, and one
+// written down is ended by the next Daemon. The stand-in server ignores
+// SIGTERM, as a busy server may in effect, so Pdeathsig ends nothing.
+func TestADaemonKilledWhileStartingANativeLeavesNothingRunning(t *testing.T) {
+	shortOrphanWaits(t)
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"started", "recorded", "released"} {
+		t.Run(step, func(t *testing.T) {
+			dir := t.TempDir()
+			root, workspace := filepath.Join(dir, "root"), filepath.Join(dir, "workspace")
+			for _, path := range []string{root, filepath.Join(workspace, "config")} {
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			serve := filepath.Join(dir, "serve")
+			script := "#!/bin/sh\ntrap '' TERM\nprintf '%s\\n' \"$$\" > served.tmp && mv served.tmp served\nexec sleep 60\n"
+			if err := os.WriteFile(serve, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			daemon := exec.Command(binary, "-test.run", "^TestNativeStartKillFixture$", "--", "killed-daemon", root, workspace, serve, step)
+			output, err := daemon.CombinedOutput()
+			if status, ok := daemon.ProcessState.Sys().(syscall.WaitStatus); !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+				t.Fatalf("the fixture Daemon was not killed once it had %s the process: %v\n%s", step, err, output)
+			}
+			raw, err := os.ReadFile(filepath.Join(root, "killed.pid"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(string(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			process, err := unix.PidfdOpen(pid, 0)
+			// Only a process that carries the profile is the one started.
+			left := err == nil && carriesProfile(pid, workspace)
+			if err == nil {
+				t.Cleanup(func() {
+					if left {
+						_ = unix.PidfdSendSignal(process, unix.SIGKILL, nil, 0)
+					}
+					_ = unix.Close(process)
+				})
+			}
+			openNativeRecords(root)
+			if left && !pidfdGone(process, 5*time.Second) {
+				_, served := os.Stat(filepath.Join(workspace, "served"))
+				t.Fatalf("the Native process %d of a Daemon killed once it had %s it is still running after the next Daemon started (it served: %v)", pid, step, served == nil)
+			}
+			if _, err := os.Stat(filepath.Join(workspace, "served")); step != "released" && err == nil {
+				t.Fatalf("the Native server ran although its Daemon was killed once it had %s it, before letting it through", step)
+			}
+		})
+	}
+}
+
+// A process that cannot be written down is not let through its gate: the
+// start fails with the reason and the server never runs.
+func TestANativeProcessThatCannotBeRecordedDoesNotStart(t *testing.T) {
+	dir := t.TempDir()
+	workspace := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(filepath.Join(workspace, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	serve := filepath.Join(dir, "serve")
+	if err := os.WriteFile(serve, []byte("#!/bin/sh\n: > served\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Its directory is gone: no record can be written.
+	records := &nativeRecords{path: filepath.Join(dir, "gone", nativeRecordName), boot: bootID()}
+	_, err := startProvider(withNativeRecords(t.Context(), records), Config{ID: "fixture", Protocol: "v2", Executable: serve, Profile: workspace}, workspace, "http://127.0.0.1", nil)
+	if err == nil || !strings.Contains(err.Error(), "could not record the Native process") {
+		t.Fatalf("start without a record: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "served")); err == nil {
+		t.Fatal("the Native server ran although it could not be written down")
+	}
+	if len(records.list) != 0 {
+		t.Fatalf("the record kept %+v for a process that was not started", records.list)
+	}
+}
+
+// Through the gate, a server that cannot be executed fails the start as it
+// did when it was executed directly: the error names the file and says why,
+// so a missing file is still told from other failures.
+func TestANativeServerThatCannotBeExecutedFailsTheStartWithTheReason(t *testing.T) {
+	dir := t.TempDir()
+	workspace := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(filepath.Join(workspace, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "plain")
+	if err := os.WriteFile(plain, []byte("not a program\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		executable string
+		want       error
+	}{
+		"missing":        {filepath.Join(dir, "missing"), os.ErrNotExist},
+		"not executable": {plain, os.ErrPermission},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			records := openNativeRecords(root)
+			_, err := startProvider(withNativeRecords(t.Context(), records), Config{ID: "fixture", Protocol: "v2", Executable: c.executable, Profile: workspace}, workspace, "http://127.0.0.1", nil)
+			var path *os.PathError
+			if !errors.Is(err, c.want) || !errors.As(err, &path) || path.Path != c.executable {
+				t.Fatalf("start = %v, want %v for %s", err, c.want, c.executable)
+			}
+			if listed := readNativeRecord(t, root).Processes; len(listed) != 0 {
+				t.Fatalf("record after the failed start = %+v, want none", listed)
+			}
+		})
+	}
+}
+
+// TestNativeStartKillFixture is a Daemon killed at one step of a Native
+// start: it starts the stand-in server given on its command line, and at the
+// step writes the process's PID down and kills itself.
+func TestNativeStartKillFixture(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 5 || args[0] != "killed-daemon" {
+		t.Skip("killed Daemon fixture")
+	}
+	root, workspace, serve, at := args[1], args[2], args[3], args[4]
+	// Children inherit an ignored SIGTERM: Pdeathsig changes nothing.
+	signal.Ignore(syscall.SIGTERM)
+	records := openNativeRecords(root)
+	nativeStartStep = func(step string, pid int) {
+		if step != at {
+			return
+		}
+		if step == "released" {
+			// The server ignores SIGTERM by the time it says it serves.
+			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(workspace, "served")); err == nil {
+					break
+				}
+			}
+		}
+		if err := os.WriteFile(filepath.Join(root, "killed.pid"), []byte(strconv.Itoa(pid)), 0o600); err != nil {
+			panic(err)
+		}
+		_ = unix.Kill(os.Getpid(), unix.SIGKILL)
+		select {}
+	}
+	_, err := startProvider(withNativeRecords(context.Background(), records), Config{ID: "fixture", Protocol: "v2", Executable: serve, Profile: workspace}, workspace, "http://127.0.0.1", nil)
+	t.Fatalf("the Daemon was not killed at %q: %v", at, err)
 }
 
 // A reaped leader's PID is free again. If a Provider started in that moment

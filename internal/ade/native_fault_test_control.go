@@ -34,6 +34,70 @@ type nativeFaultControl struct {
 	// harness reads it to learn which events a pinned version really emits
 	// and what they carry.
 	samples map[string]map[string]*nativeEventSample
+	// The event stream of each running Provider, for the harness to replay
+	// an event into (see replay).
+	streams map[string]*nativeReplayStream
+}
+
+// nativeReplayStream hands a replayed event to one Provider process's event
+// loop; false means that loop has ended.
+type nativeReplayStream struct {
+	deliver func(obj) bool
+}
+
+// follow lets the harness replay events into Provider id's stream until the
+// returned stop runs. A process started after this one replaces it, and the
+// older stop leaves the newer stream in place.
+func (c *nativeFaultControl) follow(id string, deliver func(obj) bool) (stop func()) {
+	if c == nil {
+		return func() {}
+	}
+	stream := &nativeReplayStream{deliver: deliver}
+	c.mu.Lock()
+	if c.streams == nil {
+		c.streams = map[string]*nativeReplayStream{}
+	}
+	c.streams[id] = stream
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		if c.streams[id] == stream {
+			delete(c.streams, id)
+		}
+		c.mu.Unlock()
+	}
+}
+
+// replay hands the Daemon an event as if the Provider's process had sent it
+// next. The harness sends the real event of a pinned version with what it
+// names changed, to see what the Daemon does with an event the binary does
+// not send at will, such as session.deleted for a session that still exists.
+// The event's ID is dropped: the stream handles an ID once.
+func (c *nativeFaultControl) replay(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Provider string `json:"provider"`
+		Event    obj    `json:"event"`
+	}
+	if !input(w, r, &in) {
+		return
+	}
+	if str(in.Event["type"]) == "" {
+		http.Error(w, "event type is required", http.StatusBadRequest)
+		return
+	}
+	c.mu.Lock()
+	stream := c.streams[in.Provider]
+	c.mu.Unlock()
+	if stream == nil {
+		http.Error(w, "no running provider with that ID", http.StatusNotFound)
+		return
+	}
+	delete(in.Event, "id")
+	if !stream.deliver(in.Event) {
+		http.Error(w, "the provider's event loop ended", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type nativeEventSample struct {
@@ -299,4 +363,5 @@ func (c *nativeFaultControl) routes(mux *http.ServeMux, known func(string) bool)
 	mux.HandleFunc("GET /ipc/test-model/native-faults", c.list)
 	mux.HandleFunc("DELETE /ipc/test-model/native-faults", c.clear)
 	mux.HandleFunc("GET /ipc/test-model/native-event-samples", c.eventSamples)
+	mux.HandleFunc("POST /ipc/test-model/native-event-replay", c.replay)
 }

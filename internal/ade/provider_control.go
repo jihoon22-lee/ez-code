@@ -34,7 +34,10 @@ type providerControl struct {
 	// Automatic restarts after an unexpected end, also under State.mu.
 	// autoRestart is set from the end until an attempt succeeds or the
 	// Provider is left failed; restartGen changes when the user takes over.
+	// bootAttempt is set during the start at boot when a failure of it will
+	// be followed by automatic attempts (see bootLaunch).
 	autoRestart  bool
+	bootAttempt  bool
 	restartGen   uint64
 	restartTimes []time.Time
 	nextRestart  time.Time
@@ -134,7 +137,7 @@ func (s *State) initProviders(ctx context.Context, configs []Config, workspace, 
 			defer c.op.Unlock()
 			c.admission.Lock()
 			defer c.admission.Unlock()
-			s.launch(ctx, c, workspace, model)
+			s.bootLaunch(ctx, c, workspace, model)
 		}()
 	}
 	s.background.Add(1)
@@ -221,6 +224,31 @@ var providerStartProblems = map[string]string{
 	"provider.catalog":       "Native 모델·Agent 목록을 조회하지 못해 시작을 마치지 못했습니다.",
 }
 
+// bootLaunch is a Provider's start when the Daemon starts. Nobody waits on
+// it, so a failure is followed by automatic attempts as an unexpected end is
+// (planRestart): a start that failed for a passing reason does not leave the
+// Provider down until someone starts it, and one that keeps failing is left
+// failed at the restart limit with the reason. Callers hold the control's op
+// and admission locks.
+func (s *State) bootLaunch(ctx context.Context, c *providerControl, workspace, model string) {
+	s.mu.Lock()
+	// A registration that is not valid stays failed as it always has; it
+	// cannot change while this Daemon runs.
+	retry := s.restartAllowed(ctx, c)
+	c.bootAttempt = retry
+	gen := c.restartGen
+	s.mu.Unlock()
+	err := s.launch(ctx, c, workspace, model)
+	s.mu.Lock()
+	c.bootAttempt = false
+	cause := c.problem
+	s.mu.Unlock()
+	if err == nil || !retry || ctx.Err() != nil {
+		return
+	}
+	s.planRestart(ctx, c, gen, cause, workspace, model)
+}
+
 func (s *State) launch(ctx context.Context, c *providerControl, workspace, model string) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	cfg := c.config
@@ -232,17 +260,23 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		if p != nil {
 			<-p.exited
 		}
-		// An automatic attempt stays "restarting" until planRestart decides
-		// whether another one follows, so clients never see it settle between.
+		// An automatic attempt, the start at boot included, stays
+		// "restarting" until planRestart decides whether another one
+		// follows, so clients never see it settle between.
 		phase := "failed"
 		s.mu.Lock()
-		if c.autoRestart {
+		if c.autoRestart || c.bootAttempt {
 			phase = "restarting"
 		}
 		s.mu.Unlock()
 		s.publish(c, inactiveProvider(cfg), phase, msg, Health{})
 		if code != "" && !stopping {
 			s.note("error", code, diagEvent{Provider: cfg.ID, Message: providerStartProblems[code]})
+			// The event says what kind of start failed. The reason itself,
+			// which may end with the Provider's own last line, is the
+			// published problem until an attempt works; the role's log
+			// keeps it after that.
+			log.Printf("provider %s did not start: %s", cfg.ID, msg)
 		}
 		return errors.New(msg)
 	}
@@ -297,7 +331,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	s.mu.Unlock()
 	// Rehydrate persisted summaries before advertising readiness. An inaccessible
 	// workspace can be reconciled later without taking healthy workspaces down.
-	_ = s.reconcile(runCtx, p)
+	_ = s.reconcile(runCtx, p, nil)
 	if runCtx.Err() != nil {
 		return fail(p, "", "Provider 시작이 중단되었습니다.")
 	}

@@ -6,6 +6,9 @@ import {
   crashKindLabel,
   daemonNow,
   endpointOrigin,
+  eventHandlingDetail,
+  eventHandlingLabel,
+  eventTypes,
   fetchDiagnostics,
   filterEvents,
   headersToReenter,
@@ -25,13 +28,24 @@ import {
   telemetryUpdate,
   timeAgo,
   timeUntil,
+  unknownEventTypes,
   writeRefusedLabel,
   type DiagnosticsEvent,
+  type NativeEventProviderCounts,
   type Diagnostics,
   type TelemetryForm,
   type TelemetrySettings,
 } from "./diagnostics";
-import { DIAGNOSTICS_FEATURE, hasDiagnostics, hasTelemetry, hasTelemetrySpans, TELEMETRY_FEATURE, TELEMETRY_SPANS_FEATURE } from "./diagnostics-features";
+import {
+  DIAGNOSTICS_FEATURE,
+  hasDiagnostics,
+  hasNativeEventCounts,
+  hasTelemetry,
+  hasTelemetrySpans,
+  NATIVE_EVENT_COUNTS_FEATURE,
+  TELEMETRY_FEATURE,
+  TELEMETRY_SPANS_FEATURE,
+} from "./diagnostics-features";
 import diagnosticsSource from "./diagnostics-fixture/diagnostics.json?raw";
 import telemetrySource from "./diagnostics-fixture/telemetry.json?raw";
 
@@ -171,6 +185,12 @@ describe("feature gates", () => {
     expect(hasTelemetrySpans([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE])).toBe(false);
     expect(hasTelemetrySpans([TELEMETRY_FEATURE, TELEMETRY_SPANS_FEATURE])).toBe(true);
     expect(TELEMETRY_SPANS_FEATURE).toBe("telemetry-otlp-v2");
+  });
+
+  it("shows the Native event counts only with native-event-counts-v1", () => {
+    expect(hasNativeEventCounts([DIAGNOSTICS_FEATURE, "store-status-v1"])).toBe(false);
+    expect(hasNativeEventCounts([DIAGNOSTICS_FEATURE, NATIVE_EVENT_COUNTS_FEATURE])).toBe(true);
+    expect(NATIVE_EVENT_COUNTS_FEATURE).toBe("native-event-counts-v1");
   });
 });
 
@@ -416,5 +436,39 @@ describe("the level filter", () => {
     expect(filterEvents(events, "all").map((e) => e.code)).toEqual(["c0", "c1", "c2", "c3"]);
     expect(filterEvents(events, "warn").map((e) => e.code)).toEqual(["c1", "c2", "c3"]);
     expect(filterEvents(events, "error").map((e) => e.code)).toEqual(["c2"]);
+  });
+});
+
+describe("the Native event types", () => {
+  const counts: NativeEventProviderCounts = {
+    provider: "p1",
+    total: 20,
+    untyped: 0,
+    overflow: 0,
+    types: [
+      { type: "session.status", handling: "handled", count: 5, first: 1, last: 2 },
+      { type: "question.asked", handling: "unknown", count: 5, first: 1, last: 2 },
+      { type: "session.text.delta", handling: "handled", count: 8, first: 1, last: 2 },
+      { type: "message.part.updated", handling: "unknown", count: 1, first: 1, last: 2 },
+      { type: "tui.toast.show", handling: "declared", count: 1, first: 1, last: 2 },
+    ],
+  };
+
+  it("come the most frequent first, by name among equals, and leave the answer as it was", () => {
+    expect(eventTypes(counts, "all").map((t) => t.type)).toEqual(["session.text.delta", "question.asked", "session.status", "message.part.updated", "tui.toast.show"]);
+    expect(counts.types[0].type).toBe("session.status");
+  });
+
+  it("are only those the Daemon does not know with that filter", () => {
+    expect(eventTypes(counts, "unknown").map((t) => t.type)).toEqual(["question.asked", "message.part.updated"]);
+    expect(unknownEventTypes(counts)).toBe(2);
+    expect(unknownEventTypes({ ...counts, types: [] })).toBe(0);
+  });
+
+  it("say in Korean what the Daemon does with each, and keep a handling it does not name", () => {
+    expect(["handled", "declared", "unknown"].map(eventHandlingLabel)).toEqual(["처리함", "받기만 함", "모르는 종류"]);
+    expect(eventHandlingLabel("later")).toBe("later");
+    expect(eventHandlingDetail("unknown")).toContain("고정한 OpenCode 버전 어디에도 없는 종류입니다.");
+    expect(eventHandlingDetail("later")).toBe("");
   });
 });

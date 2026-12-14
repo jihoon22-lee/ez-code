@@ -7,37 +7,78 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
+// testdata/events-v2.json is a run of OpenCode V2 events: the text deltas in
+// it reach the session's history.
 func TestNativeEventReplay(t *testing.T) {
-	for _, version := range []string{"v2"} {
-		t.Run(version, func(t *testing.T) {
-			p := &Provider{Config: Config{ID: "demo", Protocol: version}}
-			b, err := os.ReadFile("testdata/events-" + version + ".json")
-			if err != nil {
-				t.Fatal(err)
+	p := &Provider{Config: Config{ID: "demo", Protocol: "v2"}}
+	b, err := os.ReadFile(filepath.Join("testdata", "events-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []obj
+	if err = json.Unmarshal(b, &events); err != nil {
+		t.Fatal(err)
+	}
+	s := newState()
+	s.save(p, obj{"id": "sessionID", "title": "demo"}, "busy", nil)
+	for _, e := range events {
+		s.nativeEvent(context.Background(), p, e)
+	}
+	found := false
+	for _, e := range s.history {
+		if e.Key == "demo~sessionID" && e.Kind == "text-delta" && strings.Contains(string(e.Data), "테스트") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("native stream lost text")
+	}
+}
+
+// A question the agent asks reaches ez-code as a form: the pinned binaries
+// declare form.* and permission.* events and no question.* event (OpenCode
+// 1.x announced questions that way). The attention events of the contract
+// mark what the session waits for as unknown and have its workspace read
+// again; an undeclared question.* event changes nothing.
+func TestAttentionEventsAreTheContractedOnes(t *testing.T) {
+	var contracted []string
+	for _, e := range nativeContract.Events {
+		if strings.HasPrefix(e.Type, "permission.") || strings.HasPrefix(e.Type, "form.") || strings.HasPrefix(e.Type, "question.") {
+			contracted = append(contracted, e.Type)
+		}
+	}
+	if !slices.Equal(contracted, []string{"permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"}) {
+		t.Fatalf("the contract's attention events are %v", contracted)
+	}
+	retired := []string{"question.asked", "question.replied", "question.rejected"}
+	for _, version := range pinnedVersions() {
+		for _, typ := range loadSchemaSummary(t, version).Events {
+			if strings.HasPrefix(typ, "question.") {
+				t.Fatalf("%s declares %s", version, typ)
 			}
-			var events []obj
-			if err = json.Unmarshal(b, &events); err != nil {
-				t.Fatal(err)
-			}
-			s := newState()
-			s.save(p, obj{"id": "sessionID", "title": "demo"}, "busy", nil)
-			for _, e := range events {
-				s.nativeEvent(context.Background(), p, e)
-			}
-			found := false
-			for _, e := range s.history {
-				if e.Key == "demo~sessionID" && e.Kind == "text-delta" && strings.Contains(string(e.Data), "테스트") {
-					found = true
-				}
-			}
-			if !found {
-				t.Fatal("native stream lost text")
-			}
-		})
+		}
+	}
+	for _, typ := range append(contracted, retired...) {
+		h := newFeatureHarness(t, "2.4.3", "ses_1", "", nil)
+		h.s.mu.Lock()
+		row := h.s.sessions[h.key]
+		row.Attention = Attention{Questions: 1, Known: true}
+		h.s.sessions[h.key] = row
+		h.s.mu.Unlock()
+		scope := h.s.nativeEvent(t.Context(), h.p, obj{"type": typ, "data": obj{"sessionID": "ses_1"}})
+		acted := scope != nil || !h.row().Attention.Known
+		if want := slices.Contains(contracted, typ); acted != want {
+			t.Errorf("%s: acted on %v, want %v", typ, acted, want)
+		}
+		if acted && (scope == nil || scope.workspaceID != "workspace" || h.row().Attention.Known) {
+			t.Errorf("%s: scope %v, attention %+v", typ, scope, h.row().Attention)
+		}
 	}
 }
 func TestStaleCursorGetsSnapshot(t *testing.T) {

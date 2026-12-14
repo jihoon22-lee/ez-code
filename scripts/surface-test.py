@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the managed tool in both Native providers with an isolated local model."""
+"""Run the managed tool in every pinned Native provider with an isolated local model."""
 
 import collections
 import importlib.util
@@ -264,7 +264,7 @@ def main():
                 ]
                 assert surface["id"] == ident and surface["state"] != "pending"
             print(
-                "Both Native providers published table, review, chart panel and mixed form; owning tools received one browser answer, reports survived restart."
+                f"Every Native provider ({len(PROVIDERS)}) published table, review, chart panel and mixed form; owning tools received one browser answer, reports survived restart."
             )
         finally:
             model.shutdown()

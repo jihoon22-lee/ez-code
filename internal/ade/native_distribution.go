@@ -28,9 +28,13 @@ var distributionPins = func() map[string]map[string]struct{ Executable string } 
 	return pins
 }()
 
+// verifiedExecutable reports whether the executable is now the official file
+// of the version given. Nothing about the file is kept between starts: one
+// replaced in place is judged as it is at the next start, whichever way it
+// was registered.
 func verifiedExecutable(c Config) (bool, error) {
 	assets := distributionPins[c.Version]
-	if len(assets) == 0 && c.ExecutableSHA256 == "" {
+	if len(assets) == 0 {
 		return false, nil
 	}
 	file, err := os.Open(c.Executable)
@@ -47,9 +51,6 @@ func verifiedExecutable(c Config) (bool, error) {
 		return false, err
 	}
 	actual := hex.EncodeToString(hash.Sum(nil))
-	if c.ExecutableSHA256 != "" && c.ExecutableSHA256 != actual {
-		return false, errors.New("registered executable hash changed")
-	}
 	for _, asset := range assets {
 		if asset.Executable == actual {
 			return true, nil

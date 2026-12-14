@@ -6,25 +6,39 @@ Run through ./scripts/test-stack contract, in a root without providers.json:
 
     native-contract-test.py <opencode 2.2.5> <opencode 2.4.3> <opencode 2.5.1>
 
-It registers every binary the way an operator does (--external), plus two
+It registers every binary the way an operator does (--external), plus three
 executables that are not pinned files: scripts that start the 2.2.5 and the
-2.4.3 binary. Then, with no model call:
+2.4.3 binary, and one that runs the newest pinned binary behind a proxy that
+reports a version no pin names, higher than all of them
+(scripts/native-version-proxy.py). Then, with no model call:
 
   1. the official files report their own version's features, read-only review
      included, and are not asked for a schema;
   2. the stand-in for 2.4.3 has nothing turned on until the operator names a
      version (treatAs), and read-only review stays off after;
   3. the stand-in for 2.2.5, named as 2.4.3, is refused with what is missing;
+     the one that reports an unpinned version has nothing turned on and is
+     compared with the newest pin;
   4. the schema each official binary publishes reads exactly as the summary
      in internal/ade/testdata, and holds the contract;
   5. the same check fails on a 2.5.1 schema with one operation taken out;
-  6. no Provider was sent a request the contract does not name.
+  6. no Provider was sent a request the contract does not name;
+  7. the OPENCODE_ names in each official binary read exactly as
+     internal/ade/testdata/native-env.json, the record that keeps the Daemon
+     from handing a Provider a variable no pinned binary knows;
+  8. each official binary defines the events the contract lists under
+     stream, which no schema declares and the diagnostics call known.
 
 Between 3 and 4 a browser checks that the Provider cards and the Provider form
 say the same (web/tests/contract-live.pw.ts); EZ_CONTRACT_SCREENSHOTS keeps
-its screenshots.
+its screenshots. Then an executable registered through the API and one
+registered --external (in the row the script wrote before v0.9.1, with the
+file's SHA-256) are replaced in place: each starts again as the official
+newer file, verified, and the --external one, replaced once more by a file
+that is not official, starts with nothing on that needs the official file.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -42,17 +56,27 @@ from instance import daemon_json as api  # noqa: E402
 from provider_registry import RELEASES  # noqa: E402
 
 GO_TEST = "TestPinnedBinariesPublishTheRecordedSchema"
+ENV_TEST = "TestPinnedBinariesKnowTheRecordedEnvironment"
 CONTRACT = json.loads((REPO / "internal/ade/native_contract.json").read_text())
 JOBS = ["GET /api/experimental/job", "POST /api/experimental/job/{}/cancel",
         "event experimental.job.updated", "event session.step.first-token"]
 UNVERIFIED = "이 OpenCode 버전에서는 확인되지 않았습니다."
+# What the proxied stand-in reports: above every pin for a long time to come.
+UNPINNED = "2.99.0"
 
 
 def scratch_env():
+    """An environment whose home, caches and temporary files are inside the instance root.
+
+    TMPDIR too: the binary's runtime unpacks its native libraries there,
+    into /tmp when it is unset.
+    """
     home = ROOT / "contract-home"
     home.mkdir(mode=0o700, exist_ok=True)
+    (home / "tmp").mkdir(mode=0o700, exist_ok=True)
     return {"HOME": str(home), "PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": str(home / "config"),
-            "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state")}
+            "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
+            "TMPDIR": str(home / "tmp")}
 
 
 def binary_version(binary):
@@ -93,15 +117,26 @@ def stand_in(binary, version):
     return path
 
 
+def version_proxy(binary, version):
+    """An executable that runs the pinned binary and reports another version."""
+    folder = ROOT / "stand-ins"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / f"opencode-reports-{version}"
+    proxy = SCRIPTS / "native-version-proxy.py"
+    path.write_text(f"#!/bin/sh\nexec /usr/bin/python3 -I {shlex.quote(str(proxy))} {shlex.quote(str(binary))} {version} \"$@\"\n")
+    path.chmod(0o700)
+    return path
+
+
 def provider(ident):
     return next((p for p in api("/api/state")["providers"] if p["id"] == ident), None)
 
 
-def running(ident):
+def running(ident, ready=lambda p: True):
     def check():
         p = provider(ident)
         assert not p or p["lifecycle"] != "failed", f"{ident} failed: {p and p.get('error')}"
-        return p if p and p["lifecycle"] == "running" and all(p["health"].values()) else None
+        return p if p and p["lifecycle"] == "running" and all(p["health"].values()) and ready(p) else None
 
     return wait_until(check, timeout=120, message=f"{ident} did not start")
 
@@ -119,6 +154,12 @@ def go_schema_test(folder):
                           cwd=REPO, env={**os.environ, "EZ_NATIVE_SCHEMAS": str(folder)}, text=True, capture_output=True)
 
 
+def go_env_test(binaries):
+    return subprocess.run(["go", "test", "-tags", "sqlite_fts5", "./internal/ade", "-run", f"^{ENV_TEST}$", "-count=1", "-v"],
+                          cwd=REPO, env={**os.environ, "EZ_NATIVE_BINARIES": os.pathsep.join(map(str, binaries))},
+                          text=True, capture_output=True)
+
+
 def main():
     if not ISOLATED:
         raise SystemExit("Run in a fresh isolated instance: EZ_CODE_INSTANCE_ROOT=$(mktemp -d)")
@@ -131,6 +172,24 @@ def main():
         register(ident, binaries[version], version)
     register("stand-in-243", stand_in(binaries["2.4.3"], "2.4.3"), "2.4.3")
     register("stand-in-225", stand_in(binaries["2.2.5"], "2.2.5"), "2.2.5", treat_as="2.4.3")
+    newest_pin = max(binaries, key=lambda v: tuple(map(int, v.split("."))))
+    register("stand-in-unpinned", version_proxy(binaries[newest_pin], UNPINNED), UNPINNED)
+    # Registered --external through a link that is replaced further down, in
+    # the row the script wrote before v0.9.1: with the file's SHA-256.
+    versions = sorted(official, key=lambda v: tuple(map(int, v.split("."))))
+    older, newer = versions[-2], versions[-1]
+    (ROOT / "in-place-cli").mkdir(mode=0o700)
+    cli_link = ROOT / "in-place-cli" / "opencode"
+    cli_link.symlink_to(binaries[older])
+    register("in-place-cli", cli_link, older)
+    registry = ROOT / "providers.json"
+    rows = json.loads(registry.read_text())
+    for row in rows:
+        if row["id"] == "in-place-cli":
+            assert "executableSHA256" not in row, row
+            with binaries[older].open("rb") as file:
+                row["executableSHA256"] = hashlib.file_digest(file, "sha256").hexdigest()
+    registry.write_text(json.dumps(rows))
     try:
         subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
 
@@ -168,20 +227,27 @@ def main():
         assert f["compaction"] is False and f["readOnlyGitReview"] is False and "2.4.3과 달라" in f["reason"], f
         print(f"[stand-in for 2.2.5] named as 2.4.3: refused, its schema lacks {len(f['missing'])} entries ({f['missing'][0]}, …)", flush=True)
 
+        # A version no pin names, above all of them: compared with the newest
+        # pin, and nothing on until the operator names one.
+        p = running("stand-in-unpinned")
+        f = facts(p)
+        assert p["version"] == UNPINNED and f == {
+            "compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
+            "reason": UNVERIFIED, "verified": False, "pinned": False, "treatAs": "", "applied": "",
+            "compared": newest_pin, "missing": [], "problem": ""}, (p["version"], f)
+        print(f"[reports {UNPINNED}] not a pinned version: features off, schema compared with {newest_pin} and nothing missing", flush=True)
+
         # The Provider cards and the form say the same, on a desktop and a phone.
-        if os.environ.get("EZ_CONTRACT_SKIP_BROWSER") != "1":
-            subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
-                           cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
-            print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3 and the refused one apart; "
-                  "the form offers the choice only where it has an effect", flush=True)
+        subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
+                       cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
+        print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3, the refused one "
+              f"and the one that reports {UNPINNED} apart; the form offers the choice only where it has an effect", flush=True)
 
         # An executable replaced in place. A registration made through the API
         # (as the web form makes it) records no hash of the file, so a newer
         # OpenCode may take the file's place. The file was checked against the
         # pins of the version it was registered as; after the restart it is
         # the official file of the version it reports.
-        versions = sorted(official, key=lambda v: tuple(map(int, v.split("."))))
-        older, newer = versions[-2], versions[-1]
         folder = ROOT / "in-place"
         folder.mkdir(mode=0o700)
         swapped = folder / "opencode"
@@ -206,6 +272,33 @@ def main():
                      "compared": None, "missing": None, "problem": None}, f
         print(f"[in place] registered as {older} through the API, file replaced by the official {newer}: "
               f"restarted as {newer}, verified again, features and read-only review on", flush=True)
+
+        # The same for a registration made with setup-dev-providers.py
+        # --external, whose row also has the SHA-256 of the file it named:
+        # the hash is not compared. A file that is not official keeps nothing
+        # the official one had.
+        p = running("in-place-cli")
+        f = facts(p)
+        assert p["version"] == older and f["verified"] is True and f["applied"] == older and f["readOnlyGitReview"] is True, (p["version"], f)
+        for target, check in ((binaries[newer], lambda p: p["version"] == newer and p["distribution"].get("verified")),
+                              (stand_in(binaries[newer], newer), lambda p: p["version"] == newer and not p["distribution"].get("verified"))):
+            replacement = cli_link.with_name("opencode.next")
+            replacement.symlink_to(target)
+            replacement.replace(cli_link)
+            subprocess.run([SCRIPTS / "dev", "provider", "restart", "in-place-cli"], check=True, stdout=subprocess.DEVNULL)
+            f = facts(running("in-place-cli", check))
+            if target == binaries[newer]:
+                assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": True, "verifiedDistribution": True,
+                             "reason": "", "verified": True, "pinned": True, "treatAs": "", "applied": newer,
+                             "compared": None, "missing": None, "problem": None}, f
+                print(f"[in place, --external] registered as {older} with the file's SHA-256, replaced by the official {newer}: "
+                      f"restarted as {newer}, verified again, features and read-only review on", flush=True)
+            else:
+                assert f == {"compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
+                             "reason": UNVERIFIED, "verified": False, "pinned": True, "treatAs": "", "applied": "",
+                             "compared": newer, "missing": [], "problem": ""}, f
+                print(f"[in place, --external] then replaced by a file that is not official: restarted as {newer}, "
+                      "not verified, features and read-only review off with the reason shown", flush=True)
 
         # A version named too high. What 2.5.1 serves and 2.4.3 does not is
         # asked for only when a session's context usage is first read, but a
@@ -242,10 +335,22 @@ def main():
 
         # 6. Nothing outside the contract was requested.
         rows = api("/ipc/native-contract")["providers"]
-        assert len(rows) == len(official) + 3, [r["id"] for r in rows]
+        assert len(rows) == len(official) + 5, [r["id"] for r in rows]
         asked = {r["id"]: r["uncontracted"] for r in rows if r["uncontracted"]}
         assert not asked, f"requests the contract does not name: {asked}"
         print(f"no uncontracted request on {len(rows)} Providers", flush=True)
+
+        # 7. The environment names each official binary contains.
+        result = go_env_test(binaries.values())
+        assert result.returncode == 0 and f"--- PASS: {ENV_TEST}" in result.stdout, result.stdout[-2000:] + result.stderr[-2000:]
+        print(f"OPENCODE_ names of {', '.join(sorted(binaries))}: read as recorded", flush=True)
+
+        # 8. The events each official binary defines for the stream itself.
+        for version, binary in sorted(binaries.items()):
+            data = binary.read_bytes()
+            lacking = [name for name in CONTRACT["stream"] if f'type:"{name}"'.encode() not in data]
+            assert not lacking, f"{version} defines no stream event {lacking}"
+        print(f"stream events {', '.join(CONTRACT['stream'])}: defined in {', '.join(sorted(binaries))}", flush=True)
     finally:
         subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
     print("native contract: passed", flush=True)

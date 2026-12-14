@@ -296,6 +296,15 @@ var (
 	receiptUnansweredPace = receiptPace{delays: slices.Repeat([]time.Duration{15 * time.Second}, 12), need: 8, later: 30 * time.Second, patience: 10}
 )
 
+// dispatchHoldLimit bounds the hold a dispatch puts on its session while
+// Native does not show the session at work: a Native that answers nothing,
+// or nothing that ends the hold, gives the session back after this long
+// (see endHeldTooLong). It is longer than the window of
+// receiptUnansweredPace, the time a prompt whose POST got no answer may
+// still be being read: before that ends, a second prompt could still be
+// folded into the first one's turn.
+const dispatchHoldLimit = 4 * time.Minute
+
 // How a failed dispatch ended, for its follow-up.
 type receiptFollow struct {
 	// Native answered the POST with a status.
@@ -404,8 +413,9 @@ func (s *State) markSubmittingLocked(key string) uint64 {
 }
 
 // endSubmitting clears the mark of the given turn if no later dispatch or
-// execution replaced it, and tells the queue and the lists.
-func (s *State) endSubmitting(key string, turn uint64) {
+// execution replaced it, and tells the queue and the lists. It reports
+// whether it did.
+func (s *State) endSubmitting(key string, turn uint64) bool {
 	s.mu.Lock()
 	row, ok := s.sessions[key]
 	cleared := s.submitting[key] && s.submitTurns[key] == turn
@@ -420,6 +430,20 @@ func (s *State) endSubmitting(key string, turn uint64) {
 	if cleared {
 		s.notifyQueue()
 	}
+	return cleared
+}
+
+// endHeldTooLong ends the sending mark of a dispatch once holdLimit has
+// passed since Native last showed the session at work, or since the
+// dispatch if it never did. Only the mark ends: a receipt stays as its
+// looks decide and its follow-up goes on, so a prompt that did arrive is
+// still found, and nothing is sent again.
+func (s *State) endHeldTooLong(p *Provider, row Session, turn uint64, since time.Time) {
+	if time.Since(since) < s.holdLimit || !s.endSubmitting(row.Key, turn) {
+		return
+	}
+	log.Printf("session %s: Native has not shown it at work for %s since a prompt was sent; it takes prompts again", row.Key, s.holdLimit)
+	s.note("warn", "prompt.released", diagEvent{Provider: p.ID, Session: row.Key, Message: "Native가 세션의 실행을 알리지 않아, 전달 중인 프롬프트가 쥐고 있던 세션을 다음 프롬프트에 열었습니다."})
 }
 
 func (s *State) holdsSubmitting(key string, turn uint64) bool {
@@ -465,10 +489,13 @@ func (s *State) followEnded(p *Provider, key string, turn uint64) {
 // result; a client offers the text back to the user.
 //
 // While Native does not answer at all, nothing is decided and the looks go on
-// at a slower pace. When Native answers but cannot say anything about this
-// message (the session is gone from it, the stored text differs), the
-// follow-up gives the session back after a while and leaves the receipt
-// uncertain. It also ends with the session and with the Native process.
+// at a slower pace; the session is given back once the hold has lasted
+// holdLimit without Native showing it at work (see endHeldTooLong), and the
+// receipt stays uncertain until Native answers. When Native answers but
+// cannot say anything about this message (the session is gone from it, the
+// stored text differs), the follow-up gives the session back after a while
+// and leaves the receipt uncertain. It also ends with the session and with
+// the Native process.
 func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn uint64, how receiptFollow, release func()) {
 	defer release()
 	db := s.registry.db
@@ -477,6 +504,7 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 		pace = s.receiptAnswered
 	}
 	absent, undecided := 0, 0
+	worked := time.Now()
 	for i := 0; ; i++ {
 		delay := pace.later
 		if i < len(pace.delays) {
@@ -493,13 +521,14 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 			// Removed, and its mark with it.
 			return
 		}
+		s.endHeldTooLong(p, row, turn, worked)
 		ctx, cancel := context.WithTimeout(s.lifetime, 10*time.Second)
 		sight, _ := rec.look(ctx, db, p, row.Native)
 		cancel()
 		switch sight {
 		case receiptSeen:
 			// Its run normally reports the session's state from here.
-			s.endSubmittingOnceIdle(p, row, rec.Message, turn)
+			s.endSubmittingOnceIdle(p, row, rec.Message, turn, worked)
 			return
 		case receiptAbsent:
 			absent++
@@ -511,6 +540,9 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 		}
 		ctx, cancel = context.WithTimeout(s.lifetime, 10*time.Second)
 		active, err := p.activity(ctx)
+		if err == nil && executing(active[row.Native]) {
+			worked = time.Now()
+		}
 		if err != nil || executing(active[row.Native]) {
 			// Native does not answer, or is at work on the session.
 			cancel()
@@ -548,8 +580,9 @@ func (s *State) followReceipt(p *Provider, row Session, rec promptReceipt, turn 
 // endSubmittingOnceIdle ends the sending mark of a dispatch when no event
 // did: once Native, on two checks in a row, is not running the session and
 // no longer holds the message in its inbox. A dispatch without a message to
-// look for passes "".
-func (s *State) endSubmittingOnceIdle(p *Provider, row Session, message string, turn uint64) {
+// look for passes "". The hold is counted from since (see endHeldTooLong):
+// the dispatch, or the last time Native showed the session at work.
+func (s *State) endSubmittingOnceIdle(p *Provider, row Session, message string, turn uint64, since time.Time) {
 	quiet := 0
 	for i := 0; s.holdsSubmitting(row.Key, turn); i++ {
 		delay := s.receiptIdle
@@ -562,6 +595,9 @@ func (s *State) endSubmittingOnceIdle(p *Provider, row Session, message string, 
 		}
 		ctx, cancel := context.WithTimeout(s.lifetime, 10*time.Second)
 		active, err := p.activity(ctx)
+		if err == nil && executing(active[row.Native]) {
+			since = time.Now()
+		}
 		idle := err == nil && !executing(active[row.Native])
 		if idle && message != "" {
 			value, err := p.call(ctx, http.MethodGet, p.sessionPath(row.Native)+"/inbox", nil)
@@ -570,6 +606,7 @@ func (s *State) endSubmittingOnceIdle(p *Provider, row Session, message string, 
 		cancel()
 		if !idle {
 			quiet = 0
+			s.endHeldTooLong(p, row, turn, since)
 			continue
 		}
 		if quiet++; quiet >= 2 {
@@ -583,6 +620,7 @@ func (s *State) endSubmittingOnceIdle(p *Provider, row Session, message string, 
 // request ID. It has no receipt and no message to look for, so the mark ends
 // when Native, after the same wait as a receipt's, is not running the session.
 func (s *State) endSubmittingAfterWindow(p *Provider, row Session, turn uint64, answered bool) {
+	began := time.Now()
 	pace := s.receiptUnanswered
 	if answered {
 		pace = s.receiptAnswered
@@ -595,7 +633,7 @@ func (s *State) endSubmittingAfterWindow(p *Provider, row Session, turn uint64, 
 		s.followEnded(p, row.Key, turn)
 		return
 	}
-	s.endSubmittingOnceIdle(p, row, "", turn)
+	s.endSubmittingOnceIdle(p, row, "", turn, began)
 }
 
 // settleStaleReceipts closes the uncertain receipts that a newly started
@@ -825,7 +863,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		log.Printf("prompt receipt %s: Native took the prompt without showing the message it made", rec.ID)
 		s.note("info", "receipt.unshown", diagEvent{Provider: p.ID, Session: row.Key, Message: "Native가 프롬프트를 받았지만 만든 메시지를 보여 주지 않았습니다."})
 	}
-	go s.endSubmittingOnceIdle(&followed, row, message, turn)
+	go s.endSubmittingOnceIdle(&followed, row, message, turn, time.Now())
 	err = rec.settle(ctx, db, "accepted")
 	return rec, err
 }
