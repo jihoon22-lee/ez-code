@@ -84,8 +84,9 @@ SCOPED = {
 # revision shown.
 RERUN = ('[ez-code surface action] The user pressed "Re-run checks" (action rerun) on the workspace surface '
          '"Build status" in the slot build-status, revision 2.')
-# The answer the browser gives each Provider's form: the first in the tools'
-# Surface tab, the second in the writer's timeline.
+# The answer each Provider's panel form gets: the first Provider's in the
+# tools' Surface tab and the second's in the writer's timeline (in the
+# browser), any further Provider's through the panel's route.
 DECISIONS = ("ship", "hold")
 
 
@@ -411,8 +412,12 @@ def main():
             # The panels of each Provider's Project: the same slots in both.
             scoped = {p: run_scoped(p, projects[p]) for p in PROVIDERS}
             written = {p: check_panels(projects[p], scoped[p]) for p in PROVIDERS}
-            first, second = PROVIDERS
-            assert not {s["id"] for s in written[first]} & {s["id"] for s in written[second]}
+            # The browser takes the first two Providers' Projects; any further
+            # Provider's panels take the same press and answer by the routes.
+            first, second, *rest = PROVIDERS
+            decisions = {first: DECISIONS[0], second: DECISIONS[1], **{p: DECISIONS[0] for p in rest}}
+            ids = [s["id"] for p in PROVIDERS for s in written[p]]
+            assert len(ids) == len(set(ids)), ids
             # A Project's route reads none of another Project's Workspaces.
             code, _ = daemon_request(
                 f"/api/projects/{projects[first]['id']}/surfaces?workspace={projects[second]['workspaces'][0]['id']}"
@@ -489,14 +494,27 @@ def main():
                                 "workspace": projects[p]["workspaces"][0]["id"],
                                 "sessions": scoped[p],
                             }
-                            for p in PROVIDERS
+                            for p in (first, second)
                         ]
                     ),
                 },
                 check=True,
             )
+            for p in rest:
+                slots = {row["slot"]: row for row in panels(projects[p]["id"])}
+                code, _ = daemon_request(
+                    f"/api/surfaces/{slots['build-status']['id']}/action",
+                    {"action": "rerun", "version": slots["build-status"]["version"], "request": os.urandom(16).hex()},
+                )
+                assert code == 200, (p, code)
+                code, _ = daemon_request(
+                    f"/api/surfaces/{slots['approve']['id']}/answer",
+                    {"action": "submit", "version": slots["approve"]["version"], "values": {"decision": decisions[p]}},
+                )
+                assert code == 204, (p, code)
             approve = {}
-            for p, decision in zip(PROVIDERS, DECISIONS):
+            for p in PROVIDERS:
+                decision = decisions[p]
                 wait_until(
                     lambda: len(records[(p, "scoped-ask")]) >= 2,
                     timeout=25,
@@ -536,12 +554,14 @@ def main():
             assert [(row[1], row[4]) for row in after[first]] == [
                 ("release", "ready"), ("approve", "retired"), ("build-status", "ready")
             ], after[first]
-            assert [(row[1], row[4]) for row in after[second]] == [
-                ("release", "ready"), ("approve", "retired"), ("build-status", "ready"), ("notes", "ready")
-            ], after[second]
+            for p in (second, *rest):
+                assert [(row[1], row[4]) for row in after[p]] == [
+                    ("release", "ready"), ("approve", "retired"), ("build-status", "ready"), ("notes", "ready")
+                ], after[p]
             report = daemon_json("/api/surfaces/status")
             assert report["projects"][projects[first]["id"]] == {"surfaces": 3, "pending": 0}, report["projects"]
-            assert report["projects"][projects[second]["id"]] == {"surfaces": 4, "pending": 0}, report["projects"]
+            for p in (second, *rest):
+                assert report["projects"][projects[p]["id"]] == {"surfaces": 4, "pending": 0}, report["projects"]
             subprocess.run(["./scripts/dev", "stop-all"], check=True)
             planted = plant_socket_folder()
             subprocess.run(["./scripts/dev", "start"], check=True)
@@ -569,14 +589,14 @@ def main():
             source = (ROOT / "projects.sqlite").as_uri() + "?mode=ro"
             with contextlib.closing(sqlite3.connect(source, uri=True)) as db:
                 stored = dict(db.execute("SELECT project, count(*) FROM scoped_surfaces GROUP BY project").fetchall())
-            assert stored == {projects[first]["id"]: 3}, stored
+            assert stored == {projects[first]["id"]: 3, **{projects[p]["id"]: 4 for p in rest}}, stored
             assert kept(projects[first]["id"]) == after[first]
             print(
                 f"Every Native provider ({len(PROVIDERS)}) published table, review, chart panel and mixed form; owning tools received one browser answer, reports survived restart."
             )
             print(
-                "Both Native providers filled Workspace and Project slots (revisions, last writer, agent removal); the browser pressed a button,"
-                " answered a panel form by each route once and removed a slot; panels survived restarts and left with their Project."
+                f"Every Native provider ({len(PROVIDERS)}) filled Workspace and Project slots (revisions, last writer, agent removal); the browser pressed a button,"
+                " answered a panel form by each route once and removed a slot (the routes for a third Provider); panels survived restarts and left with their Project."
             )
         finally:
             model.shutdown()
