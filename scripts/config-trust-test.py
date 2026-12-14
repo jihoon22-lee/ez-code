@@ -480,14 +480,16 @@ def run_commands(case, key):
     wait_until(lambda: set(COMMANDS) <= {c["id"] for c in api(path + "/native-choices")["command"]}, timeout=30,
                message=f"{case['version']}: the repository's commands are not offered")
     for name, made in COMMANDS.items():
+        known = J.run_ids(key)
         body = {"project": case["project"]["id"], "workspace": ws, "epoch": J.provider_row(case["ident"])["epoch"],
                 "generation": api("/api/state")["epoch"], "text": "go", "requestID": secrets.token_hex(16),
                 "native": {"references": [{"kind": "command", "value": name, "workspace": ws}]}}
         assert api(path + "/prompt", body)["status"] == "accepted"
         wait_until(lambda: marker(case["version"], made).exists(), timeout=60,
                    message=f"{case['version']}: the command {name} did not run its template")
-        wait_until(lambda: api(path)["session"]["status"] in ("idle", "succeeded"), timeout=60,
-                   message=f"{case['version']}: the command {name} did not end")
+        # The template runs before the turn does: the next command waits
+        # for this one's run to end.
+        J.wait_run_end(key, known, timeout=60)
 
 
 def session(case):
