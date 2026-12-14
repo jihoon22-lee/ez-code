@@ -292,7 +292,7 @@ func TestGitIsStartedOnlyWhereItsProgramsAreTakenAway(t *testing.T) {
 		"populatedSubmodules":       "lists the index under the overrides",
 		"repositoryConfigOverrides": "reads back one setting under the overrides",
 		"hasPrePushHook":            "resolves a path",
-		"gitRemote":                 "runs under remoteGitEnv's overrides",
+		"remoteGit":                 "runs under remoteGitEnv's overrides",
 		"gitAuthorIdentity":         "reads the user's name and e-mail",
 		"clone":                     "clones into a new directory, which has no configuration yet",
 	}
@@ -385,11 +385,20 @@ exec tr a-z A-Z
 
 // A pull checks files out. The user's own filter runs for them as in their
 // terminal; a filter only the repository's configuration defines does not.
+// A pull that would write a path under such a filter is refused, and once the
+// repository no longer defines it the pull goes through without it.
 func TestPullRunsTheUsersFilterAndNotTheRepositorys(t *testing.T) {
 	f, mark := remoteWithFilters(t)
 	f.global(t, "[filter \"mine\"]\n\tsmudge = "+mark+" mine\n")
 	fixtureGit(t, f.work, "config", "filter.theirs.smudge", mark+" theirs")
 	fixtureGit(t, f.work, "config", "filter.theirs.required", "true")
+	if w := f.remote(t, "pull"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "b.theirs 경로는 Git 필터(theirs)") {
+		t.Fatalf("pull = %d %s", w.Code, w.Body)
+	}
+	if got := f.marked(t); len(got) != 0 {
+		t.Fatalf("filters run by a refused pull: %v", got)
+	}
+	fixtureGit(t, f.work, "config", "--remove-section", "filter.theirs")
 	if w := f.remote(t, "pull"); w.Code != http.StatusOK {
 		t.Fatalf("pull = %d %s", w.Code, w.Body)
 	}

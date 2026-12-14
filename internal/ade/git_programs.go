@@ -821,6 +821,71 @@ func (g gitWorkspace) blocked(ctx context.Context, what gitGuard, paths ...strin
 	return gitBlocked(ctx, workspaceFDPath(g.root), what, paths...)
 }
 
+// gitIncoming is what an operation writes of a commit that is not checked
+// out: the files that differ between base and tree, counted from the merge
+// base of the two where mergeBase is set, or every file of tree when base is
+// "".
+type gitIncoming struct {
+	base, tree string
+	mergeBase  bool
+}
+
+func (in gitIncoming) listing() []string {
+	if in.base == "" {
+		return []string{"ls-tree", "-r", "-z", "--name-only", "--full-tree", in.tree}
+	}
+	// A file the operation deletes is not written. --merge-base needs Git
+	// 2.30; nothing here runs on a Git older than 2.31 (gitOverridesApply).
+	args := []string{"diff-tree", "-r", "-z", "--name-only", "--diff-filter=d"}
+	if in.mergeBase {
+		args = append(args, "--merge-base")
+	}
+	return append(args, in.base, in.tree)
+}
+
+// gitIncomingBlocked says why an operation that writes files of commits
+// that are not checked out cannot run from here, as gitBlocked does for the
+// files that are; what.merge and what.remote say which drivers count. Git
+// gives a file it writes the attributes of the tree it writes, and for a
+// folder where that tree has none, those of the working tree. Every file of
+// incoming is therefore judged by the attributes of each tree of incoming and
+// by those of the working tree.
+func gitIncomingBlocked(ctx context.Context, dir string, what gitGuard, incoming ...gitIncoming) (string, error) {
+	drivers, counted, err := what.counted(ctx, dir)
+	if err != nil || counted.none() {
+		return "", err
+	}
+	out, err := readGit(ctx, dir, 4096, "rev-parse", "--show-cdup")
+	if err != nil {
+		return "", err
+	}
+	// The paths of a tree start at the top, and are asked about there.
+	top := dir + "/" + strings.TrimSuffix(string(out), "\n")
+	var listings [][]string
+	sources := []string{""}
+	for _, in := range incoming {
+		listings = append(listings, in.listing())
+		sources = append(sources, in.tree)
+	}
+	for _, source := range sources {
+		err := gitAttributeScan(ctx, top, nil, drivers, source, counted.attrs(), nil, listings, counted.see)
+		if source != "" && gitExit(err, 129) {
+			// A Git older than 2.40 reads no attributes from a tree, as for
+			// a branch switch: the files are judged by the attributes of
+			// the working tree alone.
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return counted.reason(""), nil
+}
+
+func (g gitWorkspace) blockedIncoming(ctx context.Context, what gitGuard, incoming ...gitIncoming) (string, error) {
+	return gitIncomingBlocked(ctx, workspaceFDPath(g.root), what, incoming...)
+}
+
 const gitSigningReason = "저장소 또는 사용자 설정이 커밋 서명(commit.gpgSign)을 요구합니다. ez-code는 서명 프로그램을 실행하지 않으므로 터미널에서 git commit으로 커밋하세요."
 
 // gitRefused answers a request whose operation is not run, with the reason,

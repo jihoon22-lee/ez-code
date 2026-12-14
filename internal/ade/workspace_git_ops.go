@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -223,17 +224,15 @@ func (g gitWorkspace) stagedOutside(ctx context.Context) (bool, error) {
 	return !g.withinPrefix(out), nil
 }
 
-// stashWithin reports whether applying or dropping the stash ref ("" is the
-// latest) changes only the Workspace's folder. Stashes belong to the whole
-// repository, so a sub-folder Workspace lists those made elsewhere too.
-func (g gitWorkspace) stashWithin(ctx context.Context, ref string) (bool, error) {
+// stashWithin reports whether applying or dropping the stash, a name or the
+// commit of an entry, changes only the Workspace's folder. Stashes belong to
+// the whole repository, so a sub-folder Workspace lists those made elsewhere
+// too.
+func (g gitWorkspace) stashWithin(ctx context.Context, stash string) (bool, error) {
 	if g.prefix == "" {
 		return true, nil
 	}
-	if ref == "" {
-		ref = "stash@{0}"
-	}
-	out, err := g.git(ctx, 1<<20, "stash", "show", "--include-untracked", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", ref)
+	out, err := g.git(ctx, 1<<20, "stash", "show", "--include-untracked", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", stash)
 	if err != nil {
 		return false, err
 	}
@@ -869,7 +868,8 @@ func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
 // own hooks too, so a Git LFS pre-push hook does not upload objects from
 // here. A filter the user's own configuration defines still runs when a pull
 // checks files out; one that only the repository defines does not, and the
-// pull is refused when a path uses it (see gitWorkspace.blocked).
+// pull is refused when a path that is checked out or that the pull would
+// write uses it (see gitBlocked and gitPull).
 
 // gitPrograms are the single-valued settings naming a program Git may run.
 // Each is pinned to the user's value, or to Git's built-in default when the
@@ -971,6 +971,96 @@ func hasPrePushHook(ctx context.Context, dir string, env []string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0
 }
 
+// remoteGit runs a Git command in dir in env, an environment of remoteGitEnv,
+// and returns what it printed on both outputs.
+func remoteGit(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--no-optional-locks"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.WaitDelay = gitWaitDelay // ssh or a credential helper may outlive a killed Git.
+	return cmd.CombinedOutput()
+}
+
+// gitRemoteFailed answers with what a remote command that failed printed.
+func gitRemoteFailed(w http.ResponseWriter, out []byte) {
+	msg := strings.TrimSpace(string(out))
+	if len(msg) > 400 {
+		msg = msg[:400] + "…"
+	}
+	if msg == "" {
+		msg = "원격 Git 명령 실행에 실패했습니다."
+	}
+	http.Error(w, msg, http.StatusConflict)
+}
+
+// fetchedHeads returns the commits the last fetch in dir marked for merging,
+// read from FETCH_HEAD as `git pull` reads them: each line that starts with
+// an object name and is not marked not-for-merge.
+func fetchedHeads(ctx context.Context, dir string) ([]string, error) {
+	path, err := readGit(ctx, dir, 4096, "rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD")
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(strings.TrimSuffix(string(path), "\n"))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	var heads []string
+	lines := bufio.NewScanner(file)
+	lines.Buffer(make([]byte, 0, 4096), 1<<20)
+	for lines.Scan() {
+		oid, rest, _ := strings.Cut(lines.Text(), "\t")
+		if validGitOID(oid) && !strings.HasPrefix(rest, "not-for-merge\t") {
+			heads = append(heads, oid)
+		}
+	}
+	return heads, lines.Err()
+}
+
+// gitPull does what `git pull --ff-only` does, in two steps: it fetches, and
+// fast-forwards to the commit the fetch marked for merging once the files
+// that brings in have been judged. The commit judged is the one merged. The
+// fetch and the fast-forward run in env, so the user's own filters run for
+// the files written, as in the user's terminal; the judging runs no program
+// at all. A pull that does not go on has been answered, and ok is false.
+func gitPull(ctx context.Context, w http.ResponseWriter, g gitWorkspace, workdir string, env []string) (out []byte, ok bool) {
+	out, err := remoteGit(ctx, workdir, env, "fetch")
+	if err != nil {
+		gitRemoteFailed(w, out)
+		return nil, false
+	}
+	heads, err := fetchedHeads(ctx, workspaceFDPath(g.root))
+	if err != nil {
+		gitUnavailable(w, err)
+		return nil, false
+	}
+	switch {
+	case len(heads) == 0:
+		http.Error(w, "현재 브랜치에 추적하는 원격 브랜치가 없어 Pull하지 않았습니다. 터미널의 Git으로 추적할 브랜치를 지정하세요.", http.StatusConflict)
+		return nil, false
+	case len(heads) > 1:
+		http.Error(w, "현재 브랜치가 원격 브랜치 여러 개를 병합하도록 설정되어 있어 빨리 감기(fast-forward)할 수 없습니다. 터미널의 Git으로 실행하세요.", http.StatusConflict)
+		return nil, false
+	}
+	// The files written are those that differ between HEAD and the commit,
+	// none when HEAD already has it; on a branch without a commit yet, all.
+	incoming := gitIncoming{base: "HEAD", tree: heads[0], mergeBase: true}
+	if g.head == "" {
+		incoming = gitIncoming{tree: heads[0]}
+	}
+	if reason, err := g.blockedIncoming(ctx, gitGuard{remote: true}, incoming); gitRefused(w, reason, err) {
+		return nil, false
+	}
+	// The reflog says what it says after `git pull --ff-only`.
+	merged, err := remoteGit(ctx, workdir, append(slices.Clone(env), "GIT_REFLOG_ACTION=pull --ff-only"), "merge", "--ff-only", heads[0])
+	if err != nil {
+		gitRemoteFailed(w, merged)
+		return nil, false
+	}
+	return append(out, merged...), true
+}
+
 // gitRemote runs fetch / pull (--ff-only) / push with host credentials,
 // restricted https/ssh protocols and the repository's own hooks, program
 // settings and credential helpers overridden (see remoteGitEnv).
@@ -986,7 +1076,6 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 	case "fetch":
 		args = []string{"fetch", "--prune"}
 	case "pull":
-		args = []string{"pull", "--ff-only"}
 	case "push":
 		args = []string{"push"}
 	default:
@@ -1006,7 +1095,7 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 	defer root.Close()
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	_, available, err := discoverGit(ctx, root)
+	g, available, err := discoverGit(ctx, root)
 	if err != nil || !available {
 		gitUnavailable(w, err)
 		return
@@ -1028,20 +1117,13 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "이 저장소에는 pre-push 훅이 있습니다. ez-code의 Push는 저장소 훅을 실행하지 않으므로, 훅이 필요한 Push(Git LFS, 푸시 전 검사 등)는 터미널에서 git push로 실행하세요.", http.StatusConflict)
 		return
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--no-optional-locks"}, args...)...)
-	cmd.Dir = workspace.Directory
-	cmd.Env = env
-	cmd.WaitDelay = gitWaitDelay // ssh or a credential helper may outlive a killed Git.
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 400 {
-			msg = msg[:400] + "…"
+	var out []byte
+	if in.Action == "pull" {
+		if out, ok = gitPull(ctx, w, g, workspace.Directory, env); !ok {
+			return
 		}
-		if msg == "" {
-			msg = "원격 Git 명령 실행에 실패했습니다."
-		}
-		http.Error(w, msg, http.StatusConflict)
+	} else if out, err = remoteGit(ctx, workspace.Directory, env, args...); err != nil {
+		gitRemoteFailed(w, out)
 		return
 	}
 	invalidateBranchCache(workspace.Directory)
@@ -1143,25 +1225,62 @@ func (s *State) gitStash(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "pop", "apply", "drop":
+		ref := in.Ref
+		if ref == "" {
+			ref = "stash@{0}"
+		}
+		// The entry is judged and applied by its commit: which entry a
+		// name means changes with every stash pushed or dropped meanwhile.
+		resolved, err := g.git(ctx, 128, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		oid := strings.TrimSuffix(string(resolved), "\n")
+		if err != nil || !validGitOID(oid) {
+			http.Error(w, "스태시를 확인할 수 없습니다. 목록을 새로고침한 뒤 다시 시도하세요.", http.StatusConflict)
+			return
+		}
 		if in.Action != "drop" {
 			if reason, err := g.blocked(ctx, gitGuard{merge: true}); gitRefused(w, reason, err) {
 				return
 			}
+			// Applying writes the files the stash changed, and its
+			// untracked files, which are in a third parent when it has them.
+			incoming := []gitIncoming{{base: oid + "^1", tree: oid}}
+			untracked, err := g.git(ctx, 128, "rev-parse", "--verify", "--quiet", oid+"^3")
+			if err == nil {
+				incoming = append(incoming, gitIncoming{tree: strings.TrimSuffix(string(untracked), "\n")})
+			} else if !gitExit(err, 1) {
+				gitUnavailable(w, err)
+				return
+			}
+			if reason, err := g.blockedIncoming(ctx, gitGuard{merge: true}, incoming...); gitRefused(w, reason, err) {
+				return
+			}
 		}
-		args := []string{"stash", in.Action}
-		if in.Ref != "" {
-			args = append(args, in.Ref)
-		}
-		if within, err := g.stashWithin(ctx, in.Ref); err != nil {
+		if within, err := g.stashWithin(ctx, oid); err != nil {
 			http.Error(w, "스태시를 확인할 수 없습니다. 목록을 새로고침한 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		} else if !within {
 			http.Error(w, "이 스태시는 작업 경로 밖의 파일을 바꿉니다. 저장소 루트에서 처리하세요.", http.StatusConflict)
 			return
 		}
+		// `git stash pop` takes only a name, so a pop is the apply of the
+		// commit and then, as Git's own pop does, the drop of the entry.
+		args := []string{"stash", "apply", oid}
+		if in.Action == "drop" {
+			args = []string{"stash", "drop", ref}
+		}
 		if _, err := g.git(ctx, 32<<10, args...); err != nil {
 			http.Error(w, "스태시 작업에 실패했습니다. 충돌 여부를 확인하세요.", http.StatusConflict)
 			return
+		}
+		if in.Action == "pop" {
+			// An entry that the name no longer means is left in the list.
+			if now, err := g.git(ctx, 128, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil && strings.TrimSuffix(string(now), "\n") == oid {
+				if _, err := g.git(ctx, 32<<10, "stash", "drop", ref); err != nil {
+					s.emitWorkspaceChanged(workspace.ID, "files", "git")
+					http.Error(w, "스태시를 적용했지만 목록에서 지우지 못했습니다. 목록을 새로고침한 뒤 확인하세요.", http.StatusConflict)
+					return
+				}
+			}
 		}
 	default:
 		http.Error(w, "action은 list, push, pop, apply, drop 중 하나여야 합니다.", http.StatusBadRequest)
