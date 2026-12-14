@@ -384,6 +384,54 @@ func TestTelemetrySettingsKeepHeaderValuesInside(t *testing.T) {
 	}
 }
 
+// The scheme's default port, written or not, names the same collector: the
+// stored value stays. Any other port is another collector.
+func TestTelemetryDefaultPortIsTheSameCollector(t *testing.T) {
+	h := newTelemetryHarness(t)
+	mux := http.NewServeMux()
+	h.tel.routes(mux)
+	put := func(endpoint, header string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		body := `{"enabled":true,"endpoint":"` + endpoint + `","headers":[` + header + `]}`
+		mux.ServeHTTP(w, httptest.NewRequest("PUT", "/api/telemetry", strings.NewReader(body)))
+		return w
+	}
+	const secret = "Bearer sk-default-port-0123"
+	for _, pair := range [][2]string{
+		{"http://collector.invalid", "http://collector.invalid:80/v1/traces"},
+		{"http://collector.invalid:80", "HTTP://Collector.Invalid/v1/traces"},
+		{"https://collector.invalid", "https://collector.invalid:443"},
+		{"https://collector.invalid:443/otlp", "https://collector.invalid/otlp/v1/traces"},
+		{"http://[::1]", "http://[::1]:80"},
+	} {
+		if w := put(pair[0], `{"name":"Authorization","value":"`+secret+`"}`); w.Code != 200 {
+			t.Fatalf("%s: %d %s", pair[0], w.Code, w.Body)
+		}
+		if w := put(pair[1], `{"name":"Authorization"}`); w.Code != 200 {
+			t.Fatalf("%s -> %s asked for the value again: %d %s", pair[0], pair[1], w.Code, w.Body)
+		}
+		h.tel.mu.Lock()
+		kept := h.tel.settings.Headers["Authorization"]
+		h.tel.mu.Unlock()
+		if kept != secret {
+			t.Fatalf("%s -> %s: kept %q", pair[0], pair[1], kept)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"http://collector.invalid", "http://collector.invalid:8080"},
+		{"http://collector.invalid", "http://collector.invalid:443"},
+		{"https://collector.invalid", "https://collector.invalid:80"},
+		{"https://collector.invalid", "http://collector.invalid:443"},
+	} {
+		if w := put(pair[0], `{"name":"Authorization","value":"`+secret+`"}`); w.Code != 200 {
+			t.Fatalf("%s: %d %s", pair[0], w.Code, w.Body)
+		}
+		if w := put(pair[1], `{"name":"Authorization"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "다시 입력") {
+			t.Fatalf("%s -> %s kept the stored value: %d %s", pair[0], pair[1], w.Code, w.Body)
+		}
+	}
+}
+
 func TestTelemetrySendsEachCompletedMessageOnceAfterItWasTurnedOn(t *testing.T) {
 	h := newTelemetryHarness(t)
 	rec, server := newReceiver(t, nil)

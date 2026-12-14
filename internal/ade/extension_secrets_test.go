@@ -141,6 +141,14 @@ func TestKeptSecretDoesNotFollowNewDestination(t *testing.T) {
 	if entry, err := buildMCPEntry(mcpInput{Type: "remote", URL: "https://mcp.example.test/v2/mcp", Headers: map[string]*string{"Authorization": nil}}, remote); err != nil || object(entry["headers"])["Authorization"] != "Bearer tok-abcdef123456" {
 		t.Fatalf("same origin should keep the header: %v %v", entry, err)
 	}
+	// The scheme's default port, written out, is the same server; another
+	// port is not.
+	if entry, err := buildMCPEntry(mcpInput{Type: "remote", URL: "https://mcp.example.test:443/mcp", Headers: map[string]*string{"Authorization": nil}}, remote); err != nil || object(entry["headers"])["Authorization"] != "Bearer tok-abcdef123456" {
+		t.Fatalf("the default port written out should keep the header: %v %v", entry, err)
+	}
+	if _, err := buildMCPEntry(mcpInput{Type: "remote", URL: "https://mcp.example.test:8443/mcp", Headers: map[string]*string{"Authorization": nil}}, remote); err == nil || !strings.Contains(err.Error(), "다시 입력") {
+		t.Fatalf("header followed a port change: %v", err)
+	}
 	local := map[string]any{"type": "local", "command": []any{"npx", "-y", "server"}, "environment": map[string]any{"K": "secret-value-1"}}
 	if _, err := buildMCPEntry(mcpInput{Type: "local", Command: []string{"/tmp/other", "-y"}, Environment: map[string]*string{"K": nil}}, local); err == nil || !strings.Contains(err.Error(), "다시 입력") {
 		t.Fatalf("env followed a new command: %v", err)
