@@ -1031,7 +1031,7 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 				case ch <- e:
 				case <-ctx.Done():
 				}
-			})
+			}, func() { s.eventCounts.noteUnparsable(p.ID) })
 			s.setHealth(p, func(h *Health) { h.Stream = false })
 			select {
 			case <-p.exited:

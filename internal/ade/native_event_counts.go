@@ -21,7 +21,8 @@ const maxNativeEventTypeName = 64
 // every Provider brought since the Daemon started, and when the first and
 // the last of them came. Only an event's type is read, and a name is kept
 // only when it is shaped like one; an event without such a type counts as
-// untyped. Nothing else of an event (session IDs, paths, text) is kept.
+// untyped, and a frame that is no JSON object as unparsable. Nothing else
+// of an event (session IDs, paths, text) is kept.
 // Its lock guards the counts alone and is taken with no other lock waited
 // for under it.
 type nativeEventCounts struct {
@@ -30,20 +31,17 @@ type nativeEventCounts struct {
 }
 
 type providerEventCounts struct {
-	types             map[string]*nativeEventCount
-	untyped, overflow int64
+	types                         map[string]*nativeEventCount
+	untyped, overflow, unparsable int64
 }
 
 type nativeEventCount struct {
 	count, first, last int64
 }
 
-// note counts one event a Provider's stream brought at the time given.
-func (c *nativeEventCounts) note(provider string, e obj, at time.Time) {
-	name := str(e["type"])
-	ms := at.UnixMilli()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// of is the counts of a Provider, made on its first event. The caller holds
+// the lock.
+func (c *nativeEventCounts) of(provider string) *providerEventCounts {
 	counts := c.providers[provider]
 	if counts == nil {
 		if c.providers == nil {
@@ -52,6 +50,16 @@ func (c *nativeEventCounts) note(provider string, e obj, at time.Time) {
 		counts = &providerEventCounts{types: map[string]*nativeEventCount{}}
 		c.providers[provider] = counts
 	}
+	return counts
+}
+
+// note counts one event a Provider's stream brought at the time given.
+func (c *nativeEventCounts) note(provider string, e obj, at time.Time) {
+	name := str(e["type"])
+	ms := at.UnixMilli()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	counts := c.of(provider)
 	if seen := counts.types[name]; seen != nil {
 		seen.count++
 		seen.last = ms
@@ -68,6 +76,14 @@ func (c *nativeEventCounts) note(provider string, e obj, at time.Time) {
 	}
 }
 
+// noteUnparsable counts a frame of a Provider's stream whose data is no JSON
+// object.
+func (c *nativeEventCounts) noteUnparsable(provider string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.of(provider).unparsable++
+}
+
 // forget drops the counts of a Provider whose registration was removed.
 func (c *nativeEventCounts) forget(provider string) {
 	c.mu.Lock()
@@ -82,16 +98,16 @@ func (c *nativeEventCounts) view(providers []string) []obj {
 	defer c.mu.Unlock()
 	out := make([]obj, 0, len(providers))
 	for _, id := range providers {
-		entry := obj{"provider": id, "total": int64(0), "types": []obj{}, "untyped": int64(0), "overflow": int64(0)}
+		entry := obj{"provider": id, "total": int64(0), "types": []obj{}, "untyped": int64(0), "overflow": int64(0), "unparsable": int64(0)}
 		if counts := c.providers[id]; counts != nil {
-			total := counts.untyped + counts.overflow
+			total := counts.untyped + counts.overflow + counts.unparsable
 			types := make([]obj, 0, len(counts.types))
 			for _, name := range slices.Sorted(maps.Keys(counts.types)) {
 				seen := counts.types[name]
 				total += seen.count
 				types = append(types, obj{"type": name, "handling": nativeEventHandling(name), "count": seen.count, "first": seen.first, "last": seen.last})
 			}
-			entry["total"], entry["types"], entry["untyped"], entry["overflow"] = total, types, counts.untyped, counts.overflow
+			entry["total"], entry["types"], entry["untyped"], entry["overflow"], entry["unparsable"] = total, types, counts.untyped, counts.overflow, counts.unparsable
 		}
 		out = append(out, entry)
 	}

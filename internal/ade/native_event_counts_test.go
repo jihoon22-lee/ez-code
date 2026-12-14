@@ -37,10 +37,10 @@ type countedType struct {
 }
 
 type countedProvider struct {
-	Provider          string
-	Total             int64
-	Types             []countedType
-	Untyped, Overflow int64
+	Provider                      string
+	Total                         int64
+	Types                         []countedType
+	Untyped, Overflow, Unparsable int64
 }
 
 func decodeCounts(t *testing.T, view any) []countedProvider {
@@ -72,10 +72,12 @@ func TestNativeEventCountsKeepTypeNamesAndTimesOnly(t *testing.T) {
 	for _, typ := range unshapedTypes {
 		c.note("p1", countedEvent(typ), at)
 	}
+	c.noteUnparsable("p1")
+	c.noteUnparsable("p1")
 	c.note("p2", countedEvent("session.created"), at)
 	got := decodeCounts(t, c.view([]string{"p1", "quiet"}))
 	want := []countedProvider{
-		{Provider: "p1", Total: int64(4 + len(unshapedTypes)), Untyped: int64(len(unshapedTypes)), Types: []countedType{
+		{Provider: "p1", Total: int64(6 + len(unshapedTypes)), Untyped: int64(len(unshapedTypes)), Unparsable: 2, Types: []countedType{
 			{"env_secret.updated", "declared", 1, ms + 1000, ms + 1000},
 			{"question.asked", "unknown", 1, ms + 3000, ms + 3000},
 			{"session.text.delta", "handled", 2, ms, ms + 2000},
@@ -83,7 +85,8 @@ func TestNativeEventCountsKeepTypeNamesAndTimesOnly(t *testing.T) {
 		{Provider: "quiet", Types: []countedType{}},
 	}
 	if !slices.EqualFunc(got, want, func(a, b countedProvider) bool {
-		return a.Provider == b.Provider && a.Total == b.Total && a.Untyped == b.Untyped && a.Overflow == b.Overflow && slices.Equal(a.Types, b.Types)
+		return a.Provider == b.Provider && a.Total == b.Total && a.Untyped == b.Untyped && a.Overflow == b.Overflow &&
+			a.Unparsable == b.Unparsable && slices.Equal(a.Types, b.Types)
 	}) {
 		t.Fatalf("counts %+v\nwant %+v", got, want)
 	}
@@ -186,6 +189,34 @@ func TestTheStreamsOwnEventsAreKnown(t *testing.T) {
 	}
 }
 
+// Frames of a Provider's event stream that are no JSON object: counted as
+// unparsable, without anything they carry.
+var unparsableFrames = []string{"{" + countedText, "null", `["` + countedSession + `"]`, `"` + countedPath + `"`, ""}
+
+// The stream hands on each frame whose data is a JSON object, also one split
+// over data lines, and reports each frame with data that is not one; a
+// comment or a frame without data is neither.
+func TestTheEventStreamReportsFramesItCannotRead(t *testing.T) {
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"session.created\"}\n\n")
+		for _, frame := range unparsableFrames {
+			fmt.Fprintf(w, "data: %s\n\n", frame)
+		}
+		fmt.Fprint(w, ": keep-alive\n\nevent: ping\nid: 7\n\ndata: {\"type\":\ndata: \"session.text.delta\"}\n\n")
+	}))
+	defer native.Close()
+	p := &Provider{Config: Config{ID: "p1", Protocol: "v2"}, address: native.URL, client: native.Client()}
+	var types []string
+	unparsable := 0
+	if err := p.subscribe(t.Context(), func() {}, func(e obj) { types = append(types, str(e["type"])) }, func() { unparsable++ }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(types, []string{"session.created", "session.text.delta"}) || unparsable != len(unparsableFrames) {
+		t.Fatalf("events %v, %d unparsable of %d", types, unparsable, len(unparsableFrames))
+	}
+}
+
 // The counts come from the events a Provider's stream really brings, and
 // GET /api/diagnostics shows them for each registered Provider with when
 // the Daemon started counting, without anything an event carries.
@@ -208,6 +239,11 @@ func TestDiagnosticsCountTheNativeEventsOfEachProvider(t *testing.T) {
 				raw, _ := json.Marshal(countedEvent(typ))
 				fmt.Fprintf(w, "data: %s\n\n", raw)
 			}
+			for _, frame := range unparsableFrames {
+				fmt.Fprintf(w, "data: %s\n\n", frame)
+			}
+			// Neither a comment nor a frame without data is an event.
+			fmt.Fprint(w, ": keep-alive\n\nevent: ping\n\n")
 			flusher.Flush()
 			<-r.Context().Done()
 		case "/api/session/active":
@@ -222,9 +258,10 @@ func TestDiagnosticsCountTheNativeEventsOfEachProvider(t *testing.T) {
 	defer cancel()
 	go s.monitor(ctx, p)
 	deadline := time.Now().Add(5 * time.Second)
-	for decodeCounts(t, s.eventCounts.view([]string{p.ID}))[0].Total < int64(len(sent)) {
+	frames := int64(len(sent) + len(unparsableFrames))
+	for decodeCounts(t, s.eventCounts.view([]string{p.ID}))[0].Total < frames {
 		if time.Now().After(deadline) {
-			t.Fatalf("counted %+v of %d events", decodeCounts(t, s.eventCounts.view([]string{p.ID})), len(sent))
+			t.Fatalf("counted %+v of %d frames", decodeCounts(t, s.eventCounts.view([]string{p.ID})), frames)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -245,7 +282,8 @@ func TestDiagnosticsCountTheNativeEventsOfEachProvider(t *testing.T) {
 		t.Fatalf("nativeEvents %s", body)
 	}
 	got := decodeCounts(t, out.NativeEvents.Providers)
-	if got[0].Provider != "p0" || got[0].Total != 0 || got[1].Provider != "p1" || got[1].Total != int64(len(sent)) || got[1].Untyped != int64(len(unshapedTypes)) {
+	if got[0].Provider != "p0" || got[0].Total != 0 || got[1].Provider != "p1" || got[1].Total != frames ||
+		got[1].Untyped != int64(len(unshapedTypes)) || got[1].Unparsable != int64(len(unparsableFrames)) {
 		t.Fatalf("providers %+v", got)
 	}
 	handling := map[string]string{}

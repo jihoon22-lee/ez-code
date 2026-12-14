@@ -127,7 +127,8 @@ def check_native_event_types(label):
         print(
             f"{label}: {provider['id']} ({provider['version']}) sent {sum(types.values())} events of {len(types)} types, "
             f"none retired; outside its schema summary: {', '.join(extra) or 'none'}; "
-            f"the Daemon counted {counts['total']} ({counts['untyped']} untyped) and knows every type but: {', '.join(unknown) or 'none'}",
+            f"the Daemon counted {counts['total']} ({counts['untyped']} untyped, {counts['unparsable']} unparsable) "
+            f"and knows every type but: {', '.join(unknown) or 'none'}",
             flush=True,
         )
     return seen

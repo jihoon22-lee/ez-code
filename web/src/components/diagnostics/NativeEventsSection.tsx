@@ -117,6 +117,9 @@ function ProviderEvents({ counts, filter, now, wide }: { counts: NativeEventProv
       {counts.overflow > 0 && (
         <p className="mt-1 text-[12px] text-warning">종류가 너무 많아 새 종류의 이벤트 {count(counts.overflow)}건은 종류 이름 없이 셌습니다.</p>
       )}
+      {(counts.unparsable ?? 0) > 0 && (
+        <p className="mt-1 text-[12px] text-warning">읽을 수 없는 이벤트 {count(counts.unparsable)}건은 종류 이름 없이 셌습니다.</p>
+      )}
       {body}
     </li>
   );

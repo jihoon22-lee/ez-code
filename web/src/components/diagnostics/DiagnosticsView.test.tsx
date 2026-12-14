@@ -440,6 +440,13 @@ describe("the Native 이벤트 section", () => {
     expect(region(empty, "Native 이벤트")).toContain("등록된 Provider가 없습니다.");
     expect(empty).not.toContain("radiogroup");
   });
+
+  it("says how many frames of a stream could not be read, and nothing where none were", () => {
+    const garbled = { provider: "provider-v2", total: 5, untyped: 0, overflow: 0, unparsable: 4, types: [{ type: "session.status", handling: "handled", count: 1, first: T, last: T }] };
+    expect(region(view({ since: T, providers: [garbled] }), "Native 이벤트")).toContain("provider-v2 5건 · 종류 1개 읽을 수 없는 이벤트 4건은 종류 이름 없이 셌습니다.");
+    expect(view({ since: T, providers: [{ ...garbled, total: 1, unparsable: 0 }] })).not.toContain("읽을 수 없는");
+    expect(view(counts)).not.toContain("읽을 수 없는");
+  });
 });
 
 describe("the Provider's distribution line", () => {

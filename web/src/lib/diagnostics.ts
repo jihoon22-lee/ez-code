@@ -164,6 +164,8 @@ export interface NativeEventProviderCounts {
   untyped: number;
   /** Events of new types once the Daemon keeps no more names for the Provider. */
   overflow: number;
+  /** Frames of the stream whose data is no JSON object: counted, nothing of them kept. */
+  unparsable?: number;
 }
 
 /** The `nativeEvents` part of GET /api/diagnostics (`native-event-counts-v1`): since the Daemon started, in its memory. */

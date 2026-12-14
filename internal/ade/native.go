@@ -841,7 +841,11 @@ func (p *Provider) nativeMessage(ctx context.Context, session, id string) (obj, 
 	return item, nil
 }
 
-func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj)) error {
+// subscribe reads the Provider's event stream until it ends. Each frame
+// whose data is a JSON object goes to onEvent; a frame with data that is not
+// one (no JSON, null, an array) to onUnparsable, when given. A frame without
+// data, such as a comment, is neither.
+func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj), onUnparsable func()) error {
 	r, err := p.request(ctx, "GET", "/api/event", nil)
 	if err != nil {
 		return err
@@ -855,9 +859,11 @@ func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func
 		line := scan.Text()
 		if line == "" {
 			var e obj
-			if len(lines) > 0 && json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil {
-				if e != nil {
+			if len(lines) > 0 {
+				if json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil && e != nil {
 					onEvent(e)
+				} else if onUnparsable != nil {
+					onUnparsable()
 				}
 			}
 			lines = nil
