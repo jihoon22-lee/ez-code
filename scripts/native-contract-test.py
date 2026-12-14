@@ -335,7 +335,7 @@ def main():
 
         # 6. Nothing outside the contract was requested.
         rows = api("/ipc/native-contract")["providers"]
-        assert len(rows) == len(official) + 4, [r["id"] for r in rows]
+        assert len(rows) == len(official) + 5, [r["id"] for r in rows]
         asked = {r["id"]: r["uncontracted"] for r in rows if r["uncontracted"]}
         assert not asked, f"requests the contract does not name: {asked}"
         print(f"no uncontracted request on {len(rows)} Providers", flush=True)
