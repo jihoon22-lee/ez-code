@@ -231,3 +231,48 @@ func TestA2AGeneratedFormWaitingIsInputRequired(t *testing.T) {
 		t.Fatalf("answered: %s at %v (waited from %v)", state, at, waiting)
 	}
 }
+
+// A form in a Workspace's or a Project's panel waits under the session that
+// wrote it: that task requires input until the form is answered, or until
+// the slot is written again or emptied, which ends the form unanswered.
+func TestA2APanelFormKeepsItsWriterInputRequiredUntilTheSlotChanges(t *testing.T) {
+	f := newA2AFixture(t)
+	token := f.enable("alpha")
+	writer := f.session(f.alpha, 0, "ses_writer", 100, func(r *Session) { r.Status = "busy" })
+	ws := f.alpha.Workspaces[0]
+	owner := surfaceOwner{Session: writer.Key, Native: writer.Native, Provider: "v2", Project: f.alpha.ID, Workspace: ws.ID}
+	for _, scope := range []string{"workspace", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			id := "surface-" + scope
+			ended := make(chan string, 1)
+			func() {
+				f.s.mu.Lock()
+				defer f.s.mu.Unlock()
+				f.s.surfaces.mu.Lock()
+				defer f.s.surfaces.mu.Unlock()
+				f.s.surfaces.pending[id] = &pendingSurface{surface: generatedSurface{ID: id, Session: writer.Key, Kind: "form", State: "pending"},
+					owner: owner, ctx: context.Background(), answer: make(chan map[string]string, 1), target: targetOf(owner, scope, "approve"), ended: ended}
+				f.s.surfaces.notify(writer.Key, id)
+			}()
+			state, waiting := f.a2aStatus(token, writer.Key)
+			if state != "TASK_STATE_INPUT_REQUIRED" {
+				t.Fatalf("a pending form in the %s panel: %s", scope, state)
+			}
+			time.Sleep(5 * time.Millisecond)
+			// The slot is written again: the form ends without an answer.
+			func() {
+				f.s.mu.Lock()
+				defer f.s.mu.Unlock()
+				f.s.surfaces.mu.Lock()
+				defer f.s.surfaces.mu.Unlock()
+				f.s.surfaces.retireLocked(id, "replaced")
+			}()
+			if why := <-ended; why != "replaced" {
+				t.Fatalf("the waiting call heard %q", why)
+			}
+			if state, at := f.a2aStatus(token, writer.Key); state != "TASK_STATE_WORKING" || !at.After(waiting) {
+				t.Fatalf("after the slot changed: %s at %v (waited from %v)", state, at, waiting)
+			}
+		})
+	}
+}
