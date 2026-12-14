@@ -164,34 +164,40 @@ func TestPreviewStartedAfterAStreamGapIsUnverified(t *testing.T) {
 // a delta emitted just after the read and queued ahead of it would be
 // overwritten by the older text, and the id going back makes a reconnect
 // replay events the browser already applied.
+//
+// The delta is placed at the one moment it could do harm, every time: when
+// the pushed text is about to be queued, another goroutine's delta can come
+// first only if the state lock is free then. The test emits one at that
+// moment whenever the lock is free, so a push read under the lock and queued
+// after it is caught on each run, not when the scheduler happens to switch
+// goroutines there.
 func TestSubscriptionTextPushKeepsRevisionOrder(t *testing.T) {
 	s, key := streamFixture()
 	s.mu.Lock()
 	s.appendLiveText(key, "m", "시작")
 	s.mu.Unlock()
 	client := newSSEClient("tab", false, "", "", true, true, map[string]bool{key: true})
-	s.broker.subscribe(client)
-	stop := make(chan struct{})
-	emitted := make(chan struct{})
-	go func() {
-		defer close(emitted)
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			s.mu.Lock()
+	var pushes, between int
+	client.queued = func(we wireEvent) {
+		if we.kind != "text" {
+			return
+		}
+		pushes++
+		if s.mu.TryLock() {
+			between++
 			s.appendLiveText(key, "m", "x")
 			s.mu.Unlock()
 		}
-	}()
+	}
+	s.broker.subscribe(client)
 	var last uint64
+	var events []string
 	var regressed string
 	check := func() {
 		for {
 			select {
 			case ev := <-client.ch:
+				events = append(events, fmt.Sprintf("%s@%d", ev.kind, ev.seq))
 				if ev.seq < last && regressed == "" {
 					regressed = fmt.Sprintf("%s id %d after %d", ev.kind, ev.seq, last)
 				}
@@ -201,28 +207,25 @@ func TestSubscriptionTextPushKeepsRevisionOrder(t *testing.T) {
 			}
 		}
 	}
-	for i := 0; i < 3000 && regressed == ""; i++ {
+	for range 3 {
 		w := httptest.NewRecorder()
 		s.updateEventSubscription(w, httptest.NewRequest("PUT", "/api/events/subscription", strings.NewReader(`{"clientId":"tab","sessions":["`+key+`"]}`)))
 		if w.Code != 204 {
 			t.Fatal(w.Code, w.Body)
 		}
+		// A delta after the push, from the next holder of the lock.
+		s.mu.Lock()
+		s.appendLiveText(key, "m", "y")
+		s.mu.Unlock()
 		check()
-		if client.overflow.Swap(false) {
-			last = 0 // the stream would resync from a snapshot here
-		}
-		if i%500 == 499 {
-			// Keep the preview under its byte cap.
-			s.mu.Lock()
-			delete(s.live, key)
-			s.appendLiveText(key, fmt.Sprint(i), "시작")
-			s.mu.Unlock()
-		}
 	}
-	close(stop)
-	<-emitted
-	check()
+	if pushes != 3 {
+		t.Fatalf("%d texts pushed for 3 subscriptions: %v", pushes, events)
+	}
 	if regressed != "" {
-		t.Fatalf("pushed text went back in revision order: %s", regressed)
+		t.Fatalf("pushed text went back in revision order: %s (%d deltas came between a read and its push): %v", regressed, between, events)
+	}
+	if between != 0 {
+		t.Fatalf("the state lock was free while a pushed text was queued (%d times): %v", between, events)
 	}
 }
