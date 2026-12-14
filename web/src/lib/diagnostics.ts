@@ -142,10 +142,44 @@ export interface StoreStatus {
   backupKeep?: number;
 }
 
+/** What the Daemon does with a type of Native event. */
+export type NativeEventHandling = "handled" | "declared" | "unknown";
+
+/** One type of Native event a Provider sent: its name and numbers, never what an event carried. */
+export interface NativeEventTypeCount {
+  type: string;
+  /** handled: the Daemon acts on it; declared: a pinned version declares it, the Daemon lets it pass; unknown: no pinned version declares it. */
+  handling: NativeEventHandling | string;
+  count: number;
+  /** When the first and the last event of the type came. */
+  first: number;
+  last: number;
+}
+
+export interface NativeEventProviderCounts {
+  provider: string;
+  total: number;
+  types: NativeEventTypeCount[];
+  /** Events without a type shaped like one: counted, their type not kept. */
+  untyped: number;
+  /** Events of new types once the Daemon keeps no more names for the Provider. */
+  overflow: number;
+}
+
+/** The `nativeEvents` part of GET /api/diagnostics (`native-event-counts-v1`): since the Daemon started, in its memory. */
+export interface NativeEventCounts {
+  /** When the counting began: the Daemon's start. */
+  since?: number;
+  /** Every registered Provider, by ID. */
+  providers?: NativeEventProviderCounts[];
+}
+
 export interface Diagnostics {
   generatedAt?: number;
   daemon?: DiagnosticsDaemon;
   providers?: DiagnosticsProvider[];
+  /** Absent from Daemons without `native-event-counts-v1`. */
+  nativeEvents?: NativeEventCounts;
   activity?: DiagnosticsActivity;
   usage?: { unreadableSessions?: number };
   telemetry?: TelemetryStatus;
@@ -490,6 +524,32 @@ export function queueCounts(queue: Record<string, number | boolean> | undefined)
   }
   const list = parts(entries, QUEUE_STATE);
   return { total: list.reduce((sum, p) => sum + p.count, 0), parts: list, unreadable: queue?.unreadable === true };
+}
+
+const EVENT_HANDLING: Record<string, string> = { handled: "처리함", declared: "받기만 함", unknown: "모르는 종류" };
+/** What the Daemon does with a type of Native event, in a word. */
+export const eventHandlingLabel = (handling?: string) => label(EVENT_HANDLING, handling);
+
+const EVENT_HANDLING_DETAIL: Record<string, string> = {
+  handled: "Daemon이 이 종류의 이벤트로 세션과 Provider의 상태를 갱신합니다.",
+  declared: "고정한 OpenCode 버전이 선언한 종류입니다. Daemon은 받기만 하고 쓰지 않습니다.",
+  unknown: "고정한 OpenCode 버전 어디에도 없는 종류입니다. 고정하지 않은 OpenCode이거나 이전 버전의 이름일 수 있습니다.",
+};
+/** Why a handling reads as it does; nothing for one this screen does not name. */
+export const eventHandlingDetail = (handling?: string) => (handling && Object.hasOwn(EVENT_HANDLING_DETAIL, handling) ? EVENT_HANDLING_DETAIL[handling] : "");
+
+export type EventTypeFilter = "all" | "unknown";
+
+/** A Provider's event types, the most frequent first (by name among equals); with "unknown", only those the Daemon does not know. */
+export function eventTypes(counts: NativeEventProviderCounts, filter: EventTypeFilter): NativeEventTypeCount[] {
+  return (counts.types ?? [])
+    .filter((t) => filter === "all" || t.handling === "unknown")
+    .sort((a, b) => b.count - a.count || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
+}
+
+/** How many of a Provider's event types the Daemon does not know. */
+export function unknownEventTypes(counts: NativeEventProviderCounts): number {
+  return (counts.types ?? []).filter((t) => t.handling === "unknown").length;
 }
 
 export type LevelFilter = "all" | "warn" | "error";
