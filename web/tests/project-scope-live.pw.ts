@@ -138,7 +138,10 @@ test("a read of another Project, its grant, a transfer and the boundary's state"
     await expect(dialog.locator('[data-scope="applied"]').first()).toBeVisible();
     if (open) {
       await expect(dialog.locator('[data-scope="open"]')).toBeVisible({ timeout: 30_000 });
-      await expect(dialog.locator('[data-boundary="saved-revoke"]').first()).toBeVisible();
+      const revoke = dialog.locator('[data-boundary="saved-revoke"]').first();
+      await expect(revoke).toBeVisible();
+      // On a phone the list is below the fold; the frame shows it.
+      await revoke.scrollIntoViewIfNeeded();
     }
     return dialog;
   };
