@@ -122,12 +122,24 @@ func lastUserText(messages []obj) string {
 // harness's OpenTelemetry tool span).
 const fixtureReadMarker = "[ez-code fixture: read file] "
 
-// fixtureToolCall reports the path to read when the latest user message asks
-// for it, read is offered and no tool result has answered it yet.
-func fixtureToolCall(messages []obj, tools []obj) (string, bool) {
-	path, ok := strings.CutPrefix(lastUserText(messages), fixtureReadMarker)
-	if !ok || !filepath.IsAbs(path) {
-		return "", false
+// fixtureSurfaceMarker asks the test-control model to call ez_surface with
+// the JSON object that follows it as the arguments, once per user message
+// (the upgrade harness's panels in a Workspace and a Project).
+const fixtureSurfaceMarker = "[ez-code fixture: surface] "
+
+// fixtureToolCall reports the tool and the arguments of the call the latest
+// user message asks for, when that tool is offered and no tool result has
+// answered it yet.
+func fixtureToolCall(messages []obj, tools []obj) (string, string, bool) {
+	var name, arguments string
+	text := lastUserText(messages)
+	if path, ok := strings.CutPrefix(text, fixtureReadMarker); ok && filepath.IsAbs(path) {
+		raw, _ := json.Marshal(obj{"path": path})
+		name, arguments = "read", string(raw)
+	} else if raw, ok := strings.CutPrefix(text, fixtureSurfaceMarker); ok && strings.HasPrefix(raw, "{") && json.Valid([]byte(raw)) {
+		name, arguments = "ez_surface", raw
+	} else {
+		return "", "", false
 	}
 	last := -1
 	for i, message := range messages {
@@ -137,21 +149,20 @@ func fixtureToolCall(messages []obj, tools []obj) (string, bool) {
 	}
 	for _, message := range messages[last+1:] {
 		if str(message["role"]) == "tool" {
-			return "", false
+			return "", "", false
 		}
 	}
 	for _, tool := range tools {
-		if str(object(tool["function"])["name"]) == "read" {
-			return path, true
+		if str(object(tool["function"])["name"]) == name {
+			return name, arguments, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
-// streamFixtureToolCall answers with one read call and the fixture usage.
-func streamFixtureToolCall(w http.ResponseWriter, path string) {
+// streamFixtureToolCall answers with the one call and the fixture usage.
+func streamFixtureToolCall(w http.ResponseWriter, name, arguments string) {
 	id := "chatcmpl-" + token()[:12]
-	arguments, _ := json.Marshal(obj{"path": path})
 	w.Header().Set("Content-Type", "text/event-stream")
 	flush := w.(http.Flusher)
 	emit := func(chunk obj) {
@@ -161,7 +172,7 @@ func streamFixtureToolCall(w http.ResponseWriter, path string) {
 		flush.Flush()
 	}
 	emit(obj{"choices": []obj{{"index": 0, "delta": obj{"role": "assistant"}, "finish_reason": nil}}})
-	call := obj{"index": 0, "id": "call_ezfixture_" + token()[:12], "type": "function", "function": obj{"name": "read", "arguments": string(arguments)}}
+	call := obj{"index": 0, "id": "call_ezfixture_" + token()[:12], "type": "function", "function": obj{"name": name, "arguments": arguments}}
 	emit(obj{"choices": []obj{{"index": 0, "delta": obj{"tool_calls": []obj{call}}, "finish_reason": nil}}})
 	emit(obj{"choices": []obj{{"index": 0, "delta": obj{}, "finish_reason": "tool_calls"}}})
 	emit(obj{"choices": []obj{}, "usage": fixtureUsage})
@@ -214,8 +225,8 @@ func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarri
 					return
 				}
 			}
-			if path, ok := fixtureToolCall(input.Messages, input.Tools); ok && input.Stream {
-				streamFixtureToolCall(w, path)
+			if name, arguments, ok := fixtureToolCall(input.Messages, input.Tools); ok && input.Stream {
+				streamFixtureToolCall(w, name, arguments)
 				return
 			}
 		}

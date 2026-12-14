@@ -30,6 +30,26 @@ from instance import daemon_json as api
 from release import KEPT_BACKUPS, control_marker, verify
 
 REPLY = "완료했습니다."
+# The test-control model calls ez_surface with the JSON that follows
+# (internal/ade/demo.go): the candidate's panels of a Workspace and a Project.
+SURFACE = "[ez-code fixture: surface] "
+PANEL = {
+    "scope": "workspace",
+    "slot": "upgrade-checks",
+    "kind": "panel",
+    "title": "Upgrade checks",
+    "blocks": [{"kind": "checklist", "label": "Checks", "items": [{"label": "Candidate active", "done": True}]}],
+    "actions": [{"id": "rerun", "label": "Re-run checks"}],
+    "fallback": "The candidate is active.",
+}
+FORM = {
+    "scope": "project",
+    "slot": "upgrade-approve",
+    "kind": "form",
+    "title": "Keep the candidate",
+    "fields": [{"id": "decision", "label": "Decision", "type": "radio", "options": ["keep", "revert"]}],
+    "fallback": "Answer in the local app.",
+}
 
 
 def run(control, *words, fail=None):
@@ -87,6 +107,26 @@ def gateway_status(path):
         return response.status
     finally:
         connection.close()
+
+
+def gateway_post(path, body):
+    """A change a browser makes: through the Gateway, with its session and its origin."""
+    connection = gateway()
+    try:
+        connection.request(
+            "POST",
+            path,
+            json.dumps(body),
+            {"Content-Type": "application/json", "Cookie": gateway_cookie(), "Origin": f"http://127.0.0.1:{connection.port}"},
+        )
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def panels(project):
+    return {row["slot"]: row for row in api("/api/projects/" + quote(project, safe="") + "/surfaces")["surfaces"]}
 
 
 def texts(path):
@@ -783,6 +823,86 @@ def main():
             method="PUT",
         )
         collector.stop()
+
+        # The candidate's panels of a Workspace and a Project (see
+        # internal/ade/scoped_surface.go). The agent of one session puts a
+        # button on its Workspace's panel. Nothing is notified of the turns
+        # from here on: the receiver is gone.
+        api(f"/api/push/devices/{device['id']}", method="DELETE")
+        writer, asker = paths
+        prompt(paths[writer], SURFACE + json.dumps(PANEL))
+        written = panels(again["id"])
+        assert [(row["revision"], row["session"], row["actions"]) for row in written.values()] == [
+            (1, writer, PANEL["actions"])
+        ], written
+        # A rollback replaces the Gateway first, so the published web meets
+        # the candidate's Daemon. A form the agent put in the Project's panel
+        # waits in its writer's timeline, where that web lists it, and is
+        # answered through the session's route, as any form is there.
+        wait_update_ready(60, "The candidate never became idle")
+        run(new_control, "release", "activate", "gateway", old)
+        assert running_release("gateway") == old and served_index() == old_index
+        seen = texts(paths[asker]).count(REPLY)
+        api(paths[asker] + "/prompt", {"text": SURFACE + json.dumps(FORM)})
+        waiting = wait_until(
+            lambda: [row for row in gateway_json(paths[asker] + "/surfaces")["surfaces"] if row["state"] == "pending"],
+            timeout=40,
+            message="The panel's form was not listed in its writer's timeline",
+        )
+        assert [(row["kind"], row["scope"], row["slot"]) for row in waiting] == [("form", "project", FORM["slot"])], waiting
+        code, body = gateway_post(
+            paths[asker] + "/surfaces/" + quote(waiting[0]["id"], safe="") + "/answer",
+            {"action": "submit", "version": waiting[0]["version"], "values": {"decision": "keep"}},
+        )
+        assert code == 204, (code, body)
+        wait_until(
+            lambda: texts(paths[asker]).count(REPLY) > seen,
+            timeout=40,
+            message="The answered form did not return to its call",
+        )
+        assert panels(again["id"])[FORM["slot"]]["state"] == "retired"
+        # The published Daemon leaves the panels as they are, and the
+        # candidate takes them up again.
+        stored = ledger("SELECT id, version FROM scoped_surfaces ORDER BY id")
+        assert len(stored) == 2, stored
+        wait_update_ready(60, "The candidate never became idle")
+        run(new_control, "release", "activate", "daemon", old)
+        assert running_release("daemon") == old
+        wait_until(providers_ready, timeout=75, message="Providers lost by activating the published Daemon")
+        wait_update_ready(60, "The published release never became idle")
+        run(new_control, "release", "activate", "daemon", new)
+        run(new_control, "release", "activate", "gateway", new)
+        assert running_release("daemon") == new and running_release("gateway") == new
+        wait_until(providers_ready, timeout=75, message="Providers lost by activating the candidate again")
+        assert ledger("SELECT id, version FROM scoped_surfaces ORDER BY id") == stored
+        report = status(new_control)
+        assert report["daemon"]["rollbackAvailable"] is True, report
+        # Pressing the button is the user's activity: the Daemon's rollback
+        # would restore the registry over it, so it is refused from then on.
+        button = panels(again["id"])[PANEL["slot"]]
+        seen = texts(paths[writer]).count(REPLY)
+        code, body = gateway_post(
+            "/api/surfaces/" + quote(button["id"], safe="") + "/action",
+            {"action": "rerun", "version": button["version"], "request": uuid.uuid4().hex},
+        )
+        assert code == 200 and json.loads(body)["session"] == writer, (code, body)
+        run(new_control, "release", "rollback", "daemon", fail="Newer activity")
+        assert running_release("daemon") == new
+        report = status(new_control)
+        assert report["daemon"]["rollbackAvailable"] is False and "Newer activity" in report["daemon"]["rollbackBlocked"], report
+        wait_until(
+            lambda: "[ez-code surface action]" in texts(paths[writer]) and texts(paths[writer]).count(REPLY) > seen,
+            timeout=40,
+            message="The button's prompt did not reach the session that wrote the panel",
+        )
+        versions = {row["id"]: row["version"] for row in api("/api/state")["providers"]}
+        print(
+            f"{new} with {old}'s web: a waiting form of a Project's panel was answered through its writer's "
+            f"timeline (OpenCode {versions[asker.split('~')[0]]}); {old}'s Daemon left the panels to the candidate, "
+            f"and a press of a panel's button reached its writer (OpenCode {versions[writer.split('~')[0]]}) "
+            "and kept the Daemon from rolling back over it",
+            flush=True,
+        )
         print(
             f"{new} -> {old} -> {new} without a restore: the published release ran on the "
             "candidate's ledger column, export records, settings, set-aside log, "
