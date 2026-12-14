@@ -479,7 +479,11 @@ func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provid
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, err := s.submitNativePrompt(callCtx, scoped, row, q.ID, q.Text, nativePromptOptions{})
+	// A queued prompt is the session's first as much as a typed one is (a
+	// schedule's run into a fresh session, a queue filled before the first
+	// send): it names an unnamed session the same way.
+	untitled := s.awaitsFirstPromptTitle(callCtx, scoped, row, q.Text)
+	rec, err := s.submitNativePrompt(callCtx, scoped, row, q.ID, q.Text, nativePromptOptions{})
 	switch {
 	case errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) || errors.Is(err, errNativeInput):
 		// Definite: this ID or input can never be sent as it is.
@@ -498,6 +502,9 @@ func (s *State) sendQueueItem(ctx context.Context, db *sql.DB, p, scoped *Provid
 	default:
 		s.queueUnavailable.Delete(queueStall(q.ID))
 		time.AfterFunc(500*time.Millisecond, s.notifyQueue)
+		if untitled && rec.Status == "accepted" {
+			s.nameSessionFromFirstPrompt(ctx, scoped, row, q.Text)
+		}
 	}
 }
 
