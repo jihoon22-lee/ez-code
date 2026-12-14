@@ -12,6 +12,7 @@ import { readMemory } from "./composer-memory";
 import { heldRequestText } from "./held-requests";
 import { keepsSessionState } from "./session-lifecycle";
 import { adoptSharedDrafts, adoptSharedPins, useUI } from "./ui-store";
+import { withheldQueueTexts } from "./withheld-queue-texts";
 
 /** A Daemon with GET /api/shared, PUT /api/sessions/{key}/draft and /pin, and the `shared` event. */
 export const SHARED_STATE_FEATURE = "shared-state-v1";
@@ -66,9 +67,11 @@ export const sharedSync = createSharedSync({
   adoptDrafts: adoptSharedDrafts,
   adoptPins: adoptSharedPins,
   // The composer holds the text of a prompt whose send failed, linked to its
-  // request ID (in this page, or stored for after a reload). On another
-  // device it would be a plain draft, sent under a new ID.
-  withheld: (session, draft) => readMemory(session).restored?.draft === draft || heldRequestText(session) === draft,
+  // request ID (in this page, or stored for after a reload), or the text of
+  // a queue add whose outcome is unknown and not followed. On another device
+  // it would be a plain draft, sent again under a new ID.
+  withheld: (session, draft) =>
+    readMemory(session).restored?.draft === draft || heldRequestText(session) === draft || withheldQueueTexts.withheld(session, draft),
   known: (session) => session in useAppStore.getState().sessionsByKey,
   loadBooks,
   saveBooks,

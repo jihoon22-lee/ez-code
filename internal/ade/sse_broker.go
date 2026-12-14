@@ -23,6 +23,10 @@ type sseClient struct {
 	ch       chan wireEvent
 	overflow atomic.Bool
 	wake     chan struct{}
+
+	// queued, when set, sees each event at the moment it is queued, before
+	// it is. Only tests set it, to place something exactly there.
+	queued func(wireEvent)
 }
 
 func newSSEClient(id string, detailOnly bool, detailKey, detailEpoch string, multi, deltas bool, selected map[string]bool) *sseClient {
@@ -62,6 +66,9 @@ func (c *sseClient) accepts(entry Event, currentEpoch string) bool {
 }
 
 func (c *sseClient) enqueue(we wireEvent) {
+	if c.queued != nil {
+		c.queued(we)
+	}
 	select {
 	case c.ch <- we:
 	default:

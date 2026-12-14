@@ -27,6 +27,7 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../ui/action-menu"
 import { useIsDesktop } from "../ui/use-is-desktop";
 import { Badge, Button, EmptyState } from "../ui/primitives";
 import { AttentionCard } from "./AttentionCard";
+import { ScheduleNoticeCard } from "./schedules/ScheduleNoticeCard";
 import { PANE_TERMS } from "../lib/pane-terms";
 import { clickShortcutLabel } from "../lib/shortcuts";
 
@@ -35,6 +36,9 @@ export function DashboardView() {
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
   const attention = useAppStore((s) => s.attention);
+  // Schedules whose target is gone wait for the user too.
+  const notices = useAppStore((s) => s.scheduleNotices);
+  const waiting = attention.length + notices.length;
 
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
@@ -49,6 +53,7 @@ export function DashboardView() {
   const layout = useUI((s) => s.layout);
   const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
   const togglePinSession = useUI((s) => s.togglePinSession);
+  const editSchedule = useUI((s) => s.editSchedule);
   const isDesktop = useIsDesktop();
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -114,12 +119,12 @@ export function DashboardView() {
           <div>
             <h1 className="text-[20px] font-bold text-text">{title}</h1>
             <p className="text-[12.5px] text-dim mt-0.5 tabular-nums">
-              {collection === "attention" ? `${attention.length}건 대기 중` : `${items.length}개 세션`}
+              {collection === "attention" ? `${waiting}건 대기 중` : `${items.length}개 세션`}
             </p>
           </div>
         </div>
         {collection === "attention" ? (
-          attention.length === 0 ? (
+          waiting === 0 ? (
             <EmptyState
               icon={<Bell size={18} />}
               title="응답이 필요한 요청이 없습니다"
@@ -140,6 +145,9 @@ export function DashboardView() {
                     onOpenSession={() => openSession(item.session)}
                   />
                 </AttentionRow>
+              ))}
+              {notices.map((item) => (
+                <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
               ))}
             </div>
           )
@@ -216,29 +224,33 @@ export function DashboardView() {
         )}
 
         {/* Priority Section: Needs Attention (Inline Actionable Cards!) */}
-        {attention.length > 0 && (
+        {waiting > 0 && (
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-status-input flex items-center gap-1.5 tabular-nums">
-                <Bell size={13} /> 응답 필요 ({attention.length})
+                <Bell size={13} /> 응답 필요 ({waiting})
               </h2>
               <Button size="xs" variant="ghost" onClick={() => openCollection("attention")}>
                 모두 보기
               </Button>
             </div>
             <div className="space-y-2">
+              {/* Three in all: the requests first, then the schedules. */}
               {attention.slice(0, 3).map((item) => (
                 <AttentionRow key={`${item.session}:${item.kind}:${item.id}`} session={sessionOf(item.session)} menu={sessionMenu}>
                   <AttentionCard item={item} onOpenSession={() => openSession(item.session)} />
                 </AttentionRow>
               ))}
-              {attention.length > 3 && (
+              {notices.slice(0, Math.max(0, 3 - attention.length)).map((item) => (
+                <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
+              ))}
+              {waiting > 3 && (
                 <button
                   type="button"
                   onClick={() => openCollection("attention")}
                   className="w-full py-2 rounded-lg border border-border bg-panel/60 hover:bg-panel2 text-[12px] text-dim hover:text-text cursor-pointer transition-colors"
                 >
-                  + {attention.length - 3}건 더 보기
+                  + {waiting - 3}건 더 보기
                 </button>
               )}
             </div>

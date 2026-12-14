@@ -196,6 +196,8 @@ function PendingStatus({
   steer,
   stale,
   error,
+  unresolved,
+  command,
   onRetry,
   onDiscard,
   onResend,
@@ -204,13 +206,16 @@ function PendingStatus({
   steer: boolean;
   stale: boolean;
   error?: string;
+  /** Uncertain, and the Daemon no longer follows it. */
+  unresolved: boolean;
+  command: boolean;
   onRetry?: () => void;
   onDiscard?: () => void;
   onResend?: () => void;
 }) {
-  const label = pendingStatusLabel(state, steer, stale, error);
+  const label = pendingStatusLabel(state, steer, stale, error, { unresolved, command });
   const failed = state === "failed";
-  if (failed || stale) {
+  if (failed || stale || (unresolved && state === "uncertain")) {
     return (
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-[11px]">
         <span className={cn("inline-flex items-center gap-1 min-w-0", failed ? "text-danger" : "text-warning")}>
@@ -693,6 +698,8 @@ export const MessageTurn = memo(function MessageTurn({
                 steer={Boolean(message.pendingSteer)}
                 stale={Boolean(message.pendingStale)}
                 error={message.pendingError}
+                unresolved={Boolean(message.pendingUnresolved)}
+                command={Boolean(message.pendingCommand)}
                 onRetry={onPendingRetry ? () => onPendingRetry(turn.key) : undefined}
                 onDiscard={onPendingDiscard ? () => onPendingDiscard(turn.key) : undefined}
                 onResend={onPendingResend ? () => onPendingResend(turn.key) : undefined}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,10 @@ type scheduleFixture struct {
 	// What POST /api/session was sent, and what it answers (0 opens one).
 	created      []obj
 	createStatus int
+	// When set, POST /api/session waits for it to close (or a value) before
+	// it answers, after telling opening that it arrived.
+	hold    chan struct{}
+	opening chan struct{}
 }
 
 const scheduleText = "매일 아침 빌드 상태를 확인해 줘 sched-marker-7f3a"
@@ -89,6 +94,20 @@ func (f *scheduleFixture) openNative(w http.ResponseWriter, r *http.Request) {
 	var body obj
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.native.mu.Lock()
+	hold, opening := f.hold, f.opening
+	f.native.mu.Unlock()
+	if hold != nil {
+		select {
+		case opening <- struct{}{}:
+		default:
+		}
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	f.native.mu.Lock()
 	defer f.native.mu.Unlock()
 	if f.createStatus != 0 {
 		w.WriteHeader(f.createStatus)
@@ -99,6 +118,47 @@ func (f *scheduleFixture) openNative(w http.ResponseWriter, r *http.Request) {
 	f.native.sessions[id] = true
 	body["id"] = id
 	_ = json.NewEncoder(w).Encode(obj{"data": body})
+}
+
+// holdOpening makes POST /api/session wait until the returned function is
+// called; arrived receives once for each request that waits.
+func (f *scheduleFixture) holdOpening() (arrived <-chan struct{}, release func()) {
+	hold, opening := make(chan struct{}), make(chan struct{}, 8)
+	f.native.mu.Lock()
+	f.hold, f.opening = hold, opening
+	f.native.mu.Unlock()
+	var once sync.Once
+	return opening, func() {
+		once.Do(func() {
+			f.native.mu.Lock()
+			f.hold = nil
+			f.native.mu.Unlock()
+			close(hold)
+		})
+	}
+}
+
+// step is one step of the loop, with the runs it started carried to their
+// end; it returns the wait the loop would take.
+func (f *scheduleFixture) step(t *testing.T) time.Duration {
+	t.Helper()
+	wait := f.c.step(t.Context())
+	f.c.settleRuns()
+	return wait
+}
+
+// deletedSessions is what Native was asked to delete.
+func (f *scheduleFixture) deletedSessions() []string {
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	return append([]string(nil), f.native.deleted...)
+}
+
+func (f *scheduleFixture) listed(key string) bool {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	_, ok := f.s.sessions[key]
+	return ok
 }
 
 func (f *scheduleFixture) opened() []obj {
@@ -447,7 +507,9 @@ func TestScheduleAPIValidation(t *testing.T) {
 		{"unknown field", sessionSchedule(obj{"cron": "* * * * *"}), 400, "요청 형식을 확인하세요."},
 		{"blank text", sessionSchedule(obj{"text": " \n "}), 400, "예약할 메시지 길이를 확인하세요."},
 		{"text too long", sessionSchedule(obj{"text": strings.Repeat("a", scheduleTextBytes+1)}), 400, "예약할 메시지 길이를 확인하세요."},
-		{"title too long", sessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleRunes+1)}), 400, "예약 이름을 240자 이내로 줄여 주세요."},
+		{"title too long", sessionSchedule(obj{"title": strings.Repeat("a", scheduleTitleBytes+1)}), 400, scheduleTitleTooLong},
+		// 81 syllables are 243 bytes: more than a session's name holds.
+		{"title too long in Korean", newSessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleBytes/3+1)}), 400, scheduleTitleTooLong},
 		{"title with a line break", sessionSchedule(obj{"title": "첫 줄\n둘째 줄"}), 400, "예약 이름은 한 줄로 입력하세요."},
 		{"unknown repeat", sessionSchedule(obj{"repeat": "hourly"}), 400, "반복 방식을 확인하세요."},
 		{"minute out of the day", sessionSchedule(obj{"minute": 24 * 60}), 400, "실행 시각을 확인하세요."},
@@ -492,6 +554,44 @@ func TestScheduleAPIValidation(t *testing.T) {
 	f.s.mu.Lock()
 	f.s.sessions[review.Key] = review
 	f.s.mu.Unlock()
+	// Nor an archived session or a sub-agent's: the screen leaves them out
+	// of its choices, and the Daemon refuses them as well.
+	for _, tc := range []struct {
+		name    string
+		change  func(*Session)
+		message string
+	}{
+		{"an archived session", func(row *Session) { row.Archived = true }, "보관된 세션에는 예약할 수 없습니다. 먼저 복원하세요."},
+		{"a sub-agent session", func(row *Session) { row.ParentNative = "ses_parent" }, "하위 에이전트 세션에는 예약할 수 없습니다."},
+	} {
+		f.s.mu.Lock()
+		row := f.s.sessions["native~s1"]
+		saved := row
+		tc.change(&row)
+		f.s.sessions[row.Key] = row
+		f.s.mu.Unlock()
+		if w := f.call(t, http.MethodPost, "/api/schedules", sessionSchedule(nil)); w.Code != 400 || strings.TrimSpace(w.Body.String()) != tc.message {
+			t.Fatalf("%s = %d %s", tc.name, w.Code, w.Body)
+		}
+		// An existing schedule cannot be pointed at it or turned on there.
+		off := func() schedule {
+			f.s.mu.Lock()
+			f.s.sessions[row.Key] = saved
+			f.s.mu.Unlock()
+			sc := f.create(t, sessionSchedule(obj{"enabled": false}))
+			f.s.mu.Lock()
+			f.s.sessions[row.Key] = row
+			f.s.mu.Unlock()
+			return sc
+		}()
+		if w := f.call(t, http.MethodPatch, "/api/schedules/"+off.ID, obj{"enabled": true}); w.Code != 400 || strings.TrimSpace(w.Body.String()) != tc.message {
+			t.Fatalf("turning on a schedule for %s = %d %s", tc.name, w.Code, w.Body)
+		}
+		f.s.mu.Lock()
+		f.s.sessions[row.Key] = saved
+		f.s.mu.Unlock()
+		f.call(t, http.MethodDelete, "/api/schedules/"+off.ID, nil)
+	}
 	// Without a catalog there is nothing to check a model against.
 	f.p.catalog.Store(&nativeCatalog{})
 	if w := f.call(t, http.MethodPost, "/api/schedules", newSessionSchedule(nil)); w.Code != 409 || !strings.Contains(w.Body.String(), "Provider가 실행 중이어야") {
@@ -536,9 +636,18 @@ func TestScheduleAPIValidation(t *testing.T) {
 
 func TestScheduleLimits(t *testing.T) {
 	f := newScheduleFixture(t)
-	if sc := f.create(t, sessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleRunes), "text": strings.Repeat("a", scheduleTextBytes)})); sc.Title == "" {
+	if sc := f.create(t, sessionSchedule(obj{"title": strings.Repeat("a", scheduleTitleBytes), "text": strings.Repeat("a", scheduleTextBytes)})); sc.Title == "" {
 		t.Fatal("the longest title and text were refused")
 	}
+	// The longest Korean name is a new session's name as it is, not cut.
+	korean := strings.Repeat("가", scheduleTitleBytes/3)
+	named := f.create(t, newSessionSchedule(obj{"title": korean, "minute": 8*60 + 30}))
+	f.at(seoul(t, f, 11, 8, 30, 1))
+	f.step(t)
+	if opened := f.opened(); len(opened) != 1 || opened[0]["title"] != korean {
+		t.Fatalf("the run of %q opened %+v", named.Title, opened)
+	}
+	f.call(t, http.MethodDelete, "/api/schedules/"+named.ID, nil)
 	for range scheduleLimit - 1 {
 		f.create(t, sessionSchedule(nil))
 	}
@@ -555,19 +664,19 @@ func TestScheduleLimits(t *testing.T) {
 func TestScheduledPromptGoesThroughTheQueueOnce(t *testing.T) {
 	f := newScheduleFixture(t)
 	sc := f.create(t, sessionSchedule(nil))
-	if wait := f.c.step(t.Context()); wait != time.Hour && wait > scheduleTimerCap {
+	if wait := f.step(t); wait != time.Hour && wait > scheduleTimerCap {
 		t.Fatalf("wait = %s", wait)
 	}
 	if rows := f.queueRows(t); len(rows) != 0 {
 		t.Fatalf("queued before it was due: %+v", rows)
 	}
 	f.at(seoul(t, f, 11, 8, 59, 30))
-	if wait := f.c.step(t.Context()); wait != 30*time.Second {
+	if wait := f.step(t); wait != 30*time.Second {
 		t.Fatalf("wait before the due time = %s, want 30s", wait)
 	}
 	before := f.watermark()
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	rows := f.queueRows(t)
 	id := scheduleRunID(sc.ID, sc.Next)
 	if len(rows) != 1 || rows[0].ID != id || rows[0].Session != "native~s1" || rows[0].Text != scheduleText || rows[0].State != "waiting" || rows[0].Epoch != "ep" || rows[0].Generation != "gen" {
@@ -583,7 +692,7 @@ func TestScheduledPromptGoesThroughTheQueueOnce(t *testing.T) {
 	if events := f.events("schedule.fired"); len(events) != 1 || events[0].Session != "native~s1" || strings.Contains(events[0].Message, "sched-marker") {
 		t.Fatalf("fired events %+v", events)
 	}
-	f.c.step(t.Context())
+	f.step(t)
 	if rows := f.queueRows(t); len(rows) != 1 {
 		t.Fatalf("a second step queued again: %+v", rows)
 	}
@@ -607,7 +716,9 @@ func TestScheduledRunIsQueuedOnceAcrossRestarts(t *testing.T) {
 	restarted := f.scheduler(f.now())
 	f.at(seoul(t, f, 11, 9, 0, 5))
 	restarted.step(t.Context())
+	restarted.settleRuns()
 	restarted.step(t.Context())
+	restarted.settleRuns()
 	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != id {
 		t.Fatalf("after the restart the queue holds %+v", rows)
 	}
@@ -617,6 +728,7 @@ func TestScheduledRunIsQueuedOnceAcrossRestarts(t *testing.T) {
 			t.Fatal(err)
 		}
 		step.step(t.Context())
+		step.settleRuns()
 	}
 	// The due time once more, while the row waits.
 	again(f.scheduler(f.now()))
@@ -647,13 +759,13 @@ func TestScheduleMissedWhileTheDaemonWasDown(t *testing.T) {
 	f.c = f.scheduler(f.now())
 	// A release starts the Daemon held: nothing is recorded until the thaw.
 	f.freeze(t)
-	f.c.step(t.Context())
+	f.step(t)
 	if got := f.row(t, daily.ID); got.LastStatus != "deferred" || got.Next != daily.Next {
 		t.Fatalf("while held %+v", got)
 	}
 	f.thaw(t)
 	f.at(seoul(t, f, 11, 11, 5, 0))
-	f.c.step(t.Context())
+	f.step(t)
 	if got := f.row(t, daily.ID); got.LastStatus != "missed" || got.LastDetail != "Daemon이 꺼져 있던 동안 실행 시각이 지났습니다." ||
 		got.LastAt != daily.Next || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
 		t.Fatalf("daily %+v", got)
@@ -684,7 +796,7 @@ func TestScheduleWaitsForAnUpdateAndThenRuns(t *testing.T) {
 	before := f.watermark()
 	f.freeze(t)
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	if wait := f.c.step(t.Context()); wait != scheduleRetry {
+	if wait := f.step(t); wait != scheduleRetry {
 		t.Fatalf("wait while held = %s", wait)
 	}
 	got := f.row(t, sc.ID)
@@ -693,19 +805,19 @@ func TestScheduleWaitsForAnUpdateAndThenRuns(t *testing.T) {
 	}
 	// Longer than a run waits for anything else.
 	f.at(seoul(t, f, 11, 9, 20, 0))
-	f.c.step(t.Context())
+	f.step(t)
 	if got := f.row(t, sc.ID); got.LastStatus != "deferred" || len(f.queueRows(t)) != 0 || f.watermark() != before {
 		t.Fatalf("a long hold: %+v", got)
 	}
 	// A request holding the gate (a freeze in progress) holds it back too.
 	f.thaw(t)
 	f.gate.gate.Lock()
-	f.c.step(t.Context())
+	f.step(t)
 	f.gate.gate.Unlock()
 	if len(f.queueRows(t)) != 0 {
 		t.Fatal("ran while the gate was taken")
 	}
-	f.c.step(t.Context())
+	f.step(t)
 	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != scheduleRunID(sc.ID, sc.Next) {
 		t.Fatalf("after the thaw the queue holds %+v", rows)
 	}
@@ -725,9 +837,9 @@ func TestScheduleThatIsOffOrDeletedDoesNotRun(t *testing.T) {
 		t.Fatalf("delete = %d", w.Code)
 	}
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	f.at(seoul(t, f, 12, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	if rows := f.queueRows(t); len(rows) != 0 {
 		t.Fatalf("queued %+v", rows)
 	}
@@ -738,10 +850,10 @@ func TestScheduleThatIsOffOrDeletedDoesNotRun(t *testing.T) {
 	waiting := f.create(t, sessionSchedule(obj{"minute": 9*60 + 10}))
 	f.lifecycle("starting")
 	f.at(seoul(t, f, 12, 9, 10, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	f.call(t, http.MethodPatch, "/api/schedules/"+waiting.ID, obj{"enabled": false})
 	f.lifecycle("running")
-	f.c.step(t.Context())
+	f.step(t)
 	if rows := f.queueRows(t); len(rows) != 0 {
 		t.Fatalf("a schedule turned off while it waited ran: %+v", rows)
 	}
@@ -777,7 +889,7 @@ func TestScheduleWithAGoneTargetTurnsItselfOff(t *testing.T) {
 			sc := f.create(t, sessionSchedule(nil))
 			tc.damage(f)
 			f.at(seoul(t, f, 11, 9, 0, 1))
-			f.c.step(t.Context())
+			f.step(t)
 			got := f.row(t, sc.ID)
 			if got.Enabled || got.Next != 0 || got.LastStatus != "failed" || got.LastDetail != tc.detail || len(f.queueRows(t)) != 0 {
 				t.Fatalf("after the run %+v, queue %+v", got, f.queueRows(t))
@@ -795,7 +907,7 @@ func TestScheduleWithAGoneTargetTurnsItselfOff(t *testing.T) {
 	delete(f.s.sessions, "native~s1")
 	f.s.mu.Unlock()
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	if wait := f.c.step(t.Context()); wait != scheduleRetry {
+	if wait := f.step(t); wait != scheduleRetry {
 		t.Fatalf("wait = %s", wait)
 	}
 	if got := f.row(t, sc.ID); !got.Enabled || got.LastStatus != "deferred" || got.LastDetail != "세션 목록을 기다리고 있습니다." {
@@ -808,18 +920,18 @@ func TestScheduleWaitsForAProviderThatStartsAndSkipsOneThatIsStopped(t *testing.
 	sc := f.create(t, sessionSchedule(nil))
 	f.lifecycle("starting")
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	if got := f.row(t, sc.ID); got.LastStatus != "deferred" || got.LastDetail != "Provider가 준비되기를 기다리고 있습니다." || got.Next != sc.Next {
 		t.Fatalf("while starting %+v", got)
 	}
 	before := f.watermark()
-	f.c.step(t.Context())
+	f.step(t)
 	if f.watermark() != before {
 		t.Fatal("waiting for the Provider recorded activity")
 	}
 	f.lifecycle("running")
 	f.at(seoul(t, f, 11, 9, 1, 0))
-	f.c.step(t.Context())
+	f.step(t)
 	if rows := f.queueRows(t); len(rows) != 1 {
 		t.Fatalf("after the start: %+v", rows)
 	}
@@ -827,9 +939,9 @@ func TestScheduleWaitsForAProviderThatStartsAndSkipsOneThatIsStopped(t *testing.
 	late := f.create(t, sessionSchedule(obj{"minute": 9*60 + 30}))
 	f.lifecycle("restarting")
 	f.at(seoul(t, f, 11, 9, 30, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	f.at(seoul(t, f, 11, 9, 40, 2))
-	f.c.step(t.Context())
+	f.step(t)
 	if got := f.row(t, late.ID); got.LastStatus != "missed" || got.LastDetail != "10분 동안 실행하지 못했습니다. Provider가 준비되기를 기다리고 있습니다." || got.Next != seoul(t, f, 12, 9, 30, 0).UnixMilli() {
 		t.Fatalf("after ten minutes %+v", got)
 	}
@@ -837,7 +949,7 @@ func TestScheduleWaitsForAProviderThatStartsAndSkipsOneThatIsStopped(t *testing.
 	stopped := f.create(t, sessionSchedule(obj{"minute": 10 * 60}))
 	f.lifecycle("stopped")
 	f.at(seoul(t, f, 11, 10, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	if got := f.row(t, stopped.ID); got.LastStatus != "failed" || got.LastDetail != "Provider가 실행 중이 아니라 실행하지 못했습니다." || !got.Enabled || got.Next != seoul(t, f, 12, 10, 0, 0).UnixMilli() {
 		t.Fatalf("with the Provider stopped %+v", got)
 	}
@@ -853,7 +965,7 @@ func TestScheduleFailsARunWhenTheQueueIsFull(t *testing.T) {
 		f.insert(t, fmt.Sprintf("%032x", i+1), "waiting")
 	}
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	got := f.row(t, sc.ID)
 	if got.LastStatus != "failed" || got.LastDetail != "대기열 한도에 도달했습니다." || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
 		t.Fatalf("with a full queue %+v", got)
@@ -873,41 +985,53 @@ func TestScheduleOpensANewSessionForEachRun(t *testing.T) {
 		t.Fatalf("created %+v", sc)
 	}
 	f.at(seoul(t, f, 11, 9, 1, 1))
-	f.c.step(t.Context())
+	f.step(t)
+	// The two runs go side by side: which asked Native first is open, so
+	// each session is found by the name it was opened with.
 	opened := f.opened()
-	if len(opened) != 2 || opened[0]["title"] != "야간 점검" || opened[0]["agent"] != "build" ||
-		fmt.Sprint(opened[0]["model"]) != fmt.Sprint(map[string]any{"id": "demo", "providerID": "demo"}) ||
-		fmt.Sprint(opened[0]["location"]) != fmt.Sprint(map[string]any{"directory": f.dir}) {
-		t.Fatalf("opened %+v", opened)
+	named := map[string]string{}
+	for _, body := range opened {
+		named[str(body["title"])] = "native~" + str(body["id"])
 	}
 	// Without a title the start of the text names it, as a first prompt does.
-	if opened[1]["title"] != firstPromptTitle(scheduleText) {
-		t.Fatalf("an untitled schedule opened %q", opened[1]["title"])
+	titled, plain := named["야간 점검"], named[firstPromptTitle(scheduleText)]
+	if len(opened) != 2 || titled == "" || plain == "" {
+		t.Fatalf("opened %+v", opened)
+	}
+	for _, body := range opened {
+		if body["agent"] != "build" || fmt.Sprint(body["model"]) != fmt.Sprint(map[string]any{"id": "demo", "providerID": "demo"}) ||
+			fmt.Sprint(body["location"]) != fmt.Sprint(map[string]any{"directory": f.dir}) {
+			t.Fatalf("opened %+v", opened)
+		}
 	}
 	rows := f.queueRows(t)
-	if len(rows) != 2 || rows[0].Session != "native~ses_new1" || rows[1].Session != "native~ses_new2" || rows[0].ID != scheduleRunID(sc.ID, sc.Next) {
+	sessions := map[string]string{}
+	for _, row := range rows {
+		sessions[row.ID] = row.Session
+	}
+	if len(rows) != 2 || sessions[scheduleRunID(sc.ID, sc.Next)] != titled || sessions[scheduleRunID(untitled.ID, untitled.Next)] != plain {
 		t.Fatalf("queue %+v", rows)
 	}
 	f.s.mu.Lock()
-	_, listed := f.s.sessions["native~ses_new1"]
+	_, listed := f.s.sessions[titled]
 	f.s.mu.Unlock()
-	if got := f.row(t, sc.ID); got.LastSession != "native~ses_new1" || !listed {
+	if got := f.row(t, sc.ID); got.LastSession != titled || !listed {
 		t.Fatalf("the run's session %+v (listed %v)", got, listed)
 	}
-	if got := f.row(t, untitled.ID); got.LastSession != "native~ses_new2" {
+	if got := f.row(t, untitled.ID); got.LastSession != plain {
 		t.Fatalf("the untitled run's session %+v", got)
 	}
 	// The due time once more: no second session for a run that happened.
 	if _, err := f.db.Exec("UPDATE prompt_schedules SET next=?,enabled=1 WHERE id=?", sc.Next, sc.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.c.step(t.Context())
+	f.step(t)
 	if len(f.opened()) != 2 || len(f.queueRows(t)) != 2 {
 		t.Fatalf("the repeat opened %d sessions, queue %+v", len(f.opened()), f.queueRows(t))
 	}
 	// The next day, a new session again.
 	f.at(seoul(t, f, 12, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	if len(f.opened()) != 3 {
 		t.Fatalf("the next day opened %d sessions in all", len(f.opened()))
 	}
@@ -938,7 +1062,7 @@ func TestScheduleRetryUsesTheSessionItOpened(t *testing.T) {
 	}
 	f.at(seoul(t, f, 11, 9, 0, 1))
 	for range 3 {
-		f.c.step(t.Context())
+		f.step(t)
 	}
 	if got := f.row(t, sc.ID); got.Next != sc.Next || got.LastStatus != "deferred" {
 		t.Fatalf("a run whose row was refused: %+v", got)
@@ -949,13 +1073,56 @@ func TestScheduleRetryUsesTheSessionItOpened(t *testing.T) {
 	if _, err := f.db.Exec("DROP TRIGGER refuse_queue"); err != nil {
 		t.Fatal(err)
 	}
-	f.c.step(t.Context())
+	f.step(t)
 	rows := f.queueRows(t)
 	if len(rows) != 1 || rows[0].Session != "native~ses_new1" || len(f.opened()) != 1 {
 		t.Fatalf("queue %+v, opened %d", rows, len(f.opened()))
 	}
 	if len(f.c.opened) != 0 {
 		t.Fatalf("kept after the run was queued: %v", f.c.opened)
+	}
+}
+
+// A new-session run that stays due for ten minutes (its queue row refused
+// each time) is given up as missed, and the session its first attempt opened
+// goes with it: nothing was queued there. The next due time opens its own.
+func TestScheduleGivenUpAfterTenMinutesRemovesTheSessionItOpened(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	if _, err := f.db.Exec("CREATE TRIGGER refuse_queue BEFORE INSERT ON prompt_queue BEGIN SELECT RAISE(ABORT,'refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.step(t)
+	f.at(seoul(t, f, 11, 9, 5, 0))
+	f.step(t)
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "deferred" || got.LastSession != "native~ses_new1" || got.Next != sc.Next || len(f.opened()) != 1 {
+		t.Fatalf("while the row is refused %+v, opened %d", got, len(f.opened()))
+	}
+	f.at(seoul(t, f, 11, 9, 10, 2))
+	f.step(t)
+	got = f.row(t, sc.ID)
+	if got.LastStatus != "missed" || got.LastDetail != "10분 동안 실행하지 못했습니다. 실행 기록을 남기지 못해 다시 시도합니다." ||
+		got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() || !got.Enabled {
+		t.Fatalf("after ten minutes %+v", got)
+	}
+	if deleted := f.deletedSessions(); len(deleted) != 1 || deleted[0] != "ses_new1" || f.listed("native~ses_new1") {
+		t.Fatalf("the session the run opened: deleted %v, still listed %v", deleted, f.listed("native~ses_new1"))
+	}
+	f.c.runMu.Lock()
+	kept := len(f.c.opened)
+	f.c.runMu.Unlock()
+	if kept != 0 || len(f.queueRows(t)) != 0 {
+		t.Fatalf("kept %d, queue %+v", kept, f.queueRows(t))
+	}
+	if _, err := f.db.Exec("DROP TRIGGER refuse_queue"); err != nil {
+		t.Fatal(err)
+	}
+	f.at(seoul(t, f, 12, 9, 0, 1))
+	f.step(t)
+	if rows := f.queueRows(t); len(f.opened()) != 2 || len(rows) != 1 || rows[0].Session != "native~ses_new2" {
+		t.Fatalf("the next day opened %d sessions, queue %+v", len(f.opened()), rows)
 	}
 }
 
@@ -966,7 +1133,7 @@ func TestScheduleRecordsASessionThatCouldNotBeOpened(t *testing.T) {
 	f.createStatus = http.StatusInternalServerError
 	f.native.mu.Unlock()
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	got := f.row(t, sc.ID)
 	if got.LastStatus != "failed" || got.LastDetail != "Provider가 새 세션을 만들지 못했습니다 (HTTP 500)." || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() || len(f.queueRows(t)) != 0 {
 		t.Fatalf("%+v", got)
@@ -977,7 +1144,7 @@ func TestScheduleRecordsASessionThatCouldNotBeOpened(t *testing.T) {
 	f.native.mu.Unlock()
 	f.p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"demo/other"}})
 	f.at(seoul(t, f, 12, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	if got := f.row(t, sc.ID); got.LastDetail != "새 세션을 만들지 못했습니다. 사용 가능한 모델과 Agent 모드를 다시 선택하세요." || len(f.opened()) != 0 {
 		t.Fatalf("%+v, opened %d", got, len(f.opened()))
 	}
@@ -1329,7 +1496,7 @@ func TestScheduledPromptRecordsOneTurnCheckpointLikeAManualPrompt(t *testing.T) 
 
 	sc := f.create(t, sessionSchedule(nil))
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	id := scheduleRunID(sc.ID, sc.Next)
 	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != id {
 		t.Fatalf("queue = %+v", rows)
@@ -1391,7 +1558,7 @@ func TestUpdateReadinessBlocksOnAScheduledPromptInTheQueueLikeAManualOne(t *test
 		t.Fatalf("a schedule not yet due blocks: %v", lines)
 	}
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	id := scheduleRunID(sc.ID, sc.Next)
 	if rows := f.queueRows(t); len(rows) != 1 || rows[0].ID != id || rows[0].State != "waiting" {
 		t.Fatalf("queue = %+v", rows)
@@ -1408,5 +1575,573 @@ func TestUpdateReadinessBlocksOnAScheduledPromptInTheQueueLikeAManualOne(t *test
 	}
 	if lines := queueBlockerLines(readinessBlockers(t, f.s)); len(lines) != 0 {
 		t.Fatalf("after it was sent: %v", lines)
+	}
+}
+
+// ---- runs side by side, and the release gate ----
+
+// stepAside starts a step of the loop on its own goroutine, as the loop does,
+// and returns a wait for its end.
+func (f *scheduleFixture) stepAside(t *testing.T) (done func()) {
+	t.Helper()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		f.c.step(context.WithoutCancel(t.Context()))
+	}()
+	return func() {
+		t.Helper()
+		select {
+		case <-finished:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the step did not end")
+		}
+		f.c.settleRuns()
+	}
+}
+
+// A new session's run does not hold the release gate while Native opens the
+// session (up to scheduleCallLimit): a release that freezes the Daemon then
+// is not refused for it. The activity is on record before the session opens,
+// so a rollback cannot restore the registry over it.
+func TestScheduleOpensANewSessionWithoutHoldingTheReleaseGate(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	arrived, release := f.holdOpening()
+	defer release()
+	before := f.watermark()
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	done := f.stepAside(t)
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run did not ask Native for a session")
+	}
+	if f.watermark() != before+1 {
+		t.Fatalf("the session was opened before its activity was on record: watermark %d -> %d", before, f.watermark())
+	}
+	if !f.gate.gate.TryLock() {
+		release()
+		done()
+		t.Fatal("a release could not freeze the Daemon while Native opened a scheduled session")
+	}
+	f.gate.gate.Unlock()
+	release()
+	done()
+	rows := f.queueRows(t)
+	if len(rows) != 1 || rows[0].Session != "native~ses_new1" || rows[0].ID != scheduleRunID(sc.ID, sc.Next) {
+		t.Fatalf("queue %+v", rows)
+	}
+}
+
+// A release that freezes the Daemon while Native opens the session holds the
+// run back; the session it opened is kept, in the schedule's record as well,
+// and the run goes into it once the Daemon is let go, by this Daemon or the
+// one that starts after it.
+func TestScheduleFrozenWhileItsSessionOpensKeepsThatSession(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the same Daemon", true: "after a restart"}[restart], func(t *testing.T) {
+			f := newScheduleFixture(t)
+			sc := f.create(t, newSessionSchedule(nil))
+			arrived, release := f.holdOpening()
+			defer release()
+			f.at(seoul(t, f, 11, 9, 0, 1))
+			done := f.stepAside(t)
+			<-arrived
+			f.freeze(t)
+			release()
+			done()
+			got := f.row(t, sc.ID)
+			if len(f.queueRows(t)) != 0 || got.LastStatus != "deferred" || got.LastDetail != scheduleUpdateWait || got.LastSession != "native~ses_new1" || got.Next != sc.Next {
+				t.Fatalf("frozen after the session opened: %+v, queue %+v", got, f.queueRows(t))
+			}
+			if restart {
+				f.c = f.scheduler(f.now())
+			}
+			f.thaw(t)
+			f.at(seoul(t, f, 11, 9, 0, 30))
+			f.step(t)
+			rows := f.queueRows(t)
+			if len(rows) != 1 || rows[0].Session != "native~ses_new1" || len(f.opened()) != 1 {
+				t.Fatalf("after the thaw: queue %+v, %d sessions opened", rows, len(f.opened()))
+			}
+			if got := f.row(t, sc.ID); got.LastStatus != "queued" || got.LastSession != "native~ses_new1" {
+				t.Fatalf("after the thaw %+v", got)
+			}
+		})
+	}
+}
+
+// Runs go side by side: a run that waits for Native to open a session does
+// not keep another schedule due meanwhile from reaching its queue.
+func TestScheduleSlowRunDoesNotHoldBackTheOthers(t *testing.T) {
+	f := newScheduleFixture(t)
+	slow := f.create(t, newSessionSchedule(nil))
+	quick := f.create(t, sessionSchedule(obj{"minute": 9*60 + 1}))
+	arrived, release := f.holdOpening()
+	defer release()
+	f.at(seoul(t, f, 11, 9, 1, 1))
+	done := f.stepAside(t)
+	<-arrived
+	waitFor(t, func() bool {
+		for _, row := range f.queueRows(t) {
+			if row.ID == scheduleRunID(quick.ID, quick.Next) {
+				return true
+			}
+		}
+		return false
+	})
+	// One run per schedule: the loop looking again while the slow run is
+	// out does not start it a second time.
+	f.c.step(t.Context())
+	release()
+	done()
+	f.c.settleRuns()
+	if n := len(f.opened()); n != 1 {
+		t.Fatalf("the slow schedule opened %d sessions", n)
+	}
+	if rows := f.queueRows(t); len(rows) != 2 {
+		t.Fatalf("queue %+v", rows)
+	}
+	if got := f.row(t, slow.ID); got.LastStatus != "queued" || got.LastSession != "native~ses_new1" {
+		t.Fatalf("the slow run %+v", got)
+	}
+}
+
+// More runs wait at once than there are slots (an update holds the Daemon
+// while many are due): each step gives the slots to the runs tried least
+// recently, so every one of them is tried and says why it waits, and each
+// runs once after the thaw. The ones due first do not take every step.
+func TestScheduleRunsThatWaitTakeTheSlotsInTurn(t *testing.T) {
+	f := newScheduleFixture(t)
+	var all []schedule
+	for i := range scheduleRunLimit + 2 {
+		all = append(all, f.create(t, sessionSchedule(obj{"title": fmt.Sprintf("대기 %d", i)})))
+	}
+	f.freeze(t)
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	for range 2 {
+		f.step(t)
+	}
+	for _, sc := range all {
+		if got := f.row(t, sc.ID); got.LastStatus != "deferred" || got.LastDetail != scheduleUpdateWait {
+			t.Errorf("after two steps while held, %q: %q %q", sc.Title, got.LastStatus, got.LastDetail)
+		}
+	}
+	f.thaw(t)
+	for range 2 {
+		f.step(t)
+	}
+	if rows := f.queueRows(t); len(rows) != len(all) {
+		t.Fatalf("after the thaw the queue holds %d runs, want %d", len(rows), len(all))
+	}
+}
+
+// A schedule edited or deleted after its run opened a session, before the
+// run was recorded, records nothing (the edit wins) and leaves no empty
+// session behind: the run deletes the session it opened. An edit of the text
+// alone is not one: the run goes on with the text as it is now.
+func TestScheduleChangedWhileItsSessionOpensRemovesThatSession(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(f *scheduleFixture, sc schedule) *httptest.ResponseRecorder
+		queued bool
+	}{
+		{"deleted", func(f *scheduleFixture, sc schedule) *httptest.ResponseRecorder {
+			return f.call(t, http.MethodDelete, "/api/schedules/"+sc.ID, nil)
+		}, false},
+		{"turned off", func(f *scheduleFixture, sc schedule) *httptest.ResponseRecorder {
+			return f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"enabled": false})
+		}, false},
+		{"moved to another time", func(f *scheduleFixture, sc schedule) *httptest.ResponseRecorder {
+			return f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"minute": 10 * 60})
+		}, false},
+		{"pointed at an existing session", func(f *scheduleFixture, sc schedule) *httptest.ResponseRecorder {
+			return f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"session": "native~s1", "provider": "", "agent": "", "model": ""})
+		}, true},
+		{"given another text", func(f *scheduleFixture, sc schedule) *httptest.ResponseRecorder {
+			return f.call(t, http.MethodPatch, "/api/schedules/"+sc.ID, obj{"text": "고친 메시지"})
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			sc := f.create(t, newSessionSchedule(nil))
+			arrived, release := f.holdOpening()
+			defer release()
+			f.at(seoul(t, f, 11, 9, 0, 1))
+			done := f.stepAside(t)
+			<-arrived
+			if w := tc.change(f, sc); w.Code >= 300 {
+				t.Fatalf("change = %d %s", w.Code, w.Body)
+			}
+			release()
+			done()
+			// What the edit leaves due runs now, with the schedule as it is.
+			f.step(t)
+			rows := f.queueRows(t)
+			switch tc.name {
+			case "given another text":
+				if len(rows) != 1 || rows[0].Session != "native~ses_new1" || rows[0].Text != "고친 메시지" || len(f.deletedSessions()) != 0 {
+					t.Fatalf("queue %+v, deleted %v", rows, f.deletedSessions())
+				}
+				return
+			case "pointed at an existing session":
+				if len(rows) != 1 || rows[0].Session != "native~s1" {
+					t.Fatalf("queue %+v", rows)
+				}
+			default:
+				if len(rows) != 0 {
+					t.Fatalf("queued %+v", rows)
+				}
+			}
+			if got := f.deletedSessions(); len(got) != 1 || got[0] != "ses_new1" || f.listed("native~ses_new1") {
+				t.Fatalf("the session the run opened: deleted %v, still listed %v", got, f.listed("native~ses_new1"))
+			}
+		})
+	}
+}
+
+// The session a run opened is deleted only while nothing was sent to it.
+func TestScheduleKeepsAnOpenedSessionThatWasUsedMeanwhile(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	arrived, release := f.holdOpening()
+	defer release()
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	done := f.stepAside(t)
+	<-arrived
+	f.call(t, http.MethodDelete, "/api/schedules/"+sc.ID, nil)
+	f.native.mu.Lock()
+	f.native.stored["msg_typed"] = obj{"id": "msg_typed", "sessionID": "ses_new1", "type": "user", "text": "직접 보낸 메시지"}
+	f.native.mu.Unlock()
+	release()
+	done()
+	if got := f.deletedSessions(); len(got) != 0 || !f.listed("native~ses_new1") {
+		t.Fatalf("a session with a message was removed: deleted %v", got)
+	}
+}
+
+// A step reads the due rows before it starts their runs; a run of the same
+// schedule that ended in between has moved it on. The row the step read is
+// not run again: no second session is opened for a due time that failed, and
+// the failure is noted once.
+func TestScheduleRunStartedFromAnOlderRowDoesNotRunAgain(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	f.native.mu.Lock()
+	f.createStatus = http.StatusInternalServerError
+	f.native.mu.Unlock()
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.step(t)
+	if got := f.row(t, sc.ID); got.LastStatus != "failed" || got.Next == sc.Next {
+		t.Fatalf("the first run %+v", got)
+	}
+	f.native.mu.Lock()
+	f.createStatus = 0
+	f.native.mu.Unlock()
+	// What a step that read the row before that run ended would start.
+	f.c.start(t.Context(), sc, f.now())
+	f.c.settleRuns()
+	if n, deleted := len(f.opened()), f.deletedSessions(); n != 0 || len(deleted) != 0 {
+		t.Fatalf("the older row opened %d sessions, deleted %v", n, deleted)
+	}
+	if events := f.events("schedule.failed"); len(events) != 1 {
+		t.Fatalf("failed events %+v", events)
+	}
+}
+
+// ---- notices: a target that is gone ----
+
+// listedNotice is the notice GET /api/schedules shows for schedule id.
+func (f *scheduleFixture) listedNotice(t *testing.T, id string) *scheduleNotice {
+	t.Helper()
+	w := f.call(t, http.MethodGet, "/api/schedules", nil)
+	var out struct {
+		Schedules []schedule `json:"schedules"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, sc := range out.Schedules {
+		if sc.ID == id {
+			return sc.Attention
+		}
+	}
+	t.Fatalf("schedule %s is not listed: %s", id, w.Body)
+	return nil
+}
+
+// scheduleEvents counts the "schedules" events State sent.
+func (f *scheduleFixture) scheduleEvents() int {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	n := 0
+	for _, e := range f.s.history {
+		if e.Kind == "schedules" {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *scheduleFixture) deleteSession(key string) {
+	f.s.mu.Lock()
+	if _, ok := f.s.sessions[key]; ok {
+		f.s.removeSession(key)
+	}
+	f.s.mu.Unlock()
+	f.native.mu.Lock()
+	delete(f.native.sessions, strings.TrimPrefix(key, "native~"))
+	f.native.mu.Unlock()
+}
+
+// A schedule whose target is gone says so as soon as the Daemon can prove it,
+// before its due time, whether it is on or off; it is not run or turned off
+// for that. The notice goes when the target comes back.
+func TestScheduleNoticeSaysThatItsTargetIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		target  obj
+		damage  func(t *testing.T, f *scheduleFixture)
+		repair  func(t *testing.T, f *scheduleFixture)
+		code    string
+		message string
+	}{
+		{"the session is deleted", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.deleteSession("native~s1")
+		}, nil, "deleted", "대상 세션이 삭제되었습니다."},
+		{"the session moved to another workspace", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			project := f.s.projects["proj"]
+			project.Workspaces = append(project.Workspaces, Workspace{ID: "ws2", Directory: t.TempDir()})
+			f.s.projects["proj"] = project
+			row := f.s.sessions["native~s1"]
+			row.Workspace = "ws2"
+			f.s.sessions[row.Key] = row
+			f.s.mu.Unlock()
+		}, func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			row := f.s.sessions["native~s1"]
+			row.Workspace = "ws"
+			f.s.sessions[row.Key] = row
+			f.s.mu.Unlock()
+		}, "moved", "대상 세션의 작업 경로가 바뀌었습니다."},
+		{"the workspace is no longer registered", newSessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.projects, "proj")
+			f.s.mu.Unlock()
+		}, func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			f.s.projects["proj"] = Project{ID: "proj", Directory: f.dir, Workspaces: []Workspace{{ID: "ws", Directory: f.dir}}}
+			f.s.mu.Unlock()
+		}, "unregistered", "작업 경로의 등록이 해제되었습니다."},
+		{"the workspace folder is gone", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			if err := os.Remove(f.dir); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, f *scheduleFixture) {
+			if err := os.Mkdir(f.dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}, "missing", "작업 경로 폴더를 찾을 수 없습니다."},
+		{"the Provider of a new session is deleted", newSessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.controls, "native")
+			f.s.mu.Unlock()
+		}, func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			f.s.controls["native"] = &providerControl{config: f.p.Config, lifecycle: "running"}
+			f.s.mu.Unlock()
+		}, "provider", "Provider가 삭제되었습니다."},
+		{"the Provider of the session is deleted", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			// As DELETE /api/providers/{id} does: its sessions go with it.
+			f.s.mu.Lock()
+			delete(f.s.controls, "native")
+			delete(f.s.providers, "native")
+			f.s.removeSession("native~s1")
+			f.s.mu.Unlock()
+		}, nil, "provider", "Provider가 삭제되었습니다."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, enabled := range []bool{true, false} {
+				f := newScheduleFixture(t)
+				sc := f.create(t, func() obj { tc.target["enabled"] = enabled; return tc.target }())
+				f.c.review(t.Context())
+				if got := f.listedNotice(t, sc.ID); got != nil || f.scheduleEvents() != 0 {
+					t.Fatalf("before the damage: notice %+v, %d events", got, f.scheduleEvents())
+				}
+				tc.damage(t, f)
+				f.c.review(t.Context())
+				got := f.listedNotice(t, sc.ID)
+				if got == nil || got.Code != tc.code || got.Message != tc.message {
+					t.Fatalf("enabled %v: notice %+v", enabled, got)
+				}
+				if f.scheduleEvents() != 1 {
+					t.Fatalf("enabled %v: %d schedules events", enabled, f.scheduleEvents())
+				}
+				// Looking again finds the same: nothing more is sent.
+				f.c.review(t.Context())
+				if f.scheduleEvents() != 1 {
+					t.Fatalf("an unchanged notice was sent again: %d events", f.scheduleEvents())
+				}
+				if row := f.row(t, sc.ID); row.Enabled != enabled || row.Next != sc.Next || row.LastStatus != "" || len(f.queueRows(t)) != 0 {
+					t.Fatalf("the notice changed the schedule: %+v", row)
+				}
+				if tc.repair == nil {
+					continue
+				}
+				tc.repair(t, f)
+				f.c.review(t.Context())
+				if got := f.listedNotice(t, sc.ID); got != nil || f.scheduleEvents() != 2 {
+					t.Fatalf("after the repair: notice %+v, %d events", got, f.scheduleEvents())
+				}
+			}
+		})
+	}
+}
+
+// A session or workspace the Daemon only does not list yet, or cannot ask
+// about, is not taken for gone: no notice without proof.
+func TestScheduleNoticeWaitsForProof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, f *scheduleFixture)
+	}{
+		{"the session list has not loaded", func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.sessions, "native~s1")
+			f.s.mu.Unlock()
+		}},
+		{"the Provider is stopped", func(t *testing.T, f *scheduleFixture) {
+			f.deleteSession("native~s1")
+			f.lifecycle("stopped")
+			f.s.mu.Lock()
+			f.s.health["native"] = Health{}
+			f.s.mu.Unlock()
+		}},
+		{"the Provider restarts", func(t *testing.T, f *scheduleFixture) {
+			f.deleteSession("native~s1")
+			f.lifecycle("restarting")
+		}},
+		{"State has not caught up with the registry", func(t *testing.T, f *scheduleFixture) {
+			if _, err := f.db.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES('ws','proj',?,'')", f.dir); err != nil {
+				t.Fatal(err)
+			}
+			f.s.mu.Lock()
+			delete(f.s.projects, "proj")
+			f.s.mu.Unlock()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			sc := f.create(t, sessionSchedule(nil))
+			tc.damage(t, f)
+			f.c.review(t.Context())
+			if got := f.listedNotice(t, sc.ID); got != nil || f.scheduleEvents() != 0 {
+				t.Fatalf("notice %+v, %d events", got, f.scheduleEvents())
+			}
+		})
+	}
+}
+
+// The Daemon looks as soon as a session, a project or a Provider changes, not
+// at the next due time or the next timer: a deleted session's schedule has
+// its notice at once. An edit that points the schedule at a session that is
+// there, or deleting the schedule, clears it at once too.
+func TestScheduleNoticeFollowsChangesAtOnce(t *testing.T) {
+	f := newScheduleFixture(t)
+	edited := f.create(t, sessionSchedule(nil))
+	deleted := f.create(t, sessionSchedule(obj{"minute": 10 * 60}))
+	// What the two saves asked for is done by the first look.
+	select {
+	case <-f.c.again:
+	default:
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		f.c.watch(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
+	// The first look is over before anything changes.
+	waitFor(t, func() bool {
+		f.c.runMu.Lock()
+		defer f.c.runMu.Unlock()
+		return f.c.notices != nil
+	})
+	f.native.mu.Lock()
+	f.native.sessions["s2"] = true
+	f.native.mu.Unlock()
+	f.s.mu.Lock()
+	other := f.queueFixture.row
+	other.Key, other.Native, other.Title = "native~s2", "s2", "다른 세션"
+	f.s.sessions[other.Key] = other
+	f.s.mu.Unlock()
+	f.deleteSession("native~s1")
+	noticed := func(id string) func() bool {
+		return func() bool {
+			f.c.runMu.Lock()
+			defer f.c.runMu.Unlock()
+			_, ok := f.c.notices[id]
+			return ok
+		}
+	}
+	waitFor(t, noticed(edited.ID))
+	waitFor(t, noticed(deleted.ID))
+	w := f.call(t, http.MethodPatch, "/api/schedules/"+edited.ID, obj{"session": "native~s2"})
+	var answer schedule
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK || answer.Attention != nil {
+		t.Fatalf("edit = %d %s", w.Code, w.Body)
+	}
+	if got := f.listedNotice(t, edited.ID); got != nil {
+		t.Fatalf("after the edit %+v", got)
+	}
+	if w := f.call(t, http.MethodDelete, "/api/schedules/"+deleted.ID, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d", w.Code)
+	}
+	waitFor(t, func() bool {
+		f.c.runMu.Lock()
+		defer f.c.runMu.Unlock()
+		return len(f.c.notices) == 0
+	})
+	// An edit of the text alone leaves a notice that still holds.
+	kept := f.create(t, sessionSchedule(obj{"session": "native~s2", "minute": 11 * 60}))
+	f.deleteSession("native~s2")
+	waitFor(t, noticed(kept.ID))
+	w = f.call(t, http.MethodPatch, "/api/schedules/"+kept.ID, obj{"text": "고친 메시지"})
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || answer.Attention == nil || answer.Attention.Code != "deleted" {
+		t.Fatalf("a text edit = %d %s", w.Code, w.Body)
+	}
+}
+
+// A run whose workspace folder is gone fails without turning the schedule
+// off: the folder can come back.
+func TestScheduleRunFailsWhileItsFolderIsGone(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	if err := os.Remove(f.dir); err != nil {
+		t.Fatal(err)
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.step(t)
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "failed" || got.LastDetail != "작업 경로 폴더를 찾을 수 없어 실행하지 못했습니다." || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
+		t.Fatalf("%+v", got)
+	}
+	if len(f.opened()) != 0 || len(f.queueRows(t)) != 0 {
+		t.Fatalf("opened %d, queue %+v", len(f.opened()), f.queueRows(t))
+	}
+}
+
+func TestScheduleNoticesAreAnnouncedToTheBrowserOnly(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "schedule-attention-v1") {
+		t.Fatal("schedule-attention-v1 is not announced")
+	}
+	if slices.Contains(gatewayFeatures, "schedule-attention-v1") {
+		t.Fatal("the Gateway requires schedule-attention-v1 of its Daemon")
 	}
 }

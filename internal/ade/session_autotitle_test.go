@@ -51,12 +51,20 @@ type titleNative struct {
 	renames     []string
 	failRename  bool
 	rejectInput bool
+	// When set before the first request, a prompt POST tells arrived and
+	// then waits for gate to close before Native takes it.
+	gate    chan struct{}
+	arrived chan struct{}
 }
 
 func (n *titleNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	const session = "/api/session/ses_1"
+	if n.gate != nil && r.Method == http.MethodPost && r.URL.Path == session+"/prompt" {
+		n.arrived <- struct{}{}
+		<-n.gate
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	const session = "/api/session/ses_1"
 	current := func() obj {
 		return obj{"id": "ses_1", "title": n.title, "location": obj{"directory": n.workspace}, "time": obj{"updated": float64(len(n.renames) + 1)}}
 	}
@@ -188,6 +196,89 @@ func TestFirstPromptNamesASessionThatStillHasTheDefaultTitle(t *testing.T) {
 			}
 			if got := f.renames(); len(got) != 1 {
 				t.Fatalf("a later prompt renamed the session again: %q", got)
+			}
+		})
+	}
+}
+
+// queue puts a prompt into the session's queue and lets the drain worker
+// handle it once, as it does when the session is idle.
+func (f *titleFixture) queue(id, text string) {
+	f.t.Helper()
+	f.s.mu.Lock()
+	f.s.health[f.row.Provider] = Health{Process: true, API: true, Stream: true}
+	delete(f.s.submitting, f.row.Key)
+	generation, epoch := f.s.generation, f.s.providers[f.row.Provider].epoch
+	f.s.mu.Unlock()
+	db := f.s.registry.db
+	if _, err := db.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue))",
+		id, f.row.Key, f.row.Project, f.row.Workspace, epoch, generation, text); err != nil {
+		f.t.Fatal(err)
+	}
+	q, err := scanQueue(db.QueryRow("SELECT "+queueColumns+" FROM prompt_queue WHERE id=?", id))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.s.drainQueueItem(f.t.Context(), db, q)
+}
+
+// A prompt the queue delivers names an unnamed session the way a prompt sent
+// directly does: a schedule or a queue that fills a new session is its first
+// prompt as much as a typed one is.
+func TestQueuedFirstPromptNamesASessionThatStillHasTheDefaultTitle(t *testing.T) {
+	const prompt = "  매일 아침 빌드 상태를 확인해 줘\n실패하면 원인도 적어 줘  "
+	const want = "매일 아침 빌드 상태를 확인해 줘 실패하면 원인도 적어 줘"
+	f := newTitleFixture(t)
+	f.queue(token()[:32], prompt)
+	f.native.mu.Lock()
+	delivered := len(f.native.messages)
+	f.native.mu.Unlock()
+	if delivered != 1 {
+		t.Fatalf("the queue delivered %d prompts", delivered)
+	}
+	if got := f.renames(); len(got) != 1 || got[0] != want {
+		t.Fatalf("Native renames %q, want one rename to %q", got, want)
+	}
+	if got := f.stateTitle(); got != want {
+		t.Fatalf("session title in state is %q, want %q", got, want)
+	}
+	// The next queued prompt finds a user message and a title: no rename.
+	f.queue(token()[:32], "이어서 문서도 고쳐줘")
+	if got := f.renames(); len(got) != 1 {
+		t.Fatalf("a later queued prompt renamed the session again: %q", got)
+	}
+}
+
+// A queued prompt leaves a session alone that a direct prompt would leave
+// alone: one the user named, and a sub-agent session.
+func TestQueuedPromptLeavesNamedAndSubAgentSessionsAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(f *titleFixture)
+	}{
+		{"the user named it", func(f *titleFixture) {
+			f.native.title = "내 작업"
+			f.row.Title = "내 작업"
+			f.s.sessions[f.row.Key] = f.row
+		}},
+		{"a sub-agent session", func(f *titleFixture) {
+			f.row.ParentNative = "ses_parent"
+			f.s.sessions[f.row.Key] = f.row
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTitleFixture(t)
+			tc.arrange(f)
+			before := f.nativeTitle()
+			f.queue(token()[:32], "새 프롬프트")
+			f.native.mu.Lock()
+			delivered := len(f.native.messages)
+			f.native.mu.Unlock()
+			if delivered != 1 {
+				t.Fatalf("the queue delivered %d prompts", delivered)
+			}
+			if got := f.renames(); len(got) != 0 || f.nativeTitle() != before {
+				t.Fatalf("the session was renamed to %q", got)
 			}
 		})
 	}

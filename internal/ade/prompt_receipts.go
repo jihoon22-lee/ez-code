@@ -23,11 +23,27 @@ import (
 // before the Native write. Even an unobserved row must survive restarts because
 // an absent Native message does not prove that a previous POST was never read.
 type promptReceipt struct {
-	ID       string `json:"requestID"`
-	Message  string `json:"messageID"`
-	Status   string `json:"status"`
-	binding  string
-	bodyHash string
+	ID      string `json:"requestID"`
+	Message string `json:"messageID"`
+	Status  string `json:"status"`
+	// Unresolved marks an uncertain receipt that nothing in this Daemon
+	// sends or follows any more (prompt-receipt-unresolved-v1): Native could
+	// not be asked about the message (a command does not carry its ID) or did
+	// not say. A later read can still find the message.
+	Unresolved bool `json:"unresolved,omitempty"`
+	binding    string
+	bodyHash   string
+}
+
+// described is rec as an answer gives it: an uncertain receipt says whether
+// a dispatch of this process still follows it.
+func (s *State) described(rec promptReceipt) promptReceipt {
+	if rec.Status == "uncertain" {
+		s.mu.Lock()
+		rec.Unresolved = s.dispatches[rec.ID] == nil
+		s.mu.Unlock()
+	}
+	return rec
 }
 
 var errSteerIdle = errors.New("실행이 끝났습니다. 일반 메시지로 보내세요.")
@@ -150,6 +166,46 @@ func (s *State) abandonPromptReceipt(ctx context.Context, p *Provider, row Sessi
 	return rec, err
 }
 
+// promptReceiptRoute serves GET …/prompt-receipts/{id}: the stored receipt,
+// looked at again in Native while it is uncertain, or "unseen" when the ID has
+// none in this session.
+func (s *State) promptReceiptRoute(lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id := r.PathValue("id")
+		if !validPromptID(id) {
+			http.Error(w, "전송 ID를 확인하세요.", 400)
+			return
+		}
+		row, p := lookup(w, r)
+		if p == nil {
+			return
+		}
+		binding, err := promptBinding(p, row.Native)
+		if err != nil {
+			http.Error(w, "작업 경로를 확인할 수 없습니다.", 409)
+			return
+		}
+		rec, err := findPromptReceipt(r.Context(), s.registry.db, id, binding)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, promptReceipt{ID: id, Status: "unseen"})
+			return
+		}
+		if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		if err == nil {
+			err = rec.observe(r.Context(), s.registry.db, p, row.Native)
+		}
+		if err != nil {
+			http.Error(w, "전송 상태를 읽을 수 없습니다.", 503)
+			return
+		}
+		writeJSON(w, s.described(rec))
+	}
+}
+
 // abandonPromptReceiptRoute serves POST …/prompt-receipts/{id}/abandon with
 // the same session and binding checks as the receipt read.
 func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) http.HandlerFunc {
@@ -173,7 +229,7 @@ func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http
 			http.Error(w, "전송 상태를 저장할 수 없습니다.", 503)
 			return
 		}
-		writeJSON(w, rec)
+		writeJSON(w, s.described(rec))
 	}
 }
 
@@ -266,11 +322,9 @@ func (rec *promptReceipt) look(ctx context.Context, db *sql.DB, p *Provider, ses
 	return receiptAbsent, nil
 }
 
-// plain reports a prompt of text alone. Only such a prompt was observed, on
-// both pinned Native versions, to leave nothing behind when Native did not
-// take it, so only its absence can close a receipt as rejected. A command
-// never carries the message ID to Native; steering, references and
-// attachments were not observed and stay uncertain.
+// plain reports a receipt whose row shows that it was a prompt of text alone
+// (a read-only review's evidence is attached after the digest), so not a
+// command. The sweep of leftover receipts has only the row to go by.
 func (rec *promptReceipt) plain() bool { return !strings.Contains(rec.bodyHash, ":") }
 
 // A receiptPace is how long absence is watched before it counts.
@@ -316,11 +370,13 @@ type receiptFollow struct {
 }
 
 // absenceCloses reports a send whose absence from Native means it was not
-// taken: a plain prompt, not a command, to a session that is not a read-only
-// review (whose prompt carries the evidence as an attachment).
-func (rec *promptReceipt) absenceCloses(command string, review bool) bool {
-	return command == "" && rec.plain() && !review
-}
+// taken: any prompt. Native keeps a prompt under the message ID it was sent
+// with, in its inbox and then its history, whatever the prompt carries:
+// attachments, references to files, skills or agents, steering, a review's
+// evidence (seen on every pinned version, scripts/fault-injection-test.py).
+// A command carries no ID: POST …/command takes none and answers without a
+// body, so its absence proves nothing.
+func absenceCloses(command string) bool { return command == "" }
 
 // An openDispatch is a request this process is sending or still following.
 // It is noted before the receipt row is written, so that nothing else takes
@@ -640,9 +696,9 @@ func (s *State) endSubmittingAfterWindow(p *Provider, row Session, turn uint64, 
 // Native finds for its sessions. Whatever an earlier Native process had in
 // flight ended with that process, so the history decides: what it holds is
 // accepted, and a plain prompt that it answers twice, some seconds apart, it
-// does not hold is rejected. Other kinds of send stay uncertain when absent
-// (see absenceCloses). Requests sent to this process are left to their
-// follow-up.
+// does not hold is rejected. A send with attachments or Native options stays
+// uncertain when absent: its row does not tell a prompt from a command (see
+// absenceCloses). Requests sent to this process are left to their follow-up.
 // It runs once per Native process, on its own goroutine.
 func (s *State) settleStaleReceipts(p *Provider) {
 	if s.registry == nil {
@@ -657,10 +713,9 @@ func (s *State) settleStaleReceipts(p *Provider) {
 		return
 	}
 	type leftover struct {
-		scoped     *Provider
-		session    string
-		rejectable bool
-		rec        promptReceipt
+		scoped  *Provider
+		session string
+		rec     promptReceipt
 	}
 	var targets []leftover
 	s.mu.Lock()
@@ -669,8 +724,7 @@ func (s *State) settleStaleReceipts(p *Provider) {
 			continue
 		}
 		if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok {
-			review := row.ReadOnlyReview || s.reviews[archiveKey{row.Project, row.Workspace, row.Key}]
-			targets = append(targets, leftover{scoped: p.inWorkspace(row.Project, ws), session: row.Native, rejectable: !review})
+			targets = append(targets, leftover{scoped: p.inWorkspace(row.Project, ws), session: row.Native})
 		}
 	}
 	s.mu.Unlock()
@@ -706,7 +760,7 @@ func (s *State) settleStaleReceipts(p *Provider) {
 			look, done := context.WithTimeout(ctx, 10*time.Second)
 			sight, _ := rec.look(look, db, t.scoped, t.session)
 			done()
-			if sight == receiptAbsent && t.rejectable && rec.plain() {
+			if sight == receiptAbsent && rec.plain() {
 				t.rec = rec
 				absent = append(absent, t)
 			}
@@ -846,7 +900,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	followed := *p
 	if err != nil && !errors.Is(handoffWriteError(err), errHandoffRejected) {
 		following = true
-		go s.followReceipt(&followed, row, rec, turn, receiptFollow{answered: nativeStatus(err) != 0, rejectable: rec.absenceCloses(command, row.ReadOnlyReview)}, release)
+		go s.followReceipt(&followed, row, rec, turn, receiptFollow{answered: nativeStatus(err) != 0, rejectable: absenceCloses(command)}, release)
 		return rec, nil
 	}
 	if err != nil {

@@ -8,6 +8,17 @@ describe("pending prompt status", () => {
     expect(pendingStatusLabel("uncertain", false, true)).not.toContain("처리하지 않았을 수");
   });
 
+  it("says that nothing more can be told once the Daemon no longer follows an uncertain send", () => {
+    expect(pendingStatusLabel("uncertain", false, false, undefined, { unresolved: true })).toBe("Provider가 받았는지 확인할 수 없습니다 · 대화 기록을 확인하세요");
+    expect(pendingStatusLabel("uncertain", false, true, undefined, { unresolved: true, command: true })).toBe(
+      "명령이 실행됐는지 확인할 수 없습니다 · 대화 기록을 확인하세요",
+    );
+    // A Daemon before prompt-receipt-unresolved-v1 never says so: still checking.
+    expect(pendingStatusLabel("uncertain", false, false, undefined, { command: true })).toBe("전달 확인 중…");
+    // Only an uncertain send reads so.
+    expect(pendingStatusLabel("accepted", false, false, undefined, { unresolved: true })).toBe("전달됨");
+  });
+
   it("offers another send only for an accepted prompt that history lacks", () => {
     expect(pendingOffersResend("accepted", true)).toBe(true);
     // The first copy may still land: a second would go out under a new request ID.
