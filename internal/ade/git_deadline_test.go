@@ -184,6 +184,53 @@ func TestVersionProbeTakesTheAnswerOfAnExecutableThatLeftAChild(t *testing.T) {
 	}
 }
 
+// OpenCode makes folders and writes a log under its home even for --version.
+// The probe gives it a private home of its own, removed afterwards, and
+// leaves nothing in the temporary directory that other users share.
+func TestVersionProbeUsesAPrivateHomeAndLeavesNothingBehind(t *testing.T) {
+	shared := t.TempDir()
+	t.Setenv("TMPDIR", shared)
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen")
+	executable := filepath.Join(dir, "opencode")
+	script := "#!/bin/sh\n" +
+		"mkdir -p \"$HOME/.local/share/opencode/log\" && : > \"$HOME/.local/share/opencode/log/opencode.log\"\n" +
+		"printf '%s\\n%s\\n' \"$HOME\" \"$TMPDIR\" > '" + seen + "'\n" +
+		"stat -c %a \"$HOME\" >> '" + seen + "'\n" +
+		"echo 2.4.3\n"
+	if err := os.WriteFile(executable, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectOpenCodeVersion(context.Background(), executable); got != "2.4.3" {
+		t.Fatalf("the probe reported %q for an executable that printed 2.4.3", got)
+	}
+	raw, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("the executable recorded %q", raw)
+	}
+	home, tmp, mode := lines[0], lines[1], lines[2]
+	if filepath.Clean(home) == filepath.Clean(shared) {
+		t.Errorf("the probe ran with the shared temporary directory %s as its home", shared)
+	}
+	if tmp != home {
+		t.Errorf("the probe's temporary directory is %s, not its own home %s", tmp, home)
+	}
+	if mode != "700" {
+		t.Errorf("the probe's home has mode %s, want 700", mode)
+	}
+	entries, err := os.ReadDir(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		t.Errorf("the probe left %s in the temporary directory", entry.Name())
+	}
+}
+
 // A capture that runs out of time is recorded as such, not taken for a
 // Workspace that is no Git repository.
 func TestTimedOutCheckpointCaptureIsRecorded(t *testing.T) {

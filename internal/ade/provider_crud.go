@@ -144,11 +144,20 @@ func probeVersion(ctx context.Context, timeout time.Duration, executable string,
 	return out, err
 }
 
+// detectOpenCodeVersion asks the executable for its version. OpenCode makes
+// folders and writes a log under its home and temporary directory even for
+// --version, so the probe gives it a private directory for both and removes it
+// afterwards, never the temporary directory that other users share.
 func detectOpenCodeVersion(ctx context.Context, executable string) string {
+	home, err := os.MkdirTemp("", "ez-code-version-probe-")
+	if err != nil {
+		return ""
+	}
+	defer os.RemoveAll(home)
 	out, err := probeVersion(ctx, versionProbeTimeout, executable, []string{
 		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + os.TempDir(),
-		"TMPDIR=" + os.TempDir(),
+		"HOME=" + home,
+		"TMPDIR=" + home,
 		"LANG=C.UTF-8",
 	}, "")
 	if err != nil {
