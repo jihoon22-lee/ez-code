@@ -1,4 +1,5 @@
-import { CalendarClock, Pencil, Play, Trash2 } from "lucide-react";
+import { CalendarClock, CalendarX, Pencil, Play, Trash2 } from "lucide-react";
+import { SCHEDULE_NOTICE_HINT } from "../../lib/schedule-notices";
 import {
   dateTimeText,
   nextRunText,
@@ -104,6 +105,17 @@ function ScheduleCard({
           <p data-schedule-field="target" className="mt-0.5 truncate text-[12px] text-dim" title={target}>
             {target}
           </p>
+          {sc.attention && (
+            <p
+              data-schedule-field="attention"
+              className="mt-2 flex items-start gap-1.5 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-[12px] text-warning break-words"
+            >
+              <CalendarX size={13} className="mt-px shrink-0" aria-hidden />
+              <span className="min-w-0">
+                {sc.attention.message} {SCHEDULE_NOTICE_HINT}
+              </span>
+            </p>
+          )}
         </div>
         <button
           type="button"

@@ -4,25 +4,30 @@ import { useUI } from "../../store/ui-store";
 import { Modal } from "../../ui/dialog";
 import { EmptyState } from "../../ui/primitives";
 import { AttentionCard } from "../AttentionCard";
+import { ScheduleNoticeCard } from "../schedules/ScheduleNoticeCard";
 
 export function AttentionModal() {
   const open = useUI((s) => s.attentionOpen);
   const setOpen = useUI((s) => s.setAttentionOpen);
   const openSession = useUI((s) => s.openSession);
   const openCollection = useUI((s) => s.openCollection);
+  const editSchedule = useUI((s) => s.editSchedule);
   const attention = useAppStore((s) => s.attention);
+  const notices = useAppStore((s) => s.scheduleNotices);
+  const projects = useAppStore((s) => s.projects);
 
   const firstPermissionId = attention.find((a) => a.kind === "permission")?.id ?? "";
+  const count = attention.length + notices.length;
 
   return (
     <Modal
       open={open}
       onOpenChange={setOpen}
-      title={`응답 필요 (${attention.length})`}
-      description="모든 프로젝트에서 승인이나 답변을 기다리는 요청입니다. 권한 요청은 Y(이번만) · A(항상) · N(거절) 키로 빠르게 응답할 수 있습니다."
+      title={`응답 필요 (${count})`}
+      description="모든 프로젝트에서 승인이나 답변을 기다리는 요청과, 대상이 사라진 예약입니다. 권한 요청은 Y(이번만) · A(항상) · N(거절) 키로 빠르게 응답할 수 있습니다."
       className="max-w-xl"
     >
-      {attention.length === 0 ? (
+      {count === 0 ? (
         <EmptyState
           icon={<Bell size={18} />}
           title="대기 중인 요청이 없습니다"
@@ -40,6 +45,9 @@ export function AttentionModal() {
                 openSession(item.session);
               }}
             />
+          ))}
+          {notices.map((item) => (
+            <ScheduleNoticeCard key={item.id} item={item} projects={projects} onEdit={() => editSchedule(item.id)} />
           ))}
         </div>
       )}

@@ -124,6 +124,24 @@ func gitCommand(ctx context.Context, dir string, limit int, extraEnv []string, a
 	return gitCommandInput(ctx, dir, limit, extraEnv, nil, args...)
 }
 func gitCommandInput(ctx context.Context, dir string, limit int, extraEnv []string, input io.Reader, args ...string) ([]byte, error) {
+	cmd, err := newGitCommand(ctx, dir, extraEnv, args...)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdin = input
+	output := &boundedGitOutput{left: limit, drain: gitChangesState(args)}
+	cmd.Stdout = output
+	err = cmd.Run()
+	if output.truncated && !output.drain {
+		return output.Bytes(), errGitOutputLimit
+	}
+	return output.Bytes(), err
+}
+
+// newGitCommand returns Git ready to run args in dir, with the options, the
+// environment and the overrides every command here has, and nothing
+// connected to its input or output yet.
+func newGitCommand(ctx context.Context, dir string, extraEnv []string, args ...string) (*exec.Cmd, error) {
 	options := []string{
 		"--no-optional-locks", "--literal-pathspecs", "--no-pager",
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
@@ -149,19 +167,12 @@ func gitCommandInput(ctx context.Context, dir string, limit int, extraEnv []stri
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(options, withoutPrograms(args)...)...)
 	cmd.Dir = dir
-	cmd.Stdin = input
 	cmd.Env = append(env, overrides...)
-	cmd.WaitDelay = gitWaitDelay
-	output := &boundedGitOutput{left: limit, drain: gitChangesState(args)}
-	cmd.Stdout = output
 	// Killing Git at the deadline leaves a program it started holding the
 	// output pipe; WaitDelay stops waiting for it soon after, so the caller
 	// and any lock it holds are released.
-	err = cmd.Run()
-	if output.truncated && !output.drain {
-		return output.Bytes(), errGitOutputLimit
-	}
-	return output.Bytes(), err
+	cmd.WaitDelay = gitWaitDelay
+	return cmd, nil
 }
 
 func (g gitWorkspace) git(ctx context.Context, limit int, args ...string) ([]byte, error) {

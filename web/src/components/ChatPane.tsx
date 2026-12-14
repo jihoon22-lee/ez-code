@@ -1163,7 +1163,9 @@ export function ChatPane({
   }, []);
   const sendStatus = useMemo(() => {
     const latest = [...pendingPrompts.pending].sort((a, b) => b.seq - a.seq)[0];
-    return latest ? pendingStatusLabel(latest.state, latest.steer, Boolean(latest.stale), latest.error) : "";
+    return latest
+      ? pendingStatusLabel(latest.state, latest.steer, Boolean(latest.stale), latest.error, { unresolved: latest.unresolved, command: latest.command })
+      : "";
   }, [pendingPrompts]);
   const transcriptUserIds = useCallback(
     () => historyRef.current.messages.filter((m) => m.role === "user").map((m) => m.id),

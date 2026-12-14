@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +36,14 @@ type followNative struct {
 	failLook     map[int32]bool // history lookups, by number, that fail
 	activityFail bool
 	running      bool
+	// With "keep": the text Native shows for the message instead of the one
+	// sent, as a message whose projection differs would.
+	storeAs string
+	// Commands posted; a command carries no message ID.
+	commands atomic.Int32
+	// The Workspace that the catalog and the review session report, once a
+	// test sends Native inputs.
+	workspace string
 }
 
 func (n *followNative) set(change func()) {
@@ -46,6 +56,9 @@ func (n *followNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/prompt") || strings.HasSuffix(r.URL.Path, "/command")) {
 		n.posts.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/command") {
+			n.commands.Add(1)
+		}
 		var body struct{ ID, Text string }
 		json.NewDecoder(r.Body).Decode(&body)
 		n.mu.Lock()
@@ -53,7 +66,12 @@ func (n *followNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n.mu.Unlock()
 		switch mode {
 		case "keep":
-			n.set(func() { n.stored[body.ID] = body.Text })
+			n.set(func() {
+				n.stored[body.ID] = body.Text
+				if n.storeAs != "" {
+					n.stored[body.ID] = n.storeAs
+				}
+			})
 			w.WriteHeader(502)
 		case "wait":
 			n.set(func() { n.inbox[body.ID] = body.Text })
@@ -89,6 +107,14 @@ func (n *followNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(obj{"data": status})
 	case strings.HasPrefix(r.URL.Path, "/api/permission/request"), strings.HasPrefix(r.URL.Path, "/api/form"):
 		w.Write([]byte(`{"data":[]}`))
+	case r.URL.Path == "/api/agent", r.URL.Path == "/api/command", r.URL.Path == "/api/skill":
+		name := map[string]string{"/api/agent": "explore", "/api/command": "init", "/api/skill": "fixture-skill"}[r.URL.Path]
+		json.NewEncoder(w).Encode(obj{"location": obj{"directory": n.workspace}, "data": []obj{{"id": name, "name": name}}})
+	case r.URL.Path == "/api/session/ses_1":
+		// The session as a read-only review is made.
+		json.NewEncoder(w).Encode(obj{"data": obj{"id": "ses_1", "location": obj{"directory": n.workspace},
+			"metadata":    obj{"ezCodeReadOnlyReview": true},
+			"permissions": []obj{{"action": "*", "resource": "*", "effect": "deny"}}}})
 	case strings.HasSuffix(r.URL.Path, "/inbox"):
 		if n.lookFail {
 			w.WriteHeader(500)
@@ -470,52 +496,115 @@ func TestFollowUpEndsWithTheSession(t *testing.T) {
 	}
 }
 
-func TestAbsenceClosesOnlyAPlainPromptOutsideAReview(t *testing.T) {
-	plain := promptReceipt{bodyHash: handoffDigest("hello")}
-	other := promptReceipt{bodyHash: handoffDigest("hello") + ":" + handoffDigest("more")}
-	for name, c := range map[string]struct {
-		rec     promptReceipt
-		command string
-		review  bool
-		want    bool
-	}{
-		"plain prompt":           {plain, "", false, true},
-		"command":                {other, "review", false, false},
-		"attachment or steering": {other, "", false, false},
-		"read-only review":       {plain, "", true, false},
-	} {
-		if got := c.rec.absenceCloses(c.command, c.review); got != c.want {
-			t.Errorf("%s: absence closes = %v, want %v", name, got, c.want)
-		}
+// The prompts a browser sends besides plain text. Each carries its message ID
+// to Native.
+var promptKinds = []string{"attachment", "steering", "file reference", "skill reference", "agent reference", "read-only review"}
+
+// sendKind sends one kind of request through the dispatch, as a browser does,
+// and returns its request ID; "command" sends a Native command.
+func sendKind(t *testing.T, s *State, p *Provider, row Session, native *followNative, kind string) string {
+	t.Helper()
+	p.manageSessions, p.upstream, p.Version = true, true, "2.4.3"
+	native.set(func() { native.workspace = p.workspace })
+	if err := os.WriteFile(filepath.Join(p.workspace, "notes.txt"), []byte("notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref := func(kind, value string) nativePromptOptions {
+		return nativePromptOptions{References: []nativeReference{{Kind: kind, Value: value, Workspace: p.workspaceID}}}
+	}
+	var opt nativePromptOptions
+	var files []promptAttachment
+	switch kind {
+	case "attachment":
+		files = []promptAttachment{{Name: "a.txt", Mime: "text/plain", Data: "aGk="}}
+	case "steering":
+		opt.Delivery, row.Status = "steer", "busy"
+	case "file reference":
+		opt = ref("file", "notes.txt")
+	case "skill reference":
+		opt = ref("skill", "fixture-skill")
+	case "agent reference":
+		opt = ref("agent", "explore")
+	case "read-only review":
+		row.ReadOnlyReview = true
+	case "command":
+		opt = ref("command", "init")
+	default:
+		t.Fatalf("unknown kind %q", kind)
+	}
+	s.mu.Lock()
+	s.sessions[row.Key] = row
+	s.mu.Unlock()
+	id := token()[:32]
+	rec, err := s.submitNativePrompt(context.Background(), p, row, id, "hello", opt, files...)
+	if err != nil || rec.Status != "uncertain" || !followed(s, row.Key) {
+		t.Fatalf("%s: dispatch = %+v %v, followed %v", kind, rec, err, followed(s, row.Key))
+	}
+	return id
+}
+
+// Native keeps every prompt under the message ID it was sent with, whatever
+// the prompt holds (scripts/fault-injection-test.py sees this on each pinned
+// version). Its absence closes the receipt as rejected, as for plain text.
+func TestReceiptOfAnyPromptClosesWhenNativeNeverTookIt(t *testing.T) {
+	for _, kind := range promptKinds {
+		t.Run(kind, func(t *testing.T) {
+			s, p, row, native := followSetup(t)
+			id := sendKind(t, s, p, row, native, kind)
+			settled(t, s, row.Key)
+			if got := receiptStatus(t, s, id); got != "rejected" || sending(s, row.Key) || native.posts.Load() != 1 {
+				t.Fatalf("receipt %s, sending %v, Native writes %d", got, sending(s, row.Key), native.posts.Load())
+			}
+		})
 	}
 }
 
-// A send that is not a plain prompt was not observed to leave nothing behind
-// when Native does not take it. Its absence ends the sending mark but never
-// closes the receipt.
-func TestOnlyAPlainPromptIsClosedAsRejected(t *testing.T) {
-	t.Run("attachment", func(t *testing.T) {
-		s, p, row, _ := followSetup(t)
-		id := send(t, s, p, row, promptAttachment{Name: "a.txt", Mime: "text/plain", Data: "aGk="})
-		settled(t, s, row.Key)
-		if got := receiptStatus(t, s, id); got != "uncertain" || sending(s, row.Key) {
-			t.Fatalf("receipt %s, sending %v", got, sending(s, row.Key))
-		}
-	})
-	t.Run("command", func(t *testing.T) {
-		// A command never carries the message ID, so it is never found.
-		s, p, row, _ := followSetup(t)
-		db := s.registry.db
-		rec := promptReceipt{ID: token()[:32], Message: "msg_command", Status: "uncertain", binding: mustBinding(t, p, row), bodyHash: handoffDigest("hello") + ":" + handoffDigest("command")}
-		if _, err := db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain')", rec.ID, rec.binding, rec.bodyHash, rec.Message); err != nil {
-			t.Fatal(err)
-		}
-		turn := s.markSubmitting(row.Key)
-		s.followReceipt(p, row, rec, turn, receiptFollow{answered: true}, s.holdDispatch(rec.ID, row.Key, p.epoch))
-		if got := receiptStatus(t, s, rec.ID); got != "uncertain" || sending(s, row.Key) || followed(s, row.Key) {
-			t.Fatalf("receipt %s, sending %v, followed %v", got, sending(s, row.Key), followed(s, row.Key))
-		}
-	})
+// What Native holds under the message ID is never closed as rejected, also
+// when it shows other text than was sent: the receipt stays uncertain, for
+// the follow-up and for the sweep of a later Native process alike.
+func TestAPromptNativeHoldsIsNeverClosedAsRejected(t *testing.T) {
+	for _, kind := range append([]string{"plain text"}, promptKinds...) {
+		t.Run(kind, func(t *testing.T) {
+			s, p, row, native := followSetup(t)
+			native.set(func() { native.post, native.storeAs = "keep", "hello, as Native shows it" })
+			var id string
+			if kind == "plain text" {
+				id = send(t, s, p, row)
+			} else {
+				id = sendKind(t, s, p, row, native, kind)
+			}
+			settled(t, s, row.Key)
+			if got := receiptStatus(t, s, id); got != "uncertain" || sending(s, row.Key) {
+				t.Fatalf("after the follow-up: receipt %s, sending %v", got, sending(s, row.Key))
+			}
+			s.settleStaleReceipts(p)
+			if got := receiptStatus(t, s, id); got != "uncertain" {
+				t.Fatalf("after the sweep: receipt %s", got)
+			}
+		})
+	}
+}
+
+// A command never carries the message ID: POST …/command takes none and
+// answers without a body. Nothing about it can be looked up, so whatever
+// Native did with it, neither the follow-up nor the sweep of a later Native
+// process closes its receipt.
+func TestACommandReceiptIsNeverClosed(t *testing.T) {
+	for name, post := range map[string]string{"not taken": "", "taken": "keep"} {
+		t.Run(name, func(t *testing.T) {
+			s, p, row, native := followSetup(t)
+			native.set(func() { native.post = post })
+			id := sendKind(t, s, p, row, native, "command")
+			settled(t, s, row.Key)
+			if got := receiptStatus(t, s, id); got != "uncertain" || sending(s, row.Key) || native.commands.Load() != 1 {
+				t.Fatalf("after the follow-up: receipt %s, sending %v, commands %d", got, sending(s, row.Key), native.commands.Load())
+			}
+			s.settleStaleReceipts(p)
+			if got := receiptStatus(t, s, id); got != "uncertain" {
+				t.Fatalf("after the sweep: receipt %s", got)
+			}
+		})
+	}
 }
 
 func TestClosingAnEarlierReceiptKeepsALaterDispatchSending(t *testing.T) {
@@ -593,6 +682,8 @@ func TestReceiptsLeftByAnEarlierNativeAreClosedFromItsHistory(t *testing.T) {
 	kept := insert("msg_kept", plain)
 	current := insert("msg_current", plain)
 	earlier := insert("msg_earlier", plain)
+	// The row of a send with attachments or Native options does not say
+	// whether it was a command, which Native holds under no ID of ours.
 	other := insert("msg_other", plain+":"+handoffDigest("attachment"))
 	otherKept := insert("msg_other_kept", plain+":"+handoffDigest("attachment"))
 	native.set(func() { native.stored["msg_kept"], native.stored["msg_other_kept"] = "hello", "hello" })
@@ -619,7 +710,6 @@ func TestLeftoverReceiptsStayUncertainWithoutTwoAbsentAnswers(t *testing.T) {
 		"second look fails":       func(_ *State, _ Session, n *followNative) { n.failLook = map[int32]bool{2: true} },
 		"activity is unknown":     func(_ *State, _ Session, n *followNative) { n.activityFail = true },
 		"session is running":      func(_ *State, _ Session, n *followNative) { n.running = true },
-		"session is a review":     func(s *State, row Session, _ *followNative) { row.ReadOnlyReview = true; s.sessions[row.Key] = row },
 		"message arrives between": func(_ *State, _ Session, n *followNative) { n.failLook = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -640,6 +730,28 @@ func TestLeftoverReceiptsStayUncertainWithoutTwoAbsentAnswers(t *testing.T) {
 				t.Fatalf("receipt %s, want %s", got, want)
 			}
 		})
+	}
+}
+
+// A read-only review's prompt carries its evidence as an attachment, which
+// Native keeps under the message ID like any other, and its row holds the
+// digest of the text alone. A leftover of it is closed like a plain prompt's.
+func TestLeftoverReceiptOfAReviewIsClosedFromItsHistory(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	row.ReadOnlyReview = true
+	s.sessions[row.Key] = row
+	insert := func(message string) string {
+		id := token()[:32]
+		if _, err := s.registry.db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain')", id, mustBinding(t, p, row), handoffDigest("hello"), message); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	gone, kept := insert("msg_gone"), insert("msg_kept")
+	native.set(func() { native.stored["msg_kept"] = "hello" })
+	s.settleStaleReceipts(p)
+	if got, held := receiptStatus(t, s, gone), receiptStatus(t, s, kept); got != "rejected" || held != "accepted" {
+		t.Fatalf("absent review prompt %s, held one %s", got, held)
 	}
 }
 
@@ -665,12 +777,69 @@ func TestLeftoverSweepLeavesAPromptInFlightAlone(t *testing.T) {
 	}
 }
 
+// A receipt that stays uncertain once nothing in the Daemon follows it any
+// more says so, for the browser to say what is known; one that is still
+// being sent or followed, or that is settled, does not.
+func TestAReceiptLeftUncertainSaysThatNothingFollowsIt(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", s.promptReceiptRoute(s.sessionLookup))
+	read := func(id string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/sessions/"+row.Key+"/prompt-receipts/"+id, nil))
+		var out map[string]any
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatalf("read %s = %d %s", id, w.Code, w.Body)
+		}
+		return out
+	}
+	// Native answers, but not about this message: the follow-up looks on.
+	native.set(func() { native.lookFail = true })
+	followedID := send(t, s, p, row)
+	if got := read(followedID); got["status"] != "uncertain" || got["unresolved"] != nil {
+		t.Fatalf("while followed: %v", got)
+	}
+	// It gives up: the receipt stays uncertain and nothing follows it.
+	settled(t, s, row.Key)
+	if got := read(followedID); got["status"] != "uncertain" || got["unresolved"] != true {
+		t.Fatalf("after the follow-up: %v", got)
+	}
+	// A command: Native cannot be asked about it at all.
+	command := promptReceipt{ID: token()[:32], Message: "msg_command", Status: "uncertain", binding: mustBinding(t, p, row), bodyHash: handoffDigest("hello") + ":" + handoffDigest("command")}
+	if _, err := s.registry.db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain')", command.ID, command.binding, command.bodyHash, command.Message); err != nil {
+		t.Fatal(err)
+	}
+	native.set(func() { native.lookFail = false })
+	turn := s.markSubmitting(row.Key)
+	s.followReceipt(p, row, command, turn, receiptFollow{answered: true}, s.holdDispatch(command.ID, row.Key, p.epoch))
+	if got := read(command.ID); got["status"] != "uncertain" || got["unresolved"] != true {
+		t.Fatalf("a command after its follow-up: %v", got)
+	}
+	// Settled receipts say nothing of the kind.
+	rejected := send(t, s, p, row)
+	settled(t, s, row.Key)
+	if got := read(rejected); got["status"] != "rejected" || got["unresolved"] != nil {
+		t.Fatalf("a closed receipt: %v", got)
+	}
+}
+
+// The browser reads the mark when it is there; a Daemon without it is
+// answered as before, so the Gateway does not require it.
+func TestUnresolvedReceiptsAreAnOptionalDaemonFeature(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "prompt-receipt-unresolved-v1") || slices.Contains(gatewayFeatures, "prompt-receipt-unresolved-v1") {
+		t.Fatal("prompt-receipt-unresolved-v1 is to be announced by the Daemon and not required by the Gateway")
+	}
+}
+
 // A request that is being followed keeps its session from being archived or
 // deleted. A receipt that stayed uncertain afterwards does not.
 func TestSessionChangeWaitsOnlyForAFollowedRequest(t *testing.T) {
 	s, p, row, native := followSetup(t)
 	native.set(func() { native.lookFail = true })
-	id := send(t, s, p, row, promptAttachment{Name: "a.txt", Mime: "text/plain", Data: "aGk="})
+	// A command: absence never closes its receipt, so it stays uncertain once
+	// the follow-up has ended.
+	id := sendKind(t, s, p, row, native, "command")
 	if err := s.sessionIdleForChange(context.Background(), row, p, true); err == nil || !strings.Contains(err.Error(), "전송 결과") {
 		t.Fatalf("change while a request is followed: %v", err)
 	}

@@ -10,7 +10,7 @@ import {
   type PendingPrompt,
 } from "../lib/conversation-state";
 import type { ConversationPart, Message, Session } from "../lib/types";
-import { newRequestID } from "../request-id";
+import { newRequestID, resendRequestID } from "../request-id";
 import { approvedGrants } from "./boundary-transfers";
 import { keepsSessionState } from "./session-lifecycle";
 
@@ -21,7 +21,10 @@ import { keepsSessionState } from "./session-lifecycle";
 // Delivery is idempotent per request ID on the Daemon (a repeated POST with
 // the same ID and body replays the stored receipt). So a lost response is
 // resolved by reading the receipt, and a retry reuses the request ID unless
-// the Daemon definitely rejected it or never stored it.
+// the Daemon definitely rejected it or never stored it. The ID it then takes
+// is derived from the previous one (resendRequestID): two tabs that hold the
+// same lost first prompt (store/held-requests.ts) send it again under the
+// same ID, and it is delivered once.
 
 export interface PromptPayload {
   text: string;
@@ -41,6 +44,12 @@ export interface PendingEntry extends PendingPrompt {
   sentBody?: Record<string, unknown>;
   /** POSTs made with the current request ID. */
   posts?: number;
+  /**
+   * The current request ID was derived from the previous one: another tab
+   * that held the same request may send under it too, so a refusal of this
+   * tab's first POST does not prove that nothing was stored under it.
+   */
+  chained?: boolean;
 }
 
 export interface SessionPending {
@@ -58,6 +67,8 @@ export interface PendingDeps {
   request<T>(url: string, options?: { method?: string; body?: unknown }): Promise<T>;
   sleep(ms: number): Promise<void>;
   newId(): string;
+  /** The ID a request is sent under again once its previous ID was fenced or refused (resendRequestID). */
+  resendId(previous: string): string;
   nextSeq(): number;
   /** The approvals a new request ID's body names for its references from another Project. */
   grants?(sessionKey: string, references: PromptPayload["references"]): string[];
@@ -197,6 +208,7 @@ export function createPendingStore(deps: PendingDeps) {
       baselineUserIds: init.baselineUserIds,
       seq: deps.nextSeq(),
       steer: init.steer,
+      ...(init.command ? { command: true } : {}),
       payload: init.payload,
     };
     const cur = read(sessionKey);
@@ -288,7 +300,7 @@ export function createPendingStore(deps: PendingDeps) {
     return { kind: "absent" as const };
   }
 
-  function adopt(sessionKey: string, key: string, requestId: string, outcome: { state: PendingPrompt["state"]; messageId?: string }) {
+  function adopt(sessionKey: string, key: string, requestId: string, outcome: { state: PendingPrompt["state"]; messageId?: string; unresolved?: boolean }) {
     const entry = find(sessionKey, key);
     if (!entry) return;
     update(sessionKey, key, {
@@ -297,8 +309,10 @@ export function createPendingStore(deps: PendingDeps) {
       matchById: entry.matchById && Boolean(outcome.messageId ?? entry.messageId),
       failure: undefined,
       error: undefined,
+      unresolved: outcome.unresolved || undefined,
     });
-    if (outcome.state === "uncertain") track(pollReceipt(sessionKey, key, requestId));
+    // One the Daemon no longer follows is read again when its session changes.
+    if (outcome.state === "uncertain" && !outcome.unresolved) track(pollReceipt(sessionKey, key, requestId));
   }
 
   function track(task: Promise<void>) {
@@ -319,13 +333,20 @@ export function createPendingStore(deps: PendingDeps) {
   ): boolean {
     const entry = find(sessionKey, key);
     if (!entry || entry.requestId !== requestId || entry.state !== "uncertain") return true;
-    if (!outcome || outcome.state === "uncertain" || outcome.unseen) return false;
+    if (!outcome || outcome.unseen) return false;
+    if (outcome.state === "uncertain") {
+      // The Daemon no longer follows it: the bubble says so, and polling
+      // stops; the session's events still bring a read (recheckReceipts).
+      if (!outcome.unresolved) return false;
+      if (!entry.unresolved) update(sessionKey, key, { unresolved: true });
+      return true;
+    }
     if (outcome.state === "failed") {
       // Closed by the Daemon: Native never took it, so a retry under a new
       // ID cannot deliver it twice. "Missing from history" no longer applies.
-      update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error, stale: undefined });
+      update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error, stale: undefined, unresolved: undefined });
     } else {
-      update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId });
+      update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId, unresolved: undefined });
     }
     return true;
   }
@@ -394,7 +415,7 @@ export function createPendingStore(deps: PendingDeps) {
         await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body }),
       );
     } catch (err) {
-      if (posts === 1 && definiteFailure(err)) {
+      if (posts === 1 && definiteFailure(err) && !entry.chained) {
         update(sessionKey, key, { state: "failed", failure: "definite", error: errorMessage(err) });
         throw err;
       }
@@ -459,7 +480,8 @@ export function createPendingStore(deps: PendingDeps) {
       }
       const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
       update(sessionKey, key, {
-        requestId: fresh ? deps.newId() : entry.requestId,
+        requestId: fresh ? deps.resendId(entry.requestId) : entry.requestId,
+        chained: fresh || entry.chained,
         sentBody: fresh ? undefined : entry.sentBody,
         posts: fresh ? 0 : entry.posts,
         state: "sending",
@@ -479,6 +501,17 @@ export function createPendingStore(deps: PendingDeps) {
     await submitPrompt(key, target);
   }
 
+  /**
+   * The ID a failed bubble's prompt goes out under when it leaves another
+   * way (the queue) after checkFailed found it absent: the one a resend from
+   * another tab that held the same request uses, so the Daemon delivers it
+   * once whichever way arrives first.
+   */
+  function nextRequestId(sessionKey: string, key: string): string | undefined {
+    const entry = find(sessionKey, key);
+    return entry ? deps.resendId(entry.requestId) : undefined;
+  }
+
   /** Resolves when background receipt polling has finished (tests). */
   async function settled() {
     while (background.size > 0) await Promise.all([...background]);
@@ -493,6 +526,7 @@ export function createPendingStore(deps: PendingDeps) {
     submitPrompt,
     retryPrompt,
     checkFailed,
+    nextRequestId,
     recheckReceipts,
     discardPending,
     wasResolved,
@@ -507,6 +541,7 @@ const store = createPendingStore({
   request: (url, options) => api(url, options),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   newId: newRequestID,
+  resendId: resendRequestID,
   nextSeq: nextTailSeq,
   grants: (sessionKey, references) => approvedGrants(sessionKey, references),
 });
@@ -517,6 +552,7 @@ export const {
   submitPrompt,
   retryPrompt,
   checkFailed,
+  nextRequestId,
   recheckReceipts,
   discardPending,
   wasResolved,

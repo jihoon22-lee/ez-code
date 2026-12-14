@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { cn } from "../lib/utils";
-import { connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
+import { attentionCount, connectEventStream, disconnectEventStream, useAppStore } from "../store/app-store";
 import { shownKey, visibleKeys } from "../lib/pane-layout";
 import { claimSessionLink, listenForSessionMessages } from "../lib/session-link";
 import { applyDocumentPreferences, getFocusedSessionKey, useUI } from "../store/ui-store";
@@ -67,6 +67,8 @@ export function AppShell() {
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
   const attention = useAppStore((s) => s.attention);
+  // Requests to answer and schedules whose target is gone.
+  const waiting = useAppStore(attentionCount);
   const bootstrap = useAppStore((s) => s.bootstrap);
 
   const theme = useUI((s) => s.theme);
@@ -124,8 +126,8 @@ export function AppShell() {
 
   // Document <title> badge for pending attention items
   useEffect(() => {
-    document.title = attention.length > 0 ? `(${attention.length}) ez-code` : "ez-code";
-  }, [attention.length]);
+    document.title = waiting > 0 ? `(${waiting}) ez-code` : "ez-code";
+  }, [waiting]);
 
   // Desktop Notification API for completed runs & incoming attention when tab is hidden
   const prevAttentionIdsRef = useRef<Set<string> | null>(null);
@@ -432,18 +434,18 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setAttentionOpen(true)}
-            aria-label={`응답 필요 (${attention.length}건)`}
+            aria-label={`응답 필요 (${waiting}건)`}
             title="응답 필요 — 빠른 보기"
             className={cn(
               "inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12px] font-medium cursor-pointer transition-colors",
-              attention.length > 0
+              waiting > 0
                 ? "border-status-input/45 text-text hover:bg-panel2"
                 : "border-transparent text-dim hover:text-text hover:bg-panel2",
             )}
           >
-            <Bell size={14} className={attention.length > 0 ? "text-status-input" : undefined} />
+            <Bell size={14} className={waiting > 0 ? "text-status-input" : undefined} />
             <span className="hidden sm:inline">응답 필요</span>
-            <CountBadge count={attention.length} tone="input" />
+            <CountBadge count={waiting} tone="input" />
           </button>
           )}
 
@@ -573,7 +575,7 @@ export function AppShell() {
             <MobileNavTab
               icon={<Bell size={18} />}
               label="응답 필요"
-              badge={attention.length}
+              badge={waiting}
               active={attentionOpen}
               onClick={() => {
                 setMobileNavOpen(false);

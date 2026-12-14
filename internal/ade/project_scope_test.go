@@ -584,7 +584,7 @@ func TestAScheduledRunWhoseRulesCannotBeVerifiedIsRecordedAndTheScheduleGoesOn(t
 	f.p.boundary = true
 	sc := f.create(t, sessionSchedule(nil))
 	f.at(seoul(t, f, 11, 9, 0, 1))
-	f.c.step(t.Context())
+	f.step(t)
 	got := f.row(t, sc.ID)
 	if got.LastStatus != "failed" || got.LastDetail != scheduleScopeFailure || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
 		t.Fatalf("after the refused run %+v", got)

@@ -28,11 +28,18 @@ function harness(responders: Responder[], grants?: PendingDeps["grants"]) {
       if (control.idError) throw control.idError;
       return `req${++ids}`;
     },
+    // The next ID in this harness's sequence; what it was derived from is kept.
+    resendId: (previous: string) => {
+      if (control.idError) throw control.idError;
+      resentFrom.push(previous);
+      return `req${++ids}`;
+    },
     nextSeq: () => ++seq,
     grants,
   };
+  const resentFrom: string[] = [];
   const store = createPendingStore(deps);
-  return { store, calls, sleeps, control };
+  return { store, calls, sleeps, control, resentFrom };
 }
 
 const target = { session: { key: "s1", project: "p", workspace: "w" }, epoch: "e", generation: "g" };
@@ -110,7 +117,7 @@ describe("pending prompt store", () => {
   });
 
   it("mints a new ID only after the fence answers abandoned", async () => {
-    const { store, calls } = harness([
+    const { store, calls, resentFrom } = harness([
       throwing(new ApiError(502, "Bad Gateway")),
       () => ({ requestID: "req1", status: "unseen" }),
       () => ({ requestID: "req1", status: "abandoned" }),
@@ -126,9 +133,28 @@ describe("pending prompt store", () => {
       "POST /api/sessions/s1/prompt-receipts/req1/abandon",
       "POST /api/sessions/s1/prompt",
     ]);
-    // A genuinely new request ID carries the current epoch/generation.
+    // A genuinely new request ID carries the current epoch/generation. It is
+    // derived from the fenced one, as another tab holding it would derive it.
+    expect(resentFrom).toEqual(["req1"]);
     expect(calls[3].body).toMatchObject({ requestId: "req2", generation: "g2" });
-    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102 });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102, chained: true });
+  });
+
+  it("does not take a refusal of the first POST under a derived ID as proof that nothing was stored", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(502, "Bad Gateway")),
+      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req1", status: "abandoned" }),
+      // Another tab's prompt runs: this one is refused, and its receipt is read.
+      throwing(new ApiError(409, "세션이 실행 중입니다.", undefined, "session-running")),
+      () => ({ requestID: "req2", status: "unseen" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await expect(store.retryPrompt(key, target, false)).rejects.toBeInstanceOf(ApiError);
+    expect(calls.map((c) => `${c.method} ${c.url}`).slice(3)).toEqual(["POST /api/sessions/s1/prompt", "GET /api/sessions/s1/prompt-receipts/req2"]);
+    // Left open: the next retry fences req2 before anything else goes out.
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "req2" });
   });
 
   it("a bubble put back after a reload asks the Daemon before anything is sent", async () => {
@@ -485,6 +511,34 @@ describe("pending prompt store", () => {
     // One read, for the uncertain one only.
     expect(calls.map((c) => c.url)).toEqual(["/api/sessions/s1/prompt", "/api/sessions/s1/prompt-receipts/req2"]);
     expect(entry(store, uncertain)).toMatchObject({ state: "accepted" });
+  });
+
+  it("says so and stops asking once the Daemon no longer follows an uncertain receipt; a later read still settles it", async () => {
+    const { store, sleeps, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain", unresolved: true }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store, { command: true });
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(sleeps).toEqual([800, 1600]);
+    expect(entry(store, key)).toMatchObject({ state: "uncertain", unresolved: true, command: true });
+    // Its session changed: the Daemon may have found the message after all.
+    await store.recheckReceipts("s1");
+    expect(calls).toHaveLength(4);
+    expect(entry(store, key)).toMatchObject({ state: "accepted" });
+    expect(entry(store, key)?.unresolved).toBeUndefined();
+  });
+
+  it("does not poll a replayed receipt the Daemon no longer follows", async () => {
+    const { store, sleeps } = harness([() => ({ requestID: "req1", messageID: "msg_1", status: "uncertain", unresolved: true })]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(sleeps).toEqual([]);
+    expect(entry(store, key)).toMatchObject({ state: "uncertain", unresolved: true });
   });
 
   it("settles an uncertain receipt from polling", async () => {
