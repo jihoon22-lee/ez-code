@@ -107,7 +107,12 @@ type State struct {
 	receiptUnanswered receiptPace
 	receiptIdle       time.Duration
 	receiptSweepGap   time.Duration
-	resyncRetryDelay  time.Duration
+	// holdLimit is how long a dispatch may hold its session while Native
+	// does not show the session at work (see dispatchHoldLimit).
+	holdLimit        time.Duration
+	resyncRetryDelay time.Duration
+	// work follows the steps of the Daemon's own loops (see workWatch).
+	work *workWatch
 	// lifetime ends when the Daemon stops; work that outlives a request uses it.
 	lifetime      context.Context
 	mu            orderedMutex[stateLock]
@@ -163,7 +168,9 @@ func newState() *State {
 	s.trust = &configTrust{}
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
+	s.holdLimit = dispatchHoldLimit
 	s.resyncRetryDelay = 5 * time.Second
+	s.work = newWorkWatch()
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
@@ -511,7 +518,11 @@ func (s *State) cloneDirectory() string {
 	}
 	return s.registry.cloneRoot
 }
-func (s *State) reconcile(ctx context.Context, p *Provider) error {
+
+// reconcile reads every registered workspace from Native. step is the
+// refresh it is part of, if any (see workStep.moved); it moves on after each
+// workspace.
+func (s *State) reconcile(ctx context.Context, p *Provider, step *workStep) error {
 	s.mu.Lock()
 	projects := s.projectList()
 	s.mu.Unlock()
@@ -521,6 +532,7 @@ func (s *State) reconcile(ctx context.Context, p *Provider) error {
 			if err := s.reconcileProject(ctx, p.inWorkspace(project.ID, workspace)); err != nil && firstError == nil {
 				firstError = err
 			}
+			step.moved()
 		}
 	}
 	return firstError
@@ -819,12 +831,18 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 	// checks and the time since the process last answered a check or sent
 	// an event (see providerHangAfter).
 	failed, answered := 0, time.Now()
+	// Each batch is a step of the Daemon's work (see workWatch); waiting
+	// for the next one is not.
+	var step *workStep
+	defer func() { step.done() }()
 	for {
+		step.done()
 		select {
 		case <-ctx.Done():
 			return
 		case <-queue.wake:
 		}
+		step = s.work.begin("provider "+p.ID+" refresh", providerRefreshLimit)
 		queue.mu.Lock()
 		batch := queue.pending
 		queue.pending = refreshBatch{}
@@ -872,7 +890,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 		resync := batch.resync || retry
 		if resync || batch.health && online && (!healthBefore.Stream || !healthBefore.API) {
 			connection := s.reconcileConnection(p)
-			err := s.reconcile(ctx, p)
+			err := s.reconcile(ctx, p, step)
 			if ctx.Err() != nil {
 				return
 			}
@@ -917,6 +935,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			}
 			for _, scope := range batch.scopes {
 				s.reconcileProject(ctx, scope)
+				step.moved()
 			}
 		}
 	}
@@ -1087,7 +1106,12 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 					queue.add(nil, false, true)
 				}
 			}
-			if scope := s.nativeEvent(ctx, p, e); scope != nil {
+			// The health ticks above are taken here too: an event that is
+			// never done with stops them, and the refresh loop then waits.
+			step := s.work.begin("provider "+p.ID+" events", providerEventLimit)
+			scope := s.nativeEvent(ctx, p, e)
+			step.done()
+			if scope != nil {
 				queue.add(scope, false, false)
 			}
 		}

@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -13,7 +14,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -259,4 +262,177 @@ func (s *State) ipcHealth(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.mu.Unlock() // taking it was the check
 	writeJSON(w, obj{"ok": true, "pid": os.Getpid()})
+}
+
+// How long one step of the Daemon's own work may take before its loop
+// counts as stopped (see workWatch). Each is far above what the step takes
+// when it is merely slow: every Native call in it gives up after 20 s, a
+// registry statement after 5 s, and a Provider that stops answering is
+// ended within minutes. A refresh's limit holds for each workspace it reads
+// (see workStep.moved), not for all of them together. They are variables so
+// tests can shorten them.
+var (
+	providerEventLimit   = 5 * time.Minute
+	providerRefreshLimit = 10 * time.Minute
+	queueStepLimit       = 10 * time.Minute
+	workWatchEvery       = time.Second
+	// workWatchLate is how long the watch may go without looking before the
+	// answer counts it as stopped too.
+	workWatchLate = 30 * time.Second
+)
+
+// A workWatch follows the steps of the Daemon's own work in progress: a
+// refresh of a Provider's state, the handling of one of its events, a pass
+// over the prompt queue or the dispatch of one of its rows. A loop waiting
+// for work has no step in progress, however long it waits. A step in
+// progress past its limit is one its loop will not finish: the Daemon still
+// answers, but that work has stopped, and only a restart frees it, as with
+// the state lock (watchLock). The Daemon does not end itself for it; GET
+// /ipc/liveness says so, and the supervisor decides.
+type workWatch struct {
+	mu   sync.Mutex
+	open map[*workStep]struct{}
+	// paused is the time, in all, the process was seen paused (SIGSTOP, a
+	// debugger): it does not count toward the age of a step.
+	paused atomic.Int64
+	// What the watch saw when it last looked, and when that was.
+	stalled atomic.Pointer[[]stalledWork]
+	looked  atomic.Pointer[time.Time]
+}
+
+type workStep struct {
+	watch  *workWatch
+	name   string
+	limit  time.Duration
+	began  time.Time
+	paused int64 // watch.paused when the step began
+	told   bool  // the stall was noted; under watch.mu
+}
+
+// stalledWork is one kind of work whose oldest step in progress is past its
+// limit, and for how long that step has been in progress.
+type stalledWork struct {
+	Work    string `json:"work"`
+	Seconds int64  `json:"seconds"`
+}
+
+func newWorkWatch() *workWatch {
+	return &workWatch{open: map[*workStep]struct{}{}}
+}
+
+// begin notes a step of the named work in progress until done.
+func (w *workWatch) begin(name string, limit time.Duration) *workStep {
+	if w == nil {
+		return nil
+	}
+	step := &workStep{watch: w, name: name, limit: limit, began: watchNow(), paused: w.paused.Load()}
+	w.mu.Lock()
+	w.open[step] = struct{}{}
+	w.mu.Unlock()
+	return step
+}
+
+// moved starts the step's time over: the work moved on, and what is left of
+// it has the whole limit again. A step made of parts that each end on their
+// own (a reconcile reads one workspace after another) moves on after each,
+// so that however many parts there are, only one that does not end is a
+// stall.
+func (step *workStep) moved() {
+	if step == nil {
+		return
+	}
+	w := step.watch
+	w.mu.Lock()
+	step.began, step.paused, step.told = watchNow(), w.paused.Load(), false
+	w.mu.Unlock()
+}
+
+// done ends the step; ending it again does nothing.
+func (step *workStep) done() {
+	if step == nil {
+		return
+	}
+	step.watch.mu.Lock()
+	delete(step.watch.open, step)
+	step.watch.mu.Unlock()
+}
+
+// look finds the kinds of work with a step past its limit, and the steps
+// seen past it for the first time.
+func (w *workWatch) look(now time.Time) (stalled []stalledWork, fresh []*workStep) {
+	paused := w.paused.Load()
+	oldest := map[string]time.Duration{}
+	w.mu.Lock()
+	for step := range w.open {
+		age := now.Sub(step.began) - time.Duration(paused-step.paused)
+		if age <= step.limit {
+			continue
+		}
+		oldest[step.name] = max(oldest[step.name], age)
+		if !step.told {
+			step.told = true
+			fresh = append(fresh, step)
+		}
+	}
+	w.mu.Unlock()
+	stalled = []stalledWork{}
+	for name, age := range oldest {
+		stalled = append(stalled, stalledWork{Work: name, Seconds: int64(age / time.Second)})
+	}
+	slices.SortFunc(stalled, func(a, b stalledWork) int { return cmp.Compare(a.Work, b.Work) })
+	return stalled, fresh
+}
+
+// watchWork looks at the steps in progress every workWatchEvery and keeps
+// what it finds for GET /ipc/liveness. A step seen past its limit for the
+// first time is noted, and every goroutine's stack goes to the role's log,
+// which shows where the step stopped. It returns when ctx ends.
+func (s *State) watchWork(ctx context.Context) {
+	w := s.work
+	every := workWatchEvery
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	looked := watchNow()
+	began := looked
+	w.looked.Store(&began)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		now := watchNow()
+		// A long gap between looks means this process was paused. That time
+		// says nothing about the work, as for the state lock.
+		if gap := now.Sub(looked); gap > 3*every {
+			w.paused.Add(int64(gap - every))
+		}
+		looked = now
+		stalled, fresh := w.look(now)
+		w.stalled.Store(&stalled)
+		w.looked.Store(&now)
+		for _, step := range fresh {
+			s.note("error", "daemon.stalled", diagEvent{Message: "Daemon의 작업 하나가 멈췄습니다: " + step.name + ". Daemon을 다시 시작해야 풀립니다."})
+			_, _ = fmt.Fprintf(crashStderr, "%s pid %d: work stalled: %s in one step for more than %s\n\n%s\n", now.Format(time.RFC3339Nano), os.Getpid(), step.name, step.limit, allGoroutines())
+		}
+	}
+}
+
+// ipcLiveness tells whether the Daemon's own work goes on: the kinds of work
+// with a step in progress past its limit when the watch last looked, and
+// how long that step has run. It takes no lock that stopped work could
+// hold, so the Daemon whose work stopped answers it too; and a watch that
+// has stopped looking is stopped work itself. An empty list is the answer
+// of a Daemon whose loops finish their steps or wait for work.
+func (s *State) ipcLiveness(w http.ResponseWriter, r *http.Request) {
+	stalled := []stalledWork{}
+	if seen := s.work.stalled.Load(); seen != nil {
+		stalled = *seen
+	}
+	if looked := s.work.looked.Load(); looked != nil {
+		if late := watchNow().Sub(*looked); late > workWatchLate {
+			stalled = append(slices.Clone(stalled), stalledWork{Work: "work watch", Seconds: int64(late / time.Second)})
+		}
+	}
+	writeJSON(w, obj{"pid": os.Getpid(), "stalled": stalled})
 }

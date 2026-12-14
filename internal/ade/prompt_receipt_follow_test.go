@@ -336,6 +336,113 @@ func TestReceiptStaysUncertainUntilNativeAnswers(t *testing.T) {
 	}
 }
 
+// messageOf returns the message ID a receipt gave its prompt.
+func messageOf(t *testing.T, s *State, id string) string {
+	t.Helper()
+	var message string
+	if err := s.registry.db.QueryRow("SELECT message_id FROM prompt_receipts WHERE request_id=?", id).Scan(&message); err != nil {
+		t.Fatal(err)
+	}
+	return message
+}
+
+// A prompt whose POST got no answer, to a Native that then answers nothing
+// at all, holds its session for holdLimit and no longer: the next prompt is
+// taken after that. The wait decides nothing about the first prompt. Its
+// receipt stays uncertain and followed, sending its ID again sends nothing,
+// and once Native answers again its history decides, as it would have
+// without the wait.
+func TestASilentNativeHoldsTheSessionForABoundedTime(t *testing.T) {
+	for name, c := range map[string]struct {
+		kept bool
+		want string
+	}{
+		"Native kept the prompt":      {true, "accepted"},
+		"Native never got the prompt": {false, "rejected"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, p, row, native := followSetup(t)
+			s.holdLimit = 20 * followTick
+			native.set(func() { native.post, native.lookFail, native.activityFail = "drop", true, true })
+			ctx := context.Background()
+			began := time.Now()
+			first := send(t, s, p, row)
+			if _, err := s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "second"); !errors.Is(err, errDispatchInFlight) {
+				t.Fatalf("a prompt right behind the first: %v", err)
+			}
+			eventually(t, "the session stayed held although Native answered nothing", func() bool { return !sending(s, row.Key) })
+			if held := time.Since(began); held < s.holdLimit {
+				t.Fatalf("the hold ended after %s, before its limit of %s", held, s.holdLimit)
+			}
+			if got := receiptStatus(t, s, first); got != "uncertain" || !followed(s, row.Key) {
+				t.Fatalf("when the hold ended: receipt %s, followed %v", got, followed(s, row.Key))
+			}
+			if again, err := s.submitIdentifiedPrompt(ctx, p, row, first, "hello"); err != nil || again.Status != "uncertain" || native.posts.Load() != 1 {
+				t.Fatalf("the first request sent again: %+v %v, Native writes %d", again, err, native.posts.Load())
+			}
+			native.set(func() { native.post = "ok" })
+			if rec, err := s.submitIdentifiedPrompt(ctx, p, row, token()[:32], "third"); err != nil || rec.Status != "accepted" || native.posts.Load() != 2 {
+				t.Fatalf("a prompt after the hold ended: %+v %v, Native writes %d", rec, err, native.posts.Load())
+			}
+			message := messageOf(t, s, first)
+			native.set(func() {
+				if c.kept {
+					native.stored[message] = "hello"
+				}
+				native.lookFail, native.activityFail = false, false
+			})
+			eventually(t, "the first receipt was not decided once Native answered", func() bool { return receiptStatus(t, s, first) == c.want })
+			settled(t, s, row.Key)
+			if got := native.posts.Load(); got != 2 {
+				t.Fatalf("Native received %d prompts, want the first and the third", got)
+			}
+		})
+	}
+}
+
+// While Native reports the session at work, the hold has no limit: the run
+// decides when the session takes the next prompt. When Native stops
+// answering after it took a prompt, the hold ends once the limit has passed
+// since it last reported the session at work.
+func TestAHoldLastsWhileNativeReportsTheSessionAtWork(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	s.holdLimit = 10 * followTick
+	native.set(func() { native.post, native.running = "ok", true })
+	id := token()[:32]
+	if rec, err := s.submitIdentifiedPrompt(context.Background(), p, row, id, "hello"); err != nil || rec.Status != "accepted" {
+		t.Fatalf("dispatch = %+v %v", rec, err)
+	}
+	time.Sleep(3 * s.holdLimit)
+	if !sending(s, row.Key) {
+		t.Fatal("the hold ended while Native reported the session running")
+	}
+	native.set(func() { native.running, native.activityFail = false, true })
+	eventually(t, "the hold stayed although Native answered nothing", func() bool { return !sending(s, row.Key) })
+	if got := receiptStatus(t, s, id); got != "accepted" {
+		t.Fatalf("receipt %s", got)
+	}
+}
+
+// A prompt sent without a request ID, whose POST failed, is held no longer
+// than one with a receipt.
+func TestTheHoldOfAnUnidentifiedPromptIsBounded(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	s.holdLimit = 20 * followTick
+	native.set(func() { native.activityFail = true })
+	began := time.Now()
+	turn := s.markSubmitting(row.Key)
+	done := make(chan struct{})
+	go func() { defer close(done); s.endSubmittingAfterWindow(p, row, turn, false) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the mark stayed although Native answered nothing")
+	}
+	if held := time.Since(began); sending(s, row.Key) || held < s.holdLimit {
+		t.Fatalf("sending %v; the hold ended after %s, its limit is %s", sending(s, row.Key), held, s.holdLimit)
+	}
+}
+
 // Native answers, but never about this message (its lookups keep failing
 // while the rest works). The follow-up must not hold the session for ever:
 // it gives it back and leaves the receipt uncertain.

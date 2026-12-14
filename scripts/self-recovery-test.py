@@ -334,6 +334,53 @@ def check_daemon_ends():
     assert stat(json.loads((root / "gateway.pid").read_text())["pid"])
 
 
+def check_daemon_work_stops():
+    """A Daemon that answers but says its work stopped is ended by the
+    supervisor and started again; the Gateway stays."""
+    log = (root / "supervisor.log").open("ab")
+    supervisor = subprocess.Popen([control, "supervise"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    try:
+        wait_until(lambda: supervisor_report()["roles"].get("daemon") == "running", timeout=30)
+        assert "liveness-v1" in api("/ipc")["features"]
+        assert api("/ipc/liveness")["stalled"] == []
+        views = providers()
+        earlier = {ident: answer(view, "작업 정지 전") for ident, view in views.items()}
+        daemon = json.loads((root / "daemon.pid").read_text())
+        gateway_before = json.loads((root / "gateway.pid").read_text())
+        # A step that never ends, past its limit of a second.
+        api("/ipc/test-model/stall-work", {})
+        wait_until(lambda: [w["work"] for w in api("/ipc/liveness")["stalled"]] == ["test stall"], timeout=30)
+        # Still answers what needs its state: only the work says otherwise.
+        assert api("/ipc/health")["ok"] is True
+
+        def restarted():
+            try:
+                return api("/ipc", timeout=2)["pid"] != daemon["pid"]
+            except (OSError, RuntimeError, ValueError):
+                return False
+
+        wait_until(restarted, timeout=90, message="The supervisor did not end the Daemon whose work stopped")
+        assert stat(daemon["pid"]) is None, "The Daemon whose work stopped is still running"
+        for ident, view in views.items():
+            new = running(ident, other_than=view["pid"], timeout=90)
+            assert answered(earlier[ident]), "The conversation from before the Daemon ended is gone"
+            answer(new, "작업 정지 후")
+        assert api("/ipc/liveness")["stalled"] == []
+        assert json.loads((root / "gateway.pid").read_text()) == gateway_before
+        assert {p["id"] for p in gateway_json("/api/state")["providers"]} == set(views)
+        # Ended by the supervisor, not by the operator: it is running again
+        # and supervised as before.
+        wait_until(lambda: supervisor_report()["roles"].get("daemon") == "running", timeout=60)
+        assert not (root / "daemon.ended.json").exists() or json.loads((root / "daemon.ended.json").read_text())["pid"] != daemon["pid"]
+        log.flush()
+        assert "its work stopped: test stall" in (root / "supervisor.log").read_text()
+    finally:
+        supervisor.terminate()
+        supervisor.wait(timeout=30)
+        log.close()
+    assert api("/ipc/health")["ok"] is True
+
+
 def main():
     if not ISOLATED:
         raise SystemExit("Use scripts/test-stack recovery to run in a private test instance")
@@ -358,6 +405,8 @@ def main():
         "killed Daemon restarted by the supervisor; its stopped Provider was ended, the Gateway kept running, "
         "operator stop and a Gateway ended by a signal respected"
     )
+    check_daemon_work_stops()
+    print("Daemon that answered but said its work stopped was ended and restarted by the supervisor; the Gateway kept running")
 
 
 if __name__ == "__main__":

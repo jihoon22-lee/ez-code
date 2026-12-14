@@ -29,6 +29,7 @@ IPC = {"version": 1, "provides": ["a", "b"]}
 # The stand-in Providers never become ready; do not wait a minute for them.
 release.READY_WAIT = 0.3
 release.ANSWER_WAIT = 3
+release.RETRY_LOOK = 0.05
 
 
 class Instance:
@@ -102,11 +103,13 @@ class Instance:
                 "watermark": self.daemon["watermark"],
             }
         if path == "/ipc/update-readiness":
-            return {"ready": self.ready, "blockers": ["provider 실행 상태 확인 필요"]}
+            ready = self.ready() if callable(self.ready) else self.ready
+            return {"ready": ready, "blockers": [] if ready else ["provider 실행 상태 확인 필요"]}
         if path == "/api/state":
-            if self.state is None:
+            state = self.state() if callable(self.state) else self.state
+            if state is None:
                 raise RuntimeError("/api/state returned HTTP 500")
-            return self.state
+            return state
         raise AssertionError(path)
 
     def request(self, path, body=None, **_):
@@ -182,8 +185,9 @@ with interrupted_switch("starting") as instance:
     assert release.role_selection(instance.root, "daemon") == {"current": "old", "previous": None}
     said = instance.printed.getvalue()
     assert "provider" in said, "recovery must say what is not ready"
-    # And why: the Daemon that held the reason may be ended next, and a
-    # Provider whose first start failed is not started again by itself.
+    # And why: the Daemon that held the reason may be ended next, and one of
+    # a release before v0.9.1 does not start a Provider whose first start
+    # failed again by itself.
     assert "OpenCode 2: failed (could not start (last line of its log))" in said, said
     assert "OpenCode 1" not in said, said
 
@@ -201,6 +205,64 @@ for state in ("told", None):
             assert "OpenCode 1" not in str(error), error
         else:
             raise AssertionError("a candidate whose Providers are not ready was accepted")
+
+
+def restarting(until, then):
+    """A stand-in Daemon whose second Provider is being started again by
+    itself until the given time, and after that is `then`."""
+
+    def state():
+        two = {"id": "two", "name": "OpenCode 2", "lifecycle": "restarting", "error": "could not start (last line of its log)"}
+        if time.monotonic() >= until:
+            two = then
+        return {"providers": [{"id": "one", "name": "OpenCode 1", "lifecycle": "running"}, two]}
+
+    return state
+
+
+AGAIN = "OpenCode 2 is being started again by the Daemon: could not start (last line of its log)"
+
+# A Provider the Daemon starts again by itself is waited for past READY_WAIT,
+# and the reason it was started again is said while it is: the Daemon drops
+# it once an attempt works, and the switch then succeeds.
+with interrupted_switch("starting") as instance:
+    works = time.monotonic() + 4 * release.READY_WAIT
+    instance.ready = lambda: time.monotonic() >= works
+    instance.state = restarting(works, {"id": "two", "name": "OpenCode 2", "lifecycle": "running"})
+    release.start_held(instance, None, "new", "t" * 64, 7, IPC)
+    assert time.monotonic() >= works
+    said = instance.printed.getvalue()
+    assert said.count(AGAIN) == 1 and "OpenCode 1" not in said, said
+
+# One the Daemon gives up on ends the wait READY_WAIT later, with the reason.
+with interrupted_switch("starting") as instance:
+    began = time.monotonic()
+    gives_up = began + 3 * release.READY_WAIT
+    instance.state = restarting(gives_up, {"id": "two", "name": "OpenCode 2", "lifecycle": "failed", "error": "gave up (could not start)"})
+    try:
+        release.start_held(instance, None, "new", "t" * 64, 7, IPC)
+    except RuntimeError as error:
+        took = time.monotonic() - began
+        assert "Candidate Daemon did not become ready" in str(error) and "OpenCode 2: failed (gave up (could not start))" in str(error), error
+        assert gives_up - began < took < gives_up - began + release.READY_WAIT + 1, took
+    else:
+        raise AssertionError("a candidate whose Provider was given up on was accepted")
+    assert instance.printed.getvalue().count(AGAIN) == 1, instance.printed.getvalue()
+
+# And the wait never goes on past RETRY_WAIT, however long the Daemon says
+# it is still trying.
+with interrupted_switch("starting") as instance:
+    began = time.monotonic()
+    instance.state = restarting(began + 3600, None)
+    with patch.object(release, "RETRY_WAIT", 1.0):
+        try:
+            release.start_held(instance, None, "new", "t" * 64, 7, IPC)
+        except RuntimeError as error:
+            took = time.monotonic() - began
+            assert "OpenCode 2: restarting (could not start (last line of its log))" in str(error), error
+            assert 1.0 <= took < 2.0, took
+        else:
+            raise AssertionError("a candidate whose Provider never became ready was accepted")
 
 # The candidate ended before it was up: nothing to stop.
 with interrupted_switch("backed-up") as instance:
