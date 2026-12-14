@@ -106,6 +106,12 @@
     },
     {
       "type": "table",
+      "name": "a2a_task_state",
+      "table": "a2a_task_state",
+      "sql": "CREATE TABLE a2a_task_state(session TEXT PRIMARY KEY, state TEXT NOT NULL, since INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "a2a_tokens",
       "table": "a2a_tokens",
       "sql": "CREATE TABLE a2a_tokens(project TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created INTEGER NOT NULL)"
@@ -316,6 +322,23 @@
     }
   ],
   "columns": {
+    "a2a_task_state": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "state",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "since",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
     "a2a_tokens": [
       {
         "name": "project",

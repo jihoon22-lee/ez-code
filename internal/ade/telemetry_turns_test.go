@@ -680,9 +680,6 @@ func TestTelemetryOpenResponseOfABusySessionHoldsItsTurn(t *testing.T) {
 			t.Fatalf("owed while %s: %v", what, status)
 		}
 	}
-	// Not in the state at all (deleted, or its Project unregistered): the
-	// Daemon does not follow it, so it knows nothing of it.
-	held("the session is not in the state")
 	d.session("p~s1", "busy", knownNone)
 	held("running")
 	d.session("p~s1", "retry", knownNone)
@@ -758,13 +755,17 @@ func TestTelemetryOpenResponseWaitsWhileTheProviderIsNotKnown(t *testing.T) {
 	d.s.health["p"] = Health{Process: true, API: true, Stream: true}
 	d.s.mu.Unlock()
 	d.s.markReconciled(d.p, d.s.reconcileConnection(d.p))
-	// Known: the session idle in the state goes. The one no longer in it is
-	// not followed and stays.
+	// Known: the session idle in the state goes, and so does the one no
+	// longer in it, which the reconciled Provider did not list.
 	settledRound(h)
-	if turns := rec.named("invoke_agent"); len(turns) != 1 || turns[0].TraceID != otlpID(16, "trace", "p~s1", "msg_u1") || len(rec.named("execute_tool")) != 2 {
+	turns := rec.named("invoke_agent")
+	slices.SortFunc(turns, func(a, b otlpSpan) int { return strings.Compare(a.TraceID, b.TraceID) })
+	want := []string{otlpID(16, "trace", "p~s1", "msg_u1"), otlpID(16, "trace", "p~gone", "msg_v1")}
+	slices.Sort(want)
+	if len(turns) != 2 || turns[0].TraceID != want[0] || turns[1].TraceID != want[1] || len(rec.named("execute_tool")) != 2 {
 		t.Fatalf("spans %+v", rec.spans())
 	}
-	if idle := d.s.knownIdle([]string{"p~s1", "p~gone", "nokey"}); len(idle) != 1 || !idle["p~s1"] {
+	if idle := d.s.knownIdle([]string{"p~s1", "p~gone", "nokey"}); len(idle) != 2 || !idle["p~s1"] || !idle["p~gone"] {
 		t.Fatalf("idle %v", idle)
 	}
 	// Another Provider's process: its state says nothing of "p".
@@ -773,6 +774,71 @@ func TestTelemetryOpenResponseWaitsWhileTheProviderIsNotKnown(t *testing.T) {
 	d.s.mu.Unlock()
 	if idle := d.s.knownIdle([]string{"p~s1", "p~gone", "nokey"}); len(idle) != 0 {
 		t.Fatalf("idle %v after the process changed", idle)
+	}
+}
+
+// A session the Daemon no longer has (deleted, its Project unregistered, its
+// Provider removed) runs nothing the Daemon will see: once its Provider is
+// reconciled without it, or is no longer configured, its open response stops
+// holding the turn, which settles from then with the times of its completed
+// responses.
+func TestTelemetryOpenResponseOfASessionNoLongerFollowedReleasesItsTurn(t *testing.T) {
+	withSettle(t, 300*time.Millisecond)
+	h := newTelemetryHarness(t)
+	rec, server := newReceiver(t, nil)
+	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+	h.enable(server.URL, nil, base-1000)
+	openTurn(h, "p~gone", base)
+	// A session of Provider "q", which was removed.
+	h.turnRow("q~gone", "msg_b1", "msg_v1", "build", base, base+1000)
+	h.turnRow("q~gone", "msg_b2", "msg_v1", "build", base+1100, 0)
+	d := newDaemonView(h)
+	turnOf := func(session, turn string) []otlpSpan {
+		var spans []otlpSpan
+		for _, span := range rec.named("invoke_agent") {
+			if span.TraceID == otlpID(16, "trace", session, turn) {
+				spans = append(spans, span)
+			}
+		}
+		return spans
+	}
+	// "p" has not been reconciled since the Daemon started: it may still
+	// list the session, so the turn waits. "q" is gone: its turn settles.
+	if idle := d.s.knownIdle([]string{"p~gone", "q~gone"}); len(idle) != 1 || !idle["q~gone"] {
+		t.Fatalf("idle %v", idle)
+	}
+	settledRound(h)
+	settledRound(h)
+	if got := turnOf("q~gone", "msg_v1"); len(got) != 1 || got[0].Start != nanos(base) || got[0].End != nanos(base+1000) {
+		t.Fatalf("the removed Provider's turn: %+v", rec.spans())
+	}
+	if len(turnOf("p~gone", "msg_u1")) != 0 || len(rec.named("execute_tool")) != 0 {
+		t.Fatalf("sent before the Provider was reconciled: %+v", rec.spans())
+	}
+	// Reconciled without the session: its turn settles from now.
+	d.online(true)
+	wait := h.tel.round(context.Background())
+	if len(turnOf("p~gone", "msg_u1")) != 0 || wait <= 0 || wait > telemetrySettle+time.Millisecond {
+		t.Fatalf("sent before settling from the first sighting: %+v, wait %v", rec.spans(), wait)
+	}
+	if status := h.tel.status(context.Background()); status["pending"] != int64(3) {
+		t.Fatalf("the settling turn and its tools are not owed: %v", status)
+	}
+	time.Sleep(wait)
+	h.tel.round(context.Background())
+	h.tel.round(context.Background())
+	turn := turnOf("p~gone", "msg_u1")
+	if len(turn) != 1 || turn[0].Start != nanos(base) || turn[0].End != nanos(base+1000) || turn[0].Name != "invoke_agent build" {
+		t.Fatalf("turn %+v", rec.spans())
+	}
+	if tools := rec.named("execute_tool "); len(tools) != 2 || tools[0].ParentSpanID != turn[0].SpanID || tools[1].ParentSpanID != turn[0].SpanID {
+		t.Fatalf("tools %+v", tools)
+	}
+	if status := h.tel.status(context.Background()); status["pending"] != int64(0) {
+		t.Fatalf("status %v", status)
+	}
+	if n := len(rec.spans()); n != 6 {
+		t.Fatalf("%d spans: two chats, two turns, two tool calls", n)
 	}
 }
 

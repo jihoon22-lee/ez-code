@@ -317,6 +317,10 @@ var registrySteps = []storeStep{
 		document TEXT NOT NULL, actions TEXT NOT NULL,
 		CHECK((scope='project') = (workspace='')));
 	CREATE UNIQUE INDEX IF NOT EXISTS scoped_surfaces_slot ON scoped_surfaces(project, workspace, slot)`},
+	// v0.9.1: each session's A2A task state and when it entered it (see
+	// a2aMark), stored with the Provider cache. Releases before v0.9.1
+	// neither know nor read it.
+	{stmt: `CREATE TABLE IF NOT EXISTS a2a_task_state(session TEXT PRIMARY KEY, state TEXT NOT NULL, since INTEGER NOT NULL)`},
 }
 
 // applyProjectConfigTrust adds projects.config_trusted. A Provider that

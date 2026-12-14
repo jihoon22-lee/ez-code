@@ -397,11 +397,13 @@ func (s *State) halt(c *providerControl, p *Provider) {
 // forgetLive drops what the sessions of an ended process were streaming or
 // sending, so none is left shown as in progress. Callers hold State.mu.
 func (s *State) forgetLive(provider string) {
+	now := time.Now().UnixMilli()
 	for key, row := range s.sessions {
 		if row.Provider == provider {
 			delete(s.live, key)
 			delete(s.liveReasoning, key)
 			delete(s.submitting, key)
+			s.a2aObserveLocked(key, now)
 		}
 	}
 }

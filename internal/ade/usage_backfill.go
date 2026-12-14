@@ -143,14 +143,107 @@ func (s *State) ingestUsageHead(ctx context.Context, key string) (bool, error) {
 			return false, err
 		}
 	}
-	_, items, _, err := p.historyPageItems(ctx, row.Native, historyCursor{}, maxHistoryLimit, false)
+	_, items, older, err := p.historyPageItems(ctx, row.Native, historyCursor{}, maxHistoryLimit, false)
+	if err != nil {
+		return false, err
+	}
+	records, err := s.usageParents(ctx, p, row, nativeUsageRecords(items), older, true)
 	if err != nil {
 		return false, err
 	}
 	if !s.historyCurrent(scope, provider) {
 		return false, nil
 	}
-	return true, s.usage.save(ctx, row, nil, nativeUsageRecords(items))
+	return true, s.usage.save(ctx, row, nil, records)
+}
+
+// usageParentPages bounds how many older pages a read looks through for the
+// user message the first responses of its page answer.
+const usageParentPages = 4
+
+// usageParents gives the responses at the start of a page, whose user
+// message is on an older page, the user message they answer, when the usage
+// export may send one of them: the export names a response's turn after it,
+// and a turn sent under another name would split the question in two. It is
+// the one a response of theirs is stored with, else the newest one before
+// them on up to usageParentPages pages read from older (walk); before the
+// first user message of the history, or past those pages, a response is its
+// own turn. A read that does not walk on (a browser's) leaves such responses
+// out instead: the head read after the run, or the sweep, stores them.
+func (s *State) usageParents(ctx context.Context, p *Provider, row Session, records []usageRecord, older historyCursor, walk bool) ([]usageRecord, error) {
+	var leading []string
+	wanted := false
+	for _, r := range records {
+		if r.Parent == "" {
+			leading = append(leading, r.Message)
+			wanted = wanted || s.telemetry.wants(r.Completed)
+		}
+	}
+	if !wanted {
+		return records, nil
+	}
+	parent, err := s.usage.knownParent(ctx, row.Key, leading)
+	if err != nil {
+		return nil, err
+	}
+	own := parent == "" && older.Native == ""
+	if parent == "" && !own && walk {
+		if parent, err = s.olderUserMessage(ctx, p, row, older); err != nil {
+			return nil, err
+		}
+		own = parent == ""
+	}
+	out := make([]usageRecord, 0, len(records))
+	for _, r := range records {
+		if r.Parent == "" {
+			switch {
+			case own:
+				r.Parent = r.Message
+			case parent == "":
+				continue
+			default:
+				r.Parent = parent
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// olderUserMessage reads up to usageParentPages pages from cursor for the
+// newest user message, or a response stored with one; "" when there is none
+// before the start of the history, within those pages, or the continuation
+// is gone.
+func (s *State) olderUserMessage(ctx context.Context, p *Provider, row Session, cursor historyCursor) (string, error) {
+	for range usageParentPages {
+		if cursor.Native == "" {
+			return "", nil
+		}
+		_, items, older, err := p.historyPageItems(ctx, row.Native, cursor, maxHistoryLimit, false)
+		if errors.Is(err, errHistoryCursor) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		var responses []string
+		for i := len(items) - 1; i >= 0; i-- {
+			id := str(items[i]["id"])
+			if str(items[i]["type"]) == "user" || str(items[i]["role"]) == "user" {
+				if historyMessageID(id) {
+					return id, nil
+				}
+				continue
+			}
+			responses = append(responses, id)
+		}
+		// A page of responses only: one of them may be stored with it.
+		if parent, err := s.usage.knownParent(ctx, row.Key, responses); err != nil || parent != "" {
+			return parent, err
+		}
+		cursor = older
+	}
+	return "", nil
 }
 
 func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgress) (bool, error) {
@@ -197,6 +290,10 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 	if err != nil {
 		return false, err
 	}
+	records, err := s.usageParents(ctx, p, row, nativeUsageRecords(items), older, true)
+	if err != nil {
+		return false, err
+	}
 	if !s.historyCurrent(scope, provider) {
 		return false, nil
 	}
@@ -217,13 +314,14 @@ func (s *State) ingestUsagePage(ctx context.Context, key string, prev usageProgr
 		next.Cursor = historyCursor{}
 		next.StopAt = ""
 	}
-	return true, s.usage.save(ctx, row, &next, nativeUsageRecords(items))
+	return true, s.usage.save(ctx, row, &next, records)
 }
 
 // recordUsagePage stores usage from a history page a browser read anyway. It
 // runs in the background and drops the work when another write is in flight:
 // the sweep reads the same rows later, so the response never waits on SQLite.
-func (s *State) recordUsagePage(key string, items []obj) {
+// older is the page's continuation: without one it starts the history.
+func (s *State) recordUsagePage(key string, items []obj, older historyCursor) {
 	if s.usage == nil || len(items) == 0 {
 		return
 	}
@@ -249,6 +347,8 @@ func (s *State) recordUsagePage(key string, items []obj) {
 		defer func() { <-s.usage.reads }()
 		ctx, cancel := context.WithTimeout(s.usage.ctx, 5*time.Second)
 		defer cancel()
-		_ = s.usage.save(ctx, row, nil, records)
+		if records, err := s.usageParents(ctx, nil, row, records, older, false); err == nil && len(records) > 0 {
+			_ = s.usage.save(ctx, row, nil, records)
+		}
 	}()
 }

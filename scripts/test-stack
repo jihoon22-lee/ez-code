@@ -265,6 +265,10 @@ run_stack() (
       python3 scripts/usage-test.py
       native_events usage-restarted
       EZ_CODE_TEST_USAGE=1 pnpm -C web exec playwright test usage-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      # The official OpenTelemetry Collector (pinned by hash) receives the
+      # export, and each Native serve process ends in the middle of an answer.
+      python3 scripts/usage-collector-test.py
+      native_events usage-collector
       ;;
     v1|v2|v2-251)
       python3 scripts/provider-lifecycle-test.py "$test"
@@ -283,6 +287,8 @@ run_stack() (
       ;;
     a2a)
       python3 scripts/a2a-test.py
+      # The official A2A Python SDK (pinned by hash) against the same instance.
+      python3 scripts/a2a-sdk-test.py
       ;;
     faults)
       python3 scripts/fault-injection-test.py

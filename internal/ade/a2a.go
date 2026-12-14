@@ -31,7 +31,7 @@ import (
 // identity and Origin checks.
 //
 // What a client sees is the Project's sessions as A2A Tasks: the session key,
-// a state, the time of the last update, the title and the Provider ID. No
+// a state, the time that state was entered, the title and the Provider ID. No
 // message text, prompt, file, path, history or artifact is ever returned, and
 // nothing can be sent: SendMessage and the other writing operations answer
 // UnsupportedOperationError. The JSON-RPC answers follow a2a.proto at v1.0.1.
@@ -268,7 +268,7 @@ func (s *State) a2aCard(w http.ResponseWriter, r *http.Request) {
 func a2aAgentCard(name, version, endpoint string) obj {
 	return obj{
 		"name":        "ez-code · " + name,
-		"description": "Read-only and experimental: lists this ez-code project's sessions as tasks with their state, last update time, title and provider. It accepts no messages.",
+		"description": "Read-only and experimental: lists this ez-code project's sessions as tasks with their state, the time they entered it, title and provider. It accepts no messages.",
 		"version":     version,
 		"supportedInterfaces": []obj{{
 			"url": endpoint, "protocolBinding": "JSONRPC", "protocolVersion": a2aProtocol,
@@ -279,7 +279,7 @@ func a2aAgentCard(name, version, endpoint string) obj {
 		"skills": []obj{{
 			"id":          "session-status",
 			"name":        "Session status",
-			"description": "Use ListTasks and GetTask to see each session of this project as a task: working, input required, completed, failed or canceled, with its last update time, title and provider. Message text, files and history are never returned.",
+			"description": "Use ListTasks and GetTask to see each session of this project as a task: working, input required, completed, failed or canceled, with the time it entered that state, its title and provider. Message text, files and history are never returned.",
 			"tags":        []string{"sessions", "status", "read-only"},
 		}},
 		"securitySchemes": obj{"bearer": obj{"httpAuthSecurityScheme": obj{"scheme": "Bearer", "bearerFormat": "opaque"}}},
@@ -502,7 +502,7 @@ type a2aTask struct {
 	ContextID string        `json:"contextId"`
 	Status    a2aTaskStatus `json:"status"`
 	Metadata  a2aTaskMeta   `json:"metadata"`
-	updated   int64
+	since     int64         // when the task entered its state (a2aMark)
 }
 
 type a2aTaskStatus struct {
@@ -519,12 +519,13 @@ func a2aTime(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
-// a2aTaskState maps the session state the app shows to a TaskState. A
-// pending permission or question comes first: the session is still running
-// while it waits. A run that ended is told by the session status when Native
-// reported its outcome, otherwise by the last run the execution history saw.
-func a2aTaskState(row Session, submitting bool, lastRun string) string {
-	if row.Attention.Known && row.Attention.Permissions+row.Attention.Questions > 0 {
+// a2aTaskState maps the session state the app shows to a TaskState. Input
+// the session waits for comes first: a pending permission or question, or a
+// generated form (forms) it put up; the session is still running while it
+// waits. A run that ended is told by the session status when Native reported
+// its outcome, otherwise by the last run the execution history saw.
+func a2aTaskState(row Session, submitting bool, forms int, lastRun string) string {
+	if row.Attention.Known && row.Attention.Permissions+row.Attention.Questions > 0 || forms > 0 {
 		return "TASK_STATE_INPUT_REQUIRED"
 	}
 	if executing(row.Status) || submitting {
@@ -568,9 +569,107 @@ func a2aLastRun(record *sessionExecution) string {
 	return last.Status
 }
 
-// a2aTasks lists the Project's sessions as Tasks, most recently updated
-// first and by key under a tie: the sessions the app shows for the Project in
-// any of its registered Workspaces, archived sessions left out.
+// a2aFormsWaitingLocked counts the generated forms waiting for an answer
+// that the session put up, whatever they are shown with: a form is the
+// session's input request because its writer waits on it. The caller holds
+// State.mu, which is enough to read the broker's pending set: every change
+// to it holds State.mu as well as the broker's own lock (admit, clearPending,
+// submit). The broker's lock is not taken here, as the broker announces a
+// change (emit, which observes the task) while it holds it.
+func (s *State) a2aFormsWaitingLocked(session string) int {
+	if s.surfaces == nil {
+		return 0
+	}
+	n := 0
+	for _, form := range s.surfaces.pending {
+		if form.owner.Session == session && (form.ctx == nil || form.ctx.Err() == nil) {
+			n++
+		}
+	}
+	return n
+}
+
+// a2aMark is a session's A2A task state and when the session entered it, as
+// far as the Daemon saw: the first time it found the session in that state
+// after another one. That time is the task's status.timestamp and what
+// statusTimestampAfter compares, so a change of title or of anything else
+// the task does not show leaves it.
+//
+// It is recorded, not derived: what put a session into its state (an input
+// request answered, a prompt sent) leaves no time behind, and a derived time
+// could fall before the one a client already saw. Marks are stored with the
+// Provider cache (a2a_task_state, every two seconds and when the Daemon
+// stops) and read back with it, so after a Daemon restart a task whose state
+// is the same keeps its time. A state that changed while no Daemon watched,
+// or in the moments before a crash the store did not take, is stamped when
+// the Daemon next sees it. A session met with no mark at all (a new one, or
+// any after an upgrade from a release that kept none) takes its last change
+// time, as earlier releases showed: the state began no later than that.
+// Only the purge of a deleted session removes its mark: a session that
+// drops out of a list or a Project comes back with it.
+type a2aMark struct {
+	State string
+	Since int64 // Unix milliseconds; 0 when the session never said when it changed
+}
+
+// a2aObserveLocked records the session's task state now, stamping now when
+// it differs from the last one recorded, and returns the mark. A session
+// not in the state keeps the mark it had. The caller holds State.mu.
+func (s *State) a2aObserveLocked(key string, now int64) a2aMark {
+	row, ok := s.sessions[key]
+	if !ok {
+		return a2aMark{}
+	}
+	state := a2aTaskState(row, s.submitting[key], s.a2aFormsWaitingLocked(key), a2aLastRun(s.executions[key]))
+	mark, known := s.a2aMarks[key]
+	if known && mark.State == state {
+		return mark
+	}
+	if s.a2aMarks == nil {
+		s.a2aMarks, s.a2aDirty = map[string]a2aMark{}, map[string]bool{}
+	}
+	if known {
+		// Never before the change it follows, whatever the clock did meanwhile.
+		mark = a2aMark{State: state, Since: max(now, mark.Since)}
+	} else {
+		mark = a2aMark{State: state, Since: max(min(row.Updated, now), 0)}
+	}
+	s.a2aMarks[key] = mark
+	s.a2aDirty[key] = true
+	if s.cacheDirty != nil {
+		s.cacheDirty[row.Provider] = true
+	}
+	return mark
+}
+
+// a2aObserveEvent records the task state of the session an event names,
+// for the kinds of event that follow a change of what the state reads from:
+// the session row (status, requests), the execution history, its input
+// requests and generated forms. The caller holds State.mu (see emit).
+func (s *State) a2aObserveEvent(key, kind string, data any) {
+	switch kind {
+	case "session":
+		if row, ok := data.(Session); ok {
+			key = row.Key
+		}
+	case "execution", "attention":
+		if item, ok := data.(obj); ok {
+			key = str(item["session"])
+		}
+	case "surface":
+	default:
+		return
+	}
+	if key != "" {
+		s.a2aObserveLocked(key, time.Now().UnixMilli())
+	}
+}
+
+// a2aTasks lists the Project's sessions as Tasks, the latest to enter its
+// state first and by key under a tie: the sessions the app shows for the
+// Project in any of its registered Workspaces, archived sessions left out.
+// Each is observed here too, so a change no event announced is stamped no
+// later than when a client first reads it.
 func (s *State) a2aTasks(project string) []a2aTask {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -578,6 +677,7 @@ func (s *State) a2aTasks(project string) []a2aTask {
 	if !ok {
 		return []a2aTask{}
 	}
+	now := time.Now().UnixMilli()
 	tasks := []a2aTask{}
 	for key, row := range s.sessions {
 		if row.Project != project || row.Archived || row.Workspace == "" {
@@ -586,24 +686,25 @@ func (s *State) a2aTasks(project string) []a2aTask {
 		if _, ok := p.workspace(row.Workspace); !ok {
 			continue
 		}
-		task := a2aTask{ID: key, ContextID: key, updated: row.Updated,
-			Status:   a2aTaskStatus{State: a2aTaskState(row, s.submitting[key], a2aLastRun(s.executions[key]))},
+		mark := s.a2aObserveLocked(key, now)
+		task := a2aTask{ID: key, ContextID: key, since: mark.Since,
+			Status:   a2aTaskStatus{State: mark.State},
 			Metadata: a2aTaskMeta{Title: row.Title, Provider: row.Provider}}
-		if row.Updated > 0 {
-			task.Status.Timestamp = a2aTime(row.Updated)
+		if mark.Since > 0 {
+			task.Status.Timestamp = a2aTime(mark.Since)
 		}
 		tasks = append(tasks, task)
 	}
 	slices.SortFunc(tasks, func(a, b a2aTask) int {
-		return cmp.Or(cmp.Compare(b.updated, a.updated), strings.Compare(a.ID, b.ID))
+		return cmp.Or(cmp.Compare(b.since, a.since), strings.Compare(a.ID, b.ID))
 	})
 	return tasks
 }
 
-// A page token is the update time and key of the last task of the previous
+// A page token is the state time and key of the last task of the previous
 // page; the next page starts after it in the list's order.
 func a2aPageToken(task a2aTask) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(task.updated, 10) + ":" + task.ID))
+	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(task.since, 10) + ":" + task.ID))
 }
 
 func a2aReadPageToken(token string) (int64, string, bool) {
@@ -675,7 +776,7 @@ func (s *State) a2aListTasks(w http.ResponseWriter, id json.RawMessage, project 
 	matching := []a2aTask{}
 	for _, task := range s.a2aTasks(project) {
 		if contextID != "" && task.ContextID != contextID || state != "" && task.Status.State != state ||
-			after >= 0 && (task.updated <= 0 || task.updated < after) {
+			after >= 0 && (task.since <= 0 || task.since < after) {
 			continue
 		}
 		matching = append(matching, task)
@@ -684,7 +785,7 @@ func (s *State) a2aListTasks(w http.ResponseWriter, id json.RawMessage, project 
 	if pageToken != "" {
 		start = len(matching)
 		for i, task := range matching {
-			if task.updated < cursorAt || task.updated == cursorAt && task.ID > cursorKey {
+			if task.since < cursorAt || task.since == cursorAt && task.ID > cursorKey {
 				start = i
 				break
 			}

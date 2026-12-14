@@ -30,6 +30,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"read_only_reviews", "session=:key"},
 	// The draft and the pin shared between the user's browsers.
 	{"shared_values", "session=:key"},
+	// When the session's A2A task state last changed.
+	{"a2a_task_state", "session=:key"},
 	{"execution_summary", "id=:provider AND session=:key"},
 	{"attention_delivery", "provider=:provider AND session=:key"},
 	{"generated_surfaces", "provider=:provider AND native=:native"},
@@ -170,6 +172,13 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 	}
 	for _, filter := range s.imports.filters {
 		delete(filter[row.Provider], row.Native)
+	}
+	// A cache write that read the mark before this purge would store it
+	// again; the next one deletes it.
+	if _, ok := s.a2aMarks[row.Key]; ok {
+		delete(s.a2aMarks, row.Key)
+		s.a2aDirty[row.Key] = true
+		s.cacheDirty[row.Provider] = true
 	}
 	dir := ""
 	if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok && row.Workspace != "" {
