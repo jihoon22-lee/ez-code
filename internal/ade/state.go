@@ -107,7 +107,10 @@ type State struct {
 	receiptUnanswered receiptPace
 	receiptIdle       time.Duration
 	receiptSweepGap   time.Duration
-	resyncRetryDelay  time.Duration
+	// holdLimit is how long a dispatch may hold its session while Native
+	// does not show the session at work (see dispatchHoldLimit).
+	holdLimit        time.Duration
+	resyncRetryDelay time.Duration
 	// lifetime ends when the Daemon stops; work that outlives a request uses it.
 	lifetime      context.Context
 	mu            orderedMutex[stateLock]
@@ -160,6 +163,7 @@ func newState() *State {
 	s.trust = &configTrust{}
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
+	s.holdLimit = dispatchHoldLimit
 	s.resyncRetryDelay = 5 * time.Second
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}

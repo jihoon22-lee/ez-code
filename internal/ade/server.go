@@ -968,7 +968,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			return
 		}
 		followed := *p
-		go s.endSubmittingOnceIdle(&followed, row, "", turn)
+		go s.endSubmittingOnceIdle(&followed, row, "", turn, time.Now())
 		if untitled {
 			s.nameSessionFromFirstPrompt(ctx, p, row, in.Text)
 		}
