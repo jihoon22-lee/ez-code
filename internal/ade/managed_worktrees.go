@@ -105,10 +105,114 @@ func (t *worktreeService) releaseReservation(ctx context.Context, id string) err
 }
 
 // clearUnfinishedAdd takes back what an unfinished create of the reservation
-// made in the repository while its directory does not exist. parent is a
-// checkout of that repository.
+// made in the repository while its directory does not exist: the admin entry
+// Git makes before the directory, then the branch, which that entry's HEAD
+// can name. parent is a checkout of that repository.
 func clearUnfinishedAdd(ctx context.Context, parent string, item managedWorkspace) error {
+	common, _, _, ok := splitGitCommon(item.Common)
+	if !ok {
+		return errors.New("the reservation names no repository")
+	}
+	// Git names the entry after the directory. When that name is taken it
+	// adds a number, which only a retry over an entry left here would cause.
+	if err := removeUnfinishedEntry(ctx, parent, filepath.Join(common, "worktrees", item.ID), item.Directory); err != nil {
+		return err
+	}
 	return dropCreatedBranch(ctx, parent, item)
+}
+
+// removeUnfinishedEntry removes the admin entry an unfinished
+// `git worktree add` of dir left, once dir is gone, and leaves any other
+// entry. Git does not remove it by itself: `git worktree prune` skips an
+// entry locked "initializing", and Git does not list one without gitdir.
+// Git removes an entry that names dir (validation lets the directory be
+// missing); otherwise, or when Git fails, it goes here once the proof holds
+// again.
+func removeUnfinishedEntry(ctx context.Context, parent, entry, dir string) error {
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("the reserved directory exists")
+	}
+	proven, named, err := unfinishedEntry(entry, dir)
+	if err != nil || !proven {
+		if err == nil {
+			if _, statErr := os.Lstat(entry); statErr == nil {
+				log.Printf("kept worktree admin entry %s: it is not what an unfinished add of %s leaves", entry, dir)
+			}
+		}
+		return err
+	}
+	if named {
+		if _, err := managedGit(ctx, parent, "", 32<<10, "worktree", "remove", "--force", "--force", dir); err != nil {
+			log.Printf("git worktree remove %s: %v", dir, err)
+		}
+	}
+	if _, err := os.Lstat(entry); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if proven, _, err = unfinishedEntry(entry, dir); err != nil || !proven {
+		return errors.Join(err, errors.New("the admin entry changed"))
+	}
+	return os.RemoveAll(entry)
+}
+
+// unfinishedEntry reports whether entry is what `git worktree add` of dir
+// left before it wrote HEAD: locked "initializing", without HEAD, and
+// naming dir/.git in gitdir if it has one (named); or empty, as it is
+// before Git writes the lock. An entry that does not exist is not one.
+func unfinishedEntry(entry, dir string) (proven, named bool, err error) {
+	info, err := os.Lstat(entry)
+	if errors.Is(err, os.ErrNotExist) || err == nil && !info.IsDir() {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	files, err := os.ReadDir(entry)
+	if err != nil || len(files) == 0 {
+		return err == nil, false, err
+	}
+	if lock, err := readAdminFile(filepath.Join(entry, "locked")); err != nil || lock != "initializing" {
+		return false, false, ignoreMissing(err)
+	}
+	if _, err := os.Lstat(filepath.Join(entry, "HEAD")); !errors.Is(err, os.ErrNotExist) {
+		return false, false, err
+	}
+	gitdir, err := readAdminFile(filepath.Join(entry, "gitdir"))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, false, nil
+	}
+	if err != nil {
+		return false, false, ignoreMissing(err)
+	}
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(entry, gitdir)
+	}
+	return filepath.Clean(gitdir) == filepath.Join(dir, ".git"), true, nil
+}
+
+// readAdminFile reads one line Git wrote into a worktree's admin files. A
+// file that is not a regular file, or longer than a path, is not Git's.
+func readAdminFile(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 8192 {
+		return "", errAdminFile
+	}
+	data, err := os.ReadFile(path)
+	return strings.TrimSuffix(string(data), "\n"), err
+}
+
+var errAdminFile = errors.New("not a file Git writes")
+
+// ignoreMissing treats a file that is missing or not Git's as a failed
+// proof rather than an error.
+func ignoreMissing(err error) error {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errAdminFile) {
+		return nil
+	}
+	return err
 }
 
 // dropCreatedBranch deletes the branch the reservation recorded before its

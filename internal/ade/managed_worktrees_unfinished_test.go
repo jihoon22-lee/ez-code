@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -262,6 +263,115 @@ func TestAManagedWorktreeCreateRetriesOverItsOwnBranch(t *testing.T) {
 	}
 	if ref := fixtureGitOutput(t, dir, "symbolic-ref", "HEAD"); ref != "refs/heads/feature/retried" {
 		t.Fatalf("the retried worktree is on %q", ref)
+	}
+}
+
+// A create that stopped before Git wrote the directory's .git file leaves
+// the admin entry Git locked as "initializing": `git worktree prune` skips
+// it, and without gitdir `git worktree list` does not show it. Startup takes
+// it back with the reservation when it is provably the reservation's: named
+// after the directory, locked "initializing", without HEAD, and naming the
+// directory's .git if it names one. Any other entry stays.
+func TestStartupTakesBackTheLockedEntryOfAnUnfinishedManagedWorktree(t *testing.T) {
+	f := newManagedFixture(t)
+	type left struct{ id, dir, entry, branch string }
+	var taken []left
+	for n, stop := range []addStop{stopAfterEntry, stopAfterLock, stopAfterDirectory, stopAfterGitdir} {
+		branch := ""
+		if n%2 == 1 {
+			branch = fmt.Sprintf("feature/stop-%d", n)
+		}
+		id, dir, entry := f.stoppedAdd(t, n+1, branch, stop)
+		taken = append(taken, left{id, dir, entry, branch})
+	}
+	// The entry names another directory.
+	_, _, elsewhere := f.stoppedAdd(t, 10, "", stopAfterGitdir)
+	other := filepath.Join(t.TempDir(), "other", ".git")
+	if err := os.WriteFile(filepath.Join(elsewhere, "gitdir"), []byte(other+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The entry is locked for another reason.
+	_, _, mine := f.stoppedAdd(t, 11, "", stopAfterLock)
+	if err := os.WriteFile(filepath.Join(mine, "locked"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Git went on to write HEAD in the entry.
+	_, _, headed := f.stoppedAdd(t, 12, "", stopAfterGitdir)
+	if err := os.WriteFile(filepath.Join(headed, "HEAD"), []byte(f.head(t)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	f.state.managedTrees.recoverReservations(t.Context())
+
+	if rows := f.rows(t); len(rows) != 0 {
+		t.Fatalf("reservations of an earlier Daemon without a checkout remain: %v", rows)
+	}
+	list := fixtureGitOutput(t, f.repo, "worktree", "list", "--porcelain")
+	for _, l := range taken {
+		if _, err := os.Lstat(l.entry); !os.IsNotExist(err) {
+			t.Fatalf("the unfinished create %s left its admin entry: %v", l.id, err)
+		}
+		if _, err := os.Lstat(l.dir); !os.IsNotExist(err) {
+			t.Fatalf("the unfinished create %s left its directory: %v", l.id, err)
+		}
+		if strings.Contains(list, l.dir) {
+			t.Fatalf("Git still lists %s:\n%s", l.dir, list)
+		}
+		if l.branch != "" && f.branchAt(t, l.branch) != "" {
+			t.Fatalf("the unfinished create %s left its branch %s", l.id, l.branch)
+		}
+	}
+	for _, entry := range []string{elsewhere, mine, headed} {
+		if _, err := os.Lstat(filepath.Join(entry, "locked")); err != nil {
+			t.Fatalf("an entry that is not provably the reservation's was touched: %v", err)
+		}
+	}
+}
+
+// The same request finishes a create its first try left with a locked
+// entry: Git does not make the worktree's entry under another name and
+// leave the old one locked.
+func TestAManagedWorktreeCreateRetriesOverItsOwnEntry(t *testing.T) {
+	f := newManagedFixture(t)
+	id, dir, entry := f.stoppedAdd(t, 1, "", stopAfterLock)
+	var item managedWorkspace
+	f.call(t, "POST", f.base, obj{"requestId": id}, 200, &item)
+	if item.Status != "ready" || item.Directory != dir {
+		t.Fatalf("retried create: %+v", item)
+	}
+	entries, err := os.ReadDir(filepath.Dir(entry))
+	if err != nil || len(entries) != 1 || entries[0].Name() != id {
+		t.Fatalf("admin entries after the retry: %v %v", entries, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".git")); err != nil || string(data) != "gitdir: "+entry+"\n" {
+		t.Fatalf("the retried worktree's .git: %q %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(entry, "locked")); !os.IsNotExist(err) {
+		t.Fatalf("the retried worktree is still locked: %v", err)
+	}
+}
+
+// Reclaim, the unregister check and the list drop a reservation whose create
+// made no directory, and take back the locked entry that create left.
+func TestDroppedManagedWorktreeReservationsTakeBackTheirEntry(t *testing.T) {
+	f := newManagedFixture(t)
+	reclaimed, _, reclaimedEntry := f.stoppedAdd(t, 1, "", stopAfterLock)
+	var item managedWorkspace
+	f.call(t, "POST", f.base+"/"+reclaimed+"/reclaim", obj{}, 200, &item)
+	_, _, unregisteredEntry := f.stoppedAdd(t, 2, "", stopAfterLock)
+	if f.state.managedTrees.busy(f.ws.ID) {
+		t.Fatal("a reservation without a directory keeps the workspace from being unregistered")
+	}
+	_, _, listedEntry := f.stoppedAdd(t, 3, "", stopAfterLock)
+	var list struct{ Items []managedWorkspace }
+	f.call(t, "GET", f.base, nil, 200, &list)
+	if rows := f.rows(t); len(rows) != 0 || len(list.Items) != 0 {
+		t.Fatalf("dropped reservations remain: %v %+v", rows, list.Items)
+	}
+	for _, entry := range []string{reclaimedEntry, unregisteredEntry, listedEntry} {
+		if _, err := os.Lstat(entry); !os.IsNotExist(err) {
+			t.Fatalf("the dropped reservation left its admin entry %s: %v", entry, err)
+		}
 	}
 }
 
