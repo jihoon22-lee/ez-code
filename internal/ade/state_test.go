@@ -7,37 +7,36 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
+// testdata/events-v2.json is a run of OpenCode V2 events: the text deltas in
+// it reach the session's history.
 func TestNativeEventReplay(t *testing.T) {
-	for _, version := range []string{"v2"} {
-		t.Run(version, func(t *testing.T) {
-			p := &Provider{Config: Config{ID: "demo", Protocol: version}}
-			b, err := os.ReadFile("testdata/events-" + version + ".json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var events []obj
-			if err = json.Unmarshal(b, &events); err != nil {
-				t.Fatal(err)
-			}
-			s := newState()
-			s.save(p, obj{"id": "sessionID", "title": "demo"}, "busy", nil)
-			for _, e := range events {
-				s.nativeEvent(context.Background(), p, e)
-			}
-			found := false
-			for _, e := range s.history {
-				if e.Key == "demo~sessionID" && e.Kind == "text-delta" && strings.Contains(string(e.Data), "테스트") {
-					found = true
-				}
-			}
-			if !found {
-				t.Fatal("native stream lost text")
-			}
-		})
+	p := &Provider{Config: Config{ID: "demo", Protocol: "v2"}}
+	b, err := os.ReadFile(filepath.Join("testdata", "events-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []obj
+	if err = json.Unmarshal(b, &events); err != nil {
+		t.Fatal(err)
+	}
+	s := newState()
+	s.save(p, obj{"id": "sessionID", "title": "demo"}, "busy", nil)
+	for _, e := range events {
+		s.nativeEvent(context.Background(), p, e)
+	}
+	found := false
+	for _, e := range s.history {
+		if e.Key == "demo~sessionID" && e.Kind == "text-delta" && strings.Contains(string(e.Data), "테스트") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("native stream lost text")
 	}
 }
 func TestStaleCursorGetsSnapshot(t *testing.T) {
