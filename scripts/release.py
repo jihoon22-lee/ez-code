@@ -816,6 +816,34 @@ def update_ready():
     return True
 
 
+def provider_reasons():
+    """What each Provider that is not running says about itself.
+
+    The reason a Provider gives ends with the last line of its own log. A
+    Provider whose first start fails is not started again by itself, and a
+    Daemon that is not accepted is ended next, so this is the only moment
+    the reason can be read. "" when the Daemon does not say.
+    """
+    try:
+        providers = daemon_json("/api/state", timeout=4)["providers"]
+        return "; ".join(
+            f"{p.get('name') or p['id']}: {p.get('lifecycle')}" + (f" ({p['error']})" if p.get("error") else "")
+            for p in providers
+            if p.get("lifecycle") != "running"
+        )
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return ""
+
+
+def wait_ready(message):
+    """Wait until the Daemon could be updated, or say what its Providers gave as the reason."""
+    try:
+        wait(update_ready, READY_WAIT, message)
+    except RuntimeError as error:
+        reasons = provider_reasons()
+        raise RuntimeError(f"{error}. Providers: {reasons}" if reasons else str(error)) from None
+
+
 @contextlib.contextmanager
 def database_exclusion(root):
     with (root / "daemon.lock").open("a") as lock:
@@ -1173,7 +1201,7 @@ def start_held(dev, cfg, version, token, watermark, ipc, ready=True, moved=False
         "Candidate Daemon did not preserve the frozen activity watermark",
     )
     if ready:
-        wait(update_ready, READY_WAIT, "Candidate Daemon did not become ready")
+        wait_ready("Candidate Daemon did not become ready")
 
 
 def report_readiness(what):
@@ -1184,7 +1212,7 @@ def report_readiness(what):
     reason to leave the instance between two releases.
     """
     try:
-        wait(update_ready, READY_WAIT, f"{what} is running again, but is not idle yet")
+        wait_ready(f"{what} is running again, but is not idle yet")
     except RuntimeError as error:
         print(error, flush=True)
 

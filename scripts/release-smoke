@@ -229,6 +229,13 @@ def main():
                 target = Path(kept) / "release" / log.parent.name
                 target.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(log, target / log.name)
+            # And what each Provider's OpenCode wrote itself: it says whether
+            # a serve that never became ready was started at all, and how it
+            # ended. These instances only ever talk to the test model.
+            for log in root.glob("*/profiles/*/data/opencode/log/*.log"):
+                target = Path(kept) / "release" / log.parents[5].name / "providers" / log.parents[3].name
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(log, target / log.name)
         raise
     else:
         shutil.rmtree(root)

@@ -17,7 +17,7 @@ import (
 type nativePin struct {
 	// features: retry and compaction state, shell follow, MCP change events
 	// and the compact and background requests were observed on this release
-	// (ROADMAP, v0.8.0 · Native 기능; testdata/native-features-v<version>.json).
+	// (docs/roadmap/v0.8.0.md, v0.8.0 · Native 기능; testdata/native-features-v<version>.json).
 	features bool
 	// readOnlyReview: a session rule that denies every tool was observed to
 	// hold on this release (scripts/read-only-review-test.py).
