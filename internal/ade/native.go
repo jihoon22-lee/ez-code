@@ -291,7 +291,12 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		}
 		cfgpath = path
 	}
-	cmd := exec.CommandContext(ctx, c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
+	// The server's command line, run by the process's gate (see nativeGateArg).
+	server := exec.Command(c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
+	if server.Err != nil {
+		return nil, server.Err
+	}
+	cmd := exec.CommandContext(ctx, nativeGateExecutable, append([]string{nativeGateArg, server.Path}, server.Args...)...)
 	cmdDir := workspace
 	if cmdDir == "" {
 		cmdDir = filepath.Join(c.Profile, "home")
@@ -380,6 +385,10 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		}
 	}
 	records := nativeRecordsOf(ctx)
+	gate, err := newNativeGate(cmd)
+	if err != nil {
+		return nil, err
+	}
 	// Linux delivers Pdeathsig when the spawning *thread* exits. Keep that
 	// thread alive through Wait even when Go retires other worker threads.
 	started := make(chan error, 1)
@@ -388,16 +397,27 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		defer runtime.UnlockOSThread()
 		ownership.Lock()
 		err := cmd.Start()
-		var recorded string
 		if err == nil {
 			group = cmd.Process.Pid
-			// Written down before anything else happens to it, so a Daemon
-			// that is killed from here on leaves the next one a way to end it.
-			recorded = records.started(c.ID, c.Profile, group)
 		}
 		ownership.Unlock()
-		started <- err
+		var recorded string
 		if err == nil {
+			gate.started()
+			pid := cmd.Process.Pid
+			nativeStep("started", pid)
+			// Written down while it is still the gate, so a Daemon killed
+			// from here on leaves the next one a way to end it, and one
+			// killed before has started nothing that runs.
+			if recorded, err = records.started(c.ID, c.Profile, pid); err == nil {
+				nativeStep("recorded", pid)
+				err = gate.open(server.Path)
+				nativeStep("released", pid)
+			}
+		}
+		gate.close()
+		started <- err
+		if cmd.Process != nil {
 			// Observe exit without reaping so the leader's PID still identifies
 			// our process group while we terminate any remaining children.
 			var info unix.Siginfo
@@ -425,6 +445,11 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		p.client.CloseIdleConnections()
 	}()
 	if err = <-started; err != nil {
+		if cmd.Process != nil {
+			// Not let through, or the server could not be executed: the gate
+			// ends by itself.
+			<-p.exited
+		}
 		return nil, err
 	}
 	p.pid = cmd.Process.Pid

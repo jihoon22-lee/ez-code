@@ -14,6 +14,10 @@ import (
 // read and write the live registry, sockets and profiles. Tests that need a
 // specific root still call t.Setenv; this only replaces the default.
 func TestMain(m *testing.M) {
+	// Native processes started here begin as a gate run by this binary.
+	if len(os.Args) > 1 && os.Args[1] == nativeGateArg {
+		os.Exit(RunNativeGate(os.Args[2:]))
+	}
 	os.Exit(runIsolated(m))
 }
 

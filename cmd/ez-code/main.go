@@ -11,6 +11,11 @@ import (
 )
 
 func main() {
+	// A Native process before it becomes the server (see RunNativeGate): it
+	// keeps everything it was started with, its umask included.
+	if len(os.Args) > 1 && os.Args[1] == "native-gate" {
+		os.Exit(ade.RunNativeGate(os.Args[2:]))
+	}
 	role := ""
 	if len(os.Args) > 1 {
 		role = os.Args[1]

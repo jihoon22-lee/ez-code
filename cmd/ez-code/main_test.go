@@ -26,7 +26,7 @@ import (
 // starts its helper with an allowlisted environment, and a helper that fell
 // through to the tests would start Daemons of its own.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && (os.Args[1] == "daemon" || os.Args[1] == "terminal-helper") {
+	if len(os.Args) == 2 && (os.Args[1] == "daemon" || os.Args[1] == "terminal-helper") || len(os.Args) > 1 && os.Args[1] == "native-gate" {
 		main()
 		return
 	}
