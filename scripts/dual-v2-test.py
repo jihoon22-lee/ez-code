@@ -1,6 +1,7 @@
 """Acceptance checks on every pinned V2 server, three projects and a local model."""
 
 import concurrent.futures
+import json
 import os
 import subprocess
 import secrets
@@ -13,9 +14,11 @@ from instance import (
     ROOT,
     ISOLATED,
     daemon_json as api,
+    daemon_request,
     gateway_json,
     identities,
     kill_gateway,
+    one_serve_per_provider,
     registered_providers,
     wait_until,
 )
@@ -116,12 +119,54 @@ def native_composer(provider):
     )
 
 
+def restart(ident):
+    """Restart a Provider through the API, confirming what it names, and wait for its new process."""
+    before = next(p for p in api("/api/state")["providers"] if p["id"] == ident)
+    body = {"epoch": before["epoch"], "confirmation": ""}
+    code, raw = daemon_request(f"/api/providers/{ident}/restart", body, timeout=120)
+    if code == 409 and b"confirmation" in raw:
+        code, raw = daemon_request(f"/api/providers/{ident}/restart", {**body, "confirmation": json.loads(raw)["confirmation"]}, timeout=120)
+    assert code == 200, (ident, code, raw)
+
+    def back():
+        p = next(p for p in api("/api/state")["providers"] if p["id"] == ident)
+        return p if p["lifecycle"] == "running" and p.get("pid") not in (None, before["pid"]) and all(p["health"].values()) else None
+
+    return wait_until(back, timeout=90, message=f"{ident} did not come back from its restart")
+
+
+def check_one_serve_each(start):
+    """One Native serve per Provider across restarts and a configuration change.
+
+    start maps each Provider to the PID of its serve when the Daemon started;
+    by now it has run sessions in three projects and replaced the Gateway.
+    """
+    assert one_serve_per_provider("after sessions in three projects and two Gateway replacements") == start
+    serves = dict(start)
+    for ident in start:
+        new = restart(ident)
+        serves[ident] = new["pid"]
+        assert one_serve_per_provider(f"after restarting {ident}") == serves
+    # A saved configuration does not touch the running process; the next
+    # restart starts one process with it, in place of the old one.
+    ident = next(iter(start))
+    api(f"/api/providers/{ident}", {"allowEnv": ["NO_PROXY"]}, method="PATCH")
+    assert one_serve_per_provider(f"after changing the configuration of {ident}") == serves
+    new = restart(ident)
+    serves[ident] = new["pid"]
+    assert one_serve_per_provider(f"after restarting {ident} with its new configuration") == serves
+    subprocess.run(["scripts/dev", "restart"], check=True)
+    assert one_serve_per_provider("after the Gateway restart") == serves
+    return serves
+
+
 def main():
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_NATIVE_RECONNECT") == "1"
     registered = registered_providers()
     order = [r["id"] for r in registered]
     providers = sorted(api("/api/state")["providers"], key=lambda p: order.index(p["id"]))
     assert [(p["id"], p["version"]) for p in providers] == [(r["id"], r["version"]) for r in registered], providers
+    serves = one_serve_per_provider("started")
     batches = [[], []]
     for index in range(3):
         directory = ROOT / "test-workspaces" / f"project-{index}"
@@ -221,6 +266,10 @@ def main():
 
     for provider in providers:
         native_composer(provider)
+
+    check_one_serve_each(serves)
+    print(f"One Native serve per Provider ({len(serves)}) at start, after sessions in three projects, after each restart, "
+          "after a configuration change and its restart, and after a Gateway restart")
 
 
 if __name__ == "__main__":

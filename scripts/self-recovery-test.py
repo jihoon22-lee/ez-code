@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from instance import ISOLATED, check_native_event_types, demo_project, gateway_json, registered_providers, supervisor_report, wait_until
+from instance import ISOLATED, check_native_event_types, demo_project, gateway_json, one_serve_per_provider, registered_providers, supervisor_report, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -207,6 +207,7 @@ def check_daemon_ends():
             assert answered(earlier[ident]), "The conversation from before the Daemon ended is gone"
             answer(new, "Daemon 재시작 후")
         assert {p["pid"] for p in recorded().values()} == {p["pid"] for p in providers().values()}
+        one_serve_per_provider("after the Daemon was killed and started again")
 
         # The Gateway was never touched and reaches the new Daemon.
         assert json.loads((root / "gateway.pid").read_text()) == gateway_before
@@ -267,11 +268,13 @@ def main():
     for ident in sorted(views):
         check_provider_ends(ident, {pid: p for pid, p in providers().items() if pid != ident})
         print(ident, views[ident]["version"], "killed Provider restarted by the Daemon; earlier conversation kept, peers untouched")
+    one_serve_per_provider("after each Provider was killed and restarted")
     # The newest registered version is made to hang (before 2.5.1 was
     # pinned this was provider-v2-225, 2.2.5); every version is killed above.
     hung = registered[-1]["id"]
     check_provider_hangs(hung)
     print(hung, views[hung]["version"], "Provider that stopped answering was ended and restarted")
+    one_serve_per_provider("after the Provider that stopped answering was restarted")
     check_second_daemon_refused()
     print("second Daemon refused; Providers, their record and the crash record unchanged")
     check_daemon_ends()

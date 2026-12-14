@@ -175,6 +175,44 @@ def every_pin_registered():
     return rows
 
 
+def native_serves():
+    """The Native serve processes running on this instance's Provider profiles.
+
+    A process counts when its arguments name serve (not --help) and its
+    environment puts XDG_RUNTIME_DIR in the profile of a Provider this root
+    registered, as the Daemon starts them; other instances on the machine are
+    left out. Returns {provider id: sorted PIDs}.
+    """
+    marks = {os.fsencode(f"XDG_RUNTIME_DIR={row['profile']}/runtime"): row["id"] for row in registered_providers()}
+    found = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = (entry / "cmdline").read_bytes().split(b"\0")
+            environment = (entry / "environ").read_bytes().split(b"\0")
+            state = (entry / "stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            continue
+        if state in "ZX" or b"serve" not in args or b"--help" in args:
+            continue
+        ident = next((marks[item] for item in environment if item in marks), None)
+        if ident:
+            found.setdefault(ident, []).append(int(entry.name))
+    return {ident: sorted(pids) for ident, pids in found.items()}
+
+
+def one_serve_per_provider(label):
+    """Exactly one Native serve per running Provider: the one the Daemon reports.
+
+    Fails with what was found otherwise. Returns {provider id: PID}.
+    """
+    expected = {p["id"]: [p["pid"]] for p in daemon_json("/api/state")["providers"] if p.get("lifecycle") == "running"}
+    found = native_serves()
+    assert expected and found == expected, f"{label}: Native serve processes {found}, the Daemon runs {expected}"
+    return {ident: pids[0] for ident, pids in found.items()}
+
+
 def supervisor_report(after=0.0):
     """supervisor.json once the supervisor has written it after `after`."""
 
