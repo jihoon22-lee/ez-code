@@ -210,3 +210,49 @@ func TestProjectWorkspaceAttachDetachPreservesFilesAndIdentity(t *testing.T) {
 		t.Fatal("detached the last workspace")
 	}
 }
+
+// A detached Workspace takes its sessions' generated surfaces with it, as an
+// unregistered Project does. No route reaches rows under a Workspace ID that
+// is no longer registered: the same folder attached again gets a new ID.
+func TestDetachingAWorkspaceRemovesItsGeneratedSurfaces(t *testing.T) {
+	root := t.TempDir()
+	main, linked := lifecycleWorktrees(t, root)
+	reg, _, err := openProjects(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.db.Close()
+	project, err := reg.register("main", main, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project, err = reg.attachWorkspace(project.ID, linked, false); err != nil || len(project.Workspaces) != 2 {
+		t.Fatalf("attach = %+v, %v", project, err)
+	}
+	kept, detached := project.Workspaces[0], project.Workspaces[1]
+	for i, owner := range [][2]string{{project.ID, kept.ID}, {project.ID, detached.ID}, {"other-project", detached.ID}} {
+		if _, err := reg.db.Exec(`INSERT INTO generated_surfaces(id,project,workspace,provider,native,epoch,message,call_id,created,document)
+VALUES(?,?,?,'provider','ses_owner','epoch','msg',?,0,'{}')`, fmt.Sprintf("surface-%d", i), owner[0], owner[1], fmt.Sprintf("call-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := reg.detachWorkspace(project.ID, detached.ID); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, err := reg.db.Query("SELECT id FROM generated_surfaces ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, id)
+	}
+	if want := []string{"surface-0", "surface-2"}; !slices.Equal(left, want) {
+		t.Fatalf("generated surfaces after the detach = %q, want %q", left, want)
+	}
+}

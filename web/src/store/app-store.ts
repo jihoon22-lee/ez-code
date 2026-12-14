@@ -102,6 +102,14 @@ export function deleteCachedSessionDetail(key: string) {
 
 keepsSessionState({ name: "session detail cache", drop: deleteCachedSessionDetail, sessions: () => sessionDetailCache.keys() });
 
+/** A slot of a Project's (workspace "") or a Workspace's panel changed. */
+export interface ScopedSurfaceEvent {
+  id: string;
+  scope: "workspace" | "project";
+  project: string;
+  workspace: string;
+}
+
 type StreamListeners = {
   textSnapshot: Set<(e: StreamSnapshotPayload) => void>;
   textDelta: Set<(e: StreamDeltaPayload) => void>;
@@ -109,6 +117,8 @@ type StreamListeners = {
   toolUpdate: Set<(e: LiveToolUpdate) => void>;
   detail: Set<(e: SessionDetailNotice) => void>;
   surface: Set<(e: { session: string; id: string }) => void>;
+  scopedSurface: Set<(e: ScopedSurfaceEvent) => void>;
+  surfaceForms: Set<() => void>;
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
   shared: Set<() => void>;
@@ -123,6 +133,8 @@ const listeners: StreamListeners = {
   toolUpdate: new Set(),
   detail: new Set(),
   surface: new Set(),
+  scopedSurface: new Set(),
+  surfaceForms: new Set(),
   workspaceChanged: new Set(),
   mcp: new Set(),
   shared: new Set(),
@@ -154,6 +166,16 @@ export const streamBus = {
   onSurface(fn: (e: { session: string; id: string }) => void) {
     listeners.surface.add(fn);
     return () => { listeners.surface.delete(fn); };
+  },
+  /** A slot of a Project's or Workspace's panel changed (global `scoped-surface` event, IDs only). */
+  onScopedSurface(fn: (e: ScopedSurfaceEvent) => void) {
+    listeners.scopedSurface.add(fn);
+    return () => { listeners.scopedSurface.delete(fn); };
+  },
+  /** A generated form started or stopped waiting in some session (global `surface-forms` event). */
+  onSurfaceForms(fn: () => void) {
+    listeners.surfaceForms.add(fn);
+    return () => { listeners.surfaceForms.delete(fn); };
   },
   onWorkspaceChanged(fn: (e: WorkspaceChangedEvent) => void) {
     listeners.workspaceChanged.add(fn);
@@ -734,6 +756,19 @@ function openStream() {
   on("surface", (data) => {
     if (data !== undefined) emit(listeners.surface, data as { session: string; id: string });
   });
+
+  // Which panel changed is in the frame; the panels are read whole (store/scoped-surfaces.ts).
+  on("scoped-surface", (data) => {
+    if (!record(data) || typeof data.project !== "string" || !data.project) return;
+    emit(listeners.scopedSurface, {
+      id: typeof data.id === "string" ? data.id : "",
+      scope: data.scope === "project" ? "project" : "workspace",
+      project: data.project,
+      workspace: typeof data.workspace === "string" ? data.workspace : "",
+    });
+  });
+
+  on("surface-forms", () => emit(listeners.surfaceForms, undefined));
 
   on("workspace-changed", (data) => {
     const event = data as WorkspaceChangedEvent | null | undefined;

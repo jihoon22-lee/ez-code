@@ -115,6 +115,11 @@ export function buildSurfaceAnswerBody(version: string, values: Record<string, s
   };
 }
 
+/** POST /api/surfaces/{id}/action: a button of a panel, pressed against the version shown, under one request ID. */
+export function buildSurfaceActionBody(action: string, version: string, request: string) {
+  return { action, version, request };
+}
+
 export function buildImportApplyBody(
   provider: string,
   epoch: string,

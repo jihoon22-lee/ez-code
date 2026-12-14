@@ -332,6 +332,18 @@ func (r *projectRegistry) detachWorkspace(id, workspaceID string) (Project, erro
 	if err = unlinkImportWorkspace(tx, workspaceID); err != nil {
 		return Project{}, err
 	}
+	// As unlink does for a whole Project: the rows of a Workspace that is no
+	// longer registered are reached by no route, and the folder attached
+	// again gets a new ID. The managed_worktrees row stays; a reclaim detaches
+	// its worktree and then records the row as archived.
+	if _, err = tx.Exec("DELETE FROM generated_surfaces WHERE project=? AND workspace=?", id, workspaceID); err != nil {
+		return Project{}, err
+	}
+	// The Workspace's panel goes with it; the Project's stays, whichever
+	// Workspace's session wrote it.
+	if _, err = tx.Exec("DELETE FROM scoped_surfaces WHERE project=? AND scope='workspace' AND workspace=?", id, workspaceID); err != nil {
+		return Project{}, err
+	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=? AND id=?", id, workspaceID); err != nil {
 		return Project{}, err
 	}
