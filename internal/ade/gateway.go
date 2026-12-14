@@ -494,7 +494,7 @@ func noteDaemonUnreachable(r *http.Request) {
 // gatewayAreas are the first words of the Daemon's browser API.
 var gatewayAreas = map[string]bool{"state": true, "events": true, "projects": true, "workspaces": true, "sessions": true,
 	"providers": true, "attention": true, "usage": true, "search": true, "diagnostics": true, "telemetry": true, "terminals": true,
-	"schedules": true, "shared": true}
+	"schedules": true, "shared": true, "boundary": true}
 
 func Gateway(ctx context.Context, dist string) error {
 	if err := prepareInstanceRoot(); err != nil {

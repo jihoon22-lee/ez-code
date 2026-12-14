@@ -38,6 +38,10 @@ type scopeNative struct {
 	bodies   []obj
 	messages map[string][]obj
 	forkTo   string
+	// saved are OpenCode's saved grants, listed at every location; deleted
+	// the IDs removed.
+	saved   []obj
+	deleted []string
 }
 
 func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +62,20 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/session/active" {
 		reply(obj{})
+		return
+	}
+	if r.URL.Path == "/api/permission/saved" && r.Method == http.MethodGet {
+		listed := []any{}
+		for _, grant := range n.saved {
+			listed = append(listed, copyOf(grant))
+		}
+		reply(listed)
+		return
+	}
+	if id, ok := strings.CutPrefix(r.URL.Path, "/api/permission/saved/"); ok && r.Method == http.MethodDelete {
+		n.deleted = append(n.deleted, id)
+		n.saved = slices.DeleteFunc(n.saved, func(grant obj) bool { return grant["id"] == id })
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if r.URL.Path == "/api/permission/request" {
@@ -649,6 +667,13 @@ func TestTheProviderShowsWhetherTheBoundaryIsApplied(t *testing.T) {
 		defer f.s.mu.Unlock()
 		caps := f.s.providerCapabilities(f.p)
 		return caps["projectScope"], caps["reasons"].(map[string]string)["projectScope"]
+	}
+	// Not before its saved grants were read (boundary_saved.go).
+	if got, reason := status(); got != "unverified" || reason == "" {
+		t.Fatalf("before the saved grants were read: %v %q", got, reason)
+	}
+	if err := f.s.readSavedGrants(context.Background(), f.p); err != nil {
+		t.Fatal(err)
 	}
 	if got, reason := status(); got != "applied" || reason != "" {
 		t.Fatalf("a verified pin: %v %q", got, reason)

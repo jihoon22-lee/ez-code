@@ -305,7 +305,11 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	c.cancel = cancel
 	c.done = make(chan struct{})
 	done := c.done
+	// The new process's saved grants are unknown until they are read
+	// (boundary_saved.go).
+	s.savedGrants.forget(p.ID)
 	s.publish(c, p, "running", "", Health{Process: true, API: true})
+	s.savedGrants.queue(p.ID)
 	go func() {
 		cause, code := "OpenCode가 예기치 않게 종료되었습니다.", "provider.ended"
 		if s.monitor(runCtx, p) {

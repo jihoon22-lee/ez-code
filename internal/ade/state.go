@@ -70,8 +70,11 @@ type State struct {
 	// its sessions (see project_scope.go). It has its own lock, taken last.
 	projectScope *projectScopeState
 	// transfers are the approvals of references from another Project
-	// (boundary_transfers.go). It has its own lock, taken last.
-	transfers transferStore
+	// (boundary_transfers.go), savedGrants what the Daemon found of saved
+	// grants that open the boundary (boundary_saved.go). Each has its own
+	// lock, taken last.
+	transfers   transferStore
+	savedGrants *savedGrantState
 
 	// Queue item ID -> when its session's model or agent was first seen
 	// missing from the catalog (see drainQueueItem).
@@ -165,6 +168,7 @@ func newState() *State {
 	s.lifetime = context.Background()
 	s.trust = &configTrust{}
 	s.projectScope = newProjectScopeState()
+	s.savedGrants = newSavedGrantState()
 	s.projectScope.changed = func(string) {
 		s.mu.Lock()
 		s.emit("", "providers", s.providerViews())
@@ -1116,6 +1120,11 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	case "session.permissions":
 		s.projectScopeEvent(p, id, rows(data["permissions"]))
 		return nil
+	case "permission.replied":
+		// Another client may have answered "always" (boundary_saved.go).
+		if p.boundary {
+			s.savedGrants.queue(p.ID)
+		}
 	case "shell.exited":
 		s.mu.Lock()
 		if current := s.providers[p.ID]; current == nil || current.epoch == p.epoch {

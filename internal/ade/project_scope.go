@@ -441,6 +441,9 @@ func (s *State) ensureProjectScope(ctx context.Context, p *Provider, row Session
 	if !projectScopeEnforced(p, row) {
 		return nil
 	}
+	if p.Management != "external" && s.savedGrants.status(p.ID) == "open" {
+		s.savedGrants.queue(p.ID) // removed before the turn where it can be
+	}
 	err := s.applyProjectScope(ctx, p, row, hint)
 	s.projectScope.record(row.Key, p.ID, err)
 	if err != nil {
@@ -540,6 +543,7 @@ func (s *State) projectScopeChangedLocked() {
 	s.projectScope.generation.Add(1)
 	s.projectScope.index(s.scopeRegistryLocked())
 	s.queueProjectScopeLocked(func(Session) bool { return true })
+	s.queueSavedGrantsLocked()
 }
 
 // queueProjectScopeLocked queues a background check of the sessions that
@@ -640,14 +644,19 @@ func (s *State) projectScopeTarget(key string) (*Provider, Session) {
 
 // projectScopeStatus is the Provider's projectScope capability: "applied"
 // when its binary is an official pinned one, whose behaviour the scope suite
-// verified, and no check of its sessions failed; "unverified" otherwise,
-// with the reason.
+// verified, its saved grants were read and open no other Project, and no
+// check of its sessions failed; "open" while a saved grant opens another
+// Project (boundary_saved.go); "unverified" otherwise. With the reason.
 func (s *State) projectScopeStatus(p *Provider) (string, string) {
 	switch {
 	case !p.boundary:
 		return "unverified", "Provider가 실행 중일 때 확인합니다."
 	case !p.upstream:
 		return "unverified", "공식 배포 파일로 확인한 OpenCode에서만 적용을 확인할 수 있습니다."
+	case s.savedGrants.status(p.ID) == "open":
+		return "open", "저장된 ‘항상 허용’이 다른 Project의 경로를 열어 두었습니다. Project 설정에서 취소할 수 있습니다."
+	case s.savedGrants.status(p.ID) == "unknown":
+		return "unverified", "저장된 ‘항상 허용’을 아직 확인하지 못했습니다."
 	case s.projectScope.failing(p.ID):
 		return "unverified", "일부 세션에 Project 경계 규칙을 적용하지 못했습니다. 그 세션에는 프롬프트를 보내지 않습니다."
 	}
