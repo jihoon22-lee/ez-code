@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -723,6 +724,83 @@ func TestAProviderRefreshThatDoesNotEndIsReported(t *testing.T) {
 	if recorder.Code != 200 || !strings.Contains(recorder.Body.String(), `"ok":true`) {
 		t.Fatalf("health %d %s", recorder.Code, recorder.Body)
 	}
+	free()
+	eventually(t, "the refresh that ended is still reported", func() bool { return len(liveness(t, s)) == 0 })
+}
+
+// A reconcile reads one workspace after another, each within the limit; a
+// Native slow to answer and many workspaces make the whole longer than the
+// limit. That refresh moves on and is no stall. One that stops on a
+// workspace is.
+func TestARefreshThatMovesOnFromWorkspaceToWorkspaceIsNoStall(t *testing.T) {
+	shortWorkLimits(t)
+	providerRefreshLimit = 300 * time.Millisecond
+	const workspaces, read = 10, 60 * time.Millisecond
+	var stuck atomic.Bool
+	var lists atomic.Int32
+	release := make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/session":
+			lists.Add(1)
+			if stuck.Load() {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+			} else {
+				time.Sleep(read)
+			}
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		case "/api/session/active":
+			_, _ = w.Write([]byte(`{"data":{}}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		}
+	}))
+	t.Cleanup(native.Close)
+	t.Cleanup(free)
+	s := newState()
+	root := t.TempDir()
+	for i := range workspaces {
+		dir := filepath.Join(root, fmt.Sprint(i))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		id := fmt.Sprintf("project-%d", i)
+		s.projects[id] = Project{ID: id, Directory: dir, Workspaces: []Workspace{{ID: fmt.Sprintf("workspace-%d", i), Directory: dir}}}
+	}
+	runWorkWatch(t, s)
+	p := &Provider{Config: Config{ID: "one", Protocol: "v2"}, client: native.Client(), address: native.URL, exited: make(chan struct{}), catalog: new(atomic.Pointer[nativeCatalog])}
+	queue := &refreshQueue{wake: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	refreshed := make(chan struct{})
+	go func() { defer close(refreshed); s.refreshNative(ctx, p, queue) }()
+	t.Cleanup(func() { cancel(); free(); <-refreshed })
+	stepsOpen := func() int {
+		s.work.mu.Lock()
+		defer s.work.mu.Unlock()
+		return len(s.work.open)
+	}
+	began := time.Now()
+	queue.add(nil, false, true)
+	eventually(t, "the reconcile did not read every workspace", func() bool { return lists.Load() == workspaces && stepsOpen() == 0 })
+	if took := time.Since(began); took <= providerRefreshLimit {
+		t.Fatalf("the reconcile took %s, not longer than the limit %s: the test shows nothing", took, providerRefreshLimit)
+	}
+	for _, e := range s.diag.recent(100) {
+		if e.Code == "daemon.stalled" {
+			t.Fatalf("a refresh that moved on from workspace to workspace was reported: %s", e.Message)
+		}
+	}
+	stuck.Store(true)
+	queue.add(nil, false, true)
+	eventually(t, "a refresh that stopped on a workspace was not reported", func() bool {
+		return slices.Equal(stalledNames(liveness(t, s)), []string{"provider one refresh"})
+	})
 	free()
 	eventually(t, "the refresh that ended is still reported", func() bool { return len(liveness(t, s)) == 0 })
 }

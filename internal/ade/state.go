@@ -515,7 +515,11 @@ func (s *State) cloneDirectory() string {
 	}
 	return s.registry.cloneRoot
 }
-func (s *State) reconcile(ctx context.Context, p *Provider) error {
+
+// reconcile reads every registered workspace from Native. step is the
+// refresh it is part of, if any (see workStep.moved); it moves on after each
+// workspace.
+func (s *State) reconcile(ctx context.Context, p *Provider, step *workStep) error {
 	s.mu.Lock()
 	projects := s.projectList()
 	s.mu.Unlock()
@@ -525,6 +529,7 @@ func (s *State) reconcile(ctx context.Context, p *Provider) error {
 			if err := s.reconcileProject(ctx, p.inWorkspace(project.ID, workspace)); err != nil && firstError == nil {
 				firstError = err
 			}
+			step.moved()
 		}
 	}
 	return firstError
@@ -882,7 +887,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 		resync := batch.resync || retry
 		if resync || batch.health && online && (!healthBefore.Stream || !healthBefore.API) {
 			connection := s.reconcileConnection(p)
-			err := s.reconcile(ctx, p)
+			err := s.reconcile(ctx, p, step)
 			if ctx.Err() != nil {
 				return
 			}
@@ -927,6 +932,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			}
 			for _, scope := range batch.scopes {
 				s.reconcileProject(ctx, scope)
+				step.moved()
 			}
 		}
 	}

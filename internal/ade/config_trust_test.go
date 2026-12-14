@@ -201,7 +201,7 @@ func TestAProviderThatReadsProjectConfigIsNotScopedToAnUntrustedProject(t *testi
 	ctx := context.Background()
 
 	// Everything the Daemon does by itself for a registered workspace.
-	if err := f.s.reconcile(ctx, f.reads); err != nil {
+	if err := f.s.reconcile(ctx, f.reads, nil); err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
 	if err := f.s.refreshScope(ctx, f.reads.inWorkspace(project.ID, ws), true); err != nil {
@@ -234,7 +234,7 @@ func TestAProviderThatReadsProjectConfigIsNotScopedToAnUntrustedProject(t *testi
 	// from the directory and is scoped to it as before ...
 	// (The double answers every request alike, so the reconcile itself
 	// fails; what counts is that it was sent.)
-	_ = f.s.reconcile(ctx, f.plain)
+	_ = f.s.reconcile(ctx, f.plain, nil)
 	if len(f.native.about(dir)) == 0 {
 		t.Fatal("the double did not see the request of a Provider that reads no project config")
 	}
@@ -246,7 +246,7 @@ func TestAProviderThatReadsProjectConfigIsNotScopedToAnUntrustedProject(t *testi
 	if patched.Code != 200 || !strings.Contains(patched.Body.String(), `"configTrusted":true`) {
 		t.Fatalf("accepting the config: %d %s", patched.Code, patched.Body)
 	}
-	_ = f.s.reconcile(ctx, f.reads)
+	_ = f.s.reconcile(ctx, f.reads, nil)
 	if len(f.native.about(dir)) == 0 {
 		t.Fatal("a trusted Project is still not asked about")
 	}

@@ -331,7 +331,7 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	s.mu.Unlock()
 	// Rehydrate persisted summaries before advertising readiness. An inaccessible
 	// workspace can be reconciled later without taking healthy workspaces down.
-	_ = s.reconcile(runCtx, p)
+	_ = s.reconcile(runCtx, p, nil)
 	if runCtx.Err() != nil {
 		return fail(p, "", "Provider 시작이 중단되었습니다.")
 	}

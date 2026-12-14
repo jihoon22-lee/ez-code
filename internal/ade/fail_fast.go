@@ -268,7 +268,9 @@ func (s *State) ipcHealth(w http.ResponseWriter, r *http.Request) {
 // counts as stopped (see workWatch). Each is far above what the step takes
 // when it is merely slow: every Native call in it gives up after 20 s, a
 // registry statement after 5 s, and a Provider that stops answering is
-// ended within minutes. They are variables so tests can shorten them.
+// ended within minutes. A refresh's limit holds for each workspace it reads
+// (see workStep.moved), not for all of them together. They are variables so
+// tests can shorten them.
 var (
 	providerEventLimit   = 5 * time.Minute
 	providerRefreshLimit = 10 * time.Minute
@@ -328,6 +330,21 @@ func (w *workWatch) begin(name string, limit time.Duration) *workStep {
 	w.open[step] = struct{}{}
 	w.mu.Unlock()
 	return step
+}
+
+// moved starts the step's time over: the work moved on, and what is left of
+// it has the whole limit again. A step made of parts that each end on their
+// own (a reconcile reads one workspace after another) moves on after each,
+// so that however many parts there are, only one that does not end is a
+// stall.
+func (step *workStep) moved() {
+	if step == nil {
+		return
+	}
+	w := step.watch
+	w.mu.Lock()
+	step.began, step.paused, step.told = watchNow(), w.paused.Load(), false
+	w.mu.Unlock()
 }
 
 // done ends the step; ending it again does nothing.
