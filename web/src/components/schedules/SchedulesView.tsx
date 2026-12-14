@@ -226,6 +226,7 @@ export function SchedulesView() {
           now={now}
           projects={projects}
           providers={online}
+          registered={providers}
           sessions={sessions}
           onSaved={() => void reload()}
         />

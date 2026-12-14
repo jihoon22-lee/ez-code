@@ -88,6 +88,15 @@ export function settleEdit(
 
 const GONE = " (지금 사용할 수 없음)";
 
+/**
+ * How the stored Provider of a schedule reads when it cannot be chosen now:
+ * by its name while the Daemon still lists it (stopped, failed), by its ID
+ * only once it is no longer registered.
+ */
+export function unavailableProviderLabel(id: string, registered: readonly Pick<Provider, "id" | "name">[]): string {
+  return (registered.find((p) => p.id === id)?.name || id) + GONE;
+}
+
 export function unavailableNotes(u: Unavailable): string[] {
   if (u.provider) return ["이 예약의 Provider가 지금 실행 중이 아닙니다. 그대로 저장하면 Provider·모델·에이전트 설정은 바뀌지 않습니다."];
   const notes: string[] = [];
@@ -106,6 +115,7 @@ export function ScheduleDialog({
   now,
   projects,
   providers,
+  registered,
   sessions,
   onSaved,
 }: {
@@ -121,6 +131,8 @@ export function ScheduleDialog({
   projects: Project[];
   /** Online Providers: only what the Daemon reports can be chosen. */
   providers: Provider[];
+  /** Every Provider the Daemon lists, running or not: the names of the ones that cannot be chosen now. */
+  registered: Provider[];
   sessions: Session[];
   onSaved: () => void;
 }) {
@@ -247,7 +259,7 @@ export function ScheduleDialog({
               </Field>
               <Field label="Provider">
                 <Select className="w-full" value={shown.provider} onChange={(e) => set({ provider: e.target.value })} disabled={busy}>
-                  {gone.provider && <option value={shown.provider}>{shown.provider + GONE}</option>}
+                  {gone.provider && <option value={shown.provider}>{unavailableProviderLabel(shown.provider, registered)}</option>}
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}

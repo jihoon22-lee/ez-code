@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { blankForm, formBody, formFromSchedule, formProblem, type Schedule, type ZoneSpec } from "../../lib/schedules";
 import type { Project, Provider, Session } from "../../lib/types";
-import { schedulableSessions, settleChoices, settleEdit, unavailableNotes } from "./ScheduleDialog";
+import { schedulableSessions, settleChoices, settleEdit, unavailableNotes, unavailableProviderLabel } from "./ScheduleDialog";
 import { SchedulesList, type SchedulesListProps } from "./SchedulesList";
 
 const SEOUL: ZoneSpec = { name: "Asia/Seoul", offset: 540 };
@@ -183,6 +183,13 @@ describe("the dialog's choices", () => {
       expect(unavailable).toEqual({ provider: false, model: false, agent: false });
       // Not even when the form happens to equal a stored schedule: only editing passes one.
       expect(settleEdit(stored(), [provider({})], [project]).shown.model).toBe("a/one");
+    });
+
+    it("names a stopped Provider by its name, and only an unregistered one by its ID", () => {
+      // What the Daemon lists, stopped Providers included; only running ones can be chosen.
+      const stopped = provider({ lifecycle: "stopped", health: { api: false } });
+      expect(unavailableProviderLabel("p", [other, stopped])).toBe("OpenCode (지금 사용할 수 없음)");
+      expect(unavailableProviderLabel("gone", [other, stopped])).toBe("gone (지금 사용할 수 없음)");
     });
 
     it("words the notice by what is unavailable", () => {
