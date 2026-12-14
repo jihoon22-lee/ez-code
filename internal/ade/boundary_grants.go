@@ -33,6 +33,11 @@ import (
 // boundaryGrantLimit is how many grants a root session may hold.
 const boundaryGrantLimit = 64
 
+// boundaryGrantStored is set by the package's tests to change the registry
+// between the check of a new grant and its use. It is nil in a running
+// Daemon.
+var boundaryGrantStored func()
+
 var (
 	errBoundaryGrantLimit = errors.New("이 세션에서 허용한 경계가 너무 많습니다. 경계 허용 목록에서 필요 없는 항목을 취소한 뒤 다시 시도하세요.")
 	errBoundaryGrant      = errors.New("이 세션에 허용을 적용하지 못해 요청에 답하지 않았습니다. 요청은 그대로 남아 있습니다.")
@@ -130,8 +135,9 @@ func (st *projectScopeState) index(registry []scopeProject) {
 	}
 	st.mu.Lock()
 	st.owners = index
+	st.revalidateLocked()
 	st.mu.Unlock()
-	st.revalidate()
+	st.generation.Add(1)
 }
 
 // ownerOf is the Project of the nearest registered folder at or above
@@ -260,13 +266,17 @@ func (st *projectScopeState) grantProblemLocked(pattern, project, target string)
 // given for or another Project's Workspace lies inside it.
 func (st *projectScopeState) revalidate() {
 	st.mu.Lock()
+	st.revalidateLocked()
+	st.mu.Unlock()
+	st.generation.Add(1)
+}
+
+func (st *projectScopeState) revalidateLocked() {
 	for _, grants := range st.grants {
 		for i := range grants {
 			grants[i].Invalid = st.grantProblemLocked(grants[i].Pattern, grants[i].Project, grants[i].Target)
 		}
 	}
-	st.mu.Unlock()
-	st.generation.Add(1)
 }
 
 // grantBoundary answers "이 세션에서 허용" for request, asked by the session
@@ -298,9 +308,26 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 	if err := s.storeBoundaryGrants(ctx, added); err != nil {
 		return errBoundaryGrant
 	}
+	if boundaryGrantStored != nil {
+		boundaryGrantStored()
+	}
+	// Decided again under the lock that applies the grants, against the
+	// registry as it is now: it may have changed since the check above, and
+	// a change made after this sees them (revalidate).
 	st.mu.Lock()
-	st.grants[root] = append(st.grants[root], added...)
+	void := false
+	for i := range added {
+		added[i].Invalid = st.grantProblemLocked(added[i].Pattern, added[i].Project, added[i].Target)
+		void = void || added[i].Invalid != ""
+	}
+	if !void {
+		st.grants[root] = append(st.grants[root], added...)
+	}
 	st.mu.Unlock()
+	if void {
+		_ = s.dropBoundaryGrants(context.WithoutCancel(ctx), root, added)
+		return errBoundaryGrant
+	}
 	st.generation.Add(1)
 	err := s.ensureProjectScope(ctx, p, row, nil)
 	rootScoped, rootRow := s.projectScopeTarget(root)

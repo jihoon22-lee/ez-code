@@ -189,3 +189,55 @@ func TestAGrantThatNoLongerHoldsIsVoidWhenTheLedgerIsRead(t *testing.T) {
 		t.Fatalf("the ledger: %v", grants)
 	}
 }
+
+// The registry can change between the check of a new grant and the moment
+// it is applied: a Project registered inside the granted folder, or the
+// granted Project unregistered. The grant is decided again under the lock
+// that applies it, and refused.
+func TestARegistryChangeWhileAGrantIsMadeIsNotMissed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(f *scopeFixture)
+	}{
+		{"a Project registered inside the granted folder", func(f *scopeFixture) {
+			inner := filepath.Join(f.b1, "vendor", "c")
+			if err := os.MkdirAll(inner, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f.s.mu.Lock()
+			f.s.projects["c"] = Project{ID: "c", Name: "C", Directory: inner, Workspaces: []Workspace{{ID: "c1", Directory: inner}}}
+			f.s.projectsChanged()
+			f.s.mu.Unlock()
+		}},
+		{"the granted Project unregistered", func(f *scopeFixture) {
+			f.s.mu.Lock()
+			delete(f.s.projects, "b")
+			f.s.projectsChanged()
+			f.s.mu.Unlock()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScopeFixture(t)
+			pattern := f.b1 + "/*"
+			entry := f.ask("per_1", "ses_1", "external_directory", []string{pattern}, []string{pattern})
+			boundaryGrantStored = func() { tc.change(f) }
+			t.Cleanup(func() { boundaryGrantStored = nil })
+			w := f.answer(entry, "session")
+			boundaryGrantStored = nil
+			if got := f.s.projectScope.patterns(f.row.Key); len(got) != 0 {
+				t.Fatalf("applied after the change: %v (answer %d %s)", got, w.Code, w.Body)
+			}
+			if w.Code == http.StatusNoContent || len(f.replies()) != 0 {
+				t.Fatalf("the request was answered: %d, replies %v", w.Code, f.replies())
+			}
+			for _, rule := range scopeViewOf(rows(f.native.session("ses_1")["permissions"])) {
+				if rule.Resource == pattern && rule.Effect == "allow" {
+					t.Fatalf("the session holds the grant: %v", rule)
+				}
+			}
+			if ledger := f.ledger(); len(ledger) != 0 {
+				t.Fatalf("the ledger keeps it: %v", ledger)
+			}
+		})
+	}
+}
