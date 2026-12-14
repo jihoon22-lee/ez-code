@@ -90,6 +90,7 @@ type State struct {
 	dirtyExecutions map[string]bool
 	controls        map[string]*providerControl
 	providerFileMu  sync.Mutex
+	carryMu         sync.Mutex // one change of the carriers at a time (keepCarriers)
 	extensions      extensionRuntime
 	background      sync.WaitGroup
 	cacheDirty      map[string]bool

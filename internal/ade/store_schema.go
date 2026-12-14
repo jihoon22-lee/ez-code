@@ -398,21 +398,15 @@ func applyProjectConfigCarry(db *sql.DB, providers string) error {
 }
 
 // keepProjectConfigCarriers drops from config_trust_carriers the Providers
-// that no longer read project config and the ones that are gone, and returns
-// the rest. It adds none: one switched back on, or registered under the ID
-// of one that was, reads the config for the first time.
-func (r *projectRegistry) keepProjectConfigCarriers(configs []Config) (map[string]bool, error) {
+// keep does not name (keepCarriers) and returns the rest. It adds none: one
+// switched back on, or registered under the ID of one that was, reads the
+// config for the first time.
+func (r *projectRegistry) keepProjectConfigCarriers(keep func(provider string) bool) (map[string]bool, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	reading := map[string]bool{}
-	for _, cfg := range configs {
-		if cfg.ID != "" && useProjectConfig(cfg) {
-			reading[cfg.ID] = true
-		}
-	}
 	rows, err := tx.Query("SELECT provider FROM config_trust_carriers")
 	if err != nil {
 		return nil, err
@@ -425,7 +419,7 @@ func (r *projectRegistry) keepProjectConfigCarriers(configs []Config) (map[strin
 			rows.Close()
 			return nil, err
 		}
-		if reading[id] {
+		if keep(id) {
 			carriers[id] = true
 		} else {
 			gone = append(gone, id)

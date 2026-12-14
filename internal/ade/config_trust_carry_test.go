@@ -11,7 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // writeProvidersAt writes the providers.json of the instance root.
@@ -145,5 +148,134 @@ func TestCarriedTrustCoversNoProviderWhenTheListCannotBeRead(t *testing.T) {
 	}
 	if err := askedThrough(t, f, f.reads, project); !errors.Is(err, errConfigCarried) {
 		t.Fatalf("a Provider of a list that could not be read: %v", err)
+	}
+}
+
+// Two changes of the Provider configs at once leave in memory the carriers
+// the registry records: one waits for the other, and neither puts back a
+// carrier the other dropped.
+func TestTwoChangesOfTheProvidersAtOnceKeepOneSetOfCarriers(t *testing.T) {
+	root := t.TempDir()
+	earlierRegistry(t, root, map[string]bool{"old": true})
+	writeProvidersAt(t, root, Config{ID: "reads", Protocol: "v2"})
+	f := newTrustFixtureOn(t, root)
+	if err := f.s.keepCarriers([]Config{f.reads.Config, f.plain.Config}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.s.trust.carrier("reads") {
+		t.Fatal("reads is no carrier at the start")
+	}
+	off := false
+	readsOff := f.reads.Config
+	readsOff.EnableProjectConfig = &off
+	// The first change stops between its steps until released; the other
+	// goes on.
+	paused, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	betweenCarrierSteps = func() {
+		if calls.Add(1) == 1 {
+			close(paused)
+			<-release
+		}
+	}
+	t.Cleanup(func() { betweenCarrierSteps = nil })
+	var changes sync.WaitGroup
+	var renamed, switched error
+	changes.Add(2)
+	go func() {
+		defer changes.Done()
+		renamed = f.s.keepCarriers([]Config{f.reads.Config, f.plain.Config})
+	}()
+	<-paused
+	done := make(chan struct{})
+	go func() {
+		defer changes.Done()
+		defer close(done)
+		switched = f.s.keepCarriers([]Config{readsOff, f.plain.Config})
+	}()
+	// The second change runs to its end, or waits for the first.
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	}
+	close(release)
+	changes.Wait()
+	if renamed != nil || switched != nil {
+		t.Fatal(renamed, switched)
+	}
+	if got := recordedCarriers(t, f); len(got) != 0 || f.s.trust.carrier("reads") {
+		t.Fatalf("project config switched off during another change: recorded %v, reads in memory %v", got, f.s.trust.carrier("reads"))
+	}
+}
+
+// A change of the Provider configs that the registry fails to record still
+// drops in memory the carriers it drops, and none comes back with a later
+// change, recorded or not.
+func TestCarriersOnlyNarrowWhenTheRegistryFailsToRecordThem(t *testing.T) {
+	root := t.TempDir()
+	earlierRegistry(t, root, map[string]bool{"old": true})
+	writeProvidersAt(t, root, Config{ID: "reads", Protocol: "v2"}, Config{ID: "also", Protocol: "v2"})
+	f := newTrustFixtureOn(t, root)
+	also, late := Config{ID: "also", Protocol: "v2"}, Config{ID: "late", Protocol: "v2"}
+	off := false
+	readsOff := f.reads.Config
+	readsOff.EnableProjectConfig = &off
+	carriers := func() []string {
+		found := []string{}
+		for _, id := range []string{"also", "late", "reads"} {
+			if f.s.trust.carrier(id) {
+				found = append(found, id)
+			}
+		}
+		return found
+	}
+	f.s.keepCarriersNoting([]Config{f.reads.Config, also})
+	if got := carriers(); !slices.Equal(got, []string{"also", "reads"}) {
+		t.Fatalf("at the start: %v", got)
+	}
+	exec := func(stmt string) {
+		t.Helper()
+		if _, err := f.s.registry.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TRIGGER carriers_kept BEFORE DELETE ON config_trust_carriers BEGIN SELECT RAISE(ABORT, 'not recorded'); END`)
+	f.s.keepCarriersNoting([]Config{readsOff, also, late})
+	if got := carriers(); !slices.Equal(got, []string{"also"}) {
+		t.Fatalf("project config switched off, not recorded: %v", got)
+	}
+	f.s.keepCarriersNoting([]Config{f.reads.Config, also, late})
+	if got := carriers(); !slices.Equal(got, []string{"also"}) {
+		t.Fatalf("switched on again, not recorded: %v", got)
+	}
+	exec(`DROP TRIGGER carriers_kept`)
+	f.s.keepCarriersNoting([]Config{f.reads.Config, also, late})
+	if got, recorded := carriers(), recordedCarriers(t, f); !slices.Equal(got, []string{"also"}) || !slices.Equal(recorded, []string{"also"}) {
+		t.Fatalf("recorded again: %v in memory, %v recorded", got, recorded)
+	}
+}
+
+// A start that cannot read the carriers the registry records leaves none,
+// and a later change does not bring them back.
+func TestNoProviderCarriesTheTrustWhenTheStartCannotReadTheCarriers(t *testing.T) {
+	root := t.TempDir()
+	earlierRegistry(t, root, map[string]bool{"old": true})
+	writeProvidersAt(t, root, Config{ID: "reads", Protocol: "v2"})
+	f := newTrustFixtureOn(t, root)
+	exec := func(stmt string) {
+		t.Helper()
+		if _, err := f.s.registry.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("ALTER TABLE config_trust_carriers RENAME TO config_trust_carriers_away")
+	f.s.keepCarriersNoting([]Config{f.reads.Config, f.plain.Config})
+	if f.s.trust.carrier("reads") {
+		t.Fatal("a carrier the start could not read")
+	}
+	exec("ALTER TABLE config_trust_carriers_away RENAME TO config_trust_carriers")
+	f.s.keepCarriersNoting([]Config{f.reads.Config, f.plain.Config})
+	if f.s.trust.carrier("reads") {
+		t.Fatal("a carrier the start could not read, after the next change")
 	}
 }

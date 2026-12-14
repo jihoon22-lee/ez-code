@@ -97,6 +97,24 @@ func (t *configTrust) carrier(provider string) bool {
 	return t.carriers[provider]
 }
 
+// narrow drops the carriers reading does not name and returns the rest.
+// Before the first carry there are none to narrow: loaded is false.
+func (t *configTrust) narrow(reading map[string]bool) (kept map[string]bool, loaded bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.carriers == nil {
+		return nil, false
+	}
+	kept = map[string]bool{}
+	for id := range t.carriers {
+		if reading[id] {
+			kept[id] = true
+		}
+	}
+	t.carriers = kept
+	return kept, true
+}
+
 // follow replaces the folders with the workspaces of the registered
 // Projects.
 func (t *configTrust) follow(projects map[string]Project) {
@@ -508,32 +526,56 @@ func (s *State) forgetLeft(ctx context.Context) {
 	}
 }
 
-// keepCarriers is called, without State.mu, with the Provider configs
-// whenever they are read or written (keepProjectConfigCarriers).
+// betweenCarrierSteps is set by the package's tests, which hold one change
+// of the carriers between its two steps.
+var betweenCarrierSteps func()
+
+// keepCarriers keeps the Providers a carried trust covers in step with the
+// Provider configs: the ones of configs that read project config, of those
+// the registry took (applyProjectConfigCarry). It is called without State.mu
+// when the Daemon starts and, under providerFileMu, whenever providers.json
+// is written, so the changes apply in the order the file had them.
+//
+// The first call takes the set the registry records, none when the registry
+// cannot say. Every later one narrows the set in memory and then has the
+// registry drop what memory no longer holds, both under carryMu: the set
+// never widens, and a narrowing the registry failed to record is recorded
+// with the next change.
 func (s *State) keepCarriers(configs []Config) error {
-	carriers, err := s.registry.keepProjectConfigCarriers(configs)
-	if err != nil {
-		return err
+	reading := map[string]bool{}
+	for _, cfg := range configs {
+		if cfg.ID != "" && useProjectConfig(cfg) {
+			reading[cfg.ID] = true
+		}
 	}
-	s.trust.carry(carriers)
-	return nil
+	s.carryMu.Lock()
+	defer s.carryMu.Unlock()
+	kept, loaded := s.trust.narrow(reading)
+	if betweenCarrierSteps != nil {
+		betweenCarrierSteps()
+	}
+	carriers, err := s.registry.keepProjectConfigCarriers(func(id string) bool {
+		if loaded {
+			return kept[id]
+		}
+		return reading[id]
+	})
+	if !loaded {
+		if err != nil {
+			carriers = map[string]bool{}
+		}
+		s.trust.carry(carriers)
+	}
+	return err
 }
 
-// keepCarriersNoting is keepCarriers for a change of the Provider configs.
-// What the registry could not record is noted, and a Provider that no longer
-// reads project config stops being a carrier here all the same.
+// keepCarriersNoting is keepCarriers for the Daemon, which notes what the
+// registry could not record.
 func (s *State) keepCarriersNoting(configs []Config) {
 	if s.registry == nil {
 		return
 	}
 	if err := s.keepCarriers(configs); err != nil {
-		kept := map[string]bool{}
-		for _, cfg := range configs {
-			if useProjectConfig(cfg) && s.trust.carrier(cfg.ID) {
-				kept[cfg.ID] = true
-			}
-		}
-		s.trust.carry(kept)
 		s.note("warn", "provider.trust", diagEvent{Message: "Provider의 저장소 설정 신뢰 범위를 저장하지 못했습니다."})
 	}
 }
