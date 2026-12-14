@@ -40,6 +40,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -393,6 +394,43 @@ def held_sessions(cases):
     return held
 
 
+def failed_import(cases):
+    """An import with the answer whose folder does not get registered.
+
+    The import names its own folder and carries the answer for it. Here the
+    folder lies inside a plain folder registered without the answer, whose
+    config runs commands when OpenCode loads either, so the registration
+    fails as an overlap. Before it the Provider was asked for the session by
+    its ID, which reads no folder.
+    """
+    for case in cases:
+        label = "outer-" + case["version"]
+        outer = repository(label)
+        # Not a Git checkout: a folder inside it overlaps it.
+        shutil.rmtree(outer / ".git")
+        project = api("/api/projects", {"directory": str(outer)})
+        assert project["configTrusted"] is False, project
+        inner = outer / "inner"
+        inner.mkdir()
+        status, body = native(case["ident"], "POST", "/api/session", {
+            "title": "Imported", "agent": "build", "model": {"id": "local", "providerID": "fixture"},
+            "location": {"directory": str(inner)}})
+        assert status == 200, (status, body[:300])
+        native_id = json.loads(body)["data"]["id"]
+        epoch = api("/api/import?provider=" + quote(case["ident"], safe=""))["epoch"]
+        status, code, sentence = refused("/api/import", {"provider": case["ident"], "epoch": epoch, "trust": True,
+                                                         "items": [{"native": native_id, "directory": str(inner)}]})
+        assert (status, code) == (409, None) and project["directory"] in sentence, (status, code, sentence)
+        assert not any(p["directory"] == str(inner) for p in J.state()["projects"])
+        held = loaded(case["ident"])
+        assert str(inner) not in held and str(outer) not in held, held
+        nothing_ran([{"version": label}], 8, "after an import with the answer for a folder inside it failed to register")
+        status, body = daemon_request(f"/api/projects/{project['id']}", method="DELETE")
+        assert 200 <= status < 300, (status, body)
+    print("config trust: an import with the answer for a folder inside a Project without it: the session was read by its ID, "
+          "the registration failed, the Provider held nothing of either folder and nothing ran", flush=True)
+
+
 def session(case):
     return {"provider": case["ident"], "project": case["project"]["id"], "workspace": case["project"]["workspaces"][0]["id"],
             "model": "fixture/local", "agent": "build", "title": f"Trust {case['version']}"}
@@ -461,6 +499,7 @@ def main():
             nothing_ran(cases, 6, "after its extensions and a skill were asked for")
             print("config trust: registered without the answer, refreshed for a full cycle, session refused, extensions and a skill asked for: "
                   "nothing ran; the file tree and Git answered", flush=True)
+            failed_import(cases)
 
             # A Provider that is started again, and a Daemon that is.
             for case in cases:

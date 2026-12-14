@@ -31,6 +31,8 @@ type trustNative struct {
 	stuck string
 	// on, when set, is told of each request before it is answered.
 	on func(r *http.Request)
+	// answers holds the answer to a GET of some paths.
+	answers map[string]string
 }
 
 func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -62,9 +64,13 @@ func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	loaded, own := n.loaded, n.own
+	loaded, own, answer := n.loaded, n.own, n.answers[r.URL.Path]
 	n.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodGet && answer != "" {
+		_, _ = w.Write([]byte(answer))
+		return
+	}
 	if r.URL.Path == "/api/location" {
 		_ = json.NewEncoder(w).Encode(obj{"directory": own})
 		return
