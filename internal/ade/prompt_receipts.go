@@ -400,6 +400,7 @@ func (s *State) markSubmittingLocked(key string) uint64 {
 		s.submitTurns = map[string]uint64{}
 	}
 	s.submitTurns[key] = s.submitTurn
+	s.a2aObserveLocked(key, time.Now().UnixMilli())
 	return s.submitTurn
 }
 

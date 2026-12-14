@@ -152,6 +152,10 @@ type State struct {
 	startedAt int64
 	// a2a serves the experimental read-only A2A endpoint (see a2a.go).
 	a2a *a2aService
+	// a2aMarks holds when each session's A2A task state last changed (see
+	// a2aMark); a2aDirty names the marks the Provider cache has yet to store.
+	a2aMarks map[string]a2aMark
+	a2aDirty map[string]bool
 }
 
 func newState() *State {
@@ -165,6 +169,7 @@ func newState() *State {
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
 	s.a2a = newA2AService()
+	s.a2aMarks, s.a2aDirty = map[string]a2aMark{}, map[string]bool{}
 	return s
 }
 func (s *State) projectLock(id string) *orderedRWMutex[projectLifeLock] {
@@ -237,6 +242,7 @@ func (s *State) emit(key, kind string, data any) {
 		}
 		s.broker.publish(entry, currentEpoch)
 	}
+	s.a2aObserveEvent(key, kind, data)
 }
 
 var nativeErrorName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{0,63}$`)
@@ -1271,6 +1277,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		s.sessions[key] = row
 		s.emit("", "session", row)
 		s.observeChild(p, row, "sse."+typ, time.Now().UnixMilli())
+	} else if status != "" {
+		// The status stays, but a prompt that was being sent no longer is.
+		s.a2aObserveLocked(key, time.Now().UnixMilli())
 	}
 	// Send only selected session detail notices; canonical history comes from native REST.
 	if strings.HasPrefix(typ, "message.") || strings.HasPrefix(typ, "session.") {
