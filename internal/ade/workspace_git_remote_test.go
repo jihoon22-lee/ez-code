@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -571,6 +572,106 @@ func TestRemoteCommandsAreRefusedWhereTheRepositoryNamesTheCommandTheRemoteRuns(
 	}
 	if local, remote := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"), fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main"); local != remote {
 		t.Fatalf("push did not arrive: %s != %s", local, remote)
+	}
+}
+
+// plainGit runs Git in dir as remoteGitEnv sets it up but without the
+// overrides: what the repository's configuration makes Git do.
+func plainGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	env, err := remoteGitEnv(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/usr/bin/git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "GIT_CONFIG_") }), gitIdentity...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+// A pull is a fast-forward or nothing: pull.rebase gives way to --ff-only,
+// so no rebase starts and neither editor the repository names runs.
+func TestPullOpensNoEditorTheRepositoryNames(t *testing.T) {
+	f := newRemoteFixture(t)
+	f.upstreamCommit(t, "two\n")
+	fixtureGit(t, f.work, "config", "pull.rebase", "interactive")
+	fixtureGit(t, f.work, "config", "sequence.editor", writeScript(t, filepath.Join(f.home, "bin", "sequence-editor"), ": > "+f.mark("sequence-editor")+"\n"))
+	fixtureGit(t, f.work, "config", "core.editor", writeScript(t, filepath.Join(f.home, "bin", "core-editor"), ": > "+f.mark("core-editor")+"\n"))
+	makeGitFile(t, f.work, "local.txt", "local\n")
+	fixtureGit(t, f.work, "add", "local.txt")
+	fixtureGit(t, f.work, "commit", "-qm", "local")
+	head := fixtureGitOutput(t, f.work, "rev-parse", "HEAD")
+	if w := f.remote(t, "pull"); w.Code != http.StatusConflict {
+		t.Fatalf("pull of diverged histories = %d %s", w.Code, w.Body)
+	}
+	if got := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"); got != head || len(f.marked(t)) != 0 {
+		t.Fatalf("pull of diverged histories moved HEAD to %s or ran an editor: %v", got, f.marked(t))
+	}
+	// Left to the configuration, the same pull starts the rebase and its
+	// editor: the harness can see one run.
+	plainGit(t, f.work, "pull")
+	if got := f.marked(t); !slices.Contains(got, "sequence-editor") {
+		t.Fatalf("plain Git did not run the repository's sequence editor (ran: %v)", got)
+	}
+	for _, name := range f.marked(t) {
+		if err := os.Remove(f.mark(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := f.upstreamCommit(t, "three\n")
+	fixtureGit(t, f.work, "reset", "-q", "--hard", "HEAD~1")
+	if w := f.remote(t, "pull"); w.Code != http.StatusOK {
+		t.Fatalf("fast-forward pull = %d %s", w.Code, w.Body)
+	}
+	if got := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"); got != want || len(f.marked(t)) != 0 {
+		t.Fatalf("fast-forward pull reached %s, editors ran: %v", got, f.marked(t))
+	}
+}
+
+// A push does not enter a submodule, whatever the repository asks: there it
+// would follow the submodule's own remote settings, which nothing here
+// refuses, and pass over its pre-push hook without a word.
+func TestPushDoesNotEnterASubmoduleWhateverTheRepositoryAsks(t *testing.T) {
+	f := newRemoteFixture(t)
+	source, subBare := t.TempDir(), filepath.Join(t.TempDir(), "sub.git")
+	fixtureGit(t, source, "init", "-q", "-b", "main", "--template=")
+	makeGitFile(t, source, "s.txt", "one\n")
+	fixtureGit(t, source, "add", "s.txt")
+	fixtureGit(t, source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "one")
+	fixtureGit(t, source, "init", "-q", "--bare", "-b", "main", "--template=", subBare)
+	fixtureGit(t, source, "push", "-q", subBare, "main")
+	fixtureGit(t, f.work, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subBare, "sub")
+	sub := filepath.Join(f.work, "sub")
+	fixtureGit(t, sub, "remote", "set-url", "origin", "ssh://localhost"+subBare)
+	fixtureGit(t, f.work, "commit", "-qm", "sub")
+	if w := f.remote(t, "push"); w.Code != http.StatusOK {
+		t.Fatalf("push = %d %s", w.Code, w.Body)
+	}
+	makeGitFile(t, sub, "s.txt", "two\n")
+	fixtureGit(t, sub, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qam", "two")
+	fixtureGit(t, f.work, "commit", "-qam", "sub two")
+	fixtureGit(t, f.work, "config", "push.recurseSubmodules", "on-demand")
+	fixtureGit(t, sub, "config", "remote.origin.receivepack", "touch "+f.mark("submodule-receivepack")+"; git-receive-pack")
+	before := fixtureGitOutput(t, subBare, "rev-parse", "refs/heads/main")
+	if w := f.remote(t, "push"); w.Code != http.StatusOK {
+		t.Fatalf("push = %d %s", w.Code, w.Body)
+	}
+	if got := f.marked(t); len(got) != 0 || fixtureGitOutput(t, subBare, "rev-parse", "refs/heads/main") != before {
+		t.Fatalf("the push entered the submodule (ran: %v)", got)
+	}
+	if local, remote := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"), fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main"); local != remote {
+		t.Fatalf("push did not arrive: %s != %s", local, remote)
+	}
+	// Left to the configuration, Git pushes the submodule first, for commits
+	// it has not pushed yet.
+	makeGitFile(t, sub, "s.txt", "three\n")
+	fixtureGit(t, sub, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qam", "three")
+	fixtureGit(t, f.work, "commit", "-qam", "sub three")
+	plainGit(t, f.work, "push")
+	if got := f.marked(t); !slices.Contains(got, "submodule-receivepack") {
+		t.Fatalf("plain Git did not push the submodule (ran: %v)", got)
 	}
 }
 
