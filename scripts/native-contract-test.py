@@ -49,10 +49,17 @@ UNVERIFIED = "이 OpenCode 버전에서는 확인되지 않았습니다."
 
 
 def scratch_env():
+    """An environment whose home, caches and temporary files are inside the instance root.
+
+    TMPDIR too: the binary's runtime unpacks its native libraries there,
+    into /tmp when it is unset.
+    """
     home = ROOT / "contract-home"
     home.mkdir(mode=0o700, exist_ok=True)
+    (home / "tmp").mkdir(mode=0o700, exist_ok=True)
     return {"HOME": str(home), "PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": str(home / "config"),
-            "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state")}
+            "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
+            "TMPDIR": str(home / "tmp")}
 
 
 def binary_version(binary):

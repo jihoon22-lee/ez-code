@@ -112,10 +112,13 @@ def configure(port):
         assert not path.exists(), "external mode starts from a root without providers.json"
         owned = ROOT / "owned"
         owned.mkdir(mode=0o700)
+        # The binary's runtime unpacks its native libraries into TMPDIR, and
+        # into the shared /tmp when it is unset.
+        (owned / "tmp").mkdir(mode=0o700)
         for binary in EXTERNAL:
             version = subprocess.check_output(
                 [binary, "--version"], text=True, timeout=30, cwd=ROOT,
-                env={"HOME": str(owned), "PATH": "/usr/bin:/bin"},
+                env={"HOME": str(owned), "PATH": "/usr/bin:/bin", "TMPDIR": str(owned / "tmp")},
             ).strip().removeprefix("opencode v").removeprefix("v")
             ident = "operator-" + version.replace(".", "-")
             config = owned / f"{ident}.json"
