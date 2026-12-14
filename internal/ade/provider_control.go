@@ -497,8 +497,11 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	for _, project := range projects {
 		for _, ws := range project.Workspaces {
 			scope := p.inWorkspace(project.ID, ws)
-			if scope.configUntrusted() {
-				// Nothing of this Provider runs there (see configTrust).
+			if err := scope.untrusted(); err != nil {
+				// Nothing of this Provider runs there (see configTrust),
+				// unless the Project had the answer before one above it
+				// was registered without it.
+				unknown = unknown || heldAbove(err)
 				continue
 			}
 			status, err := scope.activity(ctx)

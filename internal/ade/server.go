@@ -345,6 +345,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = json.Unmarshal(b, &configs); err != nil {
 		return err
 	}
+	s.keepCarriersNoting(configs)
 	if err = s.initProviders(ctx, configs, demoDir, model); err != nil {
 		return err
 	}
@@ -681,8 +682,8 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 	// reason: a prompt that was taken first and refused at delivery would
 	// leave a receipt nobody can settle. Reads go on; each is refused where
 	// it would name the folder.
-	if r.Method != http.MethodGet && scoped.configUntrusted() {
-		nativeError(w, errConfigUntrusted)
+	if err := scoped.untrusted(); r.Method != http.MethodGet && err != nil {
+		nativeError(w, err)
 		return row, nil
 	}
 	return row, scoped
@@ -781,8 +782,8 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 		return "", false, refuse(409, "프로젝트 폴더를 찾을 수 없습니다.")
 	}
 	p = p.inWorkspace(project.ID, workspace)
-	if p.configUntrusted() {
-		return "", false, errConfigUntrusted
+	if err := p.untrusted(); err != nil {
+		return "", false, err
 	}
 	reviewID := ""
 	if in.ReviewSource != "" {
@@ -995,7 +996,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 func nativeError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errConfigUntrusted) {
 		// Refused by the Daemon; Native was not asked.
-		refuseWithCode(w, codeProjectUntrusted, errConfigUntrusted.Error(), http.StatusConflict)
+		refuseWithCode(w, codeProjectUntrusted, trustSentence(err), http.StatusConflict)
 		return
 	}
 	log.Printf("native API: %v", err)

@@ -347,8 +347,8 @@ func (s *State) workspaceExtensions(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if chosen.configUntrusted() {
-		nativeError(w, errConfigUntrusted)
+	if err := chosen.untrusted(); err != nil {
+		nativeError(w, err)
 		return
 	}
 	writeJSON(w, s.extensionEnvelope(chosen.Config, chosen.epoch, queryProviderExtensions(r.Context(), chosen, ws.Directory)))

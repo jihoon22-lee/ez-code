@@ -90,6 +90,7 @@ type State struct {
 	dirtyExecutions map[string]bool
 	controls        map[string]*providerControl
 	providerFileMu  sync.Mutex
+	carryMu         sync.Mutex // one change of the carriers at a time (keepCarriers)
 	extensions      extensionRuntime
 	background      sync.WaitGroup
 	cacheDirty      map[string]bool
@@ -329,6 +330,7 @@ func (s *State) providerViews() []obj {
 			"allowEnv":            cfg.AllowEnv,
 			"inheritPath":         cfg.InheritPath == nil || *cfg.InheritPath,
 			"enableProjectConfig": useProjectConfig(cfg),
+			"configTrustCarrier":  useProjectConfig(cfg) && s.trust.carrier(k),
 			"defaultModel":        choices.defaultModel,
 			"modelSpeeds":         choices.speeds,
 			"capabilities":        p.nativeCapabilities(),
@@ -510,6 +512,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		s.sessions[key] = next
 		s.emit("", "session", next)
 	}
+	s.trust.place(key, next.Workspace)
 	s.observeExecutionSummary(p, next)
 }
 func (s *State) cloneDirectory() string {
@@ -716,6 +719,7 @@ func (s *State) removeSession(key string) {
 	delete(s.executions, key)
 	s.dirtyExecutions[key] = true
 	delete(s.sessions, key)
+	s.trust.place(key, "")
 	delete(s.live, key)
 	delete(s.liveReasoning, key)
 	delete(s.liveGap, key)

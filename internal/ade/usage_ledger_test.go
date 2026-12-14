@@ -310,7 +310,7 @@ func TestUsageLedgerMigrationKeepsV062DatabaseOpenable(t *testing.T) {
 		return strings.Join(out, "\n"), version
 	}
 	beforeSchema, beforeVersion := schema()
-	if err = applyStoreSchema(db); err != nil {
+	if err = applyStoreSchema(db, ""); err != nil {
 		t.Fatal(err)
 	}
 	ledger, err := initUsageLedger(db)

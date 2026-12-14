@@ -250,7 +250,7 @@ func applyTestStoreSchema(t testing.TB, db *sql.DB) {
 	if err := (&projectRegistry{db: db, host: "host-store-schema-test"}).migrate(""); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyStoreSchema(db); err != nil {
+	if err := applyStoreSchema(db, ""); err != nil {
 		t.Fatal(err)
 	}
 }

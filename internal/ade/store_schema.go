@@ -1,6 +1,10 @@
 package ade
 
-import "database/sql"
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+)
 
 // This file declares the store: every table, index and virtual table ez-code
 // keeps in projects.sqlite (the registry) and in gateway-sessions.sqlite (the
@@ -307,6 +311,8 @@ var registrySteps = []storeStep{
 	// v0.9.0: whether the user accepted the repository's own OpenCode config
 	// for a Project (see configTrust).
 	{run: applyProjectConfigTrust},
+	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
+	// It reads the Provider configs, which no step here does.
 }
 
 // applyProjectConfigTrust adds projects.config_trusted. A Provider that
@@ -332,7 +338,108 @@ func applyProjectConfigTrust(db *sql.DB) error {
 		UPDATE projects SET config_trusted=1`); err != nil {
 		return err
 	}
+	// The trust given here came over without the question: a registry that
+	// already records that (a rollback put the column's copy back) records
+	// it of these rows too.
+	var carried bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_trust_carried')").Scan(&carried); err != nil {
+		return err
+	}
+	if carried {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_carried(project) SELECT id FROM projects"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// applyProjectConfigCarry records which Projects were trusted without the
+// question about each Provider, and the Providers that trust covers. A
+// Project trusted when this release first opens a registry is one of them:
+// v0.9.0 marked every Project from before the question trusted and kept the
+// user's answers in the same column, so the two cannot be told apart. The
+// Providers are the ones of providers (the instance's providers.json) that
+// read project config at that moment: those had read the config of those
+// Projects with the user's rights already. They are taken in the transaction
+// that creates the tables, so they are taken once and from that list only. A
+// list that cannot be read leaves none, and nothing adds one later
+// (keepProjectConfigCarriers). An answer given since (registerWorkspaceTx,
+// updateProject) takes a Project off the list.
+//
+// Releases before this one neither read nor write the tables. A Project they
+// register is not carried, which is right whatever they answered; one they
+// trust after it was carried stays carried, which asks once more.
+func applyProjectConfigCarry(db *sql.DB, providers string) error {
+	var exists bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_trust_carriers')").Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		_, err := db.Exec("DELETE FROM config_trust_carried WHERE project NOT IN (SELECT id FROM projects)")
+		return err
+	}
+	var configs []Config
+	if raw, err := os.ReadFile(providers); err != nil || json.Unmarshal(raw, &configs) != nil {
+		configs = nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS config_trust_carried(project TEXT PRIMARY KEY);
+		CREATE TABLE config_trust_carriers(provider TEXT PRIMARY KEY);
+		INSERT OR IGNORE INTO config_trust_carried(project) SELECT id FROM projects WHERE config_trusted=1`); err != nil {
+		return err
+	}
+	for _, cfg := range configs {
+		if cfg.ID != "" && useProjectConfig(cfg) {
+			if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_carriers(provider) VALUES(?)", cfg.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// keepProjectConfigCarriers drops from config_trust_carriers the Providers
+// keep does not name (keepCarriers) and returns the rest. It adds none: one
+// switched back on, or registered under the ID of one that was, reads the
+// config for the first time.
+func (r *projectRegistry) keepProjectConfigCarriers(keep func(provider string) bool) (map[string]bool, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query("SELECT provider FROM config_trust_carriers")
+	if err != nil {
+		return nil, err
+	}
+	carriers := map[string]bool{}
+	var gone []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if keep(id) {
+			carriers[id] = true
+		} else {
+			gone = append(gone, id)
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range gone {
+		if _, err = tx.Exec("DELETE FROM config_trust_carriers WHERE provider=?", id); err != nil {
+			return nil, err
+		}
+	}
+	return carriers, tx.Commit()
 }
 
 // applyMessageSearchTerms brings up the FTS5 terms of the message search.
@@ -375,8 +482,14 @@ func applyMessageSearchTerms(db *sql.DB) error {
 
 // applyStoreSchema brings a registry database that migrate() has brought to
 // user_version 6 up to the current schema. It does not change user_version.
-func applyStoreSchema(db *sql.DB) error {
-	return applyStoreSteps(db, registrySteps)
+// providers is the instance's providers.json ("" for none): the first time,
+// the trust from before the question takes its Providers from it
+// (applyProjectConfigCarry).
+func applyStoreSchema(db *sql.DB, providers string) error {
+	if err := applyStoreSteps(db, registrySteps); err != nil {
+		return err
+	}
+	return applyProjectConfigCarry(db, providers)
 }
 
 // ---------------------------------------------------------------------------
