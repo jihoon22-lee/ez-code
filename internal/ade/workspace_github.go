@@ -93,6 +93,33 @@ func githubCommandStatus(err error) int {
 	return http.StatusBadGateway
 }
 
+var (
+	errGitRemoteEnv   = errors.New("cannot build the environment of a remote Git command")
+	errGitRemoteFetch = errors.New("the fetch failed")
+)
+
+// fetchPullRequestHead fetches the head of pull request number from origin,
+// where GitHub keeps it as refs/pull/<number>/head, in the environment of
+// ez-code's own Fetch, and returns the commit. out is what a fetch that
+// failed printed.
+func fetchPullRequestHead(ctx context.Context, dir string, number int) (head string, out []byte, err error) {
+	env, err := remoteGitEnv(ctx, dir)
+	if err != nil {
+		return "", nil, errGitRemoteEnv
+	}
+	if out, err := remoteGit(ctx, dir, env, "fetch", "--no-tags", "origin", "refs/pull/"+strconv.Itoa(number)+"/head"); err != nil {
+		return "", out, errGitRemoteFetch
+	}
+	heads, err := fetchedHeads(ctx, dir)
+	if err == nil && len(heads) != 1 {
+		err = errors.New("the fetch of a pull request's head marked no single commit")
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return heads[0], nil, nil
+}
+
 type githubRecord struct {
 	Number  int    `json:"number"`
 	Title   string `json:"title"`
@@ -301,7 +328,41 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		if reason, err := gitBlocked(ctx, ws.Directory, gitGuard{remote: true, whole: true}); gitRefused(w, reason, err) {
 			return
 		}
-		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, "pr", "checkout", strconv.Itoa(in.Number))
+		args := []string{"pr", "checkout", strconv.Itoa(in.Number)}
+		if repo, err := workspaceRepository(ctx, ws); err == nil {
+			// The pull requests listed here are origin's, and the head
+			// judged below is fetched from origin: gh does not choose
+			// another of the repository's remotes.
+			args = append(args, "--repo", repo)
+		}
+		// gh writes the files of the pull request's head, which is not here
+		// before gh fetches it. Where a filter could refuse one of them, the
+		// head is fetched first and every file of it is judged. gh fetches
+		// the head again: a commit pushed to the pull request in the seconds
+		// between is written without having been judged.
+		what := gitGuard{remote: true}
+		_, counted, err := what.counted(ctx, ws.Directory)
+		if gitRefused(w, "", err) {
+			return
+		}
+		if !counted.none() {
+			head, out, err := fetchPullRequestHead(ctx, ws.Directory, in.Number)
+			switch {
+			case errors.Is(err, errGitRemoteEnv):
+				http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
+			case errors.Is(err, errGitRemoteFetch):
+				gitRemoteFailed(w, out)
+			case err != nil:
+				gitUnavailable(w, err)
+			}
+			if err != nil {
+				return
+			}
+			if reason, err := gitIncomingBlocked(ctx, ws.Directory, what, gitIncoming{tree: head}); gitRefused(w, reason, err) {
+				return
+			}
+		}
+		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, args...)
 		if err != nil {
 			http.Error(w, err.Error(), githubCommandStatus(err))
 			return
