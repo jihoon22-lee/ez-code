@@ -60,6 +60,9 @@ import (
 type configTrust struct {
 	mu      sync.RWMutex
 	folders map[string]trustFolder
+	// carriers are the Providers a trust that came over from before the
+	// question covers (applyProjectConfigCarry).
+	carriers map[string]bool
 	// workspaces maps a workspace ID to its folder, and sessions a session
 	// key (provider~native) to its workspace ID.
 	workspaces map[string]string
@@ -70,6 +73,28 @@ type configTrust struct {
 type trustFolder struct {
 	project, name string
 	answered      bool
+	// carried: the answer came over from before the question, and covers
+	// only the carriers.
+	carried bool
+}
+
+// accepts reports whether provider may read the folder's config.
+func (t *configTrust) accepts(folder trustFolder, provider string) bool {
+	return folder.answered && (!folder.carried || t.carriers[provider])
+}
+
+// carry replaces the Providers a carried trust covers.
+func (t *configTrust) carry(carriers map[string]bool) {
+	t.mu.Lock()
+	t.carriers = carriers
+	t.mu.Unlock()
+}
+
+// carrier reports whether provider is one of them.
+func (t *configTrust) carrier(provider string) bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.carriers[provider]
 }
 
 // follow replaces the folders with the workspaces of the registered
@@ -82,7 +107,8 @@ func (t *configTrust) follow(projects map[string]Project) {
 	for _, project := range projects {
 		for _, ws := range project.Workspaces {
 			if filepath.IsAbs(ws.Directory) {
-				folders[filepath.Clean(ws.Directory)] = trustFolder{project: project.ID, name: project.Name, answered: project.ConfigTrusted}
+				folders[filepath.Clean(ws.Directory)] = trustFolder{project: project.ID, name: project.Name, answered: project.ConfigTrusted,
+					carried: project.ConfigTrustCarried}
 				workspaces[ws.ID] = filepath.Clean(ws.Directory)
 			}
 		}
@@ -134,7 +160,7 @@ func (t *configTrust) look(provider, directory string) (nearest, held string) {
 			if nearest == "" {
 				nearest = at
 			}
-			if !folder.answered {
+			if !t.accepts(folder, provider) {
 				return nearest, at
 			}
 		}
@@ -172,15 +198,19 @@ func (t *configTrust) covers(provider, directory string) bool {
 // names the Project above it that waits for the answer.
 func (t *configTrust) refusal(provider, directory string) error {
 	nearest, held := t.look(provider, directory)
-	switch {
-	case held == "":
+	if held == "" {
 		return nil
+	}
+	t.mu.RLock()
+	folder := t.folders[held]
+	t.mu.RUnlock()
+	switch {
+	case held == nearest && folder.answered:
+		return errConfigCarried
 	case held == nearest:
 		return errConfigUntrusted
 	}
-	t.mu.RLock()
-	name := t.folders[held].name
-	t.mu.RUnlock()
+	name := folder.name
 	return &configRefusal{above: true, sentence: "상위 폴더의 Project(" + name + ")가 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)의 신뢰를 기다리고 있습니다. OpenCode는 상위 폴더의 설정도 함께 읽으므로 그 Project를 신뢰한 뒤 사용하세요."}
 }
 
@@ -200,6 +230,11 @@ type configRefusal struct {
 
 func (e *configRefusal) Error() string        { return e.sentence }
 func (e *configRefusal) Is(target error) bool { return target == errConfigUntrusted }
+
+// errConfigCarried refuses a Provider the Project's trust does not cover:
+// the trust came over from before the question, and this Provider did not
+// read the config then (applyProjectConfigCarry).
+var errConfigCarried = &configRefusal{sentence: "이 Project의 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)은 이전 버전에서 신뢰한 것으로 이어졌지만, 이 Provider는 아직 그 설정을 읽은 적이 없습니다. Project 설정에서 신뢰를 확인한 뒤 사용하세요."}
 
 // trustSentence is what a route answers for a refusal of the gate.
 func trustSentence(err error) string {
@@ -470,6 +505,36 @@ func (s *State) forgetLeft(ctx context.Context) {
 			s.note("warn", "provider.location", diagEvent{Provider: id,
 				Message: "등록을 해제한 경로의 저장소 설정을 Provider에서 내리지 못했습니다. Provider를 다시 시작하면 내려갑니다."})
 		}
+	}
+}
+
+// keepCarriers is called, without State.mu, with the Provider configs
+// whenever they are read or written (keepProjectConfigCarriers).
+func (s *State) keepCarriers(configs []Config) error {
+	carriers, err := s.registry.keepProjectConfigCarriers(configs)
+	if err != nil {
+		return err
+	}
+	s.trust.carry(carriers)
+	return nil
+}
+
+// keepCarriersNoting is keepCarriers for a change of the Provider configs.
+// What the registry could not record is noted, and a Provider that no longer
+// reads project config stops being a carrier here all the same.
+func (s *State) keepCarriersNoting(configs []Config) {
+	if s.registry == nil {
+		return
+	}
+	if err := s.keepCarriers(configs); err != nil {
+		kept := map[string]bool{}
+		for _, cfg := range configs {
+			if useProjectConfig(cfg) && s.trust.carrier(cfg.ID) {
+				kept[cfg.ID] = true
+			}
+		}
+		s.trust.carry(kept)
+		s.note("warn", "provider.trust", diagEvent{Message: "Provider의 저장소 설정 신뢰 범위를 저장하지 못했습니다."})
 	}
 }
 

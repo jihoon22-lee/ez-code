@@ -340,6 +340,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = json.Unmarshal(b, &configs); err != nil {
 		return err
 	}
+	s.keepCarriersNoting(configs)
 	if err = s.initProviders(ctx, configs, demoDir, model); err != nil {
 		return err
 	}

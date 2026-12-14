@@ -123,10 +123,17 @@ type trustFixture struct {
 
 func newTrustFixture(t *testing.T) *trustFixture {
 	t.Helper()
+	return newTrustFixtureOn(t, t.TempDir())
+}
+
+// newTrustFixtureOn is newTrustFixture on the registry of root, as an
+// earlier release may have left it.
+func newTrustFixtureOn(t *testing.T, root string) *trustFixture {
+	t.Helper()
 	// A home that no test path is inside of.
 	t.Setenv("HOME", t.TempDir())
 	f := &trustFixture{s: newState(), native: &trustNative{}}
-	reg, projects, err := openProjects(t.TempDir(), "")
+	reg, projects, err := openProjects(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -844,6 +851,175 @@ func TestOnlyTheProjectsRegisteredBeforeTheQuestionAreTrustedWithoutIt(t *testin
 	}
 }
 
+// earlierRegistry writes the registry of root as v0.9.0 leaves it: the
+// answer column, and no record of what came over from before it. The rows
+// are Projects with one workspace each, trusted or not.
+func earlierRegistry(t *testing.T, root string, trusted map[string]bool) map[string]string {
+	t.Helper()
+	reg, _, err := openProjects(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.db.Close()
+	dirs := map[string]string{}
+	for _, stmt := range []string{"DROP TABLE IF EXISTS config_trust_carried", "DROP TABLE IF EXISTS config_trust_carriers", "DROP TABLE IF EXISTS config_trust_carry"} {
+		if _, err = reg.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, answered := range trusted {
+		dirs[id] = lifecycleDirectory(t, filepath.Join(root, "workspaces", id))
+		if _, err = reg.db.Exec("INSERT INTO projects(id,name,directory,repository,config_trusted) VALUES(?,?,?,'',?)", id, id, dirs[id], answered); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = reg.db.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES(?,?,?,'')", "ws-"+id, id, dirs[id]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dirs
+}
+
+// The Projects a registry trusts when this release first opens it were
+// trusted without the question about each Provider: by the migration of a
+// registry from before the question, or by an answer of a release that kept
+// both alike. They are marked carried; an answer given since is not.
+func TestTrustFromBeforeThisReleaseIsMarkedCarried(t *testing.T) {
+	root := t.TempDir()
+	earlierRegistry(t, root, map[string]bool{"kept": true, "waits": false})
+	carried := func() map[string][2]bool {
+		t.Helper()
+		reg, projects, err := openProjects(root, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reg.db.Close()
+		found := map[string][2]bool{}
+		for _, project := range projects {
+			found[project.ID] = [2]bool{project.ConfigTrusted, project.ConfigTrustCarried}
+		}
+		return found
+	}
+	if got := carried(); got["kept"] != [2]bool{true, true} || got["waits"] != [2]bool{false, false} {
+		t.Fatalf("opened after v0.9.0: %v", got)
+	}
+	// Opened again, nothing more is carried.
+	if got := carried(); got["kept"] != [2]bool{true, true} || got["waits"] != [2]bool{false, false} {
+		t.Fatalf("opened again: %v", got)
+	}
+	// The answer given now replaces what was carried.
+	reg, _, err := openProjects(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reg.updateProject("kept", projectPatch{ConfigTrusted: projectEdit[bool]{value: true, set: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	reg.db.Close()
+	if got := carried(); got["kept"] != [2]bool{true, false} {
+		t.Fatalf("answered: %v", got)
+	}
+	// A rollback that puts back the copy without the column makes every
+	// Project one from before the question again.
+	db, err := sql.Open("sqlite3", sqliteDSN(filepath.Join(root, "projects.sqlite")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("ALTER TABLE projects DROP COLUMN config_trusted"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if got := carried(); got["kept"] != [2]bool{true, true} || got["waits"] != [2]bool{true, true} {
+		t.Fatalf("after a rollback to a copy without the column: %v", got)
+	}
+}
+
+// A trust that came over from before the question covers the Providers that
+// read the Project's config then: the ones that read project config when
+// this release first started. Any other Provider, and one whose project
+// config was switched off and on again since, is asked about first.
+func TestCarriedTrustHoldsForAProviderThatDidNotReadTheConfig(t *testing.T) {
+	root := t.TempDir()
+	dirs := earlierRegistry(t, root, map[string]bool{"old": true})
+	f := newTrustFixtureOn(t, root)
+	ctx := context.Background()
+	f.s.mu.Lock()
+	project := f.s.projects["old"]
+	f.s.mu.Unlock()
+	if !project.ConfigTrustCarried {
+		t.Fatalf("the Project an earlier release trusted: %+v", project)
+	}
+	ws := project.Workspaces[0]
+	late := &Provider{Config: Config{ID: "late", Protocol: "v2", Profile: t.TempDir()}, epoch: "gen",
+		address: f.reads.address, client: f.reads.client, exited: make(chan struct{}), trust: f.s.trust}
+	plainOn, readsOff := *f.plain, *f.reads
+	plainOn.EnableProjectConfig = nil
+	off := false
+	readsOff.EnableProjectConfig = &off
+	asked := func(p *Provider) error {
+		f.native.forget()
+		_, err := p.inWorkspace(project.ID, ws).call(ctx, "GET", "/api/skill?location%5Bdirectory%5D="+url.QueryEscape(dirs["old"]), nil)
+		if sent := len(f.native.about(dirs["old"])) != 0; sent != (err == nil) {
+			t.Fatalf("%s: sent %v with %v", p.ID, sent, err)
+		}
+		return err
+	}
+	// The first start: reads reads project config, plain does not.
+	if err := f.s.keepCarriers([]Config{f.reads.Config, f.plain.Config}); err != nil {
+		t.Fatal(err)
+	}
+	if err := asked(f.reads); err != nil {
+		t.Fatalf("a Provider that read the config when the trust came over: %v", err)
+	}
+	if err := asked(f.plain); err != nil {
+		t.Fatalf("a Provider that reads no project config: %v", err)
+	}
+	// Added later.
+	if err := f.s.keepCarriers([]Config{f.reads.Config, f.plain.Config, late.Config}); err != nil {
+		t.Fatal(err)
+	}
+	if err := asked(late); !errors.Is(err, errConfigUntrusted) || err.Error() == errConfigUntrusted.Error() {
+		t.Fatalf("a Provider added after the trust came over: %v", err)
+	}
+	// Switched to read project config.
+	if err := f.s.keepCarriers([]Config{f.reads.Config, plainOn.Config, late.Config}); err != nil {
+		t.Fatal(err)
+	}
+	if err := asked(&plainOn); !errors.Is(err, errConfigUntrusted) {
+		t.Fatalf("a Provider whose project config was switched on: %v", err)
+	}
+	views := func() map[string]bool {
+		f.s.mu.Lock()
+		defer f.s.mu.Unlock()
+		found := map[string]bool{}
+		for _, view := range f.s.providerViews() {
+			found[str(view["id"])] = view["configTrustCarrier"] == true
+		}
+		return found
+	}
+	if got := views(); !got["reads"] || got["plain"] {
+		t.Fatalf("the Providers that carry the trust, as the screens see them: %v", got)
+	}
+	// Switched off and on again.
+	for _, configs := range [][]Config{{readsOff.Config, plainOn.Config, late.Config}, {f.reads.Config, plainOn.Config, late.Config}} {
+		if err := f.s.keepCarriers(configs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := asked(f.reads); !errors.Is(err, errConfigUntrusted) {
+		t.Fatalf("a Provider whose project config was switched off and on again: %v", err)
+	}
+	// The answer covers every Provider.
+	patched := f.do("PATCH", "/api/projects/"+project.ID, `{"configTrusted":true}`)
+	if patched.Code != 200 || strings.Contains(patched.Body.String(), "configTrustCarried") {
+		t.Fatalf("the answer: %d %s", patched.Code, patched.Body)
+	}
+	for _, p := range []*Provider{f.reads, late, &plainOn} {
+		if err := asked(p); err != nil {
+			t.Fatalf("%s once the user answered: %v", p.ID, err)
+		}
+	}
+}
+
 func TestAHomeOrSystemFolderIsRegisteredOnlyWhenConfirmed(t *testing.T) {
 	f := newTrustFixture(t)
 	home, err := filepath.EvalSymlinks(os.Getenv("HOME"))
@@ -1001,12 +1177,14 @@ func TestTheImportRouteTakesTheAnswerAndTheConfirmation(t *testing.T) {
 }
 
 func TestTheDaemonAnnouncesProjectTrustAndTheGatewayDoesNotRequireIt(t *testing.T) {
-	if !slices.Contains(daemonFeatures, "project-trust-v1") {
-		t.Fatal("project-trust-v1 is not announced")
-	}
-	// A Gateway restarted alone in front of a v0.8.1 Daemon keeps working:
-	// the web sends the answer only to a Daemon that announces the token.
-	if slices.Contains(gatewayFeatures, "project-trust-v1") {
-		t.Fatal("the Gateway requires project-trust-v1 of its Daemon")
+	for _, token := range []string{"project-trust-v1", "project-trust-carry-v1"} {
+		if !slices.Contains(daemonFeatures, token) {
+			t.Fatalf("%s is not announced", token)
+		}
+		// A Gateway restarted alone in front of an older Daemon keeps
+		// working: the web asks only a Daemon that announces the token.
+		if slices.Contains(gatewayFeatures, token) {
+			t.Fatalf("the Gateway requires %s of its Daemon", token)
+		}
 	}
 }

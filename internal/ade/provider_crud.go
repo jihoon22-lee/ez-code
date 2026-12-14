@@ -313,6 +313,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		s.providerFileMu.Unlock()
+		s.keepCarriersNoting(configs)
 
 		ctrl := &providerControl{config: cfg, lifecycle: "stopped", logs: newNativeLogBuffer()}
 		p := inactiveProvider(cfg)
@@ -454,6 +455,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		s.providerFileMu.Unlock()
+		s.keepCarriersNoting(configs)
 
 		s.mu.Lock()
 		ctrl.config = next
@@ -509,6 +511,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		s.providerFileMu.Unlock()
+		s.keepCarriersNoting(filtered)
 
 		s.mu.Lock()
 		ctrl.cancelRestart()

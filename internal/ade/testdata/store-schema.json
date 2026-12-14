@@ -124,6 +124,24 @@
     },
     {
       "type": "table",
+      "name": "config_trust_carried",
+      "table": "config_trust_carried",
+      "sql": "CREATE TABLE config_trust_carried(project TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "config_trust_carriers",
+      "table": "config_trust_carriers",
+      "sql": "CREATE TABLE config_trust_carriers(provider TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "config_trust_carry",
+      "table": "config_trust_carry",
+      "sql": "CREATE TABLE config_trust_carry(id INTEGER PRIMARY KEY CHECK(id=1), carriers_taken INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "execution_summary",
       "table": "execution_summary",
       "sql": "CREATE TABLE execution_summary( id TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, items BLOB NOT NULL, PRIMARY KEY(id,profile,session))"
@@ -430,6 +448,32 @@
       },
       {
         "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "config_trust_carried": [
+      {
+        "name": "project",
+        "type": "TEXT",
+        "pk": 1
+      }
+    ],
+    "config_trust_carriers": [
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "pk": 1
+      }
+    ],
+    "config_trust_carry": [
+      {
+        "name": "id",
+        "type": "INTEGER",
+        "pk": 1
+      },
+      {
+        "name": "carriers_taken",
         "type": "INTEGER",
         "notNull": true
       }

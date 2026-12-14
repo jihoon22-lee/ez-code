@@ -319,6 +319,7 @@ func (s *State) providerViews() []obj {
 			"allowEnv":            cfg.AllowEnv,
 			"inheritPath":         cfg.InheritPath == nil || *cfg.InheritPath,
 			"enableProjectConfig": useProjectConfig(cfg),
+			"configTrustCarrier":  useProjectConfig(cfg) && s.trust.carrier(k),
 			"defaultModel":        choices.defaultModel,
 			"modelSpeeds":         choices.speeds,
 			"capabilities":        p.nativeCapabilities(),

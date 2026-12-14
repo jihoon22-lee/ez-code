@@ -302,6 +302,9 @@ var registrySteps = []storeStep{
 	// v0.9.0: whether the user accepted the repository's own OpenCode config
 	// for a Project (see configTrust).
 	{run: applyProjectConfigTrust},
+	// v0.9.1: which of those answers came over from before the question, and
+	// the Providers that read the config of those Projects then.
+	{run: applyProjectConfigCarry},
 }
 
 // applyProjectConfigTrust adds projects.config_trusted. A Provider that
@@ -327,7 +330,117 @@ func applyProjectConfigTrust(db *sql.DB) error {
 		UPDATE projects SET config_trusted=1`); err != nil {
 		return err
 	}
+	// The trust given here came over without the question: a registry that
+	// already records that (a rollback put the column's copy back) records
+	// it of these rows too.
+	var carried bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_trust_carried')").Scan(&carried); err != nil {
+		return err
+	}
+	if carried {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_carried(project) SELECT id FROM projects"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// applyProjectConfigCarry records which Projects were trusted without the
+// question about each Provider. A Project trusted when this release first
+// opens a registry is one of them: v0.9.0 marked every Project from before
+// the question trusted and kept the user's answers in the same column, so
+// the two cannot be told apart. config_trust_carriers holds the Providers
+// that read project config when this release first started
+// (keepProjectConfigCarriers): those had read the config of those Projects
+// with the user's rights already. An answer given since (registerWorkspaceTx,
+// updateProject) takes a Project off the list.
+//
+// Releases before this one neither read nor write the tables. A Project they
+// register is not carried, which is right whatever they answered; one they
+// trust after it was carried stays carried, which asks once more.
+func applyProjectConfigCarry(db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_trust_carry')").Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		_, err := db.Exec("DELETE FROM config_trust_carried WHERE project NOT IN (SELECT id FROM projects)")
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS config_trust_carried(project TEXT PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS config_trust_carriers(provider TEXT PRIMARY KEY);
+		INSERT OR IGNORE INTO config_trust_carried(project) SELECT id FROM projects WHERE config_trusted=1;
+		CREATE TABLE config_trust_carry(id INTEGER PRIMARY KEY CHECK(id=1), carriers_taken INTEGER NOT NULL);
+		INSERT INTO config_trust_carry(id, carriers_taken) VALUES(1, 0)`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// keepProjectConfigCarriers keeps config_trust_carriers in step with the
+// Provider configs and returns it. The first call takes every Provider that
+// reads project config; every call drops the ones that no longer do or are
+// gone. One switched back on is not taken again: it reads the config for
+// the first time.
+func (r *projectRegistry) keepProjectConfigCarriers(configs []Config) (map[string]bool, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	reading := map[string]bool{}
+	for _, cfg := range configs {
+		if cfg.ID != "" && useProjectConfig(cfg) {
+			reading[cfg.ID] = true
+		}
+	}
+	var taken bool
+	if err = tx.QueryRow("SELECT carriers_taken FROM config_trust_carry WHERE id=1").Scan(&taken); err != nil {
+		return nil, err
+	}
+	if !taken {
+		for id := range reading {
+			if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_carriers(provider) VALUES(?)", id); err != nil {
+				return nil, err
+			}
+		}
+		if _, err = tx.Exec("UPDATE config_trust_carry SET carriers_taken=1 WHERE id=1"); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := tx.Query("SELECT provider FROM config_trust_carriers")
+	if err != nil {
+		return nil, err
+	}
+	carriers := map[string]bool{}
+	var gone []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if reading[id] {
+			carriers[id] = true
+		} else {
+			gone = append(gone, id)
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range gone {
+		if _, err = tx.Exec("DELETE FROM config_trust_carriers WHERE provider=?", id); err != nil {
+			return nil, err
+		}
+	}
+	return carriers, tx.Commit()
 }
 
 // applyMessageSearchTerms brings up the FTS5 terms of the message search.

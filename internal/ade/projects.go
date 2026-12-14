@@ -41,6 +41,9 @@ type Project struct {
 	// ConfigTrusted says that the user accepted the repository's own
 	// OpenCode config (see configTrust).
 	ConfigTrusted bool `json:"configTrusted"`
+	// ConfigTrustCarried says that the trust came over from before this
+	// release asked about each Provider (see applyProjectConfigCarry).
+	ConfigTrustCarried bool `json:"configTrustCarried,omitempty"`
 }
 
 func (p Project) workspace(id string) (Workspace, bool) {
@@ -64,6 +67,7 @@ type projectReader interface {
 
 func listProjects(db projectReader, id string) ([]Project, error) {
 	rows, err := db.Query(`SELECT p.id,p.name,p.directory,p.repository,p.favorite,p.sort_order,p.default_provider,p.default_model,p.default_agent,p.config_trusted,
+EXISTS(SELECT 1 FROM config_trust_carried c WHERE c.project=p.id),
 w.id,w.directory,w.previous_project,(SELECT id FROM registry_host LIMIT 1)
 FROM projects p JOIN workspaces w ON p.id=w.project
 WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,p.id,(w.directory=p.directory) DESC,w.directory`, id, id)
@@ -75,7 +79,7 @@ WHERE (?='' OR p.id=?) ORDER BY p.favorite DESC,p.sort_order,p.name,p.directory,
 	for rows.Next() {
 		var p Project
 		var w Workspace
-		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Directory, &p.Repository, &p.Favorite, &p.Order, &p.DefaultProvider, &p.DefaultModel, &p.DefaultAgent, &p.ConfigTrusted, &p.ConfigTrustCarried, &w.ID, &w.Directory, &w.PreviousProject, &w.Host); err != nil {
 			return nil, err
 		}
 		if len(projects) == 0 || projects[len(projects)-1].ID != p.ID {
@@ -498,7 +502,10 @@ func (r *projectRegistry) registerWorkspaceTx(tx *sql.Tx, id, path, repository, 
 		if !trustConfig {
 			return nil
 		}
-		_, err := tx.Exec("UPDATE projects SET config_trusted=1 WHERE id=?", ownerProjectID)
+		if _, err := tx.Exec("UPDATE projects SET config_trusted=1 WHERE id=?", ownerProjectID); err != nil {
+			return err
+		}
+		_, err := tx.Exec("DELETE FROM config_trust_carried WHERE project=?", ownerProjectID)
 		return err
 	}
 	err = tx.QueryRow("SELECT id,project FROM workspaces WHERE directory=?", path).Scan(&workspaceID, &ownerProjectID)
@@ -662,6 +669,9 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM config_trust_carried WHERE project=?", id); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM projects WHERE id=?", id); err != nil {
