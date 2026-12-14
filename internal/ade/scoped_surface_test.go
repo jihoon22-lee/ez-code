@@ -995,3 +995,39 @@ func TestTheDaemonAnnouncesScopedSurfaces(t *testing.T) {
 		t.Fatal("the Gateway does not name /api/surfaces when the Daemon is out of reach")
 	}
 }
+
+// Native asks before running a tool it has no rule for; the overlay lets the
+// agent remove a surface as it lets it show one.
+func TestTheToolOverlayAllowsRemovingASurface(t *testing.T) {
+	profile := t.TempDir()
+	if err := os.Mkdir(filepath.Join(profile, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env, err := prepareNativeSurfaceTool(Config{Protocol: "v2", Profile: profile}, "/tmp/private.sock", strings.Repeat("proof", 12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overlay struct {
+		Permissions []struct{ Action, Resource, Effect string }
+	}
+	i := slices.IndexFunc(env, func(s string) bool { return strings.HasPrefix(s, "OPENCODE_CONFIG_CONTENT=") })
+	if i < 0 || json.Unmarshal([]byte(strings.TrimPrefix(env[i], "OPENCODE_CONFIG_CONTENT=")), &overlay) != nil {
+		t.Fatalf("no overlay in %q", env)
+	}
+	for _, tool := range []string{"ez_surface", "ez_surface_remove"} {
+		if !slices.ContainsFunc(overlay.Permissions, func(p struct{ Action, Resource, Effect string }) bool {
+			return p.Action == tool && p.Resource == "*" && p.Effect == "allow"
+		}) {
+			t.Fatalf("the overlay does not allow %s: %+v", tool, overlay.Permissions)
+		}
+	}
+	source, err := nativeSurfaceAssets.ReadFile("native_surface/server.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`ez_surface_remove`, `"session", "workspace", "project"`, `callSurfaceRemove`} {
+		if !bytes.Contains(source, []byte(want)) {
+			t.Fatalf("server.mjs does not contain %s", want)
+		}
+	}
+}
