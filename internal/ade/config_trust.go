@@ -245,7 +245,10 @@ func (s *State) forgetLocations(ctx context.Context, p *Provider) error {
 // forgetLeft is called, without State.mu, after a Project or a workspace
 // left the registry: what a running Provider read of it goes with it. A
 // Provider that could not be told is noted; a restart of it does the same.
+// The folder has left the registry by then, so this runs to its end even
+// when whoever asked for that is gone (each Provider has its own time).
 func (s *State) forgetLeft(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
 	s.mu.Lock()
 	ids := make([]string, 0, len(s.providers))
 	for id := range s.providers {

@@ -28,6 +28,8 @@ type trustNative struct {
 	// keeps makes it refuse to drop a location, and stuck to drop that one.
 	keeps bool
 	stuck string
+	// on, when set, is told of each request before it is answered.
+	on func(r *http.Request)
 }
 
 func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +38,12 @@ func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		buf := make([]byte, 64<<10)
 		size, _ := r.Body.Read(buf)
 		raw = buf[:size]
+	}
+	n.mu.Lock()
+	on := n.on
+	n.mu.Unlock()
+	if on != nil {
+		on(r)
 	}
 	n.mu.Lock()
 	query, _ := url.QueryUnescape(r.URL.RawQuery)
@@ -476,6 +484,40 @@ func TestNativeIsToldToDropAFolderTheDaemonWouldNotAskAbout(t *testing.T) {
 	f.s.forgetLeft(context.Background())
 	if len(f.native.seen) != 0 {
 		t.Fatalf("an external Provider was asked: %q", f.native.seen)
+	}
+}
+
+// A Project that was left is gone from the registry whether or not whoever
+// asked for it is still there to hear the answer, and so is what a running
+// Provider read of it.
+func TestALeftFolderIsDroppedAfterTheRequestToLeaveIsGone(t *testing.T) {
+	f := newTrustFixture(t)
+	root := t.TempDir()
+	f.s.mu.Lock()
+	delete(f.s.providers, "plain")
+	delete(f.s.controls, "plain")
+	f.s.mu.Unlock()
+	// Loaded at the Provider: trusted once, left, and registered again
+	// without the answer.
+	project := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "left"))}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.native.mu.Lock()
+	f.native.own, f.native.loaded = filepath.Join(root, "home"), []string{filepath.Join(root, "home"), project.Directory}
+	// The client goes away while the Provider is asked what it holds.
+	f.native.on = func(r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/debug/location" {
+			cancel()
+		}
+	}
+	f.native.mu.Unlock()
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, httptest.NewRequest("DELETE", "/api/projects/"+project.ID, nil).WithContext(ctx))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("unregistering: %d %s", rec.Code, rec.Body)
+	}
+	if got := f.native.sent("DELETE /api/debug/location"); len(got) != 1 || !strings.Contains(got[0], project.Directory) {
+		t.Fatalf("the left folder after the request was cancelled: %q", f.native.seen)
 	}
 }
 
