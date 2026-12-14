@@ -755,6 +755,26 @@ def check_older_daemon(live, dead):
         assert "diagnostics-v1" in manifest["members"]["diagnostics.json"]["reason"], manifest["members"]
 
 
+def check_daemon_without_event_counts(live, dead):
+    """A Daemon from before native-event-counts-v1, which a new launcher meets
+    until the Daemon is restarted, answers without nativeEvents: the bundle is
+    made all the same, with its Providers as pseudonyms."""
+    with tempfile.TemporaryDirectory(prefix="ez-diagnose-") as directory:
+        box = full_instance(Path(directory), live, dead)
+        answers = daemon_answers(box)
+        del answers["/api/diagnostics"]["nativeEvents"]
+        daemon = FakeDaemon(box.root / "daemon.sock", answers)
+        try:
+            bundle, _, _, _ = run_diagnose(box)
+        finally:
+            daemon.close()
+        manifest = documents(open_bundle(bundle))["manifest.json"]
+        assert manifest["members"]["diagnostics.json"]["included"], manifest["members"]["diagnostics.json"]
+        diagnostics = documents(open_bundle(bundle))["diagnostics.json"]
+        assert "nativeEvents" not in diagnostics, diagnostics["nativeEvents"]
+        assert all(re.fullmatch(r"provider-\d+", provider["id"]) for provider in diagnostics["providers"]), diagnostics["providers"]
+
+
 def check_version_and_no_collector(live, dead):
     """The tool version comes from the manifest a release archive keeps in
     app/ beside scripts/, and only a valid label from a plain file counts.
@@ -1065,6 +1085,7 @@ try:
     check_without_daemon(live, ended.pid)
     check_hung_daemon(live, ended.pid)
     check_older_daemon(live, ended.pid)
+    check_daemon_without_event_counts(live, ended.pid)
     check_version_and_no_collector(live, ended.pid)
     check_event_selection()
     check_event_merge()
