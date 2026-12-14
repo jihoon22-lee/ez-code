@@ -864,15 +864,15 @@ func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
 // are inherited by every git a child (gh) starts.
 //
 // The repository's settings that decide where a command connects, what it
-// trusts and what it sends cannot be taken back that way, and the command is
-// refused instead (see remoteConfigRefusal). The remote's URL and push URL
-// still are the repository's: they say which remote it is, and transports
-// other than https and ssh are refused (GIT_ALLOW_PROTOCOL). Hooks are off
-// for the user's own hooks too, so a Git LFS pre-push hook does not upload
-// objects from here. A filter the user's own configuration defines still runs
-// when a pull checks files out; one that only the repository defines does
-// not, and the pull is refused when a path uses it (see
-// gitWorkspace.blocked).
+// trusts and sends, and what an ssh remote runs cannot be taken back that
+// way, and the command is refused instead (see remoteConfigRefusal). The
+// remote's URL and push URL still are the repository's: they say which
+// remote it is, and transports other than https and ssh are refused
+// (GIT_ALLOW_PROTOCOL). Hooks are off for the user's own hooks too, so a Git
+// LFS pre-push hook does not upload objects from here. A filter the user's
+// own configuration defines still runs when a pull checks files out; one
+// that only the repository defines does not, and the pull is refused when a
+// path uses it (see gitWorkspace.blocked).
 
 // gitPrograms are the single-valued settings naming a program Git may run.
 // Each is pinned to the user's value, or to Git's built-in default when the
@@ -972,6 +972,10 @@ var gitTransferTuning = []string{
 //     adds is refused until it is looked at; only gitTransferTuning stays
 //     with the repository.
 //   - remote.<name>.proxy and proxyAuthMethod: as http.proxy.
+//   - remote.<name>.uploadpack and receivepack: the command an ssh remote is
+//     asked to run, on the remote host with the user's login. Git keeps the
+//     first one it reads, so a later value changes nothing; and a
+//     repository that needs its own would fail without it.
 //
 // A setting an override does take back, and without which the command does
 // the same, is overridden instead: fetch.bundleURI (see gitPrograms).
@@ -993,7 +997,7 @@ func remoteSettingRefused(key string) bool {
 	case "http":
 		return !slices.Contains(gitTransferTuning, variable)
 	case "remote":
-		return scoped && (variable == "proxy" || variable == "proxyauthmethod")
+		return scoped && slices.Contains([]string{"proxy", "proxyauthmethod", "uploadpack", "receivepack"}, variable)
 	}
 	return false
 }

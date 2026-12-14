@@ -360,6 +360,7 @@ func TestRemoteConfigRefusalNamesTheRepositorysConnectionSettings(t *testing.T) 
 		"http.proactiveauth", "http.followredirects", "http.delegation", "http.useragent", "http.settingofalatergit",
 		"http.https://example.com/.sslverify", "http.https://example.com.proxy", "http.https://user@example.com/x.extraheader",
 		"remote.origin.proxy", "remote.my.mirror.proxyauthmethod",
+		"remote.origin.uploadpack", "remote.my.mirror.receivepack",
 	}
 	allowed := []string{
 		"http.postbuffer", "http.lowspeedlimit", "http.lowspeedtime", "http.version", "http.maxretries",
@@ -525,6 +526,51 @@ func TestRemoteCommandsUseTheUsersOwnConnectionSettings(t *testing.T) {
 	}
 	if !slices.Contains(f.marked(t), "connected") {
 		t.Fatal("the commands did not reach the remote")
+	}
+}
+
+// The command an ssh remote is asked to run is Git's own, or the user's. One
+// the repository's files name would run on the remote host with the user's
+// login, so a fetch, pull or push is refused before it connects.
+func TestRemoteCommandsAreRefusedWhereTheRepositoryNamesTheCommandTheRemoteRuns(t *testing.T) {
+	f := newRemoteFixture(t)
+	want := f.upstreamCommit(t, "two\n")
+	before := fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main")
+	for _, setting := range [][2]string{
+		{"remote.origin.uploadpack", "touch " + f.mark("uploadpack") + "; git-upload-pack"},
+		{"remote.origin.receivepack", "touch " + f.mark("receivepack") + "; git-receive-pack"},
+	} {
+		fixtureGit(t, f.work, "config", setting[0], setting[1])
+		for _, action := range []string{"fetch", "pull", "push"} {
+			if w := f.remote(t, action); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), setting[0]) {
+				t.Errorf("%s with %s in the repository = %d %s", action, setting[0], w.Code, w.Body)
+			}
+		}
+		fixtureGit(t, f.work, "config", "--unset-all", setting[0])
+	}
+	if got := f.marked(t); len(got) != 0 {
+		t.Fatalf("the remote ran the repository's command: %v", got)
+	}
+	if after := fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main"); after != before {
+		t.Fatal("a refused command reached the remote")
+	}
+	// The user's own setting is followed.
+	f.global(t, "[remote \"origin\"]\n\tuploadpack = git-upload-pack\n\treceivepack = git-receive-pack\n")
+	for _, action := range []string{"fetch", "pull"} {
+		if w := f.remote(t, action); w.Code != http.StatusOK {
+			t.Fatalf("%s with the user's own commands = %d %s", action, w.Code, w.Body)
+		}
+	}
+	if got := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("pull did not arrive: %s != %s", got, want)
+	}
+	makeGitFile(t, f.work, "code.txt", "three\n")
+	fixtureGit(t, f.work, "commit", "-qam", "three")
+	if w := f.remote(t, "push"); w.Code != http.StatusOK {
+		t.Fatalf("push with the user's own command = %d %s", w.Code, w.Body)
+	}
+	if local, remote := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"), fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main"); local != remote {
+		t.Fatalf("push did not arrive: %s != %s", local, remote)
 	}
 }
 
