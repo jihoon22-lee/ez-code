@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Inject model and Native faults on every pinned V2 server the instance registered and follow each prompt receipt."""
 
+import base64
 import contextlib
 import json
 import os
 import secrets
 import sqlite3
+import struct
 import subprocess
 import tarfile
 import time
+import zlib
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -19,6 +22,7 @@ REPLY = "완료했습니다."
 RUNNING = ("running", "busy", "retry", "queued")
 TERMINAL = ("succeeded", "failed", "interrupted")
 PROMPT_PATH = "^/api/session/[^/]+/prompt$"
+COMMAND_PATH = "^/api/session/[^/]+/command$"
 RETRY_EVENT = "session.retry.scheduled"
 
 # Text that only reaches ez-code from outside: a prompt, a key in a Native
@@ -57,6 +61,42 @@ def stored_status(request_id):
 def event_types(provider):
     query = urlencode({"provider": provider["id"]})
     return api("/ipc/test-model/native-event-samples?" + query)["types"]
+
+
+def tiny_png():
+    """A 1x1 PNG, for an image attachment."""
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b"")
+
+
+def request_fields(provider, suffix):
+    """The body fields the Provider's own API document lists for POST /api/session/{id}<suffix>, or None."""
+    document = api("/ipc/native-contract?schema=" + quote(provider["id"], safe=""))
+
+    def resolve(schema):
+        seen = 0
+        while "$ref" in schema and seen < 8:
+            name = schema["$ref"].rsplit("/", 1)[-1]
+            schema = document["components"]["schemas"][name]
+            seen += 1
+        fields = set(schema.get("properties", {}))
+        for key in ("allOf", "anyOf", "oneOf"):
+            for item in schema.get(key, []):
+                fields |= resolve(item)
+        return fields
+
+    try:
+        for route, item in document["paths"].items():
+            if route.startswith("/api/session/") and route.endswith(suffix) and route.count("/") == 4 and "post" in item:
+                content = item["post"].get("requestBody", {}).get("content", {})
+                return sorted(resolve(content.get("application/json", {}).get("schema", {})))
+    except (KeyError, TypeError, AttributeError):
+        pass
+    return None
 
 
 def telemetry(enabled, value=None):
@@ -184,6 +224,15 @@ def check_diagnostics(providers):
 
 
 RECORDED = {"transcript": "", "error": "", "draft": ""}
+# What did not hold for one kind of send on one version (5b), asserted after
+# the last version.
+KINDS_FAILED = []
+
+
+def expect(ok, what):
+    if not ok:
+        KINDS_FAILED.append(what)
+        print(f"NOT AS EXPECTED: {what}", flush=True)
 
 
 def main():
@@ -480,6 +529,189 @@ def main():
                 flush=True,
             )
 
+        # 5b. Sends other than plain text. Native keeps a prompt under the
+        # message ID it was sent with, whatever the prompt carries, so the
+        # Daemon's own follow-up accepts one that Native took and closes one
+        # that Native never saw as rejected, as for plain text. A command
+        # carries no message ID: what Native did with it cannot be looked up,
+        # so its receipt stays uncertain and says that nothing follows it any
+        # more. The outcomes are asserted after the last version, so that one
+        # run reports every kind on every pinned version.
+        failed_before = len(KINDS_FAILED)
+        prompt_fields, command_fields = request_fields(provider, "/prompt"), request_fields(provider, "/command")
+        print(f"{version}: body fields of POST …/prompt {prompt_fields}, of POST …/command {command_fields}", flush=True)
+        expect(
+            prompt_fields is not None and "id" in prompt_fields and command_fields is not None and "id" not in command_fields,
+            f"{version}: the API document lists a message ID for POST …/prompt and none for POST …/command",
+        )
+        (directory / "sample.txt").write_text("Scoped text reference\n")
+
+        def ref(kind, value):
+            return {"kind": kind, "value": value, "workspace": workspace}
+
+        probe = fresh("choices")
+        choices = wait_until(
+            lambda: (lambda c: c if all(c.get(k) for k in ("agent", "command", "skill")) else None)(
+                api(probe + "/native-choices")
+            ),
+            timeout=25,
+            message=f"{version}: no Native agents, commands or skills",
+        )
+        command = next((c["id"] for c in choices["command"] if c["id"] == "init"), choices["command"][0]["id"])
+        text_file = base64.b64encode(b"Attached fixture text\n").decode()
+        image_file = base64.b64encode(tiny_png()).decode()
+        review_dir = ROOT / "test-workspaces" / f"faults-review-{version}"
+        review_dir.mkdir()
+
+        def git(*args):
+            subprocess.check_output(
+                ["git", "-C", str(review_dir), "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", *args]
+            )
+
+        git("init", "-q", "-b", "main", "--template=")
+        (review_dir / "draft.txt").write_text("initial\n")
+        git("add", "draft.txt")
+        git("commit", "-qm", "base")
+        (review_dir / "draft.txt").write_text("changed for review\n")
+        review_project = api("/api/projects", accepted({"directory": str(review_dir)}))
+        review_workspace = review_project["workspaces"][0]["id"]
+
+        def review_session(name):
+            base = {
+                "project": review_project["id"],
+                "workspace": review_workspace,
+                "provider": provider["id"],
+                "model": "demo/demo",
+                "agent": "build",
+                "title": f"Fault {name}",
+            }
+            source = api("/api/sessions", base)
+            row = api("/api/sessions", {**base, "reviewSource": source["key"]})
+            return "/api/sessions/" + quote(row["key"], safe="")
+
+        def review_owner():
+            return {**owner(), "project": review_project["id"], "workspace": review_workspace}
+
+        kinds = [
+            ("text attachment", fresh, {"attachments": [{"name": "note.txt", "mime": "text/plain", "data": text_file}]}, owner),
+            ("image attachment", fresh, {"attachments": [{"name": "dot.png", "mime": "image/png", "data": image_file}]}, owner),
+            ("file reference", fresh, {"native": {"references": [ref("file", "sample.txt")]}}, owner),
+            ("skill reference", fresh, {"native": {"references": [ref("skill", choices["skill"][0]["id"])]}}, owner),
+            ("agent reference", fresh, {"native": {"references": [ref("agent", choices["agent"][0]["id"])]}}, owner),
+            ("read-only review", review_session, {}, review_owner),
+            ("command", fresh, {"native": {"references": [ref("command", command)]}}, owner),
+        ]
+
+        def dispatch(case, payload):
+            """POST the send while one fault is armed for it; Native takes it only under "replace"."""
+            arm(case["mode"], status=503, path=COMMAND_PATH if case["kind"] == "command" else PROMPT_PATH)
+            try:
+                code, data = daemon_request(case["path"] + "/prompt", payload)
+                case["hits"] = rule(case["mode"])["hits"]
+            finally:
+                clear_faults()
+            case["text"] = payload["text"]
+            if code == 202:
+                case["receipt"] = json.loads(data)
+            else:
+                case["refused"] = (code, data.decode(errors="replace")[:200])
+
+        def wanted(case):
+            kind, mode = case["kind"], case["mode"]
+            if kind == "command":
+                return {"posted": True, "status": "uncertain", "unresolved": True}
+            if mode == "replace":
+                return {"posted": True, "status": "accepted", "held": True, "equal": True}
+            want = {"posted": True, "status": "rejected", "held": False}
+            if kind != "steering":
+                # Nothing ran (the base turn of a steer is answered either way).
+                want["answered"] = False
+            return want
+
+        def outcome(case):
+            """What the Daemon stored for the send, and what Native shows of it."""
+            got = {"posted": "receipt" in case and case.get("hits") == 1 and case["receipt"]["status"] == "uncertain"}
+            if "receipt" not in case:
+                return got
+            got["status"] = stored_status(case["receipt"]["requestID"])
+            if case["kind"] == "command":
+                # Read over HTTP: the Daemon reports whether it still follows it.
+                receipt = api(case["path"] + "/prompt-receipts/" + case["receipt"]["requestID"])
+                got["unresolved"] = receipt.get("unresolved") is True
+                return got
+            messages = api(case["path"])["messages"]
+            mine = next((m for m in messages if m.get("id") == case["receipt"]["messageID"]), None)
+            got["held"] = mine is not None
+            if mine is not None:
+                got["equal"] = mine.get("text") == case["text"]
+            got["answered"] = REPLY in json.dumps(messages, ensure_ascii=False)
+            return got
+
+        def settle_cases(cases, timeout=120):
+            def matches(case):
+                want, got = wanted(case), outcome(case)
+                return {k: got.get(k) for k in want} == want, got
+
+            def done(case):
+                matched, got = matches(case)
+                if not got["posted"]:
+                    return True
+                # A send that Native took is settled once its turn ended.
+                return matched and (not got.get("held") or ended(case["path"]))
+
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline and not all(done(c) for c in cases):
+                time.sleep(1)
+            for case in cases:
+                matched, got = matches(case)
+                note = f" ({case['refused']})" if "refused" in case else ""
+                print(f"{version}: {case['kind']}, {case['mode']}: {json.dumps(got)}{note}", flush=True)
+                expect(matched, f"{version}: {case['kind']}, {case['mode']}: got {got}, want {wanted(case)}{note}")
+
+        # Native never sees the send, and nothing reaches the model.
+        before = model_requests()
+        cases = []
+        for kind, make, fields, who in kinds:
+            case = {"kind": kind, "mode": "reject", "path": make(f"{kind} reject")}
+            dispatch(case, {**who(), "requestID": secrets.token_hex(16), "text": f"Fault {kind} reject", **fields})
+            cases.append(case)
+        settle_cases(cases)
+        expect(model_requests() == before, f"{version}: sends Native never saw made {model_requests() - before} model requests")
+
+        # Native takes the send and the Daemon sees a 503.
+        cases = []
+        for kind, make, fields, who in kinds:
+            case = {"kind": kind, "mode": "replace", "path": make(f"{kind} replace")}
+            dispatch(case, {**who(), "requestID": secrets.token_hex(16), "text": f"Fault {kind} replace", **fields})
+            cases.append(case)
+        settle_cases(cases)
+
+        # Steering, sent while a turn runs: the model holds the turn.
+        cases = []
+        api("/ipc/test-model/hold", method="POST")
+        try:
+            for mode in ("reject", "replace"):
+                path = fresh(f"steering {mode}")
+                post(path, body(f"Fault steering base {mode}"))
+                cases.append({"kind": "steering", "mode": mode, "path": path})
+            for case in cases:
+                wait_until(
+                    lambda case=case: any(e["status"] == "running" for e in runs(case["path"])),
+                    timeout=30,
+                    message=f"{version}: steering {case['mode']}: the first turn did not run",
+                )
+            for case in cases:
+                dispatch(case, {**body(f"Fault steering {case['mode']}"), "native": {"delivery": "steer"}})
+        finally:
+            api("/ipc/test-model/release", method="POST")
+        settle_cases(cases)
+        if len(KINDS_FAILED) == failed_before:
+            print(
+                f"{version}: attachments, references, a review and steering are accepted when Native took them and "
+                "rejected when it never saw them; a command stays uncertain and unresolved",
+                flush=True,
+            )
+
         # 6. A slow Native answer is still a normal turn.
         path = fresh("delay")
         try:
@@ -600,6 +832,7 @@ def main():
         if api("/api/telemetry")["enabled"]:
             telemetry(False)
         raise
+    assert not KINDS_FAILED, "sends other than plain text:\n" + "\n".join(KINDS_FAILED)
     # The export stays on with usage it could not send: the browser step
     # (diagnostics-live.pw.ts) sees it fail again after saving, then turns it off.
     print(f"Fault injection reached every registered provider: {', '.join(p['version'] for p in providers)}.", flush=True)
