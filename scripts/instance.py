@@ -149,16 +149,22 @@ def demo_project():
     return daemon_json("/api/projects", accepted({"directory": str(directory)}))
 
 
+def registry_row(row):
+    """A row of providers.json with lower-case keys ("id", "version").
+
+    setup-dev-providers.py writes lower-case keys; a Daemon that saved the
+    registry since wrote its own ("ID", "Version"). The Daemon reads either.
+    """
+    return {"id" if key == "ID" else key[:1].lower() + key[1:]: value for key, value in row.items()}
+
+
 def registered_providers():
     """The Providers this instance registered (providers.json), oldest version first.
 
     Suites compare /api/state with this rather than with a fixed list, so a
     preset with more pinned versions is checked on every one of them.
     """
-    # setup-dev-providers.py writes lower-case keys; a Daemon that saved the
-    # registry since wrote its own ("ID", "Version"). The Daemon reads either.
-    rows = [{"id" if key == "ID" else key[:1].lower() + key[1:]: value for key, value in row.items()}
-            for row in json.loads((ROOT / "providers.json").read_text())]
+    rows = [registry_row(row) for row in json.loads((ROOT / "providers.json").read_text())]
     return sorted(rows, key=lambda row: tuple(int(part) for part in row["version"].split(".")))
 
 

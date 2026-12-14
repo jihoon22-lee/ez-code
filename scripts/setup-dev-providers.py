@@ -22,7 +22,7 @@ from profile_refresh import recover_v1_refresh, swap_v1_refresh
 
 release_token = os.environ.pop("EZ_RELEASE_API_TOKEN", "")
 os.umask(0o077)
-from instance import ROOT as root
+from instance import ROOT as root, registry_row
 
 parser = argparse.ArgumentParser(description=__doc__)
 choice = parser.add_mutually_exclusive_group()
@@ -82,7 +82,10 @@ lock = (root / "setup.lock").open("a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 config = root / "providers.json"
 original_config = config.read_bytes() if config.exists() else None
-registered = json.loads(original_config) if original_config is not None else []
+saved_rows = json.loads(original_config) if original_config is not None else []
+# Read in this script's key case: a Daemon that saved the registry wrote its
+# own ("ID", "Version"). The rows are written back as they were.
+registered = [registry_row(row) for row in saved_rows]
 targets = []
 if args.external:
     targets.append((args.external, args.protocol, args.native_version))
@@ -145,6 +148,13 @@ for ident, protocol, version in targets:
     if profile.resolve() != profile:
         raise SystemExit(f"Provider profile must be dedicated: {profile}")
 original = shutil.which("opencode")
+
+
+def registration(row):
+    """What a row registers. A Daemon that saved the registry left out its
+    empty values (an empty allowEnv), and a row this script wrote before
+    v0.9.1 also has executableSHA256, which the Daemon no longer reads."""
+    return {key: value for key, value in row.items() if key != "executableSHA256" and value not in ("", [], None)}
 
 
 def checksum(path):
@@ -464,9 +474,7 @@ for row in providers:
     existing = next((item for item in registered if item["id"] == row["id"]), None)
     if existing is None:
         additions.append(row)
-    # A row this script wrote before v0.9.1 also has executableSHA256, which
-    # the Daemon no longer reads.
-    elif args.external and {k: v for k, v in existing.items() if k != "executableSHA256"} != row:
+    elif args.external and registration(existing) != registration(row):
         raise SystemExit(
             f"Existing registration differs: {row['id']} ({existing['profile']})"
         )
@@ -478,7 +486,7 @@ if original_config is None:
         atomic_json(staged, additions)
         os.link(staged, config)
 elif additions:
-    atomic_json(config, registered + additions)
+    atomic_json(config, saved_rows + additions)
 if original_state() != before:
     raise RuntimeError("Original OpenCode changed")
 print("Original OpenCode unchanged")

@@ -105,8 +105,19 @@ try:
     given = {v.split(b"=")[0].decode() for v in env if v.startswith(b"OPENCODE_")}
     assert given and given <= known, sorted(given - known)
     assert not (ROOT / "profiles/operator-v2/config/ez-code-surface-kit").exists()
+    # A Daemon that saves the registry writes it in its own key case ("ID",
+    # "Version") and leaves out what it no longer reads.
+    api("/api/providers/operator-v2", {"name": "Offline provider"}, method="PATCH")
+    saved = registry.read_bytes()
+    (row,) = json.loads(saved)
+    assert "ID" in row and "id" not in row and "executableSHA256" not in row, row
 finally:
     subprocess.run(["scripts/dev", "stop-all"], check=True)
+# The same command still finds that row its own and leaves the file as the
+# Daemon wrote it.
+subprocess.run(cmd, check=True)
+assert registry.read_bytes() == saved
+print("The same registration on the registry as the Daemon saved it: found its own, the file left byte-identical.")
 assert before == [digest(path) for path in (binary, owned_config)]
 print(
     "External binary and config preserved, manual start and isolated Native API/SSE verified."
