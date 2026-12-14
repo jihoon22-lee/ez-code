@@ -180,10 +180,15 @@ def configure(port):
         (PLUGIN / "server.mjs").write_text(source.replace("__DIRECT__", json.dumps(DIRECT_TOOL)).replace("__CODE__", json.dumps(CODE_TOOL)))
         owned = ROOT / "owned"
         owned.mkdir(mode=0o700)
+        # Even --version makes OpenCode write a log under its home and unpack
+        # Bun's native libraries into its temporary directory: both stay in
+        # the instance root.
+        probe_home = ROOT / "version-probe"
+        (probe_home / "tmp").mkdir(parents=True)
         for binary in EXTERNAL:
             version = subprocess.check_output(
                 [binary, "--version"], text=True, timeout=30, cwd=ROOT,
-                env={"HOME": str(owned), "PATH": "/usr/bin:/bin"},
+                env={"HOME": str(probe_home), "TMPDIR": str(probe_home / "tmp"), "PATH": "/usr/bin:/bin"},
             ).strip().removeprefix("opencode v").removeprefix("v")
             ident = "operator-" + version.replace(".", "-")
             config = owned / f"{ident}.json"
