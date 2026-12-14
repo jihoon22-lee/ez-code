@@ -392,13 +392,13 @@ def daemon_answers(box, features=None):
             "since": 1796901699696,
             "providers": [
                 {
-                    "provider": ACCOUNT, "total": 12, "untyped": 1, "overflow": 0, "types": [
+                    "provider": ACCOUNT, "total": 14, "untyped": 1, "overflow": 0, "unparsable": 2, "types": [
                         {"type": "session.text.delta", "handling": "handled", "count": 10, "first": 1796901700000, "last": 1796912499000},
                         {"type": "question.asked", "handling": "unknown", "count": 1, "first": 1796912000000, "last": 1796912000000},
                     ],
                 },
-                {"provider": COUNTED, "total": 0, "untyped": 0, "overflow": 0, "types": []},
-                {"provider": TEAM, "total": 0, "untyped": 0, "overflow": 0, "types": []},
+                {"provider": COUNTED, "total": 0, "untyped": 0, "overflow": 0, "unparsable": 0, "types": []},
+                {"provider": TEAM, "total": 0, "untyped": 0, "overflow": 0, "unparsable": 0, "types": []},
             ],
         },  # fmt: skip
         "providers": [
@@ -617,7 +617,7 @@ def check_full_bundle(live, dead):
         assert [c["provider"] for c in counts][::2] == [alias[ACCOUNT], alias[TEAM]], counts
         assert re.fullmatch(r"provider-\d+", counts[1]["provider"]) and counts[1]["provider"] not in alias.values(), counts
         assert [(t["type"], t["handling"], t["count"]) for t in counts[0]["types"]] == [("session.text.delta", "handled", 10), ("question.asked", "unknown", 1)]
-        assert counts[0]["untyped"] == 1 and diagnostics["nativeEvents"]["since"] == 1796901699696, diagnostics["nativeEvents"]
+        assert counts[0]["untyped"] == 1 and counts[0]["unparsable"] == 2 and diagnostics["nativeEvents"]["since"] == 1796901699696, diagnostics["nativeEvents"]
 
         events = {event["msg"].rsplit("#", 1)[1]: event for event in docs["events.jsonl"]}
         assert sorted(events) == ["A", "G", "R", "S", "T", "U"], sorted(events)
@@ -773,6 +773,34 @@ def check_daemon_without_event_counts(live, dead):
         diagnostics = documents(open_bundle(bundle))["diagnostics.json"]
         assert "nativeEvents" not in diagnostics, diagnostics["nativeEvents"]
         assert all(re.fullmatch(r"provider-\d+", provider["id"]) for provider in diagnostics["providers"]), diagnostics["providers"]
+
+
+def check_provider_named_like_a_word(live, dead):
+    """A Provider ID can be a word of the event type names, such as session.
+    In the Native event counts each provider field becomes its pseudonym and
+    the type names keep their words; elsewhere the ID is replaced as text, as
+    it always was."""
+    with tempfile.TemporaryDirectory(prefix="ez-diagnose-") as directory:
+        box = full_instance(Path(directory), live, dead)
+        answers = daemon_answers(box)
+        diagnostics = answers["/api/diagnostics"]
+        diagnostics["providers"].append({**diagnostics["providers"][0], "id": "session"})
+        word = {"type": "session.created", "handling": "handled", "count": 1, "first": 1796901700000, "last": 1796901700000}
+        diagnostics["nativeEvents"]["providers"].append(
+            {"provider": "session", "total": 2, "untyped": 0, "overflow": 0, "unparsable": 1, "types": [word]},
+        )
+        daemon = FakeDaemon(box.root / "daemon.sock", answers)
+        try:
+            bundle, _, _, _ = run_diagnose(box)
+        finally:
+            daemon.close()
+        shared = documents(open_bundle(bundle))["diagnostics.json"]
+        alias = shared["providers"][-1]["id"]
+        assert re.fullmatch(r"provider-\d+", alias), shared["providers"]
+        named = shared["nativeEvents"]["providers"][-1]
+        assert named == {"provider": alias, "total": 2, "untyped": 0, "overflow": 0, "unparsable": 1, "types": [word]}, named
+        # Another Provider's names keep the word as well.
+        assert [t["type"] for t in shared["nativeEvents"]["providers"][0]["types"]] == ["session.text.delta", "question.asked"], shared["nativeEvents"]
 
 
 def check_version_and_no_collector(live, dead):
@@ -981,6 +1009,17 @@ def check_scrub():
         text = f"team-acme-prod provider-1 provider-1-old provider-1~ses_a {box.root}/daemon.log {box.home}/x"
         assert scrub(text) == "provider-1 provider-2 provider-3 provider-2~ses_a <root>/daemon.log ~/x", scrub(text)
         assert scrub({"team-acme-prod": ["provider-1-old", 3, None, True]}) == {"provider-1": ["provider-3", 3, None, True]}
+        # The Native event counts go by their structure: a Provider named like
+        # one of their fields or words leaves those as they are, and a field
+        # they do not have is replaced as text.
+        words = scope["Pseudonyms"]()
+        words.add("count")
+        with instance_scope(box):
+            scrub = scope["Scrub"](words)
+        counts = {"since": 1, "providers": [{"provider": "count", "total": 2, "types": [{"type": "count.updated", "handling": "handled", "count": 2}]}]}
+        assert scrub.native_events(counts) == {"since": 1, "providers": [{"provider": "provider-1", "total": 2, "types": [{"type": "count.updated", "handling": "handled", "count": 2}]}]}
+        assert scrub.native_events({"providers": [{"provider": "count", "note": f"count {box.root}"}]}) == {"providers": [{"provider": "provider-1", "note": "provider-1 <root>"}]}
+        assert scrub({"count": "count.updated"}) == {"provider-1": "provider-1.updated"}
 
 
 def check_output_locations():
@@ -1086,6 +1125,7 @@ try:
     check_hung_daemon(live, ended.pid)
     check_older_daemon(live, ended.pid)
     check_daemon_without_event_counts(live, ended.pid)
+    check_provider_named_like_a_word(live, ended.pid)
     check_version_and_no_collector(live, ended.pid)
     check_event_selection()
     check_event_merge()
