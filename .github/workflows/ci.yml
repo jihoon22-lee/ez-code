@@ -78,7 +78,7 @@ jobs:
           - shard: a
             suites: v2 recovery choices shell experience history usage
           - shard: b
-            suites: workspace extensions attention surfaces read-only dual-v2 faults push
+            suites: workspace extensions attention surfaces read-only scope dual-v2 faults push
           - shard: c
             suites: native schedule a2a journey trust contract
     steps:
@@ -124,6 +124,7 @@ jobs:
           EZ_JOURNEY_SCREENSHOTS: ${{ runner.temp }}/journey-review
           EZ_CONTRACT_SCREENSHOTS: ${{ runner.temp }}/contract-review
           EZ_TRUST_SCREENSHOTS: ${{ runner.temp }}/trust-review
+          EZ_SCOPE_SCREENSHOTS: ${{ runner.temp }}/scope-review
           EZ_CODE_SMOKE_DOWNLOAD: '1'
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
           EZ_SMOKE_DIAGNOSTICS: ${{ runner.temp }}/smoke-diagnostics
@@ -192,6 +193,13 @@ jobs:
         with:
           name: trust-review
           path: ${{ runner.temp }}/trust-review/*.png
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+      - name: Keep Project boundary review screenshots
+        if: ${{ !cancelled() && contains(matrix.suites, 'scope') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scope-review
+          path: ${{ runner.temp }}/scope-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep logs and browser traces of a failed run
         if: ${{ failure() }}
