@@ -77,6 +77,11 @@ func (n *trustNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(list)
 		return
 	}
+	if r.URL.Path == "/api/session/active" {
+		// Nothing runs: a Project can be left.
+		_, _ = w.Write([]byte(`{"data":{}}`))
+		return
+	}
 	_, _ = w.Write([]byte(`{"data":[]}`))
 }
 

@@ -169,11 +169,15 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		}
 		body = bytes.NewReader(sent)
 	}
+	// On record before the gate looks at it (configTrust.fly).
+	flight := p.fly(path, sent)
 	if err := p.refusal(method, path, sent); err != nil {
+		flight.land()
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.address+path, body)
 	if err != nil {
+		flight.land()
 		return nil, err
 	}
 	req.SetBasicAuth("opencode", p.password)
@@ -185,6 +189,7 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	}
 	r, err := p.client.Do(req)
 	if err != nil {
+		flight.land()
 		var transport *url.Error
 		if errors.As(err, &transport) {
 			// The request query can carry a registered directory or a cursor.
@@ -195,8 +200,10 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 		r.Body.Close()
+		flight.land()
 		return nil, &nativeHTTPError{p.ID, method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
 	}
+	r.Body = flight.landWith(ctx, r.Body)
 	return r, nil
 }
 func (p *Provider) unwrap(v any) any {

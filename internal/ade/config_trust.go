@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -32,10 +33,10 @@ import (
 //     (not registered, registered without the answer, below or inside a
 //     registered folder without it, or not copied yet), and
 //   - every request that names, as its location, a directory at or below a
-//     workspace of a Project without the answer. A location that is not
-//     registered at all is not refused here: Native lists the locations it
-//     has already loaded, its own start folder among them, and the Daemon
-//     addresses those by name.
+//     workspace of a Project without the answer, or one that left the
+//     registry while the Daemon ran (errConfigLeft). A location that was
+//     never registered is not refused here: the Daemon names none but
+//     Native's own start folder (runtimeLocations).
 //
 // A folder above a registered one that is not registered itself is read
 // too, and nobody was asked about it: registering a folder is the user's
@@ -53,6 +54,11 @@ import (
 // sends every route of the Daemon for a session of an unanswered Project on
 // each pinned binary.
 //
+// A folder that leaves the registry is dropped from each Provider that read
+// it (forgetLocations) once the requests about it that the gate let through
+// before have their answer: every request is on record by the folders it
+// names (fly) from before the gate looks at it.
+//
 // The folders are copied from State.projects whenever that changes, and the
 // sessions from State.sessions wherever a row's workspace is set. Folder
 // keys are cleaned paths: a row from an older registry may end with a
@@ -67,6 +73,16 @@ type configTrust struct {
 	// key (provider~native) to its workspace ID.
 	workspaces map[string]string
 	sessions   map[string]string
+	// left are the folders that left the registry while the Daemon ran and
+	// were not registered again.
+	left map[string]bool
+
+	// flights counts the requests on their way to a Provider by Provider and
+	// folder named (provider + "\x00" + folder), and landing is closed when
+	// one of them lands.
+	flightMu sync.Mutex
+	flights  map[string]int
+	landing  chan struct{}
 }
 
 // trustFolder is what the registry says of a registered folder's Project.
@@ -132,8 +148,37 @@ func (t *configTrust) follow(projects map[string]Project) {
 		}
 	}
 	t.mu.Lock()
+	if t.left == nil {
+		t.left = map[string]bool{}
+	}
+	for folder := range t.folders {
+		if _, kept := folders[folder]; !kept {
+			t.left[folder] = true
+		}
+	}
+	for folder := range folders {
+		delete(t.left, folder)
+	}
 	t.folders, t.workspaces = folders, workspaces
 	t.mu.Unlock()
+}
+
+// leftAt reports whether directory is a folder that left the registry, or
+// lies below one.
+func (t *configTrust) leftAt(directory string) bool {
+	if !filepath.IsAbs(directory) {
+		return false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	for at := filepath.Clean(directory); ; at = filepath.Dir(at) {
+		if t.left[at] {
+			return true
+		}
+		if at == filepath.Dir(at) {
+			return false
+		}
+	}
 }
 
 // place records the workspace of the session of key, "" when the Daemon
@@ -217,6 +262,9 @@ func (t *configTrust) covers(provider, directory string) bool {
 func (t *configTrust) refusal(provider, directory string) error {
 	nearest, held := t.look(provider, directory)
 	if held == "" {
+		if nearest == "" && t.leftAt(directory) {
+			return errConfigLeft
+		}
 		return nil
 	}
 	t.mu.RLock()
@@ -253,6 +301,11 @@ func (e *configRefusal) Is(target error) bool { return target == errConfigUntrus
 // the trust came over from before the question, and this Provider did not
 // read the config then (applyProjectConfigCarry).
 var errConfigCarried = &configRefusal{sentence: "이 Project의 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)은 이전 버전에서 신뢰한 것으로 이어졌지만, 이 Provider는 아직 그 설정을 읽은 적이 없습니다. Project 설정에서 신뢰를 확인한 뒤 사용하세요."}
+
+// errConfigLeft refuses a folder that left the registry, and those below it,
+// until it is registered again: a request about it was looked up before it
+// left, and Native would read the folder again for it after the drop.
+var errConfigLeft = &configRefusal{sentence: "등록을 해제한 경로라 Provider에 요청하지 않았습니다. 프로젝트 목록을 새로고침한 뒤 다시 시도하세요."}
 
 // trustSentence is what a route answers for a refusal of the gate.
 func trustSentence(err error) string {
@@ -443,6 +496,126 @@ func (p *Provider) trusting() *Provider {
 	return &scoped
 }
 
+// flight is a request on its way to Native, on record by the folders it
+// names until it lands; nil for one that names none or of a Provider whose
+// folders are not dropped (forgetLocations).
+type flight struct {
+	trust *configTrust
+	keys  []string
+	once  sync.Once
+}
+
+// fly puts a request of p on record, before the gate looks at it
+// (Provider.request): the folders of its scope, of its query and body, and
+// of the Daemon's row for a session it names.
+func (p *Provider) fly(path string, body []byte) *flight {
+	if p.trust == nil || p.Management == "external" || !useProjectConfig(p.Config) {
+		return nil
+	}
+	folders := bodyFolders(body)
+	if p.workspace != "" {
+		folders = append(folders, p.workspace)
+	}
+	endpoint, raw, _ := strings.Cut(path, "?")
+	if query, err := url.ParseQuery(raw); err == nil {
+		folders = slices.Concat(folders, query["location[directory]"], query["directory"])
+	}
+	if session, _ := sessionNamed(endpoint); session != "" {
+		if folder := p.trust.sessionFolder(p.ID + "~" + session); folder != "" {
+			folders = append(folders, folder)
+		}
+	}
+	var keys []string
+	for _, folder := range folders {
+		if filepath.IsAbs(folder) {
+			keys = append(keys, p.ID+"\x00"+filepath.Clean(folder))
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	t := p.trust
+	t.flightMu.Lock()
+	if t.flights == nil {
+		t.flights = map[string]int{}
+	}
+	for _, key := range keys {
+		t.flights[key]++
+	}
+	t.flightMu.Unlock()
+	return &flight{trust: t, keys: keys}
+}
+
+// land takes the request off the record.
+func (f *flight) land() {
+	if f == nil {
+		return
+	}
+	f.once.Do(func() {
+		t := f.trust
+		t.flightMu.Lock()
+		defer t.flightMu.Unlock()
+		for _, key := range f.keys {
+			if t.flights[key]--; t.flights[key] <= 0 {
+				delete(t.flights, key)
+			}
+		}
+		if t.landing != nil {
+			close(t.landing)
+			t.landing = nil
+		}
+	})
+}
+
+// landWith has f land when the answer is closed or ctx ends, whichever comes
+// first.
+func (f *flight) landWith(ctx context.Context, answer io.ReadCloser) io.ReadCloser {
+	if f == nil {
+		return answer
+	}
+	return &landingAnswer{ReadCloser: answer, flight: f, stop: context.AfterFunc(ctx, f.land)}
+}
+
+type landingAnswer struct {
+	io.ReadCloser
+	flight *flight
+	stop   func() bool
+}
+
+func (a *landingAnswer) Close() error {
+	err := a.ReadCloser.Close()
+	a.stop()
+	a.flight.land()
+	return err
+}
+
+// landed waits until no request of provider is on its way about a folder
+// dropped reports, or ctx ends.
+func (t *configTrust) landed(ctx context.Context, provider string, dropped func(folder string) bool) error {
+	for {
+		t.flightMu.Lock()
+		var folders []string
+		for key := range t.flights {
+			if id, folder, _ := strings.Cut(key, "\x00"); id == provider {
+				folders = append(folders, folder)
+			}
+		}
+		if t.landing == nil {
+			t.landing = make(chan struct{})
+		}
+		landing := t.landing
+		t.flightMu.Unlock()
+		if !slices.ContainsFunc(folders, dropped) {
+			return nil
+		}
+		select {
+		case <-landing:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // forgetLocations has a Provider drop every folder it has loaded that the
 // Daemon would not ask it about: the folder of a Project that was left, or
 // left and registered again without the answer. Native keeps a folder it has
@@ -467,6 +640,11 @@ func (s *State) forgetLocations(ctx context.Context, p *Provider) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	// The requests the gate let through while a folder was registered have
+	// their answer first: Native reads the folder again for one on its way.
+	if err := p.trust.landed(ctx, p.ID, func(folder string) bool { return !p.trust.covers(p.ID, folder) }); err != nil {
+		return err
+	}
 	loaded, err := p.call(ctx, http.MethodGet, "/api/debug/location", nil)
 	if err != nil {
 		return err
