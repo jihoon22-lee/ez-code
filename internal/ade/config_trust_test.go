@@ -521,23 +521,93 @@ func TestALeftFolderIsDroppedAfterTheRequestToLeaveIsGone(t *testing.T) {
 	}
 }
 
-// The nearest registered folder decides for a directory below it.
-func TestAFolderBelowARegisteredOneFollowsTheNearest(t *testing.T) {
+// OpenCode reads the config of a folder and of every folder above it, up to
+// the root: past the Git root, past the home folder (seen on 2.2.5, 2.4.3 and
+// 2.5.1). A folder is held while any registered folder at or above it is,
+// however near a trusted one is.
+func TestAFolderIsHeldWhileAnyRegisteredFolderAboveItIs(t *testing.T) {
 	trust := &configTrust{}
 	trust.follow(map[string]Project{
 		"held":   {Workspaces: []Workspace{{Directory: "/work/held"}}},
 		"nested": {ConfigTrusted: true, Workspaces: []Workspace{{Directory: "/work/held/vendor/mine"}}},
 		"mine":   {ConfigTrusted: true, Workspaces: []Workspace{{Directory: "/work/mine"}}},
+		"inner":  {ConfigTrusted: true, Workspaces: []Workspace{{Directory: "/work/mine/inner"}}},
 	})
 	for directory, held := range map[string]bool{
 		"/work/held": true, "/work/held/": true, "/work/held/a/b": true, "/work/held/vendor": true,
-		"/work/held/vendor/mine": false, "/work/held/vendor/mine/src": false,
-		"/work/mine": false, "/work/mine/src": false, "/work": false, "/": false, "/work/held-too": false,
-		"": false, "work/held": false,
+		"/work/held/vendor/mine": true, "/work/held/vendor/mine/src": true,
+		"/work/mine": false, "/work/mine/src": false, "/work/mine/inner": false, "/work/mine/inner/src": false,
+		"/work": false, "/": false, "/work/held-too": false, "": false, "work/held": false,
 	} {
-		if trust.holds(directory) != held {
+		if trust.holds("reads", directory) != held {
 			t.Errorf("%q: held is %v", directory, !held)
 		}
+	}
+	for directory, allowed := range map[string]bool{
+		"/work/held/vendor/mine": false, "/work/mine": true, "/work/mine/inner": true, "/work/mine/src": false,
+	} {
+		if trust.allows("reads", directory) != allowed {
+			t.Errorf("%q: allowed is %v", directory, !allowed)
+		}
+	}
+	for directory, covered := range map[string]bool{
+		"/work/held/vendor/mine": false, "/work/held/vendor/mine/src": false, "/work/mine/inner/src": true, "/work": false,
+	} {
+		if trust.covers("reads", directory) != covered {
+			t.Errorf("%q: covered is %v", directory, !covered)
+		}
+	}
+}
+
+// The same through the routes: two repositories, one inside the other, each
+// registered as its own Project. The inner one has the answer, the outer one
+// does not, and a Provider asked about the inner one reads both.
+func TestATrustedProjectInsideAnUnansweredOneWaitsForIt(t *testing.T) {
+	f := newTrustFixture(t)
+	ctx := context.Background()
+	outerDir := overlapRepo(t, filepath.Join(t.TempDir(), "outer"))
+	innerDir := overlapRepo(t, filepath.Join(outerDir, "vendor", "inner"))
+	inner := f.register(t, jsonText(obj{"directory": innerDir, "trust": true}))
+	outer := f.register(t, jsonText(obj{"directory": outerDir}))
+	if !inner.ConfigTrusted || outer.ConfigTrusted {
+		t.Fatalf("the two registrations: %+v %+v", inner, outer)
+	}
+	ws := inner.Workspaces[0]
+	named := "location%5Bdirectory%5D=" + url.QueryEscape(filepath.Join(innerDir, "src"))
+	for _, attempt := range []func() error{
+		func() error {
+			_, err := f.reads.inWorkspace(inner.ID, ws).call(ctx, "GET", "/api/skill", nil)
+			return err
+		},
+		func() error { _, err := f.reads.call(ctx, "GET", "/api/agent?"+named, nil); return err },
+	} {
+		if err := attempt(); !errors.Is(err, errConfigUntrusted) || !strings.Contains(err.Error(), outer.Name) {
+			t.Fatalf("a request about the inner Project: %v", err)
+		}
+	}
+	created := f.do("POST", "/api/sessions", jsonText(obj{"provider": "reads", "project": inner.ID, "workspace": ws.ID, "model": "demo/demo", "agent": "build"}))
+	if created.Code != http.StatusConflict || created.Header().Get("Ez-Error") != codeProjectUntrusted || !strings.Contains(created.Body.String(), outer.Name) {
+		t.Fatalf("a session in the inner Project: %d %s", created.Code, created.Body)
+	}
+	if sent := f.native.about(innerDir); len(sent) != 0 {
+		t.Fatalf("Native was asked about the inner Project:\n%s", strings.Join(sent, "\n"))
+	}
+	// What the Provider may run in the inner Project, which had the answer,
+	// cannot be asked about now; it is not left on the word of the rows
+	// alone.
+	f.s.mu.Lock()
+	delete(f.s.providers, "plain")
+	delete(f.s.controls, "plain")
+	f.s.mu.Unlock()
+	if left := f.do("DELETE", "/api/projects/"+inner.ID, ""); left.Code != http.StatusConflict || !strings.Contains(left.Body.String(), outer.Name) {
+		t.Fatalf("leaving the inner Project: %d %s", left.Code, left.Body)
+	}
+	// The answer for the outer one lets both through.
+	if patched := f.do("PATCH", "/api/projects/"+outer.ID, `{"configTrusted":true}`); patched.Code != 200 {
+		t.Fatalf("accepting the outer config: %d %s", patched.Code, patched.Body)
+	}
+	if _, err := f.reads.inWorkspace(inner.ID, ws).call(ctx, "GET", "/api/skill?"+named, nil); err != nil || len(f.native.about(innerDir)) == 0 {
+		t.Fatalf("the inner Project once the outer one has the answer: %v", err)
 	}
 }
 
@@ -551,10 +621,10 @@ func TestARowThatEndsWithASlashIsTheSameFolder(t *testing.T) {
 		"old":  {ConfigTrusted: true, Workspaces: []Workspace{{Directory: "/work/old/"}}},
 		"held": {Workspaces: []Workspace{{Directory: "/work/held/"}}},
 	})
-	if !trust.covers("/work/old") || !trust.covers("/work/old/src") || !trust.allows("/work/old/") || !trust.allows("/work/old") {
+	if !trust.covers("reads", "/work/old") || !trust.covers("reads", "/work/old/src") || !trust.allows("reads", "/work/old/") || !trust.allows("reads", "/work/old") {
 		t.Error("a trusted row that ends with a slash is not found under Native's spelling")
 	}
-	if !trust.holds("/work/held") || !trust.holds("/work/held/src") || trust.covers("/work/held") {
+	if !trust.holds("reads", "/work/held") || !trust.holds("reads", "/work/held/src") || trust.covers("reads", "/work/held") {
 		t.Error("an unanswered row that ends with a slash is not held under Native's spelling")
 	}
 }
@@ -563,7 +633,7 @@ func TestRegistrationCarriesTheAnswerAboutTheRepositoryConfig(t *testing.T) {
 	f := newTrustFixture(t)
 	root := t.TempDir()
 	trusted := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "mine")), "trust": true}))
-	if !trusted.ConfigTrusted || !f.s.trust.allows(trusted.Directory) {
+	if !trusted.ConfigTrusted || !f.s.trust.allows("reads", trusted.Directory) {
 		t.Fatalf("registered with the answer: %+v", trusted)
 	}
 	// A new folder is asked about as well: the answer is about the
@@ -584,18 +654,18 @@ func TestRegistrationCarriesTheAnswerAboutTheRepositoryConfig(t *testing.T) {
 	linked := filepath.Join(root, "linked")
 	lifecycleGit(t, "-C", repo, "worktree", "add", "-q", "-b", "side", linked)
 	attached := f.do("POST", "/api/projects/"+project.ID+"/workspaces", jsonText(obj{"directory": linked}))
-	if attached.Code != 200 || f.s.trust.allows(linked) || f.s.trust.allows(repo) {
+	if attached.Code != 200 || f.s.trust.allows("reads", linked) || f.s.trust.allows("reads", repo) {
 		t.Fatalf("a worktree of an untrusted Project: %d %s", attached.Code, attached.Body)
 	}
 	again := f.register(t, jsonText(obj{"directory": linked, "trust": true}))
-	if again.ID != project.ID || !again.ConfigTrusted || !f.s.trust.allows(linked) || !f.s.trust.allows(repo) {
+	if again.ID != project.ID || !again.ConfigTrusted || !f.s.trust.allows("reads", linked) || !f.s.trust.allows("reads", repo) {
 		t.Fatalf("the answer for a worktree: %+v", again)
 	}
 	// Leaving takes the directories out of the sets. (A Project without the
 	// answer: nothing of it is at a Provider, so nothing is asked first. The
 	// double cannot answer the activity question for a trusted one.)
 	other := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "left"))}))
-	if !f.s.trust.holds(other.Directory) {
+	if !f.s.trust.holds("reads", other.Directory) {
 		t.Fatal("a Project without the answer is not held")
 	}
 	f.s.mu.Lock()
@@ -605,14 +675,14 @@ func TestRegistrationCarriesTheAnswerAboutTheRepositoryConfig(t *testing.T) {
 	if left := f.do("DELETE", "/api/projects/"+other.ID, ""); left.Code/100 != 2 {
 		t.Fatalf("unregistering: %d %s", left.Code, left.Body)
 	}
-	if f.s.trust.holds(other.Directory) || f.s.trust.allows(other.Directory) {
+	if f.s.trust.holds("reads", other.Directory) || f.s.trust.allows("reads", other.Directory) {
 		t.Fatal("an unregistered directory is still in the sets")
 	}
 	f.s.mu.Lock()
 	delete(f.s.projects, project.ID)
 	f.s.projectsChanged()
 	f.s.mu.Unlock()
-	if f.s.trust.allows(repo) || f.s.trust.allows(linked) {
+	if f.s.trust.allows("reads", repo) || f.s.trust.allows("reads", linked) {
 		t.Fatal("an unregistered directory is still trusted")
 	}
 }

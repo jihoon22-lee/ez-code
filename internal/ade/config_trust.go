@@ -13,116 +13,170 @@ import (
 )
 
 // configTrust is what the registry says about the repository config of each
-// registered directory: the directories of the Projects the user accepted it
-// for, and those of the Projects still without the answer.
+// registered directory: whether the user accepted it for the directory's
+// Project.
 //
 // A Provider that reads project config (useProjectConfig) loads a
 // directory's plugins, MCP commands and permission rules with the first
 // request that names the directory: one scoped to it, or one that carries it
-// as its location. The plugins and commands then run with the user's
+// as its location. It reads those of every folder above the directory as
+// well, up to the root: past the Git root and past the home folder (seen on
+// 2.2.5, 2.4.3 and 2.5.1). The plugins and commands then run with the user's
 // rights, and the rules can switch the approval prompt off. Registering a
 // path is therefore not enough for such a Provider to be asked about it.
 // Provider.request refuses, whoever asked (a browser, the refresh loop, a
 // schedule, A2A):
 //
 //   - every request of a Provider scoped to a directory that is not accepted
-//     (not registered, registered without the answer, or not copied yet), and
+//     (not registered, registered without the answer, below or inside a
+//     registered folder without it, or not copied yet), and
 //   - every request that names, as its location, a directory at or below a
 //     workspace of a Project without the answer. A location that is not
 //     registered at all is not refused here: Native lists the locations it
 //     has already loaded, its own start folder among them, and the Daemon
 //     addresses those by name.
 //
+// A folder above a registered one that is not registered itself is read
+// too, and nobody was asked about it: registering a folder is the user's
+// word about what is in it, and the Daemon cannot ask about what it does not
+// know.
+//
 // A request that names only a session carries no folder to look at. The
 // routes that send one for a session row ask withheld first, and
 // scripts/config-trust-test.py sends every GET route of the Daemon for a
 // session of an unanswered Project on each pinned binary.
 //
-// The sets are copied from State.projects whenever that changes. Their keys
-// are cleaned paths: a row from an older registry may end with a slash, and
-// Native names the same folder without it.
+// The folders are copied from State.projects whenever that changes. Their
+// keys are cleaned paths: a row from an older registry may end with a slash,
+// and Native names the same folder without it.
 type configTrust struct {
-	mu   sync.RWMutex
-	dirs map[string]bool
-	held map[string]bool
+	mu      sync.RWMutex
+	folders map[string]trustFolder
 }
 
-// follow replaces the sets with the workspaces of the registered Projects.
+// trustFolder is what the registry says of a registered folder's Project.
+type trustFolder struct {
+	project, name string
+	answered      bool
+}
+
+// follow replaces the folders with the workspaces of the registered
+// Projects.
 func (t *configTrust) follow(projects map[string]Project) {
 	if t == nil {
 		return
 	}
-	dirs, held := map[string]bool{}, map[string]bool{}
+	folders := map[string]trustFolder{}
 	for _, project := range projects {
-		into := held
-		if project.ConfigTrusted {
-			into = dirs
-		}
 		for _, ws := range project.Workspaces {
 			if filepath.IsAbs(ws.Directory) {
-				into[filepath.Clean(ws.Directory)] = true
+				folders[filepath.Clean(ws.Directory)] = trustFolder{project: project.ID, name: project.Name, answered: project.ConfigTrusted}
 			}
 		}
 	}
 	t.mu.Lock()
-	t.dirs, t.held = dirs, held
+	t.folders = folders
 	t.mu.Unlock()
 }
 
-func (t *configTrust) allows(directory string) bool {
+// look walks directory and every folder above it, as a Provider reads their
+// config, for provider. nearest is the nearest registered one ("" when there
+// is none), and held the nearest registered one whose config provider may
+// not read ("" when there is none).
+func (t *configTrust) look(provider, directory string) (nearest, held string) {
 	if !filepath.IsAbs(directory) {
-		return false
-	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.dirs[filepath.Clean(directory)]
-}
-
-// holds reports whether directory is a workspace of a Project without the
-// answer, or lies below one: OpenCode reads the config of the repository a
-// directory belongs to. The nearest registered folder decides, so a trusted
-// Project inside an unanswered one is not held.
-func (t *configTrust) holds(directory string) bool {
-	if !filepath.IsAbs(directory) {
-		return false
+		return "", ""
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	for at := filepath.Clean(directory); ; at = filepath.Dir(at) {
-		if t.dirs[at] {
-			return false
-		}
-		if t.held[at] {
-			return true
+		if folder, ok := t.folders[at]; ok {
+			if nearest == "" {
+				nearest = at
+			}
+			if !folder.answered {
+				return nearest, at
+			}
 		}
 		if at == filepath.Dir(at) {
-			return false
+			return nearest, ""
 		}
 	}
 }
 
-// covers reports whether directory is a workspace of a Project that has the
-// answer, or lies below one. The nearest registered folder decides, as in
-// holds.
-func (t *configTrust) covers(directory string) bool {
-	if !filepath.IsAbs(directory) {
-		return false
+// allows reports whether directory is itself a registered folder whose
+// config, and that of every registered folder above it, provider may read.
+func (t *configTrust) allows(provider, directory string) bool {
+	nearest, held := t.look(provider, directory)
+	return nearest != "" && nearest == filepath.Clean(directory) && held == ""
+}
+
+// holds reports whether directory is a registered folder, or lies below one,
+// whose config provider may not read: its own Project's or that of a
+// registered folder above it.
+func (t *configTrust) holds(provider, directory string) bool {
+	_, held := t.look(provider, directory)
+	return held != ""
+}
+
+// covers reports whether directory is a registered folder, or lies below
+// one, and provider may read the config of every registered folder at or
+// above it.
+func (t *configTrust) covers(provider, directory string) bool {
+	nearest, held := t.look(provider, directory)
+	return nearest != "" && held == ""
+}
+
+// refusal is why provider may not be asked about directory, nil when it may:
+// errConfigUntrusted for the directory's own Project, or a sentence that
+// names the Project above it that waits for the answer.
+func (t *configTrust) refusal(provider, directory string) error {
+	nearest, held := t.look(provider, directory)
+	switch {
+	case held == "":
+		return nil
+	case held == nearest:
+		return errConfigUntrusted
 	}
 	t.mu.RLock()
-	defer t.mu.RUnlock()
-	for at := filepath.Clean(directory); ; at = filepath.Dir(at) {
-		if t.dirs[at] {
-			return true
-		}
-		if t.held[at] || at == filepath.Dir(at) {
-			return false
-		}
-	}
+	name := t.folders[held].name
+	t.mu.RUnlock()
+	return &configRefusal{above: true, sentence: "상위 폴더의 Project(" + name + ")가 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)의 신뢰를 기다리고 있습니다. OpenCode는 상위 폴더의 설정도 함께 읽으므로 그 Project를 신뢰한 뒤 사용하세요."}
 }
 
 // errConfigUntrusted is what a request scoped to an untrusted directory ends
-// with, before anything is sent to Native (codeProjectUntrusted).
+// with, before anything is sent to Native (codeProjectUntrusted). Every
+// refusal of the gate is this error (errors.Is), some with a sentence of
+// their own (configRefusal).
 var errConfigUntrusted = errors.New("이 Project의 저장소 설정(OpenCode 플러그인, MCP 명령, 권한 규칙)을 아직 신뢰하지 않았습니다. Project 설정에서 신뢰한 뒤 사용하세요.")
+
+// configRefusal is errConfigUntrusted with the sentence that says why.
+type configRefusal struct {
+	sentence string
+	// above: the answer missing is that of a Project above the one asked
+	// about, whose own answer is there.
+	above bool
+}
+
+func (e *configRefusal) Error() string        { return e.sentence }
+func (e *configRefusal) Is(target error) bool { return target == errConfigUntrusted }
+
+// trustSentence is what a route answers for a refusal of the gate.
+func trustSentence(err error) string {
+	var refusal *configRefusal
+	if errors.As(err, &refusal) {
+		return refusal.sentence
+	}
+	return errConfigUntrusted.Error()
+}
+
+// heldAbove reports whether err refuses a folder whose own Project has the
+// answer because a Project above it does not. The Provider may have read
+// and run what is there before that Project was registered.
+func heldAbove(err error) bool {
+	var refusal *configRefusal
+	return errors.As(err, &refusal) && refusal.above
+}
 
 // configUntrusted reports whether p is scoped to a directory that this
 // Provider would read config from and that the user has not accepted.
@@ -131,49 +185,80 @@ var errConfigUntrusted = errors.New("이 Project의 저장소 설정(OpenCode �
 // process was started in is not a scope to keep it out of: it read that
 // folder when it started.
 func (p *Provider) configUntrusted() bool {
-	return p.trust != nil && p.workspace != "" && p.workspace != p.startDirectory && !p.trustSaid &&
-		useProjectConfig(p.Config) && !p.trust.allows(p.workspace)
+	return p.untrusted() != nil
+}
+
+// untrusted is the refusal of every request of p for its scope, nil when
+// there is none (see configUntrusted).
+func (p *Provider) untrusted() error {
+	if p.trust == nil || p.workspace == "" || p.workspace == p.startDirectory || p.trustSaid || !useProjectConfig(p.Config) {
+		return nil
+	}
+	if p.trust.allows(p.ID, p.workspace) {
+		return nil
+	}
+	if err := p.trust.refusal(p.ID, p.workspace); err != nil {
+		return err
+	}
+	// Not registered, or not copied yet.
+	return errConfigUntrusted
 }
 
 // withholds reports whether p would read the config of a directory that
-// belongs to a Project without the answer, were it asked about it by name.
+// belongs to a Project without the answer, or lies below the folder of one,
+// were it asked about it by name.
 func (p *Provider) withholds(directory string) bool {
-	return p.trust != nil && !p.trustSaid && useProjectConfig(p.Config) && p.trust.holds(directory)
+	return p.withholding(directory) != nil
+}
+
+// withholding is the refusal of a request of p that names directory, nil
+// when there is none (see withholds).
+func (p *Provider) withholding(directory string) error {
+	if p.trust == nil || p.trustSaid || !useProjectConfig(p.Config) {
+		return nil
+	}
+	return p.trust.refusal(p.ID, directory)
 }
 
 // withheld answers the refusal for a route that would ask p about a session
 // by its ID, when the session's workspace belongs to a Project without the
 // answer. Such a request names no folder for Provider.request to see.
 func withheld(w http.ResponseWriter, p *Provider, directory string) bool {
-	if !p.withholds(directory) {
+	err := p.withholding(directory)
+	if err == nil {
 		return false
 	}
-	nativeError(w, errConfigUntrusted)
+	nativeError(w, err)
 	return true
 }
 
-// refuses reports whether a request for path must not be sent: p is scoped
-// to a directory that is not accepted, or the request names one of a Project
-// without the answer as its location.
-func (p *Provider) refuses(path string) bool {
-	if p.configUntrusted() {
-		return true
+// refusal is why a request for path must not be sent, nil when it may: p is
+// scoped to a directory that is not accepted, or the request names one of a
+// Project without the answer as its location.
+func (p *Provider) refusal(path string) error {
+	if err := p.untrusted(); err != nil {
+		return err
 	}
 	_, raw, found := strings.Cut(path, "?")
 	if !found || p.trust == nil {
-		return false
+		return nil
 	}
 	query, err := url.ParseQuery(raw)
 	if err != nil {
 		// Native would read it its own way.
-		return useProjectConfig(p.Config) && !p.trustSaid
+		if useProjectConfig(p.Config) && !p.trustSaid {
+			return errConfigUntrusted
+		}
+		return nil
 	}
 	for _, name := range []string{"location[directory]", "directory"} {
-		if slices.ContainsFunc(query[name], p.withholds) {
-			return true
+		for _, directory := range query[name] {
+			if err := p.withholding(directory); err != nil {
+				return err
+			}
 		}
 	}
-	return false
+	return nil
 }
 
 // trusting is p for a directory the user accepted in the request being
@@ -217,7 +302,7 @@ func (s *State) forgetLocations(ctx context.Context, p *Provider) error {
 	var kept []error
 	for _, item := range rows(loaded) {
 		dir := str(object(item)["directory"])
-		if !filepath.IsAbs(dir) || p.trust.covers(dir) {
+		if !filepath.IsAbs(dir) || p.trust.covers(p.ID, dir) {
 			continue
 		}
 		if own == "" {

@@ -789,7 +789,7 @@ func (s *State) getSkill(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}
 	if p := s.onlineProvider(cfg.ID); p != nil && p.withholds(directory) {
-		nativeError(w, errConfigUntrusted)
+		nativeError(w, p.withholding(directory))
 		return
 	}
 	// A location that is rebuilding after a reload lists only some skills;

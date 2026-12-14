@@ -160,8 +160,8 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		return nil, errors.New("provider process exited")
 	default:
 	}
-	if p.refuses(path) {
-		return nil, errConfigUntrusted
+	if err := p.refusal(path); err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.address+path, body)
 	if err != nil {
