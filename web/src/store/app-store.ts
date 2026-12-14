@@ -110,8 +110,19 @@ type StreamListeners = {
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
   shared: Set<() => void>;
+  boundary: Set<(e: BoundaryChangedEvent) => void>;
   resync: Set<() => void>;
 };
+
+/**
+ * The Project boundary changed (global `boundary` event, `project-scope-v1`):
+ * a session's grants or transfer approvals (`session`, the root session for
+ * grants), or a Provider's saved grants (`provider`).
+ */
+export interface BoundaryChangedEvent {
+  session?: string;
+  provider?: string;
+}
 
 const listeners: StreamListeners = {
   textSnapshot: new Set(),
@@ -123,6 +134,7 @@ const listeners: StreamListeners = {
   workspaceChanged: new Set(),
   mcp: new Set(),
   shared: new Set(),
+  boundary: new Set(),
   resync: new Set(),
 };
 
@@ -164,6 +176,10 @@ export const streamBus = {
   onShared(fn: () => void) {
     listeners.shared.add(fn);
     return () => { listeners.shared.delete(fn); };
+  },
+  onBoundary(fn: (e: BoundaryChangedEvent) => void) {
+    listeners.boundary.add(fn);
+    return () => { listeners.boundary.delete(fn); };
   },
   onResync(fn: () => void) {
     listeners.resync.add(fn);
@@ -705,6 +721,14 @@ function openStream() {
 
   // Which row changed is in the frame; the rows are read whole (shared-state.ts).
   on("shared", () => emit(listeners.shared, undefined));
+
+  on("boundary", (data) => {
+    if (!record(data)) return;
+    emit(listeners.boundary, {
+      session: typeof data.session === "string" ? data.session : undefined,
+      provider: typeof data.provider === "string" ? data.provider : undefined,
+    });
+  });
 
   es.onerror = () => {
     if (activeES !== es) return;

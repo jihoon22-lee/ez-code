@@ -9,7 +9,8 @@ export interface AttentionReplyBody {
 
 export function buildPermissionReply(
   item: Pick<AttentionItem, "epoch" | "version">,
-  action: "once" | "always" | "reject",
+  // "session" only for a request the Daemon marked as a Project boundary.
+  action: "once" | "session" | "always" | "reject",
 ): AttentionReplyBody {
   return {
     epoch: item.epoch,
@@ -71,8 +72,15 @@ export function buildNativePromptBody(params: {
   epoch: string;
   generation: string;
   attachments?: { name: string; mime: string; data: string }[];
-  references?: { kind: "file" | "agent" | "skill" | "command"; value: string }[];
+  /**
+   * A reference without `workspace` is in the session's own Workspace. One
+   * with another Workspace, and a session's result, exist only with a Daemon
+   * that announces `project-scope-v1` (the composer offers them only then).
+   */
+  references?: { kind: "file" | "agent" | "skill" | "command" | "session"; value: string; workspace?: string }[];
   delivery?: "steer";
+  /** Approvals of references from another Project (`project-scope-v1`). */
+  grants?: string[];
 }) {
   const body: Record<string, unknown> = {
     text: params.text,
@@ -88,12 +96,14 @@ export function buildNativePromptBody(params: {
   const refs = (params.references ?? []).map((r) => ({
     kind: r.kind,
     value: r.value,
-    workspace: params.session.workspace,
+    workspace: r.workspace || params.session.workspace,
   }));
-  if (refs.length > 0 || params.delivery) {
+  const grants = params.grants ?? [];
+  if (refs.length > 0 || params.delivery || grants.length > 0) {
     const native: Record<string, unknown> = {};
     if (refs.length > 0) native.references = refs;
     if (params.delivery) native.delivery = params.delivery;
+    if (grants.length > 0) native.grants = grants;
     body.native = native;
   }
   return body;

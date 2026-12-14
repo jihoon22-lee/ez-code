@@ -12,6 +12,7 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
 import { Button, Input, Select } from "../../ui/primitives";
 import { ProjectTrustNotice, WideNotice } from "../ProjectTrust";
+import { ProjectBoundarySection } from "../ProjectBoundary";
 
 export function ProjectSettingsModal() {
   const projectId = useUI((s) => s.projectSettingsId);
@@ -237,6 +238,8 @@ export function ProjectSettingsModal() {
               </div>
               {worktreeWide && <WideNotice sentence={worktreeWide} />}
             </div>
+
+            <ProjectBoundarySection project={project} />
 
             {/* Danger Zone */}
             <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">

@@ -49,6 +49,8 @@ export interface ProviderCapabilities {
   backgroundTools?: boolean;
   /** A session's context window usage (`GET …/context-usage`); true once Native served it, the reason in `reasons.contextUsage`. */
   contextUsage?: boolean;
+  /** Whether the Project boundary rules hold: "applied", "unverified" or "open" (a saved grant opens another Project); the reason in `reasons.projectScope`. */
+  projectScope?: "applied" | "unverified" | "open";
   scopedReview?: {
     available: boolean;
     mode?: string;
@@ -271,6 +273,9 @@ export interface AttentionItem {
   saveResources?: string[];
   decisions: string[];
   fields: AttentionField[];
+  /** "project" for a request into another registered Project's Workspace, named by boundaryProject (`project-scope-v1`). */
+  boundary?: string;
+  boundaryProject?: string;
 }
 
 export interface QueueItem {
@@ -283,7 +288,7 @@ export interface QueueItem {
   text: string;
   state: string;
   revision: number;
-  /** Why a blocked item cannot be sent: "choices" = model or agent mode no longer offered. */
+  /** Why a blocked item cannot be sent: "choices" = model or agent mode no longer offered, "scope" = the Project boundary rules could not be confirmed. */
   reason?: string;
 }
 

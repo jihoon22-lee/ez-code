@@ -110,6 +110,7 @@ import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
+import { BoundaryGrantsChip } from "./ProjectBoundary";
 import { AttentionCard } from "./AttentionCard";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
@@ -1217,6 +1218,7 @@ export function ChatPane({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          <BoundaryGrantsChip session={session} />
           {!editingTitle && (
             <Button size="xs" variant="ghost" onClick={() => startRename(session.key)} title="세션 이름 변경" aria-label="세션 이름 변경">
               <Pencil size={12} />

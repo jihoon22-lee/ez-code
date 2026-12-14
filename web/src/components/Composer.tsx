@@ -5,6 +5,7 @@ import {
   Cpu,
   FileText,
   Image as ImageIcon,
+  Link2,
   ListPlus,
   Paperclip,
   Pencil,
@@ -30,6 +31,7 @@ import { pasteDecision } from "../lib/paste-decision";
 import { isImeEnter } from "../lib/shortcuts";
 import { splitSlashCommand } from "../lib/slash-command";
 import { needsProjectTrust } from "../lib/project-trust";
+import { BOUNDARY_TERMS, hasProjectScope, offersCrossReferences, transferApprovalOf } from "../lib/project-boundary";
 import type { Provider, QueueItem, Session } from "../lib/types";
 import { cn, isRunningStatus } from "../lib/utils";
 import { newRequestID as requestId } from "../request-id";
@@ -47,7 +49,14 @@ import {
   wasResolved,
   type PromptPayload,
 } from "../store/pending-prompts";
-import { readMemory, subscribeMemory, writeMemory, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
+import {
+  readMemory,
+  subscribeMemory,
+  writeMemory,
+  type ComposerMemory,
+  type ComposerReference,
+  type RestoredPrompt,
+} from "../store/composer-memory";
 import { queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
@@ -56,9 +65,13 @@ import { workspaceGit } from "../store/workspace-git";
 import { ActionMenu } from "../ui/action-menu";
 import { Button } from "../ui/primitives";
 import { ProjectTrustNotice } from "./ProjectTrust";
+import { BoundaryTransfers, ReferencePicker } from "./ProjectBoundary";
 
 
 const queueDeps: QueueDeps = { request: (url, options) => api(url, options), newId: requestId };
+
+const sameReference = (a: ComposerReference, b: ComposerReference) =>
+  a.kind === b.kind && a.value === b.value && (a.workspace ?? "") === (b.workspace ?? "");
 
 interface WorkspaceCatalog {
   commands: { id: string; name: string; description?: string }[];
@@ -102,6 +115,14 @@ export function Composer({
   const features = useAppStore((s) => s.features);
   const sessionProject = useAppStore((s) => s.projects.find((p) => p.id === session.project));
   const untrusted = needsProjectTrust(features, sessionProject, provider ? [provider] : []);
+  // References to other Workspaces and to session results exist only with a
+  // Daemon that keeps the Project boundary (lib/project-boundary.ts); it
+  // takes them only from a Provider whose sessions it manages.
+  const scoped = hasProjectScope(features);
+  const crossReferences = offersCrossReferences(features, provider, session);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  // Read the approvals the prompt waits for again after a refused send.
+  const [transferTick, setTransferTick] = useState(0);
   const draft = useUI((s) => s.drafts[session.key] ?? "");
   const setDraft = useUI((s) => s.setDraft);
   const clearDraft = useUI((s) => s.clearDraft);
@@ -369,7 +390,7 @@ export function Composer({
       // Keep inline @value readable inside the sentence instead of deleting it!
       setDraft(session.key, `${before}@${item.value} ${after.trimStart()}`);
       setReferences((prev) =>
-        prev.some((r) => r.kind === item.kind && r.value === item.value)
+        prev.some((r) => !r.workspace && r.kind === item.kind && r.value === item.value)
           ? prev
           : [...prev, { kind: item.kind, value: item.value }],
       );
@@ -470,6 +491,7 @@ export function Composer({
       // typed or attached while the request was out.
       const untouched =
         useUI.getState().drafts[session.key] === draft && same(held.attachments, pendingAttachments) && same(held.references, pendingRefs);
+      if (transferApprovalOf(err)) setTransferTick((t) => t + 1);
       if (!queuesAfterRefusal(err, running, runningSendMode, untouched)) {
         toastSendFailure(err);
       } else {
@@ -540,6 +562,11 @@ export function Composer({
           toast("실행 중 대기열은 텍스트만 지원합니다. 즉시 전달(Steer)로 전환하거나 완료 후 전송하세요.", "error");
           return;
         }
+        // A queued prompt is text: an @path there names the session's own Workspace.
+        if (pendingRefs.some((r) => r.workspace || r.kind === "session")) {
+          toast(BOUNDARY_TERMS.queueRefused, "error");
+          return;
+        }
         const refPrefix = pendingRefs.length > 0 ? pendingRefs.map((r) => `@${r.value}`).join(" ") + " " : "";
         const queuedText = `${refPrefix}${text}`.trim();
         if (!queuedText) return;
@@ -585,7 +612,7 @@ export function Composer({
       }
 
       // Check slash command (e.g. "/compact ...") -> dispatched via /prompt with native command reference
-      const refsToSend: { kind: "file" | "agent" | "skill" | "command"; value: string }[] = [...pendingRefs];
+      const refsToSend: PromptPayload["references"] = [...pendingRefs];
       let promptText = text;
       const slash = !session.readOnlyReview && !isRunning ? splitSlashCommand(text) : null;
       if (slash) {
@@ -670,6 +697,7 @@ export function Composer({
   return (
     <div className="shrink-0 px-3 pb-3 pt-1.5 bg-bg">
       {untrusted && sessionProject && <ProjectTrustNotice project={sessionProject} className="mb-2" />}
+      {scoped && <BoundaryTransfers session={session} tick={transferTick} />}
       {/* Queued follow-up messages */}
       {(queue.length > 0 || unsettled.length > 0) && (
         <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">
@@ -846,13 +874,14 @@ export function Composer({
           <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2.5">
             {references.map((r) => (
               <span
-                key={`${r.kind}:${r.value}`}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent/12 border border-accent/30 text-[11.5px] font-mono text-accent"
+                key={`${r.kind}:${r.workspace ?? ""}:${r.value}`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent/12 border border-accent/30 text-[11.5px] font-mono text-accent max-w-full"
               >
-                <span>@{r.value}</span>
+                <span className="truncate">{r.label ?? `@${r.value}`}</span>
                 <button
                   type="button"
-                  onClick={() => setReferences((p) => p.filter((x) => !(x.kind === r.kind && x.value === r.value)))}
+                  aria-label="참조 빼기"
+                  onClick={() => setReferences((p) => p.filter((x) => !sameReference(x, r)))}
                   className="hover:text-text cursor-pointer"
                 >
                   <X size={11} />
@@ -1003,6 +1032,27 @@ export function Composer({
             >
               <Paperclip size={14} />
             </button>
+            {crossReferences && (
+              <button
+                type="button"
+                disabled={offline}
+                onClick={() => setPickerOpen(true)}
+                title={BOUNDARY_TERMS.pickerButton}
+                aria-label={BOUNDARY_TERMS.pickerButton}
+                data-boundary="picker-open"
+                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer disabled:opacity-40"
+              >
+                <Link2 size={14} />
+              </button>
+            )}
+            {crossReferences && (
+              <ReferencePicker
+                open={pickerOpen}
+                onOpenChange={setPickerOpen}
+                session={session}
+                onPick={(ref) => setReferences((p) => (p.some((x) => sameReference(x, ref)) ? p : [...p, ref]))}
+              />
+            )}
 
             {/* Inline Model Popover */}
             {provider && (

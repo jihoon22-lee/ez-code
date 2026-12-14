@@ -97,6 +97,44 @@ describe("M1 backend strict JSON contracts (DisallowUnknownFields)", () => {
     });
   });
 
+  it("names another Workspace on its references and the approvals they need", () => {
+    const body = buildNativePromptBody({
+      text: "비교해 줘",
+      requestId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      session: { project: "p1", workspace: "ws-42" },
+      epoch: "e1",
+      generation: "g1",
+      references: [
+        { kind: "file", value: "README.md" },
+        { kind: "file", value: "src/b.ts", workspace: "ws-b" },
+        { kind: "session", value: "pv~s9", workspace: "ws-b" },
+      ],
+      grants: ["bt_1", "bt_2"],
+    });
+    expect(body.native).toEqual({
+      references: [
+        { kind: "file", value: "README.md", workspace: "ws-42" },
+        { kind: "file", value: "src/b.ts", workspace: "ws-b" },
+        { kind: "session", value: "pv~s9", workspace: "ws-b" },
+      ],
+      grants: ["bt_1", "bt_2"],
+    });
+  });
+
+  it("sends no grants field without approvals, as an older Daemon expects", () => {
+    const body = buildNativePromptBody({
+      text: "x",
+      requestId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      session: { project: "p1", workspace: "ws-42" },
+      epoch: "e1",
+      generation: "g1",
+      references: [{ kind: "file", value: "README.md" }],
+      grants: [],
+    });
+    expect(body.native).toEqual({ references: [{ kind: "file", value: "README.md", workspace: "ws-42" }] });
+    expect(buildNativePromptBody({ text: "x", requestId: "a", session: { project: "p", workspace: "w" }, epoch: "e", generation: "g" }).native).toBeUndefined();
+  });
+
   it("builds the session control body (interrupt, compact, background) with only epoch and generation", () => {
     // sessionControl decodes struct{ Epoch, Generation string } with DisallowUnknownFields.
     expect(buildSessionControlBody("ep-1", "gen-7")).toEqual({ epoch: "ep-1", generation: "gen-7" });
