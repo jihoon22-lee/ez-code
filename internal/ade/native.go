@@ -79,9 +79,10 @@ func token() string {
 	return hex.EncodeToString(b[:])
 }
 
+// Config is a row of providers.json. A row that setup-dev-providers.py
+// --external wrote before v0.9.1 also has executableSHA256; it is not read.
 type Config struct {
 	ID, Name, Version, Protocol, Executable, Profile string
-	ExecutableSHA256                                 string   `json:"executableSHA256,omitempty"`
 	Management                                       string   `json:"management,omitempty"`
 	PluginPolicy                                     string   `json:"pluginPolicy,omitempty"`
 	StartupPolicy                                    string   `json:"startupPolicy,omitempty"`

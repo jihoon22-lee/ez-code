@@ -25,9 +25,14 @@ executables that are not pinned files: scripts that start the 2.2.5 and the
 
 Between 3 and 4 a browser checks that the Provider cards and the Provider form
 say the same (web/tests/contract-live.pw.ts); EZ_CONTRACT_SCREENSHOTS keeps
-its screenshots.
+its screenshots. Then an executable registered through the API and one
+registered --external (in the row the script wrote before v0.9.1, with the
+file's SHA-256) are replaced in place: each starts again as the official
+newer file, verified, and the --external one, replaced once more by a file
+that is not official, starts with nothing on that needs the official file.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -101,11 +106,11 @@ def provider(ident):
     return next((p for p in api("/api/state")["providers"] if p["id"] == ident), None)
 
 
-def running(ident):
+def running(ident, ready=lambda p: True):
     def check():
         p = provider(ident)
         assert not p or p["lifecycle"] != "failed", f"{ident} failed: {p and p.get('error')}"
-        return p if p and p["lifecycle"] == "running" and all(p["health"].values()) else None
+        return p if p and p["lifecycle"] == "running" and all(p["health"].values()) and ready(p) else None
 
     return wait_until(check, timeout=120, message=f"{ident} did not start")
 
@@ -141,6 +146,22 @@ def main():
         register(ident, binaries[version], version)
     register("stand-in-243", stand_in(binaries["2.4.3"], "2.4.3"), "2.4.3")
     register("stand-in-225", stand_in(binaries["2.2.5"], "2.2.5"), "2.2.5", treat_as="2.4.3")
+    # Registered --external through a link that is replaced further down, in
+    # the row the script wrote before v0.9.1: with the file's SHA-256.
+    versions = sorted(official, key=lambda v: tuple(map(int, v.split("."))))
+    older, newer = versions[-2], versions[-1]
+    (ROOT / "in-place-cli").mkdir(mode=0o700)
+    cli_link = ROOT / "in-place-cli" / "opencode"
+    cli_link.symlink_to(binaries[older])
+    register("in-place-cli", cli_link, older)
+    registry = ROOT / "providers.json"
+    rows = json.loads(registry.read_text())
+    for row in rows:
+        if row["id"] == "in-place-cli":
+            assert "executableSHA256" not in row, row
+            with binaries[older].open("rb") as file:
+                row["executableSHA256"] = hashlib.file_digest(file, "sha256").hexdigest()
+    registry.write_text(json.dumps(rows))
     try:
         subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
 
@@ -190,8 +211,6 @@ def main():
         # OpenCode may take the file's place. The file was checked against the
         # pins of the version it was registered as; after the restart it is
         # the official file of the version it reports.
-        versions = sorted(official, key=lambda v: tuple(map(int, v.split("."))))
-        older, newer = versions[-2], versions[-1]
         folder = ROOT / "in-place"
         folder.mkdir(mode=0o700)
         swapped = folder / "opencode"
@@ -216,6 +235,33 @@ def main():
                      "compared": None, "missing": None, "problem": None}, f
         print(f"[in place] registered as {older} through the API, file replaced by the official {newer}: "
               f"restarted as {newer}, verified again, features and read-only review on", flush=True)
+
+        # The same for a registration made with setup-dev-providers.py
+        # --external, whose row also has the SHA-256 of the file it named:
+        # the hash is not compared. A file that is not official keeps nothing
+        # the official one had.
+        p = running("in-place-cli")
+        f = facts(p)
+        assert p["version"] == older and f["verified"] is True and f["applied"] == older and f["readOnlyGitReview"] is True, (p["version"], f)
+        for target, check in ((binaries[newer], lambda p: p["version"] == newer and p["distribution"].get("verified")),
+                              (stand_in(binaries[newer], newer), lambda p: p["version"] == newer and not p["distribution"].get("verified"))):
+            replacement = cli_link.with_name("opencode.next")
+            replacement.symlink_to(target)
+            replacement.replace(cli_link)
+            subprocess.run([SCRIPTS / "dev", "provider", "restart", "in-place-cli"], check=True, stdout=subprocess.DEVNULL)
+            f = facts(running("in-place-cli", check))
+            if target == binaries[newer]:
+                assert f == {"compaction": True, "backgroundTools": True, "readOnlyGitReview": True, "verifiedDistribution": True,
+                             "reason": "", "verified": True, "pinned": True, "treatAs": "", "applied": newer,
+                             "compared": None, "missing": None, "problem": None}, f
+                print(f"[in place, --external] registered as {older} with the file's SHA-256, replaced by the official {newer}: "
+                      f"restarted as {newer}, verified again, features and read-only review on", flush=True)
+            else:
+                assert f == {"compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
+                             "reason": UNVERIFIED, "verified": False, "pinned": True, "treatAs": "", "applied": "",
+                             "compared": newer, "missing": [], "problem": ""}, f
+                print(f"[in place, --external] then replaced by a file that is not official: restarted as {newer}, "
+                      "not verified, features and read-only review off with the reason shown", flush=True)
 
         # A version named too high. What 2.5.1 serves and 2.4.3 does not is
         # asked for only when a session's context usage is first read, but a
@@ -252,7 +298,7 @@ def main():
 
         # 6. Nothing outside the contract was requested.
         rows = api("/ipc/native-contract")["providers"]
-        assert len(rows) == len(official) + 3, [r["id"] for r in rows]
+        assert len(rows) == len(official) + 4, [r["id"] for r in rows]
         asked = {r["id"]: r["uncontracted"] for r in rows if r["uncontracted"]}
         assert not asked, f"requests the contract does not name: {asked}"
         print(f"no uncontracted request on {len(rows)} Providers", flush=True)

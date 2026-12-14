@@ -61,6 +61,14 @@ registry = ROOT / "providers.json"
 registered = registry.read_bytes()
 subprocess.run(cmd, check=True)
 assert registry.read_bytes() == registered and not (ROOT / "runtimes").exists()
+# The script no longer records the executable's SHA-256. A row it wrote
+# before v0.9.1 has one, and the same command still finds that row its own.
+(row,) = json.loads(registered)
+assert "executableSHA256" not in row, row
+registry.write_text(json.dumps([{**row, "executableSHA256": digest(binary)}]))
+legacy = registry.read_bytes()
+subprocess.run(cmd, check=True)
+assert registry.read_bytes() == legacy
 try:
     subprocess.run(
         ["scripts/dev", "start"],
@@ -91,6 +99,11 @@ try:
     assert not any(
         v.startswith((b"UNLISTED_API_KEY=", b"EZ_NATIVE_TOOL_SECRET=")) for v in env
     )
+    # Every OPENCODE_ variable is one a pinned binary contains.
+    record = json.loads(Path("internal/ade/testdata/native-env.json").read_text())
+    known = {name for names in record["pins"].values() for name in names}
+    given = {v.split(b"=")[0].decode() for v in env if v.startswith(b"OPENCODE_")}
+    assert given and given <= known, sorted(given - known)
     assert not (ROOT / "profiles/operator-v2/config/ez-code-surface-kit").exists()
 finally:
     subprocess.run(["scripts/dev", "stop-all"], check=True)

@@ -358,6 +358,9 @@ for ident, protocol, version in targets:
         )
         if not all(option in help_text for option in ("--port", "--hostname")):
             raise RuntimeError("External serve must support --port and --hostname")
+        # No hash of the file is recorded: the Daemon checks at every start
+        # what the executable reports and whether it is an official file, so
+        # an OpenCode updated in place keeps its registration.
         providers.append(
             dict(
                 id=ident,
@@ -365,7 +368,6 @@ for ident, protocol, version in targets:
                 protocol=protocol,
                 version=version,
                 executable=str(args.executable),
-                executableSHA256=checksum(args.executable),
                 profile=str(profile),
                 management="external",
                 nativeConfig=str(args.config),
@@ -462,7 +464,9 @@ for row in providers:
     existing = next((item for item in registered if item["id"] == row["id"]), None)
     if existing is None:
         additions.append(row)
-    elif args.external and existing != row:
+    # A row this script wrote before v0.9.1 also has executableSHA256, which
+    # the Daemon no longer reads.
+    elif args.external and {k: v for k, v in existing.items() if k != "executableSHA256"} != row:
         raise SystemExit(
             f"Existing registration differs: {row['id']} ({existing['profile']})"
         )

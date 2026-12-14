@@ -3,8 +3,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 
-// Driven by scripts/native-contract-test.py: five Providers are running, the
-// three official files and two stand-ins that are not pinned files. One
+// Driven by scripts/native-contract-test.py: six Providers are running, the
+// three official files, two stand-ins that are not pinned files and the 2.4.3
+// file registered --external through a link the suite replaces later. One
 // stand-in is treated as 2.4.3; the other was named as 2.4.3 and refused.
 const enabled = () => process.env.EZ_CODE_TEST_CONTRACT === "1";
 const shots = process.env.EZ_CONTRACT_SCREENSHOTS;
@@ -25,7 +26,7 @@ test.describe("Provider의 배포 확인", () => {
   test("공식 파일, 고정 버전으로 취급한 실행 파일, 거절된 실행 파일을 구분해 보인다 (데스크톱, 390×844)", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openPrivateBrowser(page);
-    await page.getByRole("button", { name: "OpenCode 5/5 실행 중" }).click();
+    await page.getByRole("button", { name: "OpenCode 6/6 실행 중" }).click();
 
     for (const size of ["desktop", "mobile"] as const) {
       if (size === "mobile") await page.setViewportSize({ width: 390, height: 844 });
