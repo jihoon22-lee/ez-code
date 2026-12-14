@@ -1186,6 +1186,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		row = s.sessionActivity(row, typ, data, e)
 	}
 	shellCallDone := false
+	started := ""
 	switch typ {
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
@@ -1194,6 +1195,8 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			s.startShellFollow(ctx, p, row, data, e)
 		}
 	case "session.tool.success", "session.tool.failed":
+		// The call's result does not name it; its start did.
+		started = s.toolNames[toolNameID(key, str(data["id"]))]
 		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		s.stopShellFollows(p.ID, key, "")
@@ -1211,7 +1214,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	}
 	// A followed shell call's result was sent with its name and command.
 	if !shellCallDone && typ == "session.tool.failed" {
-		s.emitToolUpdate(key, data)
+		s.emitToolUpdate(key, data, started)
 	}
 	if typ == "session.text.delta" {
 		mid := str(data["assistantMessageID"])
