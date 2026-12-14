@@ -19,7 +19,9 @@ requests, on both pinned Native binaries:
   it is answered in the app;
 - SendMessage and a push config answer the SDK's typed errors and reach no
   session; the SDK neither streams nor resubscribes, as the card says the
-  endpoint does not stream, and the extended card is the public one.
+  endpoint does not stream, and the extended card is the public one;
+- after a new title and a Daemon restart, each task still reads the time it
+  entered its state.
 """
 
 import asyncio
@@ -131,6 +133,7 @@ async def main():
     from a2a.utils.errors import PushNotificationNotSupportedError, UnsupportedOperationError
     from google.protobuf.timestamp_pb2 import Timestamp
 
+    began = time.monotonic()
     installed = check_installed()
     print(f"a2a-sdk {installed['a2a-sdk']} with httpx {installed['httpx']}, protobuf {installed['protobuf']} on Python {sys.version.split()[0]}", flush=True)
     providers = wait_until(a2a_test.providers_ready, timeout=80, message="Both pinned Providers must be ready")
@@ -230,6 +233,7 @@ async def main():
         print("run: held runs followed by polling read WORKING from when they were sent, then COMPLETED; CancelTask refused (UnsupportedOperationError)", flush=True)
 
         # A generated form the session waits on is input the task requires.
+        completed = {}
         for key in keys.values():
             api(a2a_test.session_url(key) + "/prompt", {"text": FORM})
         for version, key in keys.items():
@@ -249,6 +253,7 @@ async def main():
                 message=f"{version}: the answered form's run did not complete",
             )
             assert since(answered) > since(waiting), (answered, waiting)
+            completed[key] = since(answered)
             print(f"{version}: a pending generated form read TASK_STATE_INPUT_REQUIRED through the SDK, then COMPLETED once answered", flush=True)
 
         # Nothing an A2A client sends reaches a session.
@@ -280,11 +285,35 @@ async def main():
         assert extended == card, extended
         print("refusals: SendMessage (UnsupportedOperationError) and a push config (PushNotificationNotSupportedError) reached no session; "
               "no resubscription to a card without streaming; the extended card is the public one", flush=True)  # fmt: skip
+
+        # The time a task entered its state is kept across a Daemon restart,
+        # also for a session that changed since (a new title moves the time
+        # Native last changed it, which is all a restart could derive).
+        for version, key in keys.items():
+            manage(key, "rename", title="A2A SDK before restart · " + version)
+        for version, key in keys.items():
+            renamed = await poll(
+                lambda key=key, version=version: _titled(task, key, "A2A SDK before restart · " + version),
+                timeout=30,
+                message=f"{version}: the new title did not reach the task",
+            )
+            assert since(renamed) == completed[key], (renamed, completed[key])
+        subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([SCRIPTS / "dev", "start"], check=True, stdout=subprocess.DEVNULL)
+        wait_until(a2a_test.providers_ready, timeout=80, message="Both pinned Providers must be ready after the restart")
+        for version, key in keys.items():
+            kept = await poll(
+                lambda key=key, version=version: _titled(task, key, "A2A SDK before restart · " + version),
+                timeout=60,
+                message=f"{version}: the task did not come back after the restart",
+            )
+            assert state_name(kept.status.state) == "TASK_STATE_COMPLETED" and since(kept) == completed[key], (version, kept, completed[key])
+        print("restart: after a new title and a Daemon restart each task kept the time it entered TASK_STATE_COMPLETED", flush=True)
         await client.close()
         await streaming.close()
     code, text = a2a_test.control("disable", project["id"])
     assert code == 0, text
-    print("A2A endpoint driven by the official Python SDK on both pinned providers.", flush=True)
+    print(f"A2A endpoint driven by the official Python SDK on both pinned providers in {time.monotonic() - began:.0f}s.", flush=True)
 
 
 async def _titled(task, key, title):
