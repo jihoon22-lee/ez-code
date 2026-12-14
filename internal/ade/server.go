@@ -219,6 +219,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	// Before anything is started: a Daemon that was killed may have left its
 	// Providers running on the profiles this one is about to use.
 	ctx = withNativeRecords(ctx, openNativeRecords(Root()))
+	// And the folders of its Providers' tool sockets (surface_sockets.go).
+	sockets := surfaceSocketTag(Root())
+	sweepSurfaceSockets(surfaceSocketBase, sockets, time.Now())
 	os.Remove(socket())
 	l, err := net.Listen("unix", socket())
 	if err != nil {
@@ -229,6 +232,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		return err
 	}
 	s := newState()
+	s.surfaces.socketTag = sockets
 	s.lifetime = ctx
 	s.startedAt = time.Now().UnixMilli()
 	runningDaemon.Store(s)

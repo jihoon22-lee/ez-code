@@ -85,6 +85,9 @@ type surfaceBroker struct {
 	slots orderedMutex[surfaceSlotsLock]
 	// writes counts what each Native message wrote to slots (guarded by mu).
 	writes map[string]*messageWrites
+	// socketTag names the tool socket folders of this instance root
+	// (surface_sockets.go); "" in tests that start no Daemon.
+	socketTag string
 }
 
 func newSurfaceBroker(state *State) *surfaceBroker {
@@ -93,7 +96,7 @@ func newSurfaceBroker(state *State) *surfaceBroker {
 }
 
 func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, string, error) {
-	dir, err := os.MkdirTemp("/tmp", "ez-surface-")
+	dir, err := os.MkdirTemp(surfaceSocketBase, surfaceSocketPattern(b.socketTag))
 	if err != nil {
 		return "", "", err
 	}
