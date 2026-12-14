@@ -906,7 +906,8 @@ func (t *worktreeService) recoverReservation(ctx context.Context, item managedWo
 	if !info.IsDir() {
 		return errors.New("the reserved path is not a directory")
 	}
-	if entries, err := os.ReadDir(item.Directory); err == nil && len(entries) == 0 {
+	entries, err := os.ReadDir(item.Directory)
+	if err == nil && len(entries) == 0 {
 		// Git stopped right after making the directory. Remove only
 		// succeeds while it is still empty.
 		if err := os.Remove(item.Directory); err != nil {
@@ -917,6 +918,27 @@ func (t *worktreeService) recoverReservation(ctx context.Context, item managedWo
 	parent := t.sourceDir(item)
 	if parent == "" {
 		return errors.New("the source workspace is not registered")
+	}
+	if err == nil && len(entries) == 1 && entries[0].Name() == ".git" {
+		entry, stopped, err := checkoutBeforeHead(item)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			// Git cannot open the directory, so it cannot remove it either:
+			// its own .git file and the directory go here, and the entry
+			// once the directory is gone. Remove fails on anything added.
+			if err := os.Remove(filepath.Join(item.Directory, ".git")); err != nil {
+				return err
+			}
+			if err := os.Remove(item.Directory); err != nil {
+				return err
+			}
+			if err := removeUnfinishedEntry(ctx, parent, entry, item.Directory); err != nil {
+				return err
+			}
+			return t.releaseReservation(ctx, item.ID)
+		}
 	}
 	if err := halfMadeCheckout(ctx, item); err != nil {
 		return err
@@ -942,6 +964,36 @@ func (t *worktreeService) registeredAt(item managedWorkspace) string {
 		}
 	}
 	return ""
+}
+
+// checkoutBeforeHead reports whether a reservation's directory, which holds
+// only .git, is what `git worktree add` left before it wrote HEAD: a .git
+// file naming an entry of the reservation's repository that an unfinished
+// add of the directory left (unfinishedEntry) and that names the directory
+// back, as Git writes gitdir before the .git file. Without HEAD, Git cannot
+// open the directory, and halfMadeCheckout cannot tell it from anyone's.
+func checkoutBeforeHead(item managedWorkspace) (entry string, stopped bool, err error) {
+	common, _, _, ok := splitGitCommon(item.Common)
+	if !ok {
+		return "", false, nil
+	}
+	link, err := readAdminFile(filepath.Join(item.Directory, ".git"))
+	if err != nil {
+		return "", false, ignoreMissing(err)
+	}
+	target, ok := strings.CutPrefix(link, "gitdir: ")
+	if !ok {
+		return "", false, nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(item.Directory, target)
+	}
+	entry = filepath.Clean(target)
+	if filepath.Dir(entry) != filepath.Join(common, "worktrees") {
+		return "", false, nil
+	}
+	proven, named, err := unfinishedEntry(entry, item.Directory)
+	return entry, proven && named, err
 }
 
 // halfMadeCheckout proves that a reservation's directory is its own linked

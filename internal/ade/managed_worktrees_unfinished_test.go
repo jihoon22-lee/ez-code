@@ -328,6 +328,96 @@ func TestStartupTakesBackTheLockedEntryOfAnUnfinishedManagedWorktree(t *testing.
 	}
 }
 
+// A create that stopped after Git wrote the directory's .git file and
+// before HEAD leaves a directory Git cannot open ("not a git repository"),
+// which the check for a half-made checkout could only keep. Startup takes it
+// back when the directory holds nothing but that .git file, naming an entry
+// of the repository that is locked "initializing", has no HEAD and names the
+// directory back. A directory or an entry with anything else stays.
+func TestStartupTakesBackACheckoutStoppedBeforeHead(t *testing.T) {
+	f := newManagedFixture(t)
+	afterDotGit, afterDotGitDir, afterDotGitEntry := f.stoppedAdd(t, 1, "", stopAfterDotGit)
+	beforeHead, beforeHeadDir, beforeHeadEntry := f.stoppedAdd(t, 2, "feature/before-head", stopBeforeHead)
+	// Someone's file next to the .git file.
+	worked, workedDir, workedEntry := f.stoppedAdd(t, 3, "feature/worked-before-head", stopBeforeHead)
+	if err := os.WriteFile(filepath.Join(workedDir, "mine.txt"), []byte("user work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The entry names another directory.
+	elsewhere, elsewhereDir, elsewhereEntry := f.stoppedAdd(t, 4, "", stopBeforeHead)
+	if err := os.WriteFile(filepath.Join(elsewhereEntry, "gitdir"), []byte(filepath.Join(t.TempDir(), ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The entry is not locked.
+	unlocked, unlockedDir, unlockedEntry := f.stoppedAdd(t, 5, "", stopBeforeHead)
+	if err := os.Remove(filepath.Join(unlockedEntry, "locked")); err != nil {
+		t.Fatal(err)
+	}
+	// The .git file names a copy of the entry outside the repository's
+	// worktrees directory.
+	stray, strayDir, strayEntry := f.stoppedAdd(t, 6, "", stopBeforeHead)
+	copied := t.TempDir()
+	for _, name := range []string{"locked", "gitdir", "commondir"} {
+		data, err := os.ReadFile(filepath.Join(strayEntry, name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(copied, name), data, 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(strayDir, ".git"), []byte("gitdir: "+copied+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Git wrote both links relative to where they are.
+	lifecycleGit(t, "-C", f.repo, "config", "worktree.useRelativePaths", "true")
+	relative, relativeDir, relativeEntry := f.stoppedAdd(t, 7, "feature/relative", stopBeforeHead)
+	lifecycleGit(t, "-C", f.repo, "config", "--unset", "worktree.useRelativePaths")
+	if data, err := os.ReadFile(filepath.Join(relativeDir, ".git")); err != nil || !strings.HasPrefix(string(data), "gitdir: ../") {
+		t.Fatalf("the .git file of a relative worktree: %q %v", data, err)
+	}
+
+	f.state.managedTrees.recoverReservations(t.Context())
+
+	rows := f.rows(t)
+	for _, id := range []string{afterDotGit, beforeHead, relative} {
+		if _, kept := rows[id]; kept {
+			t.Fatalf("reservation %s stopped before HEAD was not reclaimed: %v", id, rows)
+		}
+	}
+	for _, id := range []string{worked, elsewhere, unlocked, stray} {
+		if rows[id] != "creating" {
+			t.Fatalf("reservation %s with something else in it was dropped: %v", id, rows)
+		}
+	}
+	for _, path := range []string{afterDotGitDir, afterDotGitEntry, beforeHeadDir, beforeHeadEntry, relativeDir, relativeEntry} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("the reservation stopped before HEAD left %s: %v", path, err)
+		}
+	}
+	for _, path := range []string{filepath.Join(workedDir, ".git"), workedEntry, filepath.Join(elsewhereDir, ".git"), elsewhereEntry,
+		filepath.Join(unlockedDir, ".git"), unlockedEntry, filepath.Join(strayDir, ".git"), strayEntry, filepath.Join(copied, "locked")} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("a kept reservation lost %s: %v", path, err)
+		}
+	}
+	for _, name := range []string{"feature/before-head", "feature/relative"} {
+		if at := f.branchAt(t, name); at != "" {
+			t.Fatalf("the reservation stopped before HEAD left its branch %s at %s", name, at)
+		}
+	}
+	if at := f.branchAt(t, "feature/worked-before-head"); at != f.head(t) {
+		t.Fatalf("the branch of a kept reservation is at %q", at)
+	}
+	if data, err := os.ReadFile(filepath.Join(workedDir, "mine.txt")); err != nil || string(data) != "user work\n" {
+		t.Fatalf("user work in a kept reservation: %q %v", data, err)
+	}
+	list := fixtureGitOutput(t, f.repo, "worktree", "list", "--porcelain")
+	if strings.Contains(list, afterDotGitDir) || strings.Contains(list, beforeHeadDir) || !strings.Contains(list, workedDir) {
+		t.Fatalf("worktrees after recovery:\n%s", list)
+	}
+}
+
 // The same request finishes a create its first try left with a locked
 // entry: Git does not make the worktree's entry under another name and
 // leave the old one locked.
