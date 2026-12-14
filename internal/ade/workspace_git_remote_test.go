@@ -865,6 +865,47 @@ func TestRefusedRemoteCommandsShowNoUserinfoOfTheSetting(t *testing.T) {
 	}
 }
 
+// A pull fetches before it judges the files it brings in, and where the
+// repository defines a filter, the checkout of a pull request fetches the
+// head before gh starts. A setting of the repository's own files that
+// changes the connection refuses both, with the setting named, before that
+// fetch connects.
+func TestPullAndThePullRequestPreFetchAreRefusedWhereTheRepositoryChangesTheConnection(t *testing.T) {
+	f := remoteWithRepositoryFilter(t)
+	f.upstreamFiles(t, "refs/pull/7/head", map[string]string{"plain.txt": "plain\n"})
+	f.markConnections(t)
+	called := filepath.Join(f.home, "gh.called")
+	bin := filepath.Join(f.home, "fakebin")
+	writeScript(t, filepath.Join(bin, "gh"), ": > "+called+"\n")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	checkout := func() *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/checkout", strings.NewReader(`{"number":7}`)))
+		return w
+	}
+	for _, setting := range [][2]string{{"url.ssh://localhost/elsewhere.git.insteadOf", "ssh://localhost/"}, {"http.proxy", "http://127.0.0.1:9"}} {
+		fixtureGit(t, f.work, "config", setting[0], setting[1])
+		if w := f.remote(t, "pull"); w.Code != http.StatusConflict || !strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(setting[0])) {
+			t.Errorf("pull with %s in the repository = %d %s", setting[0], w.Code, w.Body)
+		}
+		if w := checkout(); w.Code != http.StatusConflict || !strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(setting[0])) {
+			t.Errorf("checkout with %s in the repository = %d %s", setting[0], w.Code, w.Body)
+		}
+		fixtureGit(t, f.work, "config", "--unset-all", setting[0])
+	}
+	if got := f.marked(t); len(got) != 0 {
+		t.Fatalf("a refused command connected or ran a program: %v", got)
+	}
+	if !absent(t, called) {
+		t.Fatal("gh was started for a refused checkout")
+	}
+	// Without such a setting the head is fetched before gh starts.
+	if w := checkout(); w.Code != http.StatusOK || !slices.Contains(f.marked(t), "connected") || absent(t, called) {
+		t.Fatalf("checkout = %d %s, marks %v", w.Code, w.Body, f.marked(t))
+	}
+}
+
 // The overrides pin each program to the user's value or Git's default and
 // rebuild the helper list from the user's scopes, in their order.
 func TestRepositoryConfigOverridesKeepTheUsersSettings(t *testing.T) {

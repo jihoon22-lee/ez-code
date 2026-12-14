@@ -101,9 +101,13 @@ var (
 // fetchPullRequestHead fetches the head of pull request number from origin,
 // where GitHub keeps it as refs/pull/<number>/head, in the environment of
 // ez-code's own Fetch, and returns the commit. out is what a fetch that
-// failed printed.
+// failed printed. Where a setting of the repository refuses that Fetch, the
+// fetch does not start and the error is the gitRemoteRefusal.
 func fetchPullRequestHead(ctx context.Context, dir string, number int) (head string, out []byte, err error) {
 	env, err := remoteGitEnv(ctx, dir)
+	if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
+		return "", nil, refusal
+	}
 	if err != nil {
 		return "", nil, errGitRemoteEnv
 	}
@@ -348,6 +352,8 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		if !counted.none() {
 			head, out, err := fetchPullRequestHead(ctx, ws.Directory, in.Number)
 			switch {
+			case errors.As(err, new(gitRemoteRefusal)):
+				http.Error(w, err.Error(), http.StatusConflict)
 			case errors.Is(err, errGitRemoteEnv):
 				http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
 			case errors.Is(err, errGitRemoteFetch):
