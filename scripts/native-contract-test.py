@@ -21,7 +21,9 @@ executables that are not pinned files: scripts that start the 2.2.5 and the
   6. no Provider was sent a request the contract does not name;
   7. the OPENCODE_ names in each official binary read exactly as
      internal/ade/testdata/native-env.json, the record that keeps the Daemon
-     from handing a Provider a variable no pinned binary knows.
+     from handing a Provider a variable no pinned binary knows;
+  8. each official binary defines the events the contract lists under
+     stream, which no schema declares and the diagnostics call known.
 
 Between 3 and 4 a browser checks that the Provider cards and the Provider form
 say the same (web/tests/contract-live.pw.ts); EZ_CONTRACT_SCREENSHOTS keeps
@@ -307,6 +309,13 @@ def main():
         result = go_env_test(binaries.values())
         assert result.returncode == 0 and f"--- PASS: {ENV_TEST}" in result.stdout, result.stdout[-2000:] + result.stderr[-2000:]
         print(f"OPENCODE_ names of {', '.join(sorted(binaries))}: read as recorded", flush=True)
+
+        # 8. The events each official binary defines for the stream itself.
+        for version, binary in sorted(binaries.items()):
+            data = binary.read_bytes()
+            lacking = [name for name in CONTRACT["stream"] if f'type:"{name}"'.encode() not in data]
+            assert not lacking, f"{version} defines no stream event {lacking}"
+        print(f"stream events {', '.join(CONTRACT['stream'])}: defined in {', '.join(sorted(binaries))}", flush=True)
     finally:
         subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
     print("native contract: passed", flush=True)

@@ -128,7 +128,7 @@ func nativeEventTypeName(name string) bool {
 
 var nativeEventHandlings = func() map[string]string {
 	handlings := map[string]string{}
-	for _, name := range nativeContract.Declared {
+	for _, name := range slices.Concat(nativeContract.Declared, nativeContract.Stream) {
 		handlings[name] = "declared"
 	}
 	for _, e := range nativeContract.Events {
@@ -139,8 +139,9 @@ var nativeEventHandlings = func() map[string]string {
 
 // nativeEventHandling says what the Daemon does with events of a type:
 // "handled" for the events of the contract, which it acts on, "declared" for
-// the other events the pinned schemas declare, which it lets pass, and
-// "unknown" for a name no pinned version declares.
+// the other events the contract names (those the pinned schemas declare and
+// those the pinned binaries define for the stream itself), which it lets
+// pass, and "unknown" for a name no pinned version has.
 func nativeEventHandling(name string) string {
 	if handling, ok := nativeEventHandlings[name]; ok {
 		return handling

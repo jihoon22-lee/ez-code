@@ -1,5 +1,5 @@
 {
-  "note": "What ez-code asks of an OpenCode serve process: the operations it requests and the events it acts on. {} stands for one path segment. An entry without pins holds for every pinned version. The code acts on no event a pinned schema does not declare. declared lists the other events the pinned schemas declare: the Daemon counts every event by type for the diagnostics and acts on none of these.",
+  "note": "What ez-code asks of an OpenCode serve process: the operations it requests and the events it acts on. {} stands for one path segment. An entry without pins holds for every pinned version. The code acts on no event a pinned schema does not declare. declared lists the other events the pinned schemas declare: the Daemon counts every event by type for the diagnostics and acts on none of these. stream lists the events every pinned binary defines for the event stream itself, which no schema declares: server.connected opens every stream, and global.disposed is defined beside it. The Daemon acts on none of these either.",
   "operations": [
     {"method": "GET", "path": "/api/info"},
     {"method": "GET", "path": "/api/model"},
@@ -107,5 +107,6 @@
     "session.usage.updated", "session.viewed", "shell.created", "shell.deleted", "skill.updated",
     "tui.command.execute", "tui.prompt.append", "tui.session.select", "tui.toast.show",
     "vcs.branch.updated", "websearch.updated", "worktree.resolved", "worktree.updated"
-  ]
+  ],
+  "stream": ["global.disposed", "server.connected"]
 }

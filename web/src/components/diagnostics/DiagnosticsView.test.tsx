@@ -407,7 +407,8 @@ describe("the Native 이벤트 section", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(section).toContain("provider-v2-225 0건 · 종류 0개 Daemon이 시작된 뒤 받은 이벤트가 없습니다.");
     expect(html).toContain('title="고정한 OpenCode 버전 어디에도 없는 종류입니다. 고정하지 않은 OpenCode이거나 이전 버전의 이름일 수 있습니다."');
-    expect(html).toContain('title="고정한 OpenCode 버전이 선언한 종류입니다. Daemon은 받기만 하고 쓰지 않습니다."');
+    // Declared by a pinned schema or sent by every pinned stream (server.connected).
+    expect(html).toContain('title="고정한 OpenCode 버전이 보낼 수 있는 종류입니다. Daemon은 받기만 하고 쓰지 않습니다."');
     expect(html).toMatch(/role="radiogroup" aria-label="이벤트 종류"/);
     expect(html).toMatch(/aria-checked="true"[^>]*>전체</);
     // Between the recent problems and the store, by the order of the page.

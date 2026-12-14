@@ -148,7 +148,7 @@ export type NativeEventHandling = "handled" | "declared" | "unknown";
 /** One type of Native event a Provider sent: its name and numbers, never what an event carried. */
 export interface NativeEventTypeCount {
   type: string;
-  /** handled: the Daemon acts on it; declared: a pinned version declares it, the Daemon lets it pass; unknown: no pinned version declares it. */
+  /** handled: the Daemon acts on it; declared: a pinned version declares or sends it, the Daemon lets it pass; unknown: no pinned version does. */
   handling: NativeEventHandling | string;
   count: number;
   /** When the first and the last event of the type came. */
@@ -532,7 +532,7 @@ export const eventHandlingLabel = (handling?: string) => label(EVENT_HANDLING, h
 
 const EVENT_HANDLING_DETAIL: Record<string, string> = {
   handled: "Daemon이 이 종류의 이벤트로 세션과 Provider의 상태를 갱신합니다.",
-  declared: "고정한 OpenCode 버전이 선언한 종류입니다. Daemon은 받기만 하고 쓰지 않습니다.",
+  declared: "고정한 OpenCode 버전이 보낼 수 있는 종류입니다. Daemon은 받기만 하고 쓰지 않습니다.",
   unknown: "고정한 OpenCode 버전 어디에도 없는 종류입니다. 고정하지 않은 OpenCode이거나 이전 버전의 이름일 수 있습니다.",
 };
 /** Why a handling reads as it does; nothing for one this screen does not name. */

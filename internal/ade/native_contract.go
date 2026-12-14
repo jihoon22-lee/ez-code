@@ -36,6 +36,10 @@ type nativeContractSpec struct {
 	// Declared are the other events the pinned schemas declare. Nothing acts
 	// on them; the diagnostics tell them from names no pinned version has.
 	Declared []string `json:"declared"`
+	// Stream are the events every pinned binary defines for the event stream
+	// itself, which no schema declares (server.connected opens it). Nothing
+	// acts on these either.
+	Stream []string `json:"stream"`
 }
 
 var nativeContract = func() nativeContractSpec {

@@ -132,7 +132,7 @@ func TestEveryPinnedEventTypeIsCountedByName(t *testing.T) {
 }
 
 // The contract's declared list is the rest of what the pinned schemas
-// declare: every event a pinned version sends is either acted on or declared.
+// declare: every event a pinned schema declares is either acted on or declared.
 func TestDeclaredEventsAreTheRestOfThePinnedSchemas(t *testing.T) {
 	handled := map[string]bool{}
 	for _, e := range nativeContract.Events {
@@ -148,6 +148,41 @@ func TestDeclaredEventsAreTheRestOfThePinnedSchemas(t *testing.T) {
 	}
 	if want := slices.Sorted(maps.Keys(rest)); !slices.Equal(nativeContract.Declared, want) {
 		t.Fatalf("declared %v\nwant %v", nativeContract.Declared, want)
+	}
+}
+
+// Every pinned binary defines two events for its event stream itself, which
+// no pinned schema declares: server.connected, which opens every stream
+// (scripts/test-stack prints it as outside the schema summary of each
+// version), and global.disposed beside it (scripts/native-contract-test.py
+// finds both in each official binary). The Daemon knows them and lets them
+// pass, so the diagnostics do not call them unknown.
+func TestTheStreamsOwnEventsAreKnown(t *testing.T) {
+	for _, name := range []string{"server.connected", "global.disposed"} {
+		if got := nativeEventHandling(name); got != "declared" {
+			t.Errorf("%s is %q, want declared", name, got)
+		}
+	}
+	// The contract's stream list holds only what nothing else names.
+	named := map[string]bool{}
+	for _, name := range nativeContract.Declared {
+		named[name] = true
+	}
+	for _, e := range nativeContract.Events {
+		named[e.Type] = true
+	}
+	for _, version := range pinnedVersions() {
+		for _, typ := range loadSchemaSummary(t, version).Events {
+			named[typ] = true
+		}
+	}
+	for _, name := range nativeContract.Stream {
+		if named[name] {
+			t.Errorf("stream lists %q, which a pinned schema or the contract already names", name)
+		}
+		if !nativeEventTypeName(name) {
+			t.Errorf("stream lists %q, which is not counted by name", name)
+		}
 	}
 }
 
