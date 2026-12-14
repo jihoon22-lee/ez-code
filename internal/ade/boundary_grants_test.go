@@ -365,3 +365,34 @@ func TestAGrantOfShellCommandsNeverOpensAFolder(t *testing.T) {
 		t.Fatalf("the ledger: %v", listed)
 	}
 }
+
+// A grant names a folder only in the shape of its action: an
+// external_directory pattern that starts with an absolute folder, a shell
+// pattern of one absolute folder between stars. (A pattern of neither shape
+// would also find no Project owning the root literalDirectory falls back
+// to; this holds without that.)
+func TestAGrantNamesAFolderOnlyInTheShapeOfItsAction(t *testing.T) {
+	for _, tc := range []struct {
+		grant  scopeGrant
+		folder string
+		named  bool
+	}{
+		{scopeGrant{"external_directory", "/srv/b/*"}, "/srv/b", true},
+		{scopeGrant{"external_directory", "*"}, "", false},
+		{scopeGrant{"external_directory", "*/srv/b*"}, "", false},
+		{scopeGrant{"external_directory", "~/b/*"}, "", false},
+		{scopeGrant{"external_directory", "b/*"}, "", false},
+		{scopeGrant{"external_directory", ""}, "", false},
+		{scopeGrant{"shell", "*/srv/b*"}, "/srv/b", true},
+		{scopeGrant{"shell", "/srv/b/*"}, "", false},
+		{scopeGrant{"shell", "*/srv/*/b*"}, "", false},
+		{scopeGrant{"shell", "*/srv/b/../c*"}, "", false},
+		{scopeGrant{"shell", "*b*"}, "", false},
+		{scopeGrant{"", "/srv/b/*"}, "", false},
+		{scopeGrant{"read", "/srv/b/*"}, "", false},
+	} {
+		if folder, named := tc.grant.folder(); folder != tc.folder || named != tc.named {
+			t.Errorf("%+v: %q %v, want %q %v", tc.grant, folder, named, tc.folder, tc.named)
+		}
+	}
+}
