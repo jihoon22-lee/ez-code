@@ -1,12 +1,14 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"regexp"
@@ -54,8 +56,12 @@ const (
 	// noticed, and this soon while a run waits.
 	scheduleTimerCap = time.Minute
 	scheduleRetry    = 5 * time.Second
-	// Bounds the Native calls of one run, which holds the release gate.
+	// Bounds the Native calls of one run.
 	scheduleCallLimit = 45 * time.Second
+	// Runs in flight at once, one per schedule: a run that waits for Native
+	// to open its session does not hold back the others. Well under the
+	// registry's eight SQLite connections, like the queue's drain.
+	scheduleRunLimit = 4
 )
 
 // scheduleUpdateWait is why a due run waits while an update holds the Daemon.
@@ -128,14 +134,21 @@ type scheduler struct {
 	zone    string
 	started time.Time
 	wake    chan struct{}
-	// opened remembers the session a scheduled run opened until its queue row
-	// is written: a run that is tried again uses it instead of opening one
-	// more. Only the loop touches it.
-	opened map[string]string
 	// mu makes one change to prompt_schedules at a time: the API's, and the
-	// loop's records. It is never held across a Native call. Order: the
+	// runs' records. It is never held across a Native call. Order: the
 	// release gate, then mu, then a project lock, then State.mu.
 	mu sync.Mutex
+	// runMu guards what follows. It is taken alone.
+	runMu sync.Mutex
+	// running is the schedules with a run in flight, at most
+	// scheduleRunLimit; runs ends with each of them.
+	running map[string]bool
+	runs    sync.WaitGroup
+	// opened remembers the session a scheduled run opened until its queue row
+	// is written: a run that is tried again uses it instead of opening one
+	// more. A run that stays due also keeps it in its schedule's record (see
+	// openedFor), which outlives the Daemon.
+	opened map[string]string
 }
 
 func newScheduler(s *State, db *sql.DB, admission *releaseAdmission) *scheduler {
@@ -151,8 +164,10 @@ func (c *scheduler) poke() {
 }
 
 // run looks at the schedules when the earliest one is due, at least once a
-// minute, and whenever one changes.
+// minute, whenever one changes and whenever a run ends. On its way out it
+// waits for the runs in flight, whose Native calls end with ctx.
 func (c *scheduler) run(ctx context.Context) {
+	defer c.runs.Wait()
 	for {
 		timer := time.NewTimer(c.step(ctx))
 		select {
@@ -166,8 +181,9 @@ func (c *scheduler) run(ctx context.Context) {
 	}
 }
 
-// step handles every enabled schedule that is due now and returns how long
-// the loop may wait before the next step.
+// step starts a run for every enabled schedule that is due now and has none
+// in flight, as far as the slots go, and returns how long the loop may wait
+// before the next step. A run goes on after step returns.
 func (c *scheduler) step(ctx context.Context) time.Duration {
 	now := c.now()
 	rows, err := c.read(ctx, "WHERE enabled=1 AND next>0 ORDER BY next,id")
@@ -184,22 +200,55 @@ func (c *scheduler) step(ctx context.Context) time.Duration {
 			wait = min(wait, due.Sub(now))
 			continue
 		}
-		if !c.fire(ctx, sc, now) {
-			wait = min(wait, scheduleRetry)
-		}
+		// A run started now, one still out and one without a slot are all
+		// looked at again soon: a run that ends done pokes the loop, one that
+		// stays due waits for this.
+		c.start(ctx, sc, now)
+		wait = min(wait, scheduleRetry)
 	}
 	return wait
 }
+
+// start runs sc on a goroutine of its own, unless a run of it is in flight
+// already or every slot is taken.
+func (c *scheduler) start(ctx context.Context, sc schedule, now time.Time) {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	if c.running[sc.ID] || len(c.running) >= scheduleRunLimit {
+		return
+	}
+	if c.running == nil {
+		c.running = map[string]bool{}
+	}
+	c.running[sc.ID] = true
+	c.runs.Add(1)
+	go func() {
+		defer c.runs.Done()
+		done := c.fire(ctx, sc, now)
+		c.runMu.Lock()
+		delete(c.running, sc.ID)
+		c.runMu.Unlock()
+		if done {
+			// A slot is free, and the schedule has its next due time.
+			c.poke()
+		}
+	}()
+}
+
+// settleRuns waits for the runs in flight to end.
+func (c *scheduler) settleRuns() { c.runs.Wait() }
 
 // scheduleOutcome is what became of one run.
 type scheduleOutcome struct {
 	// queued, deferred (still due), missed, failed, or skipped: the schedule
 	// changed meanwhile and nothing was recorded.
-	status  string
-	detail  string
-	session string // the session the prompt was queued for
-	disable bool   // the schedule cannot run as it is: turn it off
-	code    int    // the status "지금 실행" answers with when not queued
+	status string
+	detail string
+	// The session the prompt was queued for; for a run that stays due, the
+	// session an attempt at it opened.
+	session string
+	disable bool // the schedule cannot run as it is: turn it off
+	code    int  // the status "지금 실행" answers with when not queued
 }
 
 func deferredRun(detail string) *scheduleOutcome {
@@ -221,7 +270,7 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 	// Nothing is decided while an update holds the Daemon (a release starts
 	// its candidate held); a miss is still judged against this start after.
 	if c.admission != nil && c.admission.held() {
-		c.hold(ctx, sc, scheduleUpdateWait)
+		c.hold(ctx, sc, scheduleUpdateWait, openedFor(sc))
 		return false
 	}
 	if due.Before(c.started.Add(-scheduleMissAfter)) {
@@ -232,12 +281,27 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 	if out.status != "deferred" {
 		return true
 	}
+	opened := cmp.Or(out.session, openedFor(sc))
 	if now.Sub(due) > scheduleGiveUp && out.detail != scheduleUpdateWait {
 		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: fmt.Sprintf("%d분 동안 실행하지 못했습니다. %s", int(scheduleGiveUp/time.Minute), out.detail)})
+		// Nothing was queued for a session an attempt opened.
+		if opened != "" {
+			c.discard(ctx, opened)
+		}
+		c.forget(scheduleRunID(sc.ID, sc.Next))
 		return true
 	}
-	c.hold(ctx, sc, out.detail)
+	c.hold(ctx, sc, out.detail, opened)
 	return false
+}
+
+// openedFor is the session an earlier attempt at sc's due run opened and
+// recorded while the run stayed due, or "".
+func openedFor(sc schedule) string {
+	if sc.Session == "" && sc.LastStatus == "deferred" && sc.LastAt == sc.Next {
+		return sc.LastSession
+	}
+	return ""
 }
 
 // scheduleRunID is the queue row and receipt ID of the run of schedule id
@@ -252,7 +316,8 @@ func scheduleRunID(id string, due int64) string {
 // queue puts one run of sc into its target session's prompt queue under id.
 // due is the run's due time, or 0 for "지금 실행" (whose request the release
 // admission already admitted). A schedule that opens a new session each time
-// opens it first. Every outcome other than queued or deferred is recorded.
+// opens it first. Every outcome other than queued or deferred is recorded; a
+// deferred one names the session the run opened, if it did.
 func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64) scheduleOutcome {
 	row, out := c.target(ctx, sc)
 	if out != nil {
@@ -260,18 +325,6 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			c.settle(ctx, sc, due, *out)
 		}
 		return *out
-	}
-	if due > 0 && c.admission != nil {
-		// Like a request: never while an update holds the Daemon, and only
-		// once the activity that follows is on record (see enter).
-		release, err := c.admission.enter(ctx)
-		if errors.Is(err, errUpdateHeld) {
-			return *deferredRun(scheduleUpdateWait)
-		}
-		if err != nil {
-			return *deferredRun("실행 기록을 남기지 못해 다시 시도합니다.")
-		}
-		defer release()
 	}
 	recorded := false
 	if due > 0 {
@@ -282,11 +335,27 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			return *deferredRun("실행 기록을 읽지 못해 다시 시도합니다.")
 		}
 	}
-	key := row.Key
+	key, opened := row.Key, ""
 	if key == "" && !recorded && due > 0 {
-		key = c.reopened(id)
+		var wait *scheduleOutcome
+		if key, wait = c.reopened(ctx, sc, id); wait != nil {
+			return *wait
+		}
+		opened = key
 	}
 	if key == "" && !recorded {
+		if due > 0 && c.admission != nil {
+			// The session opens outside the release gate: Native may take up
+			// to scheduleCallLimit, and a release that freezes the Daemon
+			// meanwhile is not to be refused for it. The activity is on
+			// record first, so a rollback cannot restore the registry over
+			// the session; once the Daemon is frozen, nothing opens.
+			release, wait := c.admit(ctx)
+			if wait != nil {
+				return *wait
+			}
+			release()
+		}
 		callCtx, cancel := context.WithTimeout(ctx, scheduleCallLimit)
 		created, _, err := c.s.createSession(callCtx, sessionRequest{Provider: sc.Provider, Agent: sc.Agent, Model: sc.Model,
 			Project: sc.Project, Workspace: sc.Workspace, Title: scheduleSessionTitle(sc)})
@@ -296,39 +365,171 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			c.settle(ctx, sc, due, failure)
 			return failure
 		}
-		key = created
+		key, opened = created, created
 		if due > 0 {
-			if c.opened == nil || len(c.opened) >= scheduleLimit {
-				c.opened = map[string]string{}
-			}
-			c.opened[id] = created
+			c.remember(id, created)
 		}
 	}
-	result := c.commit(ctx, sc, id, due, key, recorded)
+	result := c.record(ctx, sc, id, due, key, recorded)
+	switch {
+	case result.status == "deferred":
+		// Kept for the next attempt, in the schedule's record as well.
+		result.session = opened
+	case opened != "" && (result.status == "skipped" || result.status == "failed"):
+		// Nothing was queued for the session this run opened.
+		c.discard(ctx, opened)
+	}
 	if result.status == "failed" {
 		c.settle(ctx, sc, due, result)
 	}
 	if due > 0 && result.status != "deferred" {
-		delete(c.opened, id)
+		c.forget(id)
 	}
 	return result
 }
 
-// reopened is the session an earlier attempt at the run id opened, if the
-// Daemon still lists it.
-func (c *scheduler) reopened(id string) string {
+// admit lets a scheduled run change something, the way the release
+// admission lets a request (see enter).
+func (c *scheduler) admit(ctx context.Context) (release func(), wait *scheduleOutcome) {
+	release, err := c.admission.enter(ctx)
+	if errors.Is(err, errUpdateHeld) {
+		return nil, deferredRun(scheduleUpdateWait)
+	}
+	if err != nil {
+		return nil, deferredRun("실행 기록을 남기지 못해 다시 시도합니다.")
+	}
+	return release, nil
+}
+
+// record writes a run's queue row and record (see commit), for a scheduled
+// run under the release gate: never while an update holds the Daemon, and
+// only once the activity is on record.
+func (c *scheduler) record(ctx context.Context, sc schedule, id string, due int64, key string, recorded bool) scheduleOutcome {
+	if due > 0 && c.admission != nil {
+		release, wait := c.admit(ctx)
+		if wait != nil {
+			return *wait
+		}
+		defer release()
+	}
+	return c.commit(ctx, sc, id, due, key, recorded)
+}
+
+func (c *scheduler) remember(id, key string) {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	if c.opened == nil || len(c.opened) >= scheduleLimit {
+		c.opened = map[string]string{}
+	}
+	c.opened[id] = key
+}
+
+func (c *scheduler) forget(id string) {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	delete(c.opened, id)
+}
+
+// reopened is the session an earlier attempt at the run id of sc opened, if
+// it can still take the run: listed, in the schedule's workspace, opened with
+// the schedule's Provider, agent and model. One that the schedule no longer
+// fits is deleted while it is empty. One that is not listed and not proved
+// gone (a Provider whose list has not loaded) keeps the run waiting.
+func (c *scheduler) reopened(ctx context.Context, sc schedule, id string) (string, *scheduleOutcome) {
+	c.runMu.Lock()
 	key := c.opened[id]
+	c.runMu.Unlock()
 	if key == "" {
-		return ""
+		key = openedFor(sc)
+	}
+	if key == "" {
+		return "", nil
 	}
 	c.s.mu.Lock()
-	_, listed := c.s.sessions[key]
+	row, listed := c.s.sessions[key]
 	c.s.mu.Unlock()
-	if !listed {
-		delete(c.opened, id)
-		return ""
+	if listed {
+		if row.Project == sc.Project && row.Workspace == sc.Workspace && row.Provider == sc.Provider && row.Agent == sc.Agent && row.Model == sc.Model {
+			return key, nil
+		}
+		c.forget(id)
+		c.discard(ctx, key)
+		return "", nil
 	}
-	return key
+	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+	gone := c.s.queueOwnerGone(probe, key, sc.Project, sc.Workspace)
+	cancel()
+	if gone {
+		c.forget(id)
+		return "", nil
+	}
+	return "", deferredRun("세션 목록을 기다리고 있습니다.")
+}
+
+// discard deletes a session a run opened and then queued nothing for: it
+// would stay behind empty. Only while it still is empty and idle, with
+// nothing queued for it; a session used meanwhile is left as it is.
+func (c *scheduler) discard(ctx context.Context, key string) {
+	s := c.s
+	s.mu.Lock()
+	row, listed := s.sessions[key]
+	p := s.providers[row.Provider]
+	ws, inProject := s.projects[row.Project].workspace(row.Workspace)
+	s.mu.Unlock()
+	if !listed || p == nil || !inProject {
+		return
+	}
+	lock := s.projectLock(row.Project)
+	if lock == nil {
+		return
+	}
+	lock.RLock()
+	defer lock.RUnlock()
+	if control := s.control(p.ID); control != nil {
+		if !control.admission.TryRLock() {
+			return
+		}
+		defer control.admission.RUnlock()
+	}
+	s.mu.Lock()
+	row, listed = s.sessions[key]
+	busy := s.submitting[key] || executing(row.Status) || s.dispatchOpen(key)
+	s.mu.Unlock()
+	if !listed || busy {
+		return
+	}
+	// The Native calls end with the Daemon: a session left behind then is
+	// what a schedule opened when the Daemon stopped, as before.
+	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var queued int
+	if err := c.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", key).Scan(&queued); err != nil || queued > 0 {
+		return
+	}
+	scoped := p.inWorkspace(row.Project, ws)
+	path := scoped.sessionPath(row.Native)
+	raw, err := scoped.call(callCtx, http.MethodGet, path+"/message?limit=1&order=desc", nil)
+	if err != nil || len(rows(scoped.unwrap(raw))) > 0 {
+		return
+	}
+	if _, err = scoped.call(callCtx, http.MethodDelete, path, nil); err != nil {
+		noteNativeFailure(err)
+		return
+	}
+	s.mu.Lock()
+	if _, ok := s.sessions[key]; ok {
+		s.removeSession(key)
+	}
+	s.mu.Unlock()
+	// The Native session is gone; what was derived from it goes too, even
+	// when the Daemon is stopping (as the delete action does).
+	purge, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer done()
+	binding, _ := promptBinding(scoped, row.Native)
+	if err = s.purgeSession(purge, row, binding); err != nil {
+		log.Printf("could not remove the stored data of a session a schedule opened: %v", err)
+	}
+	s.note("info", "schedule.discarded", diagEvent{Session: key, Message: "예약이 바뀌어 실행하지 않은 회차가 연 빈 세션을 지웠습니다."})
 }
 
 // sessionFailure says why a schedule could not open its session, in
@@ -447,6 +648,12 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 	if due > 0 && (!fresh.Enabled || fresh.Next != due) {
 		return scheduleOutcome{status: "skipped"}
 	}
+	if fresh.Project != sc.Project || fresh.Workspace != sc.Workspace || fresh.Session != sc.Session ||
+		fresh.Provider != sc.Provider || fresh.Agent != sc.Agent || fresh.Model != sc.Model {
+		// Pointed elsewhere since the run began: the edit wins, and a run
+		// still due goes where the schedule points now.
+		return scheduleOutcome{status: "skipped", detail: "예약의 대상이 바뀌었습니다. 다시 실행하세요.", code: http.StatusConflict}
+	}
 	if !recorded {
 		var seen int
 		if err = tx.QueryRow("SELECT (SELECT count(*) FROM prompt_queue WHERE id=?)+(SELECT count(*) FROM prompt_receipts WHERE request_id=?)", id, id).Scan(&seen); err != nil {
@@ -547,15 +754,16 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 	c.s.note("warn", code, diagEvent{Session: sc.Session, Message: message + out.detail + " (예약 " + sc.ID + ")"})
 }
 
-// hold leaves a due run due for a later step and says why, once.
-func (c *scheduler) hold(ctx context.Context, sc schedule, detail string) {
-	if sc.LastStatus == "deferred" && sc.LastDetail == detail && sc.LastAt == sc.Next {
+// hold leaves a due run due for a later step and says why, once. session is
+// the session an attempt at it opened, kept for the next one (openedFor).
+func (c *scheduler) hold(ctx context.Context, sc schedule, detail, session string) {
+	if sc.LastStatus == "deferred" && sc.LastDetail == detail && sc.LastAt == sc.Next && sc.LastSession == session {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, _ = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status='deferred',last_detail=?,last_session='' WHERE id=? AND enabled=1 AND next=?",
-		sc.Next, detail, sc.ID, sc.Next)
+	_, _ = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status='deferred',last_detail=?,last_session=? WHERE id=? AND enabled=1 AND next=?",
+		sc.Next, detail, session, sc.ID, sc.Next)
 }
 
 // scheduleSessionTitle names the session a schedule opens: the schedule's
