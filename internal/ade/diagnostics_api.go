@@ -49,6 +49,7 @@ func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 	jobs := 0
 	s.mu.Lock()
 	providers := []obj{}
+	var ids []string
 	for _, view := range s.providerViews() {
 		row := obj{}
 		for _, field := range diagnosticProviderFields {
@@ -57,6 +58,7 @@ func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		providers = append(providers, row)
+		ids = append(ids, str(view["id"]))
 	}
 	permissions, questions := 0, 0
 	for key, row := range s.sessions {
@@ -82,6 +84,10 @@ func (s *State) diagnostics(w http.ResponseWriter, r *http.Request) {
 		activity["surfaceInput"] = s.surfaces.hasPending("", "")
 	}
 	out["providers"] = providers
+	// The Native events of each registered Provider by type, since the
+	// Daemon started: names and numbers only (native-event-counts-v1).
+	slices.Sort(ids)
+	out["nativeEvents"] = obj{"since": s.startedAt, "providers": s.eventCounts.view(ids)}
 	out["activity"] = activity
 	if s.usage != nil {
 		out["usage"] = obj{"unreadableSessions": len(s.usage.unreadable())}

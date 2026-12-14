@@ -64,7 +64,7 @@ func TestV2UnknownEventDoesNotInterruptOutput(t *testing.T) {
 			defer srv.Close()
 			p := &Provider{Config: Config{Protocol: "v2", Version: version}, address: srv.URL, client: srv.Client(), epoch: "fixture"}
 			tracker := executionTracker{}
-			err := p.subscribe(context.Background(), func() {}, func(e obj) { tracker.apply(p, Session{}, str(e["type"]), object(e["data"]), e) })
+			err := p.subscribe(context.Background(), func() {}, func(e obj) { tracker.apply(p, Session{}, str(e["type"]), object(e["data"]), e) }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

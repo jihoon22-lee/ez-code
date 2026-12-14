@@ -152,6 +152,9 @@ type State struct {
 	startedAt int64
 	// a2a serves the experimental read-only A2A endpoint (see a2a.go).
 	a2a *a2aService
+	// eventCounts counts each Provider's Native events by type since the
+	// Daemon started, for the diagnostics (native_event_counts.go).
+	eventCounts nativeEventCounts
 }
 
 func newState() *State {
@@ -1020,13 +1023,15 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
 				queue.add(nil, false, true)
 			}, func(e obj) {
-				queue.heard.Store(time.Now().UnixNano())
+				now := time.Now()
+				queue.heard.Store(now.UnixNano())
+				s.eventCounts.note(p.ID, e, now)
 				nativeFaults.Load().sample(p.ID, e)
 				select {
 				case ch <- e:
 				case <-ctx.Done():
 				}
-			})
+			}, func() { s.eventCounts.noteUnparsable(p.ID) })
 			s.setHealth(p, func(h *Health) { h.Stream = false })
 			select {
 			case <-p.exited:
@@ -1089,7 +1094,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 	}
 	lifecycle := typ == "session.created" || typ == "session.deleted" || typ == "session.renamed" || typ == "session.agent.selected" || typ == "session.model.selected"
-	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "question.") || strings.HasPrefix(typ, "form.")
+	// A question the agent asks arrives as a form (form.*); the question.*
+	// events of OpenCode 1.x are declared by no pinned schema.
+	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "form.")
 	if id == "" && typ == "experimental.job.updated" {
 		id = str(object(data["info"])["sessionID"])
 	}

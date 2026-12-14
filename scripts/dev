@@ -1227,11 +1227,19 @@ class Pseudonyms:
             self.add(key.split("~", 1)[0])
 
 
+# The fields of the Native event counts in GET /api/diagnostics
+# (native-event-counts-v1).
+NATIVE_EVENT_FIELDS = frozenset(
+    {"since", "providers", "provider", "total", "types", "type", "handling", "count", "first", "last", "untyped", "overflow", "unparsable"}
+)
+
+
 class Scrub:
     """The privacy pass over every member, keys and values alike: the
     instance root becomes <root>, the home directory ~ (the longer path
     first), then every known Provider ID its pseudonym, the longest ID first
-    and in one pass, so that no replacement is replaced again."""
+    and in one pass, so that no replacement is replaced again. The Native
+    event counts go by their structure instead (native_events)."""
 
     def __init__(self, pseudonyms):
         labels = {os.fspath(root): "<root>"}
@@ -1244,9 +1252,13 @@ class Scrub:
         ordered = sorted(self.names, key=len, reverse=True)
         self.pattern = re.compile("|".join(map(re.escape, ordered))) if ordered else None
 
-    def text(self, value):
+    def paths_only(self, value):
         for path, label in self.paths:
             value = value.replace(path, label)
+        return value
+
+    def text(self, value):
+        value = self.paths_only(value)
         if self.pattern:
             value = self.pattern.sub(lambda match: self.names[match.group()], value)
         return value
@@ -1259,6 +1271,38 @@ class Scrub:
         if isinstance(value, list):
             return [self(item) for item in value]
         return value
+
+    def native_events(self, value, field=None):
+        """The Native event counts by their structure: a provider field
+        becomes that Provider's pseudonym, and the names the counts carry
+        (type, handling) keep their words, so that a Provider named session
+        leaves session.created as it is. Only paths are taken out of those
+        names (the Daemon keeps none with a slash); a field the counts do not
+        have goes through the text pass, as every other member does."""
+        if isinstance(value, dict):
+            return {
+                (key if key in NATIVE_EVENT_FIELDS else self(key)): self.native_events(item, key)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [self.native_events(item, field) for item in value]
+        if isinstance(value, str):
+            if field == "provider":
+                return self.names.get(value) or self.text(value)
+            if field in ("type", "handling"):
+                return self.paths_only(value)
+            return self.text(value)
+        return value
+
+    def diagnostics(self, answer):
+        """GET /api/diagnostics through the pass, its Native event counts
+        (nativeEvents) by their structure."""
+        if not isinstance(answer, dict):
+            return self(answer)
+        return {
+            (key if key == "nativeEvents" else self(key)): (self.native_events(item) if key == "nativeEvents" else self(item))
+            for key, item in answer.items()
+        }
 
 
 def tool_version():
@@ -1294,6 +1338,11 @@ def shareable_diagnostics(answer, pseudonyms):
     for provider in answer.get("providers") if isinstance(answer.get("providers"), list) else []:
         if isinstance(provider, dict):
             pseudonyms.add(provider.get("id"))
+    # The Native event counts name each Provider they count (native-event-counts-v1).
+    native = answer.get("nativeEvents")
+    for counts in native.get("providers") if isinstance(native, dict) and isinstance(native.get("providers"), list) else []:
+        if isinstance(counts, dict):
+            pseudonyms.add(counts.get("provider"))
     for event in answer.get("events") if isinstance(answer.get("events"), list) else []:
         if isinstance(event, dict):
             pseudonyms.add(event.get("provider"))
@@ -1800,6 +1849,8 @@ def diagnose(output=None):
             if name == "events.jsonl":
                 lines = [json.dumps(scrub(event), ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n" for event in events]
                 members.append((name, "".join(lines).encode()))
+            elif name == "diagnostics.json" and name in data:
+                members.append((name, json_member(scrub.diagnostics(data[name]))))
             elif name in data:
                 members.append((name, json_member(scrub(data[name]))))
         manifest = {

@@ -79,9 +79,10 @@ func token() string {
 	return hex.EncodeToString(b[:])
 }
 
+// Config is a row of providers.json. A row that setup-dev-providers.py
+// --external wrote before v0.9.1 also has executableSHA256; it is not read.
 type Config struct {
 	ID, Name, Version, Protocol, Executable, Profile string
-	ExecutableSHA256                                 string   `json:"executableSHA256,omitempty"`
 	Management                                       string   `json:"management,omitempty"`
 	PluginPolicy                                     string   `json:"pluginPolicy,omitempty"`
 	StartupPolicy                                    string   `json:"startupPolicy,omitempty"`
@@ -317,13 +318,15 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Stdout = p.logs
 	cmd.Stderr = p.logs
+	// Only names a pinned binary reads (testdata/native-env.json). Sharing
+	// has no switch here: the config the Daemon writes sets share to
+	// "disabled", and an operator's own config keeps its own setting.
 	cmd.Env = []string{
 		"PATH=" + buildProviderPATH(c),
 		"LANG=C.UTF-8",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"OPENCODE_CONFIG=" + cfgpath,
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
-		"OPENCODE_DISABLE_SHARE=1",
 		"OPENCODE_DISABLE_FILEWATCHER=1",
 		"OPENCODE_PASSWORD=" + p.password,
 	}
@@ -332,8 +335,6 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			"OPENCODE_DISABLE_MODELS_FETCH=1",
 			"OPENCODE_DISABLE_PROJECT_CONFIG=1",
 			"OPENCODE_DISABLE_CLAUDE_CODE=1",
-			"OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
-			"OPENCODE_DISABLE_LSP_DOWNLOAD=1",
 		)
 	}
 	cmd.Env = append(cmd.Env, allowedEnv...)
@@ -840,7 +841,11 @@ func (p *Provider) nativeMessage(ctx context.Context, session, id string) (obj, 
 	return item, nil
 }
 
-func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj)) error {
+// subscribe reads the Provider's event stream until it ends. Each frame
+// whose data is a JSON object goes to onEvent; a frame with data that is not
+// one (no JSON, null, an array) to onUnparsable, when given. A frame without
+// data, such as a comment, is neither.
+func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj), onUnparsable func()) error {
 	r, err := p.request(ctx, "GET", "/api/event", nil)
 	if err != nil {
 		return err
@@ -854,9 +859,11 @@ func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func
 		line := scan.Text()
 		if line == "" {
 			var e obj
-			if len(lines) > 0 && json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil {
-				if e != nil {
+			if len(lines) > 0 {
+				if json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil && e != nil {
 					onEvent(e)
+				} else if onUnparsable != nil {
+					onUnparsable()
 				}
 			}
 			lines = nil

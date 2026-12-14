@@ -100,9 +100,12 @@ SCHEMA_SUMMARIES = Path(__file__).resolve().parents[1] / "internal/ade/testdata"
 def check_native_event_types(label):
     """Read what each running Provider sent since the Daemon started.
 
-    Needs the test model control (the counts are kept only then). Fails on a
-    retired event name and prints, without failing, any other type its
-    pinned schema summary does not declare. Returns {provider: {type: count}}.
+    Needs the test model control (the samples with their content are kept
+    only then). Fails on a retired event name and prints, without failing,
+    any other type its pinned schema summary does not declare. The Daemon's
+    own counts (GET /api/diagnostics, nativeEvents) are read after the
+    samples and must have counted every sampled event of each type; the
+    types they call unknown are printed. Returns {provider: {type: count}}.
     """
     seen = {}
     for provider in daemon_json("/api/state")["providers"]:
@@ -115,9 +118,17 @@ def check_native_event_types(label):
         assert not retired, f"{label}: {provider['id']} ({provider['version']}) sent retired events {retired}"
         summary = SCHEMA_SUMMARIES / f"native-schema-v{provider['version']}.json"
         extra = sorted(set(types) - set(json.loads(summary.read_text())["events"])) if summary.exists() else ["(no summary)"]
+        native = daemon_json("/api/diagnostics")["nativeEvents"]
+        (counts,) = [row for row in native["providers"] if row["provider"] == provider["id"]]
+        counted = {item["type"]: item for item in counts["types"]}
+        behind = sorted(name for name, count in types.items() if counted.get(name, {}).get("count", 0) < count)
+        assert not behind, f"{label}: {provider['id']} ({provider['version']}) counted fewer events than were sampled of {behind}"
+        unknown = sorted(name for name, item in counted.items() if item["handling"] == "unknown")
         print(
             f"{label}: {provider['id']} ({provider['version']}) sent {sum(types.values())} events of {len(types)} types, "
-            f"none retired; outside its schema summary: {', '.join(extra) or 'none'}",
+            f"none retired; outside its schema summary: {', '.join(extra) or 'none'}; "
+            f"the Daemon counted {counts['total']} ({counts['untyped']} untyped, {counts['unparsable']} unparsable) "
+            f"and knows every type but: {', '.join(unknown) or 'none'}",
             flush=True,
         )
     return seen
@@ -138,16 +149,22 @@ def demo_project():
     return daemon_json("/api/projects", accepted({"directory": str(directory)}))
 
 
+def registry_row(row):
+    """A row of providers.json with lower-case keys ("id", "version").
+
+    setup-dev-providers.py writes lower-case keys; a Daemon that saved the
+    registry since wrote its own ("ID", "Version"). The Daemon reads either.
+    """
+    return {"id" if key == "ID" else key[:1].lower() + key[1:]: value for key, value in row.items()}
+
+
 def registered_providers():
     """The Providers this instance registered (providers.json), oldest version first.
 
     Suites compare /api/state with this rather than with a fixed list, so a
     preset with more pinned versions is checked on every one of them.
     """
-    # setup-dev-providers.py writes lower-case keys; a Daemon that saved the
-    # registry since wrote its own ("ID", "Version"). The Daemon reads either.
-    rows = [{"id" if key == "ID" else key[:1].lower() + key[1:]: value for key, value in row.items()}
-            for row in json.loads((ROOT / "providers.json").read_text())]
+    rows = [registry_row(row) for row in json.loads((ROOT / "providers.json").read_text())]
     return sorted(rows, key=lambda row: tuple(int(part) for part in row["version"].split(".")))
 
 

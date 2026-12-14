@@ -20,7 +20,7 @@ import {
   type DiagnosticsProvider,
   type LevelFilter,
 } from "../../lib/diagnostics";
-import { hasDiagnostics, hasStoreStatus, hasTelemetry, hasTelemetrySpans } from "../../lib/diagnostics-features";
+import { hasDiagnostics, hasNativeEventCounts, hasStoreStatus, hasTelemetry, hasTelemetrySpans } from "../../lib/diagnostics-features";
 import { distributionNotice } from "../../lib/provider-distribution";
 import type { Provider } from "../../lib/types";
 import { cn } from "../../lib/utils";
@@ -31,6 +31,7 @@ import { useElementWidth } from "../../ui/charts/use-width";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { Segmented } from "../usage/controls";
 import { Field, Section, toneOfLevel, toneOfLifecycle, Until, When } from "./parts";
+import { NativeEventsSection } from "./NativeEventsSection";
 import { StoreSection } from "./StoreSection";
 import { TelemetrySection } from "./TelemetrySection";
 import { diagnosticsLoader, useDiagnostics, useNow } from "./use-diagnostics";
@@ -124,6 +125,9 @@ export function DiagnosticsView() {
             <CrashesSection crashes={data.crashes ?? []} now={daemonClock} />
           </div>
         </div>
+        {hasNativeEventCounts(features) && data.nativeEvents && (
+          <NativeEventsSection events={data.nativeEvents} now={daemonClock} desktop={isDesktop} />
+        )}
         {hasStoreStatus(features) && data.store && <StoreSection store={data.store} now={daemonClock} onMade={retry} />}
         {hasTelemetry(features) && <TelemetrySection status={data.telemetry} now={daemonClock} spans={hasTelemetrySpans(features)} onSaved={retry} />}
       </div>

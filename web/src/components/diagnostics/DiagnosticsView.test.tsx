@@ -48,6 +48,8 @@ import telemetrySource from "../../lib/diagnostics-fixture/telemetry.json?raw";
 import { EXPORT_DESCRIPTION, EXPORT_DESCRIPTION_V1 } from "./TelemetrySection";
 import { STORE_DAMAGED_ADVICE, STORE_REFUSED_ADVICE, StoreSectionView } from "./StoreSection";
 import type { StoreStatus } from "../../lib/diagnostics";
+import type { EventTypeFilter, NativeEventCounts } from "../../lib/diagnostics";
+import { NativeEventsSectionView } from "./NativeEventsSection";
 import { diagnosticsLoader, telemetrySettingsLoader } from "./use-diagnostics";
 
 const sample = JSON.parse(diagnosticsSource) as Diagnostics;
@@ -353,6 +355,97 @@ describe("the 저장소 section", () => {
     const html = render(STORE);
     expect(html.indexOf(made.name)).toBeLessThan(html.indexOf(backup.name));
     expect(html.match(/>.{0,40}다운로드<\/a>/g)).toHaveLength(2);
+  });
+});
+
+describe("the Native 이벤트 section", () => {
+  const NATIVE = [...BOTH, "native-event-counts-v1"];
+  const T = sample.generatedAt!;
+  const counts: NativeEventCounts = {
+    since: T - 3 * 3_600_000,
+    providers: [
+      {
+        provider: "provider-v2",
+        total: 1_247,
+        untyped: 3,
+        overflow: 0,
+        types: [
+          { type: "question.asked", handling: "unknown", count: 2, first: T - 120_000, last: T - 60_000 },
+          { type: "session.status", handling: "handled", count: 7, first: T - 3 * 3_600_000, last: T - 40_000 },
+          { type: "session.text.delta", handling: "handled", count: 1_234, first: T - 3 * 3_600_000, last: T - 1_000 },
+          { type: "tui.toast.show", handling: "declared", count: 1, first: T - 600_000, last: T - 600_000 },
+        ],
+      },
+      { provider: "provider-v2-225", total: 0, untyped: 0, overflow: 0, types: [] },
+    ],
+  };
+  const withCounts = (nativeEvents: NativeEventCounts | undefined) => load({ ...sample, nativeEvents });
+  const view = (events: NativeEventCounts, filter: EventTypeFilter = "all", wide = true) =>
+    renderToStaticMarkup(<NativeEventsSectionView events={events} now={T} filter={filter} onFilter={() => {}} wide={wide} />);
+
+  it("is not shown when the answer has no counts, or the Daemon lacks native-event-counts-v1", async () => {
+    await withCounts(undefined);
+    expect(render(NATIVE)).not.toContain('aria-label="Native 이벤트"');
+    await withCounts(counts);
+    expect(render(BOTH)).not.toContain('aria-label="Native 이벤트"');
+    expect(render(NATIVE)).toContain('aria-label="Native 이벤트"');
+  });
+
+  it("lists each Provider's types, the most frequent first, with what the Daemon does with them", async () => {
+    await withCounts(counts);
+    const html = render(NATIVE);
+    const section = region(html, "Native 이벤트");
+    // The region helper puts a space where a tag was: the page reads "(3시간 전)".
+    expect(section).toContain("Daemon이 시작된 뒤 ( 3시간 전 ) Provider마다 받은 이벤트의 종류와 개수입니다. 이벤트 내용은 기록하지 않습니다.");
+    expect(section).toContain("provider-v2 1,247건 · 종류 4개 모르는 종류 1개");
+    expect(section).toContain("종류가 없거나 형식이 맞지 않는 이벤트 3건은 종류 이름 없이 셌습니다.");
+    expect(section).toContain("session.text.delta 처리함 1,234 3시간 전 방금");
+    expect(section).toContain("session.status 처리함 7 3시간 전 40초 전");
+    expect(section).toContain("question.asked 모르는 종류 2 2분 전 1분 전");
+    expect(section).toContain("tui.toast.show 받기만 함 1 10분 전 10분 전");
+    const order = ["session.text.delta", "session.status", "question.asked", "tui.toast.show"].map((t) => section.indexOf(t));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(section).toContain("provider-v2-225 0건 · 종류 0개 Daemon이 시작된 뒤 받은 이벤트가 없습니다.");
+    expect(html).toContain('title="고정한 OpenCode 버전 어디에도 없는 종류입니다. 고정하지 않은 OpenCode이거나 이전 버전의 이름일 수 있습니다."');
+    // Declared by a pinned schema or sent by every pinned stream (server.connected).
+    expect(html).toContain('title="고정한 OpenCode 버전이 보낼 수 있는 종류입니다. Daemon은 받기만 하고 쓰지 않습니다."');
+    expect(html).toMatch(/role="radiogroup" aria-label="이벤트 종류"/);
+    expect(html).toMatch(/aria-checked="true"[^>]*>전체</);
+    // Between the recent problems and the store, by the order of the page.
+    expect(html.indexOf('aria-label="최근 문제"')).toBeLessThan(html.indexOf('aria-label="Native 이벤트"'));
+  });
+
+  it("shows only the types the Daemon does not know with 모르는 종류", () => {
+    const known = { provider: "provider-v2-251", total: 5, untyped: 0, overflow: 0, types: [{ type: "session.status", handling: "handled", count: 5, first: T, last: T }] };
+    const section = region(view({ ...counts, providers: [...counts.providers!, known] }, "unknown"), "Native 이벤트");
+    expect(section).toContain("question.asked 모르는 종류 2");
+    expect(section).not.toContain("session.text.delta");
+    expect(section).not.toContain("tui.toast.show");
+    expect(section).toContain("provider-v2-251 5건 · 종류 1개 모르는 종류의 이벤트가 없습니다.");
+    expect(section).toContain("provider-v2-225 0건 · 종류 0개 Daemon이 시작된 뒤 받은 이벤트가 없습니다.");
+  });
+
+  it("puts each type on lines of its own where a table has no room", () => {
+    const html = view(counts, "all", false);
+    expect(html).not.toContain("<table");
+    const section = region(html, "Native 이벤트");
+    expect(section).toContain("session.text.delta 처리함 1,234건 · 처음 3시간 전 · 마지막 방금");
+    expect(view(counts)).toContain("<table");
+  });
+
+  it("says how many events were counted past the limit of names, and when nothing is registered", () => {
+    const flooded = { provider: "provider-v2", total: 10, untyped: 0, overflow: 9, types: [{ type: "flood.n0", handling: "unknown", count: 1, first: T, last: T }] };
+    expect(region(view({ since: T, providers: [flooded] }), "Native 이벤트")).toContain("종류가 너무 많아 새 종류의 이벤트 9건은 종류 이름 없이 셌습니다.");
+    const empty = view({ since: T, providers: [] });
+    expect(region(empty, "Native 이벤트")).toContain("등록된 Provider가 없습니다.");
+    expect(empty).not.toContain("radiogroup");
+  });
+
+  it("says how many frames of a stream could not be read, and nothing where none were", () => {
+    const garbled = { provider: "provider-v2", total: 5, untyped: 0, overflow: 0, unparsable: 4, types: [{ type: "session.status", handling: "handled", count: 1, first: T, last: T }] };
+    expect(region(view({ since: T, providers: [garbled] }), "Native 이벤트")).toContain("provider-v2 5건 · 종류 1개 읽을 수 없는 이벤트 4건은 종류 이름 없이 셌습니다.");
+    expect(view({ since: T, providers: [{ ...garbled, total: 1, unparsable: 0 }] })).not.toContain("읽을 수 없는");
+    expect(view(counts)).not.toContain("읽을 수 없는");
   });
 });
 
