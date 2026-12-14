@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -374,5 +375,65 @@ func TestAPromptDuringARunIsNotHeldBack(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("a prompt during a run did not reach Native")
 		}
+	}
+}
+
+// Two tabs that send the same lost first prompt again derive the same request
+// ID (web/src/request-id.ts). Through the prompt route, the Daemon hands that
+// ID to Native once: a second POST that arrives while the first is still with
+// Native, and one after it, are answered from the first one's receipt.
+func TestTwoPostsOfOneRequestIDReachNativeOnce(t *testing.T) {
+	f := newTitleFixture(t)
+	f.native.gate, f.native.arrived = make(chan struct{}), make(chan struct{}, 4)
+	body := obj{"text": "결제 모듈의 반올림 오류를 고쳐 줘", "requestId": token()[:32]}
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- f.prompt(body) }()
+	select {
+	case <-f.native.arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first POST did not reach Native")
+	}
+	answers := []*httptest.ResponseRecorder{f.prompt(body)}
+	close(f.native.gate)
+	answers = append(answers, <-first, f.prompt(body))
+	var message string
+	for i, w := range answers {
+		var rec struct {
+			MessageID string `json:"messageID"`
+		}
+		if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &rec) != nil || rec.MessageID == "" {
+			t.Fatalf("answer %d = %d %s", i, w.Code, w.Body)
+		}
+		if message == "" {
+			message = rec.MessageID
+		} else if rec.MessageID != message {
+			t.Fatalf("answer %d names message %s, the first %s", i, rec.MessageID, message)
+		}
+	}
+	f.native.mu.Lock()
+	delivered := len(f.native.messages)
+	f.native.mu.Unlock()
+	if delivered != 1 {
+		t.Fatalf("Native took the prompt %d times", delivered)
+	}
+	// An ID a tab gave up on (fenced) is never handed to Native.
+	fenced := token()[:32]
+	f.mux.HandleFunc("POST /api/sessions/{key}/prompt-receipts/{id}/abandon", f.s.abandonPromptReceiptRoute(f.s.sessionLookup))
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/sessions/"+f.row.Key+"/prompt-receipts/"+fenced+"/abandon", strings.NewReader("{}")))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"abandoned"`) {
+		t.Fatalf("abandon = %d %s", w.Code, w.Body)
+	}
+	f.s.mu.Lock()
+	delete(f.s.submitting, f.row.Key)
+	f.s.mu.Unlock()
+	if w := f.prompt(obj{"text": "결제 모듈의 반올림 오류를 고쳐 줘", "requestId": fenced}); w.Code != http.StatusConflict {
+		t.Fatalf("a fenced ID = %d %s", w.Code, w.Body)
+	}
+	f.native.mu.Lock()
+	delivered = len(f.native.messages)
+	f.native.mu.Unlock()
+	if delivered != 1 {
+		t.Fatalf("Native took a fenced ID: %d prompts", delivered)
 	}
 }

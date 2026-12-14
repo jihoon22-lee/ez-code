@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
@@ -8,7 +8,9 @@ import { openPrivateBrowser } from "./private-browser";
 // model. EZ_SCHEDULE_LIVE names one fresh idle session per pinned version and
 // the message each one's schedule sends; the message carries the harness's
 // marker, so the fixture counts the requests it causes. The harness starts
-// this spec with no schedules, and this spec leaves none.
+// this spec with no schedules, and this spec leaves none. It deletes a session
+// it opened itself, and stops the second version's Provider for a while; the
+// Provider is started again, ready, before the spec ends.
 
 const shots = process.env.EZ_SCHEDULE_SCREENSHOTS;
 const enabled = () => process.env.EZ_CODE_TEST_SCHEDULE === "1";
@@ -126,11 +128,105 @@ interface Message {
   text: string;
 }
 
+interface ProviderRow {
+  id: string;
+  name: string;
+  epoch: string;
+  lifecycle: string;
+  health: Record<string, boolean>;
+  models: string[];
+}
+
+interface DaemonState {
+  /** The Daemon's generation. */
+  epoch: string;
+  providers: ProviderRow[];
+}
+
+interface StoredSchedule {
+  id: string;
+  project: string;
+  workspace: string;
+  session: string;
+  provider: string;
+  agent: string;
+  model: string;
+  minute: number;
+}
+
+/** "HH:MM" as minutes after midnight, as the Daemon stores a daily time. */
+function minuteOf(time: string): number {
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+async function daemonState(page: Page, base: string): Promise<DaemonState> {
+  const res = await page.request.get(`${base}/api/state`);
+  expect(res.ok(), `GET /api/state: HTTP ${res.status()}`).toBeTruthy();
+  return (await res.json()) as DaemonState;
+}
+
+async function listSchedules(page: Page, base: string): Promise<StoredSchedule[]> {
+  const res = await page.request.get(`${base}/api/schedules`);
+  expect(res.ok(), `GET /api/schedules: HTTP ${res.status()}`).toBeTruthy();
+  return ((await res.json()) as { schedules: StoredSchedule[] }).schedules;
+}
+
+async function makeSchedule(page: Page, base: string, body: Record<string, unknown>): Promise<string> {
+  const res = await page.request.post(`${base}/api/schedules`, { headers: { Origin: base }, data: body });
+  expect(res.status(), `POST /api/schedules: ${await res.text()}`).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
+async function removeSchedule(page: Page, base: string, id: string) {
+  const res = await page.request.delete(`${base}/api/schedules/${encodeURIComponent(id)}`, { headers: { Origin: base } });
+  expect(res.status(), `DELETE /api/schedules/${id}`).toBe(204);
+}
+
+/** A new idle session of the live session's Provider, in its workspace. */
+async function openSession(page: Page, base: string, s: LiveSession, title: string): Promise<string> {
+  const res = await page.request.post(`${base}/api/sessions`, {
+    headers: { Origin: base },
+    data: { provider: s.provider, project: s.project, workspace: s.workspace, model: "fixture/local", agent: "build", title },
+  });
+  expect(res.ok(), `POST /api/sessions: ${await res.text()}`).toBeTruthy();
+  return ((await res.json()) as { key: string }).key;
+}
+
+/** Deletes a session for good, as its menu's 세션 영구 삭제 does. */
+async function deleteSession(page: Page, base: string, s: LiveSession, key: string, title: string) {
+  const state = await daemonState(page, base);
+  const epoch = state.providers.find((p) => p.id === s.provider)?.epoch;
+  const res = await page.request.post(`${base}/api/sessions/${encodeURIComponent(key)}/manage`, {
+    headers: { Origin: base },
+    data: { project: s.project, workspace: s.workspace, epoch, generation: state.epoch, action: "delete", title },
+  });
+  expect(res.ok(), `delete ${key}: HTTP ${res.status()} ${await res.text()}`).toBeTruthy();
+}
+
+/** Stops or starts a Provider through its management API, confirming the work it names. */
+async function providerAction(page: Page, base: string, id: string, action: "stop" | "start") {
+  const ask = async (confirmation: string) => {
+    const epoch = (await daemonState(page, base)).providers.find((p) => p.id === id)?.epoch;
+    return page.request.post(`${base}/api/providers/${encodeURIComponent(id)}/${action}`, {
+      headers: { Origin: base },
+      data: { epoch, confirmation },
+      timeout: 120_000,
+    });
+  };
+  let res = await ask("");
+  if (res.status() === 409) {
+    const body = (await res.json().catch(() => ({}))) as { confirmation?: string };
+    if (body.confirmation) res = await ask(body.confirmation);
+  }
+  expect(res.ok(), `${action} ${id}: HTTP ${res.status()} ${await res.text()}`).toBeTruthy();
+}
+
 test.describe("예약", () => {
   test.skip(!enabled(), "Run scripts/test-stack schedule");
 
-  test("예약: 만들기, 편집, 끄고 켜기, 지금 실행, 세션 메뉴에서 만들기, 모바일 390×844, 삭제", async ({ page }) => {
-    test.setTimeout(300_000);
+  test("예약: 만들기, 편집, 끄고 켜기, 지금 실행, 세션 메뉴에서 만들기, 모바일 390×844, 삭제, 대상이 사라진 예약, 멈춘 Provider", async ({ page }) => {
+    test.setTimeout(480_000);
     // Every action and read is bounded; the longer waits below say their own.
     page.setDefaultTimeout(15_000);
     const { sessions } = live();
@@ -281,50 +377,91 @@ test.describe("예약", () => {
     const left = (await (await page.request.get(`${base}/api/schedules`)).json()) as { schedules: unknown[] };
     expect(left.schedules).toEqual([]);
 
-    // The edit dialog for a schedule whose Provider is not online. No Provider is stopped here:
-    // the list answer gets one more schedule, naming a Provider the Daemon does not run, and
-    // nothing is saved, so the Daemon still holds no schedules.
-    const orphanName = "Provider 없는 예약";
-    const orphan = {
-      id: "sch_00000000deadbeef",
-      project: first.project,
-      workspace: first.workspace,
-      session: "",
-      provider: "retired-provider",
+    // A schedule whose session is deleted says so at once: on 응답 필요, on the overview and
+    // on its card; the edit dialog says it too, and pointing it at another session clears it.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const minute = minuteOf(time);
+    const doomedTitle = "곧 지울 예약 대상";
+    const doomed = await openSession(page, base, first, doomedTitle);
+    const noticeName = "대상이 지워진 예약";
+    const noticeId = await makeSchedule(page, base, { project: first.project, workspace: first.workspace, session: doomed, title: noticeName, text: first.text, repeat: "daily", minute });
+    const bell = page.getByRole("button", { name: /^응답 필요 \(\d+건\)$/ });
+    await expect(bell).toHaveAccessibleName("응답 필요 (0건)", { timeout: 15_000 });
+    await deleteSession(page, base, first, doomed, doomedTitle);
+    await expect(bell).toHaveAccessibleName("응답 필요 (1건)", { timeout: 15_000 });
+    const noticed = card(noticeName);
+    await expect(field(noticed, "attention")).toContainText("대상 세션이 삭제되었습니다.", { timeout: 15_000 });
+    await shot(page, "schedule-notice-list-desktop");
+    await bell.click();
+    const inbox = page.getByRole("dialog", { name: /응답 필요/ });
+    await expect(inbox).toBeVisible();
+    const noticeCard = inbox.getByRole("group", { name: `예약 ${noticeName}`, exact: true });
+    await expect(noticeCard).toContainText("대상 세션이 삭제되었습니다.");
+    await expect(noticeCard).toContainText("예약을 삭제하세요.");
+    await shot(page, "schedule-notice-attention-desktop");
+    await page.keyboard.press("Escape");
+    await expect(inbox).toHaveCount(0);
+    await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
+    await expect(page.getByRole("group", { name: `예약 ${noticeName}`, exact: true })).toBeVisible({ timeout: 15_000 });
+    await shot(page, "schedule-notice-overview-desktop");
+    await page.getByRole("navigation", { name: "핵심 보기" }).getByRole("button", { name: "예약", exact: true }).click();
+    await expect(field(noticed, "attention")).toBeVisible({ timeout: 15_000 });
+    // A phone: the card and 응답 필요 from the bottom bar, and the way to the edit dialog.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(field(noticed, "attention")).toBeVisible({ timeout: 15_000 });
+    await withinWidth(page, field(noticed, "attention"), "the notice on the card");
+    await shot(page, "schedule-notice-list-mobile");
+    await page.getByRole("navigation", { name: "모바일 하단 탐색" }).getByRole("button", { name: /응답 필요/ }).click();
+    const phoneInbox = page.getByRole("dialog", { name: /응답 필요/ });
+    const phoneCard = phoneInbox.getByRole("group", { name: `예약 ${noticeName}`, exact: true });
+    await expect(phoneCard).toBeVisible();
+    await withinWidth(page, phoneCard, "the notice card");
+    await shot(page, "schedule-notice-attention-mobile");
+    await phoneCard.getByRole("button", { name: "예약 편집", exact: true }).click();
+    const fix = page.getByRole("dialog", { name: "예약 편집" });
+    await expect(fix).toBeVisible({ timeout: 15_000 });
+    await expect(fix.locator("[data-schedule-notice-dialog]")).toContainText("대상 세션이 삭제되었습니다.");
+    await withinScreen(page, fix, "the dialog");
+    await shot(page, "schedule-notice-dialog-mobile");
+    await fix.getByRole("combobox", { name: "세션 선택" }).selectOption(first.key);
+    const fixSave = fix.getByRole("button", { name: "저장", exact: true });
+    await fixSave.scrollIntoViewIfNeeded();
+    await fixSave.click();
+    await expect(fix).toHaveCount(0, { timeout: 15_000 });
+    await expect(field(noticed, "attention")).toHaveCount(0, { timeout: 15_000 });
+    await expect(field(noticed, "target")).toHaveText(`세션 · ${first.title}`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(bell).toHaveAccessibleName("응답 필요 (0건)", { timeout: 15_000 });
+    await removeSchedule(page, base, noticeId);
+
+    // A real Provider stopped: the edit dialog of its new-session schedule names it, says it is
+    // not running, and a save that moves only the time keeps its Provider, model and agent.
+    const stoppedName = "멈춘 Provider의 새 세션 예약";
+    const stoppedId = await makeSchedule(page, base, {
+      project: second.project,
+      workspace: second.workspace,
+      provider: second.provider,
       agent: "build",
-      model: "retired/model",
-      title: orphanName,
-      text: "화면 확인용 예약",
+      model: "fixture/local",
+      title: stoppedName,
+      text: second.text,
       repeat: "daily",
-      days: 0,
-      minute: 12 * 60,
-      at: 0,
-      enabled: false,
-      next: 0,
-      created: 1,
-      updated: 1,
-      lastAt: 0,
-      lastStatus: "",
-      lastDetail: "",
-      lastSession: "",
-    };
-    const withOrphan = async (route: Route) => {
-      if (route.request().method() !== "GET") return route.fallback();
-      const res = await route.fetch();
-      const body = (await res.json()) as { schedules: unknown[] };
-      return route.fulfill({ response: res, json: { ...body, schedules: [...body.schedules, orphan] } });
-    };
-    const isList = (url: URL) => url.pathname === "/api/schedules";
-    await page.route(isList, withOrphan);
+      minute,
+    });
+    const providerName = (await daemonState(page, base)).providers.find((p) => p.id === second.provider)?.name ?? "";
+    expect(providerName, "the stopped Provider has a name").not.toBe("");
+    const later = time === "23:59" ? "23:58" : "00:02";
+    await providerAction(page, base, second.provider, "stop");
     try {
+      await expect.poll(async () => (await daemonState(page, base)).providers.find((p) => p.id === second.provider)?.lifecycle, { timeout: 30_000 }).toBe("stopped");
       for (const [size, label] of [
         [{ width: 1440, height: 900 }, "desktop"],
         [{ width: 390, height: 844 }, "mobile"],
       ] as const) {
         await page.setViewportSize(size);
         await page.getByRole("button", { name: "새로고침", exact: true }).click();
-        await expect(card(orphanName)).toBeVisible({ timeout: 15_000 });
-        await card(orphanName).getByRole("button", { name: "편집", exact: true }).click();
+        await expect(card(stoppedName)).toBeVisible({ timeout: 15_000 });
+        await card(stoppedName).getByRole("button", { name: "편집", exact: true }).click();
         const stale = page.getByRole("dialog", { name: "예약 편집" });
         await expect(stale).toBeVisible();
         // Each choice of a new session has a label on screen, and that label is its name.
@@ -337,9 +474,9 @@ test.describe("예약", () => {
           expect(text!.y + text!.height, `${label}: the ${name} label sits above its box`).toBeLessThanOrEqual(box!.y + 1);
         }
         const provider = stale.getByRole("combobox", { name: "Provider", exact: true });
-        await expect(provider).toHaveValue("retired-provider");
-        await expect(provider.locator("option:checked")).toHaveText("retired-provider (지금 사용할 수 없음)");
-        await expect(stale.getByRole("combobox", { name: "모델", exact: true })).toHaveValue("retired/model");
+        await expect(provider).toHaveValue(second.provider);
+        await expect(provider.locator("option:checked")).toHaveText(`${providerName} (지금 사용할 수 없음)`);
+        await expect(stale.getByRole("combobox", { name: "모델", exact: true })).toHaveValue("fixture/local");
         await expect(stale.getByRole("combobox", { name: "에이전트 모드", exact: true })).toHaveValue("build");
         const note = stale.getByRole("note");
         await expect(note).toContainText("이 예약의 Provider가 지금 실행 중이 아닙니다");
@@ -354,12 +491,41 @@ test.describe("예약", () => {
         const save = stale.getByRole("button", { name: "저장", exact: true });
         await save.scrollIntoViewIfNeeded();
         await expect(save).toBeInViewport({ ratio: 1 });
-        await save.click({ trial: true });
-        await stale.getByRole("button", { name: "취소", exact: true }).click();
-        await expect(stale).toHaveCount(0);
+        if (label === "desktop") {
+          await stale.getByLabel("실행 시각").fill(later);
+          await expect(stale.getByLabel("실행 시각")).toHaveValue(later);
+          await save.click();
+          await expect(stale).toHaveCount(0, { timeout: 15_000 });
+          await expect(field(card(stoppedName), "repeat")).toHaveText(`매일 ${later}`, { timeout: 15_000 });
+        } else {
+          await stale.getByRole("button", { name: "취소", exact: true }).click();
+          await expect(stale).toHaveCount(0);
+        }
       }
+      const stored = (await listSchedules(page, base)).find((s) => s.id === stoppedId);
+      expect(stored && { minute: stored.minute, provider: stored.provider, model: stored.model, agent: stored.agent, session: stored.session, project: stored.project, workspace: stored.workspace }).toEqual({
+        minute: minuteOf(later),
+        provider: second.provider,
+        model: "fixture/local",
+        agent: "build",
+        session: "",
+        project: second.project,
+        workspace: second.workspace,
+      });
     } finally {
-      await page.unroute(isList, withOrphan);
+      // Started again whatever happened above, ready with its health and its models.
+      await providerAction(page, base, second.provider, "start");
+      await expect
+        .poll(
+          async () => {
+            const row = (await daemonState(page, base)).providers.find((p) => p.id === second.provider);
+            return Boolean(row && row.lifecycle === "running" && Object.values(row.health).every(Boolean) && row.models.includes("fixture/local"));
+          },
+          { timeout: 90_000, intervals: [500, 1000, 2000] },
+        )
+        .toBe(true);
     }
+    await removeSchedule(page, base, stoppedId);
+    expect(await listSchedules(page, base)).toEqual([]);
   });
 });

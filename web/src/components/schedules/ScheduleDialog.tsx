@@ -13,6 +13,7 @@ import {
   type ScheduleRepeat,
   type ZoneSpec,
 } from "../../lib/schedules";
+import type { ScheduleNotice } from "../../lib/schedule-notices";
 import type { Project, Provider, Session } from "../../lib/types";
 import { cn, workspaceLabel } from "../../lib/utils";
 import { Modal } from "../../ui/dialog";
@@ -88,6 +89,15 @@ export function settleEdit(
 
 const GONE = " (지금 사용할 수 없음)";
 
+/**
+ * How the stored Provider of a schedule reads when it cannot be chosen now:
+ * by its name while the Daemon still lists it (stopped, failed), by its ID
+ * only once it is no longer registered.
+ */
+export function unavailableProviderLabel(id: string, registered: readonly Pick<Provider, "id" | "name">[]): string {
+  return (registered.find((p) => p.id === id)?.name || id) + GONE;
+}
+
 export function unavailableNotes(u: Unavailable): string[] {
   if (u.provider) return ["이 예약의 Provider가 지금 실행 중이 아닙니다. 그대로 저장하면 Provider·모델·에이전트 설정은 바뀌지 않습니다."];
   const notes: string[] = [];
@@ -106,7 +116,9 @@ export function ScheduleDialog({
   now,
   projects,
   providers,
+  registered,
   sessions,
+  notice,
   onSaved,
 }: {
   open: boolean;
@@ -121,7 +133,11 @@ export function ScheduleDialog({
   projects: Project[];
   /** Online Providers: only what the Daemon reports can be chosen. */
   providers: Provider[];
+  /** Every Provider the Daemon lists, running or not: the names of the ones that cannot be chosen now. */
+  registered: Provider[];
   sessions: Session[];
+  /** The edited schedule's notice: its target is gone. */
+  notice?: ScheduleNotice;
   onSaved: () => void;
 }) {
   const [form, setForm] = useState(initial);
@@ -186,6 +202,14 @@ export function ScheduleDialog({
           void save();
         }}
       >
+        {notice && (
+          <p
+            data-schedule-notice-dialog
+            className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words"
+          >
+            {notice.message} 다른 대상을 고르거나 예약을 삭제하세요.
+          </p>
+        )}
         <Field label="이름 (선택)">
           <Input value={form.title} maxLength={240} placeholder="비워 두면 메시지 첫 줄" onChange={(e) => set({ title: e.target.value })} disabled={busy} />
         </Field>
@@ -247,7 +271,7 @@ export function ScheduleDialog({
               </Field>
               <Field label="Provider">
                 <Select className="w-full" value={shown.provider} onChange={(e) => set({ provider: e.target.value })} disabled={busy}>
-                  {gone.provider && <option value={shown.provider}>{shown.provider + GONE}</option>}
+                  {gone.provider && <option value={shown.provider}>{unavailableProviderLabel(shown.provider, registered)}</option>}
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}

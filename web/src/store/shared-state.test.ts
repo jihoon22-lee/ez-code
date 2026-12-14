@@ -6,6 +6,7 @@ import { DRAFT_UPLOAD_MS } from "../lib/shared-sync-engine";
 import { connectEventStream, disconnectEventStream, useAppStore } from "./app-store";
 import { writeMemory } from "./composer-memory";
 import { sessionRemoved } from "./session-lifecycle";
+import { putBackUnfollowedQueueText } from "./composer-send";
 import { SHARED_STATE_FEATURE, sharedSync, startSharedState } from "./shared-state";
 import { useUI } from "./ui-store";
 
@@ -166,6 +167,47 @@ describe("what the user does on this page", () => {
     await settle(DRAFT_UPLOAD_MS);
     expect(daemon.drafts.get("pv~a")?.text).toBe("");
     expect(useUI.getState().drafts["pv~a"]).toBe("보낸 요청");
+  });
+});
+
+describe("text put back after a queue add that could not be followed", () => {
+  it("is not handed to another device until it is changed", async () => {
+    await settle();
+    useUI.getState().setDraft("pv~a", "대기열에 넣을 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(daemon.drafts.get("pv~a")?.text).toBe("대기열에 넣을 글");
+    // Queued while the session ran, the answer lost, and too many such adds
+    // kept already: the text goes back into the composer (Composer.tsx).
+    useUI.getState().clearDraft("pv~a");
+    putBackUnfollowedQueueText("pv~a", "대기열에 넣을 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(useUI.getState().drafts["pv~a"]).toBe("대기열에 넣을 글");
+    expect(daemon.drafts.get("pv~a")?.text).toBe("");
+    // Changed, it is the user's draft again, shared like any other.
+    useUI.getState().setDraft("pv~a", "대기열에 넣을 글을 고침");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(daemon.drafts.get("pv~a")?.text).toBe("대기열에 넣을 글을 고침");
+    // The mark went with the change: the same text typed again is shared too.
+    useUI.getState().setDraft("pv~a", "대기열에 넣을 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(daemon.drafts.get("pv~a")?.text).toBe("대기열에 넣을 글");
+  });
+
+  it("is held back until it is sent, and a sent draft is shared as cleared", async () => {
+    await settle();
+    putBackUnfollowedQueueText("pv~b", "다시 보낼 글");
+    await settle(DRAFT_UPLOAD_MS * 2);
+    expect(daemon.drafts.get("pv~b")?.text ?? "").toBe("");
+    useUI.getState().clearDraft("pv~b");
+    useUI.getState().setDraft("pv~b", "다시 보낼 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(daemon.drafts.get("pv~b")?.text).toBe("다시 보낼 글");
+  });
+
+  it("is not put over what the user typed meanwhile", () => {
+    useUI.getState().setDraft("pv~b", "새로 쓰는 글");
+    putBackUnfollowedQueueText("pv~b", "다시 보낼 글");
+    expect(useUI.getState().drafts["pv~b"]).toBe("새로 쓰는 글");
   });
 });
 

@@ -1,12 +1,15 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -35,10 +38,15 @@ import (
 // ("deferred"); one that waits for its Provider or its session gives up
 // after scheduleGiveUp.
 
+// A schedule's name is the name of each session it opens, so it is held to
+// the 240 bytes a session's name may have (POST /api/sessions): counted in
+// characters, a Korean name was cut short without a word.
+const scheduleTitleTooLong = "예약 이름이 너무 깁니다. 한글은 80자, 영문은 240자까지 쓸 수 있습니다."
+
 const (
 	scheduleLimit      = 64
 	scheduleTextBytes  = 48000
-	scheduleTitleRunes = 240
+	scheduleTitleBytes = 240
 	// A due time this long before the Daemon started passed while it was
 	// down: it is not run.
 	scheduleMissAfter = 2 * time.Minute
@@ -49,8 +57,12 @@ const (
 	// noticed, and this soon while a run waits.
 	scheduleTimerCap = time.Minute
 	scheduleRetry    = 5 * time.Second
-	// Bounds the Native calls of one run, which holds the release gate.
+	// Bounds the Native calls of one run.
 	scheduleCallLimit = 45 * time.Second
+	// Runs in flight at once, one per schedule: a run that waits for Native
+	// to open its session does not hold back the others. Well under the
+	// registry's eight SQLite connections, like the queue's drain.
+	scheduleRunLimit = 4
 )
 
 // scheduleUpdateWait is why a due run waits while an update holds the Daemon.
@@ -90,6 +102,9 @@ type schedule struct {
 	LastStatus  string `json:"lastStatus"`
 	LastDetail  string `json:"lastDetail"`
 	LastSession string `json:"lastSession"`
+	// Attention says that the schedule's target is gone (see review); the
+	// API sets it, it is not stored.
+	Attention *scheduleNotice `json:"attention,omitempty"`
 }
 
 const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled,next,created,updated,last_at,last_status,last_detail,last_session"
@@ -123,19 +138,36 @@ type scheduler struct {
 	zone    string
 	started time.Time
 	wake    chan struct{}
-	// opened remembers the session a scheduled run opened until its queue row
-	// is written: a run that is tried again uses it instead of opening one
-	// more. Only the loop touches it.
-	opened map[string]string
 	// mu makes one change to prompt_schedules at a time: the API's, and the
-	// loop's records. It is never held across a Native call. Order: the
+	// runs' records. It is never held across a Native call. Order: the
 	// release gate, then mu, then a project lock, then State.mu.
 	mu sync.Mutex
+	// runMu guards what follows. It is taken alone.
+	runMu sync.Mutex
+	// running is the schedules with a run in flight, at most
+	// scheduleRunLimit; runs ends with each of them.
+	running map[string]bool
+	runs    sync.WaitGroup
+	// opened remembers the session a scheduled run opened until its queue row
+	// is written: a run that is tried again uses it instead of opening one
+	// more. A run that stays due also keeps it in its schedule's record (see
+	// openedFor), which outlives the Daemon.
+	opened map[string]string
+	// notices are the schedules whose target is gone, by ID, as review last
+	// found them (nil before it first looked); deleted remembers the
+	// sessions it proved gone. A save or delete bumps noticed: a review that
+	// began before it throws its findings away.
+	notices map[string]scheduleNotice
+	deleted map[string]bool
+	noticed int
+	// again asks watch to look at the notices again.
+	again chan struct{}
 }
 
 func newScheduler(s *State, db *sql.DB, admission *releaseAdmission) *scheduler {
 	now := time.Now()
-	return &scheduler{s: s, db: db, admission: admission, now: time.Now, loc: time.Local, zone: zoneName(time.Local, now), started: now, wake: make(chan struct{}, 1)}
+	return &scheduler{s: s, db: db, admission: admission, now: time.Now, loc: time.Local, zone: zoneName(time.Local, now), started: now,
+		wake: make(chan struct{}, 1), again: make(chan struct{}, 1)}
 }
 
 func (c *scheduler) poke() {
@@ -146,8 +178,10 @@ func (c *scheduler) poke() {
 }
 
 // run looks at the schedules when the earliest one is due, at least once a
-// minute, and whenever one changes.
+// minute, whenever one changes and whenever a run ends. On its way out it
+// waits for the runs in flight, whose Native calls end with ctx.
 func (c *scheduler) run(ctx context.Context) {
+	defer c.runs.Wait()
 	for {
 		timer := time.NewTimer(c.step(ctx))
 		select {
@@ -161,8 +195,9 @@ func (c *scheduler) run(ctx context.Context) {
 	}
 }
 
-// step handles every enabled schedule that is due now and returns how long
-// the loop may wait before the next step.
+// step starts a run for every enabled schedule that is due now and has none
+// in flight, as far as the slots go, and returns how long the loop may wait
+// before the next step. A run goes on after step returns.
 func (c *scheduler) step(ctx context.Context) time.Duration {
 	now := c.now()
 	rows, err := c.read(ctx, "WHERE enabled=1 AND next>0 ORDER BY next,id")
@@ -179,22 +214,61 @@ func (c *scheduler) step(ctx context.Context) time.Duration {
 			wait = min(wait, due.Sub(now))
 			continue
 		}
-		if !c.fire(ctx, sc, now) {
-			wait = min(wait, scheduleRetry)
-		}
+		// A run started now, one still out and one without a slot are all
+		// looked at again soon: a run that ends done pokes the loop, one that
+		// stays due waits for this.
+		c.start(ctx, sc, now)
+		wait = min(wait, scheduleRetry)
 	}
 	return wait
 }
+
+// start runs sc on a goroutine of its own, unless a run of it is in flight
+// already or every slot is taken.
+func (c *scheduler) start(ctx context.Context, sc schedule, now time.Time) {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	if c.running[sc.ID] || len(c.running) >= scheduleRunLimit {
+		return
+	}
+	if c.running == nil {
+		c.running = map[string]bool{}
+	}
+	c.running[sc.ID] = true
+	c.runs.Add(1)
+	go func() {
+		defer c.runs.Done()
+		// The row step read can be older than a run of the schedule that
+		// ended since (and moved it on): it runs only if it is still due
+		// at the same time, as it is now.
+		done := true
+		if fresh, err := c.get(ctx, sc.ID); err == nil && fresh.Enabled && fresh.Next == sc.Next {
+			done = c.fire(ctx, fresh, now)
+		}
+		c.runMu.Lock()
+		delete(c.running, sc.ID)
+		c.runMu.Unlock()
+		if done {
+			// A slot is free, and the schedule has its next due time.
+			c.poke()
+		}
+	}()
+}
+
+// settleRuns waits for the runs in flight to end.
+func (c *scheduler) settleRuns() { c.runs.Wait() }
 
 // scheduleOutcome is what became of one run.
 type scheduleOutcome struct {
 	// queued, deferred (still due), missed, failed, or skipped: the schedule
 	// changed meanwhile and nothing was recorded.
-	status  string
-	detail  string
-	session string // the session the prompt was queued for
-	disable bool   // the schedule cannot run as it is: turn it off
-	code    int    // the status "지금 실행" answers with when not queued
+	status string
+	detail string
+	// The session the prompt was queued for; for a run that stays due, the
+	// session an attempt at it opened.
+	session string
+	disable bool // the schedule cannot run as it is: turn it off
+	code    int  // the status "지금 실행" answers with when not queued
 }
 
 func deferredRun(detail string) *scheduleOutcome {
@@ -216,7 +290,7 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 	// Nothing is decided while an update holds the Daemon (a release starts
 	// its candidate held); a miss is still judged against this start after.
 	if c.admission != nil && c.admission.held() {
-		c.hold(ctx, sc, scheduleUpdateWait)
+		c.hold(ctx, sc, scheduleUpdateWait, openedFor(sc))
 		return false
 	}
 	if due.Before(c.started.Add(-scheduleMissAfter)) {
@@ -227,12 +301,27 @@ func (c *scheduler) fire(ctx context.Context, sc schedule, now time.Time) bool {
 	if out.status != "deferred" {
 		return true
 	}
+	opened := cmp.Or(out.session, openedFor(sc))
 	if now.Sub(due) > scheduleGiveUp && out.detail != scheduleUpdateWait {
 		c.settle(ctx, sc, sc.Next, scheduleOutcome{status: "missed", detail: fmt.Sprintf("%d분 동안 실행하지 못했습니다. %s", int(scheduleGiveUp/time.Minute), out.detail)})
+		// Nothing was queued for a session an attempt opened.
+		if opened != "" {
+			c.discard(ctx, opened)
+		}
+		c.forget(scheduleRunID(sc.ID, sc.Next))
 		return true
 	}
-	c.hold(ctx, sc, out.detail)
+	c.hold(ctx, sc, out.detail, opened)
 	return false
+}
+
+// openedFor is the session an earlier attempt at sc's due run opened and
+// recorded while the run stayed due, or "".
+func openedFor(sc schedule) string {
+	if sc.Session == "" && sc.LastStatus == "deferred" && sc.LastAt == sc.Next {
+		return sc.LastSession
+	}
+	return ""
 }
 
 // scheduleRunID is the queue row and receipt ID of the run of schedule id
@@ -247,7 +336,8 @@ func scheduleRunID(id string, due int64) string {
 // queue puts one run of sc into its target session's prompt queue under id.
 // due is the run's due time, or 0 for "지금 실행" (whose request the release
 // admission already admitted). A schedule that opens a new session each time
-// opens it first. Every outcome other than queued or deferred is recorded.
+// opens it first. Every outcome other than queued or deferred is recorded; a
+// deferred one names the session the run opened, if it did.
 func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64) scheduleOutcome {
 	row, out := c.target(ctx, sc)
 	if out != nil {
@@ -255,18 +345,6 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			c.settle(ctx, sc, due, *out)
 		}
 		return *out
-	}
-	if due > 0 && c.admission != nil {
-		// Like a request: never while an update holds the Daemon, and only
-		// once the activity that follows is on record (see enter).
-		release, err := c.admission.enter(ctx)
-		if errors.Is(err, errUpdateHeld) {
-			return *deferredRun(scheduleUpdateWait)
-		}
-		if err != nil {
-			return *deferredRun("실행 기록을 남기지 못해 다시 시도합니다.")
-		}
-		defer release()
 	}
 	recorded := false
 	if due > 0 {
@@ -277,11 +355,27 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			return *deferredRun("실행 기록을 읽지 못해 다시 시도합니다.")
 		}
 	}
-	key := row.Key
+	key, opened := row.Key, ""
 	if key == "" && !recorded && due > 0 {
-		key = c.reopened(id)
+		var wait *scheduleOutcome
+		if key, wait = c.reopened(ctx, sc, id); wait != nil {
+			return *wait
+		}
+		opened = key
 	}
 	if key == "" && !recorded {
+		if due > 0 && c.admission != nil {
+			// The session opens outside the release gate: Native may take up
+			// to scheduleCallLimit, and a release that freezes the Daemon
+			// meanwhile is not to be refused for it. The activity is on
+			// record first, so a rollback cannot restore the registry over
+			// the session; once the Daemon is frozen, nothing opens.
+			release, wait := c.admit(ctx)
+			if wait != nil {
+				return *wait
+			}
+			release()
+		}
 		callCtx, cancel := context.WithTimeout(ctx, scheduleCallLimit)
 		created, _, err := c.s.createSession(callCtx, sessionRequest{Provider: sc.Provider, Agent: sc.Agent, Model: sc.Model,
 			Project: sc.Project, Workspace: sc.Workspace, Title: scheduleSessionTitle(sc)})
@@ -291,39 +385,171 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			c.settle(ctx, sc, due, failure)
 			return failure
 		}
-		key = created
+		key, opened = created, created
 		if due > 0 {
-			if c.opened == nil || len(c.opened) >= scheduleLimit {
-				c.opened = map[string]string{}
-			}
-			c.opened[id] = created
+			c.remember(id, created)
 		}
 	}
-	result := c.commit(ctx, sc, id, due, key, recorded)
+	result := c.record(ctx, sc, id, due, key, recorded)
+	switch {
+	case result.status == "deferred":
+		// Kept for the next attempt, in the schedule's record as well.
+		result.session = opened
+	case opened != "" && (result.status == "skipped" || result.status == "failed"):
+		// Nothing was queued for the session this run opened.
+		c.discard(ctx, opened)
+	}
 	if result.status == "failed" {
 		c.settle(ctx, sc, due, result)
 	}
 	if due > 0 && result.status != "deferred" {
-		delete(c.opened, id)
+		c.forget(id)
 	}
 	return result
 }
 
-// reopened is the session an earlier attempt at the run id opened, if the
-// Daemon still lists it.
-func (c *scheduler) reopened(id string) string {
+// admit lets a scheduled run change something, the way the release
+// admission lets a request (see enter).
+func (c *scheduler) admit(ctx context.Context) (release func(), wait *scheduleOutcome) {
+	release, err := c.admission.enter(ctx)
+	if errors.Is(err, errUpdateHeld) {
+		return nil, deferredRun(scheduleUpdateWait)
+	}
+	if err != nil {
+		return nil, deferredRun("실행 기록을 남기지 못해 다시 시도합니다.")
+	}
+	return release, nil
+}
+
+// record writes a run's queue row and record (see commit), for a scheduled
+// run under the release gate: never while an update holds the Daemon, and
+// only once the activity is on record.
+func (c *scheduler) record(ctx context.Context, sc schedule, id string, due int64, key string, recorded bool) scheduleOutcome {
+	if due > 0 && c.admission != nil {
+		release, wait := c.admit(ctx)
+		if wait != nil {
+			return *wait
+		}
+		defer release()
+	}
+	return c.commit(ctx, sc, id, due, key, recorded)
+}
+
+func (c *scheduler) remember(id, key string) {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	if c.opened == nil || len(c.opened) >= scheduleLimit {
+		c.opened = map[string]string{}
+	}
+	c.opened[id] = key
+}
+
+func (c *scheduler) forget(id string) {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	delete(c.opened, id)
+}
+
+// reopened is the session an earlier attempt at the run id of sc opened, if
+// it can still take the run: listed, in the schedule's workspace, opened with
+// the schedule's Provider, agent and model. One that the schedule no longer
+// fits is deleted while it is empty. One that is not listed and not proved
+// gone (a Provider whose list has not loaded) keeps the run waiting.
+func (c *scheduler) reopened(ctx context.Context, sc schedule, id string) (string, *scheduleOutcome) {
+	c.runMu.Lock()
 	key := c.opened[id]
+	c.runMu.Unlock()
 	if key == "" {
-		return ""
+		key = openedFor(sc)
+	}
+	if key == "" {
+		return "", nil
 	}
 	c.s.mu.Lock()
-	_, listed := c.s.sessions[key]
+	row, listed := c.s.sessions[key]
 	c.s.mu.Unlock()
-	if !listed {
-		delete(c.opened, id)
-		return ""
+	if listed {
+		if row.Project == sc.Project && row.Workspace == sc.Workspace && row.Provider == sc.Provider && row.Agent == sc.Agent && row.Model == sc.Model {
+			return key, nil
+		}
+		c.forget(id)
+		c.discard(ctx, key)
+		return "", nil
 	}
-	return key
+	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+	gone := c.s.queueOwnerGone(probe, key, sc.Project, sc.Workspace)
+	cancel()
+	if gone {
+		c.forget(id)
+		return "", nil
+	}
+	return "", deferredRun("세션 목록을 기다리고 있습니다.")
+}
+
+// discard deletes a session a run opened and then queued nothing for: it
+// would stay behind empty. Only while it still is empty and idle, with
+// nothing queued for it; a session used meanwhile is left as it is.
+func (c *scheduler) discard(ctx context.Context, key string) {
+	s := c.s
+	s.mu.Lock()
+	row, listed := s.sessions[key]
+	p := s.providers[row.Provider]
+	ws, inProject := s.projects[row.Project].workspace(row.Workspace)
+	s.mu.Unlock()
+	if !listed || p == nil || !inProject {
+		return
+	}
+	lock := s.projectLock(row.Project)
+	if lock == nil {
+		return
+	}
+	lock.RLock()
+	defer lock.RUnlock()
+	if control := s.control(p.ID); control != nil {
+		if !control.admission.TryRLock() {
+			return
+		}
+		defer control.admission.RUnlock()
+	}
+	s.mu.Lock()
+	row, listed = s.sessions[key]
+	busy := s.submitting[key] || executing(row.Status) || s.dispatchOpen(key)
+	s.mu.Unlock()
+	if !listed || busy {
+		return
+	}
+	// The Native calls end with the Daemon: a session left behind then is
+	// what a schedule opened when the Daemon stopped, as before.
+	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var queued int
+	if err := c.db.QueryRowContext(callCtx, "SELECT count(*) FROM prompt_queue WHERE session=?", key).Scan(&queued); err != nil || queued > 0 {
+		return
+	}
+	scoped := p.inWorkspace(row.Project, ws)
+	path := scoped.sessionPath(row.Native)
+	raw, err := scoped.call(callCtx, http.MethodGet, path+"/message?limit=1&order=desc", nil)
+	if err != nil || len(rows(scoped.unwrap(raw))) > 0 {
+		return
+	}
+	if _, err = scoped.call(callCtx, http.MethodDelete, path, nil); err != nil {
+		noteNativeFailure(err)
+		return
+	}
+	s.mu.Lock()
+	if _, ok := s.sessions[key]; ok {
+		s.removeSession(key)
+	}
+	s.mu.Unlock()
+	// The Native session is gone; what was derived from it goes too, even
+	// when the Daemon is stopping (as the delete action does).
+	purge, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer done()
+	binding, _ := promptBinding(scoped, row.Native)
+	if err = s.purgeSession(purge, row, binding); err != nil {
+		log.Printf("could not remove the stored data of a session a schedule opened: %v", err)
+	}
+	s.note("info", "schedule.discarded", diagEvent{Session: key, Message: "예약이 바뀌어 실행하지 않은 회차가 연 빈 세션을 지웠습니다."})
 }
 
 // sessionFailure says why a schedule could not open its session, in
@@ -342,27 +568,23 @@ func sessionFailure(err error) scheduleOutcome {
 }
 
 // target finds where a run of sc goes: the existing session it names, or a
-// zero Session when it opens a new one. A target that cannot come back turns
-// the schedule off; one that is not ready yet leaves the run due.
+// zero Session when it opens a new one. It looks in the order and with the
+// proof of the schedule's notice (see gone). A target that cannot come back
+// turns the schedule off; a folder that is gone fails the run; a target that
+// is not ready yet leaves the run due.
 func (c *scheduler) target(ctx context.Context, sc schedule) (Session, *scheduleOutcome) {
 	s := c.s
-	s.mu.Lock()
-	_, registered := s.projects[sc.Project].workspace(sc.Workspace)
-	s.mu.Unlock()
-	if !registered {
-		// State mirrors the registry; before the schedule is turned off,
-		// the registry itself must say the workspace is gone.
-		var listed int
-		err := c.db.QueryRowContext(ctx, "SELECT 1 FROM workspaces WHERE id=? AND project=?", sc.Workspace, sc.Project).Scan(&listed)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Session{}, disabledRun("프로젝트 또는 작업 경로의 등록이 해제되어 예약을 껐습니다.")
-		}
+	switch code, unsure := c.placeGone(ctx, sc); {
+	case unsure:
 		return Session{}, deferredRun("작업 경로 등록을 확인하고 있습니다.")
+	case code == goneUnregistered:
+		return Session{}, disabledRun("프로젝트 또는 작업 경로의 등록이 해제되어 예약을 껐습니다.")
+	case code == goneProvider:
+		return Session{}, disabledRun("Provider가 더 이상 등록되어 있지 않아 예약을 껐습니다.")
+	case code == goneFolder:
+		return Session{}, failedRun("작업 경로 폴더를 찾을 수 없어 실행하지 못했습니다.")
 	}
-	providerID := sc.Provider
-	if sc.Session != "" {
-		providerID, _, _ = strings.Cut(sc.Session, "~")
-	}
+	providerID := scheduleProvider(sc)
 	control := s.control(providerID)
 	if control == nil {
 		return Session{}, disabledRun("Provider가 더 이상 등록되어 있지 않아 예약을 껐습니다.")
@@ -385,23 +607,233 @@ func (c *scheduler) target(ctx context.Context, sc schedule) (Session, *schedule
 		}
 		return Session{}, nil
 	}
-	s.mu.Lock()
-	row, loaded := s.sessions[sc.Session]
-	s.mu.Unlock()
-	if !loaded {
-		// A session missing from State proves nothing (see queueOwnerGone).
-		probe, cancel := context.WithTimeout(ctx, 8*time.Second)
-		gone := s.queueOwnerGone(probe, sc.Session, sc.Project, sc.Workspace)
-		cancel()
-		if gone {
-			return Session{}, disabledRun("대상 세션이 삭제되어 예약을 껐습니다.")
-		}
+	row, code, unsure := c.sessionGone(ctx, sc, nil)
+	switch {
+	case unsure:
 		return Session{}, deferredRun("세션 목록을 기다리고 있습니다.")
-	}
-	if row.Project != sc.Project || row.Workspace != sc.Workspace {
+	case code == goneSession:
+		return Session{}, disabledRun("대상 세션이 삭제되어 예약을 껐습니다.")
+	case code == goneMoved:
 		return Session{}, disabledRun("대상 세션의 작업 경로가 바뀌어 예약을 껐습니다.")
 	}
 	return row, nil
+}
+
+// What of a schedule's target can be gone, in the order gone and target look.
+const (
+	goneUnregistered = "unregistered"
+	goneProvider     = "provider"
+	goneFolder       = "missing"
+	goneSession      = "deleted"
+	goneMoved        = "moved"
+)
+
+// scheduleNotice says that a schedule's target is gone (see review). Code is
+// one of the gone codes; Message says it in the user's words.
+type scheduleNotice struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+var scheduleNoticeMessages = map[string]string{
+	goneUnregistered: "작업 경로의 등록이 해제되었습니다.",
+	goneProvider:     "Provider가 삭제되었습니다.",
+	goneFolder:       "작업 경로 폴더를 찾을 수 없습니다.",
+	goneSession:      "대상 세션이 삭제되었습니다.",
+	goneMoved:        "대상 세션의 작업 경로가 바뀌었습니다.",
+}
+
+// scheduleProvider is the Provider a run of sc uses: its session's, or the
+// one it opens a new session with.
+func scheduleProvider(sc schedule) string {
+	if sc.Session != "" {
+		id, _, _ := strings.Cut(sc.Session, "~")
+		return id
+	}
+	return sc.Provider
+}
+
+// placeGone is what of the place sc runs in is proved gone: the workspace's
+// registration, the Provider, or the workspace's folder, in that order; ""
+// when all are there. unsure: State does not list the workspace and the
+// registry does not say that it is gone.
+func (c *scheduler) placeGone(ctx context.Context, sc schedule) (code string, unsure bool) {
+	s := c.s
+	s.mu.Lock()
+	ws, registered := s.projects[sc.Project].workspace(sc.Workspace)
+	s.mu.Unlock()
+	if !registered {
+		// State mirrors the registry; the registry itself must say the
+		// workspace is gone.
+		var listed int
+		err := c.db.QueryRowContext(ctx, "SELECT 1 FROM workspaces WHERE id=? AND project=?", sc.Workspace, sc.Project).Scan(&listed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return goneUnregistered, false
+		}
+		return "", true
+	}
+	if s.control(scheduleProvider(sc)) == nil {
+		return goneProvider, false
+	}
+	// Only a folder that does not exist: one that cannot be read is there.
+	if _, err := os.Stat(ws.Directory); errors.Is(err, os.ErrNotExist) {
+		return goneFolder, false
+	}
+	return "", false
+}
+
+// sessionGone is whether the session sc targets is proved deleted, or has
+// moved out of the schedule's workspace; row is the session when State lists
+// it. unsure: State does not list it and Native did not say that it is gone
+// (a list that has not loaded, a Provider that is not running). known holds
+// sessions proved deleted before, which are not asked about again (nil asks).
+func (c *scheduler) sessionGone(ctx context.Context, sc schedule, known map[string]bool) (row Session, code string, unsure bool) {
+	s := c.s
+	s.mu.Lock()
+	row, loaded := s.sessions[sc.Session]
+	p := s.providers[scheduleProvider(sc)]
+	s.mu.Unlock()
+	if loaded {
+		if row.Project != sc.Project || row.Workspace != sc.Workspace {
+			return row, goneMoved, false
+		}
+		return row, "", false
+	}
+	if known[sc.Session] {
+		return Session{}, goneSession, false
+	}
+	if p == nil {
+		return Session{}, "", true
+	}
+	// A session missing from State proves nothing (see queueOwnerGone).
+	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+	gone := s.queueOwnerGone(probe, sc.Session, sc.Project, sc.Workspace)
+	cancel()
+	if !gone {
+		return Session{}, "", true
+	}
+	return Session{}, goneSession, false
+}
+
+// ---- notices ----
+
+// scheduleWatchEvery is how often watch looks again when nothing asks it to:
+// for a folder that was removed or put back, and a session list that loaded.
+const scheduleWatchEvery = 30 * time.Second
+
+// watch keeps the schedules' notices up to date (see review): at the start,
+// whenever a session, a project or a Provider changes or a schedule is saved
+// or deleted (lookAgain), and every scheduleWatchEvery. It runs beside the
+// loop that runs them, so that asking Native about a session never holds a
+// due run back.
+func (c *scheduler) watch(ctx context.Context) {
+	for {
+		c.review(ctx)
+		timer := time.NewTimer(scheduleWatchEvery)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-c.again:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// lookAgain asks watch to look at the notices again. It never blocks: State
+// calls it as it sends an event, with State.mu held.
+func (c *scheduler) lookAgain() {
+	if c == nil {
+		return
+	}
+	select {
+	case c.again <- struct{}{}:
+	default:
+	}
+}
+
+// review finds every schedule whose target is gone, on or off, so that the
+// user hears of it before its next due time rather than from a run that
+// failed; a run that finds the same records it as it always did (target).
+// Only proof counts (placeGone, sessionGone): a list that has not loaded or a
+// Provider that is not running says nothing. The browsers are told when the
+// notices change. The notices are not stored: a Daemon that starts finds
+// them again.
+func (c *scheduler) review(ctx context.Context) {
+	c.runMu.Lock()
+	noticed := c.noticed
+	known := maps.Clone(c.deleted)
+	c.runMu.Unlock()
+	rows, err := c.read(ctx, "ORDER BY created,id")
+	if err != nil {
+		return
+	}
+	found := map[string]scheduleNotice{}
+	deleted := map[string]bool{}
+	for _, sc := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		code, unsure := c.placeGone(ctx, sc)
+		if code == "" && !unsure && sc.Session != "" {
+			_, code, _ = c.sessionGone(ctx, sc, known)
+			if code == goneSession {
+				deleted[sc.Session] = true
+			}
+		}
+		if code != "" {
+			found[sc.ID] = scheduleNotice{Code: code, Message: scheduleNoticeMessages[code]}
+		}
+	}
+	c.runMu.Lock()
+	if noticed != c.noticed {
+		// A schedule changed meanwhile; the look it asked for follows.
+		c.runMu.Unlock()
+		return
+	}
+	changed := !maps.Equal(c.notices, found)
+	c.notices, c.deleted = found, deleted
+	c.runMu.Unlock()
+	if changed {
+		c.announce(len(found))
+	}
+}
+
+// announce tells the browsers that the notices changed; they read them with
+// the schedules (GET /api/schedules).
+func (c *scheduler) announce(count int) {
+	c.s.mu.Lock()
+	c.s.emit("", "schedules", obj{"attention": count})
+	c.s.mu.Unlock()
+}
+
+// scheduleChanged is called once schedule id was saved or deleted: its
+// notice goes at once when it was deleted or points elsewhere now (moved),
+// and the notices are looked at again.
+func (c *scheduler) scheduleChanged(id string, moved bool) {
+	c.runMu.Lock()
+	c.noticed++
+	_, had := c.notices[id]
+	if moved {
+		delete(c.notices, id)
+	}
+	count := len(c.notices)
+	c.runMu.Unlock()
+	if had && moved {
+		c.announce(count)
+	}
+	c.lookAgain()
+}
+
+// noticeOf is schedule id's notice, or nil.
+func (c *scheduler) noticeOf(id string) *scheduleNotice {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	if n, ok := c.notices[id]; ok {
+		return &n
+	}
+	return nil
 }
 
 func (c *scheduler) recorded(ctx context.Context, id string) (bool, error) {
@@ -441,6 +873,12 @@ func (c *scheduler) commit(ctx context.Context, sc schedule, id string, due int6
 	}
 	if due > 0 && (!fresh.Enabled || fresh.Next != due) {
 		return scheduleOutcome{status: "skipped"}
+	}
+	if fresh.Project != sc.Project || fresh.Workspace != sc.Workspace || fresh.Session != sc.Session ||
+		fresh.Provider != sc.Provider || fresh.Agent != sc.Agent || fresh.Model != sc.Model {
+		// Pointed elsewhere since the run began: the edit wins, and a run
+		// still due goes where the schedule points now.
+		return scheduleOutcome{status: "skipped", detail: "예약의 대상이 바뀌었습니다. 다시 실행하세요.", code: http.StatusConflict}
 	}
 	if !recorded {
 		var seen int
@@ -542,20 +980,23 @@ func (c *scheduler) settle(ctx context.Context, sc schedule, due int64, out sche
 	c.s.note("warn", code, diagEvent{Session: sc.Session, Message: message + out.detail + " (예약 " + sc.ID + ")"})
 }
 
-// hold leaves a due run due for a later step and says why, once.
-func (c *scheduler) hold(ctx context.Context, sc schedule, detail string) {
-	if sc.LastStatus == "deferred" && sc.LastDetail == detail && sc.LastAt == sc.Next {
+// hold leaves a due run due for a later step and says why, once. session is
+// the session an attempt at it opened, kept for the next one (openedFor).
+func (c *scheduler) hold(ctx context.Context, sc schedule, detail, session string) {
+	if sc.LastStatus == "deferred" && sc.LastDetail == detail && sc.LastAt == sc.Next && sc.LastSession == session {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, _ = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status='deferred',last_detail=?,last_session='' WHERE id=? AND enabled=1 AND next=?",
-		sc.Next, detail, sc.ID, sc.Next)
+	_, _ = c.db.ExecContext(ctx, "UPDATE prompt_schedules SET last_at=?,last_status='deferred',last_detail=?,last_session=? WHERE id=? AND enabled=1 AND next=?",
+		sc.Next, detail, session, sc.ID, sc.Next)
 }
 
 // scheduleSessionTitle names the session a schedule opens: the schedule's
 // title, or the start of its text the way a first prompt names a session,
-// within the 240 bytes the session route accepts.
+// within the 240 bytes the session route accepts. A name is checked against
+// that when it is saved; only one saved before v0.9.1, when the limit was
+// 240 characters, is still cut here.
 func scheduleSessionTitle(sc schedule) string {
 	title := strings.TrimSpace(sc.Title)
 	if title == "" {
@@ -679,14 +1120,17 @@ func (c *scheduler) get(ctx context.Context, id string) (schedule, error) {
 	return scanSchedule(c.db.QueryRowContext(ctx, "SELECT "+scheduleColumns+" FROM prompt_schedules WHERE id=?", id))
 }
 
-// list answers with every schedule, and the Daemon's time zone and clock:
-// times of day are the Daemon's, due times are instants.
+// list answers with every schedule and its notice, and the Daemon's time
+// zone and clock: times of day are the Daemon's, due times are instants.
 func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	rows, err := c.read(r.Context(), "ORDER BY created,id")
 	if err != nil {
 		http.Error(w, "예약을 읽지 못했습니다.", 500)
 		return
+	}
+	for i := range rows {
+		rows[i].Attention = c.noticeOf(rows[i].ID)
 	}
 	now := c.now()
 	_, offset := now.In(c.loc).Zone()
@@ -748,8 +1192,8 @@ func (in scheduleInput) apply(sc *schedule) (target, timing bool) {
 func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unlock func(), refusal *requestError) {
 	s := c.s
 	sc.Title = strings.TrimSpace(sc.Title)
-	if utf8.RuneCountInString(sc.Title) > scheduleTitleRunes {
-		return nil, refuse(400, fmt.Sprintf("예약 이름을 %d자 이내로 줄여 주세요.", scheduleTitleRunes))
+	if len(sc.Title) > scheduleTitleBytes {
+		return nil, refuse(400, scheduleTitleTooLong)
 	}
 	if strings.ContainsFunc(sc.Title, unicode.IsControl) {
 		return nil, refuse(400, "예약 이름은 한 줄로 입력하세요.")
@@ -809,6 +1253,14 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 			}
 			if row.ReadOnlyReview {
 				return fail(400, "읽기 전용 리뷰 세션에는 예약할 수 없습니다.")
+			}
+			// The screen does not offer these; a request that names one
+			// anyway is refused the same way.
+			if row.Archived {
+				return fail(400, "보관된 세션에는 예약할 수 없습니다. 먼저 복원하세요.")
+			}
+			if row.ParentNative != "" {
+				return fail(400, "하위 에이전트 세션에는 예약할 수 없습니다.")
 			}
 		}
 	} else {
@@ -887,6 +1339,7 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.poke()
+	c.scheduleChanged(sc.ID, true)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, sc)
@@ -937,6 +1390,9 @@ func (c *scheduler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.poke()
+	// A notice stays with a schedule that still points where it did.
+	c.scheduleChanged(sc.ID, target)
+	sc.Attention = c.noticeOf(sc.ID)
 	writeJSON(w, sc)
 }
 
@@ -958,6 +1414,7 @@ func (c *scheduler) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.poke()
+	c.scheduleChanged(id, true)
 	w.WriteHeader(http.StatusNoContent)
 }
 

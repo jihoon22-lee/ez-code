@@ -114,6 +114,9 @@ describe("optimistic prompt bubble", () => {
     expect(markStalePending(marked, 8)).toBe(marked);
     const list = buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [marked[0]], NO_ALIASES);
     expect(list[2]).toMatchObject({ pending: "accepted", pendingStale: true });
+    // An uncertain command the Daemon no longer follows says so on its bubble.
+    const command = pending({ key: "pending:c", requestId: "c", state: "uncertain", messageId: "msg_c", matchById: false, command: true, unresolved: true, seq: 7 });
+    expect(buildDisplayMessages(firstTurn, EMPTY_OVERLAY, [command], NO_ALIASES)[2]).toMatchObject({ pending: "uncertain", pendingUnresolved: true, pendingCommand: true });
     // A stale prompt that lands later still resolves in place.
     const landed: Message[] = [...firstTurn, { id: "msg_s", role: "user", text: "두 번째 질문" }];
     expect(reconcilePending([marked[0]], landed).aliases).toEqual([["msg_s", "pending:r1"]]);
@@ -122,6 +125,9 @@ describe("optimistic prompt bubble", () => {
   it("parses the prompt receipt body", () => {
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "accepted" })).toEqual({ state: "accepted", messageId: "msg_1" });
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "uncertain" })).toEqual({ state: "uncertain", messageId: "msg_1" });
+    // The Daemon no longer follows it (prompt-receipt-unresolved-v1).
+    expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "uncertain", unresolved: true })).toEqual({ state: "uncertain", messageId: "msg_1", unresolved: true });
+    expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "accepted", unresolved: true })).toEqual({ state: "accepted", messageId: "msg_1" });
     expect(receiptOutcome({ requestID: "r", messageID: "msg_1", status: "rejected" })).toMatchObject({ state: "failed" });
     // Closed as rejected: Native refused the dispatch, or answered later that it
     // does not have the message. Either way it never took it, and the wording

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { blankForm, formBody, formFromSchedule, formProblem, type Schedule, type ZoneSpec } from "../../lib/schedules";
 import type { Project, Provider, Session } from "../../lib/types";
-import { schedulableSessions, settleChoices, settleEdit, unavailableNotes } from "./ScheduleDialog";
+import { schedulableSessions, settleChoices, settleEdit, unavailableNotes, unavailableProviderLabel } from "./ScheduleDialog";
 import { SchedulesList, type SchedulesListProps } from "./SchedulesList";
 
 const SEOUL: ZoneSpec = { name: "Asia/Seoul", offset: 540 };
@@ -74,6 +74,13 @@ function render(over: Partial<SchedulesListProps> = {}) {
 }
 
 describe("the schedule list", () => {
+  it("says on the card when the schedule's target is gone, and not otherwise", () => {
+    const gone = render({ schedules: [schedule({ attention: { code: "deleted", message: "대상 세션이 삭제되었습니다." } })] });
+    expect(gone).toContain('data-schedule-field="attention"');
+    expect(gone).toContain("대상 세션이 삭제되었습니다. 대상을 되돌리거나, 예약을 편집해 다른 대상을 고르거나, 예약을 삭제하세요.");
+    expect(render()).not.toContain('data-schedule-field="attention"');
+  });
+
   it("shows the name, repeat, target, next run, last result and actions", () => {
     const html = render();
     for (const text of ["아침 빌드 확인", "매주 월·수 07:00", "세션 · 결제 리팩터링", "12월 14일 (월) 07:00", "실패", "대기열 한도에 도달했습니다.", "지금 실행", "편집", "삭제"]) {
@@ -183,6 +190,13 @@ describe("the dialog's choices", () => {
       expect(unavailable).toEqual({ provider: false, model: false, agent: false });
       // Not even when the form happens to equal a stored schedule: only editing passes one.
       expect(settleEdit(stored(), [provider({})], [project]).shown.model).toBe("a/one");
+    });
+
+    it("names a stopped Provider by its name, and only an unregistered one by its ID", () => {
+      // What the Daemon lists, stopped Providers included; only running ones can be chosen.
+      const stopped = provider({ lifecycle: "stopped", health: { api: false } });
+      expect(unavailableProviderLabel("p", [other, stopped])).toBe("OpenCode (지금 사용할 수 없음)");
+      expect(unavailableProviderLabel("gone", [other, stopped])).toBe("gone (지금 사용할 수 없음)");
     });
 
     it("words the notice by what is unavailable", () => {

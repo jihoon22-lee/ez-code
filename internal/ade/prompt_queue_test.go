@@ -36,6 +36,7 @@ type queueNative struct {
 	status   int            // answer to a prompt POST; 0 accepts it
 	stored   map[string]obj // messages Native holds, by ID
 	sessions map[string]bool
+	deleted  []string // sessions deleted, in order
 }
 
 func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +54,26 @@ func (n *queueNative) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(obj{"id": session})
+	case r.Method == http.MethodDelete && len(parts) == 1:
+		if !n.sessions[session] {
+			http.NotFound(w, r)
+			return
+		}
+		delete(n.sessions, session)
+		n.deleted = append(n.deleted, session)
+		reply(true)
+	case r.Method == http.MethodGet && len(parts) == 2 && parts[1] == "message":
+		if !n.sessions[session] {
+			http.NotFound(w, r)
+			return
+		}
+		items := []any{}
+		for _, message := range n.stored {
+			if message["sessionID"] == session {
+				items = append(items, message)
+			}
+		}
+		reply(items)
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "prompt":
 		n.writes++
 		raw, _ := io.ReadAll(r.Body)

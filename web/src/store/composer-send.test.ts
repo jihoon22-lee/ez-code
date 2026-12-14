@@ -20,6 +20,7 @@ function refusingStore(sentence: string, code?: string) {
     },
     async sleep() {},
     newId: () => "req1",
+    resendId: () => "req2",
     nextSeq: () => 1,
   };
   return createPendingStore(deps);
