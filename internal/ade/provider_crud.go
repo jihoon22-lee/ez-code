@@ -312,6 +312,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, "providers.json을 저장할 수 없습니다.", 500)
 			return
 		}
+		s.keepCarriersNoting(configs)
 		s.providerFileMu.Unlock()
 
 		ctrl := &providerControl{config: cfg, lifecycle: "stopped", logs: newNativeLogBuffer()}
@@ -453,6 +454,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, "providers.json을 저장할 수 없습니다.", 500)
 			return
 		}
+		s.keepCarriersNoting(configs)
 		s.providerFileMu.Unlock()
 
 		s.mu.Lock()
@@ -508,6 +510,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			http.Error(w, "providers.json을 저장할 수 없습니다.", 500)
 			return
 		}
+		s.keepCarriersNoting(filtered)
 		s.providerFileMu.Unlock()
 
 		s.mu.Lock()
@@ -529,6 +532,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		s.emit("", "providers", s.providerViews())
 		s.mu.Unlock()
+		s.eventCounts.forget(id)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	s.providerConfigRoutes(mux)

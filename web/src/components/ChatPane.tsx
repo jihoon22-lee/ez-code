@@ -448,6 +448,22 @@ export function ChatPane({
     void fetchCheckpoints();
   }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
 
+  // A session older than the question is refused what it asks its Provider
+  // until its Project has the answer. Once it has (from the notice above the
+  // composer, the settings or another browser), everything is read again at
+  // once instead of at the next retry or on 다시 시도.
+  useEffect(
+    () =>
+      streamBus.onTrustAnswered((project) => {
+        if (project !== session.project) return;
+        requestHistory();
+        void fetchSurfaces();
+        void fetchPlan();
+        void fetchCheckpoints();
+      }),
+    [session.project, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints],
+  );
+
   // Run boundaries: a new run opens a new turn for its first live message; on
   // running -> idle the overlay stays until canonical history covers it.
   useEffect(() => {

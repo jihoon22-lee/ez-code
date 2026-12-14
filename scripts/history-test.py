@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import accepted, ISOLATED, ROOT, daemon_json, gateway_cookie, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_json, every_pin_registered, gateway_cookie, wait_until
 
 LIMIT = 40
 
@@ -439,7 +439,10 @@ def v2_history(provider, config, foreign_cursor=None, label=None):
         )
         live_route = message_route(session) + "/" + quote(live["id"], safe="")
         before_finish = gateway(live_route)
-        assert before_finish["message"]["text"] == "", before_finish
+        # Native's copy of the message while the model is held: empty on
+        # 2.2.5 and 2.4.3, the text streamed so far on 2.5.1. The finished
+        # message continues it under the same ID.
+        held_text = before_finish["message"]["text"]
         assert before_finish["epoch"] == provider["epoch"]
         during = page(session, first["older"])
         assert prior_older["messages"] == during["messages"]
@@ -453,7 +456,7 @@ def v2_history(provider, config, foreign_cursor=None, label=None):
     final = wait_until(
         completed, message="Canonical single-message update did not arrive"
     )
-    assert final["message"]["id"] == live["id"]
+    assert final["message"]["id"] == live["id"] and final["message"]["text"].startswith(held_text), (held_text, final)
     assert daemon_json("/ipc")["modelRequests"] == requests + 1
     chronological, pages = flatten(session, first)
     expected = [row["id"] for row in rows if row["type"] in ("user", "assistant")]
@@ -462,7 +465,8 @@ def v2_history(provider, config, foreign_cursor=None, label=None):
     ) == 120
     assert len(pages) == 5 and not pages[-1].get("older")
     print(
-        f"V2 history ({tag}): 180 native rows / 120 visible IDs in order, cursor stable across a new streamed turn, same message ID updated",
+        f"V2 history ({tag}): 180 native rows / 120 visible IDs in order, cursor stable across a new streamed turn, same message ID updated "
+        f"(while held, Native's copy held {len(held_text)} characters of it)",
         flush=True,
     )
     return first["older"], {"key": session, "earliest": chronological[0]["text"]}
@@ -472,17 +476,19 @@ def main():
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1", (
         "Run an isolated test-stack history mode"
     )
-    raw_configs = json.loads((ROOT / "providers.json").read_text())
-    assert len(raw_configs) == 2, raw_configs
-    raw_configs.sort(key=lambda c: tuple(int(p) for p in c["version"].split(".")))
+    raw_configs = every_pin_registered()
     providers = {p["id"]: p for p in daemon_json("/api/state")["providers"]}
     values = [providers[c["id"]] for c in raw_configs]
     assert all(p["health"]["api"] and p["health"]["stream"] for p in values)
-    if raw_configs[0]["protocol"] == "v1":
-        foreign, first_fixture = v1_history(values[0], raw_configs[0])
-    else:
-        foreign, first_fixture = v2_history(values[0], raw_configs[0])
-    _, second_fixture = v2_history(values[1], raw_configs[1], foreign)
+    # Every later version refuses the first one's cursor.
+    fixtures, foreign = [], None
+    for provider, config in zip(values, raw_configs):
+        if config["protocol"] == "v1":
+            cursor, fixture = v1_history(provider, config)
+        else:
+            cursor, fixture = v2_history(provider, config, foreign)
+        foreign = foreign or cursor
+        fixtures.append(fixture)
     rich = [check_export(provider, config, config["id"]) for provider, config in zip(values, raw_configs)]
     fd = os.open(ROOT / "copy-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as output:
@@ -491,7 +497,7 @@ def main():
         ROOT / "history-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
     )
     with os.fdopen(fd, "w") as output:
-        json.dump([first_fixture, second_fixture], output)
+        json.dump(fixtures, output)
 
 
 if __name__ == "__main__":

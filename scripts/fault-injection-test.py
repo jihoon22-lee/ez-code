@@ -4,6 +4,7 @@
 import contextlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -154,6 +155,20 @@ def check_diagnostics(providers):
     print(f"diagnostics API, log event lines and bundle ({len(members)} members): no prompt, draft, key, account, tenant, path or Provider ID; "
           "no draft in any line of the role logs", flush=True)
 
+    # The Native event counts: type names and numbers for every Provider, in
+    # the API and, under pseudonyms, in the bundle.
+    counts = {row["provider"]: row for row in report["nativeEvents"]["providers"]}
+    assert sorted(counts) == sorted(ids), sorted(counts)
+    counted = []
+    for provider_id in ids:
+        row = counts[provider_id]
+        assert row["total"] > 0 and {t["handling"] for t in row["types"]} <= {"handled", "declared", "unknown"}, row
+        busiest = max((t for t in row["types"] if t["handling"] == "handled"), key=lambda t: t["count"])
+        counted.append({"provider": provider_id, "type": busiest["type"]})
+    bundled_counts = json.loads(members["diagnostics.json"])["nativeEvents"]["providers"]
+    assert len(bundled_counts) == len(ids) and all(re.fullmatch(r"provider-\d+", row["provider"]) for row in bundled_counts), bundled_counts
+    print(f"Native event counts of {len(ids)} Providers in the API and the bundle: type names and numbers, Provider IDs as pseudonyms", flush=True)
+
     # Each fault with its reason, in the API and in the Daemon's log.
     picked = []
     for provider_id, code in sorted(wanted):
@@ -179,7 +194,7 @@ def check_diagnostics(providers):
     print("each injected fault is an event with its reason in the API, daemon.log and the bundle", flush=True)
 
     (ROOT / "diagnostics-browser.json").write_text(
-        json.dumps({"events": picked, "absent": [SECRET_PROMPT, SECRET_KEY, SECRET_ACCOUNT]}, ensure_ascii=False)
+        json.dumps({"events": picked, "nativeEvents": counted, "absent": [SECRET_PROMPT, SECRET_KEY, SECRET_ACCOUNT]}, ensure_ascii=False)
     )
 
 

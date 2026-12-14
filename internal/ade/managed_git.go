@@ -32,6 +32,10 @@ type managedWorkspace struct {
 	Directory      string `json:"directory"`
 	Commit         string `json:"commit,omitempty"`
 	Common         string `json:"-"`
+	// CreatedBranch is the branch (refs/heads/...) the create makes, recorded
+	// before Git runs; "" for a detached worktree and for a row an earlier
+	// release wrote.
+	CreatedBranch string `json:"-"`
 }
 type managedReview struct {
 	SourceCandidate string `json:"sourceCandidate,omitempty"`

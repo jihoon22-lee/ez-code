@@ -172,30 +172,72 @@ func storeSchemaLosses(earlier, later storeSchema) []string {
 	return losses
 }
 
-// The schema this tree's Daemon creates keeps everything v0.8.1 declares,
-// and the comparison notices a column, an index or a table that went away.
-func TestTheStoreKeepsWhatThePreviousReleaseDeclares(t *testing.T) {
-	previous, current := recordedStoreSchema(t, "store-schema-v0.8.1.json"), recordedStoreSchema(t, "store-schema.json")
-	if previous.UserVersion != 6 || current.UserVersion != 6 {
-		t.Fatalf("user_version %d -> %d: a v0.7.1 Daemon refuses anything above 6", previous.UserVersion, current.UserVersion)
+// The published releases a Daemon may be rolled back to on a registry this
+// tree opened. Each record was read from a database the published Daemon of
+// that release created in a throwaway root (see TestRecordStoreSchema).
+var previousStoreReleases = []string{"0.8.1", "0.9.0"}
+
+func previousStoreSchema(t *testing.T, release string) storeSchema {
+	t.Helper()
+	schema := recordedStoreSchema(t, "store-schema-v"+release+".json")
+	if schema.Release != release {
+		t.Fatalf("store-schema-v%s.json records release %q", release, schema.Release)
 	}
-	if losses := storeSchemaLosses(previous, current); len(losses) != 0 {
-		t.Fatalf("the store lost what v0.8.1 declares:\n%s", strings.Join(losses, "\n"))
+	return schema
+}
+
+// The schema this tree's Daemon creates keeps everything each earlier
+// release declares, and the comparison notices a column, an index or a
+// table that went away.
+func TestTheStoreKeepsWhatThePreviousReleasesDeclare(t *testing.T) {
+	current := recordedStoreSchema(t, "store-schema.json")
+	for _, release := range previousStoreReleases {
+		t.Run(release, func(t *testing.T) {
+			previous := previousStoreSchema(t, release)
+			if previous.UserVersion != 6 || current.UserVersion != 6 {
+				t.Fatalf("user_version %d -> %d: a v0.7.1 Daemon refuses anything above 6", previous.UserVersion, current.UserVersion)
+			}
+			if losses := storeSchemaLosses(previous, current); len(losses) != 0 {
+				t.Fatalf("the store lost what v%s declares:\n%s", release, strings.Join(losses, "\n"))
+			}
+			broken := recordedStoreSchema(t, "store-schema.json")
+			broken.Columns["prompt_queue"] = broken.Columns["prompt_queue"][1:]
+			broken.Columns["usage_ledger"][0].Type = "BLOB"
+			broken.Objects = slices.DeleteFunc(broken.Objects, func(o storeObject) bool {
+				return o.Name == "idx_usage_ledger_created" || o.Name == "session_archives"
+			})
+			delete(broken.Columns, "session_archives")
+			want := []string{
+				"column prompt_queue." + previous.Columns["prompt_queue"][0].Name + " is gone",
+				"column usage_ledger." + previous.Columns["usage_ledger"][0].Name + " changed",
+				"index idx_usage_ledger_created is gone",
+				"table session_archives is gone",
+			}
+			if got := storeSchemaLosses(previous, broken); !reflect.DeepEqual(got, want) {
+				t.Fatalf("losses = %q, want %q", got, want)
+			}
+		})
 	}
+}
+
+// What v0.9.0 added (shared values, the answer about a Project's config, the
+// time of a prompt receipt) only the v0.9.0 record guards: a store without it
+// loses nothing v0.8.1 declares, and a v0.9.0 Daemon rolled back to it would
+// not find what it reads.
+func TestOnlyTheV090RecordGuardsWhatV090Added(t *testing.T) {
 	broken := recordedStoreSchema(t, "store-schema.json")
-	broken.Columns["prompt_queue"] = broken.Columns["prompt_queue"][1:]
-	broken.Columns["usage_ledger"][0].Type = "BLOB"
-	broken.Objects = slices.DeleteFunc(broken.Objects, func(o storeObject) bool {
-		return o.Name == "idx_usage_ledger_created" || o.Name == "session_archives"
-	})
-	delete(broken.Columns, "session_archives")
-	want := []string{
-		"column prompt_queue." + previous.Columns["prompt_queue"][0].Name + " is gone",
-		"column usage_ledger." + previous.Columns["usage_ledger"][0].Name + " changed",
-		"index idx_usage_ledger_created is gone",
-		"table session_archives is gone",
+	broken.Objects = slices.DeleteFunc(broken.Objects, func(o storeObject) bool { return o.Name == "shared_values" })
+	delete(broken.Columns, "shared_values")
+	for _, table := range []string{"projects", "prompt_receipts"} {
+		broken.Columns[table] = slices.DeleteFunc(slices.Clone(broken.Columns[table]), func(c storeColumn) bool {
+			return c.Name == "config_trusted" || c.Name == "created"
+		})
 	}
-	if got := storeSchemaLosses(previous, broken); !reflect.DeepEqual(got, want) {
+	if got := storeSchemaLosses(previousStoreSchema(t, "0.8.1"), broken); len(got) != 0 {
+		t.Fatalf("v0.8.1 declared what v0.9.0 added: %q", got)
+	}
+	want := []string{"column projects.config_trusted is gone", "column prompt_receipts.created is gone", "table shared_values is gone"}
+	if got := storeSchemaLosses(previousStoreSchema(t, "0.9.0"), broken); !reflect.DeepEqual(got, want) {
 		t.Fatalf("losses = %q, want %q", got, want)
 	}
 }
@@ -208,7 +250,7 @@ func applyTestStoreSchema(t testing.TB, db *sql.DB) {
 	if err := (&projectRegistry{db: db, host: "host-store-schema-test"}).migrate(""); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyStoreSchema(db); err != nil {
+	if err := applyStoreSchema(db, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -301,10 +343,17 @@ func TestANewStoreDeclaresTheRecordedSchema(t *testing.T) {
 	checkSearchBackend(t, registry.db)
 }
 
-// A store v0.8.1 created, opened by this tree, loses nothing v0.8.1 reads or
-// writes after a rollback, and has the columns this tree declares.
-func TestAV081StoreOpensWithoutLosses(t *testing.T) {
-	previous := recordedStoreSchema(t, "store-schema-v0.8.1.json")
+// A store an earlier release created, opened by this tree, loses nothing
+// that release reads or writes after a rollback, and has the columns this
+// tree declares.
+func TestAStoreOfAPreviousReleaseOpensWithoutLosses(t *testing.T) {
+	for _, release := range previousStoreReleases {
+		t.Run(release, func(t *testing.T) { openPreviousStore(t, previousStoreSchema(t, release)) })
+	}
+}
+
+func openPreviousStore(t *testing.T, previous storeSchema) {
+	t.Helper()
 	root := t.TempDir()
 	db, err := sql.Open("sqlite3", sqliteDSN(filepath.Join(root, "projects.sqlite")))
 	if err != nil {
@@ -351,7 +400,7 @@ func TestAV081StoreOpensWithoutLosses(t *testing.T) {
 		want = []string{"table message_search_terms is gone"}
 	}
 	if losses := storeSchemaLosses(previous, got); !reflect.DeepEqual(losses, want) {
-		t.Fatalf("the store lost what v0.8.1 declares: %q, want %q", losses, want)
+		t.Fatalf("the store lost what v%s declares: %q, want %q", previous.Release, losses, want)
 	}
 	if current := recordedStoreSchema(t, "store-schema.json"); !reflect.DeepEqual(got.Columns, current.Columns) {
 		t.Fatalf("columns differ from testdata/store-schema.json:\n%s", strings.Join(storeSchemaDiff(storeSchema{UserVersion: 6, Columns: current.Columns}, storeSchema{UserVersion: 6, Columns: got.Columns}), "\n"))

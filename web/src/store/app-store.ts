@@ -112,6 +112,7 @@ type StreamListeners = {
   shared: Set<() => void>;
   boundary: Set<(e: BoundaryChangedEvent) => void>;
   resync: Set<() => void>;
+  trustAnswered: Set<(project: string) => void>;
 };
 
 /**
@@ -136,6 +137,7 @@ const listeners: StreamListeners = {
   shared: new Set(),
   boundary: new Set(),
   resync: new Set(),
+  trustAnswered: new Set(),
 };
 
 export const streamBus = {
@@ -184,6 +186,15 @@ export const streamBus = {
   onResync(fn: () => void) {
     listeners.resync.add(fn);
     return () => { listeners.resync.delete(fn); };
+  },
+  /**
+   * A Project that waited for the answer about its repository config has it
+   * now, given in this browser or in another one. What its Provider refused
+   * for want of it can be asked again.
+   */
+  onTrustAnswered(fn: (project: string) => void) {
+    listeners.trustAnswered.add(fn);
+    return () => { listeners.trustAnswered.delete(fn); };
   },
 };
 
@@ -372,6 +383,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 }));
+
+/** Whether a Project's answer covers every Provider (not one carried over from before the question). */
+function answered(project: Project): boolean {
+  return project.configTrusted === true && project.configTrustCarried !== true;
+}
+
+// Whichever way the Projects changed (the stream, a state read, this page's
+// own PATCH), one that now has the answer it lacked is told to its listeners.
+useAppStore.subscribe((state, prev) => {
+  if (state.projects === prev.projects) return;
+  const before = new Map(prev.projects.map((project) => [project.id, project]));
+  for (const project of state.projects) {
+    const was = before.get(project.id);
+    if (!was || answered(was) || !answered(project)) continue;
+    for (const fn of listeners.trustAnswered) {
+      try {
+        fn(project.id);
+      } catch (err) {
+        console.error("A listener of the event stream failed", err);
+      }
+    }
+  }
+});
 
 /** Applies a whole state: the stream's snapshot, or a read's answer already put in its place. */
 function applyState(snap: StateSnapshot) {

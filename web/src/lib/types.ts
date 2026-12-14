@@ -24,6 +24,8 @@ export interface Project {
   defaultAgent?: string;
   /** The user accepts the repository's own OpenCode config. Absent from a Daemon without "project-trust-v1". */
   configTrusted?: boolean;
+  /** The trust came over from before the question and covers only the Providers marked `configTrustCarrier`. */
+  configTrustCarried?: boolean;
   workspaces: Workspace[];
 }
 
@@ -95,6 +97,8 @@ export interface Provider {
   allowEnv?: string[];
   inheritPath?: boolean;
   enableProjectConfig?: boolean;
+  /** The Provider read the config of Projects whose trust came over from before the question ("project-trust-carry-v1"). */
+  configTrustCarrier?: boolean;
   demoProfile?: boolean;
   defaultModel?: string;
   lifecycle: "running" | "starting" | "restarting" | "stopping" | "stopped" | "failed";

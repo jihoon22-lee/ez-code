@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
 
-from instance import ISOLATED, ROOT, daemon_json, wait_until
+from instance import ISOLATED, ROOT, daemon_json, every_pin_registered, wait_until
 
 SCRIPTS = Path(__file__).resolve().parent
 def fixture_providers():
@@ -147,7 +147,7 @@ class FixtureModel(BaseHTTPRequestHandler):
 def configure(port, *, route_by_protocol=False):
     registrations = ROOT / "providers.json"
     providers = json.loads(registrations.read_text())
-    assert len(providers) == 2
+    assert len(providers) == len(every_pin_registered())
     for provider in providers:
         protocol = provider["protocol"] if route_by_protocol else provider["id"]
         base = f"http://127.0.0.1:{port}/{protocol}/v1"
@@ -207,7 +207,7 @@ def configure(port, *, route_by_protocol=False):
 def providers_ready():
     providers = daemon_json("/api/state")["providers"]
     assert all(provider["lifecycle"] != "failed" for provider in providers)
-    return len(providers) == 2 and all(
+    return len(providers) == len(every_pin_registered()) and all(
         all(provider["health"].values()) and "fixture/local" in provider["models"]
         for provider in providers
     )

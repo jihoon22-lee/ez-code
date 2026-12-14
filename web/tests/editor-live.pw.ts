@@ -159,3 +159,27 @@ test("저장하지 않은 편집은 작업 경로·세션 전환 뒤에도 남�
   await page.close({ runBeforeUnload: true });
   expect(await dialog).toBe("beforeunload");
 });
+
+test("편집기가 TypeScript 파일을 문법에 따라 칠한다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell");
+  const { root, base, post } = await openPrivateBrowser(page);
+  const dir = mkdtempSync(join(root, "test-workspaces/highlight-"));
+  writeFileSync(join(dir, "answer.ts"), "export const answer: number = 42; // the answer\n");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const project = await post("/api/projects", { directory: dir, trust: true });
+  const title = "문법 강조 검토 " + project.id;
+  const { providers } = await (await page.request.get(base + "/api/state")).json();
+  await post("/api/sessions", { project: project.id, workspace: project.workspaces[0].id, provider: providers[0].id, model: "demo/demo", agent: "build", title });
+  await page.getByText(title, { exact: true }).first().click();
+  const panel = page.locator("#right-sidebar");
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+  await panel.getByRole("tab", { name: "파일", exact: true }).click();
+  await panel.getByRole("button", { name: "answer.ts", exact: true }).click();
+  const editor = panel.locator(".cm-content");
+  await expect(editor).toHaveText("export const answer: number = 42; // the answer");
+  // The grammar is a chunk of its own, loaded when the file opens; a chunk
+  // that fails to load leaves the text plain.
+  await expect(editor.locator(".tok-keyword").first()).toHaveText("export");
+  await expect(editor.locator(".tok-number")).toHaveText("42");
+  await expect(editor.locator(".tok-comment")).toHaveText("// the answer");
+});

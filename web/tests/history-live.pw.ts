@@ -3,8 +3,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { registeredProviders } from "./private-browser";
 
-test("두 Native 버전의 긴 기록에서 브라우저가 첫 메시지까지 불러온다", async ({ page }) => {
+test("모든 고정 Native 버전의 긴 기록에서 브라우저가 첫 메시지까지 불러온다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_HISTORY !== "1", "Use ./scripts/test-stack history for real seeded history");
   test.setTimeout(90_000);
   const root = realpathSync(process.env.EZ_CODE_INSTANCE_ROOT!);
@@ -15,7 +16,7 @@ test("두 Native 버전의 긴 기록에서 브라우저가 첫 메시지까지 
     key: string;
     earliest: string;
   }[];
-  expect(records).toHaveLength(2);
+  expect(records).toHaveLength(registeredProviders(root));
   await page.goto("http://localhost:" + access.Local);
   await page.locator("#pair-code").fill(execFileSync(resolve("../scripts/dev"), ["pair"], { encoding: "utf8" }).trim());
   await page.getByRole("button", { name: "연결하기" }).click();

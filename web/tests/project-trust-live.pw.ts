@@ -14,8 +14,8 @@ import { openPrivateBrowser } from "./private-browser";
 // when OpenCode loads it. `later` and `atOnce` are not registered yet,
 // `waiting` was registered by the harness without the answer, and `session`
 // (with {key, title}) has a session that was made before its Provider read
-// project config. With EZ_TRUST_SCREENSHOTS set, desktop-*.png and
-// mobile-*.png are saved there.
+// project config; it is answered from that session's screen. With
+// EZ_TRUST_SCREENSHOTS set, desktop-*.png and mobile-*.png are saved there.
 
 const enabled = () => process.env.EZ_CODE_TEST_TRUST === "1";
 const shots = process.env.EZ_TRUST_SCREENSHOTS;
@@ -129,7 +129,9 @@ test("a repository's own config waits for the user's answer, and the answer is g
   expect(await trusted(page, base, later.name)).toBe(true);
   await shot(page, "desktop-trusted.png");
 
-  // The settings say so, and say how trust ends.
+  // The settings say so, and say how trust ends. The harness registered
+  // more Projects than the sidebar draws at once: it is narrowed to this one.
+  await page.getByRole("textbox", { name: "프로젝트 및 세션 필터" }).fill(later.name);
   await page.getByRole("button", { name: `${later.name} 설정`, exact: true }).click();
   const settings = page.getByRole("dialog");
   await expect(settings.locator('[data-project-trust="trusted"]')).toBeVisible();
@@ -173,21 +175,32 @@ test("on a phone the answer is given at registration, and an unanswered Project 
   expect(ran(waiting)).toEqual([]);
 });
 
-test("a session older than the question shows it above its composer", async ({ page }) => {
+test("a session older than the question shows it above its composer and reads its conversation once answered", async ({ page }) => {
   test.skip(!enabled(), "Run scripts/config-trust-test.py (./scripts/test-stack trust)");
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const { session } = repositories();
   await page.setViewportSize(DESKTOP);
   const { base } = await openPrivateBrowser(page);
+  const pane = page.locator(`[data-session-key="${session.key.replace(/["\\]/g, "\\$&")}"]`);
   for (const [size, viewport] of [["desktop", DESKTOP], ["mobile", MOBILE]] as const) {
     await page.setViewportSize(viewport);
     await toOverview(page);
     await page.getByText(session.title, { exact: true }).filter({ visible: true }).first().click();
-    const pane = page.locator(`[data-session-key="${session.key.replace(/["\\]/g, "\\$&")}"]`);
     await expect(pane).toBeVisible({ timeout: 30_000 });
     await expect(pane.locator('[data-project-trust="notice"]')).toBeVisible({ timeout: 30_000 });
+    // Its Provider is not asked about it, so its conversation is not read.
+    await expect(pane.locator("[data-history-error]")).toBeVisible({ timeout: 30_000 });
     await shot(page, `${size}-session.png`);
   }
   expect(await trusted(page, base, session.name)).toBe(false);
   expect(ran(session)).toEqual([]);
+  // Answered there, the conversation is read at once: not at the pane's own
+  // next retry (1.5 s doubling up to 30 s, far off by now) or on 다시 시도.
+  await page.setViewportSize(DESKTOP);
+  await page.waitForTimeout(25_000);
+  await pane.locator('[data-project-trust="accept"]').click();
+  await expect(pane.locator('[data-project-trust="notice"]')).toHaveCount(0, { timeout: 10_000 });
+  await expect(pane.locator("[data-history-error]")).toHaveCount(0, { timeout: 8_000 });
+  await shot(page, "desktop-session-answered.png");
+  expect(await trusted(page, base, session.name)).toBe(true);
 });

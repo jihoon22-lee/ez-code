@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Verify selective import with the two pinned Native profiles in a private stack."""
+"""Verify selective import with every pinned Native profile in a private stack."""
 
 import os
 import subprocess
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, registered_providers, wait_until
 from instance import daemon_json as api
 
 CONTROL = Path(__file__).with_name("dev")
@@ -26,7 +26,7 @@ def providers_ready(previous=None):
     rows = api("/api/state")["providers"]
     providers = {item["id"]: item for item in rows}
     assert all(item["lifecycle"] != "failed" for item in rows)
-    if len(providers) != 2 or not all(
+    if len(providers) != len(registered_providers()) or not all(
         all(item["health"].values()) and "demo/demo" in item["models"] for item in rows
     ):
         return None

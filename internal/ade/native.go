@@ -79,9 +79,10 @@ func token() string {
 	return hex.EncodeToString(b[:])
 }
 
+// Config is a row of providers.json. A row that setup-dev-providers.py
+// --external wrote before v0.9.1 also has executableSHA256; it is not read.
 type Config struct {
 	ID, Name, Version, Protocol, Executable, Profile string
-	ExecutableSHA256                                 string   `json:"executableSHA256,omitempty"`
 	Management                                       string   `json:"management,omitempty"`
 	PluginPolicy                                     string   `json:"pluginPolicy,omitempty"`
 	StartupPolicy                                    string   `json:"startupPolicy,omitempty"`
@@ -164,11 +165,24 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		return nil, errors.New("provider process exited")
 	default:
 	}
-	if p.refuses(path) {
-		return nil, errConfigUntrusted
+	var sent []byte
+	if body != nil {
+		// Read here so the gate sees the folders a body names.
+		var err error
+		if sent, err = io.ReadAll(body); err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(sent)
+	}
+	// On record before the gate looks at it (configTrust.fly).
+	flight := p.fly(path, sent)
+	if err := p.refusal(method, path, sent); err != nil {
+		flight.land()
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.address+path, body)
 	if err != nil {
+		flight.land()
 		return nil, err
 	}
 	req.SetBasicAuth("opencode", p.password)
@@ -180,6 +194,7 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	}
 	r, err := p.client.Do(req)
 	if err != nil {
+		flight.land()
 		var transport *url.Error
 		if errors.As(err, &transport) {
 			// The request query can carry a registered directory or a cursor.
@@ -190,8 +205,10 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 		r.Body.Close()
+		flight.land()
 		return nil, &nativeHTTPError{p.ID, method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
 	}
+	r.Body = flight.landWith(ctx, r.Body)
 	return r, nil
 }
 func (p *Provider) unwrap(v any) any {
@@ -295,7 +312,12 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		}
 		cfgpath = path
 	}
-	cmd := exec.CommandContext(ctx, c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
+	// The server's command line, run by the process's gate (see nativeGateArg).
+	server := exec.Command(c.Executable, "serve", "--hostname", "127.0.0.1", "--port", port)
+	if server.Err != nil {
+		return nil, server.Err
+	}
+	cmd := exec.CommandContext(ctx, nativeGateExecutable, append([]string{nativeGateArg, server.Path}, server.Args...)...)
 	cmdDir := workspace
 	if cmdDir == "" {
 		cmdDir = filepath.Join(c.Profile, "home")
@@ -321,13 +343,15 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Stdout = p.logs
 	cmd.Stderr = p.logs
+	// Only names a pinned binary reads (testdata/native-env.json). Sharing
+	// has no switch here: the config the Daemon writes sets share to
+	// "disabled", and an operator's own config keeps its own setting.
 	cmd.Env = []string{
 		"PATH=" + buildProviderPATH(c),
 		"LANG=C.UTF-8",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"OPENCODE_CONFIG=" + cfgpath,
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
-		"OPENCODE_DISABLE_SHARE=1",
 		"OPENCODE_DISABLE_FILEWATCHER=1",
 		"OPENCODE_PASSWORD=" + p.password,
 	}
@@ -336,8 +360,6 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			"OPENCODE_DISABLE_MODELS_FETCH=1",
 			"OPENCODE_DISABLE_PROJECT_CONFIG=1",
 			"OPENCODE_DISABLE_CLAUDE_CODE=1",
-			"OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
-			"OPENCODE_DISABLE_LSP_DOWNLOAD=1",
 		)
 	}
 	cmd.Env = append(cmd.Env, allowedEnv...)
@@ -384,6 +406,10 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		}
 	}
 	records := nativeRecordsOf(ctx)
+	gate, err := newNativeGate(cmd)
+	if err != nil {
+		return nil, err
+	}
 	// Linux delivers Pdeathsig when the spawning *thread* exits. Keep that
 	// thread alive through Wait even when Go retires other worker threads.
 	started := make(chan error, 1)
@@ -392,16 +418,27 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		defer runtime.UnlockOSThread()
 		ownership.Lock()
 		err := cmd.Start()
-		var recorded string
 		if err == nil {
 			group = cmd.Process.Pid
-			// Written down before anything else happens to it, so a Daemon
-			// that is killed from here on leaves the next one a way to end it.
-			recorded = records.started(c.ID, c.Profile, group)
 		}
 		ownership.Unlock()
-		started <- err
+		var recorded string
 		if err == nil {
+			gate.started()
+			pid := cmd.Process.Pid
+			nativeStep("started", pid)
+			// Written down while it is still the gate, so a Daemon killed
+			// from here on leaves the next one a way to end it, and one
+			// killed before has started nothing that runs.
+			if recorded, err = records.started(c.ID, c.Profile, pid); err == nil {
+				nativeStep("recorded", pid)
+				err = gate.open(server.Path)
+				nativeStep("released", pid)
+			}
+		}
+		gate.close()
+		started <- err
+		if cmd.Process != nil {
 			// Observe exit without reaping so the leader's PID still identifies
 			// our process group while we terminate any remaining children.
 			var info unix.Siginfo
@@ -429,6 +466,11 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 		p.client.CloseIdleConnections()
 	}()
 	if err = <-started; err != nil {
+		if cmd.Process != nil {
+			// Not let through, or the server could not be executed: the gate
+			// ends by itself.
+			<-p.exited
+		}
 		return nil, err
 	}
 	p.pid = cmd.Process.Pid
@@ -855,7 +897,11 @@ func (p *Provider) nativeMessage(ctx context.Context, session, id string) (obj, 
 	return item, nil
 }
 
-func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj)) error {
+// subscribe reads the Provider's event stream until it ends. Each frame
+// whose data is a JSON object goes to onEvent; a frame with data that is not
+// one (no JSON, null, an array) to onUnparsable, when given. A frame without
+// data, such as a comment, is neither.
+func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func(obj), onUnparsable func()) error {
 	r, err := p.request(ctx, "GET", "/api/event", nil)
 	if err != nil {
 		return err
@@ -869,9 +915,11 @@ func (p *Provider) subscribe(ctx context.Context, onConnect func(), onEvent func
 		line := scan.Text()
 		if line == "" {
 			var e obj
-			if len(lines) > 0 && json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil {
-				if e != nil {
+			if len(lines) > 0 {
+				if json.Unmarshal([]byte(strings.Join(lines, "\n")), &e) == nil && e != nil {
 					onEvent(e)
+				} else if onUnparsable != nil {
+					onUnparsable()
 				}
 			}
 			lines = nil

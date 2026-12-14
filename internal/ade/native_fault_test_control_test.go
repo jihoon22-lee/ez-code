@@ -345,3 +345,50 @@ func TestFixtureModelFailureCanBeCleared(t *testing.T) {
 		t.Fatalf("clear = %d, remaining %d", rec.Code, b.failRemaining)
 	}
 }
+
+func TestAReplayedEventReachesTheProvidersStreamWithoutItsID(t *testing.T) {
+	c := &nativeFaultControl{}
+	replay := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c.replay(w, httptest.NewRequest("POST", "/ipc/test-model/native-event-replay", strings.NewReader(body)))
+		return w
+	}
+	event := `{"provider":"p","event":{"id":"evt_1","type":"session.deleted","data":{"sessionID":"ses_1"}}}`
+	if w := replay(event); w.Code != http.StatusNotFound {
+		t.Fatalf("before the provider follows: %d %s", w.Code, w.Body)
+	}
+	var got []obj
+	stopOld := c.follow("p", func(e obj) bool { got = append(got, obj{"old": e}); return true })
+	stop := c.follow("p", func(e obj) bool { got = append(got, e); return true })
+	// The stop of a process that was replaced leaves its successor's stream.
+	stopOld()
+	if w := replay(event); w.Code != http.StatusNoContent {
+		t.Fatalf("replay: %d %s", w.Code, w.Body)
+	}
+	if len(got) != 1 || got[0]["id"] != nil || got[0]["type"] != "session.deleted" || object(got[0]["data"])["sessionID"] != "ses_1" {
+		t.Fatalf("delivered %v", got)
+	}
+	for _, body := range []string{
+		`{"provider":"p","event":{"data":{}}}`,
+		`{"provider":"p"}`,
+		`{"provider":"p","event":{"type":"session.deleted"},"extra":1}`,
+	} {
+		if w := replay(body); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if w := replay(`{"provider":"q","event":{"type":"session.deleted"}}`); w.Code != http.StatusNotFound {
+		t.Fatalf("another provider: %d %s", w.Code, w.Body)
+	}
+	stop()
+	if w := replay(event); w.Code != http.StatusNotFound || len(got) != 1 {
+		t.Fatalf("after the stream ended: %d %s, delivered %v", w.Code, w.Body, got)
+	}
+	ended := c.follow("p", func(obj) bool { return false })
+	defer ended()
+	if w := replay(event); w.Code != http.StatusConflict {
+		t.Fatalf("an event loop that ended: %d %s", w.Code, w.Body)
+	}
+	var none *nativeFaultControl
+	none.follow("p", func(obj) bool { return true })()
+}

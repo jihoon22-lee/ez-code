@@ -99,6 +99,7 @@ type State struct {
 	dirtyExecutions map[string]bool
 	controls        map[string]*providerControl
 	providerFileMu  sync.Mutex
+	carryMu         sync.Mutex // one change of the carriers at a time (keepCarriers)
 	extensions      extensionRuntime
 	background      sync.WaitGroup
 	cacheDirty      map[string]bool
@@ -116,7 +117,12 @@ type State struct {
 	receiptUnanswered receiptPace
 	receiptIdle       time.Duration
 	receiptSweepGap   time.Duration
-	resyncRetryDelay  time.Duration
+	// holdLimit is how long a dispatch may hold its session while Native
+	// does not show the session at work (see dispatchHoldLimit).
+	holdLimit        time.Duration
+	resyncRetryDelay time.Duration
+	// work follows the steps of the Daemon's own loops (see workWatch).
+	work *workWatch
 	// lifetime ends when the Daemon stops; work that outlives a request uses it.
 	lifetime      context.Context
 	mu            orderedMutex[stateLock]
@@ -161,6 +167,9 @@ type State struct {
 	startedAt int64
 	// a2a serves the experimental read-only A2A endpoint (see a2a.go).
 	a2a *a2aService
+	// eventCounts counts each Provider's Native events by type since the
+	// Daemon started, for the diagnostics (native_event_counts.go).
+	eventCounts nativeEventCounts
 }
 
 func newState() *State {
@@ -176,7 +185,9 @@ func newState() *State {
 	}
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
+	s.holdLimit = dispatchHoldLimit
 	s.resyncRetryDelay = 5 * time.Second
+	s.work = newWorkWatch()
 	s.surfaces = newSurfaceBroker(s)
 	s.managedTrees = &worktreeService{state: s}
 	s.terminals = newTerminalRegistry(s.generation, startWorkspacePTY)
@@ -335,6 +346,7 @@ func (s *State) providerViews() []obj {
 			"allowEnv":            cfg.AllowEnv,
 			"inheritPath":         cfg.InheritPath == nil || *cfg.InheritPath,
 			"enableProjectConfig": useProjectConfig(cfg),
+			"configTrustCarrier":  useProjectConfig(cfg) && s.trust.carrier(k),
 			"defaultModel":        choices.defaultModel,
 			"modelSpeeds":         choices.speeds,
 			"capabilities":        s.providerCapabilities(p),
@@ -516,6 +528,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		s.sessions[key] = next
 		s.emit("", "session", next)
 	}
+	s.trust.place(key, next.Workspace)
 	s.observeExecutionSummary(p, next)
 }
 func (s *State) cloneDirectory() string {
@@ -524,7 +537,11 @@ func (s *State) cloneDirectory() string {
 	}
 	return s.registry.cloneRoot
 }
-func (s *State) reconcile(ctx context.Context, p *Provider) error {
+
+// reconcile reads every registered workspace from Native. step is the
+// refresh it is part of, if any (see workStep.moved); it moves on after each
+// workspace.
+func (s *State) reconcile(ctx context.Context, p *Provider, step *workStep) error {
 	s.mu.Lock()
 	projects := s.projectList()
 	s.mu.Unlock()
@@ -534,6 +551,7 @@ func (s *State) reconcile(ctx context.Context, p *Provider) error {
 			if err := s.reconcileProject(ctx, p.inWorkspace(project.ID, workspace)); err != nil && firstError == nil {
 				firstError = err
 			}
+			step.moved()
 		}
 	}
 	return firstError
@@ -717,6 +735,7 @@ func (s *State) removeSession(key string) {
 	delete(s.executions, key)
 	s.dirtyExecutions[key] = true
 	delete(s.sessions, key)
+	s.trust.place(key, "")
 	delete(s.live, key)
 	delete(s.liveReasoning, key)
 	delete(s.liveGap, key)
@@ -833,12 +852,18 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 	// checks and the time since the process last answered a check or sent
 	// an event (see providerHangAfter).
 	failed, answered := 0, time.Now()
+	// Each batch is a step of the Daemon's work (see workWatch); waiting
+	// for the next one is not.
+	var step *workStep
+	defer func() { step.done() }()
 	for {
+		step.done()
 		select {
 		case <-ctx.Done():
 			return
 		case <-queue.wake:
 		}
+		step = s.work.begin("provider "+p.ID+" refresh", providerRefreshLimit)
 		queue.mu.Lock()
 		batch := queue.pending
 		queue.pending = refreshBatch{}
@@ -886,7 +911,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 		resync := batch.resync || retry
 		if resync || batch.health && online && (!healthBefore.Stream || !healthBefore.API) {
 			connection := s.reconcileConnection(p)
-			err := s.reconcile(ctx, p)
+			err := s.reconcile(ctx, p, step)
 			if ctx.Err() != nil {
 				return
 			}
@@ -931,6 +956,7 @@ func (s *State) refreshNative(ctx context.Context, p *Provider, queue *refreshQu
 			}
 			for _, scope := range batch.scopes {
 				s.reconcileProject(ctx, scope)
+				step.moved()
 			}
 		}
 	}
@@ -1028,6 +1054,15 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 		workers.Go(func() { s.recoverExecutions(ctx, p) })
 	}
 	ch := make(chan obj, 256)
+	// With the test model, the harness can replay an event into this loop.
+	defer nativeFaults.Load().follow(p.ID, func(e obj) bool {
+		select {
+		case ch <- e:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	})()
 	workers.Go(func() {
 		for ctx.Err() == nil {
 			s.nativeEventTest.subscribe(ctx, p, func() {
@@ -1037,13 +1072,15 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
 				queue.add(nil, false, true)
 			}, func(e obj) {
-				queue.heard.Store(time.Now().UnixNano())
+				now := time.Now()
+				queue.heard.Store(now.UnixNano())
+				s.eventCounts.note(p.ID, e, now)
 				nativeFaults.Load().sample(p.ID, e)
 				select {
 				case ch <- e:
 				case <-ctx.Done():
 				}
-			})
+			}, func() { s.eventCounts.noteUnparsable(p.ID) })
 			s.setHealth(p, func(h *Health) { h.Stream = false })
 			select {
 			case <-p.exited:
@@ -1090,7 +1127,12 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 					queue.add(nil, false, true)
 				}
 			}
-			if scope := s.nativeEvent(ctx, p, e); scope != nil {
+			// The health ticks above are taken here too: an event that is
+			// never done with stops them, and the refresh loop then waits.
+			step := s.work.begin("provider "+p.ID+" events", providerEventLimit)
+			scope := s.nativeEvent(ctx, p, e)
+			step.done()
+			if scope != nil {
 				queue.add(scope, false, false)
 			}
 		}
@@ -1106,7 +1148,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		}
 	}
 	lifecycle := typ == "session.created" || typ == "session.deleted" || typ == "session.renamed" || typ == "session.agent.selected" || typ == "session.model.selected"
-	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "question.") || strings.HasPrefix(typ, "form.")
+	// A question the agent asks arrives as a form (form.*); the question.*
+	// events of OpenCode 1.x are declared by no pinned schema.
+	attention := strings.HasPrefix(typ, "permission.") || strings.HasPrefix(typ, "form.")
 	if id == "" && typ == "experimental.job.updated" {
 		id = str(object(data["info"])["sessionID"])
 	}
@@ -1202,6 +1246,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		row = s.sessionActivity(row, typ, data, e)
 	}
 	shellCallDone := false
+	started := ""
 	switch typ {
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
@@ -1210,6 +1255,8 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			s.startShellFollow(ctx, p, row, data, e)
 		}
 	case "session.tool.success", "session.tool.failed":
+		// The call's result does not name it; its start did.
+		started = s.toolNames[toolNameID(key, str(data["id"]))]
 		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		s.stopShellFollows(p.ID, key, "")
@@ -1227,7 +1274,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	}
 	// A followed shell call's result was sent with its name and command.
 	if !shellCallDone && typ == "session.tool.failed" {
-		s.emitToolUpdate(key, data)
+		s.emitToolUpdate(key, data, started)
 	}
 	if typ == "session.text.delta" {
 		mid := str(data["assistantMessageID"])

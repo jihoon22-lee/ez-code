@@ -8,6 +8,8 @@ import { openPrivateBrowser } from "./private-browser";
 interface Harness {
   /** Events the Daemon noted for the injected faults. */
   events: { code: string; message: string }[];
+  /** For each Provider, a type of Native event it sent that the Daemon acts on. */
+  nativeEvents: { provider: string; type: string }[];
   /** Text that must appear nowhere on the page (sentinels, keys, paths). */
   absent: string[];
 }
@@ -55,6 +57,22 @@ async function expectEvents(page: Page, expected: Harness) {
   }
 }
 
+/** The Native 이벤트 region with each Provider's counted type (the counts grow between polls). */
+async function expectEventCounts(page: Page, expected: Harness) {
+  const native = page.getByRole("region", { name: "Native 이벤트", exact: true });
+  for (const { provider, type } of expected.nativeEvents) {
+    const counts = native.getByRole("listitem", { name: `${provider}의 이벤트`, exact: true });
+    await expect(counts.getByText(type, { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(counts.getByText("처리함", { exact: true }).first()).toBeVisible();
+  }
+  return native;
+}
+
+/** A section taller than the screen, scrolled so that its title and filter are at the top of the shot. */
+async function showFromTop(section: Locator) {
+  await section.evaluate((element) => element.scrollIntoView({ block: "start" }));
+}
+
 async function expectAbsent(page: Page, texts: string[]) {
   const content = await page.content();
   // By index: the strings themselves are sentinels that must not reach a log either.
@@ -97,6 +115,16 @@ test("진단: 최근 문제에 주입한 장애가 이유와 함께 보이고, �
   await expectEvents(page, expected);
   await expectAbsent(page, expected.absent);
   await shot(page, "diagnostics-desktop");
+
+  // Each Provider's Native events by type, in a table where there is room.
+  expect(expected.nativeEvents.length).toBeGreaterThan(0);
+  const native = await expectEventCounts(page, expected);
+  await expect(native.getByRole("table")).toHaveCount(expected.nativeEvents.length);
+  await native.getByRole("radio", { name: "모르는 종류", exact: true }).click();
+  await expect(native.getByText(expected.nativeEvents[0].type, { exact: true })).toHaveCount(0);
+  await native.getByRole("radio", { name: "전체", exact: true }).click();
+  await showFromTop(native);
+  await shot(page, "diagnostics-native-events-desktop");
 
   const form = exportForm(page);
   await expect(form.region).toBeVisible();
@@ -226,6 +254,9 @@ test("진단: 모바일 390×844에서 한 열로 보인다", async ({ browser }
   await openDiagnostics(page, true);
   await expectEvents(page, expected);
   await expect(page.getByRole("region", { name: "Provider", exact: true })).toBeVisible();
+  // The event counts as lines, not a table, on a phone.
+  const native = await expectEventCounts(page, expected);
+  await expect(native.getByRole("table")).toHaveCount(0);
   // One column: nothing wider than the screen, neither the page nor the screen's own scroller.
   const overflow = await page.getByRole("heading", { name: "진단", exact: true }).evaluate((heading) => {
     const pane = heading.closest(".overflow-y-auto") as HTMLElement;
@@ -234,6 +265,8 @@ test("진단: 모바일 390×844에서 한 열로 보인다", async ({ browser }
   expect(overflow.page).toBeLessThanOrEqual(0);
   expect(overflow.pane).toBeLessThanOrEqual(0);
   await shot(page, "diagnostics-mobile");
+  await showFromTop(native);
+  await shot(page, "diagnostics-native-events-mobile");
 
   // The store section, with the backup the desktop test made: one column, and
   // its controls as tall as the screen's refresh button.

@@ -332,6 +332,17 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	registered := false
+	if choice.Trust {
+		// Native is asked with an answer that is recorded only when the
+		// folders are registered: an import that does not register them
+		// leaves nothing of them at the Provider, as with folders that left.
+		defer func() {
+			if !registered {
+				s.forgetLeft(ctx)
+			}
+		}()
+	}
 	selected, err := p.verifyImport(ctx, choice.Items)
 	if errors.Is(err, errConfigUntrusted) {
 		nativeError(w, err)
@@ -355,6 +366,7 @@ func (s *State) importSelected(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "선택한 세션과 프로젝트를 저장할 수 없습니다.", http.StatusInternalServerError)
 		return
 	}
+	registered = true
 	writeJSON(w, result)
 }
 

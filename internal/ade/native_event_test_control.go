@@ -43,9 +43,9 @@ func dedicatedNativeEventTestEnabled() bool {
 	return err == nil && info.IsDir() && info.Mode().Perm() == 0o700
 }
 
-func (c *nativeEventTestControl) subscribe(ctx context.Context, p *Provider, connected func(), event func(obj)) error {
+func (c *nativeEventTestControl) subscribe(ctx context.Context, p *Provider, connected func(), event func(obj), unparsable func()) error {
 	if c == nil {
-		return p.subscribe(ctx, connected, event)
+		return p.subscribe(ctx, connected, event, unparsable)
 	}
 	stream, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -68,7 +68,7 @@ func (c *nativeEventTestControl) subscribe(ctx context.Context, p *Provider, con
 		probe.cancel = cancel
 		c.mu.Unlock()
 		connected()
-	}, event)
+	}, event, unparsable)
 }
 
 func (c *nativeEventTestControl) reconciled(p *Provider) {

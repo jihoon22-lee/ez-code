@@ -207,6 +207,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if testModel && !isolatedInstanceRoot() {
 		return errors.New("EZ_CODE_TEST_MODEL_CONTROL은 기본 경로가 아닌 전용 EZ_CODE_INSTANCE_ROOT 테스트 인스턴스에서만 사용할 수 있습니다. 운영 인스턴스에서는 이 변수를 해제하세요.")
 	}
+	if testModel {
+		if err := applyTestHangBusyLimit(); err != nil {
+			return err
+		}
+	}
 	lock, err := os.OpenFile(filepath.Join(Root(), "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -343,6 +348,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = json.Unmarshal(b, &configs); err != nil {
 		return err
 	}
+	s.keepCarriersNoting(configs)
 	if err = s.initProviders(ctx, configs, demoDir, model); err != nil {
 		return err
 	}
@@ -358,6 +364,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		mux.HandleFunc("POST /ipc/test-model/fail", barrier.failRoute)
 		mux.HandleFunc("GET /ipc/test-model/fail", barrier.failRoute)
 		mux.HandleFunc("DELETE /ipc/test-model/fail", barrier.failRoute)
+		// A step of work that never ends, so the harness can see what the
+		// supervisor does with a Daemon whose work stopped (see workWatch).
+		mux.HandleFunc("POST /ipc/test-model/stall-work", func(w http.ResponseWriter, r *http.Request) {
+			s.work.begin("test stall", time.Second)
+			w.WriteHeader(204)
+		})
 		faults.routes(mux, func(id string) bool {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -401,6 +413,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.savedGrantRoutes(mux)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
+	mux.HandleFunc("GET /ipc/liveness", s.ipcLiveness)
 	mux.HandleFunc("GET /ipc/native-contract", s.nativeContractStatus)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, obj{"version": ipcVersion, "features": daemonFeatures, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
@@ -537,6 +550,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	watchdog := make(chan struct{})
 	go func() { defer close(watchdog); watchLock(ctx, &s.mu.Mutex, "state lock") }()
 	defer func() { cancel(); <-watchdog }()
+	// Work stuck anywhere else is told by GET /ipc/liveness (see workWatch).
+	workWatched := make(chan struct{})
+	go func() { defer close(workWatched); s.watchWork(ctx) }()
+	defer func() { cancel(); <-workWatched }()
 	srv := &http.Server{Handler: daemonHandler(admission, mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
@@ -673,8 +690,8 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 	// reason: a prompt that was taken first and refused at delivery would
 	// leave a receipt nobody can settle. Reads go on; each is refused where
 	// it would name the folder.
-	if r.Method != http.MethodGet && scoped.configUntrusted() {
-		nativeError(w, errConfigUntrusted)
+	if err := scoped.untrusted(); r.Method != http.MethodGet && err != nil {
+		nativeError(w, err)
 		return row, nil
 	}
 	return row, scoped
@@ -773,8 +790,8 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 		return "", false, refuse(409, "프로젝트 폴더를 찾을 수 없습니다.")
 	}
 	p = p.inWorkspace(project.ID, workspace)
-	if p.configUntrusted() {
-		return "", false, errConfigUntrusted
+	if err := p.untrusted(); err != nil {
+		return "", false, err
 	}
 	reviewID := ""
 	if in.ReviewSource != "" {
@@ -997,7 +1014,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			return
 		}
 		followed := *p
-		go s.endSubmittingOnceIdle(&followed, row, "", turn)
+		go s.endSubmittingOnceIdle(&followed, row, "", turn, time.Now())
 		if untitled {
 			s.nameSessionFromFirstPrompt(ctx, p, row, in.Text)
 		}
@@ -1008,7 +1025,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 func nativeError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errConfigUntrusted) {
 		// Refused by the Daemon; Native was not asked.
-		refuseWithCode(w, codeProjectUntrusted, errConfigUntrusted.Error(), http.StatusConflict)
+		refuseWithCode(w, codeProjectUntrusted, trustSentence(err), http.StatusConflict)
 		return
 	}
 	log.Printf("native API: %v", err)

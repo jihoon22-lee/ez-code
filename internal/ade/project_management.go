@@ -188,6 +188,12 @@ func (r *projectRegistry) updateProject(id string, patch projectPatch, catalogs 
 	if err != nil {
 		return Project{}, err
 	}
+	// The user's answer, given now, about every Provider.
+	if patch.ConfigTrusted.set && patch.ConfigTrusted.value {
+		if _, err = tx.Exec("DELETE FROM config_trust_carried WHERE project=?", id); err != nil {
+			return Project{}, err
+		}
+	}
 	return commitProject(tx, id)
 }
 

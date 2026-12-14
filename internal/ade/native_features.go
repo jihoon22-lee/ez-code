@@ -565,7 +565,7 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 			return
 		}
 		followed := *p
-		go s.endSubmittingOnceIdle(&followed, row, "", turn)
+		go s.endSubmittingOnceIdle(&followed, row, "", turn, time.Now())
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		json.NewEncoder(w).Encode(obj{"id": str(object(p.unwrap(value))["id"])})

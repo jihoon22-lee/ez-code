@@ -36,7 +36,7 @@ func TestNativeEventControlCancelsOnlyCurrentEventRequest(t *testing.T) {
 		s.mu.Unlock()
 		ready := make(chan struct{})
 		go func() {
-			_ = s.nativeEventTest.subscribe(ctx, p, func() { close(ready) }, func(obj) {})
+			_ = s.nativeEventTest.subscribe(ctx, p, func() { close(ready) }, func(obj) {}, nil)
 		}()
 		select {
 		case <-ready:
