@@ -511,6 +511,123 @@ func TestStartDuringBackOffReplacesTheRestart(t *testing.T) {
 	}
 }
 
+// markBeforeBoot writes the fixture's marker files before initProviders starts
+// the Provider.
+func markBeforeBoot(t *testing.T, names ...string) func(*State, Config) {
+	return func(_ *State, cfg Config) {
+		for _, name := range names {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(cfg.Profile), name), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// publishedLifecycles lists, in order, each lifecycle the Provider was
+// published with to the browsers.
+func (h *restartHarness) publishedLifecycles() []string {
+	h.t.Helper()
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	var seen []string
+	for _, e := range h.s.history {
+		if e.Kind != "providers" {
+			continue
+		}
+		var views []obj
+		if err := json.Unmarshal(e.Data, &views); err != nil || len(views) != 1 {
+			h.t.Fatalf("providers event %s: %v", e.Data, err)
+		}
+		if lifecycle, _ := views[0]["lifecycle"].(string); len(seen) == 0 || seen[len(seen)-1] != lifecycle {
+			seen = append(seen, lifecycle)
+		}
+	}
+	return seen
+}
+
+// diagnosticsCodes lists the codes of the Provider's diagnostics events,
+// oldest first.
+func (h *restartHarness) diagnosticsCodes() []string {
+	var codes []string
+	for _, e := range h.s.diag.recent(diagEventLimit) {
+		if e.Provider == h.cfg.ID {
+			codes = append([]string{e.Code}, codes...)
+		}
+	}
+	return codes
+}
+
+// A Provider whose first start fails is started again by the Daemon, as one
+// that ended unexpectedly is: the Daemon gets ready without anyone starting
+// it. The reason shows as the Provider's error while the next attempt waits,
+// and the failure stays among the diagnostics events after that attempt
+// worked. The Provider is never shown failed on the way.
+func TestAProviderWhoseFirstStartFailsIsStartedAgain(t *testing.T) {
+	shortenRestartTimings(t, func() { providerRestartDelay = 300 * time.Millisecond })
+	h := newRestartHarness(t, nil, markBeforeBoot(t, "crash-once", "events"))
+	v := h.waitFor("the failed first start was not followed by another attempt", 10*time.Second, func(v obj) bool {
+		return v["lifecycle"] == "restarting" && v["nextRestartAt"] != nil
+	})
+	if problem, _ := v["error"].(string); !strings.Contains(problem, "OpenCode를 시작할 수 없습니다") || !strings.Contains(problem, "exited before readiness") {
+		t.Fatalf("the reason of the failed start is not shown while the next attempt waits: %q", problem)
+	}
+	if blockers := readinessBlockers(t, h.s); !slices.Equal(blockers, []string{"Native 자동 재시작 중"}) {
+		t.Fatalf("blockers while the next attempt waits: %q", blockers)
+	}
+	h.running()
+	h.waitFor("the event stream did not open", 10*time.Second, func(obj) bool {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		return h.s.health["native"].Stream
+	})
+	if blockers := readinessBlockers(t, h.s); len(blockers) != 0 {
+		t.Fatalf("the Daemon is not ready after the second attempt: %q", blockers)
+	}
+	if v := h.view(); v["restarts"] != 1 || v["error"] != "" {
+		t.Fatalf("after the second attempt: restarts=%v error=%q", v["restarts"], v["error"])
+	}
+	if n := len(h.starts()); n != 2 {
+		t.Fatalf("%d fixture starts, want 2", n)
+	}
+	if codes := h.diagnosticsCodes(); len(codes) < 2 || !slices.Equal(codes[:2], []string{"provider.start", "provider.restart"}) ||
+		slices.Contains(codes[2:], "provider.start") || slices.Contains(codes[2:], "provider.restart") {
+		t.Fatalf("diagnostics events of the Provider: %q", codes)
+	}
+	if seen := h.publishedLifecycles(); slices.Contains(seen, "failed") {
+		t.Fatalf("the Provider was shown failed on the way: %q", seen)
+	}
+}
+
+// A Provider that fails every start is tried as many times as one that keeps
+// ending, then left failed with the reason; the only failed state it is
+// ever shown in is that last one.
+func TestAProviderThatNeverStartsIsLeftFailedAtTheLimit(t *testing.T) {
+	shortenRestartTimings(t, func() {
+		providerRestartDelay = 20 * time.Millisecond
+		providerRestartMaxDelay = 80 * time.Millisecond
+	})
+	h := newRestartHarness(t, nil, markBeforeBoot(t, "crash"))
+	v := h.waitFor("the limit was not reached", 20*time.Second, func(v obj) bool {
+		return v["lifecycle"] == "failed" && v["restarts"] == providerRestartLimit
+	})
+	problem, _ := v["error"].(string)
+	if !strings.Contains(problem, "자동 재시작") || !strings.Contains(problem, "exited before readiness") {
+		t.Fatalf("problem at the limit = %q", problem)
+	}
+	h.quiet(300 * time.Millisecond)
+	noRestartPending(t)
+	if n := len(h.starts()); n != providerRestartLimit+1 {
+		t.Fatalf("%d fixture starts, want the first and %d automatic ones", n, providerRestartLimit)
+	}
+	if seen := h.publishedLifecycles(); !slices.Equal(seen, []string{"restarting", "failed"}) {
+		t.Fatalf("lifecycles shown: %q", seen)
+	}
+	// Its epoch is the one a start by the user names.
+	if w := h.action("start", h.view()["epoch"].(string)); w.Code != 503 {
+		t.Fatalf("a start of the Provider that still cannot start: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestAutoRestartIsAnOptionalDaemonFeature(t *testing.T) {
 	if !slices.Contains(daemonFeatures, "provider-autorestart") || slices.Contains(gatewayFeatures, "provider-autorestart") {
 		t.Fatal("provider-autorestart must be offered by the Daemon and not required by the Gateway")
@@ -768,11 +885,12 @@ func TestProviderStateIsNativesOnlyUnderAReconciledStream(t *testing.T) {
 }
 
 // TestProviderRestartFixture is the Native process of the tests above. It
-// answers just enough of the API for launch, and reads marker files in its
-// working directory: "crash" exits before serving, "hang" holding its PID
-// never answers the health check, "slow" answers it late, "events" opens an
-// event stream that sends an event every 20 ms for as long as the file is
-// there.
+// answers just enough of the API for launch and for an update readiness check
+// (no session runs, nothing waits for an answer), and reads marker files in
+// its working directory: "crash" exits before serving, "crash-once" does so
+// once and removes itself, "hang" holding its PID never answers the health
+// check, "slow" answers it late, "events" opens an event stream that sends an
+// event every 20 ms for as long as the file is there.
 func TestProviderRestartFixture(t *testing.T) {
 	args := flag.Args()
 	if len(args) != 5 || args[0] != "serve" {
@@ -786,6 +904,10 @@ func TestProviderRestartFixture(t *testing.T) {
 	_ = log.Close()
 	exists := func(name string) bool { _, err := os.Stat(name); return err == nil }
 	if exists("crash") {
+		os.Exit(3)
+	}
+	if os.Remove("crash-once") == nil {
+		fmt.Fprintln(os.Stderr, "stand-in: this start fails")
 		os.Exit(3)
 	}
 	mux := http.NewServeMux()
@@ -818,5 +940,13 @@ func TestProviderRestartFixture(t *testing.T) {
 	mux.HandleFunc("GET /api/agent", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":[{"id":"build"}]}`)
 	})
+	mux.HandleFunc("GET /api/session/active", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{}}`)
+	})
+	for _, path := range []string{"GET /api/permission/request", "GET /api/form"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[]}`)
+		})
+	}
 	t.Fatal(http.ListenAndServe(net.JoinHostPort("127.0.0.1", args[4]), mux))
 }
