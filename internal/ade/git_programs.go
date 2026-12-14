@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -558,16 +557,22 @@ func readGitDrivers(ctx context.Context, dir string) (gitDrivers, error) {
 	return drivers, nil
 }
 
-// gitAttributePaths returns the paths of list, NUL-separated and relative to
-// dir, whose attribute attr names one of names. Attributes come from the
+// gitAttributeScan asks Git for the attributes attrs of every path of input
+// and of every path the listing commands print, all NUL-terminated and
+// relative to dir, and calls found with each answer. Attributes come from the
 // .gitattributes files, the repository's info/attributes and the user's own
 // file: of the working tree and the index, or of the tree source names where
 // the paths are those of a commit that is not checked out.
-func gitAttributePaths(ctx context.Context, dir string, env []string, drivers gitDrivers, source, attr string, names map[string]bool, list []byte) (map[string]string, error) {
-	found := map[string]string{}
-	if len(names) == 0 || len(list) == 0 {
-		return found, nil
-	}
+//
+// The listing is piped into check-attr and the answers are read as they
+// come: only what found keeps stays in memory, however many paths there are.
+// A path that was not asked about has not been judged, so a listing or an
+// answer that ends early is an error, and so is one found returns.
+func gitAttributeScan(ctx context.Context, dir string, env []string, drivers gitDrivers, source string, attrs []string, input []byte, listings [][]string, found func(path, attr, value string) error) error {
+	// Whatever ends the scan stops both commands: neither is left writing
+	// into a pipe nobody reads.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var args []string
 	if drivers.attributes != "" {
 		// Later than the option that keeps every other command from it.
@@ -577,20 +582,105 @@ func gitAttributePaths(ctx context.Context, dir string, env []string, drivers gi
 	if source != "" {
 		args = append(args, "--source="+source)
 	}
-	// An answer repeats the path and adds the attribute and its value.
-	limit := len(list) + bytes.Count(list, []byte{0})*(len(attr)+80) + 1024
-	out, err := gitCommandInput(ctx, dir, limit, env, bytes.NewReader(list), append(args, attr)...)
+	// Answers are written a block at a time, not one write for each path.
+	check, err := newGitCommand(ctx, dir, append(slices.Clone(env), "GIT_FLUSH=0"), append(args, attrs...)...)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	// Each answer is "path NUL attribute NUL value NUL".
-	fields := strings.Split(string(out), "\x00")
-	for i := 0; i+2 < len(fields); i += 3 {
-		if names[fields[i+2]] {
-			found[fields[i]] = fields[i+2]
+	paths, feed, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	check.Stdin = paths
+	answers, err := check.StdoutPipe()
+	if err == nil {
+		err = check.Start()
+	}
+	// check-attr holds the only other reading end: once it has gone, a
+	// listing that writes into feed stops instead of waiting.
+	paths.Close()
+	if err != nil {
+		feed.Close()
+		return err
+	}
+	listed := make(chan error, 1)
+	go func() {
+		err := gitListPaths(ctx, dir, env, feed, input, listings)
+		feed.Close()
+		listed <- err
+	}()
+	scanErr := gitScanAnswers(answers, found)
+	if scanErr != nil {
+		cancel()
+		_, _ = io.Copy(io.Discard, answers)
+	}
+	checkErr := check.Wait()
+	listErr := <-listed
+	switch {
+	case scanErr != nil:
+		return scanErr
+	case checkErr != nil:
+		// A listing that stopped because check-attr had gone failed for
+		// that reason: the status of check-attr says why (an old Git's 129).
+		return checkErr
+	}
+	return listErr
+}
+
+// gitListPaths writes input into out, then what each listing command prints,
+// one after the other. Given the pipe itself, Git writes into it directly.
+func gitListPaths(ctx context.Context, dir string, env []string, out *os.File, input []byte, listings [][]string) error {
+	if _, err := out.Write(input); err != nil {
+		return err
+	}
+	for _, args := range listings {
+		cmd, err := newGitCommand(ctx, dir, env, args...)
+		if err != nil {
+			return err
+		}
+		cmd.Stdout = out
+		if err := cmd.Run(); err != nil {
+			return err
 		}
 	}
-	return found, nil
+	return nil
+}
+
+var errGitAnswer = errors.New("incomplete answer from git check-attr")
+
+// gitScanAnswers reads the answers of `git check-attr -z`, "path NUL
+// attribute NUL value NUL" each, and calls found with every one.
+func gitScanAnswers(answers io.Reader, found func(path, attr, value string) error) error {
+	fields := bufio.NewScanner(answers)
+	fields.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	fields.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, 0); i >= 0 {
+			return i + 1, data[:i], nil
+		}
+		if atEOF && len(data) > 0 {
+			return 0, nil, errGitAnswer
+		}
+		return 0, nil, nil
+	})
+	var answer [3]string
+	n := 0
+	for fields.Scan() {
+		answer[n] = fields.Text()
+		if n++; n < len(answer) {
+			continue
+		}
+		n = 0
+		if err := found(answer[0], answer[1], answer[2]); err != nil {
+			return err
+		}
+	}
+	if err := fields.Err(); err != nil {
+		return err
+	}
+	if n != 0 {
+		return errGitAnswer
+	}
+	return nil
 }
 
 // gitGuard says which programs an operation would have needed.
@@ -608,6 +698,72 @@ type gitGuard struct {
 	source string
 }
 
+// gitCounted holds, by name, the drivers an operation would have needed, and
+// the first path in byte order that uses a filter of them and the first that
+// uses a merge driver.
+type gitCounted struct {
+	filters, merges            map[string]bool
+	filter, filterName         string
+	mergePath, mergeDriverName string
+}
+
+// counted reads the drivers the user's Git would use in dir and keeps those
+// the operation would have needed.
+func (what gitGuard) counted(ctx context.Context, dir string) (gitDrivers, *gitCounted, error) {
+	drivers, err := readGitDrivers(ctx, dir)
+	if err != nil {
+		return drivers, nil, err
+	}
+	c := &gitCounted{filters: map[string]bool{}, merges: map[string]bool{}}
+	for name, own := range drivers.filter {
+		if !own || !what.remote {
+			c.filters[name] = true
+		}
+	}
+	if what.merge {
+		for name := range drivers.merge {
+			c.merges[name] = true
+		}
+	}
+	return drivers, c, nil
+}
+
+func (c *gitCounted) none() bool { return len(c.filters) == 0 && len(c.merges) == 0 }
+
+// attrs are the attributes that name the drivers counted.
+func (c *gitCounted) attrs() []string {
+	var attrs []string
+	if len(c.filters) > 0 {
+		attrs = append(attrs, "filter")
+	}
+	if len(c.merges) > 0 {
+		attrs = append(attrs, "merge")
+	}
+	return attrs
+}
+
+func (c *gitCounted) see(path, attr, value string) error {
+	switch {
+	case attr == "filter" && c.filters[value] && (c.filter == "" || path < c.filter):
+		c.filter, c.filterName = path, value
+	case attr == "merge" && c.merges[value] && (c.mergePath == "" || path < c.mergePath):
+		c.mergePath, c.mergeDriverName = path, value
+	}
+	return nil
+}
+
+// reason says why the operation is refused, naming each path without the
+// steps up that lead to the top of the working tree.
+func (c *gitCounted) reason(up string) string {
+	switch {
+	case c.filter != "":
+		return fmt.Sprintf("%s 경로는 Git 필터(%s)를 거칩니다. ez-code는 필터 프로그램을 실행하지 않으므로 이 작업은 터미널의 Git으로 실행하세요.", strings.TrimPrefix(c.filter, up), c.filterName)
+	case c.mergePath != "":
+		return fmt.Sprintf("%s 경로는 Git 병합 드라이버(%s)를 사용합니다. ez-code는 병합 드라이버를 실행하지 않으므로 이 작업은 터미널의 Git으로 실행하세요.", strings.TrimPrefix(c.mergePath, up), c.mergeDriverName)
+	}
+	return ""
+}
+
 // gitBlocked says why an operation that moves file contents between the
 // working tree and Git cannot run from here, or "" when it can. The commands
 // of this package run no filter and no merge driver, so content would be
@@ -616,31 +772,12 @@ type gitGuard struct {
 // Such an operation is refused with the reason and left to the user's Git.
 //
 // paths are relative to dir; without paths, every tracked and every new,
-// nonignored path is examined, or every path of what.source. A driver
-// without a path that uses it blocks nothing.
+// nonignored path is examined. With what.source every path of the source is
+// examined instead. A driver without a path that uses it blocks nothing.
 func gitBlocked(ctx context.Context, dir string, what gitGuard, paths ...string) (string, error) {
-	drivers, err := readGitDrivers(ctx, dir)
-	if err != nil {
+	drivers, counted, err := what.counted(ctx, dir)
+	if err != nil || counted.none() {
 		return "", err
-	}
-	filters := map[string]bool{}
-	for name, own := range drivers.filter {
-		if !own || !what.remote {
-			filters[name] = true
-		}
-	}
-	merges := map[string]bool{}
-	if what.merge {
-		for name := range drivers.merge {
-			merges[name] = true
-		}
-	}
-	if len(filters) == 0 && len(merges) == 0 {
-		return "", nil
-	}
-	var list []byte
-	for _, path := range paths {
-		list = append(append(list, path...), 0)
 	}
 	// up leads from dir to the top of the working tree: "" or "../" steps.
 	up := ""
@@ -651,53 +788,33 @@ func gitBlocked(ctx context.Context, dir string, what gitGuard, paths ...string)
 		}
 		up = strings.TrimSuffix(string(out), "\n")
 	}
+	where, input, listings := dir, []byte(nil), [][]string(nil)
 	switch {
 	case what.source != "":
-		// A listing that does not fit cannot be judged: the error refuses.
-		tree, err := readGit(ctx, dir, gitIndexLimit, "ls-tree", "-r", "-z", "--name-only", "--full-tree", what.source)
-		if err != nil {
-			return "", err
-		}
-		// The tree's paths start at the top; attributes are asked from dir.
-		for path := range strings.SplitSeq(string(tree), "\x00") {
-			if path != "" {
-				list = append(append(append(list, up...), path...), 0)
-			}
-		}
+		// The tree's paths start at the top, and are asked about there.
+		where = dir + "/" + up
+		listings = [][]string{{"ls-tree", "-r", "-z", "--name-only", "--full-tree", what.source}}
 	case len(paths) == 0:
 		scope := "."
 		if what.whole && up != "" {
 			scope = up
 		}
-		// A listing that does not fit cannot be judged: the error refuses.
-		if list, err = readGit(ctx, dir, gitIndexLimit, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", scope); err != nil {
-			return "", err
+		listings = [][]string{{"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", scope}}
+	default:
+		for _, path := range paths {
+			input = append(append(input, path...), 0)
 		}
 	}
-	first := func(attr string, names map[string]bool) (string, string, error) {
-		used, err := gitAttributePaths(ctx, dir, nil, drivers, what.source, attr, names, list)
-		if what.source != "" && gitExit(err, 129) {
-			// A Git older than 2.40 reads no attributes from a tree. The
-			// files that are checked out have been examined all the same.
-			return "", "", nil
-		}
-		if err != nil || len(used) == 0 {
-			return "", "", err
-		}
-		path := slices.Min(slices.Collect(maps.Keys(used)))
-		return strings.TrimPrefix(path, up), used[path], nil
+	err = gitAttributeScan(ctx, where, nil, drivers, what.source, counted.attrs(), input, listings, counted.see)
+	if what.source != "" && gitExit(err, 129) {
+		// A Git older than 2.40 reads no attributes from a tree. The
+		// files that are checked out have been examined all the same.
+		return "", nil
 	}
-	if path, name, err := first("filter", filters); err != nil {
+	if err != nil {
 		return "", err
-	} else if path != "" {
-		return fmt.Sprintf("%s 경로는 Git 필터(%s)를 거칩니다. ez-code는 필터 프로그램을 실행하지 않으므로 이 작업은 터미널의 Git으로 실행하세요.", path, name), nil
 	}
-	if path, name, err := first("merge", merges); err != nil {
-		return "", err
-	} else if path != "" {
-		return fmt.Sprintf("%s 경로는 Git 병합 드라이버(%s)를 사용합니다. ez-code는 병합 드라이버를 실행하지 않으므로 이 작업은 터미널의 Git으로 실행하세요.", path, name), nil
-	}
-	return "", nil
+	return counted.reason(up), nil
 }
 
 func (g gitWorkspace) blocked(ctx context.Context, what gitGuard, paths ...string) (string, error) {

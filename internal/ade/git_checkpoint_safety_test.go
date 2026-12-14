@@ -286,7 +286,7 @@ func TestGitOutputLimitHoldsWithoutCuttingOffAChange(t *testing.T) {
 // decision and not an oversight.
 func TestGitIsStartedOnlyWhereItsProgramsAreTakenAway(t *testing.T) {
 	allowed := map[string]string{
-		"gitCommandInput":           "the wrapper",
+		"newGitCommand":             "the wrapper",
 		"readGitConfigScopes":       "lists configuration, which runs nothing",
 		"gitOverridesApply":         "reads one setting outside any repository",
 		"populatedSubmodules":       "lists the index under the overrides",
@@ -694,6 +694,96 @@ func TestCommandsRunInARepositoryWithAVeryLargeIndex(t *testing.T) {
 	}
 	if staged := fixtureGitOutput(t, dir, "diff", "--cached", "--name-only", "--diff-filter=M"); staged != "calc.py" {
 		t.Fatalf("staged = %q", staged)
+	}
+}
+
+// addAbsentIndexEntries adds entries for files that are not on disk until the
+// list of tracked paths is longer than any output limit here, as the list of
+// a repository with a couple of hundred thousand files is. The limits are in
+// bytes, so long paths reach them with a few thousand entries.
+func addAbsentIndexEntries(t *testing.T, dir string) {
+	t.Helper()
+	blob := fixtureGitOutput(t, dir, "rev-parse", "HEAD:.gitattributes")
+	folder := strings.Repeat("a-rather-long-generated-folder-name-", 6)
+	var entries strings.Builder
+	for i := range 16000 {
+		fmt.Fprintf(&entries, "100644 %s\tgenerated/%s/%s/%s/%s/file-%05d.ts\n", blob, folder, folder, folder, folder, i)
+	}
+	cmd := exec.Command("/usr/bin/git", "update-index", "--index-info")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(entries.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if size := len(fixtureGitOutput(t, dir, "ls-files", "-z")); size < gitIndexLimit+(1<<20) {
+		t.Fatalf("the list of paths is %d bytes, not beyond the limit", size)
+	}
+}
+
+// With a filter defined, the paths of a repository are examined however many
+// there are: staging everything and a checkpoint work where the list of paths
+// is larger than any output limit here, and the one path under the filter,
+// at the end of the list, is found.
+func TestFilterChecksExamineEveryPathOfAVeryLargeRepository(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	f := newCheckpointFixture(t)
+	fixtureGit(t, f.dir, "config", "user.name", "Test")
+	fixtureGit(t, f.dir, "config", "user.email", "test@example.invalid")
+	fixtureGit(t, f.dir, "config", "filter.up.clean", "tr a-z A-Z")
+	fixtureGit(t, f.dir, "config", "filter.up.smudge", "tr A-Z a-z")
+	f.write(".gitattributes", "*.up filter=up\n")
+	f.write("zz/last.up", "deep\n")
+	// Older than the index, so Git keeps the filtered entry: see
+	// filteredCheckpointFixture.
+	if err := os.Chtimes(filepath.Join(f.dir, "zz", "last.up"), filteredFixtureTime, filteredFixtureTime); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, f.dir, "add", "-A")
+	fixtureGit(t, f.dir, "commit", "-qm", "filtered")
+	if got := fixtureGitOutput(t, f.dir, "cat-file", "-p", "HEAD:zz/last.up"); got != "DEEP" {
+		t.Fatalf("the fixture's filter did not run: %q", got)
+	}
+	addAbsentIndexEntries(t, f.dir)
+	tree := fixtureGitOutput(t, f.dir, "write-tree")
+	ctx := context.Background()
+
+	// A tree is examined whole, as for a switch to the branch that has it.
+	if reason, err := gitBlocked(ctx, f.dir, gitGuard{source: tree}); err != nil || !strings.Contains(reason, "zz/last.up 경로는 Git 필터(up)") {
+		t.Errorf("the large tree: %q %v", reason, err)
+	}
+	// The checkpoint holds the file's own content, not what the filter made.
+	f.s.recordTurnCheckpoint(ctx, f.row, "msg_1", "large")
+	if list := f.list(http.StatusOK); len(list) != 1 || list[0].Unavailable != "" {
+		t.Errorf("list = %+v", list)
+	} else if got := fixtureGitOutput(t, f.dir, "cat-file", "-p", list[0].TreeOID+":zz/last.up"); got != "deep" {
+		t.Errorf("the checkpoint holds %q for the filtered file", got)
+	}
+	mux := gitOpsTestRoutes(t, f.dir)
+	if w := gitOpsPost(t, mux, "stage-all", obj{"action": "stage"}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "zz/last.up 경로는 Git 필터(up)") {
+		t.Errorf("stage all = %d %s", w.Code, w.Body)
+	}
+	// Without a path under the filter, everything is staged.
+	fixtureGit(t, f.dir, "rm", "-q", "zz/last.up")
+	if w := gitOpsPost(t, mux, "stage-all", obj{"action": "stage"}); w.Code != http.StatusNoContent {
+		t.Errorf("stage all without the filtered path = %d %s", w.Code, w.Body)
+	}
+}
+
+// A path that was never asked about has not been judged. A listing that
+// fails, or answers that stop in the middle of one, are errors and not an
+// answer that no path uses a filter.
+func TestFilterCheckThatCannotReadEveryPathIsAnError(t *testing.T) {
+	dir := checkoutFixture(t)
+	nothing := func(string, string, string) error { return nil }
+	listing := [][]string{{"ls-tree", "-r", "-z", "--name-only", "refs/heads/missing"}}
+	if err := gitAttributeScan(context.Background(), dir, nil, gitDrivers{}, "", []string{"filter"}, nil, listing, nothing); err == nil {
+		t.Error("a listing that failed was taken for one without paths")
+	}
+	for _, answers := range []string{"a.up\x00filter\x00", "a.up\x00filter\x00up"} {
+		if err := gitScanAnswers(strings.NewReader(answers), nothing); err == nil {
+			t.Errorf("answers that stop early, %q, were read as complete", answers)
+		}
 	}
 }
 
