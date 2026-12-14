@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
+import { ChevronsUp, MessageSquareQuote, MoreHorizontal, PanelBottom, PanelRight, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { buildTerminalMenu } from "../../lib/menus/terminal-menus";
 import { commandRefusal, normalizeCommand } from "../../lib/terminal-command";
@@ -42,6 +42,21 @@ import {
   type TerminalView,
 } from "./terminal-state";
 import { ensureTerminalFont, TERMINAL_FONT_SIZE, terminalFontFamily } from "./terminal-font";
+import {
+  base64Bytes,
+  FramedStream,
+  olderOutput,
+  parseTerminalControl,
+  TERMINAL_HISTORY_FEATURE,
+  TERMINAL_SCROLLBACK,
+  TERMINAL_SCROLLBACK_CEILING,
+  terminalHistoryPath,
+  TerminalScreen,
+  terminalStreamPath,
+  type OlderOutput,
+  type ScreenTerminal,
+  type TerminalControl,
+} from "./terminal-history";
 import { useScrollEdges } from "../../lib/use-scroll-edges";
 import { dockTerm } from "../../lib/pane-terms";
 import { shortcutLabel } from "../../lib/shortcuts";
@@ -103,6 +118,10 @@ function TerminalInstance({
   // live: output is arriving (or the first attempt is under way). retrying: the
   // stream dropped and the next attempt is scheduled. lost: the attempts ran out.
   const [stream, setStream] = useState<"live" | "retrying" | "lost">("live");
+  // What the top of the view offers about older output (framed streams only).
+  const [older, setOlder] = useState<OlderOutput>("none");
+  const loadOlderRef = useRef<(() => void) | null>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const reconnectRef = useRef<(() => void) | null>(null);
   const termRef = useRef<{
     options: { cursorBlink?: boolean; theme?: Record<string, string> };
@@ -137,6 +156,16 @@ function TerminalInstance({
     // WebSocket starts from the retained output and redraws the screen.
     let counted = false;
     let redraw = false;
+    let legacyRedraws = 0;
+    // A Daemon with TERMINAL_HISTORY_FEATURE says where each stream starts
+    // (see terminal-history.ts): the client then resumes without redrawing,
+    // and pages older output in. Decided at each connection; once a Daemon
+    // ignores frames=1 (an older one), the streams stay unframed.
+    const framedStream = new FramedStream();
+    let legacyOnly = false;
+    // Unframed output is on the screen: a framed stream that follows clears it.
+    let unframedShown = false;
+    let stopWaiting: (() => void) | null = null;
     let link: StreamLink = initialStreamLink;
     // The attempt whose events count. A socket or EventSource of an earlier
     // attempt can still fire (error, then close): those are ignored, so a
@@ -160,7 +189,7 @@ function TerminalInstance({
       const term = new Terminal({
         fontFamily: family,
         fontSize: TERMINAL_FONT_SIZE,
-        scrollback: 5000,
+        scrollback: TERMINAL_SCROLLBACK,
         cursorBlink: !reducedMotionRef.current,
         theme: makeXtermTheme(resolveLight(themeRef.current)),
       });
@@ -186,14 +215,117 @@ function TerminalInstance({
       document.fonts?.addEventListener?.("loadingdone", remeasure);
       removeFontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure);
 
-      const streamURL = (transport: StreamTransport) => {
-        const params = new URLSearchParams();
-        if (epoch) params.set("epoch", epoch);
-        // Resume where the output on screen ends: the WebSocket takes `after`,
-        // the SSE route takes `cursor` (a new EventSource has no Last-Event-ID).
-        if (byteOffset > 0) params.set(transport === "ws" ? "after" : "cursor", String(byteOffset));
-        const query = params.toString();
-        const path = `/api/workspaces/${encodeURIComponent(workspaceId)}/terminals/${encodeURIComponent(terminalId)}/${transport === "ws" ? "ws" : "events"}${query ? `?${query}` : ""}`;
+      const framedScreen = new TerminalScreen(term as unknown as ScreenTerminal);
+
+      // The numbers tests read (offsets, counts, the first line in view;
+      // never terminal text), and what the top of the view offers, at most
+      // once a frame.
+      let refreshFrame: number | null = null;
+      let loading = false;
+      let framedNow = false;
+      let rebuildMs = 0;
+      let offered: OlderOutput = "none";
+      const refresh = () => {
+        if (refreshFrame !== null || disposed) return;
+        refreshFrame = window.requestAnimationFrame(() => {
+          refreshFrame = null;
+          const frame = frameRef.current;
+          if (disposed || !frame) return;
+          const buffer = term.buffer.active;
+          const copy = framedNow ? framedScreen.copy : null;
+          const set = (name: string, value: number | null) => {
+            if (value === null) frame.removeAttribute(name);
+            else frame.setAttribute(name, String(value));
+          };
+          set("data-terminal-start", copy ? copy.start : null);
+          set("data-terminal-end", framedNow ? framedStream.offset : byteOffset);
+          set("data-terminal-oldest", framedNow ? framedStream.oldest : null);
+          set("data-terminal-redraws", framedScreen.redraws + legacyRedraws);
+          set("data-terminal-rebuilds", framedScreen.rebuilds);
+          // Present once a rebuild has finished, and not while one is under way.
+          set("data-terminal-rebuild-ms", framedScreen.rebuilds && !loading ? Math.round(rebuildMs) : null);
+          set("data-terminal-lines", buffer.length);
+          set("data-terminal-top", buffer.viewportY);
+          offered = olderOutput({
+            framed: framedNow,
+            loading,
+            type: buffer.type,
+            viewportY: buffer.viewportY,
+            length: buffer.length,
+            rows: term.rows,
+            scrollback: term.options.scrollback ?? TERMINAL_SCROLLBACK,
+            copyStart: copy ? copy.start : null,
+            oldest: framedStream.oldest,
+          });
+          setOlder(offered);
+        });
+      };
+      const parsedDisp = term.onWriteParsed(refresh);
+      const scrollDisp = term.onScroll(refresh);
+      const bufferDisp = term.buffer.onBufferChange(refresh);
+
+      // A connection that finds an older Daemon (output before the replay
+      // frame) goes on unframed, as a fresh one: the screen starts over.
+      const unframed = () => {
+        legacyOnly = true;
+        framedNow = false;
+        byteOffset = 0;
+        term.write(new Uint8Array(0), () => term.reset());
+      };
+      const applyControl = (control: TerminalControl) => {
+        const step = framedStream.control(control);
+        if (step) {
+          framedScreen.redraw(step.from, step.clear || unframedShown);
+          unframedShown = false;
+        }
+        refresh();
+      };
+
+      loadOlderRef.current = () => {
+        const copy = framedScreen.copy;
+        if (disposed || loading || !framedNow || !copy || framedScreen.rebuilding) return;
+        loading = true;
+        refresh();
+        void (async () => {
+          try {
+            let page: Uint8Array = new Uint8Array(0);
+            let pageStart = copy.start;
+            if (copy.start > framedStream.oldest) {
+              const res = await api<{ start: number; end: number; oldest: number; data: string }>(
+                terminalHistoryPath(workspaceId, terminalId, epoch, copy.start),
+              );
+              if (disposed) return;
+              framedStream.oldest = res.oldest;
+              page = base64Bytes(res.data);
+              pageStart = res.start;
+            }
+            rebuildMs = (await framedScreen.rebuild(page, pageStart)).ms;
+          } catch (err) {
+            if (!disposed) {
+              useToasts.getState().push({
+                kind: "error",
+                title: "이전 출력을 불러오지 못했습니다",
+                detail: err instanceof Error ? err.message : undefined,
+                key: `terminal-history:${terminalId}`,
+              });
+            }
+          } finally {
+            loading = false;
+            refresh();
+          }
+        })();
+      };
+      // Scrolling up with the wheel at the very top asks for it too.
+      const onWheel = (e: WheelEvent) => {
+        if (e.deltaY < 0 && offered === "available" && term.buffer.active.viewportY === 0) loadOlderRef.current?.();
+      };
+      container.addEventListener("wheel", onWheel, { capture: true, passive: true });
+
+      const streamURL = (transport: StreamTransport, framed: boolean, resumeAt: number | null) => {
+        // Unframed: resume where the output on screen ends, the WebSocket with
+        // `after`, the SSE route with `cursor` (a new EventSource has no
+        // Last-Event-ID). Framed: the absolute offset, or a tail.
+        const path = terminalStreamPath({ workspaceId, terminalId, epoch, transport, framed, offset: framed ? resumeAt : byteOffset });
         if (transport === "sse") return path;
         return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${path}`;
       };
@@ -215,7 +347,10 @@ function TerminalInstance({
         const attempt = ++generation;
         const current = () => !disposed && attempt === generation;
         link = { ...link, transport };
-        if (counted) {
+        let framed = !legacyOnly && useAppStore.getState().features.includes(TERMINAL_HISTORY_FEATURE);
+        framedNow = framed;
+        const resumeAt = framed ? framedStream.connect() : null;
+        if (!framed && counted) {
           counted = false;
           redraw = true;
           byteOffset = 0;
@@ -226,7 +361,9 @@ function TerminalInstance({
           // Only now: what is on screen stays readable while the stream is down.
           if (redraw) {
             redraw = false;
+            legacyRedraws++;
             term.reset();
+            refresh();
           }
           setStream("live");
         };
@@ -260,23 +397,47 @@ function TerminalInstance({
         if (transport === "sse") {
           let source: EventSource;
           try {
-            source = new EventSource(streamURL("sse"));
+            source = new EventSource(streamURL("sse", framed, resumeAt));
           } catch {
             failed();
             return;
           }
           es = source;
           source.onopen = opened;
+          if (framed) {
+            for (const name of ["replay", "gap"]) {
+              source.addEventListener(name, (ev) => {
+                if (!current() || !framed) return;
+                const control = parseTerminalControl((ev as MessageEvent).data);
+                if (control && (control.type === "replay" || framedStream.open)) applyControl(control);
+                else if (!framedStream.open) {
+                  // An older Daemon's gap event: it ignored frames=1.
+                  framed = false;
+                  unframed();
+                }
+              });
+            }
+          }
           source.addEventListener("output", (ev) => {
             if (!current()) return;
             try {
               const message = ev as MessageEvent;
               const payload = JSON.parse(message.data) as { data?: string };
+              if (payload.data && framed) {
+                const bytes = base64Bytes(payload.data);
+                if (framedStream.output(bytes.byteLength)) {
+                  framedScreen.write(bytes);
+                  return;
+                }
+                framed = false;
+                unframed();
+              }
               if (payload.data) {
                 const bytes = Uint8Array.from(atob(payload.data), (c) => c.charCodeAt(0));
                 // The event id is the absolute offset after this chunk.
                 const end = Number(message.lastEventId);
                 byteOffset = Number.isFinite(end) && end > 0 ? end : byteOffset + bytes.byteLength;
+                unframedShown = true;
                 term.write(bytes);
               }
             } catch { /* ignore */ }
@@ -297,7 +458,7 @@ function TerminalInstance({
 
         let sock: WebSocket;
         try {
-          sock = new WebSocket(streamURL("ws"));
+          sock = new WebSocket(streamURL("ws", framed, resumeAt));
         } catch {
           failed();
           return;
@@ -311,14 +472,33 @@ function TerminalInstance({
         };
         sock.onmessage = (ev) => {
           if (!current()) return;
+          if (framed) {
+            if (typeof ev.data === "string") {
+              const control = parseTerminalControl(ev.data);
+              if (control) applyControl(control);
+              return;
+            }
+            if (ev.data instanceof ArrayBuffer) {
+              const u8 = new Uint8Array(ev.data);
+              if (framedStream.output(u8.byteLength)) {
+                framedScreen.write(u8);
+                return;
+              }
+              // Output before the replay frame: an older Daemon ignored frames=1.
+              framed = false;
+              unframed();
+            }
+          }
           if (ev.data instanceof ArrayBuffer) {
             const u8 = new Uint8Array(ev.data);
             byteOffset += u8.byteLength;
             counted = true;
+            unframedShown = true;
             term.write(u8);
           } else if (typeof ev.data === "string") {
             byteOffset += new TextEncoder().encode(ev.data).byteLength;
             counted = true;
+            unframedShown = true;
             term.write(ev.data);
           }
         };
@@ -348,7 +528,25 @@ function TerminalInstance({
         connect(link.transport);
       };
 
-      connect(link.transport);
+      // Whether streams are framed depends on what the Daemon announced, which
+      // arrives with the first state: wait for it a little before the first
+      // connection, so a page that just loaded does not start unframed.
+      if (useAppStore.getState().features.length > 0) connect(link.transport);
+      else {
+        const begin = () => {
+          stopWaiting?.();
+          connect(link.transport);
+        };
+        const unsubscribe = useAppStore.subscribe((state) => {
+          if (state.features.length > 0) begin();
+        });
+        const timer = window.setTimeout(begin, 2000);
+        stopWaiting = () => {
+          stopWaiting = null;
+          unsubscribe();
+          window.clearTimeout(timer);
+        };
+      }
 
       // One queue for typing, pastes and commands: the Daemon takes 16 KiB a
       // message, so a paste goes in parts, and nothing may overtake them.
@@ -426,8 +624,14 @@ function TerminalInstance({
         onRegister(terminalId, null);
         termRef.current = null;
         fitRef.current = null;
+        loadOlderRef.current = null;
+        if (refreshFrame !== null) window.cancelAnimationFrame(refreshFrame);
+        container.removeEventListener("wheel", onWheel, { capture: true });
         dataDisp.dispose();
         resizeDisp.dispose();
+        parsedDisp.dispose();
+        scrollDisp.dispose();
+        bufferDisp.dispose();
         term.dispose();
       };
     }
@@ -435,6 +639,7 @@ function TerminalInstance({
     void mount();
     return () => {
       disposed = true;
+      stopWaiting?.();
       reconnectRef.current = null;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       observer?.disconnect();
@@ -467,8 +672,27 @@ function TerminalInstance({
   }, [theme, reducedMotion]);
 
   return (
-    <div className={cn("relative h-full w-full", !active && "hidden")}>
+    <div ref={frameRef} className={cn("relative h-full w-full", !active && "hidden")}>
       <div ref={hostRef} className="h-full w-full p-1.5 overflow-hidden" />
+      {older !== "none" && (
+        <div className="absolute inset-x-0 top-0 z-10 flex justify-center px-2 pt-1 pointer-events-none">
+          {older === "ceiling" ? (
+            <span role="status" className="pointer-events-auto rounded border border-border bg-panel px-2 py-1 text-[11.5px] text-dim shadow-sm">
+              터미널에 표시할 수 있는 {TERMINAL_SCROLLBACK_CEILING.toLocaleString("ko-KR")}줄을 넘어 더 이전 출력은 볼 수 없습니다.
+            </span>
+          ) : (
+            <Button
+              size="xs"
+              variant="secondary"
+              className="pointer-events-auto shadow-sm"
+              disabled={older === "loading"}
+              onClick={() => loadOlderRef.current?.()}
+            >
+              <ChevronsUp size={12} /> {older === "loading" ? "이전 출력 불러오는 중…" : "이전 출력 불러오기"}
+            </Button>
+          )}
+        </div>
+      )}
       {stream !== "live" && (
         <div
           role={stream === "lost" ? "alert" : undefined}
