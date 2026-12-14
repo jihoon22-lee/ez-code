@@ -39,6 +39,7 @@ scope = runpy.run_path(str(Path(__file__).with_name("dev")))["start"].__globals_
 ACCOUNT = "someone@example.com"
 TEAM = "team-acme-prod"
 SOLO = "solo.dev.example.org"  # Named only in a log, by a Provider removed since.
+COUNTED = "counted.only@example.net"  # Named only by the Native event counts.
 ENDPOINT = "https://otel.acme-tenant-4711.example/v1/traces"
 TENANT = "acme-tenant-4711"
 HEADER_NAMES = ("Authorization", "X-Acme-Tenant-Key")
@@ -385,6 +386,21 @@ def daemon_answers(box, features=None):
             {"at": 1796912499696, "code": "provider.ended", "level": "warn", "message": f"Provider가 예기치 않게 종료되었습니다. 설정: {home}/.config/opencode", "provider": TEAM},
         ],
         "generatedAt": 1796912499697,
+        # Names and numbers only. Each registered Provider has an entry, so
+        # one could be named here and nowhere else in the answer.
+        "nativeEvents": {
+            "since": 1796901699696,
+            "providers": [
+                {
+                    "provider": ACCOUNT, "total": 12, "untyped": 1, "overflow": 0, "types": [
+                        {"type": "session.text.delta", "handling": "handled", "count": 10, "first": 1796901700000, "last": 1796912499000},
+                        {"type": "question.asked", "handling": "unknown", "count": 1, "first": 1796912000000, "last": 1796912000000},
+                    ],
+                },
+                {"provider": COUNTED, "total": 0, "untyped": 0, "overflow": 0, "types": []},
+                {"provider": TEAM, "total": 0, "untyped": 0, "overflow": 0, "types": []},
+            ],
+        },  # fmt: skip
         "providers": [
             {"catalogState": "empty", "health": {"api": True, "process": True, "stream": True}, "id": ACCOUNT, "lastSeen": 1796912497696, "lifecycle": "running", "restarts": 1, "version": "2.4.3"},
             {
@@ -574,6 +590,8 @@ def check_full_bundle(live, dead):
         members = open_bundle(bundle)
         assert set(members) == MEMBERS, set(members)
         check_private(box, members, sources)
+        # Named by the Daemon's answer alone: found where the bundle came from, not in it.
+        assert found([COUNTED], sources) == [COUNTED] and not found([COUNTED], bundle_texts(members))
         docs = documents(members)
 
         manifest = docs["manifest.json"]
@@ -593,6 +611,13 @@ def check_full_bundle(live, dead):
         assert "<root>/daemon.log" in diagnostics["events"][2]["message"] and "~/.config/opencode" in diagnostics["events"][3]["message"]
         assert diagnostics["telemetry"]["endpoint"] == "configured" and diagnostics["telemetry"]["headers"] == len(HEADER_NAMES), diagnostics["telemetry"]
         assert diagnostics["telemetry"]["exported"] == 42 and diagnostics["activity"]["terminals"] == 0 and len(diagnostics["providers"]) == 2
+        # The event counts keep their type names and numbers; every Provider they
+        # name, even one named nowhere else, is a pseudonym.
+        counts = diagnostics["nativeEvents"]["providers"]
+        assert [c["provider"] for c in counts][::2] == [alias[ACCOUNT], alias[TEAM]], counts
+        assert re.fullmatch(r"provider-\d+", counts[1]["provider"]) and counts[1]["provider"] not in alias.values(), counts
+        assert [(t["type"], t["handling"], t["count"]) for t in counts[0]["types"]] == [("session.text.delta", "handled", 10), ("question.asked", "unknown", 1)]
+        assert counts[0]["untyped"] == 1 and diagnostics["nativeEvents"]["since"] == 1796901699696, diagnostics["nativeEvents"]
 
         events = {event["msg"].rsplit("#", 1)[1]: event for event in docs["events.jsonl"]}
         assert sorted(events) == ["A", "G", "R", "S", "T", "U"], sorted(events)

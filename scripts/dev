@@ -1294,6 +1294,11 @@ def shareable_diagnostics(answer, pseudonyms):
     for provider in answer.get("providers") if isinstance(answer.get("providers"), list) else []:
         if isinstance(provider, dict):
             pseudonyms.add(provider.get("id"))
+    # The Native event counts name each Provider they count (native-event-counts-v1).
+    native = answer.get("nativeEvents")
+    for counts in native.get("providers") if isinstance(native, dict) and isinstance(native.get("providers"), list) else []:
+        if isinstance(counts, dict):
+            pseudonyms.add(counts.get("provider"))
     for event in answer.get("events") if isinstance(answer.get("events"), list) else []:
         if isinstance(event, dict):
             pseudonyms.add(event.get("provider"))
