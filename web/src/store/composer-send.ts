@@ -6,6 +6,7 @@ import { ApiError } from "../lib/api";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { useUI } from "./ui-store";
+import { withheldQueueTexts } from "./withheld-queue-texts";
 
 /**
  * Runs `submit` for a prompt whose text `sent` was already taken out of the
@@ -56,4 +57,20 @@ export function queuesAfterRefusal(err: unknown, shownRunning: boolean, runningS
 /** The toast for a send that failed: the Daemon's own sentence when it gave one. */
 export function toastSendFailure(err: unknown) {
   toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
+}
+
+/**
+ * After a queue add whose outcome is unknown that could not be kept for
+ * settling (too many are kept already): the text goes back into the
+ * composer, unless the user has typed something new meanwhile. The Daemon
+ * may have queued it, so it is held back from the drafts shared with this
+ * user's other devices until the user changes or sends it
+ * (store/withheld-queue-texts.ts).
+ */
+export function putBackUnfollowedQueueText(sessionKey: string, text: string) {
+  const ui = useUI.getState();
+  if (ui.drafts[sessionKey]) return;
+  // Before the draft is written: the sync it starts finds the text held back.
+  withheldQueueTexts.hold(sessionKey, text);
+  ui.setDraft(sessionKey, text);
 }

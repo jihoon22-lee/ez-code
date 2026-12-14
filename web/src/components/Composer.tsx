@@ -49,7 +49,7 @@ import {
   type PromptPayload,
 } from "../store/pending-prompts";
 import { readMemory, subscribeMemory, writeMemory, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
-import { queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
+import { putBackUnfollowedQueueText, queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
@@ -575,8 +575,8 @@ export function Composer({
             toast("대기열 추가 결과를 확인하지 못했습니다", "error", "연결이 돌아오면 자동으로 다시 확인합니다.");
           } else {
             // Too many unsettled adds are already kept: the text stays with
-            // the user instead of evicting an older one.
-            if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+            // the user instead of evicting an older one, and with this device.
+            putBackUnfollowedQueueText(session.key, sentDraft);
             setReferences(pendingRefs);
             toast(
               "대기열 추가 결과를 확인하지 못했습니다",

@@ -40,6 +40,7 @@ import { adoptDraftValues, applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDraf
 import { noteSharedEdit } from "../lib/shared-edits";
 import { createEmptyProviderWatch } from "./empty-providers";
 import { heldDraftChanged } from "./held-requests";
+import { withheldQueueTexts } from "./withheld-queue-texts";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
@@ -349,8 +350,10 @@ export function adoptSharedPins(changes: ReadonlyMap<string, boolean>) {
 }
 
 function noteDraftChange(sessionKey: string, text: string | null) {
-  // A held first prompt's request ID is stored only while the draft is it.
+  // A held first prompt's request ID is stored only while the draft is it,
+  // and text put back after an unfollowed queue add is held back as long.
   heldDraftChanged(sessionKey, text ?? "");
+  withheldQueueTexts.draftChanged(sessionKey, text ?? "");
   noteSharedEdit("drafts", sessionKey, text === null);
   if (typeof window === "undefined") return;
   // Re-inserting keeps the edits in the order they were made.
