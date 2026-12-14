@@ -1083,6 +1083,49 @@ func TestScheduleRetryUsesTheSessionItOpened(t *testing.T) {
 	}
 }
 
+// A new-session run that stays due for ten minutes (its queue row refused
+// each time) is given up as missed, and the session its first attempt opened
+// goes with it: nothing was queued there. The next due time opens its own.
+func TestScheduleGivenUpAfterTenMinutesRemovesTheSessionItOpened(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	if _, err := f.db.Exec("CREATE TRIGGER refuse_queue BEFORE INSERT ON prompt_queue BEGIN SELECT RAISE(ABORT,'refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.step(t)
+	f.at(seoul(t, f, 11, 9, 5, 0))
+	f.step(t)
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "deferred" || got.LastSession != "native~ses_new1" || got.Next != sc.Next || len(f.opened()) != 1 {
+		t.Fatalf("while the row is refused %+v, opened %d", got, len(f.opened()))
+	}
+	f.at(seoul(t, f, 11, 9, 10, 2))
+	f.step(t)
+	got = f.row(t, sc.ID)
+	if got.LastStatus != "missed" || got.LastDetail != "10분 동안 실행하지 못했습니다. 실행 기록을 남기지 못해 다시 시도합니다." ||
+		got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() || !got.Enabled {
+		t.Fatalf("after ten minutes %+v", got)
+	}
+	if deleted := f.deletedSessions(); len(deleted) != 1 || deleted[0] != "ses_new1" || f.listed("native~ses_new1") {
+		t.Fatalf("the session the run opened: deleted %v, still listed %v", deleted, f.listed("native~ses_new1"))
+	}
+	f.c.runMu.Lock()
+	kept := len(f.c.opened)
+	f.c.runMu.Unlock()
+	if kept != 0 || len(f.queueRows(t)) != 0 {
+		t.Fatalf("kept %d, queue %+v", kept, f.queueRows(t))
+	}
+	if _, err := f.db.Exec("DROP TRIGGER refuse_queue"); err != nil {
+		t.Fatal(err)
+	}
+	f.at(seoul(t, f, 12, 9, 0, 1))
+	f.step(t)
+	if rows := f.queueRows(t); len(f.opened()) != 2 || len(rows) != 1 || rows[0].Session != "native~ses_new2" {
+		t.Fatalf("the next day opened %d sessions, queue %+v", len(f.opened()), rows)
+	}
+}
+
 func TestScheduleRecordsASessionThatCouldNotBeOpened(t *testing.T) {
 	f := newScheduleFixture(t)
 	sc := f.create(t, newSessionSchedule(nil))

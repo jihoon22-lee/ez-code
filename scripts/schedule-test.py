@@ -13,16 +13,25 @@ the session. For each pinned version:
   workspaces are Git repositories);
 - a schedule that opens a new session does so and its prompt runs there;
 - a schedule that is off does not run;
-- 지금 실행 queues one run and leaves the due time as it was.
+- 지금 실행 queues one run and leaves the due time as it was;
+- a run due while its session's queue is full fails and sends nothing;
+- a new-session run whose queue row the registry refuses opens its session
+  once: the attempts after it use that session, and once the row is written
+  the prompt runs there, the only session the schedule opened;
+- a run due while its Provider restarts (and cannot list its models yet)
+  waits for it, then runs once.
 
-Then the 예약 screen in a browser (web/tests/schedule-live.pw.ts, skipped with
-EZ_SCHEDULE_SKIP_BROWSER=1), and, for both versions at once: a schedule due after the Daemon is stopped
-runs once after it starts again; one whose due time is more than two minutes
-before the start (moved there in the registry while the Daemon was down) is
-missed and not run; an unregister is refused while a schedule exists; and the
-schedules are deleted.
+Then, for both versions at once, a run due while an update holds the Daemon
+waits for the thaw (a new-session one opens nothing meanwhile) and then runs
+once. Then the 예약 screen in a browser (web/tests/schedule-live.pw.ts,
+skipped with EZ_SCHEDULE_SKIP_BROWSER=1), and, for both versions at once: a
+schedule due after the Daemon is stopped runs once after it starts again; one
+whose due time is more than two minutes before the start (moved there in the
+registry while the Daemon was down) is missed and not run; an unregister is
+refused while a schedule exists; and the schedules are deleted.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -84,6 +93,10 @@ class FixtureModel(BaseHTTPRequestHandler):
         marker = next((word for word in latest.split() if word.startswith("sch-")), "")
         with server.lock:
             server.seen[marker] += 1
+            gate = server.holds.get(marker)
+        # A held marker's turn runs until the check lets it answer.
+        if gate is not None:
+            gate.wait(timeout=180)
         if not body.get("stream"):
             data = json.dumps(
                 {
@@ -298,12 +311,234 @@ def check_run_now(ctx, provider):
     print(f"{version}: 지금 실행 queued one run and left the due time as it was", flush=True)
 
 
+QUEUE_FULL = "대기열 한도에 도달했습니다."
+ROW_RETRY = "실행 기록을 남기지 못해 다시 시도합니다."
+PROVIDER_WAIT = "Provider가 준비되기를 기다리고 있습니다."
+UPDATE_WAIT = "Daemon 업데이트가 끝나면 실행합니다."
+
+
+def owner(ctx, provider):
+    """What a request about one of the provider's sessions names: its place and the current epochs."""
+    state = api("/api/state")
+    project = ctx.projects[provider["id"]]
+    epoch = next(p["epoch"] for p in state["providers"] if p["id"] == provider["id"])
+    return {"project": project["id"], "workspace": project["workspaces"][0]["id"], "epoch": epoch, "generation": state["epoch"]}
+
+
+def titled(title):
+    """The keys of the listed sessions with this name."""
+    return [s["key"] for s in api("/api/state")["sessions"] if s["title"] == title]
+
+
+def recorded(sid, status, what, timeout=60):
+    def check():
+        row = schedule(sid)
+        return row if row and row["lastStatus"] == status else None
+
+    try:
+        return wait_until(check, timeout=timeout, message="")
+    except AssertionError:
+        raise AssertionError(f"{what}: the schedule did not record {status}: {schedule(sid)}") from None
+
+
+def check_queue_full(ctx, provider):
+    """A run due while its session's queue holds its 32 prompts fails and sends nothing."""
+    version = provider["version"]
+    key = ctx.sessions[provider["id"]]
+    known = {r["id"] for r in runs(key)}
+    turn = marker(ctx, provider, "full-turn")
+    mark = marker(ctx, provider, "full")
+    fillers = [marker(ctx, provider, f"filler-{i}") for i in range(32)]
+    gate = ctx.fixture.holds[turn] = threading.Event()
+    path = session_path(key)
+    added = []
+    try:
+        # A turn the fixture holds keeps the session running, so the queue waits.
+        code, data = daemon_request(path + "/prompt", {**owner(ctx, provider), "requestID": os.urandom(16).hex(), "text": text(turn)})
+        assert code == 202, (version, code, data)
+        wait_seen(ctx, turn, what=f"{version}: the turn before a full queue")
+        for filler in fillers:
+            qid = os.urandom(16).hex()
+            code, data = daemon_request(path + "/queue", {**owner(ctx, provider), "id": qid, "text": text(filler), "action": "add", "revision": 0})
+            assert code == 204, (version, code, data)
+            added.append(qid)
+        sc = create_schedule(ctx, provider, {"session": key, "text": text(mark), "repeat": "once", "at": ms(3)})
+        after = recorded(sc["id"], "failed", f"{version}: a run due on a full queue")
+        assert after["lastDetail"] == QUEUE_FULL and after["lastAt"] == sc["next"] and not after["enabled"], after
+        assert len(api(path + "/queue")) == 32 and ctx.fixture.seen[mark] == 0, (version, ctx.fixture.seen[mark])
+    finally:
+        listed = {q["id"]: q for q in api(path + "/queue")}
+        for qid in added:
+            if qid in listed:
+                code, data = daemon_request(path + "/queue", {**owner(ctx, provider), "id": qid, "action": "remove", "revision": listed[qid]["revision"]})
+                assert code == 204, (version, code, data)
+        gate.set()
+    wait_run_ended(key, known, f"{version}: the turn before a full queue")
+    time.sleep(SETTLE)
+    assert ctx.fixture.seen[mark] == 0 and all(ctx.fixture.seen[f] == 0 for f in fillers), (version, ctx.fixture.seen)
+    assert api(path + "/queue") == []
+    print(f"{version}: a run due on a full queue (32 prompts) failed with '{QUEUE_FULL}' and sent nothing", flush=True)
+
+
+def check_refused_row(ctx, provider):
+    """A new-session run whose queue row the registry refuses is tried again in the session it opened."""
+    version = provider["version"]
+    mark = marker(ctx, provider, "refused-row")
+    title = f"{version} 기록 거절 예약"
+    trigger = "schedule_suite_refuse_" + hashlib.sha256(mark.encode()).hexdigest()[:12]
+    assert "'" not in mark
+    # The Daemon's registry, in WAL mode: the trigger reaches its connections
+    # at once. It refuses this run's row only.
+    with contextlib.closing(sqlite3.connect(ROOT / "projects.sqlite", timeout=10)) as db:
+        db.execute(f"CREATE TRIGGER {trigger} BEFORE INSERT ON prompt_queue WHEN instr(NEW.text, '{mark}') > 0 BEGIN SELECT RAISE(ABORT, 'refused by the schedule suite'); END")
+        db.commit()
+    try:
+        sc = create_schedule(ctx, provider, {"provider": provider["id"], "agent": "build", "model": "fixture/local", "title": title, "text": text(mark), "repeat": "once", "at": ms(4)})
+        first = wait_until(
+            lambda: (row := schedule(sc["id"])) and row["lastStatus"] == "deferred" and row["lastDetail"] == ROW_RETRY and row["lastSession"] and row,
+            timeout=60,
+            message=f"{version}: a refused row was not recorded as deferred: {schedule(sc['id'])}",
+        )
+        opened = first["lastSession"]
+        # Two more attempts (one each scheduleRetry) while the row is refused.
+        time.sleep(SETTLE)
+        again = schedule(sc["id"])
+        assert again["lastStatus"] == "deferred" and again["lastSession"] == opened and again["next"] == sc["next"], again
+        assert titled(title) == [opened], (version, titled(title), opened)
+        assert ctx.fixture.seen[mark] == 0
+    finally:
+        with contextlib.closing(sqlite3.connect(ROOT / "projects.sqlite", timeout=10)) as db:
+            db.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            db.commit()
+    after = recorded(sc["id"], "queued", f"{version}: a run whose row was refused")
+    assert after["lastSession"] == opened, (after, opened)
+    wait_seen(ctx, mark, what=f"{version}: a run whose row was refused")
+    wait_run_ended(opened, set(), f"{version}: a run whose row was refused")
+    settled_once(ctx, opened, mark, f"{version}: a run whose row was refused")
+    assert titled(title) == [opened], (version, titled(title), opened)
+    print(f"{version}: a refused queue row kept its run due in the one session it opened; written, the prompt ran there once", flush=True)
+
+
+def restart_provider(provider):
+    def ask(confirmation):
+        current = next(p for p in api("/api/state")["providers"] if p["id"] == provider["id"])
+        return daemon_request(f"/api/providers/{quote(provider['id'], safe='')}/restart", {"epoch": current["epoch"], "confirmation": confirmation}, timeout=120)
+
+    code, data = ask("")
+    if code == 409 and b"confirmation" in data:
+        code, data = ask(json.loads(data)["confirmation"])
+    return code, data
+
+
+def check_provider_restarting(ctx, provider):
+    """A run due while its Provider restarts waits for it and then runs once."""
+    version = provider["version"]
+    key = ctx.sessions[provider["id"]]
+    known = {r["id"] for r in runs(key)}
+    mark = marker(ctx, provider, "restarting")
+    sc = create_schedule(ctx, provider, {"session": key, "text": text(mark), "repeat": "once", "at": ms(5)})
+    # The new process cannot list its models for a while (each GET /api/model
+    # answers 503, and the Daemon asks again every 200 ms), so the Provider
+    # stays "restarting" past the due time. A rule holds at most 20 answers.
+    for _ in range(3):
+        code, data = daemon_request(
+            "/ipc/test-model/native-faults",
+            {"provider": provider["id"], "method": "GET", "path": "^/api/model$", "mode": "reject", "status": 503, "count": 20},
+        )
+        assert code == 204, (version, code, data)
+    answer, seen = {}, []
+    restart = threading.Thread(target=lambda: answer.update(result=restart_provider(provider)))
+    restart.start()
+    try:
+        def queued():
+            row = schedule(sc["id"])
+            seen.append((row["lastStatus"], row["lastDetail"]))
+            return row if row["lastStatus"] == "queued" else None
+
+        wait_until(queued, timeout=120, message=f"{version}: a run due during a restart was not queued: {schedule(sc['id'])}")
+    finally:
+        restart.join(timeout=150)
+        code, data = daemon_request("/ipc/test-model/native-faults", method="DELETE")
+        assert code == 204, (code, data)
+    assert answer.get("result", (0,))[0] == 200, (version, answer)
+    assert ("deferred", PROVIDER_WAIT) in seen, (version, sorted(set(seen)))
+    wait_until(attention_test.providers_ready, timeout=90, message=f"{version}: the Provider was not ready after its restart")
+    wait_seen(ctx, mark, what=f"{version}: a run due during a restart")
+    wait_run_ended(key, known, f"{version}: a run due during a restart")
+    settled_once(ctx, key, mark, f"{version}: a run due during a restart")
+    print(f"{version}: a run due while its Provider restarted waited ('{PROVIDER_WAIT}') and ran once after it", flush=True)
+
+
+def admission(action, token):
+    """Freeze or thaw the Daemon the way a release does."""
+    for _ in range(100):
+        code, data = daemon_request("/ipc/update/admission", {"action": action, "token": token})
+        if code == 204:
+            return
+        # A request in progress holds the gate a moment.
+        assert code == 409 and "진행 중" in data.decode(), (action, code, data)
+        time.sleep(0.2)
+    raise AssertionError(f"the Daemon could not {action}")
+
+
+def check_update_hold(ctx):
+    """While an update holds the Daemon, due runs wait, a new-session one opens
+    nothing; after the thaw each runs once."""
+    due = ms(6)
+    cases = []
+    for provider in ctx.providers:
+        version = provider["version"]
+        key = ctx.sessions[provider["id"]]
+        mark = marker(ctx, provider, "held-existing")
+        sc = create_schedule(ctx, provider, {"session": key, "text": text(mark), "repeat": "once", "at": due})
+        cases.append((provider, mark, sc, key, "", {r["id"] for r in runs(key)}))
+        mark = marker(ctx, provider, "held-new")
+        title = f"{version} 업데이트 뒤 예약"
+        sc = create_schedule(ctx, provider, {"provider": provider["id"], "agent": "build", "model": "fixture/local", "title": title, "text": text(mark), "repeat": "once", "at": due})
+        cases.append((provider, mark, sc, "", title, set()))
+    token = os.urandom(32).hex()
+    admission("freeze", token)
+    try:
+        def held():
+            rows = schedules()
+            return all(rows[sc["id"]]["lastStatus"] == "deferred" and rows[sc["id"]]["lastDetail"] == UPDATE_WAIT for _, _, sc, _, _, _ in cases)
+
+        wait_until(held, timeout=30, message=f"the due runs did not wait for the update: {[schedule(c[2]['id']) for c in cases]}")
+        # More attempts while the Daemon is held.
+        time.sleep(SETTLE)
+        for provider, mark, sc, _key, title, _known in cases:
+            row = schedule(sc["id"])
+            assert row["lastStatus"] == "deferred" and row["lastSession"] == "" and row["enabled"] and row["next"] == due, row
+            assert ctx.fixture.seen[mark] == 0, (provider["version"], mark)
+            if title:
+                assert titled(title) == [], (provider["version"], titled(title))
+    finally:
+        admission("thaw", token)
+    for provider, mark, sc, key, title, known in cases:
+        what = f"{provider['version']}: a run held by an update ({'new session' if title else 'existing session'})"
+        after = recorded(sc["id"], "queued", what)
+        key = key or after["lastSession"]
+        wait_seen(ctx, mark, what=what)
+        wait_run_ended(key, known, what)
+        if title:
+            assert titled(title) == [key], (what, titled(title), key)
+    time.sleep(SETTLE)
+    for provider, mark, sc, key, _title, _known in cases:
+        key = key or schedule(sc["id"])["lastSession"]
+        assert ctx.fixture.seen[mark] == 1 and len(user_messages(key, mark)) == 1, (provider["version"], mark, ctx.fixture.seen[mark])
+    print(f"update hold: {len(cases)} due runs waited ('{UPDATE_WAIT}'), new-session ones opened nothing; after the thaw each ran once", flush=True)
+
+
 def browser(ctx):
     """The 예약 screen in a browser (web/tests/schedule-live.pw.ts): one fresh
     idle session per pinned version. The spec makes, edits, turns off and on,
     runs now (first session only) and deletes its schedules through the UI,
     and starts from the empty state, so the API checks' schedules (each has
-    done its part) are deleted first."""
+    done its part) are deleted first. Then it deletes the session of a
+    schedule and sees the notice on 응답 필요, the overview and the card until
+    the schedule points at another session; and it stops the second version's
+    Provider, saves a new time for its new-session schedule in the edit
+    dialog (the target stays) and starts the Provider again."""
     if os.getenv("EZ_SCHEDULE_SKIP_BROWSER") == "1":
         print("browser: skipped (EZ_SCHEDULE_SKIP_BROWSER=1)", flush=True)
         return
@@ -344,7 +579,12 @@ def browser(ctx):
     for other in rest:
         assert ctx.fixture.seen[other["mark"]] == 0, (other["mark"], ctx.fixture.seen[other["mark"]])
     assert schedules() == {}, schedules()
-    print("browser: the 예약 screen made, edited, switched, ran and deleted schedules on desktop and phone", flush=True)
+    assert attention_test.providers_ready(), "the spec left a Provider that is not ready"
+    print(
+        "browser: the 예약 screen made, edited, switched, ran and deleted schedules on desktop and phone; a deleted "
+        "target showed its notice until the schedule was pointed elsewhere; a stopped Provider's schedule was edited and saved",
+        flush=True,
+    )
 
 
 def restart(stop_only=False):
@@ -456,6 +696,10 @@ def run(fixture):
         check_new_session(ctx, provider)
         check_off(ctx, provider)
         check_run_now(ctx, provider)
+        check_queue_full(ctx, provider)
+        check_refused_row(ctx, provider)
+        check_provider_restarting(ctx, provider)
+    check_update_hold(ctx)
     browser(ctx)
     check_restart_and_missed(ctx)
     check_unregister_and_delete(ctx)
@@ -469,6 +713,7 @@ def main():
         fixture.providers = attention_test.fixture_providers()
         fixture.lock = threading.Lock()
         fixture.seen = Counter()
+        fixture.holds = {}
         attention_test.configure(fixture.server_port)
         thread = threading.Thread(target=fixture.serve_forever, daemon=True)
         thread.start()
