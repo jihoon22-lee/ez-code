@@ -33,6 +33,11 @@ import (
 // pattern to save (that is the command's, "cat *"): it is one grant of
 // shell commands, "*<folder>*", for each folder of another Project the
 // command names.
+//
+// A grant keeps the permission it answers (Action), taken from the request,
+// never from the look of its pattern: a shell grant comes only from a shell
+// request, and an external_directory grant only opens the folder its pattern
+// starts with, an absolute one, as OpenCode reads it (literalDirectory).
 
 // boundaryGrantLimit is how many grants a root session may hold.
 const boundaryGrantLimit = 64
@@ -49,9 +54,7 @@ var (
 
 // boundaryGrant is one grant the user gave a session to reach into another
 // Project: an OpenCode request pattern that the root session Session and
-// the sessions descending from it may use without asking again. Pattern is
-// an external_directory pattern ("<folder>/*"), or, for shell commands,
-// "*<folder>*" (shellGrant).
+// the sessions descending from it may use without asking again.
 type boundaryGrant struct {
 	ID        string `json:"id"`
 	Session   string `json:"session"`
@@ -59,24 +62,36 @@ type boundaryGrant struct {
 	Project   string `json:"project"`
 	Workspace string `json:"workspace"`
 	Target    string `json:"target"`
-	Pattern   string `json:"pattern"`
-	Created   int64  `json:"created"`
+	// Action is the permission of the request the grant answered:
+	// external_directory, whose Pattern is OpenCode's pattern for a folder
+	// ("<folder>/*"), or shell, whose Pattern is "*<folder>*" for a
+	// registered folder (shellGrantPattern).
+	Action  string `json:"action"`
+	Pattern string `json:"pattern"`
+	Created int64  `json:"created"`
 	// Invalid says why the grant no longer applies, after the registry
 	// changed under it; such a grant stays in the ledger as 무효.
 	Invalid string `json:"invalid,omitempty"`
 }
 
-// patterns lists the grants of the root session root, oldest first.
-func (st *projectScopeState) patterns(root string) []string {
+// scopeGrant is a grant as the rules apply it: the permission and the
+// pattern.
+type scopeGrant struct{ action, pattern string }
+
+func (g boundaryGrant) grant() scopeGrant { return scopeGrant{g.Action, g.Pattern} }
+
+// applied lists the grants of the root session root that apply, oldest
+// first.
+func (st *projectScopeState) applied(root string) []scopeGrant {
 	if st == nil {
 		return nil
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	var out []string
+	var out []scopeGrant
 	for _, grant := range st.grants[root] {
 		if grant.Invalid == "" {
-			out = append(out, grant.Pattern)
+			out = append(out, grant.grant())
 		}
 	}
 	return out
@@ -98,7 +113,7 @@ func (st *projectScopeState) grantsOf(root string) []boundaryGrant {
 
 // loadBoundaryGrants reads the ledger when the Daemon starts.
 func (s *State) loadBoundaryGrants(ctx context.Context) error {
-	rows, err := s.registry.db.QueryContext(ctx, "SELECT id,session,origin,project,workspace,target,pattern,created FROM boundary_grants ORDER BY created,id")
+	rows, err := s.registry.db.QueryContext(ctx, "SELECT id,session,origin,project,workspace,target,action,pattern,created FROM boundary_grants ORDER BY created,id")
 	if err != nil {
 		return err
 	}
@@ -106,7 +121,7 @@ func (s *State) loadBoundaryGrants(ctx context.Context) error {
 	grants := map[string][]boundaryGrant{}
 	for rows.Next() {
 		var g boundaryGrant
-		if err := rows.Scan(&g.ID, &g.Session, &g.Origin, &g.Project, &g.Workspace, &g.Target, &g.Pattern, &g.Created); err != nil {
+		if err := rows.Scan(&g.ID, &g.Session, &g.Origin, &g.Project, &g.Workspace, &g.Target, &g.Action, &g.Pattern, &g.Created); err != nil {
 			return err
 		}
 		grants[g.Session] = append(grants[g.Session], g)
@@ -169,16 +184,28 @@ func (st *projectScopeState) ownerOfLocked(directory string) (scopeOwner, bool) 
 // a registered folder form: any command whose text names it.
 func shellGrantPattern(form string) string { return "*" + form + "*" }
 
-// shellGrant reports whether pattern is a grant of shell commands; an
-// external_directory grant always names an absolute folder first.
-func shellGrant(pattern string) bool { return strings.HasPrefix(pattern, "*") }
-
-// grantFolder is the folder a grant names.
-func grantFolder(pattern string) string {
-	if shellGrant(pattern) {
-		return strings.TrimSuffix(strings.TrimPrefix(pattern, "*"), "*")
+// folder is the folder g names, by its action: for external_directory the
+// folder its pattern starts with, as OpenCode reads it (literalDirectory);
+// for shell the folder between the stars of "*<folder>*". It reports false
+// when there is none: an external_directory pattern that does not start
+// with an absolute folder ("*", "*<folder>*", "~/…"), a shell pattern of
+// another shape, or another action.
+func (g scopeGrant) folder() (string, bool) {
+	switch g.action {
+	case "external_directory":
+		if !filepath.IsAbs(g.pattern) {
+			return "", false
+		}
+		return literalDirectory(g.pattern), true
+	case "shell":
+		inner, prefixed := strings.CutPrefix(g.pattern, "*")
+		folder, suffixed := strings.CutSuffix(inner, "*")
+		if !prefixed || !suffixed || !filepath.IsAbs(folder) || strings.ContainsAny(folder, "*?") || filepath.Clean(folder) != folder {
+			return "", false
+		}
+		return folder, true
 	}
-	return literalDirectory(pattern)
+	return "", false
 }
 
 // commandFormsLocked lists the folder forms of other Projects (not project)
@@ -193,20 +220,25 @@ func (st *projectScopeState) commandFormsLocked(commands []string, project strin
 	return forms
 }
 
-// grantPatterns are the grants "이 세션에서 허용" gives for request: its
-// patterns to save, or for a shell request a grant of shell commands for
-// each folder of another Project the command names.
-func (st *projectScopeState) grantPatterns(request AttentionRequest, project string) []string {
-	if request.Title != "shell" {
-		return request.SaveResources
+// grantsFor are the grants "이 세션에서 허용" gives for request, of the
+// request's own permission: for external_directory its patterns to save,
+// for shell a grant of shell commands for each folder of another Project
+// the command names, and none for any other.
+func (st *projectScopeState) grantsFor(request AttentionRequest, project string) []scopeGrant {
+	var grants []scopeGrant
+	switch request.Title {
+	case "external_directory":
+		for _, pattern := range request.SaveResources {
+			grants = append(grants, scopeGrant{"external_directory", pattern})
+		}
+	case "shell":
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		for _, form := range st.commandFormsLocked(request.Resources, project) {
+			grants = append(grants, scopeGrant{"shell", shellGrantPattern(form)})
+		}
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	var patterns []string
-	for _, form := range st.commandFormsLocked(request.Resources, project) {
-		patterns = append(patterns, shellGrantPattern(form))
-	}
-	return patterns
+	return grants
 }
 
 // literalDirectory is the folder an OpenCode request pattern names before
@@ -261,7 +293,7 @@ func (st *projectScopeState) classify(request *AttentionRequest, project string)
 	if st == nil || request.Kind != "permission" || request.Title != "external_directory" && request.Title != "shell" {
 		return
 	}
-	grants := st.grantPatterns(*request, project)
+	grants := st.grantsFor(*request, project)
 	st.mu.Lock()
 	var names []string
 	if request.Title == "shell" {
@@ -276,8 +308,8 @@ func (st *projectScopeState) classify(request *AttentionRequest, project string)
 			names = st.crossingsLocked(pattern, project, names)
 		}
 	}
-	grantable := len(grants) != 0 && !slices.ContainsFunc(grants, func(pattern string) bool {
-		return st.grantProblemLocked(pattern, project, "") != ""
+	grantable := len(grants) != 0 && !slices.ContainsFunc(grants, func(g scopeGrant) bool {
+		return st.grantProblemLocked(g, project, "") != ""
 	})
 	st.mu.Unlock()
 	if len(names) == 0 {
@@ -293,21 +325,24 @@ func (st *projectScopeState) classify(request *AttentionRequest, project string)
 	}
 }
 
-// grantable reports whether "이 세션에서 허용" may grant pattern to a session
-// of project (see grantProblemLocked).
-func (st *projectScopeState) grantable(pattern, project string) bool {
+// grantable reports whether "이 세션에서 허용" may give g to a session of
+// project (see grantProblemLocked).
+func (st *projectScopeState) grantable(g scopeGrant, project string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.grantProblemLocked(pattern, project, "") == ""
+	return st.grantProblemLocked(g, project, "") == ""
 }
 
-// grantProblemLocked says why pattern may not be, or no longer is, granted
-// to a session of project: it must name a folder whose nearest registered
-// folder belongs to another Project (target, when given), and no Workspace
-// of a third Project may lie inside that folder (the grant would open it
-// too). "" when it may.
-func (st *projectScopeState) grantProblemLocked(pattern, project, target string) string {
-	directory := grantFolder(pattern)
+// grantProblemLocked says why g may not be, or no longer is, granted to a
+// session of project: it must name a folder (scopeGrant.folder) whose
+// nearest registered folder belongs to another Project (target, when
+// given), and no Workspace of a third Project may lie inside that folder
+// (the grant would open it too). "" when it may.
+func (st *projectScopeState) grantProblemLocked(g scopeGrant, project, target string) string {
+	directory, named := g.folder()
+	if !named {
+		return "허용한 경로가 폴더 하나를 가리키지 않습니다."
+	}
 	owner, found := st.ownerOfLocked(directory)
 	if !found || owner.id == project || target != "" && owner.id != target {
 		return "허용한 경로가 더 이상 그 Project의 Workspace가 아닙니다."
@@ -334,7 +369,7 @@ func (st *projectScopeState) revalidate() {
 func (st *projectScopeState) revalidateLocked() {
 	for _, grants := range st.grants {
 		for i := range grants {
-			grants[i].Invalid = st.grantProblemLocked(grants[i].Pattern, grants[i].Project, grants[i].Target)
+			grants[i].Invalid = st.grantProblemLocked(grants[i].grant(), grants[i].Project, grants[i].Target)
 		}
 	}
 }
@@ -352,19 +387,20 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 		return errBoundaryGrant
 	}
 	st := s.projectScope
-	patterns := st.grantPatterns(request, row.Project)
-	if len(st.grantsOf(root))+len(patterns) > boundaryGrantLimit {
+	grants := st.grantsFor(request, row.Project)
+	if len(st.grantsOf(root))+len(grants) > boundaryGrantLimit {
 		return errBoundaryGrantLimit
 	}
 	now := time.Now().UnixMilli()
 	var added []boundaryGrant
-	for _, pattern := range patterns {
-		if !st.grantable(pattern, row.Project) {
+	for _, g := range grants {
+		if !st.grantable(g, row.Project) {
 			return errBoundaryGrant
 		}
-		owner, _ := st.ownerOf(grantFolder(pattern))
+		folder, _ := g.folder()
+		owner, _ := st.ownerOf(folder)
 		added = append(added, boundaryGrant{ID: "bg_" + token()[:24], Session: root, Origin: key, Project: row.Project,
-			Workspace: row.Workspace, Target: owner.id, Pattern: pattern, Created: now})
+			Workspace: row.Workspace, Target: owner.id, Action: g.action, Pattern: g.pattern, Created: now})
 	}
 	if err := s.storeBoundaryGrants(ctx, added); err != nil {
 		return errBoundaryGrant
@@ -378,7 +414,7 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 	st.mu.Lock()
 	void := false
 	for i := range added {
-		added[i].Invalid = st.grantProblemLocked(added[i].Pattern, added[i].Project, added[i].Target)
+		added[i].Invalid = st.grantProblemLocked(added[i].grant(), added[i].Project, added[i].Target)
 		void = void || added[i].Invalid != ""
 	}
 	if !void {
@@ -422,8 +458,8 @@ func (s *State) storeBoundaryGrants(ctx context.Context, grants []boundaryGrant)
 	}
 	defer tx.Rollback()
 	for _, g := range grants {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO boundary_grants(id,session,origin,project,workspace,target,pattern,created) VALUES(?,?,?,?,?,?,?,?)",
-			g.ID, g.Session, g.Origin, g.Project, g.Workspace, g.Target, g.Pattern, g.Created); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO boundary_grants(id,session,origin,project,workspace,target,action,pattern,created) VALUES(?,?,?,?,?,?,?,?,?)",
+			g.ID, g.Session, g.Origin, g.Project, g.Workspace, g.Target, g.Action, g.Pattern, g.Created); err != nil {
 			return err
 		}
 	}

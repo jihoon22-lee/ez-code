@@ -296,12 +296,14 @@ var registrySteps = []storeStep{
 
 	// v0.9.1: what the user let a session reach in another Project ("이 세션에서
 	// 허용", boundary_grants.go). session is the root session the grant holds
-	// in, origin the session that asked, target the other Project and pattern
-	// OpenCode's request pattern. Releases before v0.9.1 neither know nor read it.
+	// in, origin the session that asked, target the other Project, action the
+	// permission the request asked (external_directory or shell) and pattern
+	// what the grant lets through. Releases before v0.9.1 neither know nor
+	// read it.
 	{stmt: `CREATE TABLE IF NOT EXISTS boundary_grants(
 		id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL,
 		project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL,
-		pattern TEXT NOT NULL, created INTEGER NOT NULL);
+		action TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL);
 		CREATE INDEX IF NOT EXISTS boundary_grants_session ON boundary_grants(session, created)`},
 
 	// The Provider cache. The Native conversation remains in OpenCode; only

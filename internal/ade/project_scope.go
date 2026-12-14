@@ -34,12 +34,13 @@ import (
 //     external_directory for the arguments of a command such as cat);
 //   - external_directory allow for each Workspace of the session's own
 //     Project, so a Worktree of the same Project never asks;
-//   - external_directory allow for each grant the user gave the session
-//     (its root session's boundary_grants, see boundary_grants.go). A grant
-//     of shell commands removes the shell ask of its folder instead of
-//     adding an allow: an allow would also let through a command that names
-//     that folder and another Project's, and the user's own rules for shell
-//     commands keep applying to the granted folder.
+//   - external_directory allow for each grant of a folder the user gave the
+//     session (its root session's boundary_grants, see boundary_grants.go).
+//     A grant of shell commands removes the shell ask of its folder instead
+//     of adding an allow: an allow would also let through a command that
+//     names that folder and another Project's, and the user's own rules for
+//     shell commands keep applying to the granted folder. Which of the two a
+//     grant is, is the action stored with it.
 //
 // Each folder is named in two forms, cleaned and with links resolved; a form
 // OpenCode would read as a pattern (with * or ?) is left out. The rules go
@@ -170,8 +171,8 @@ func scopeForms(directory string) []string {
 }
 
 // scopeRules is the block for a session of project, in order. grants are
-// the patterns of its grants (see boundaryGrant.Pattern).
-func scopeRules(registry []scopeProject, project string, grants []string) []scopeRule {
+// the grants that apply to it.
+func scopeRules(registry []scopeProject, project string, grants []scopeGrant) []scopeRule {
 	type entry struct {
 		depth int
 		grant bool
@@ -194,15 +195,15 @@ func scopeRules(registry []scopeProject, project string, grants []string) []scop
 		for _, directory := range e.directories {
 			for _, form := range scopeForms(directory) {
 				add(form, false, scopeRule{"external_directory", form + "/*", effect})
-				if effect == "ask" && !slices.Contains(grants, shellGrantPattern(form)) {
+				if effect == "ask" && !slices.Contains(grants, scopeGrant{"shell", shellGrantPattern(form)}) {
 					add(form, false, scopeRule{"shell", shellGrantPattern(form), "ask"})
 				}
 			}
 		}
 	}
-	for _, pattern := range grants {
-		if !shellGrant(pattern) {
-			add(literalDirectory(pattern), true, scopeRule{"external_directory", pattern, "allow"})
+	for _, g := range grants {
+		if g.action == "external_directory" {
+			add(literalDirectory(g.pattern), true, scopeRule{"external_directory", g.pattern, "allow"})
 		}
 	}
 	// Shallowest first: the last rule that matches decides, so the deepest
@@ -428,7 +429,7 @@ func (s *State) projectScopeRules(row Session) []scopeRule {
 	registry := s.scopeRegistryLocked()
 	root := s.rootSessionLocked(row)
 	s.mu.Unlock()
-	return scopeRules(registry, row.Project, s.projectScope.patterns(root))
+	return scopeRules(registry, row.Project, s.projectScope.applied(root))
 }
 
 // rootSessionLocked is the key of the session row descends from (row's own

@@ -120,7 +120,7 @@
       "type": "table",
       "name": "boundary_grants",
       "table": "boundary_grants",
-      "sql": "CREATE TABLE boundary_grants( id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL)"
+      "sql": "CREATE TABLE boundary_grants( id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL, action TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL)"
     },
     {
       "type": "table",
@@ -405,6 +405,11 @@
       },
       {
         "name": "target",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "action",
         "type": "TEXT",
         "notNull": true
       },

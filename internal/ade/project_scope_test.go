@@ -281,7 +281,7 @@ func (f *scopeFixture) prompt(body obj) *httptest.ResponseRecorder {
 }
 
 // block is the block a session of project should hold now.
-func (f *scopeFixture) block(project string, grants ...string) []any {
+func (f *scopeFixture) block(project string, grants ...scopeGrant) []any {
 	f.s.mu.Lock()
 	registry := f.s.scopeRegistryLocked()
 	f.s.mu.Unlock()
@@ -330,7 +330,7 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 		{id: "c", directories: []string{inner}},
 		{id: "w", directories: []string{wild}},
 	}
-	got := scopeRules(registry, "a", []string{b + "/notes/*"})
+	got := scopeRules(registry, "a", []scopeGrant{{"external_directory", b + "/notes/*"}})
 	// The grant sorts at its folder's depth, after the registered folders of
 	// that depth: C, registered deeper inside B, still asks after it. A
 	// command whose text names B or C asks too.
@@ -349,7 +349,7 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 	}
 	// A grant of shell commands for B takes B's shell rule away and adds
 	// nothing: C's stays, and so does B's folder rule.
-	shell := scopeRules(registry, "a", []string{"*" + b + "*"})
+	shell := scopeRules(registry, "a", []scopeGrant{{"shell", "*" + b + "*"}})
 	if slices.Contains(shell, scopeRule{"shell", "*" + b + "*", "ask"}) || !slices.Contains(shell, scopeRule{"shell", "*" + inner + "*", "ask"}) ||
 		!slices.Contains(shell, scopeRule{"external_directory", b + "/*", "ask"}) || slices.ContainsFunc(shell, func(r scopeRule) bool { return r.Action == "shell" && r.Effect != "ask" }) {
 		t.Fatalf("rules for A with B's shell commands granted: %v", shell)
@@ -604,8 +604,8 @@ func TestAForkGetsTheRulesOfItsOwnAndNotTheGrantsOfItsSource(t *testing.T) {
 			f.native.forkMetadata = copies
 			user := obj{"action": "bash", "resource": "rm *", "effect": "deny"}
 			// The source holds its block with a grant to B, as "이 세션에서 허용" left it.
-			f.s.projectScope.grants[f.row.Key] = []boundaryGrant{{ID: "g1", Pattern: f.b1 + "/*"}}
-			source := f.block("a", f.b1+"/*")
+			f.s.projectScope.grants[f.row.Key] = []boundaryGrant{{ID: "g1", Action: "external_directory", Pattern: f.b1 + "/*"}}
+			source := f.block("a", scopeGrant{"external_directory", f.b1 + "/*"})
 			f.native.put("ses_1", obj{"id": "ses_1", "title": "작업", "location": obj{"directory": f.w1},
 				"permissions": append([]any{user}, source...), "metadata": obj{"ezCodeScope": markerOf(scopeViewOf(source)).native()}})
 			w := f.post("/api/sessions/"+f.row.Key+"/manage", obj{"project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "action": "fork"})
@@ -795,7 +795,7 @@ func (f *scopeFixture) replies() []string {
 
 func (f *scopeFixture) ledger() []string {
 	f.t.Helper()
-	rows, err := f.s.registry.db.Query("SELECT session||' '||origin||' '||target||' '||pattern FROM boundary_grants ORDER BY created,id")
+	rows, err := f.s.registry.db.Query("SELECT session||' '||origin||' '||target||' '||action||' '||pattern FROM boundary_grants ORDER BY created,id")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -897,7 +897,7 @@ func TestThisSessionGrantsShellCommandsNamingTheOtherProjectAndNothingMore(t *te
 	if got := f.replies(); !slices.Equal(got, []string{"per_shell once"}) {
 		t.Fatalf("Native was answered %v", got)
 	}
-	if got := f.ledger(); !slices.Equal(got, []string{"one~ses_1 one~ses_1 b *" + f.b1 + "*"}) {
+	if got := f.ledger(); !slices.Equal(got, []string{"one~ses_1 one~ses_1 b shell *" + f.b1 + "*"}) {
 		t.Fatalf("ledger %v", got)
 	}
 	// The session's rules lose B's shell rule and gain no allow: B's folder
@@ -932,7 +932,7 @@ func TestThisSessionWritesTheGrantBeforeTheRequestIsAnswered(t *testing.T) {
 	if got := f.replies(); !slices.Equal(got, []string{"per_1 once"}) {
 		t.Fatalf("Native was answered %v", got)
 	}
-	if got := f.ledger(); !slices.Equal(got, []string{"one~ses_1 one~ses_child b " + pattern}) {
+	if got := f.ledger(); !slices.Equal(got, []string{"one~ses_1 one~ses_child b external_directory " + pattern}) {
 		t.Fatalf("ledger %v", got)
 	}
 	grant := obj{"action": "external_directory", "resource": pattern, "effect": "allow"}
@@ -977,11 +977,11 @@ func TestThisSessionWritesTheGrantBeforeTheRequestIsAnswered(t *testing.T) {
 	// A grant is remembered across a Daemon restart.
 	g := newScopeFixture(t)
 	pattern = g.b1 + "/*"
-	if err := g.s.storeBoundaryGrants(context.Background(), []boundaryGrant{{ID: "bg_1", Session: g.row.Key, Origin: g.row.Key, Project: "a", Workspace: "w1", Target: "b", Pattern: pattern, Created: 1}}); err != nil {
+	if err := g.s.storeBoundaryGrants(context.Background(), []boundaryGrant{{ID: "bg_1", Session: g.row.Key, Origin: g.row.Key, Project: "a", Workspace: "w1", Target: "b", Action: "external_directory", Pattern: pattern, Created: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.s.loadBoundaryGrants(context.Background()); err != nil || !slices.Equal(g.s.projectScope.patterns(g.row.Key), []string{pattern}) {
-		t.Fatalf("loaded %v: %v", g.s.projectScope.patterns(g.row.Key), err)
+	if err := g.s.loadBoundaryGrants(context.Background()); err != nil || !slices.Equal(g.s.projectScope.applied(g.row.Key), []scopeGrant{{"external_directory", pattern}}) {
+		t.Fatalf("loaded %v: %v", g.s.projectScope.applied(g.row.Key), err)
 	}
 }
 
@@ -992,7 +992,7 @@ func TestAGrantThatCannotBeWrittenLeavesTheRequestPending(t *testing.T) {
 	if w := f.answer(entry, "session"); w.Code != http.StatusBadGateway || w.Body.String() != errBoundaryGrant.Error()+"\n" {
 		t.Fatalf("session with a failing write: %d %s", w.Code, w.Body)
 	}
-	if got := f.replies(); len(got) != 0 || len(f.ledger()) != 0 || len(f.s.projectScope.patterns(f.row.Key)) != 0 {
+	if got := f.replies(); len(got) != 0 || len(f.ledger()) != 0 || len(f.s.projectScope.applied(f.row.Key)) != 0 {
 		t.Fatalf("answered %v, ledger %v", got, f.ledger())
 	}
 	f.s.mu.Lock()

@@ -3,6 +3,7 @@ package ade
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -136,7 +137,7 @@ func TestAGrantDoesNotOpenAProjectRegisteredInsideItLater(t *testing.T) {
 		t.Fatalf("a read in C, registered inside B's granted folder: %s", got)
 	}
 	// Even were the grant still applied, C's ask comes after it.
-	block := scopeRules(registry, "a", []string{pattern})
+	block := scopeRules(registry, "a", []scopeGrant{{"external_directory", pattern}})
 	if got := nativeEffect(slices.Concat(allowAll, block), "external_directory", inner+"/*"); got != "ask" {
 		t.Fatalf("with the grant in the block, C: %s\n%v", got, block)
 	}
@@ -157,7 +158,7 @@ func TestAGrantStopsApplyingWhenItsProjectIsUnregistered(t *testing.T) {
 	f.s.projectsChanged()
 	f.s.mu.Unlock()
 	f.recheckAll()
-	if got := f.s.projectScope.patterns(f.row.Key); len(got) != 0 {
+	if got := f.s.projectScope.applied(f.row.Key); len(got) != 0 {
 		t.Fatalf("applied grants after B left: %v", got)
 	}
 	for _, rule := range scopeViewOf(rows(f.native.session("ses_1")["permissions"])) {
@@ -172,16 +173,16 @@ func TestAGrantStopsApplyingWhenItsProjectIsUnregistered(t *testing.T) {
 
 func TestAGrantThatNoLongerHoldsIsVoidWhenTheLedgerIsRead(t *testing.T) {
 	f := newScopeFixture(t)
-	held := boundaryGrant{ID: "bg_held", Session: f.row.Key, Origin: f.row.Key, Project: "a", Workspace: "w1", Target: "b", Pattern: f.b1 + "/*", Created: 1}
+	held := boundaryGrant{ID: "bg_held", Session: f.row.Key, Origin: f.row.Key, Project: "a", Workspace: "w1", Target: "b", Action: "external_directory", Pattern: f.b1 + "/*", Created: 1}
 	// Given for a Project that no longer owns the folder.
-	moved := boundaryGrant{ID: "bg_moved", Session: f.row.Key, Origin: f.row.Key, Project: "a", Workspace: "w1", Target: "gone", Pattern: f.b1 + "/src/*", Created: 2}
+	moved := boundaryGrant{ID: "bg_moved", Session: f.row.Key, Origin: f.row.Key, Project: "a", Workspace: "w1", Target: "gone", Action: "external_directory", Pattern: f.b1 + "/src/*", Created: 2}
 	if err := f.s.storeBoundaryGrants(context.Background(), []boundaryGrant{held, moved}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.loadBoundaryGrants(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.s.projectScope.patterns(f.row.Key); !slices.Equal(got, []string{held.Pattern}) {
+	if got := f.s.projectScope.applied(f.row.Key); !slices.Equal(got, []scopeGrant{held.grant()}) {
 		t.Fatalf("applied after the ledger was read: %v", got)
 	}
 	grants := f.listedGrants(f.row.Key)
@@ -224,7 +225,7 @@ func TestARegistryChangeWhileAGrantIsMadeIsNotMissed(t *testing.T) {
 			t.Cleanup(func() { boundaryGrantStored = nil })
 			w := f.answer(entry, "session")
 			boundaryGrantStored = nil
-			if got := f.s.projectScope.patterns(f.row.Key); len(got) != 0 {
+			if got := f.s.projectScope.applied(f.row.Key); len(got) != 0 {
 				t.Fatalf("applied after the change: %v (answer %d %s)", got, w.Code, w.Body)
 			}
 			if w.Code == http.StatusNoContent || len(f.replies()) != 0 {
@@ -239,5 +240,128 @@ func TestARegistryChangeWhileAGrantIsMadeIsNotMissed(t *testing.T) {
 				t.Fatalf("the ledger keeps it: %v", ledger)
 			}
 		})
+	}
+}
+
+// A request for a folder (external_directory) is granted as a folder, never
+// as shell commands, whatever its pattern to save looks like. A pattern that
+// does not start with an absolute folder ("*<folder>*", the resource of the
+// shell rule for B, or "*") or that runs past the folder ("<folder>*", which
+// would also reach a sibling) names no folder a grant could be checked
+// against: "이 세션에서 허용" is not offered, is refused when asked anyway,
+// and B stays closed to tools and to commands.
+func TestARequestForAFolderNeverBecomesAGrantOfShellCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		save func(b string) string
+	}{
+		{"the shell rule's resource", func(b string) string { return "*" + b + "*" }},
+		{"a folder after a wildcard", func(b string) string { return "*" + b + "/*" }},
+		{"every folder", func(string) string { return "*" }},
+		{"a folder under the home", func(b string) string { return "~/" + filepath.Base(b) + "/*" }},
+		{"a pattern past the folder", func(b string) string { return b + "*" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScopeFixture(t)
+			secret := f.b1 + "/secret.txt"
+			entry := f.ask("per_save", "ses_1", "external_directory", []string{secret}, []string{tc.save(f.b1)})
+			if entry.Boundary != "project" || entry.BoundaryProject != "B" || !slices.Equal(entry.Decisions, []string{"once", "reject"}) {
+				t.Fatalf("classified %q %q %v", entry.Boundary, entry.BoundaryProject, entry.Decisions)
+			}
+			if w := f.answer(entry, "session"); w.Code != http.StatusBadRequest {
+				t.Fatalf("session: %d %s", w.Code, w.Body)
+			}
+			// Past the answers the request offers, the grant itself is refused.
+			scoped := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
+			if err := f.s.grantBoundary(context.Background(), scoped, f.row.Key, entry.AttentionRequest); !errors.Is(err, errBoundaryGrant) {
+				t.Fatalf("grant: %v", err)
+			}
+			if got := f.replies(); len(got) != 0 || len(f.ledger()) != 0 || len(f.s.projectScope.grantsOf(f.row.Key)) != 0 {
+				t.Fatalf("answered %v, ledger %v, grants %v", got, f.ledger(), f.s.projectScope.grantsOf(f.row.Key))
+			}
+			rules := slices.Concat(allowAll, f.s.projectScopeRules(f.row))
+			if got := nativeEffect(rules, "shell", "cat "+secret); got != "ask" {
+				t.Fatalf("a command naming B: %s", got)
+			}
+			if got := nativeEffect(rules, "external_directory", secret); got != "ask" {
+				t.Fatalf("a read in B: %s", got)
+			}
+		})
+	}
+	// Control: the folder's own pattern is offered and granted as a folder.
+	f := newScopeFixture(t)
+	entry := f.ask("per_folder", "ses_1", "external_directory", []string{f.b1 + "/secret.txt"}, []string{f.b1 + "/*"})
+	if !slices.Equal(entry.Decisions, []string{"once", "session", "reject"}) {
+		t.Fatalf("the folder's own pattern: %v", entry.Decisions)
+	}
+}
+
+// effects is what f's session decides now, under an operator config that
+// allows everything, for a command naming a file in B and for a read of it.
+func (f *scopeFixture) effects() (command, read string) {
+	secret := f.b1 + "/secret.txt"
+	rules := slices.Concat(allowAll, f.s.projectScopeRules(f.row))
+	return nativeEffect(rules, "shell", "cat "+secret), nativeEffect(rules, "external_directory", secret)
+}
+
+// A grant of shell commands lets through the commands that name its folder
+// and never opens the folder to a tool (external_directory), in the session
+// and after the ledger is read again; a grant of a folder never lets those
+// commands through. What a grant opens is the action stored with it: a row
+// whose pattern has the other action's shape applies as neither.
+func TestAGrantOfShellCommandsNeverOpensAFolder(t *testing.T) {
+	f := newScopeFixture(t)
+	entry := f.ask("per_shell", "ses_1", "shell", []string{"cat " + f.b1 + "/secret.txt"}, []string{"cat *"})
+	if w := f.answer(entry, "session"); w.Code != http.StatusNoContent {
+		t.Fatalf("session: %d %s", w.Code, w.Body)
+	}
+	// The block is the one without grants less the shell rule for B: no
+	// rule is added, an allow for a folder least of all.
+	f.s.mu.Lock()
+	registry := f.s.scopeRegistryLocked()
+	f.s.mu.Unlock()
+	want := slices.DeleteFunc(scopeRules(registry, "a", nil), func(r scopeRule) bool { return r == scopeRule{"shell", shellGrantPattern(f.b1), "ask"} })
+	granted := func(when string) {
+		t.Helper()
+		if got := f.s.projectScopeRules(f.row); !slices.Equal(got, want) {
+			t.Fatalf("%s: the block\n got %v\nwant %v", when, got, want)
+		}
+		if command, read := f.effects(); command != "allow" || read != "ask" {
+			t.Fatalf("%s: a command naming B %s, a read in B %s", when, command, read)
+		}
+	}
+	granted("granted")
+	if err := f.s.loadBoundaryGrants(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	granted("after the ledger was read")
+
+	g := newScopeFixture(t)
+	g.grantB()
+	if command, read := g.effects(); command != "ask" || read != "allow" {
+		t.Fatalf("B's folder granted: a command naming B %s, a read in B %s", command, read)
+	}
+
+	h := newScopeFixture(t)
+	row := boundaryGrant{Session: h.row.Key, Origin: h.row.Key, Project: "a", Workspace: "w1", Target: "b"}
+	odd := []boundaryGrant{row, row, row}
+	odd[0].ID, odd[0].Action, odd[0].Pattern, odd[0].Created = "bg_1", "shell", h.b1+"/*", 1
+	odd[1].ID, odd[1].Action, odd[1].Pattern, odd[1].Created = "bg_2", "external_directory", "*"+h.b1+"*", 2
+	odd[2].ID, odd[2].Action, odd[2].Pattern, odd[2].Created = "bg_3", "", h.b1+"/*", 3
+	if err := h.s.storeBoundaryGrants(context.Background(), odd); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.s.loadBoundaryGrants(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.s.projectScope.applied(h.row.Key); len(got) != 0 {
+		t.Fatalf("applied: %v", got)
+	}
+	if command, read := h.effects(); command != "ask" || read != "ask" {
+		t.Fatalf("rows of the other shape: a command naming B %s, a read in B %s", command, read)
+	}
+	listed := h.listedGrants(h.row.Key)
+	if len(listed) != 3 || slices.ContainsFunc(listed, func(g map[string]any) bool { return str(g["invalid"]) == "" }) {
+		t.Fatalf("the ledger: %v", listed)
 	}
 }
