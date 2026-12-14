@@ -156,8 +156,11 @@ def runs(key):
 
 
 def user_messages(key, marker):
+    """The session's user messages that carry the marker as a word of its own,
+    as the fixture model counts it: one marker can start another
+    (…-restart, …-restarting)."""
     data = api(session_path(key))
-    return [m for m in data["messages"] if m["role"] == "user" and marker in m["text"]]
+    return [m for m in data["messages"] if m["role"] == "user" and marker in m["text"].split()]
 
 
 def run_id(sid, due):
