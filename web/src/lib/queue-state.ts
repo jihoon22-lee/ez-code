@@ -201,8 +201,10 @@ export async function addToQueue(
   sessionKey: string,
   text: string,
   body: (id: string) => unknown,
+  // The ID of a request this text already went out under once (see
+  // nextRequestId in store/pending-prompts.ts); a new one otherwise.
+  id: string = deps.newId(),
 ): Promise<{ outcome: QueueAddOutcome; id: string; error?: unknown }> {
-  const id = deps.newId();
   try {
     await deps.request(`/api/sessions/${encodeURIComponent(sessionKey)}/queue`, { method: "POST", body: body(id) });
     return { outcome: "queued", id };

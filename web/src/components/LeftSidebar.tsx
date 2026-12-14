@@ -39,7 +39,7 @@ import {
 import { isImeEnter } from "../lib/shortcuts";
 import type { Project, Session, Workspace } from "../lib/types";
 import { cn, formatRelativeTime, statusMeta, workspaceLabel } from "../lib/utils";
-import { useAppStore } from "../store/app-store";
+import { attentionCount, useAppStore } from "../store/app-store";
 import { unsavedLossNotice, useDirtyEditors } from "../store/editor-buffers";
 import { setProjectFavorite, unregisterProject } from "../store/project-actions";
 import { deleteSession, forkSession, renameSession, setSessionArchived } from "../store/session-actions";
@@ -78,7 +78,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
-  const attention = useAppStore((s) => s.attention);
+  // Requests to answer and schedules whose target is gone.
+  const waiting = useAppStore(attentionCount);
   const diagnostics = useAppStore((s) => hasDiagnostics(s.features));
   const schedules = useAppStore((s) => hasSchedules(s.features));
 
@@ -150,10 +151,10 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     for (const s of sessions) if (!s.archived && pinnedSessions[s.key]) pinned++;
     return {
       running: runningRoots(fullForest).filter((s) => !s.archived).length,
-      attention: attention.length,
+      attention: waiting,
       pinned,
     };
-  }, [sessions, fullForest, attention.length, pinnedSessions]);
+  }, [sessions, fullForest, waiting, pinnedSessions]);
 
   const sortedProjects = useMemo(() => {
     return [...projects].sort((a, b) => {

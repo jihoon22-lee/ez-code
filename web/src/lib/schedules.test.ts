@@ -178,7 +178,14 @@ describe("the form", () => {
     expect(formProblem(newSession(), SEOUL, NOW)).toBeUndefined();
     expect(formProblem(newSession({ text: "  " }), SEOUL, NOW)).toBe("예약할 메시지 길이를 확인하세요.");
     expect(formProblem(newSession({ text: "가".repeat(16001) }), SEOUL, NOW)).toBe("예약할 메시지 길이를 확인하세요.");
-    expect(formProblem(newSession({ title: "가".repeat(241) }), SEOUL, NOW)).toBe("예약 이름을 240자 이내로 줄여 주세요.");
+    // The name becomes each new session's name, which holds 240 bytes: 80
+    // Korean syllables, 240 ASCII letters. Counted in characters, 81 to 240
+    // syllables passed here and were cut short on the Daemon.
+    const tooLong = "예약 이름이 너무 깁니다. 한글은 80자, 영문은 240자까지 쓸 수 있습니다.";
+    expect(formProblem(newSession({ title: "가".repeat(81) }), SEOUL, NOW)).toBe(tooLong);
+    expect(formProblem(newSession({ title: "a".repeat(241) }), SEOUL, NOW)).toBe(tooLong);
+    expect(formProblem(newSession({ title: "가".repeat(80) }), SEOUL, NOW)).toBeUndefined();
+    expect(formProblem(newSession({ title: "a".repeat(240) }), SEOUL, NOW)).toBeUndefined();
     expect(formProblem(newSession({ target: "session", session: "" }), SEOUL, NOW)).toBe("예약할 세션을 고르세요.");
     expect(formProblem(newSession({ model: "" }), SEOUL, NOW)).toBe("사용 가능한 모델과 Agent 모드를 다시 선택하세요.");
     expect(formProblem(newSession({ time: "25:00" }), SEOUL, NOW)).toBe("실행 시각을 확인하세요.");

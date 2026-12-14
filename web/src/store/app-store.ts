@@ -3,6 +3,8 @@ import { api, ApiError } from "../lib/api";
 import { onUnauthorized } from "../lib/auth-events";
 import { latestRequests } from "../lib/latest-request";
 import { retryingRead, transient } from "../lib/retrying-read";
+import { hasScheduleNotices } from "../lib/schedule-features";
+import { scheduleNoticesOf, type ScheduleNoticeItem } from "../lib/schedule-notices";
 import { createStreamSupervisor, type StreamView } from "../lib/stream-supervisor";
 import { editorBuffers } from "./editor-buffers";
 import { keepsSessionState, sessionRemoved, sessionsListed } from "./session-lifecycle";
@@ -110,6 +112,7 @@ type StreamListeners = {
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
   shared: Set<() => void>;
+  schedules: Set<() => void>;
   resync: Set<() => void>;
   trustAnswered: Set<(project: string) => void>;
 };
@@ -124,6 +127,7 @@ const listeners: StreamListeners = {
   workspaceChanged: new Set(),
   mcp: new Set(),
   shared: new Set(),
+  schedules: new Set(),
   resync: new Set(),
   trustAnswered: new Set(),
 };
@@ -166,6 +170,11 @@ export const streamBus = {
   onShared(fn: () => void) {
     listeners.shared.add(fn);
     return () => { listeners.shared.delete(fn); };
+  },
+  /** A schedule's target went or came back (global `schedules` event, schedule-attention-v1). */
+  onSchedules(fn: () => void) {
+    listeners.schedules.add(fn);
+    return () => { listeners.schedules.delete(fn); };
   },
   onResync(fn: () => void) {
     listeners.resync.add(fn);
@@ -218,6 +227,30 @@ async function readAttention() {
   // request a half-typed answer belongs to comes back a moment later.
 }
 
+const scheduleNoticeRequests = latestRequests();
+/** The request number of the schedule notices the page shows now. */
+let scheduleNoticesApplied = 0;
+// Like the attention list: tried again by itself while the failure is one
+// another try can get past.
+const scheduleNoticeRead = retryingRead(readScheduleNotices, {
+  again: (err) => useAppStore.getState().authState === "authenticated" && transient(err),
+});
+
+async function readScheduleNotices() {
+  // A Daemon from before schedule-attention-v1 marks nothing: not read.
+  if (!hasScheduleNotices(useAppStore.getState().features)) {
+    if (useAppStore.getState().scheduleNotices.length > 0) useAppStore.setState({ scheduleNotices: [] });
+    return;
+  }
+  // Called from the snapshot, a resync and a schedules event: an older
+  // answer that lands after a newer one was applied is dropped.
+  const request = scheduleNoticeRequests.begin();
+  const res = await api<unknown>("/api/schedules");
+  if (request < scheduleNoticesApplied) return;
+  scheduleNoticesApplied = request;
+  useAppStore.setState({ scheduleNotices: scheduleNoticesOf(res) });
+}
+
 function normalizeSession(row: Session, prev?: Session): Session {
   // The Daemon leaves these out of a row when they are false or empty
   // (`omitempty`, `omitzero`), so a row that lacks one means it no longer
@@ -264,9 +297,12 @@ interface AppState {
   sessions: Session[];
   sessionsByKey: Record<string, Session>;
   attention: AttentionItem[];
+  /** Schedules whose target is gone; they count with `attention` (see attentionCount). */
+  scheduleNotices: ScheduleNoticeItem[];
   bootstrap: () => Promise<void>;
   refreshState: () => Promise<void>;
   refreshAttention: () => Promise<void>;
+  refreshScheduleNotices: () => Promise<void>;
   applySnapshot: (snap: StateSnapshot) => void;
   upsertSession: (row: Session) => void;
   removeSessionLocal: (key: string) => void;
@@ -297,6 +333,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   sessions: [],
   sessionsByKey: {},
   attention: [],
+  scheduleNotices: [],
 
   setAuthState: (authState) => set({ authState }),
 
@@ -350,12 +387,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshAttention: () => attentionRead.run(),
 
+  refreshScheduleNotices: () => scheduleNoticeRead.run(),
+
   bootstrap: async () => {
     set({ bootstrapError: "" });
     try {
       await fetchState();
       set({ authState: "authenticated", bootstrapError: "" });
       void get().refreshAttention();
+      void get().refreshScheduleNotices();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         set({ authState: "unauthenticated", bootstrapError: "" });
@@ -652,6 +692,7 @@ function openStream() {
     if (snap && typeof snap === "object" && Array.isArray(snap.projects)) {
       useAppStore.getState().applySnapshot(snap);
       void useAppStore.getState().refreshAttention();
+      void useAppStore.getState().refreshScheduleNotices();
     } else if (snap === undefined) {
       catchUpAfterUnreadable("snapshot");
     }
@@ -670,6 +711,7 @@ function openStream() {
       void useAppStore.getState().refreshState();
     }
     void useAppStore.getState().refreshAttention();
+    void useAppStore.getState().refreshScheduleNotices();
     notifyResyncListeners();
   });
 
@@ -740,6 +782,13 @@ function openStream() {
   // Which row changed is in the frame; the rows are read whole (shared-state.ts).
   on("shared", () => emit(listeners.shared, undefined));
 
+  // The schedules whose target is gone changed: read them again, and so
+  // does an open 예약 screen.
+  on("schedules", () => {
+    void useAppStore.getState().refreshScheduleNotices();
+    emit(listeners.schedules, undefined);
+  });
+
   es.onerror = () => {
     if (activeES !== es) return;
     // A Gateway 502 closes a native EventSource for good, and native retries
@@ -773,4 +822,9 @@ export function requestStreamSnapshot(): boolean {
 export function disconnectEventStream() {
   supervisor.stop();
   subscribedKeys = [];
+}
+
+/** How many things wait for the user: requests to answer and schedules whose target is gone. */
+export function attentionCount(s: Pick<AppState, "attention" | "scheduleNotices">): number {
+  return s.attention.length + s.scheduleNotices.length;
 }

@@ -40,6 +40,7 @@ import { adoptDraftValues, applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDraf
 import { noteSharedEdit } from "../lib/shared-edits";
 import { createEmptyProviderWatch } from "./empty-providers";
 import { heldDraftChanged } from "./held-requests";
+import { withheldQueueTexts } from "./withheld-queue-texts";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
@@ -130,6 +131,11 @@ interface UIState {
   /** Session whose new-schedule dialog the schedules screen opens next ("" none). */
   scheduleFor: string;
   clearScheduleFor: () => void;
+  /** Opens the schedules screen with the edit dialog of schedule `id` (from its notice). */
+  editSchedule: (id: string) => void;
+  /** Schedule whose edit dialog the schedules screen opens next ("" none). */
+  scheduleEdit: string;
+  clearScheduleEdit: () => void;
   /**
    * Opens a session. Sub-agent sessions open inside their root's tab. A
    * session already shown in a pane is focused there, never duplicated.
@@ -344,8 +350,10 @@ export function adoptSharedPins(changes: ReadonlyMap<string, boolean>) {
 }
 
 function noteDraftChange(sessionKey: string, text: string | null) {
-  // A held first prompt's request ID is stored only while the draft is it.
+  // A held first prompt's request ID is stored only while the draft is it,
+  // and text put back after an unfollowed queue add is held back as long.
   heldDraftChanged(sessionKey, text ?? "");
+  withheldQueueTexts.draftChanged(sessionKey, text ?? "");
   noteSharedEdit("drafts", sessionKey, text === null);
   if (typeof window === "undefined") return;
   // Re-inserting keeps the edits in the order they were made.
@@ -525,6 +533,10 @@ export const useUI = create<UIState>()(
       openSchedules: (sessionKey) =>
         set({ mainView: "schedules", scheduleFor: sessionKey ?? "", mobileNavOpen: false, mobileToolsOpen: false }),
       clearScheduleFor: () => set({ scheduleFor: "" }),
+      scheduleEdit: "",
+      editSchedule: (id) =>
+        set({ mainView: "schedules", scheduleEdit: id, scheduleFor: "", attentionOpen: false, mobileNavOpen: false, mobileToolsOpen: false }),
+      clearScheduleEdit: () => set({ scheduleEdit: "" }),
 
       openSession: (key, target) =>
         set((s) => {

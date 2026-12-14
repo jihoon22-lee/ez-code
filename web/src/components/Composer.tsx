@@ -40,6 +40,7 @@ import {
   checkFailed,
   discardPending,
   getPendingPrompts,
+  nextRequestId,
   onPendingChange,
   promptParts,
   retryPrompt,
@@ -48,7 +49,7 @@ import {
   type PromptPayload,
 } from "../store/pending-prompts";
 import { readMemory, subscribeMemory, writeMemory, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
-import { queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
+import { putBackUnfollowedQueueText, queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
@@ -548,8 +549,15 @@ export function Composer({
         setReferences([]);
         // The text goes back into the composer only when it provably was not
         // stored; an add whose fate is unknown stays listed until settled.
-        const result = await addToQueue(queueDeps, session.key, queuedText, (id) =>
-          buildQueueMutation({ id, session, epoch: provider.epoch, generation, action: "add", text: queuedText }),
+        // The prompt of a failed bubble is queued under the ID its resend
+        // would take: another tab that holds it and sends it again directly
+        // reaches the same receipt, and it is delivered once.
+        const result = await addToQueue(
+          queueDeps,
+          session.key,
+          queuedText,
+          (id) => buildQueueMutation({ id, session, epoch: provider.epoch, generation, action: "add", text: queuedText }),
+          resend ? nextRequestId(session.key, restored.key) : undefined,
         );
         await refreshQueue();
         if (result.outcome === "rejected" || result.outcome === "absent") {
@@ -567,8 +575,8 @@ export function Composer({
             toast("대기열 추가 결과를 확인하지 못했습니다", "error", "연결이 돌아오면 자동으로 다시 확인합니다.");
           } else {
             // Too many unsettled adds are already kept: the text stays with
-            // the user instead of evicting an older one.
-            if (!useUI.getState().drafts[session.key]) setDraft(session.key, sentDraft);
+            // the user instead of evicting an older one, and with this device.
+            putBackUnfollowedQueueText(session.key, sentDraft);
             setReferences(pendingRefs);
             toast(
               "대기열 추가 결과를 확인하지 못했습니다",

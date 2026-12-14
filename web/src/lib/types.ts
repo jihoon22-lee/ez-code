@@ -221,6 +221,10 @@ export interface Message {
   pendingSteer?: boolean;
   pendingError?: string;
   pendingStale?: boolean;
+  /** Uncertain, and the Daemon no longer follows it: see PendingPrompt.unresolved. */
+  pendingUnresolved?: boolean;
+  /** A Native command. */
+  pendingCommand?: boolean;
   /** Client only: a live assistant message that opens a new turn. */
   turnStart?: boolean;
 }

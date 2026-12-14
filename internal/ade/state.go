@@ -196,6 +196,11 @@ func (s *State) emit(key, kind string, data any) {
 		default:
 		}
 	}
+	switch kind {
+	case "remove", "projects", "providers":
+		// A schedule's target may be gone, or back.
+		s.schedules.lookAgain()
+	}
 	if s.controls != nil {
 		switch kind {
 		case "session":

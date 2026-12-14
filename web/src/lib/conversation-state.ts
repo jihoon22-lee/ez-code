@@ -34,6 +34,14 @@ export interface PendingPrompt {
   /** Order among live-only messages and other pending prompts. */
   seq: number;
   steer: boolean;
+  /** A Native command (sent without the message ID). */
+  command?: boolean;
+  /**
+   * Uncertain, and the Daemon no longer follows it
+   * (prompt-receipt-unresolved-v1): only a later read or history can still
+   * settle it.
+   */
+  unresolved?: boolean;
 }
 
 export interface LiveMeta {
@@ -217,9 +225,10 @@ export function receiptOutcome(body: unknown): {
   error?: string;
   unseen?: boolean;
   abandoned?: boolean;
+  unresolved?: boolean;
 } {
   if (body === undefined || body === null || body === "") return { state: "accepted" };
-  const rec = typeof body === "object" ? (body as { messageID?: unknown; status?: unknown }) : {};
+  const rec = typeof body === "object" ? (body as { messageID?: unknown; status?: unknown; unresolved?: unknown }) : {};
   const messageId = typeof rec.messageID === "string" && MESSAGE_ID.test(rec.messageID) ? rec.messageID : undefined;
   // Closed as rejected when Native refused the dispatch, or answered later
   // that it does not have the message: either way Native never took it. The
@@ -229,7 +238,9 @@ export function receiptOutcome(body: unknown): {
   // Fenced by the client (POST …/abandon): the ID can never be dispatched.
   if (rec.status === "abandoned") return { state: "failed", abandoned: true, error: "요청이 취소되었습니다." };
   const state: PendingState = rec.status === "accepted" ? "accepted" : "uncertain";
-  return messageId ? { state, messageId } : { state };
+  // Uncertain, and the Daemon no longer follows it (prompt-receipt-unresolved-v1).
+  const unresolved = state === "uncertain" && rec.unresolved === true ? { unresolved: true } : {};
+  return messageId ? { state, messageId, ...unresolved } : { state, ...unresolved };
 }
 
 /**
@@ -339,6 +350,8 @@ function pendingMessage(p: PendingPrompt): Message {
     pendingSteer: p.steer || undefined,
     pendingError: p.error,
     pendingStale: p.stale || undefined,
+    pendingUnresolved: (p.state === "uncertain" && p.unresolved) || undefined,
+    pendingCommand: p.command || undefined,
   };
 }
 
