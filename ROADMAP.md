@@ -46,7 +46,7 @@ v0.9.0을 닫으며 릴리스 기록의 열린 한계를 이슈 18개([#92](http
 계획 단계에서 확인한 사실:
 
 - OpenCode의 최신 정식 릴리스는 여전히 2.5.1(2026-12-09)이라 고정 버전은 바꾸지 않는다. 같은 저장소의 다른 릴리스 계열은 읽지 않았다.
-- 열린 Dependabot PR 일곱 개의 마지막 CI(그때의 main 기준): Go 묶음, Actions 묶음, vite 8.4.2, shiki 4.6.1은 모든 검사를 통과했다. TypeScript 6.0.3과 lucide-react 1.89.0은 웹 빌드에서 실패했다. web 묶음(네 개)은 웹 빌드는 통과했으나 Native 묶음 세 개가 실패했고, 원인은 Phase 4에서 본다.
+- 열린 Dependabot PR 일곱 개의 마지막 CI(그때의 main 기준): Go 묶음, Actions 묶음, vite 8.4.2, shiki 4.6.1은 모든 검사를 통과했다. TypeScript 6.0.3과 lucide-react 1.89.0은 웹 빌드에서 실패했다. web 묶음(네 개)은 첫 실행에서 시험 단계가 모두 통과하고 Native 묶음 세 개의 화면 사본 보관 단계만 실패했다. GitHub에는 그 실행의 로그가 남지 않았고, 실패한 작업만 다시 실행하자 모두 통과하고 사본 9개가 올라갔다(run 49184152110, 두 번째 시도). 업데이트 자체가 깨뜨리는 것은 확인되지 않았다.
 
 ## v0.9.1 · 버전 확인에 쓰는 홈 폴더
 
@@ -58,3 +58,64 @@ v0.9.0을 게시한 뒤 작업을 정리하다가 이 호스트의 `/tmp`에서 
 - **전체 시험.** 로컬에서 `go test -race -tags sqlite_fts5 ./...`(3분 15초)와 `go vet`이 통과했다.
 
 한계: 2.5.1 바이너리로는 실행하지 않았다(바뀐 것은 실행 환경뿐이다). 실행 파일이 남긴 자식 프로세스가 확인이 끝난 뒤에도 그 폴더에 쓰고 있으면 지우기가 실패할 수 있다. 그때 남는 폴더는 Daemon을 실행한 사용자만 열 수 있다.
+
+## v0.9.1 · Provider 시작·응답과 검증 범위
+
+Phase 1은 세 갈래로 나눠 작업했다(Provider 수명주기, Native 이벤트와 등록, 검증 범위). 이슈 줄: #97 여섯 줄, #105의 1·7·8, #106의 1·2·3·6, #107의 1·2·3·4·7, #108의 2·4. 계획에 더한 줄(시험 스크립트의 `--version`이 `/tmp`에 Bun 라이브러리를 푸는 것)과 통과한 Dependabot 네 개도 여기서 처리했다.
+
+Provider 시작과 응답(#97):
+
+- **시작에 실패한 Provider를 다시 시작한다(#97 줄 1).** Daemon이 시작할 때 Provider의 시작이 실패하면 지금까지는 '실패'로 남았고, 사용자가 다시 시작해야 했다. 이제 예상하지 못한 종료처럼 재시작 간격(1–16초)을 두고 다시 시도한다. 10분에 5번까지다. 다시 시도하는 동안 Provider는 '재시작 중'이고 이유가 오류로 보인다. 진단 사건은 전과 같고, daemon.log에 "provider X did not start: <이유>" 줄이 더해진다. 한도에 닿으면 이유와 함께 '실패'로 남는다. 등록 자체가 잘못된 경우는 다시 시도하지 않는다(`provider_control.go`). 시험: `TestAProviderWhoseFirstStartFailsIsStartedAgain`, `TestAProviderThatNeverStartsIsLeftFailedAtTheLimit`. 고치기 전에는 "the failed first start was not followed by another attempt"로 실패했다. 실제 바이너리에서는 `recovery` 묶음의 실행 파일이 없는 경우가 재시작 다섯 번을 거쳐 약 31초 만에 '실패'가 되고, 전처럼 API로 고친다.
+- **릴리스 준비 대기는 다시 시작하는 Provider를 기다린다(#97 줄 2).** v0.9.0 기록의 두 실패는 모두 Daemon이 준비를 알린 직후 Provider 하나의 시작이 실패했고 그 Provider를 아무도 다시 시작하지 않아 65초 대기가 끝난 것이다. 이제 Daemon이 다시 시작하고, `scripts/release.py`의 준비 대기는 '재시작 중'인 Provider가 있는 동안 마지막으로 본 때부터 65초, 모두 합쳐 600초까지 기다리며 이유를 한 번씩 출력한다. `release-recover-test.py`에 대역 경우 세 가지를 더했다(고치기 전 "Candidate Daemon did not become ready: … restarting (could not start …)"). 시작이 처음에 왜 실패했는지는 여전히 남은 로그가 없어 모른다. CI의 릴리스 작업은 게시된 v0.9.0으로 롤백하는데 그 Daemon은 다시 시도하지 않으므로, 그 구간은 CI 기준이 v0.9.1이 될 때까지 전과 같다.
+- **전달 중인 프롬프트의 보류에 상한이 있다(#97 줄 3).** 보류는 전달하거나 Native가 그 세션을 마지막으로 일하는 중이라고 보인 때부터 4분 뒤에 풀린다. 답 없는 프롬프트를 아직 읽을 수 있는 180초보다 길어, 두 번째 프롬프트가 첫 턴에 합쳐지지 않는다. 풀리는 것은 '보내는 중' 표시뿐이고, 접수 기록은 '불확실'로 남아 계속 확인하며 같은 ID의 재전송은 두 번째 POST 없이 '불확실'로 답한다. 풀림은 진단 사건 `prompt.released`와 daemon.log 줄로 남는다(`prompt_receipts.go`). 시험: `TestASilentNativeHoldsTheSessionForABoundedTime`, `TestAHoldLastsWhileNativeReportsTheSessionAtWork`, `TestTheHoldOfAnUnidentifiedPromptIsBounded`.
+- **Native 프로세스는 기록된 뒤에야 서버가 된다(#97 줄 4).** Daemon은 `/proc/self/exe native-gate <서버> <인자>`를 띄워 그 프로세스를 `native-processes.json`에 적고, 그다음에 서버로 넘어가게 한다. 넘어가기 전에 Daemon이 강제 종료되면 gate는 아무것도 띄우지 않고 끝나고, 기록한 뒤라면 다음 Daemon이 기록된 프로세스를 끝낸다. 기록을 쓰지 못하면 시작을 거절한다("could not record the Native process: …"). 전에는 기록 없이 실행됐다. `native-gate`는 `main`에서 umask를 정하기 전에 처리해, 서버가 받는 환경과 umask는 전과 같다. 실행 실패는 여전히 `*os.PathError`로 돌아와 `provider.start.missing`이 그대로 맞는다. 시험: `TestADaemonKilledWhileStartingANativeLeavesNothingRunning`(시작·기록·해제 각 지점에서 종료), `TestANativeProcessThatCannotBeRecordedDoesNotStart`, `TestANativeServerThatCannotBeExecutedFailsTheStartWithTheReason`. 고치기 전 코드에서는 다음 Daemon이 시작한 뒤에도 그 Native가 남아 서버로 답했다.
+- **일이 멈춘 Daemon을 감시가 다시 시작한다(#97 줄 5).** Daemon은 자기 반복 작업의 단계를 잰다: Provider 새로 읽기(작업 경로 하나 읽기에 10분), Provider 이벤트 하나 처리(5분), 대기열 한 바퀴와 한 행(10분). 일을 기다리는 시간과 프로세스가 멈춰 있던 시간은 세지 않는다. 잠금을 읽지 않는 `GET /ipc/liveness`가 멈춘 일을 알리고, 지켜보는 쪽이 30초 넘게 보지 않았으면 그것도 알린다. 처음 멈추면 진단 사건 `daemon.stalled`와 goroutine 덤프가 daemon.log에 남는다. Daemon은 `liveness-v1`을 알린다(Gateway는 요구하지 않는다). 감시(`scripts/dev`)는 PID가 맞고 `liveness-v1`을 알리는 Daemon에만 묻고, 세 번 이어서 멈춤을 들으면 끝내고(SIGTERM 뒤 SIGKILL) 다시 시작하며, 이 재시작은 재시작 횟수 제한에 들어간다. 지금 재시작할 수 없으면 Daemon을 그대로 두고 이유를 말한다. 이전 Daemon이나 답하지 않는 Daemon은 알리기만 한다. 작업 경로를 여럿 차례로 읽는 새로 읽기가 합쳐서 한도를 넘는 오탐을 찾아, 작업 경로 하나를 읽을 때마다 시계를 다시 맞추게 고쳤다. 시험 모델 전용 `POST /ipc/test-model/stall-work`로 `recovery` 묶음이 "Daemon that answered but said its work stopped was ended and restarted by the supervisor; the Gateway kept running"을 확인한다.
+- **한가한 serve의 이벤트(#97 줄 6).** 세 고정 버전을 각각 200초 동안 지켜보니 연결할 때 `server.connected` 하나를 보내고 그 뒤로는 15초마다 `: heartbeat` 주석 줄만 보낸다. Daemon의 생존 판정은 데이터 이벤트만 세므로 한가할 때의 heartbeat가 멈춘 API를 정상으로 보이게 하지 않는다. 바꾼 것은 없다.
+
+Native 이벤트와 등록(#107, #108 줄 4):
+
+- **Provider 환경 변수(#107 줄 1).** Daemon이 주던 `OPENCODE_DISABLE_SHARE`, `OPENCODE_DISABLE_DEFAULT_PLUGINS`, `OPENCODE_DISABLE_LSP_DOWNLOAD`를 지웠다. 세 고정 바이너리 어디에도 없는 이름이다. OpenCode 1.x의 것이었고(1.19.6에서 `DISABLE_LSP_DOWNLOAD`는 언어 서버 자동 설치를 막았다), 2.x는 같은 일을 설정(`share`, `lsp`, `plugins`)으로 한다. Daemon이 쓰는 설정은 이미 `share: "disabled"`이다. 각 고정 바이너리에 들어 있는 이름을 `internal/ade/testdata/native-env.json`에 적고, `TestProviderEnvironmentNamesArePinned`가 실제 시작 경로로 띄운 Provider가 받은 환경의 `OPENCODE_` 이름이 모두 그 목록에 있는지 본다(고치기 전: 세 이름으로 실패). `contract` 묶음이 공식 바이너리에서 목록을 다시 읽고, `dual-v2`가 외부 등록 프로세스의 실제 환경을 같은 목록과 비교한다.
+- **쓰이지 않던 파일과 접두사(#107 줄 2·3·4).** `TestNativeEventReplay`는 `events-v2.json`을 이름으로 읽고(전에는 문자열을 이어 경로를 만들어 검색에 걸리지 않았다), 1.x 이벤트인 `events-v1.json`은 지웠다. 어떤 묶음도 돌리지 않던 `scripts/measure-provider-baseline.py`를 지웠다. 주의 필요 이벤트는 `permission.*`과 `form.*`만 따지고, 고정 스키마 어디에도 없는 1.x의 `question.*`은 더 다루지 않는다(`TestAttentionEventsAreTheContractedOnes`).
+- **운영 중 Native 이벤트 집계(#107 줄 7, 기능).** Daemon은 Provider마다 이벤트 종류별 개수와 처음·마지막 시각을 메모리에 센다. 이벤트에서 읽는 것은 종류뿐이다. 종류 이름은 소문자 낱말을 점으로 이은 64자 이하만 이름으로 세고, 그 밖은 `untyped`, Provider당 256종을 넘으면 `overflow`, 데이터가 JSON 객체가 아닌 프레임은 `unparsable`로 센다. Daemon이 시작할 때 비우고 Provider를 지우면 버린다. 종류마다 Daemon이 하는 일을 붙인다: 처리함(계약의 이벤트), 받기만 함(고정 스키마가 선언했거나 스트림 자체가 보내는 `server.connected`·`global.disposed`), 모르는 종류. `GET /api/diagnostics`의 `nativeEvents`에 실리고, Daemon은 `native-event-counts-v1`을 알린다(Gateway는 요구하지 않는다). 진단 화면에는 최근 문제와 저장소 사이에 'Native 이벤트' 영역이 생겼다: Provider마다 "N건 · 종류 M개", 모르는 종류 수, 전체/모르는 종류 필터, 넓은 화면의 표(종류·처리·개수·처음·마지막)와 좁은 화면의 한 줄 목록. `scripts/dev diagnose` 묶음은 이 집계의 Provider ID를 구조로 가명 처리한다(종류 이름 안의 낱말은 바꾸지 않는다). 실제 바이너리에서 고정 2.2.5·2.4.3·2.5.1이 `faults` 묶음 동안 213·238·228건, 29·31·31종을 보냈고 이름 없는 것과 모르는 종류는 없었다. 실제 바이너리로 처음 돌렸을 때 모든 Provider가 '모르는 종류' 하나(`server.connected`)를 보여 계약에 스트림 이벤트 목록을 더했다.
+- **CLI 외부 등록도 실행 파일이 바뀐 뒤 다시 확인한다(#108 줄 4, 기능).** Daemon은 `executableSHA256`을 더 읽지 않고, 시작할 때마다 지금의 파일을 그 버전의 고정 해시와 비교한다. 등록 방식과 관계없다. 제자리에서 바꾼 파일이 공식 파일이 아니면 공식 파일 전용 기능과 읽기 전용 리뷰가 꺼진 채 시작하고 카드가 이유를 보인다. `setup-dev-providers.py`는 그 키를 쓰지 않고 비교할 때도 무시한다. v0.9.0이 쓴 행으로 다시 실행해도 `providers.json`이 바이트 그대로다. 시험: `TestCLIRegistrationSurvivesAnInPlaceReplacement`(고치기 전 "registered executable hash changed"로 시작하지 못함), `contract` 묶음이 `--external` 파일을 공식 2.5.1로 바꿨다가(확인됨, 기능 켜짐) 공식이 아닌 파일로 바꾼다(확인 안 됨, 기능 꺼짐, 이유 표시).
+- **`setup-dev-providers.py`가 Daemon이 저장한 레지스트리를 읽는다.** 이 스크립트는 소문자 키(`id`, `profile`)만 읽어, Daemon이 한 번 저장한 레지스트리(`ID`, `Profile`)에서는 실행할 때마다 `KeyError`로 실패했다. 인자 없이 실행하면 아무것도 새로 하지 않고 조용히 끝났다. 두 표기를 모두 읽고, 있던 행은 그대로 쓰며, Daemon이 비워 두는 빈 값(빈 `allowEnv` 포함)은 비교에서 뺀다. `dual-v2` 묶음이 실제 Daemon에 레지스트리를 저장하게 한 뒤 같은 명령을 다시 실행해 파일이 바이트 그대로인지 본다.
+
+검증 범위(#105, #106, #108 줄 2):
+
+- **모든 묶음이 세 고정 버전에서 돈다(#105 줄 1).** 두 바이너리로만 돌던 묶음도 2.5.1을 더해 돌고, `v2`는 2.4.3, 새 `v2-251`은 2.5.1로 돈다. 고정 버전이 등록되지 않으면 묶음이 실패해, 다음 고정 버전이 조용히 빠지지 않는다. 세 버전 사이의 실제 차이는 하나였다: 답을 붙잡아 둔 동안 2.5.1의 메시지 사본에는 이미 스트리밍된 글(15자)이 있고 2.2.5·2.4.3은 비어 있다. 이력 확인이 둘 다 받는다. CI의 Native 묶음은 셋에서 네 조각(a·b·c·d)이 되었고, 필수 검사 'Go and native providers'가 행렬 전체의 결과를 읽는다.
+- **Provider마다 Native serve 하나(#108 줄 2).** `dual-v2`는 시작할 때, 세션 뒤, 재시작마다, 설정 변경(같은 프로세스)과 그 재시작 뒤, Gateway 재시작 뒤에 프로세스 목록을 Daemon이 알린 PID와 맞춰 Provider마다 serve가 하나인지 본다. `recovery`는 강제 종료마다, 멈춤 확인 뒤, Daemon 강제 종료 뒤에 본다.
+- **고정하지 않은 버전(#105 줄 7).** `scripts/native-version-proxy.py`는 2.5.1을 실행하면서 버전을 2.99.0으로 알린다. `contract` 묶음은 이 Provider의 기능이 모두 꺼지고, API를 2.5.1과 비교해 빠진 것이 없으며, 카드가 2.99.0과 '확인하지 않은 버전'과 그 설명을 보이는지 본다. `contract` 묶음의 Provider는 일곱이 되었다.
+- **스키마 비교 기준에 v0.9.0(#105 줄 8).** 게시된 v0.9.0이 만든 스키마를 `store-schema-v0.9.0.json`으로 더해, 이 트리가 v0.8.1과 v0.9.0이 선언한 것을 모두 잃지 않는지 본다.
+- **조용히 건너뛰던 단계(#106 줄 6).** Python 묶음을 모두 읽어 건너뛸 수 있던 단계를 실패하게 바꿨다. 여정·Native·예약·계약 묶음의 브라우저 단계 끄기 스위치 네 개를 지웠다. `test-stack`은 CI에서 `EZ_SKIP_WEBKIT`과 개발자의 여정 모델을 거절하고, 자기 검사가 없는 묶음 이름에 실패한다. `check-dev-providers`는 멈추거나 실패한 Provider에서 검사를 건너뛰지 않고 실패한다. 이벤트 종류 확인은 실행 중인 Provider만이 아니라 모든 Provider를 읽는다. 푸시 재시작 확인은 아무것도 확인하지 않고 있었다(어느 버전도 재시작 너머로 요청을 지키지 않는다). 버전별로 그 사실을 단언하고 정리 실패를 메모가 아닌 실패로 바꿨다. `release-recover`·`extensions`·`a2a`는 찾는 실패나 로그가 없으면 통과하지 않는다. 12월 7일 뒤로 돌지 않던 `smoke-test.py`가 `dual-v2`에서 다시 돈다.
+- **Native가 알린 세션 삭제(#106 줄 1).** 세 버전 각각의 API로 지운 세션은 Native가 404로 답할 때까지 행이 남고, Daemon의 확인이 한 번만 가는지 5초 붙잡아 본다. 아직 있는 세션에 그 버전의 실제 `session.deleted`(세 버전 모두 `data.sessionID`만 싣는다)를 다시 넣는 시험 전용 경로 `POST /ipc/test-model/native-event-replay`로, 행이 남고 세션이 목록에 돌아오는지 본다. 이 확인에서 결함을 찾았다: Native에 세션이 아직 있으면 그 세션은 다음 유휴 목록 읽기(최대 1분)까지 목록에서 빠져 있었다. 이제 그 작업 경로를 바로 다시 읽는다.
+- **응답 중 긴 한도(#106 줄 2).** 시험 전용 변수 `EZ_CODE_TEST_PROVIDER_HANG_BUSY_SECONDS`(31–600초, 시험 모델 인스턴스에서만)로 3분 한도를 줄여, 모델이 110초 멈춘 동안 프로세스가 답하면 아무것도 끝내지 않고, Provider를 모두 얼리면 응답 중인 것은 105초, 한가한 것은 65초 뒤에 끝나 그 세션이 '중단됨'이 되는 것을 실제 바이너리로 본다.
+- **도구 호출 실패의 형태(#106 줄 3).** 세 버전 모두 `session.tool.failed`가 `{sessionID, assistantMessageID, id, error:{type:"tool.execution", message}, executed:false}`를 싣고 도구 이름과 입력은 없다. 종료 코드 3으로 끝난 셸 명령은 성공한 호출이고 결과에 "Exit code: 3"(2.2.5는 "Exited with code 3")이 있다. 이 확인에서 결함을 찾았다: Daemon이 실패한 호출을 이름과 오류 없이 보였다. 이름은 호출 시작 이벤트에서, 오류는 `error.message`에서 가져온다. 정제한 fixture와 Go 시험을 더했다.
+- **시험의 임시 폴더.** `contract`와 `read-only` 묶음의 `--version` 확인이 OpenCode의 홈과 임시 폴더를 인스턴스 루트 안에 둔다. 다른 묶음은 이미 그랬다.
+
+의존성(Dependabot #81·#82·#85·#86): Go 모듈(websocket 1.8.16, x/sys 0.51.0, tailscale 1.106.4), 워크플로 액션(checkout 7.0.1, setup-go 7.1.0, setup-node 7.2.0, upload-artifact 7.0.2, download-artifact 8.0.2), Shiki 4.6.1, Vite 8.4.2. 릴리스 묶음은 파일 202개 18.01 MB에서 207개 18.07 MB가 되었다(Rolldown이 조각을 나누는 방식이 바뀌었다). 웹 라이선스 목록에서 `@radix-ui/react-arrow`와 `detect-node-es`가 빠지고 `@shikijs/primitive`가 더해졌다.
+
+기록: v0.9.0의 절을 `docs/roadmap/v0.9.0.md`로 옮겼다(본문은 그대로). README의 v0.9.0 링크도 그 파일을 가리킨다.
+
+검증:
+
+- 합친 트리(세 갈래를 병합하고 계약 묶음의 Provider 수를 맞춘 `9b7e139`): `gofmt -l internal cmd` 출력 없음, `go vet`(`sqlite_fts5`, 태그 없음, `sqlite_fts5 lockcheck`) 종료 코드 0, `go test -race -tags sqlite_fts5 ./...`(internal/ade 185초)와 `go test -tags "sqlite_fts5 lockcheck" ./internal/ade`(153초) 통과. 웹 `pnpm lint` 오류 0·경고 14, Vitest 109개 파일 1,226개 시험 통과, `pnpm build` 통과, `ruff check scripts` 통과. 실제 바이너리 묶음 `contract`와 `dual-v2`가 통과했다(`EZ_SKIP_WEBKIT=1`). `contract`는 처음 두 번 병합 때문에 실패했다: 두 갈래가 각각 Provider 하나를 더해 브라우저 단계의 "OpenCode 6/6 실행 중"과 계약 확인의 행 수(공식 외 4개)가 맞지 않았다. 7/7과 5개로 고친 뒤 "no uncontracted request on 8 Providers"와 "native contract: passed".
+- `dual-v2`의 이벤트 집계: 2.4.3 253건·31종, 2.2.5 245건·29종, 2.5.1 236건·31종을 Daemon이 모두 셌고(이름 없음 0, 읽지 못함 0) 모르는 종류가 없다. Daemon이 저장한 레지스트리에 같은 등록 명령을 다시 실행해도 파일이 바이트 그대로였다.
+- 갈래별(병합 전, 각 갈래의 마지막 커밋): 수명주기 갈래는 `recovery`, `faults`, `release-smoke --providers dual-v2`(설치·업데이트·롤백·강제 종료 복구)와 Go 세 가지(race, 태그 없음, `lockcheck`)가 통과했다. 이벤트·등록 갈래는 `contract`(단계 8 포함), `faults`, `trust`, `dual-v2`, `native`, `diagnose-test.py`, staticcheck 2026.2.2가 통과했다. 검증 범위 갈래는 22개 묶음 모두를 2.2.5·2.4.3·2.5.1에서 무거운 시험 칸 하나씩 돌려 통과했고(WebKit은 로컬에서 빼고 CI에서), actionlint와 묶음 조각 검사(22개 묶음, 4조각)가 통과했다.
+- 새 시험과 고친 결함은 고치기 전 코드나 고친 것을 되돌린 임시 사본에서 실패하는 것을 확인했다(위 각 항목의 실패 문장). 엄격해진 감사 단언 일부는 예외다(한계).
+- CI의 네 조각 예상 시간(로컬 시간 기준): a 18–19분(WebKit 포함), b 약 14분, c 약 17분, d 약 15분. main의 세 조각은 17·17·20분이었다.
+
+결정:
+
+- **운영자 설정의 `share`와 `lsp`는 건드리지 않는다.** 지운 환경 변수의 일은 2.x에서 설정이 한다. Daemon이 쓰는 설정은 공유를 끄고, 운영자가 자기 설정을 쓰는 외부 등록은 그 설정을 따른다. `lsp: false`는 쓰지 않는다(2.x 고정 바이너리에 언어 서버 자동 설치 문자열이 없다).
+- **Native 프로세스를 기록하지 못하면 시작하지 않는다.** 기록 없이 띄운 프로세스는 Daemon이 강제 종료되면 끝낼 수 없게 남는다.
+- **보류 상한은 4분.** 답 없는 프롬프트를 읽을 수 있는 180초보다 길게 두어, 같은 세션의 다음 프롬프트가 앞 턴에 합쳐지지 않게 했다.
+- **CLI 외부 등록은 등록할 때의 해시를 기억하지 않는다.** 시작할 때마다 파일을 고정 해시와 비교하므로 제자리 교체 뒤 다시 등록할 필요가 없다.
+
+한계:
+
+- **릴리스 준비 대기 실패의 처음 원인은 모른다.** 이번 수정은 실패한 시작을 다시 시도하고 그 동안 기다리는 것이다. CI의 릴리스 작업이 롤백하는 게시된 v0.9.0은 다시 시도하지 않으므로, 그 구간에서는 같은 실패가 다시 나올 수 있다. 나오면 v0.9.0이 출력하는 Provider별 이유와 로그를 남긴다.
+- **멈춤 감지는 세 반복 작업만 본다.** 다른 요청 처리기에서 멈춘 것은 감지하지 않는다. 상태 잠금을 쥔 채 멈춘 것은 이전부터 있던 잠금 감시가 본다.
+- **진단 묶음의 이벤트 종류 이름은 Provider가 보낸 그대로다.** 이름 모양은 확인하지만, 모양이 맞는 이름 안에 계정 같은 낱말이 들어오면 묶음에 남는다.
+- **v0.9.0으로 롤백하면 제자리 교체한 CLI 외부 등록은 다시 등록해야 한다.** v0.9.0이 쓴 행의 해시는 Daemon이 `providers.json`을 다시 쓸 때(Provider 추가·수정·삭제)까지 남고, v0.9.0은 그 해시로 시작을 거절한다.
+- **더 엄격해진 감사 단언 일부는 실패하는 것을 보이지 못했다.** 예를 들어 푸시 재시작 표는 재시작 너머로 요청을 지키는 Native가 있어야 반대 경우를 만든다.
+- **강제 종료된 Daemon은 `/tmp/ez-surface-*`를 남긴다.** Surface 중개자의 소켓 폴더다. Phase 6에서 고친다.
