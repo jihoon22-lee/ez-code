@@ -862,7 +862,7 @@ func earlierRegistry(t *testing.T, root string, trusted map[string]bool) map[str
 	}
 	defer reg.db.Close()
 	dirs := map[string]string{}
-	for _, stmt := range []string{"DROP TABLE IF EXISTS config_trust_carried", "DROP TABLE IF EXISTS config_trust_carriers", "DROP TABLE IF EXISTS config_trust_carry"} {
+	for _, stmt := range []string{"DROP TABLE IF EXISTS config_trust_carried", "DROP TABLE IF EXISTS config_trust_carriers"} {
 		if _, err = reg.db.Exec(stmt); err != nil {
 			t.Fatal(err)
 		}
@@ -934,12 +934,15 @@ func TestTrustFromBeforeThisReleaseIsMarkedCarried(t *testing.T) {
 }
 
 // A trust that came over from before the question covers the Providers that
-// read the Project's config then: the ones that read project config when
-// this release first started. Any other Provider, and one whose project
-// config was switched off and on again since, is asked about first.
+// read the Project's config then: the ones providers.json lists as reading
+// project config when this release first opens the registry. Any other
+// Provider, and one whose project config was switched off and on again
+// since, is asked about first.
 func TestCarriedTrustHoldsForAProviderThatDidNotReadTheConfig(t *testing.T) {
 	root := t.TempDir()
 	dirs := earlierRegistry(t, root, map[string]bool{"old": true})
+	disabled := false
+	writeProvidersAt(t, root, Config{ID: "reads", Protocol: "v2"}, Config{ID: "plain", Protocol: "v2", EnableProjectConfig: &disabled})
 	f := newTrustFixtureOn(t, root)
 	ctx := context.Background()
 	f.s.mu.Lock()

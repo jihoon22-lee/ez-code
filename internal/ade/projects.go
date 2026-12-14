@@ -209,7 +209,7 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		return nil, nil, err
 	}
 	// Additive and outside migrate: user_version stays where v0.7.1 reads it.
-	if err = applyStoreSchema(db); err != nil {
+	if err = applyStoreSchema(db, filepath.Join(root, "providers.json")); err != nil {
 		db.Close()
 		return nil, nil, err
 	}
