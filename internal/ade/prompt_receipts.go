@@ -756,7 +756,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 	if err := s.ensureProjectScope(ctx, p, row, nil); err != nil {
 		return rec, err
 	}
-	body, command, err := p.nativeInput(ctx, opt)
+	body, command, err := s.nativeInput(ctx, p, row, opt)
 	if err != nil {
 		return rec, err
 	}

@@ -397,6 +397,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	mux.HandleFunc("GET /api/search", s.search)
 	s.attentionRoutes(mux, ctx)
 	s.boundaryRoutes(mux)
+	s.transferRoutes(mux)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
 	mux.HandleFunc("GET /ipc/native-contract", s.nativeContractStatus)
@@ -939,6 +940,9 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
 			if errors.Is(err, errProjectScopeUnverified) {
 				refuseWithCode(w, codeProjectScopeUnverified, errProjectScopeUnverified.Error(), http.StatusConflict)
+				return
+			}
+			if refuseBoundary(w, err) {
 				return
 			}
 			if errors.Is(err, errReadOnlyReview) {

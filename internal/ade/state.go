@@ -69,6 +69,9 @@ type State struct {
 	// projectScope is what the Daemon knows of the Project boundary rules of
 	// its sessions (see project_scope.go). It has its own lock, taken last.
 	projectScope *projectScopeState
+	// transfers are the approvals of references from another Project
+	// (boundary_transfers.go). It has its own lock, taken last.
+	transfers transferStore
 
 	// Queue item ID -> when its session's model or agent was first seen
 	// missing from the catalog (see drainQueueItem).

@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -32,6 +33,11 @@ type scopeNative struct {
 	// decisions answered, as "<request> <decision>".
 	requests []obj
 	replies  []string
+	// bodies are the prompts sent; messages what GET .../message lists,
+	// newest first; forkTo moves a fork to another folder.
+	bodies   []obj
+	messages map[string][]obj
+	forkTo   string
 }
 
 func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +111,14 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case len(parts) == 3 && parts[2] == "message" && r.Method == http.MethodGet:
+		listed := []any{}
+		for _, message := range n.messages[parts[1]] {
+			listed = append(listed, copyOf(message))
+		}
+		reply(listed)
 	case len(parts) == 3 && parts[2] == "prompt" && r.Method == http.MethodPost:
+		n.bodies = append(n.bodies, copyOf(body).(obj))
 		n.prompts++
 		reply(obj{"id": body["id"], "sessionID": parts[1], "type": "user"})
 	case len(parts) == 3 && parts[2] == "compact" && r.Method == http.MethodPost:
@@ -118,6 +131,9 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[2] == "fork" && r.Method == http.MethodPost:
 		id := fmt.Sprintf("ses_fork%d", len(n.sessions)+1)
 		fork := obj{"id": id, "title": m["title"], "location": m["location"], "permissions": copyOf(m["permissions"])}
+		if n.forkTo != "" {
+			fork["location"] = obj{"directory": n.forkTo}
+		}
 		n.sessions[id] = fork
 		reply(copyOf(fork))
 	default:
@@ -215,6 +231,7 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	f.mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(context.Background(), s.sessionLookup))
 	s.attentionRoutes(f.mux, context.Background())
 	s.boundaryRoutes(f.mux)
+	s.transferRoutes(f.mux)
 	f.mux.HandleFunc("POST /api/sessions", s.createSessionRoute(context.Background()))
 	s.sessionControlRoutes(context.Background(), f.mux, s.sessionLookup)
 	s.managementRoutes(f.mux, s.sessionLookup)
@@ -901,4 +918,197 @@ func TestASessionHoldsAtMostSixtyFourGrants(t *testing.T) {
 	if w := f.answer(entry, "once"); w.Code != http.StatusNoContent {
 		t.Fatalf("once: %d %s", w.Code, w.Body)
 	}
+}
+
+func (f *scopeFixture) lastPrompt() obj {
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	if len(f.native.bodies) == 0 {
+		return nil
+	}
+	return f.native.bodies[len(f.native.bodies)-1]
+}
+
+// referencePrompt sends a prompt with one composer reference.
+func (f *scopeFixture) referencePrompt(ref obj, grants ...string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	f.s.mu.Lock()
+	delete(f.s.submitting, f.row.Key)
+	f.s.mu.Unlock()
+	native := obj{"references": []obj{ref}}
+	if grants != nil {
+		native["grants"] = grants
+	}
+	return f.prompt(obj{"text": "이 내용을 참고해", "requestId": token()[:32], "project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "native": native})
+}
+
+// attached is the text of the files the last prompt carried, by name.
+func (f *scopeFixture) attached() map[string]string {
+	out := map[string]string{}
+	for _, file := range rows(f.lastPrompt()["files"]) {
+		uri := str(object(file)["uri"])
+		_, data, _ := strings.Cut(uri, "base64,")
+		raw, _ := base64.StdEncoding.DecodeString(data)
+		out[str(object(file)["name"])] = string(raw)
+	}
+	return out
+}
+
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFileOfAnotherWorkspaceOfTheSameProjectIsTakenWithoutAsking(t *testing.T) {
+	f := newScopeFixture(t)
+	writeFile(t, f.w2, "notes.md", "worktree notes")
+	if w := f.referencePrompt(obj{"kind": "file", "value": "notes.md", "workspace": "w2"}); w.Code != http.StatusAccepted {
+		t.Fatalf("prompt: %d %s", w.Code, w.Body)
+	}
+	if got := f.attached()["notes.md"]; got != "worktree notes" {
+		t.Fatalf("attached %v", f.attached())
+	}
+}
+
+func TestAFileOfAnotherProjectIsSentOnlyWithTheUsersApproval(t *testing.T) {
+	f := newScopeFixture(t)
+	writeFile(t, f.b1, "secret.txt", "B's secret")
+	ref := obj{"kind": "file", "value": "secret.txt", "workspace": "b1"}
+	w := f.referencePrompt(ref)
+	refusedWith(t, w, http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
+	id := w.Header().Get("Ez-Approval")
+	if prompts, _ := f.native.sent(); id == "" || prompts != 0 || f.receipts() != 0 {
+		t.Fatalf("approval %q, prompts %d, receipts %d", id, prompts, f.receipts())
+	}
+	// The card reads it, and the same reference asks with the same approval.
+	r := httptest.NewRecorder()
+	f.mux.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/api/sessions/"+f.row.Key+"/boundary/"+id, nil))
+	var item transferApproval
+	if err := json.Unmarshal(r.Body.Bytes(), &item); err != nil || item.TargetName != "B" || item.Status != "pending" || item.Value != "secret.txt" {
+		t.Fatalf("approval %s", r.Body)
+	}
+	if again := f.referencePrompt(ref); again.Header().Get("Ez-Approval") != id {
+		t.Fatalf("a second refusal opened another approval: %s", again.Header().Get("Ez-Approval"))
+	}
+	// A grant that was not given is not taken.
+	refusedWith(t, f.referencePrompt(ref, id), http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
+	if w := f.post("/api/sessions/"+f.row.Key+"/boundary/"+id, obj{"action": "once"}); w.Code != 200 {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+	if w := f.referencePrompt(ref, id); w.Code != http.StatusAccepted {
+		t.Fatalf("with the approval: %d %s", w.Code, w.Body)
+	}
+	if got := f.attached()["secret.txt"]; got != "B's secret" {
+		t.Fatalf("attached %v", f.attached())
+	}
+	// Once: the next prompt with the same reference asks again.
+	refusedWith(t, f.referencePrompt(ref, id), http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
+	// A rejected approval is no grant either.
+	next := f.referencePrompt(ref).Header().Get("Ez-Approval")
+	if w := f.post("/api/sessions/"+f.row.Key+"/boundary/"+next, obj{"action": "reject"}); w.Code != 200 {
+		t.Fatalf("reject: %d %s", w.Code, w.Body)
+	}
+	refusedWith(t, f.referencePrompt(ref, next), http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
+	if prompts, _ := f.native.sent(); prompts != 1 {
+		t.Fatalf("prompts sent %d", prompts)
+	}
+	// Another session of the same Workspace can neither read nor answer it.
+	other := f.row
+	other.Key, other.Native = "one~ses_other", "ses_other"
+	f.s.mu.Lock()
+	f.s.sessions[other.Key] = other
+	f.s.mu.Unlock()
+	f.native.put("ses_other", obj{"id": "ses_other", "location": obj{"directory": f.w1}})
+	pending := f.referencePrompt(ref).Header().Get("Ez-Approval")
+	if w := f.post("/api/sessions/"+other.Key+"/boundary/"+pending, obj{"action": "once"}); w.Code != http.StatusConflict {
+		t.Fatalf("another session answered: %d %s", w.Code, w.Body)
+	}
+	r = httptest.NewRecorder()
+	f.mux.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/api/sessions/"+other.Key+"/boundary/"+pending, nil))
+	if r.Code != http.StatusNotFound {
+		t.Fatalf("another session read it: %d %s", r.Code, r.Body)
+	}
+	// Nor send with it once it is approved.
+	if w := f.post("/api/sessions/"+f.row.Key+"/boundary/"+pending, obj{"action": "once"}); w.Code != 200 {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+	w = f.post("/api/sessions/"+other.Key+"/prompt", obj{"text": "이 내용을 참고해", "requestId": token()[:32], "project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation,
+		"native": obj{"references": []obj{ref}, "grants": []string{pending}}})
+	refusedWith(t, w, http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
+	if prompts, _ := f.native.sent(); prompts != 1 {
+		t.Fatalf("prompts sent %d", prompts)
+	}
+}
+
+func TestASessionResultIsSentFromTheSameProjectAndFromAnotherOnlyWithApproval(t *testing.T) {
+	f := newScopeFixture(t)
+	f.s.mu.Lock()
+	f.s.sessions["one~ses_b"] = Session{Key: "one~ses_b", Native: "ses_b", Provider: "one", Project: "b", Workspace: "b1", Title: "B 분석"}
+	f.s.sessions["one~ses_a2"] = Session{Key: "one~ses_a2", Native: "ses_a2", Provider: "one", Project: "a", Workspace: "w2", Title: "A 정리"}
+	f.s.mu.Unlock()
+	f.native.put("ses_b", obj{"id": "ses_b", "location": obj{"directory": f.b1}})
+	f.native.put("ses_a2", obj{"id": "ses_a2", "location": obj{"directory": f.w2}})
+	f.native.mu.Lock()
+	f.native.messages = map[string][]obj{
+		"ses_b":  {{"id": "msg_3", "type": "user", "text": "고마워"}, {"id": "msg_2", "type": "assistant", "text": "B의 결론"}, {"id": "msg_1", "type": "user", "text": "분석해"}},
+		"ses_a2": {{"id": "msg_2", "type": "assistant", "text": "A의 결론"}},
+	}
+	f.native.mu.Unlock()
+	if w := f.referencePrompt(obj{"kind": "session", "value": "one~ses_a2", "workspace": "w2"}); w.Code != http.StatusAccepted {
+		t.Fatalf("a result of the same Project: %d %s", w.Code, w.Body)
+	}
+	if got := f.attached()["세션 결과 - A 정리.md"]; got != "A의 결론" {
+		t.Fatalf("attached %v", f.attached())
+	}
+	ref := obj{"kind": "session", "value": "one~ses_b", "workspace": "b1"}
+	w := f.referencePrompt(ref)
+	refusedWith(t, w, http.StatusConflict, errProjectBoundary.Error(), codeProjectBoundary)
+	id := w.Header().Get("Ez-Approval")
+	if w := f.post("/api/sessions/"+f.row.Key+"/boundary/"+id, obj{"action": "once"}); w.Code != 200 {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+	if w := f.referencePrompt(ref, id); w.Code != http.StatusAccepted {
+		t.Fatalf("with the approval: %d %s", w.Code, w.Body)
+	}
+	if got := f.attached()["세션 결과 - B 분석.md"]; got != "B의 결론" {
+		t.Fatalf("attached %v", f.attached())
+	}
+	// A reference whose workspace is not the session's is refused.
+	if w := f.referencePrompt(obj{"kind": "session", "value": "one~ses_b", "workspace": "w2"}); w.Code != http.StatusBadRequest {
+		t.Fatalf("a mismatched result reference: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestTheRefusalsThatKeepASessionInItsWorkspaceHold(t *testing.T) {
+	t.Run("a review of a session of another Workspace", func(t *testing.T) {
+		f := newScopeFixture(t)
+		w := f.post("/api/sessions", obj{"provider": "one", "project": "a", "workspace": "w2", "model": "a/b", "agent": "build", "reviewSource": f.row.Key})
+		if w.Code != http.StatusConflict || w.Body.String() != "원본 리뷰 세션의 작업 경로가 다릅니다.\n" || f.native.count("POST /api/session") != 0 {
+			t.Fatalf("%d %s, creates %d", w.Code, w.Body, f.native.count("POST /api/session"))
+		}
+	})
+	t.Run("an import that pairs a session with another folder", func(t *testing.T) {
+		f := newScopeFixture(t)
+		if _, err := f.p.importSession(context.Background(), "ses_1", f.b1); err == nil {
+			t.Fatal("a session of A was imported as one of B")
+		}
+		if row, err := f.p.importSession(context.Background(), "ses_1", f.w1); err != nil || row["id"] != "ses_1" {
+			t.Fatalf("the session's own folder: %v %v", row, err)
+		}
+	})
+	t.Run("a fork that Native places in another folder", func(t *testing.T) {
+		f := newScopeFixture(t)
+		f.native.mu.Lock()
+		f.native.forkTo = f.b1
+		f.native.mu.Unlock()
+		w := f.post("/api/sessions/"+f.row.Key+"/manage", obj{"project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "action": "fork"})
+		f.s.mu.Lock()
+		count := len(f.s.sessions)
+		f.s.mu.Unlock()
+		if w.Code != http.StatusBadGateway || count != 1 {
+			t.Fatalf("%d %s, sessions %d", w.Code, w.Body, count)
+		}
+	})
 }
