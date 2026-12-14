@@ -129,7 +129,9 @@ test("a repository's own config waits for the user's answer, and the answer is g
   expect(await trusted(page, base, later.name)).toBe(true);
   await shot(page, "desktop-trusted.png");
 
-  // The settings say so, and say how trust ends.
+  // The settings say so, and say how trust ends. The harness registered
+  // more Projects than the sidebar draws at once: it is narrowed to this one.
+  await page.getByRole("textbox", { name: "프로젝트 및 세션 필터" }).fill(later.name);
   await page.getByRole("button", { name: `${later.name} 설정`, exact: true }).click();
   const settings = page.getByRole("dialog");
   await expect(settings.locator('[data-project-trust="trusted"]')).toBeVisible();
