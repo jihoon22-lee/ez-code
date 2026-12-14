@@ -68,6 +68,11 @@ async function expectEventCounts(page: Page, expected: Harness) {
   return native;
 }
 
+/** A section taller than the screen, scrolled so that its title and filter are at the top of the shot. */
+async function showFromTop(section: Locator) {
+  await section.evaluate((element) => element.scrollIntoView({ block: "start" }));
+}
+
 async function expectAbsent(page: Page, texts: string[]) {
   const content = await page.content();
   // By index: the strings themselves are sentinels that must not reach a log either.
@@ -118,7 +123,7 @@ test("진단: 최근 문제에 주입한 장애가 이유와 함께 보이고, �
   await native.getByRole("radio", { name: "모르는 종류", exact: true }).click();
   await expect(native.getByText(expected.nativeEvents[0].type, { exact: true })).toHaveCount(0);
   await native.getByRole("radio", { name: "전체", exact: true }).click();
-  await native.scrollIntoViewIfNeeded();
+  await showFromTop(native);
   await shot(page, "diagnostics-native-events-desktop");
 
   const form = exportForm(page);
@@ -260,7 +265,7 @@ test("진단: 모바일 390×844에서 한 열로 보인다", async ({ browser }
   expect(overflow.page).toBeLessThanOrEqual(0);
   expect(overflow.pane).toBeLessThanOrEqual(0);
   await shot(page, "diagnostics-mobile");
-  await native.scrollIntoViewIfNeeded();
+  await showFromTop(native);
   await shot(page, "diagnostics-native-events-mobile");
 
   // The store section, with the backup the desktop test made: one column, and
