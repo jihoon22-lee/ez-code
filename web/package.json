@@ -37,7 +37,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-resizable-panels": "4.27.0",
-    "shiki": "^3.4.0",
+    "shiki": "^4.6.1",
     "zustand": "^5.0.0"
   },
   "devDependencies": {
