@@ -259,8 +259,8 @@ jobs:
       - name: Fetch the published release that operators upgrade from
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS_RELEASE: v0.8.1
-          PREVIOUS_SHA256: aafbc45de6ef884c9653313d1a77f7e0eb67484ef0443527789c74a63bea64d7
+          PREVIOUS_RELEASE: v0.9.0
+          PREVIOUS_SHA256: 1e80ff104aa652004450b3a26ca4d62bb2423856bda0de8f51b5d9bd57a80216
         run: |
           previous="$RUNNER_TEMP/previous-release"
           mkdir "$previous"
