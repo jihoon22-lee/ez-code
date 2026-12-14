@@ -316,7 +316,10 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		var in struct {
 			Number int `json:"number"`
 		}
-		if !input(w, r, &in) || in.Number <= 0 {
+		if !input(w, r, &in) {
+			return
+		}
+		if in.Number <= 0 {
 			http.Error(w, "유효한 PR 번호를 지정하세요.", http.StatusBadRequest)
 			return
 		}

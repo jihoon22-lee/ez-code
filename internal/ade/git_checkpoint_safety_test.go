@@ -838,6 +838,23 @@ func TestPullRequestCheckoutIsRefusedWhereOnlyTheRepositoryDefinesAUsedFilter(t 
 	}
 }
 
+// A checkout request that is not well formed gets one answer: the reason
+// its body was refused, with nothing written after it.
+func TestAMalformedPullRequestCheckoutIsAnsweredOnce(t *testing.T) {
+	f, _ := remoteWithFilters(t)
+	for _, c := range []struct{ body, want string }{
+		{`{"number":`, "요청 형식을 확인하세요.\n"},
+		{`{"number":7,"head":"x"}`, "요청 형식을 확인하세요.\n"},
+		{`{"number":0}`, "유효한 PR 번호를 지정하세요.\n"},
+	} {
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/checkout", strings.NewReader(c.body)))
+		if w.Code != http.StatusBadRequest || w.Body.String() != c.want {
+			t.Fatalf("checkout with %s = %d %q, want 400 %q", c.body, w.Code, w.Body, c.want)
+		}
+	}
+}
+
 // Git 2.54 and later run a pre-push hook the configuration names. A push
 // from here runs none, so it is refused as with a hook in the hooks
 // directory; a name that is switched off or has lost its events is no hook.
