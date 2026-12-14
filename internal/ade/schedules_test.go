@@ -1747,3 +1747,32 @@ func TestScheduleKeepsAnOpenedSessionThatWasUsedMeanwhile(t *testing.T) {
 		t.Fatalf("a session with a message was removed: deleted %v", got)
 	}
 }
+
+// A step reads the due rows before it starts their runs; a run of the same
+// schedule that ended in between has moved it on. The row the step read is
+// not run again: no second session is opened for a due time that failed, and
+// the failure is noted once.
+func TestScheduleRunStartedFromAnOlderRowDoesNotRunAgain(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	f.native.mu.Lock()
+	f.createStatus = http.StatusInternalServerError
+	f.native.mu.Unlock()
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.step(t)
+	if got := f.row(t, sc.ID); got.LastStatus != "failed" || got.Next == sc.Next {
+		t.Fatalf("the first run %+v", got)
+	}
+	f.native.mu.Lock()
+	f.createStatus = 0
+	f.native.mu.Unlock()
+	// What a step that read the row before that run ended would start.
+	f.c.start(t.Context(), sc, f.now())
+	f.c.settleRuns()
+	if n, deleted := len(f.opened()), f.deletedSessions(); n != 0 || len(deleted) != 0 {
+		t.Fatalf("the older row opened %d sessions, deleted %v", n, deleted)
+	}
+	if events := f.events("schedule.failed"); len(events) != 1 {
+		t.Fatalf("failed events %+v", events)
+	}
+}

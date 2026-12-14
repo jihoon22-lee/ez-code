@@ -224,7 +224,13 @@ func (c *scheduler) start(ctx context.Context, sc schedule, now time.Time) {
 	c.runs.Add(1)
 	go func() {
 		defer c.runs.Done()
-		done := c.fire(ctx, sc, now)
+		// The row step read can be older than a run of the schedule that
+		// ended since (and moved it on): it runs only if it is still due
+		// at the same time, as it is now.
+		done := true
+		if fresh, err := c.get(ctx, sc.ID); err == nil && fresh.Enabled && fresh.Next == sc.Next {
+			done = c.fire(ctx, fresh, now)
+		}
 		c.runMu.Lock()
 		delete(c.running, sc.ID)
 		c.runMu.Unlock()
