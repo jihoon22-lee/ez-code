@@ -19,7 +19,8 @@ import (
 // scopeNative is a Native double that keeps each session's rules and
 // metadata the way 2.2.5, 2.4.3 and 2.5.1 were seen to: POST /api/session
 // keeps the ones it is sent, PATCH replaces each list whole, and a fork
-// copies the rules but not the metadata.
+// copies the rules (and, with forkMetadata, as those versions do, the
+// metadata).
 type scopeNative struct {
 	mu       sync.Mutex
 	sessions map[string]obj
@@ -38,6 +39,9 @@ type scopeNative struct {
 	bodies   []obj
 	messages map[string][]obj
 	forkTo   string
+	// forkMetadata makes a fork copy the source's metadata too, its marker
+	// with it, as the pinned versions do (scripts/project-scope-test.py).
+	forkMetadata bool
 	// saved are OpenCode's saved grants, listed at every location; deleted
 	// the IDs removed.
 	saved   []obj
@@ -149,6 +153,9 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[2] == "fork" && r.Method == http.MethodPost:
 		id := fmt.Sprintf("ses_fork%d", len(n.sessions)+1)
 		fork := obj{"id": id, "title": m["title"], "location": m["location"], "permissions": copyOf(m["permissions"])}
+		if n.forkMetadata {
+			fork["metadata"] = copyOf(m["metadata"])
+		}
 		if n.forkTo != "" {
 			fork["location"] = obj{"directory": n.forkTo}
 		}
@@ -572,26 +579,34 @@ func TestAScheduledRunWhoseRulesCannotBeVerifiedIsRecordedAndTheScheduleGoesOn(t
 }
 
 func TestAForkGetsTheRulesOfItsOwnAndNotTheGrantsOfItsSource(t *testing.T) {
-	f := newScopeFixture(t)
-	user := obj{"action": "bash", "resource": "rm *", "effect": "deny"}
-	// The source holds its block with a grant to B, as "이 세션에서 허용" left it.
-	f.s.projectScope.grants[f.row.Key] = []boundaryGrant{{ID: "g1", Pattern: f.b1 + "/*"}}
-	source := f.block("a", f.b1+"/*")
-	f.native.put("ses_1", obj{"id": "ses_1", "title": "작업", "location": obj{"directory": f.w1},
-		"permissions": append([]any{user}, source...), "metadata": obj{"ezCodeScope": markerOf(scopeViewOf(source)).native()}})
-	w := f.post("/api/sessions/"+f.row.Key+"/manage", obj{"project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "action": "fork"})
-	if w.Code != 200 {
-		t.Fatalf("fork: %d %s", w.Code, w.Body)
-	}
-	var out struct{ Key string }
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	_, id, _ := strings.Cut(out.Key, "~")
-	fork := f.native.session(id)
-	if got, want := ruleList(fork["permissions"]), ruleList(append([]any{user}, f.block("a")...)); got != want {
-		t.Fatalf("the fork's rules:\n got %s\nwant %s", got, want)
-	}
-	if _, ok := scopeMarkerOf(fork["metadata"]); !ok {
-		t.Fatalf("the fork has no marker: %v", fork["metadata"])
+	// Native copies the rules into a fork, and the pinned versions the
+	// metadata, the source's marker with it, too; a Native that does not
+	// is checked as well.
+	for _, copies := range []bool{false, true} {
+		t.Run(fmt.Sprintf("metadata copied %v", copies), func(t *testing.T) {
+			f := newScopeFixture(t)
+			f.native.forkMetadata = copies
+			user := obj{"action": "bash", "resource": "rm *", "effect": "deny"}
+			// The source holds its block with a grant to B, as "이 세션에서 허용" left it.
+			f.s.projectScope.grants[f.row.Key] = []boundaryGrant{{ID: "g1", Pattern: f.b1 + "/*"}}
+			source := f.block("a", f.b1+"/*")
+			f.native.put("ses_1", obj{"id": "ses_1", "title": "작업", "location": obj{"directory": f.w1},
+				"permissions": append([]any{user}, source...), "metadata": obj{"ezCodeScope": markerOf(scopeViewOf(source)).native()}})
+			w := f.post("/api/sessions/"+f.row.Key+"/manage", obj{"project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "action": "fork"})
+			if w.Code != 200 {
+				t.Fatalf("fork: %d %s", w.Code, w.Body)
+			}
+			var out struct{ Key string }
+			_ = json.Unmarshal(w.Body.Bytes(), &out)
+			_, id, _ := strings.Cut(out.Key, "~")
+			fork := f.native.session(id)
+			if got, want := ruleList(fork["permissions"]), ruleList(append([]any{user}, f.block("a")...)); got != want {
+				t.Fatalf("the fork's rules:\n got %s\nwant %s", got, want)
+			}
+			if marker, ok := scopeMarkerOf(fork["metadata"]); !ok || marker != markerOf(scopeViewOf(f.block("a"))) {
+				t.Fatalf("the fork's marker: %v", fork["metadata"])
+			}
+		})
 	}
 }
 
