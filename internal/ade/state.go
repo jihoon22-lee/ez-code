@@ -1011,6 +1011,15 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 		workers.Go(func() { s.recoverExecutions(ctx, p) })
 	}
 	ch := make(chan obj, 256)
+	// With the test model, the harness can replay an event into this loop.
+	defer nativeFaults.Load().follow(p.ID, func(e obj) bool {
+		select {
+		case ch <- e:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	})()
 	workers.Go(func() {
 		for ctx.Err() == nil {
 			s.nativeEventTest.subscribe(ctx, p, func() {

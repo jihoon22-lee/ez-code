@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
-"""Follow one session per native server from its first prompt to its permanent removal."""
+"""Follow one session per native server from its first prompt to its permanent removal.
+
+Then, on each server, a session deleted through the Native API (the Daemon
+takes its rows only once the Native answers 404 for it) and that server's
+own session.deleted replayed for a session it still has (the rows stay and
+the session comes back).
+"""
 
 import contextlib
+import importlib.util
 import json
 import os
+import re
 import sqlite3
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -17,6 +26,10 @@ REPLY = "완료했습니다."
 RUNNING = ("running", "busy", "retry", "queued")
 # Rows the Daemon derives from a session and keeps in its own registry.
 DERIVED = ("session_checkpoints", "prompt_queue", "session_archives", "session_plans")
+SCRIPTS = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("history_test", SCRIPTS / "history-test.py")
+history_test = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(history_test)
 
 
 def umask_of(pid):
@@ -38,10 +51,107 @@ def derived_rows(key):
         }
 
 
+def answered_session(provider, project, workspace, text):
+    """A new session with one answered prompt, and so one turn checkpoint."""
+    key = api(
+        "/api/sessions",
+        {
+            "project": project["id"],
+            "workspace": workspace,
+            "provider": provider["id"],
+            "model": provider["models"][0],
+            "agent": provider["agents"][0],
+        },
+    )["key"]
+    path = "/api/sessions/" + quote(key, safe="")
+    state = api("/api/state")
+    epoch = next(p["epoch"] for p in state["providers"] if p["id"] == provider["id"])
+    code, detail = daemon_request(
+        path + "/prompt",
+        {"project": project["id"], "workspace": workspace, "epoch": epoch, "generation": state["epoch"],
+         "requestId": uuid.uuid4().hex, "text": text},
+    )
+    assert code == 202, (code, detail)
+    wait_until(
+        lambda: REPLY in json.dumps(api(path)["messages"], ensure_ascii=False)
+        and api(path)["session"]["status"] not in RUNNING
+        and derived_rows(key)["session_checkpoints"] > 0,
+        timeout=40,
+        message=f"{provider['version']}: no answer or checkpoint for {text!r}",
+    )
+    return key
+
+
+def listed(key):
+    return any(s["key"] == key for s in api("/api/state")["sessions"])
+
+
+def recheck(provider, native, delay_ms):
+    """Hold the Daemon's next GET of this Native session for delay_ms.
+
+    Returns how many times the Daemon has asked for it since: the rule counts
+    the requests it held.
+    """
+    path = f"^/api/session/{re.escape(native)}$"
+    api("/ipc/test-model/native-faults",
+        {"provider": provider["id"], "method": "GET", "path": path, "mode": "delay", "delayMs": delay_ms})
+    return lambda: next(r["hits"] for r in api("/ipc/test-model/native-faults")["rules"] if r["path"] == path)
+
+
+def deleted_in_native(provider, native_api, key):
+    """A session deleted through the Native API, not through ez-code.
+
+    The Native announces it (session.deleted) and the Daemon takes the
+    session off its list at once, but its stored rows only once the Native
+    answers 404 for the session itself. That GET is held for five seconds
+    here: the rows have to be there all that time.
+    """
+    version, native = provider["version"], key.split("~", 1)[1]
+    before = derived_rows(key)
+    asked = recheck(provider, native, 5000)
+    native_api.request("DELETE", "/api/session/" + native)
+    wait_until(lambda: not listed(key), timeout=20, message=f"{version}: the Native deletion did not reach the session list")
+    wait_until(lambda: asked() == 1, message=f"{version}: the Daemon did not ask the Native for the deleted session")
+    assert derived_rows(key) == before, f"{version}: rows went before the Native answered: {before} -> {derived_rows(key)}"
+    wait_until(
+        lambda: not any(derived_rows(key).values()),
+        timeout=30,
+        message=f"{version}: rows of the session deleted in Native remained: {derived_rows(key)}",
+    )
+    assert asked() == 1 and not listed(key), (asked(), listed(key))
+    api("/ipc/test-model/native-faults", method="DELETE")
+
+
+def deletion_replayed(provider, deleted, key):
+    """The real session.deleted of this version, replayed for a session the Native still has.
+
+    The Daemon asks the Native, which answers with the session: the rows
+    stay, and the Daemon lists the workspace again, which puts the session
+    back on the list (the idle listing comes only once a minute).
+    """
+    version, native = provider["version"], key.split("~", 1)[1]
+    sample = api("/ipc/test-model/native-event-samples?provider=" + quote(provider["id"]))["types"]["session.deleted"]["last"]
+    raw = json.dumps(sample)
+    assert deleted in raw and native not in raw, sample
+    before = derived_rows(key)
+    asked = recheck(provider, native, 1)
+    api("/ipc/test-model/native-event-replay", {"provider": provider["id"], "event": json.loads(raw.replace(deleted, native))})
+    wait_until(lambda: asked() == 1, message=f"{version}: the Daemon did not ask the Native for the session the event named")
+    wait_until(lambda: listed(key), timeout=20, message=f"{version}: the session the Native still has did not come back")
+    # A purge would follow the Native's answer at once.
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        assert derived_rows(key) == before, f"{version}: rows of a session the Native still has went: {before} -> {derived_rows(key)}"
+        time.sleep(0.2)
+    api("/ipc/test-model/native-faults", method="DELETE")
+    return sample
+
+
 def main():
     if not ISOLATED:
         raise SystemExit("Run this check in a disposable instance")
     registered = every_pin_registered()
+    configs = {row["id"]: row for row in registered}
 
     def configured_providers():
         rows = api("/api/state")["providers"]
@@ -238,6 +348,17 @@ def main():
         )
         assert all(s["key"] != key for s in api("/api/state")["sessions"])
         print(f"{version}: first-prompt name, restore and undo, queued delivery, permanent removal verified")
+
+        native_api = history_test.Native(provider, configs[provider["id"]], repo)
+        gone = answered_session(provider, project, workspace, f"Native에서 지울 세션 {version}")
+        deleted_in_native(provider, native_api, gone)
+        kept = answered_session(provider, project, workspace, f"Native에 남는 세션 {version}")
+        sample = deletion_replayed(provider, gone.split("~", 1)[1], kept)
+        print(
+            f"{version}: deleted through the Native API, the rows went only after its 404; "
+            f"its session.deleted ({sorted(sample['data'])} in data) replayed for a session it still has left the rows and the session",
+            flush=True,
+        )
 
     assert note.read_text() == "two\n"
 
