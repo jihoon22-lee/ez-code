@@ -426,7 +426,17 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			c.remember(id, created)
 		}
 	}
-	result := c.record(ctx, sc, id, due, key, recorded)
+	var result scheduleOutcome
+	if !recorded && c.s.checkProjectScope(ctx, key) != nil {
+		// The session's Project boundary rules, before the run is queued
+		// and outside the release gate, like the session a run opens (the
+		// check may wait on Native for up to 20 s): a run that cannot be
+		// sent fails, and the schedule keeps its next due time (see
+		// project_scope.go).
+		result = *failedRun(scheduleScopeFailure)
+	} else {
+		result = c.record(ctx, sc, id, due, key, recorded)
+	}
 	switch {
 	case result.status == "deferred":
 		// Kept for the next attempt, in the schedule's record as well.
@@ -459,9 +469,7 @@ func (c *scheduler) admit(ctx context.Context) (release func(), wait *scheduleOu
 
 // record writes a run's queue row and record (see commit), for a scheduled
 // run under the release gate: never while an update holds the Daemon, and
-// only once the activity is on record. A run not queued yet waits for its
-// session's Project boundary rules first: one that cannot be sent fails, and
-// the schedule keeps its next due time (see project_scope.go).
+// only once the activity is on record.
 func (c *scheduler) record(ctx context.Context, sc schedule, id string, due int64, key string, recorded bool) scheduleOutcome {
 	if due > 0 && c.admission != nil {
 		release, wait := c.admit(ctx)
@@ -469,11 +477,6 @@ func (c *scheduler) record(ctx context.Context, sc schedule, id string, due int6
 			return *wait
 		}
 		defer release()
-	}
-	if !recorded {
-		if err := c.s.checkProjectScope(ctx, key); err != nil {
-			return *failedRun(scheduleScopeFailure)
-		}
 	}
 	return c.commit(ctx, sc, id, due, key, recorded)
 }
