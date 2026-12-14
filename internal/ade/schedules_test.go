@@ -1708,6 +1708,35 @@ func TestScheduleSlowRunDoesNotHoldBackTheOthers(t *testing.T) {
 	}
 }
 
+// More runs wait at once than there are slots (an update holds the Daemon
+// while many are due): each step gives the slots to the runs tried least
+// recently, so every one of them is tried and says why it waits, and each
+// runs once after the thaw. The ones due first do not take every step.
+func TestScheduleRunsThatWaitTakeTheSlotsInTurn(t *testing.T) {
+	f := newScheduleFixture(t)
+	var all []schedule
+	for i := range scheduleRunLimit + 2 {
+		all = append(all, f.create(t, sessionSchedule(obj{"title": fmt.Sprintf("대기 %d", i)})))
+	}
+	f.freeze(t)
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	for range 2 {
+		f.step(t)
+	}
+	for _, sc := range all {
+		if got := f.row(t, sc.ID); got.LastStatus != "deferred" || got.LastDetail != scheduleUpdateWait {
+			t.Errorf("after two steps while held, %q: %q %q", sc.Title, got.LastStatus, got.LastDetail)
+		}
+	}
+	f.thaw(t)
+	for range 2 {
+		f.step(t)
+	}
+	if rows := f.queueRows(t); len(rows) != len(all) {
+		t.Fatalf("after the thaw the queue holds %d runs, want %d", len(rows), len(all))
+	}
+}
+
 // A schedule edited or deleted after its run opened a session, before the
 // run was recorded, records nothing (the edit wins) and leaves no empty
 // session behind: the run deletes the session it opened. An edit of the text

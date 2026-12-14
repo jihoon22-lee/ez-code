@@ -148,6 +148,10 @@ type scheduler struct {
 	// scheduleRunLimit; runs ends with each of them.
 	running map[string]bool
 	runs    sync.WaitGroup
+	// turns orders the due runs for the slots (see byTurn): when each one
+	// that is still due was last started, as a count of starts.
+	turns map[string]uint64
+	turn  uint64
 	// opened remembers the session a scheduled run opened until its queue row
 	// is written: a run that is tried again uses it instead of opening one
 	// more. A run that stays due also keeps it in its schedule's record (see
@@ -205,14 +209,17 @@ func (c *scheduler) step(ctx context.Context) time.Duration {
 		return scheduleRetry
 	}
 	wait := scheduleTimerCap
+	var due []schedule
 	for _, sc := range rows {
+		if at := time.UnixMilli(sc.Next); at.After(now) {
+			wait = min(wait, at.Sub(now))
+			continue
+		}
+		due = append(due, sc)
+	}
+	for _, sc := range c.byTurn(due) {
 		if ctx.Err() != nil {
 			return wait
-		}
-		due := time.UnixMilli(sc.Next)
-		if due.After(now) {
-			wait = min(wait, due.Sub(now))
-			continue
 		}
 		// A run started now, one still out and one without a slot are all
 		// looked at again soon: a run that ends done pokes the loop, one that
@@ -221,6 +228,26 @@ func (c *scheduler) step(ctx context.Context) time.Duration {
 		wait = min(wait, scheduleRetry)
 	}
 	return wait
+}
+
+// byTurn orders the due runs for the slots: the ones not started yet first,
+// then the ones started least recently, each group by due time. A run that
+// stays due (an update holds the Daemon, its Provider is starting) is started
+// again on every step, and the ones due first would otherwise take the slots
+// every time: with more runs waiting than slots, the rest would never be
+// tried, say why they wait or give up. It forgets the runs no longer due.
+func (c *scheduler) byTurn(due []schedule) []schedule {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	turns := make(map[string]uint64, len(due))
+	for _, sc := range due {
+		if n, ok := c.turns[sc.ID]; ok {
+			turns[sc.ID] = n
+		}
+	}
+	c.turns = turns
+	slices.SortStableFunc(due, func(a, b schedule) int { return cmp.Compare(turns[a.ID], turns[b.ID]) })
+	return due
 }
 
 // start runs sc on a goroutine of its own, unless a run of it is in flight
@@ -234,7 +261,12 @@ func (c *scheduler) start(ctx context.Context, sc schedule, now time.Time) {
 	if c.running == nil {
 		c.running = map[string]bool{}
 	}
+	if c.turns == nil {
+		c.turns = map[string]uint64{}
+	}
 	c.running[sc.ID] = true
+	c.turn++
+	c.turns[sc.ID] = c.turn
 	c.runs.Add(1)
 	go func() {
 		defer c.runs.Done()
