@@ -371,13 +371,35 @@ type registration struct {
 // project until the user confirms it (codeProjectPathWide).
 var errWideProjectDirectory = errors.New("홈 폴더, 그 상위 폴더 또는 시스템 폴더 전체를 등록하려고 합니다. 이 경로 아래 모든 파일이 Project의 범위가 됩니다. 그대로 등록하려면 확인하세요.")
 
-// wideProjectDirectory reports whether a resolved path is the user's home
-// folder, a folder that contains it, a folder directly under the root, or the
-// root of a mounted drive (/mnt/c, /media/x). A session, a terminal and the
-// file tools of a Project reach everything below its path.
+// accountsFile lists the accounts of the system and their homes.
+var accountsFile = "/etc/passwd"
+
+// homeFolders are the folders a system keeps the homes of its accounts in,
+// as parts below its root: /home, /Users (macOS, and a Windows drive under
+// WSL), /var/home (image-based Fedora), Documents and Settings (older
+// Windows).
+var homeFolders = [][]string{{"home"}, {"Users"}, {"var", "home"}, {"Documents and Settings"}}
+
+// driveFolders are the folders drives are mounted in, as parts below the
+// root; "*" is any one folder. A folder directly in one of them is the root
+// of a drive, or the folder of an account's drives (/media/<user>,
+// /run/media/<user>).
+var driveFolders = [][]string{{"mnt"}, {"media"}, {"media", "*"}, {"run", "media"}, {"run", "media", "*"}, {"Volumes"}}
+
+// wideProjectDirectory reports whether a resolved path is a home folder or a
+// folder that contains one, a folder directly under the root, or the root of
+// a mounted drive. A home is the user's own, that of any account the system
+// lists, and any folder directly in a folder that holds homes, at the root
+// or on a drive (/home/<name>, /Users/<name>, /mnt/c/Users/<name>). A
+// session, a terminal and the file tools of a Project reach everything below
+// its path.
 func wideProjectDirectory(path string) bool {
 	path = filepath.Clean(path)
+	homes := accountHomes()
 	if home, err := os.UserHomeDir(); err == nil {
+		homes = append(homes, home)
+	}
+	for _, home := range homes {
 		if resolved, err := filepath.EvalSymlinks(home); err == nil {
 			home = resolved
 		}
@@ -386,7 +408,53 @@ func wideProjectDirectory(path string) bool {
 		}
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
-	return len(parts) <= 1 || len(parts) == 2 && (parts[0] == "mnt" || parts[0] == "media")
+	if len(parts) <= 1 || holdsHomes(parts) {
+		return true
+	}
+	for _, folder := range driveFolders {
+		if len(parts) <= len(folder) || !slices.EqualFunc(parts[:len(folder)], folder, func(part, want string) bool {
+			return want == "*" || part == want
+		}) {
+			continue
+		}
+		// parts[:len(folder)+1] is the root of a drive; below it, what the
+		// root of a system has.
+		if below := parts[len(folder)+1:]; len(below) == 0 || holdsHomes(below) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsHomes reports whether parts, below the root of a system or a drive,
+// are a folder that holds homes or a home directly in one.
+func holdsHomes(parts []string) bool {
+	for _, folder := range homeFolders {
+		if (len(parts) == len(folder) || len(parts) == len(folder)+1) && slices.Equal(parts[:len(folder)], folder) {
+			return true
+		}
+	}
+	return false
+}
+
+// accountHomes lists the absolute homes the system's account list names,
+// other than the root folder; none when it cannot be read.
+func accountHomes() []string {
+	raw, err := os.ReadFile(accountsFile)
+	if err != nil {
+		return nil
+	}
+	var homes []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Split(line, ":")
+		if strings.HasPrefix(line, "#") || len(fields) < 6 || !filepath.IsAbs(fields[5]) {
+			continue
+		}
+		if home := filepath.Clean(fields[5]); home != "/" {
+			homes = append(homes, home)
+		}
+	}
+	return homes
 }
 
 func (r *projectRegistry) register(id, path, repo string, said ...registration) (Project, error) {

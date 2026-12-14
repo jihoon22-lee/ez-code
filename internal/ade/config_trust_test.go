@@ -687,6 +687,44 @@ func TestAHomeOrSystemFolderIsRegisteredOnlyWhenConfirmed(t *testing.T) {
 	}
 }
 
+// The home of another account is as wide as the user's own, in each layout a
+// system or a mounted drive keeps homes in, and so is the root of a drive.
+func TestAnotherAccountsHomeOrADriveIsAWideFolder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	accounts := filepath.Join(t.TempDir(), "passwd")
+	if err := os.WriteFile(accounts, []byte("root:x:0:0:root:/root:/bin/bash\n"+
+		"svc:x:998:998:service:/srv/accounts/svc:/usr/sbin/nologin\n"+
+		"# a comment\nbroken line\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	was := accountsFile
+	accountsFile = accounts
+	t.Cleanup(func() { accountsFile = was })
+	for path, wide := range map[string]bool{
+		"/root": true, "/root/repo": false,
+		"/home/other": true, "/home/other/": true, "/home/other/repo": false,
+		"/Users/someone": true, "/Users/someone/code": false,
+		"/var/home": true, "/var/home/someone": true, "/var/home/someone/code": false,
+		"/mnt/c/Users": true, "/mnt/c/Users/someone": true, "/mnt/c/Users/someone/repo": false,
+		"/mnt/c/Documents and Settings/someone": true, "/mnt/d/home/someone": true, "/mnt/d/home/someone/x": false,
+		"/media/someone/disk": true, "/media/someone/disk/project": false,
+		"/run/media/someone": true, "/run/media/someone/disk": true, "/run/media/someone/disk/project": false,
+		"/Volumes/Backup": true, "/Volumes/Backup/project": false,
+		// An account's home wherever it is, and the folders that hold it.
+		"/srv/accounts/svc": true, "/srv/accounts": true, "/srv/accounts/svc/repo": false, "/srv/other": false,
+		"/usr/local/src": false, "/tmp/work": false, "/var/lib/thing": false, "/opt/tool/src": false,
+	} {
+		if wideProjectDirectory(path) != wide {
+			t.Errorf("%s: wide is %v", path, !wide)
+		}
+	}
+	// Without a readable account list the layouts still hold.
+	accountsFile = filepath.Join(t.TempDir(), "missing")
+	if !wideProjectDirectory("/home/other") || wideProjectDirectory("/srv/accounts/svc") {
+		t.Error("without the account list")
+	}
+}
+
 func TestAnImportReadsAnUnregisteredDirectoryOnlyWithTheAnswer(t *testing.T) {
 	f := newTrustFixture(t)
 	dir := lifecycleDirectory(t, filepath.Join(t.TempDir(), "used before"))
