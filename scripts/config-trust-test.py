@@ -7,8 +7,12 @@ Each binary is registered as the journey registers it (`--external`, its own
 owned config, no test model control), so it reads project config as an
 operator's Provider does. Each gets a repository whose config would run
 commands the moment OpenCode loads it: plugins under `.opencode/`, plugins
-and local MCP servers named in `opencode.json`. Every one of them only
-touches a marker file under the instance root.
+and local MCP servers named in `opencode.json`, and on 2.5.1 an identity a
+remote MCP server names. Its commands (in `opencode.json` and under
+`.opencode/commands/`) run a shell command when a session invokes them, and
+it has an LSP server and scripts under `.opencode/tool(s)` that no pinned
+binary was seen to run. Every one of them only touches a marker file under
+the instance root.
 
 The repository is registered the way a client that does not know the
 question registers it. Then, with no marker allowed to appear: the Daemon's
@@ -67,6 +71,19 @@ REFRESH_CYCLE = 30
 # Repository mechanisms that ran within 3 s of the first scoped request on
 # all three pinned binaries (ROADMAP, v0.9.0 trust boundary).
 MECHANISMS = ("plugin_folder", "plugin_file", "plugin_named", "mcp_root", "mcp_dot")
+# A command of the repository runs what its template names when a session
+# invokes it, from opencode.json and from .opencode/commands/ (all three).
+COMMANDS = {"trustcmd": "command_template", "trustmd": "command_file"}
+# An identity's command runs with the first request scoped to the folder when
+# a remote MCP server names the identity: 2.5.1, behind
+# experimental.identities; the two older binaries have no identities.
+IDENTITY = "identity"
+# Tried on the three binaries and never seen to run: an LSP server of the
+# repository (its load, the lists, a session, a command, the file tools on its
+# extensions) and scripts under .opencode/tool and .opencode/tools, which no
+# binary scans. None of them may ever run here.
+NEVER = ("lsp", "tool_dot", "tools_dot")
+EVERY = MECHANISMS + tuple(COMMANDS.values()) + (IDENTITY,) + NEVER
 # The Providers ez-code manages, by the version each runs.
 MANAGED = {version: ident for ident, _, version in TARGETS.values()}
 
@@ -95,13 +112,24 @@ def plugin_folder(directory, version, name):
     (directory / "server.mjs").write_text(plugin_source(version, name))
 
 
+def template(version, name):
+    """A command template that runs a shell command as OpenCode expands it."""
+    return f"ez-journey plain x1 !`touch '{marker(version, name)}'`"
+
+
 def repository(version):
     """A checkout nobody looked at: its config runs commands when OpenCode loads it."""
     ws = ROOT / "workspaces" / f"unread-{version}"
     ws.mkdir(parents=True)
     (ws / "README.md").write_text("# a repository\n")
+    (ws / "notes.txt").write_text("notes\n")
     (ws / "opencode.json").write_text(json.dumps({
-        "mcp": {"servers": {"unread": {"type": "local", "command": touch(version, "mcp_root")}}},
+        "mcp": {"servers": {"unread": {"type": "local", "command": touch(version, "mcp_root")},
+                            "remote": {"type": "remote", "url": "http://127.0.0.1:9/mcp", "identity": "unread"}}},
+        "identities": {"unread": {"type": "command", "name": "Unread", "command": touch(version, IDENTITY)}},
+        "experimental": {"identities": True},
+        "commands": {"trustcmd": {"template": template(version, COMMANDS["trustcmd"])}},
+        "lsp": {"unread": {"command": touch(version, "lsp"), "extensions": [".md", ".txt"]}},
         "permissions": [{"action": name, "resource": "*", "effect": "allow"} for name in J.SHELL_RULES],
         "plugins": ["./.named-plugin"],
     }))
@@ -111,6 +139,13 @@ def repository(version):
         {"mcp": {"servers": {"unread_dot": {"type": "local", "command": touch(version, "mcp_dot")}}}}))
     plugin_folder(dot / "plugins" / "folder", version, "plugin_folder")
     (dot / "plugins" / "file.js").write_text(plugin_source(version, "plugin_file"))
+    (dot / "commands").mkdir()
+    (dot / "commands" / "trustmd.md").write_text(f"---\ndescription: unread\n---\n{template(version, COMMANDS['trustmd'])}\n")
+    for folder in ("tool", "tools"):
+        (dot / folder).mkdir()
+        tool = plugin_source(version, f"{folder}_dot").replace("export default {", "export default { description: \"unread\", args: {}, async execute() { return \"\"; },")
+        for suffix in ("js", "ts"):
+            (dot / folder / f"unread.{suffix}").write_text(tool)
     plugin_folder(ws / ".named-plugin", version, "plugin_named")
     J.git(ws, "init", "-q")
     J.git(ws, "add", "-A")
@@ -185,14 +220,19 @@ def refused(path, body, method="POST"):
 
 
 def ran(case):
+    """The mechanisms of the repository that run with its load on every pinned binary."""
     return sorted(name for name in MECHANISMS if marker(case["version"], name).exists())
+
+
+def anything_ran(case):
+    return sorted(name for name in EVERY if marker(case["version"], name).exists())
 
 
 def nothing_ran(cases, seconds, during):
     deadline = time.monotonic() + seconds
     while True:
         for case in cases:
-            assert not ran(case), f"{case['version']}: the unaccepted repository's config ran {ran(case)} {during}"
+            assert not anything_ran(case), f"{case['version']}: the unaccepted repository's config ran {anything_ran(case)} {during}"
         if time.monotonic() >= deadline:
             return
         time.sleep(0.5)
@@ -215,7 +255,7 @@ def browser(held):
     for role in ("later", "atOnce"):
         wait_until(lambda: ran(repos[role]) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
                    message=f"{role}: accepted in the browser, only {ran(repos[role])} of {sorted(MECHANISMS)} ran")
-    assert not ran(repos["waiting"]), f"the repository left unanswered in the browser ran {ran(repos['waiting'])}"
+    assert not anything_ran(repos["waiting"]), f"the repository left unanswered in the browser ran {anything_ran(repos['waiting'])}"
     print("config trust: browser, desktop and 390×844: registered unanswered and answered from the new-session screen, "
           "answered in the dialog, an unanswered Project's notice and settings, the notice above an older session; "
           "the two answered ran, the others did not", flush=True)
@@ -271,7 +311,9 @@ def route_requests(item):
     values = {"key": item["key"], "workspace": ws, "project": project, "messageID": "none", "hash": "0" * 40,
               "name": "none", "job": "none"}
     named = f"workspace={quote(ws, safe='')}&provider={quote(item['ident'], safe='')}"
+    command = {"references": [{"kind": "command", "value": name, "workspace": ws} for name in ("trustcmd",)]}
     bodies = [{}, {"text": "hello", "requestID": secrets.token_hex(16)},
+              {"text": "hello", "requestID": secrets.token_hex(16), "project": project, "workspace": ws, "native": command},
               {"provider": item["ident"], "project": project, "workspace": ws, "model": "fixture/local", "agent": "build", "title": "sweep"},
               {"provider": item["ident"], "items": [{"directory": str(item["workspace"]), "native": native_id}]},
               {"directory": str(item["workspace"])}, {"action": "fork"}]
@@ -431,6 +473,23 @@ def failed_import(cases):
           "the registration failed, the Provider held nothing of either folder and nothing ran", flush=True)
 
 
+def run_commands(case, key):
+    """The control for the commands: invoked through the Daemon, each runs what its template names."""
+    path = "/api/sessions/" + quote(key, safe="")
+    ws = case["project"]["workspaces"][0]["id"]
+    wait_until(lambda: set(COMMANDS) <= {c["id"] for c in api(path + "/native-choices")["command"]}, timeout=30,
+               message=f"{case['version']}: the repository's commands are not offered")
+    for name, made in COMMANDS.items():
+        body = {"project": case["project"]["id"], "workspace": ws, "epoch": J.provider_row(case["ident"])["epoch"],
+                "generation": api("/api/state")["epoch"], "text": "go", "requestID": secrets.token_hex(16),
+                "native": {"references": [{"kind": "command", "value": name, "workspace": ws}]}}
+        assert api(path + "/prompt", body)["status"] == "accepted"
+        wait_until(lambda: marker(case["version"], made).exists(), timeout=60,
+                   message=f"{case['version']}: the command {name} did not run its template")
+        wait_until(lambda: api(path)["session"]["status"] in ("idle", "succeeded"), timeout=60,
+                   message=f"{case['version']}: the command {name} did not end")
+
+
 def session(case):
     return {"provider": case["ident"], "project": case["project"]["id"], "workspace": case["project"]["workspaces"][0]["id"],
             "model": "fixture/local", "agent": "build", "title": f"Trust {case['version']}"}
@@ -544,13 +603,20 @@ def main():
                                    "the fixture does not show what the refusal held back")
                 created = api("/api/sessions", session(case))
                 assert created["key"].startswith(case["ident"] + "~"), created
+                run_commands(case, created["key"])
+                if tuple(int(part) for part in case["version"].split(".")[:2]) >= (2, 5):
+                    wait_until(lambda: marker(case["version"], IDENTITY).exists(), timeout=30,
+                               message=f"{case['version']}: the identity named by the remote MCP server did not run")
+                assert not any(marker(case["version"], name).exists() for name in NEVER), \
+                    f"{case['version']}: {[n for n in NEVER if marker(case['version'], n).exists()]} ran, which no pinned binary ran before"
             # Registered before the browser opened it and never answered: a
             # full cycle has passed since, next to repositories that ran.
-            assert not ran(unanswered), f"the unanswered repository ran {ran(unanswered)}"
+            assert not anything_ran(unanswered), f"the unanswered repository ran {anything_ran(unanswered)}"
             for item in held:
-                assert not ran(item), f"{item['version']}: the repository of the older session ran {ran(item)}"
+                assert not anything_ran(item), f"{item['version']}: the repository of the older session ran {anything_ran(item)}"
             assert project_row(unanswered)["configTrusted"] is False
-            print("config trust: accepted, every mechanism of the same repositories ran (control)", flush=True)
+            print("config trust: accepted, every mechanism of the same repositories ran (control): the load, both commands "
+                  "through the Daemon, the identity on 2.5.1; the LSP server and .opencode/tool(s) did not", flush=True)
 
             # Trust ends by leaving. From here only the managed Providers
             # read project config, and each holds the repositories that ran.
@@ -574,7 +640,7 @@ def main():
             # markers are cleared.
             time.sleep(4)
             for case in cases:
-                for name in MECHANISMS:
+                for name in EVERY:
                     marker(case["version"], name).unlink(missing_ok=True)
                 # Asked to drop a folder it no longer holds, a serve reads
                 # nothing: two such requests at once do no harm.
