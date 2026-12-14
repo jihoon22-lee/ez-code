@@ -218,6 +218,22 @@ func (r *terminalRegistry) forget(terminal *terminalSession) {
 	}
 }
 
+// forgetWorkspace removes the ended terminals of workspaces that left the
+// registry. Their output was kept for replay, which only a route of the
+// workspace serves, so nothing could read it any more. An active terminal is
+// kept: removing a workspace waits until it has none, and the Daemon must not
+// lose track of a process it may still have to stop.
+func (r *terminalRegistry) forgetWorkspace(workspaces ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, terminal := range r.entries {
+		view := terminal.snapshot()
+		if !isTerminalActive(view) && slices.Contains(workspaces, view.Workspace) {
+			delete(r.entries, id)
+		}
+	}
+}
+
 // dismiss closes a terminal and removes it from the registry. A running
 // terminal is stopped first and removed once its process is reaped. An ended
 // terminal is removed immediately. A failed terminal is removed only once the
