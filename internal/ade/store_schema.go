@@ -74,8 +74,8 @@ const registryPlanTable = `CREATE TABLE IF NOT EXISTS session_plans (
 project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL,
 revision INTEGER NOT NULL, items TEXT NOT NULL, PRIMARY KEY(project,workspace,session))`
 
-// managed_worktrees and managed_source, below version 6. verified_source is
-// an additive step (registrySteps).
+// managed_worktrees and managed_source, below version 6. verified_source and
+// created_branch are additive steps (registrySteps).
 const registryManagedWorktrees = `CREATE TABLE IF NOT EXISTS managed_worktrees (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '',
     base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL,
@@ -105,6 +105,11 @@ var registrySteps = []storeStep{
 	// v0.6.1: a named worktree may store its child branch in ref. Existing
 	// databases and rows created by an older Daemon keep the default zero.
 	{table: "managed_worktrees", column: "verified_source", stmt: "ALTER TABLE managed_worktrees ADD COLUMN verified_source INTEGER NOT NULL DEFAULT 0"},
+	// v0.9.1: the branch (refs/heads/...) a reservation's create makes,
+	// written before Git runs, so that a create cut short can take back the
+	// branch `git worktree add -b` made first. '' for a detached worktree;
+	// an earlier release writes rows without the column and so leaves it ''.
+	{table: "managed_worktrees", column: "created_branch", stmt: "ALTER TABLE managed_worktrees ADD COLUMN created_branch TEXT NOT NULL DEFAULT ''"},
 
 	// The prompt queue; v0.7.1 neither knows nor reads it.
 	{stmt: `CREATE TABLE IF NOT EXISTS prompt_queue(id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, epoch TEXT NOT NULL, generation TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL);

@@ -150,7 +150,7 @@
       "type": "table",
       "name": "managed_worktrees",
       "table": "managed_worktrees",
-      "sql": "CREATE TABLE managed_worktrees ( id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '', base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL, status TEXT NOT NULL, commit_oid TEXT NOT NULL DEFAULT '' , verified_source INTEGER NOT NULL DEFAULT 0)"
+      "sql": "CREATE TABLE managed_worktrees ( id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '', base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL, status TEXT NOT NULL, commit_oid TEXT NOT NULL DEFAULT '' , verified_source INTEGER NOT NULL DEFAULT 0, created_branch TEXT NOT NULL DEFAULT '')"
     },
     {
       "type": "table",
@@ -591,6 +591,12 @@
         "type": "INTEGER",
         "notNull": true,
         "default": "0"
+      },
+      {
+        "name": "created_branch",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
       }
     ],
     "message_index_progress": [
