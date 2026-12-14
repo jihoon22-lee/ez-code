@@ -532,3 +532,221 @@ func TestUnrecoveredPanicReachesTheCrashRecord(t *testing.T) {
 		t.Fatalf("the earlier crash was not kept: %q", kept)
 	}
 }
+
+// shortWorkLimits shortens the work limits and the watch's pace. Tests stop
+// the goroutines that read them before the cleanup puts them back.
+func shortWorkLimits(t *testing.T) {
+	t.Helper()
+	event, refresh, queue, every, late := providerEventLimit, providerRefreshLimit, queueStepLimit, workWatchEvery, workWatchLate
+	providerEventLimit, providerRefreshLimit, queueStepLimit, workWatchEvery, workWatchLate = 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond, 5*time.Millisecond, time.Second
+	t.Cleanup(func() {
+		providerEventLimit, providerRefreshLimit, queueStepLimit, workWatchEvery, workWatchLate = event, refresh, queue, every, late
+	})
+}
+
+// runWorkWatch runs the State's work watch until the test ends.
+func runWorkWatch(t *testing.T, s *State) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); s.watchWork(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+func liveness(t *testing.T, s *State) []stalledWork {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	s.ipcLiveness(recorder, httptest.NewRequest("GET", "/ipc/liveness", nil))
+	var body struct {
+		PID     int
+		Stalled []stalledWork
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || recorder.Code != 200 || body.PID != os.Getpid() || body.Stalled == nil {
+		t.Fatalf("liveness %d %s %v", recorder.Code, recorder.Body, err)
+	}
+	return body.Stalled
+}
+
+func stalledNames(stalled []stalledWork) []string {
+	var names []string
+	for _, work := range stalled {
+		names = append(names, work.Work)
+	}
+	return names
+}
+
+// A step past its limit is stopped work until it ends. It is noted once,
+// with every goroutine's stack in the role's log.
+func TestWorkPastItsLimitIsReportedUntilItEnds(t *testing.T) {
+	shortWorkLimits(t)
+	var log strings.Builder
+	var logMu sync.Mutex
+	previous := crashStderr
+	crashStderr = writerFunc(func(b []byte) (int, error) { logMu.Lock(); defer logMu.Unlock(); return log.Write(b) })
+	t.Cleanup(func() { crashStderr = previous })
+	s := newState()
+	runWorkWatch(t, s)
+	step := s.work.begin("test work", 100*time.Millisecond)
+	eventually(t, "a step past its limit was not reported", func() bool {
+		return slices.Equal(stalledNames(liveness(t, s)), []string{"test work"})
+	})
+	time.Sleep(50 * time.Millisecond)
+	logMu.Lock()
+	dump := log.String()
+	logMu.Unlock()
+	if strings.Count(dump, "work stalled: test work") != 1 || !strings.Contains(dump, "TestWorkPastItsLimitIsReportedUntilItEnds") {
+		t.Fatalf("the role's log after the stall:\n%s", dump)
+	}
+	var noted int
+	for _, e := range s.diag.recent(100) {
+		if e.Code == "daemon.stalled" {
+			noted++
+		}
+	}
+	if noted != 1 {
+		t.Fatalf("the stall was noted %d times, want once", noted)
+	}
+	step.done()
+	eventually(t, "a step that ended is still reported", func() bool { return len(liveness(t, s)) == 0 })
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+
+// Steps that end within their limit, however many, and a loop waiting for
+// work, however long, are no stall.
+func TestStepsWithinTheirLimitAndWaitingAreNoStall(t *testing.T) {
+	shortWorkLimits(t)
+	s := newState()
+	runWorkWatch(t, s)
+	for end := time.Now().Add(600 * time.Millisecond); time.Now().Before(end); {
+		step := s.work.begin("busy work", 100*time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
+		step.done()
+		if stalled := liveness(t, s); len(stalled) != 0 {
+			t.Fatalf("work that keeps finishing its steps was reported: %+v", stalled)
+		}
+	}
+}
+
+// A process that was paused finds a long time gone at once. The step was not
+// at work through it in any sense that matters.
+func TestAPauseOfTheProcessIsNoStall(t *testing.T) {
+	shortWorkLimits(t)
+	var skew atomic.Int64
+	previous := watchNow
+	watchNow = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	s := newState()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); s.watchWork(ctx) }()
+	step := s.work.begin("paused work", 300*time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+	skew.Store(int64(time.Hour))
+	// A third of the limit after the pause.
+	time.Sleep(100 * time.Millisecond)
+	stalled := liveness(t, s)
+	step.done()
+	cancel()
+	<-done
+	watchNow = previous
+	if len(stalled) != 0 {
+		t.Fatalf("the time a pause took was counted as work: %+v", stalled)
+	}
+}
+
+// The answer takes no lock that stopped work could hold.
+func TestLivenessAnswersWhileTheStateLockIsHeld(t *testing.T) {
+	s := newState()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	answered := make(chan []stalledWork, 1)
+	go func() { answered <- liveness(t, s) }()
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("liveness waited for the state lock")
+	}
+}
+
+// A watch that stopped looking cannot say the work goes on: that is stopped
+// work too.
+func TestAWatchThatStoppedLookingIsStoppedWork(t *testing.T) {
+	s := newState()
+	looked := time.Now().Add(-2 * workWatchLate)
+	s.work.looked.Store(&looked)
+	if names := stalledNames(liveness(t, s)); !slices.Equal(names, []string{"work watch"}) {
+		t.Fatalf("a watch that has not looked for %s: %v", 2*workWatchLate, names)
+	}
+}
+
+// A refresh of a Provider's state that does not end is stopped work, while
+// the state lock is free and GET /ipc/health answers as for a Daemon at
+// work. Waiting for the next refresh is not.
+func TestAProviderRefreshThatDoesNotEndIsReported(t *testing.T) {
+	shortWorkLimits(t)
+	release := make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/info" {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	}))
+	t.Cleanup(native.Close)
+	t.Cleanup(free)
+	s := newState()
+	runWorkWatch(t, s)
+	p := &Provider{Config: Config{ID: "one", Protocol: "v2"}, client: native.Client(), address: native.URL, exited: make(chan struct{}), catalog: new(atomic.Pointer[nativeCatalog])}
+	queue := &refreshQueue{wake: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	refreshed := make(chan struct{})
+	go func() { defer close(refreshed); s.refreshNative(ctx, p, queue) }()
+	t.Cleanup(func() { cancel(); free(); <-refreshed })
+	time.Sleep(3 * providerRefreshLimit)
+	if stalled := liveness(t, s); len(stalled) != 0 {
+		t.Fatalf("a refresh loop waiting for work was reported: %+v", stalled)
+	}
+	// A health check that Native does not answer.
+	queue.add(nil, true, false)
+	eventually(t, "the refresh that does not end was not reported", func() bool {
+		return slices.Equal(stalledNames(liveness(t, s)), []string{"provider one refresh"})
+	})
+	recorder := httptest.NewRecorder()
+	s.ipcHealth(recorder, httptest.NewRequest("GET", "/ipc/health", nil))
+	if recorder.Code != 200 || !strings.Contains(recorder.Body.String(), `"ok":true`) {
+		t.Fatalf("health %d %s", recorder.Code, recorder.Body)
+	}
+	free()
+	eventually(t, "the refresh that ended is still reported", func() bool { return len(liveness(t, s)) == 0 })
+}
+
+func TestLivenessIsAnnouncedToTheSupervisorOnly(t *testing.T) {
+	t.Setenv("EZ_CODE_INSTANCE_ROOT", t.TempDir())
+	t.Setenv("EZ_CODE_TEST_MODEL_CONTROL", "")
+	client := runTestDaemon(t)
+	res, err := client.Get("http://daemon/ipc/liveness")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var body struct {
+		PID     int
+		Stalled []stalledWork
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != 200 || body.PID != os.Getpid() || body.Stalled == nil || len(body.Stalled) != 0 {
+		t.Fatalf("liveness of a Daemon at rest %d %+v %v", res.StatusCode, body, err)
+	}
+	if !slices.Contains(daemonFeatures, "liveness-v1") {
+		t.Fatal("liveness-v1 is not announced")
+	}
+	if slices.Contains(gatewayFeatures, "liveness-v1") {
+		t.Fatal("the Gateway must keep working with a Daemon without liveness-v1")
+	}
+}

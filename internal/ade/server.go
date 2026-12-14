@@ -355,6 +355,12 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		mux.HandleFunc("POST /ipc/test-model/fail", barrier.failRoute)
 		mux.HandleFunc("GET /ipc/test-model/fail", barrier.failRoute)
 		mux.HandleFunc("DELETE /ipc/test-model/fail", barrier.failRoute)
+		// A step of work that never ends, so the harness can see what the
+		// supervisor does with a Daemon whose work stopped (see workWatch).
+		mux.HandleFunc("POST /ipc/test-model/stall-work", func(w http.ResponseWriter, r *http.Request) {
+			s.work.begin("test stall", time.Second)
+			w.WriteHeader(204)
+		})
 		faults.routes(mux, func(id string) bool {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -395,6 +401,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.attentionRoutes(mux, ctx)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
+	mux.HandleFunc("GET /ipc/liveness", s.ipcLiveness)
 	mux.HandleFunc("GET /ipc/native-contract", s.nativeContractStatus)
 	mux.HandleFunc("GET /ipc", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, obj{"version": ipcVersion, "features": daemonFeatures, "epoch": s.generation, "pid": os.Getpid(), "modelRequests": s.requests.Load()})
@@ -529,6 +536,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	watchdog := make(chan struct{})
 	go func() { defer close(watchdog); watchLock(ctx, &s.mu.Mutex, "state lock") }()
 	defer func() { cancel(); <-watchdog }()
+	// Work stuck anywhere else is told by GET /ipc/liveness (see workWatch).
+	workWatched := make(chan struct{})
+	go func() { defer close(workWatched); s.watchWork(ctx) }()
+	defer func() { cancel(); <-workWatched }()
 	srv := &http.Server{Handler: daemonHandler(admission, mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
