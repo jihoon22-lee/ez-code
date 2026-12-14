@@ -423,23 +423,6 @@ def main():
         # The published Gateway and web client keep working on the new Daemon.
         assert served_index() == old_index
         assert {key: texts(path) for key, path in paths.items()} == before
-        # A terminal that printed more than the 256 KiB the published release
-        # keeps: its web client, which does not ask for frames, reads what
-        # that release sent it (a gap, then the last 256 KiB), and the
-        # history route behind the published Gateway reaches the bytes before.
-        assert "terminal-history-v1" in api("/ipc")["features"]
-        path, epoch = ended_terminal(workspace, "echo OLDER-OUTPUT; head -c 300000 /dev/zero | tr '\\0' x; exit 7\n")
-        events = terminal_events(path, epoch)
-        output = b"".join(base64.b64decode(data["data"]) for name, data in events if name == "output")
-        assert events[0][0] == "gap" and len(output) == 256 * 1024, (events[0], len(output))
-        assert b"OLDER-OUTPUT" not in output
-        code, cache, body = gateway_get(path + "/history?" + urlencode({"epoch": epoch}))
-        assert code == 200 and "no-store" in [part.strip() for part in cache.split(",")], (code, cache, body[:200])
-        page = json.loads(body)
-        older = base64.b64decode(page["data"])
-        assert page["start"] == page["oldest"] == 0 and len(older) == page["end"] > len(output), page["end"]
-        assert b"OLDER-OUTPUT" in older and older.endswith(output)
-        api(path + "?" + urlencode({"epoch": epoch}), method="DELETE")
         run(new_control, "release", "activate", "gateway", new)
         assert running_release("gateway") == new
         assert served_index() == (candidate / "app/web/index.html").read_bytes()
@@ -732,6 +715,25 @@ def main():
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
         wait_update_ready(60, "The candidate never became idle")
         run(new_control, "release", "activate", "gateway", old)
+        # The published Gateway in front of the candidate's Daemon (here, as
+        # opening a terminal counts as activity that would hold back the
+        # rollbacks above). A terminal printed more than the 256 KiB the
+        # published release keeps: its web client, which does not ask for
+        # frames, reads what that release sent it (a gap, then the last
+        # 256 KiB), and the history route reaches the bytes before.
+        assert "terminal-history-v1" in api("/ipc")["features"]
+        path, epoch = ended_terminal(again["workspaces"][0]["id"], "echo OLDER-OUTPUT; head -c 300000 /dev/zero | tr '\\0' x; exit 7\n")
+        events = terminal_events(path, epoch)
+        output = b"".join(base64.b64decode(data["data"]) for name, data in events if name == "output")
+        assert events[0][0] == "gap" and len(output) == 256 * 1024, (events[0], len(output))
+        assert b"OLDER-OUTPUT" not in output
+        code, cache, body = gateway_get(path + "/history?" + urlencode({"epoch": epoch}))
+        assert code == 200 and "no-store" in [part.strip() for part in cache.split(",")], (code, cache, body[:200])
+        page = json.loads(body)
+        older = base64.b64decode(page["data"])
+        assert page["start"] == page["oldest"] == 0 and len(older) == page["end"] > len(output), page["end"]
+        assert b"OLDER-OUTPUT" in older and older.endswith(output)
+        api(path + "?" + urlencode({"epoch": epoch}), method="DELETE")
         run(new_control, "release", "activate", "daemon", old)
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")
