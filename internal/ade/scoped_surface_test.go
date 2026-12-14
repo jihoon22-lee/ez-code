@@ -736,6 +736,59 @@ func TestAFormInASlotEndsWithItsSlot(t *testing.T) {
 	<-done
 }
 
+// A slot ages out 30 days after its last write: it is no longer listed or
+// counted, it no longer takes one of the twelve places, and the next write
+// to the panel removes it.
+func TestASlotAgesOutThirtyDaysAfterItsLastWrite(t *testing.T) {
+	f := createScopedFixture(t)
+	ctx := context.Background()
+	toolText(t, f.put(ctx, "ses_owner", "msg_old", "", "workspace", "old", scopedPanel("Old")))
+	toolText(t, f.put(ctx, "ses_owner", "msg_new", "", "workspace", "new", scopedPanel("New")))
+	old := time.Now().Add(-surfaceLifetime - 24*time.Hour).UnixMilli()
+	if _, err := f.s.registry.db.Exec("UPDATE scoped_surfaces SET created=?,updated=? WHERE slot='old'", old, old); err != nil {
+		t.Fatal(err)
+	}
+	if panels := f.panels(t, "demo", f.main.ID); len(panels) != 1 || panels[0].Slot != "new" {
+		t.Fatalf("listed after 30 days: %+v", panels)
+	}
+	var status struct {
+		Projects map[string]struct{ Surfaces int }
+	}
+	if w := f.api("GET", "/api/surfaces/status", nil); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.Projects["demo"].Surfaces != 1 {
+		t.Fatalf("counted after 30 days: %d %s", w.Code, w.Body)
+	}
+	for i := range scopedSurfaceSlots - 1 {
+		toolText(t, f.put(ctx, "ses_owner", fmt.Sprintf("msg_more%d", i), "", "workspace", fmt.Sprintf("more-%d", i), scopedPanel("More")))
+	}
+	if slots := f.slots(t); len(slots) != scopedSurfaceSlots || slices.ContainsFunc(slots, func(s string) bool { return strings.Contains(s, " old ") }) {
+		t.Fatalf("after twelve writes the store holds %q", slots)
+	}
+}
+
+// One stored slot this release cannot show (a later release wrote it, and a
+// rollback kept the store) leaves the Project's other panels listed; the
+// agent can still remove it by its name.
+func TestAPanelTheDaemonCannotReadLeavesTheOthersListed(t *testing.T) {
+	f := createScopedFixture(t)
+	ctx := context.Background()
+	toolText(t, f.put(ctx, "ses_owner", "msg_good", "", "workspace", "good", scopedPanel("Good")))
+	later := `{"kind":"panel","title":"Later","fallback":"A block this release does not know.","blocks":[{"kind":"hologram","label":"New"}]}`
+	now := time.Now().UnixMilli()
+	if _, err := f.s.registry.db.Exec("INSERT INTO scoped_surfaces("+scopedColumns+`) VALUES('surface-later','workspace','demo',?,'later','provider','ses_owner','msg','call','epoch',1,'version',?,?,?,'[]')`,
+		f.main.ID, now, now, later); err != nil {
+		t.Fatal(err)
+	}
+	if panels := f.panels(t, "demo", f.main.ID); len(panels) != 1 || panels[0].Slot != "good" {
+		t.Fatalf("the Project's list = %+v", panels)
+	}
+	if text := toolText(t, f.remove(ctx, "ses_owner", "msg_remove-later", "workspace", "later")); text != "Removed the surface in the slot later from the Workspace." {
+		t.Fatalf("the removal was told %q", text)
+	}
+	if slots := f.slots(t); len(slots) != 1 {
+		t.Fatalf("after the removal the store holds %q", slots)
+	}
+}
+
 // A button's prompt goes to the session that wrote the surface and nowhere
 // else: when its queue is full it is refused, and when the session is gone
 // the panel stays, shows it gone, and refuses the button.

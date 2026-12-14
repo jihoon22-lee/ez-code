@@ -500,6 +500,12 @@ func (b *surfaceBroker) scopedViews(ctx context.Context, project Project, worksp
 	var stored []scopedRow
 	for rows.Next() {
 		row, err := scanScopedRow(rows)
+		if errors.Is(err, errSurfaceDocument) {
+			// Written by a release that shows more than this one does (a
+			// rollback keeps the store): the other panels are still shown.
+			// The slot's next write or removal replaces it.
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
