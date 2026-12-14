@@ -216,6 +216,9 @@ run_stack() (
   fi
   if [[ $test == recovery ]]; then
     python3 scripts/provider-lifecycle-test.py prepare-failure
+    # The Daemon ends a Provider that stopped answering during a response
+    # after this long instead of three minutes (self-recovery-test.py).
+    export EZ_CODE_TEST_PROVIDER_HANG_BUSY_SECONDS=100
   fi
   ./scripts/dev start
   if [[ $test == recovery ]]; then

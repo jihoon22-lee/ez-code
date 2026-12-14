@@ -820,3 +820,24 @@ func TestProviderRestartFixture(t *testing.T) {
 	})
 	t.Fatal(http.ListenAndServe(net.JoinHostPort("127.0.0.1", args[4]), mux))
 }
+
+// A suite may shorten the limit for a responding Provider, but only to whole
+// seconds above the limit for an idle one; anything else stops the Daemon
+// before a Provider starts, and an unset variable leaves three minutes.
+func TestTheTestModelShortensTheLimitForARespondingProvider(t *testing.T) {
+	shortenRestartTimings(t, func() {})
+	t.Setenv(testHangBusyLimit, "")
+	if err := applyTestHangBusyLimit(); err != nil || providerHangBusyAfter != 3*time.Minute {
+		t.Fatalf("unset: %v, limit %s", err, providerHangBusyAfter)
+	}
+	for _, raw := range []string{"30", "29", "0", "-5", "1.5", "90s", "601"} {
+		t.Setenv(testHangBusyLimit, raw)
+		if err := applyTestHangBusyLimit(); err == nil || providerHangBusyAfter != 3*time.Minute {
+			t.Fatalf("%q: %v, limit %s", raw, err, providerHangBusyAfter)
+		}
+	}
+	t.Setenv(testHangBusyLimit, "100")
+	if err := applyTestHangBusyLimit(); err != nil || providerHangBusyAfter != 100*time.Second {
+		t.Fatalf("100: %v, limit %s", err, providerHangBusyAfter)
+	}
+}
