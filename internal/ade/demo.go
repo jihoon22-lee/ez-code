@@ -122,13 +122,28 @@ func lastUserText(messages []obj) string {
 // harness's OpenTelemetry tool span).
 const fixtureReadMarker = "[ez-code fixture: read file] "
 
+// fixtureFormMarker asks the test-control model to put up one generated form
+// (Native's ez_surface tool) per user message and to answer in text once the
+// form was answered (the A2A harness's input-required task).
+const fixtureFormMarker = "[ez-code fixture: generated form]"
+
+// fixtureForm is the form the test-control model puts up.
+var fixtureForm = obj{"kind": "form", "title": "Fixture input", "fields": []obj{{"id": "answer", "label": "Answer"}},
+	"fallback": "Answer the fixture form in the local app."}
+
 // fixtureToolCall reports the path to read when the latest user message asks
 // for it, read is offered and no tool result has answered it yet.
 func fixtureToolCall(messages []obj, tools []obj) (string, bool) {
 	path, ok := strings.CutPrefix(lastUserText(messages), fixtureReadMarker)
-	if !ok || !filepath.IsAbs(path) {
+	if !ok || !filepath.IsAbs(path) || !fixtureToolDue(messages, tools, "read") {
 		return "", false
 	}
+	return path, true
+}
+
+// fixtureToolDue reports that the tool is offered and that no tool result
+// came after the latest user message.
+func fixtureToolDue(messages []obj, tools []obj, name string) bool {
 	last := -1
 	for i, message := range messages {
 		if str(message["role"]) == "user" {
@@ -137,21 +152,21 @@ func fixtureToolCall(messages []obj, tools []obj) (string, bool) {
 	}
 	for _, message := range messages[last+1:] {
 		if str(message["role"]) == "tool" {
-			return "", false
+			return false
 		}
 	}
 	for _, tool := range tools {
-		if str(object(tool["function"])["name"]) == "read" {
-			return path, true
+		if str(object(tool["function"])["name"]) == name {
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
-// streamFixtureToolCall answers with one read call and the fixture usage.
-func streamFixtureToolCall(w http.ResponseWriter, path string) {
+// streamFixtureToolCall answers with one call of the tool and the fixture usage.
+func streamFixtureToolCall(w http.ResponseWriter, name string, input obj) {
 	id := "chatcmpl-" + token()[:12]
-	arguments, _ := json.Marshal(obj{"path": path})
+	arguments, _ := json.Marshal(input)
 	w.Header().Set("Content-Type", "text/event-stream")
 	flush := w.(http.Flusher)
 	emit := func(chunk obj) {
@@ -161,7 +176,7 @@ func streamFixtureToolCall(w http.ResponseWriter, path string) {
 		flush.Flush()
 	}
 	emit(obj{"choices": []obj{{"index": 0, "delta": obj{"role": "assistant"}, "finish_reason": nil}}})
-	call := obj{"index": 0, "id": "call_ezfixture_" + token()[:12], "type": "function", "function": obj{"name": "read", "arguments": string(arguments)}}
+	call := obj{"index": 0, "id": "call_ezfixture_" + token()[:12], "type": "function", "function": obj{"name": name, "arguments": string(arguments)}}
 	emit(obj{"choices": []obj{{"index": 0, "delta": obj{"tool_calls": []obj{call}}, "finish_reason": nil}}})
 	emit(obj{"choices": []obj{{"index": 0, "delta": obj{}, "finish_reason": "tool_calls"}}})
 	emit(obj{"choices": []obj{}, "usage": fixtureUsage})
@@ -215,7 +230,11 @@ func demoModel(ctx context.Context, requests *atomic.Uint64, barrier *modelBarri
 				}
 			}
 			if path, ok := fixtureToolCall(input.Messages, input.Tools); ok && input.Stream {
-				streamFixtureToolCall(w, path)
+				streamFixtureToolCall(w, "read", obj{"path": path})
+				return
+			}
+			if lastUserText(input.Messages) == fixtureFormMarker && fixtureToolDue(input.Messages, input.Tools, "ez_surface") && input.Stream {
+				streamFixtureToolCall(w, "ez_surface", fixtureForm)
 				return
 			}
 		}
