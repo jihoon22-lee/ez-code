@@ -313,6 +313,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = s.initImports(); err != nil {
 		return err
 	}
+	if err = s.loadBoundaryGrants(ctx); err != nil {
+		return err
+	}
 	var barrier *modelBarrier
 	var faults *nativeFaultControl
 	if testModel {
@@ -393,6 +396,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.githubRoutes(mux, publicGitHub())
 	mux.HandleFunc("GET /api/search", s.search)
 	s.attentionRoutes(mux, ctx)
+	s.boundaryRoutes(mux)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
 	mux.HandleFunc("GET /ipc/native-contract", s.nativeContractStatus)

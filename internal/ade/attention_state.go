@@ -50,6 +50,8 @@ func (s *State) syncAttentionLocked(p *Provider, requests []AttentionRequest, kn
 			if !ok || row.Project != p.projectID || row.Workspace != p.workspaceID || changed[req.Native] {
 				continue
 			}
+			// A request into another Project's Workspace (boundary_grants.go).
+			s.projectScope.classify(&req, row.Project)
 			key := attentionKey{session, req.Kind, req.ID}
 			seen[key] = true
 			status := s.deliveries[key]
@@ -290,6 +292,7 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	if target == nil {
 		return "expired", errors.New("이미 처리되었거나 만료된 요청입니다.")
 	}
+	s.projectScope.classify(target, p.projectID)
 	if !reflect.DeepEqual(original, *target) {
 		return "changed", errors.New("요청 내용이 변경되었습니다. 새 내용을 확인하세요.")
 	}
@@ -308,6 +311,16 @@ func (s *State) dispatchAttention(ctx, readCtx context.Context, p *Provider, key
 	}
 	if readCtx.Err() != nil {
 		return "pending", errors.New("요청 확인이 취소되었습니다.")
+	}
+	if reply.Action == "session" {
+		// "이 세션에서 허용": the grant is in the rules of the session and of
+		// its root, read back, before the request is answered once.
+		if err := s.grantBoundary(readCtx, p, key.Session, *target); errors.Is(err, errBoundaryGrantLimit) {
+			return "invalid", err
+		} else if err != nil {
+			return "pending", err
+		}
+		reply = AttentionReply{Action: "once"}
 	}
 	claimed, err := s.claimReceipt(p, key)
 	recorded := err == nil

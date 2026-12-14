@@ -219,6 +219,8 @@ type projectScopeState struct {
 	changed func(provider string)
 	// grants lists each root session's grants, as boundary_grants holds them.
 	grants map[string][]boundaryGrant
+	// owners maps each form of each registered folder to its Project.
+	owners map[string]scopeOwner
 }
 
 func newProjectScopeState() *projectScopeState {
@@ -514,6 +516,7 @@ func (s *State) projectScopeChangedLocked() {
 		return
 	}
 	s.projectScope.generation.Add(1)
+	s.projectScope.index(s.scopeRegistryLocked())
 	s.queueProjectScopeLocked(func(Session) bool { return true })
 }
 

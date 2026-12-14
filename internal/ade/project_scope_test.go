@@ -28,6 +28,10 @@ type scopeNative struct {
 	prompts        int
 	compacts       int
 	created        []obj // the bodies of POST /api/session
+	// requests is what GET /api/permission/request lists; replies the
+	// decisions answered, as "<request> <decision>".
+	requests []obj
+	replies  []string
 }
 
 func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +52,14 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/session/active" {
 		reply(obj{})
+		return
+	}
+	if r.URL.Path == "/api/permission/request" {
+		listed := []any{}
+		for _, request := range n.requests {
+			listed = append(listed, copyOf(request))
+		}
+		reply(listed)
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/session") {
@@ -99,6 +111,10 @@ func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[2] == "compact" && r.Method == http.MethodPost:
 		n.compacts++
 		reply(obj{"id": "msg_compaction"})
+	case len(parts) == 5 && parts[2] == "permission" && parts[4] == "reply" && r.Method == http.MethodPost:
+		n.replies = append(n.replies, parts[3]+" "+str(body["decision"]))
+		n.requests = slices.DeleteFunc(n.requests, func(request obj) bool { return request["id"] == parts[3] })
+		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 3 && parts[2] == "fork" && r.Method == http.MethodPost:
 		id := fmt.Sprintf("ses_fork%d", len(n.sessions)+1)
 		fork := obj{"id": id, "title": m["title"], "location": m["location"], "permissions": copyOf(m["permissions"])}
@@ -194,8 +210,11 @@ func newScopeFixture(t *testing.T) *scopeFixture {
 	// A v0.9.0 session: a rule of the user's own, and no block.
 	native.put("ses_1", obj{"id": "ses_1", "title": "작업", "location": obj{"directory": f.w1},
 		"permissions": []any{obj{"action": "bash", "resource": "rm *", "effect": "deny"}}, "metadata": obj{"other": "kept"}})
+	s.projectScope.index(s.scopeRegistryLocked())
 	f.mux = http.NewServeMux()
 	f.mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(context.Background(), s.sessionLookup))
+	s.attentionRoutes(f.mux, context.Background())
+	s.boundaryRoutes(f.mux)
 	f.mux.HandleFunc("POST /api/sessions", s.createSessionRoute(context.Background()))
 	s.sessionControlRoutes(context.Background(), f.mux, s.sessionLookup)
 	s.managementRoutes(f.mux, s.sessionLookup)
@@ -659,5 +678,224 @@ func TestAnImportedSessionIsCheckedForTheBoundaryRules(t *testing.T) {
 	}
 	if _, queued := s.projectScope.take(10)["v2~ses_selected"]; !queued {
 		t.Fatal("the imported session was not queued for a check")
+	}
+}
+
+// ask has Native raise a permission request in session (a Native ID) and
+// the Daemon read it, and returns what the inbox shows.
+func (f *scopeFixture) ask(id, session, action string, resources, save []string) inboxEntry {
+	f.t.Helper()
+	request := obj{"id": id, "sessionID": session, "action": action, "resources": resources}
+	if save != nil {
+		request["save"] = save
+	}
+	f.native.mu.Lock()
+	f.native.requests = append(f.native.requests, request)
+	f.native.mu.Unlock()
+	scoped := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1})
+	requests, err := scoped.attentionRequests(context.Background())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.s.syncAttention(scoped, requests, true, nil)
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	entry := f.s.inbox[attentionKey{f.p.ID + "~" + session, "permission", id}]
+	if entry == nil {
+		f.t.Fatalf("request %s was not listed", id)
+	}
+	return *entry
+}
+
+func (f *scopeFixture) answer(entry inboxEntry, action string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return f.post("/api/sessions/"+entry.Session+"/attention/permission/"+entry.ID, obj{"epoch": entry.Epoch, "version": entry.Version, "action": action})
+}
+
+func (f *scopeFixture) replies() []string {
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	return slices.Clone(f.native.replies)
+}
+
+func (f *scopeFixture) ledger() []string {
+	f.t.Helper()
+	rows, err := f.s.registry.db.Query("SELECT session||' '||origin||' '||target||' '||pattern FROM boundary_grants ORDER BY created,id")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
+	f := newScopeFixture(t)
+	deep := filepath.Join(f.b1, "src", "deep")
+	for _, tc := range []struct {
+		name, action    string
+		resources, save []string
+		boundary, named string
+		decisions       []string
+	}{
+		{"a file of B", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}, "project", "B", []string{"once", "session", "reject"}},
+		{"a folder deep in B", "external_directory", []string{deep + "/*"}, []string{deep + "/*"}, "project", "B", []string{"once", "session", "reject"}},
+		{"B without a pattern to save", "external_directory", []string{f.b1 + "/*"}, nil, "project", "B", []string{"once", "reject"}},
+		// Everything else is as it was.
+		{"A's other Workspace", "external_directory", []string{f.w2 + "/*"}, []string{f.w2 + "/*"}, "", "", []string{"once", "always", "reject"}},
+		{"a folder outside every Workspace", "external_directory", []string{"/tmp/elsewhere/*"}, []string{"/tmp/elsewhere/*"}, "", "", []string{"once", "always", "reject"}},
+		{"a command OpenCode could not read", "external_directory", []string{"*"}, []string{"*"}, "", "", []string{"once", "always", "reject"}},
+		{"another permission naming B", "bash", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := f.ask("per_"+strings.ReplaceAll(tc.name, " ", "_"), "ses_1", tc.action, tc.resources, tc.save)
+			if entry.Boundary != tc.boundary || entry.BoundaryProject != tc.named || !slices.Equal(entry.Decisions, tc.decisions) {
+				t.Fatalf("got %q %q %v", entry.Boundary, entry.BoundaryProject, entry.Decisions)
+			}
+		})
+	}
+	// A Workspace of a third Project inside the folder: granting the folder
+	// would open it too, so only once is offered.
+	inner := filepath.Join(f.b1, "vendor", "c")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.s.mu.Lock()
+	f.s.projects["c"] = Project{ID: "c", Name: "C", Directory: inner, Workspaces: []Workspace{{ID: "c1", Directory: inner}}}
+	f.s.projectScope.index(f.s.scopeRegistryLocked())
+	f.s.mu.Unlock()
+	if entry := f.ask("per_wide", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}); entry.BoundaryProject != "B" || !slices.Equal(entry.Decisions, []string{"once", "reject"}) {
+		t.Fatalf("a pattern over a third Project: %q %v", entry.BoundaryProject, entry.Decisions)
+	}
+	if entry := f.ask("per_inner", "ses_1", "external_directory", []string{inner + "/*"}, []string{inner + "/*"}); entry.BoundaryProject != "C" {
+		t.Fatalf("the nearest registered folder decides: %q", entry.BoundaryProject)
+	}
+}
+
+func TestABoundaryRequestIsNotSavedForEverySession(t *testing.T) {
+	f := newScopeFixture(t)
+	entry := f.ask("per_1", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"})
+	if w := f.answer(entry, "always"); w.Code != http.StatusBadRequest {
+		t.Fatalf("always: %d %s", w.Code, w.Body)
+	}
+	if got := f.replies(); len(got) != 0 {
+		t.Fatalf("Native was answered: %v", got)
+	}
+	// The same request outside the boundary is still saved when asked.
+	other := f.ask("per_2", "ses_1", "external_directory", []string{"/tmp/elsewhere/*"}, []string{"/tmp/elsewhere/*"})
+	if w := f.answer(other, "always"); w.Code != http.StatusNoContent || !slices.Equal(f.replies(), []string{"per_2 always"}) {
+		t.Fatalf("always outside the boundary: %d %v", w.Code, f.replies())
+	}
+}
+
+func TestThisSessionWritesTheGrantBeforeTheRequestIsAnswered(t *testing.T) {
+	f := newScopeFixture(t)
+	// A sub-agent's session asks; the grant holds in it and in its root.
+	child := Session{Key: "one~ses_child", Native: "ses_child", ParentNative: "ses_1", Provider: f.p.ID, Project: "a", Workspace: "w1", Title: "explore", Status: "running", Attention: Attention{Known: true}}
+	f.s.mu.Lock()
+	f.s.sessions[child.Key] = child
+	f.s.mu.Unlock()
+	f.native.put("ses_child", obj{"id": "ses_child", "location": obj{"directory": f.w1}, "permissions": []any{}})
+	pattern := f.b1 + "/*"
+	entry := f.ask("per_1", "ses_child", "external_directory", []string{pattern}, []string{pattern})
+	if w := f.answer(entry, "session"); w.Code != http.StatusNoContent {
+		t.Fatalf("session: %d %s", w.Code, w.Body)
+	}
+	if got := f.replies(); !slices.Equal(got, []string{"per_1 once"}) {
+		t.Fatalf("Native was answered %v", got)
+	}
+	if got := f.ledger(); !slices.Equal(got, []string{"one~ses_1 one~ses_child b " + pattern}) {
+		t.Fatalf("ledger %v", got)
+	}
+	grant := obj{"action": "external_directory", "resource": pattern, "effect": "allow"}
+	for _, id := range []string{"ses_child", "ses_1"} {
+		rules := rows(f.native.session(id)["permissions"])
+		if ruleList(rules[len(rules)-1]) != ruleList(grant) {
+			t.Fatalf("%s does not end with the grant: %s", id, ruleList(rules))
+		}
+	}
+	// Both sessions were written before the answer.
+	f.native.mu.Lock()
+	seen := slices.Clone(f.native.seen)
+	f.native.mu.Unlock()
+	reply := slices.Index(seen, "POST /api/session/ses_child/permission/per_1/reply")
+	for _, write := range []string{"PATCH /api/session/ses_child", "PATCH /api/session/ses_1"} {
+		if at := slices.Index(seen, write); at < 0 || at > reply {
+			t.Fatalf("%s at %d, the answer at %d:\n%s", write, at, reply, strings.Join(seen, "\n"))
+		}
+	}
+	// The chip lists it under the root, from either session.
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/sessions/"+child.Key+"/boundary/grants", nil))
+	var listed struct {
+		Session string
+		Grants  []boundaryGrantView
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil || listed.Session != f.row.Key || len(listed.Grants) != 1 ||
+		listed.Grants[0].TargetName != "B" || listed.Grants[0].OriginTitle != "explore" || listed.Grants[0].Pattern != pattern {
+		t.Fatalf("listed %s", w.Body)
+	}
+	// Revoked: the ledger and both sessions lose it.
+	w = httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/sessions/"+f.row.Key+"/boundary/grants/"+listed.Grants[0].ID, nil))
+	if w.Code != http.StatusNoContent || len(f.ledger()) != 0 {
+		t.Fatalf("revoke: %d %s, ledger %v", w.Code, w.Body, f.ledger())
+	}
+	for _, id := range []string{"ses_child", "ses_1"} {
+		if strings.Contains(ruleList(f.native.session(id)["permissions"]), `"effect":"allow","resource":"`+pattern+`"`) {
+			t.Fatalf("%s still holds the grant: %s", id, ruleList(f.native.session(id)["permissions"]))
+		}
+	}
+	// A grant is remembered across a Daemon restart.
+	g := newScopeFixture(t)
+	g.native.put("ses_1", f.native.session("ses_1"))
+	if err := g.s.storeBoundaryGrants(context.Background(), []boundaryGrant{{ID: "bg_1", Session: g.row.Key, Origin: g.row.Key, Project: "a", Workspace: "w1", Target: "b", Pattern: pattern, Created: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.s.loadBoundaryGrants(context.Background()); err != nil || !slices.Equal(g.s.projectScope.patterns(g.row.Key), []string{pattern}) {
+		t.Fatalf("loaded %v: %v", g.s.projectScope.patterns(g.row.Key), err)
+	}
+}
+
+func TestAGrantThatCannotBeWrittenLeavesTheRequestPending(t *testing.T) {
+	f := newScopeFixture(t)
+	entry := f.ask("per_1", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"})
+	f.native.set(false, true)
+	if w := f.answer(entry, "session"); w.Code != http.StatusBadGateway || w.Body.String() != errBoundaryGrant.Error()+"\n" {
+		t.Fatalf("session with a failing write: %d %s", w.Code, w.Body)
+	}
+	if got := f.replies(); len(got) != 0 || len(f.ledger()) != 0 || len(f.s.projectScope.patterns(f.row.Key)) != 0 {
+		t.Fatalf("answered %v, ledger %v", got, f.ledger())
+	}
+	f.s.mu.Lock()
+	status := f.s.inbox[attentionKey{f.row.Key, "permission", "per_1"}].Status
+	f.s.mu.Unlock()
+	if status != "pending" {
+		t.Fatalf("the request is %s", status)
+	}
+}
+
+func TestASessionHoldsAtMostSixtyFourGrants(t *testing.T) {
+	f := newScopeFixture(t)
+	for i := range boundaryGrantLimit {
+		f.s.projectScope.grants[f.row.Key] = append(f.s.projectScope.grants[f.row.Key], boundaryGrant{ID: fmt.Sprint(i), Pattern: fmt.Sprintf("%s/%d/*", f.b1, i)})
+	}
+	entry := f.ask("per_1", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"})
+	if w := f.answer(entry, "session"); w.Code != http.StatusBadRequest || w.Body.String() != errBoundaryGrantLimit.Error()+"\n" {
+		t.Fatalf("a 65th grant: %d %s", w.Code, w.Body)
+	}
+	if got := f.replies(); len(got) != 0 {
+		t.Fatalf("answered %v", got)
+	}
+	// Once is still there.
+	if w := f.answer(entry, "once"); w.Code != http.StatusNoContent {
+		t.Fatalf("once: %d %s", w.Code, w.Body)
 	}
 }

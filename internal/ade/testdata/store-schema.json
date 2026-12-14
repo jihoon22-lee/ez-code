@@ -4,6 +4,12 @@
   "objects": [
     {
       "type": "index",
+      "name": "boundary_grants_session",
+      "table": "boundary_grants",
+      "sql": "CREATE INDEX boundary_grants_session ON boundary_grants(session, created)"
+    },
+    {
+      "type": "index",
       "name": "generated_surfaces_call",
       "table": "generated_surfaces",
       "sql": "CREATE UNIQUE INDEX generated_surfaces_call ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id\u003c\u003e''"
@@ -109,6 +115,12 @@
       "name": "attention_delivery",
       "table": "attention_delivery",
       "sql": "CREATE TABLE attention_delivery ( provider TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY(provider,profile,session,kind,request))"
+    },
+    {
+      "type": "table",
+      "name": "boundary_grants",
+      "table": "boundary_grants",
+      "sql": "CREATE TABLE boundary_grants( id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL)"
     },
     {
       "type": "table",
@@ -351,6 +363,48 @@
         "type": "TEXT",
         "notNull": true,
         "pk": 5
+      }
+    ],
+    "boundary_grants": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "origin",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "target",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "pattern",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
       }
     ],
     "checkpoint_failures": [
