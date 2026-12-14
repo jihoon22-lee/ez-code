@@ -2,6 +2,7 @@ package ade
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -41,17 +42,28 @@ import (
 // word about what is in it, and the Daemon cannot ask about what it does not
 // know.
 //
-// A request that names only a session carries no folder to look at. The
-// routes that send one for a session row ask withheld first, and
-// scripts/config-trust-test.py sends every GET route of the Daemon for a
-// session of an unanswered Project on each pinned binary.
+// A request that names only a session carries no folder, and Native reads
+// the session's folder for some of them (the pending permissions of the
+// session, a prompt, a command, a compaction, a fork: seen on the three
+// binaries with a folder that had been dropped). Provider.request goes by
+// the folder of the Daemon's row for the session. A session the Daemon has
+// no row for is asked only what Native answers without reading its folder
+// (sessionReads). The routes that send one for a session row also ask
+// withheld first, so that they say why, and scripts/config-trust-test.py
+// sends every route of the Daemon for a session of an unanswered Project on
+// each pinned binary.
 //
-// The folders are copied from State.projects whenever that changes. Their
-// keys are cleaned paths: a row from an older registry may end with a slash,
-// and Native names the same folder without it.
+// The folders are copied from State.projects whenever that changes, and the
+// sessions from State.sessions wherever a row's workspace is set. Folder
+// keys are cleaned paths: a row from an older registry may end with a
+// slash, and Native names the same folder without it.
 type configTrust struct {
 	mu      sync.RWMutex
 	folders map[string]trustFolder
+	// workspaces maps a workspace ID to its folder, and sessions a session
+	// key (provider~native) to its workspace ID.
+	workspaces map[string]string
+	sessions   map[string]string
 }
 
 // trustFolder is what the registry says of a registered folder's Project.
@@ -66,17 +78,45 @@ func (t *configTrust) follow(projects map[string]Project) {
 	if t == nil {
 		return
 	}
-	folders := map[string]trustFolder{}
+	folders, workspaces := map[string]trustFolder{}, map[string]string{}
 	for _, project := range projects {
 		for _, ws := range project.Workspaces {
 			if filepath.IsAbs(ws.Directory) {
 				folders[filepath.Clean(ws.Directory)] = trustFolder{project: project.ID, name: project.Name, answered: project.ConfigTrusted}
+				workspaces[ws.ID] = filepath.Clean(ws.Directory)
 			}
 		}
 	}
 	t.mu.Lock()
-	t.folders = folders
+	t.folders, t.workspaces = folders, workspaces
 	t.mu.Unlock()
+}
+
+// place records the workspace of the session of key, "" when the Daemon
+// forgets the session. It is called with State.mu held wherever a row of
+// State.sessions gets its workspace or goes.
+func (t *configTrust) place(key, workspace string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if workspace == "" {
+		delete(t.sessions, key)
+		return
+	}
+	if t.sessions == nil {
+		t.sessions = map[string]string{}
+	}
+	t.sessions[key] = workspace
+}
+
+// sessionFolder is the folder of the workspace of the session of key, ""
+// when the Daemon has no row for it or its workspace is not registered.
+func (t *configTrust) sessionFolder(key string) string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.workspaces[t.sessions[key]]
 }
 
 // look walks directory and every folder above it, as a Provider reads their
@@ -232,33 +272,113 @@ func withheld(w http.ResponseWriter, p *Provider, directory string) bool {
 	return true
 }
 
-// refusal is why a request for path must not be sent, nil when it may: p is
-// scoped to a directory that is not accepted, or the request names one of a
-// Project without the answer as its location.
-func (p *Provider) refusal(path string) error {
+// refusal is why a request must not be sent, nil when it may: p is scoped
+// to a directory that is not accepted, the request names one of a Project
+// without the answer as its location (in the query or in the body), or it
+// names a session in one, or a session the Daemon does not know for
+// something Native reads the session's folder for.
+func (p *Provider) refusal(method, path string, body []byte) error {
 	if err := p.untrusted(); err != nil {
 		return err
 	}
-	_, raw, found := strings.Cut(path, "?")
-	if !found || p.trust == nil {
+	if p.trust == nil || p.trustSaid || !useProjectConfig(p.Config) {
 		return nil
 	}
+	endpoint, raw, _ := strings.Cut(path, "?")
 	query, err := url.ParseQuery(raw)
 	if err != nil {
 		// Native would read it its own way.
-		if useProjectConfig(p.Config) && !p.trustSaid {
-			return errConfigUntrusted
+		return errConfigUntrusted
+	}
+	named := slices.Concat(query["location[directory]"], query["directory"], bodyFolders(body))
+	for _, directory := range named {
+		if err := p.withholding(directory); err != nil {
+			return err
 		}
+	}
+	session, shape := sessionNamed(endpoint)
+	if session == "" {
 		return nil
 	}
-	for _, name := range []string{"location[directory]", "directory"} {
-		for _, directory := range query[name] {
-			if err := p.withholding(directory); err != nil {
-				return err
-			}
-		}
+	if directory := p.trust.sessionFolder(p.ID + "~" + session); directory != "" {
+		return p.withholding(directory)
+	}
+	if !sessionReads[method+" "+shape] {
+		return errSessionUnknown
 	}
 	return nil
+}
+
+// errSessionUnknown refuses a request that would have Native read the
+// folder of a session the Daemon has no row for.
+var errSessionUnknown = &configRefusal{sentence: "Daemon이 알지 못하는 세션이라 Provider에 요청하지 않았습니다. 세션 목록을 새로고침한 뒤 다시 시도하세요."}
+
+// sessionReads are the requests of the Native contract about a session that
+// Native answers from its own store: a folder that had been dropped stayed
+// dropped through each of them on 2.2.5, 2.4.3 and 2.5.1, its plugins did not
+// run, and its MCP commands were not started (scripts/config-trust-test.py
+// asks each on the pinned binaries). Any other request about a session the
+// Daemon has no row for is refused.
+var sessionReads = map[string]bool{
+	"GET /api/session/{id}":                            true,
+	"PATCH /api/session/{id}":                          true,
+	"DELETE /api/session/{id}":                         true,
+	"GET /api/session/{id}/message":                    true,
+	"GET /api/session/{id}/inbox":                      true,
+	"GET /api/session/{id}/context":                    true,
+	"POST /api/session/{id}/interrupt":                 true,
+	"GET /api/experimental/session/{id}/context/usage": true,
+}
+
+// sessionNamed returns the session an endpoint is about and the endpoint
+// with the session as {id}; "" for one about none (a list, the active
+// sessions, an import).
+func sessionNamed(endpoint string) (session, shape string) {
+	for _, prefix := range []string{"/api/session/", "/api/experimental/session/"} {
+		rest, found := strings.CutPrefix(endpoint, prefix)
+		if !found {
+			continue
+		}
+		id, tail, _ := strings.Cut(rest, "/")
+		if unescaped, err := url.PathUnescape(id); err == nil {
+			id = unescaped
+		}
+		switch id {
+		case "", "active", "import", "stats":
+			return "", ""
+		}
+		if tail != "" {
+			tail = "/" + tail
+		}
+		return id, prefix + "{id}" + tail
+	}
+	return "", ""
+}
+
+// bodyFolders lists the folders a JSON request body names: its location,
+// the folder it moves a session to or makes a worktree in, the working
+// folder of a shell.
+func bodyFolders(body []byte) []string {
+	if len(body) == 0 {
+		return nil
+	}
+	var named struct {
+		Location struct {
+			Directory string `json:"directory"`
+		} `json:"location"`
+		Directory string `json:"directory"`
+		Cwd       string `json:"cwd"`
+	}
+	if json.Unmarshal(body, &named) != nil {
+		return nil
+	}
+	var folders []string
+	for _, folder := range []string{named.Location.Directory, named.Directory, named.Cwd} {
+		if folder != "" {
+			folders = append(folders, folder)
+		}
+	}
+	return folders
 }
 
 // trusting is p for a directory the user accepted in the request being

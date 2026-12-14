@@ -160,7 +160,16 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		return nil, errors.New("provider process exited")
 	default:
 	}
-	if err := p.refusal(path); err != nil {
+	var sent []byte
+	if body != nil {
+		// Read here so the gate sees the folders a body names.
+		var err error
+		if sent, err = io.ReadAll(body); err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(sent)
+	}
+	if err := p.refusal(method, path, sent); err != nil {
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.address+path, body)

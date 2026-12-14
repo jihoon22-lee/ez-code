@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -352,6 +353,93 @@ func TestARequestThatNamesAnUnansweredProjectsDirectoryIsNotSent(t *testing.T) {
 	}
 	if rec := f.do("GET", "/api/sessions/reads~ses_held/extensions", ""); rec.Code != 200 || len(f.native.about(dir)) == 0 {
 		t.Fatalf("the extensions of a session in an accepted Project: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A request that names only a session carries no folder, and Native reads
+// the session's folder for some of them: on 2.2.5, 2.4.3 and 2.5.1 a folder
+// that had been dropped came back, with its plugins and MCP commands, for
+// the pending permissions of a session in it and for a prompt, a command, a
+// compaction or a fork. The Daemon's rows say where its sessions are, and
+// Provider.request goes by them, whoever holds the Provider.
+func TestARequestThatNamesOnlyASessionGoesByTheSessionsFolder(t *testing.T) {
+	f := newTrustFixture(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	held := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "held"))}))
+	mine := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "mine")), "trust": true}))
+	f.s.save(f.reads.inWorkspace(held.ID, held.Workspaces[0]), obj{"id": "ses_held", "title": "held"}, "", nil)
+	f.s.save(f.reads.inWorkspace(mine.ID, mine.Workspaces[0]), obj{"id": "ses_mine", "title": "mine"}, "", nil)
+	byID := []string{
+		"GET /api/session/%s", "POST /api/session/%s/permission/per_1/reply", "POST /api/session/%s/prompt",
+		"POST /api/session/%s/command", "POST /api/session/%s/fork", "PATCH /api/session/%s",
+		"GET /api/experimental/session/%s/context/usage",
+	}
+	send := func(p *Provider, line, session string) error {
+		method, path, _ := strings.Cut(line, " ")
+		_, err := p.call(ctx, method, fmt.Sprintf(path, session), obj{})
+		return err
+	}
+	for _, p := range []*Provider{f.reads, f.reads.inWorkspace(mine.ID, mine.Workspaces[0])} {
+		for _, line := range byID {
+			if err := send(p, line, "ses_held"); !errors.Is(err, errConfigUntrusted) {
+				t.Fatalf("%s for a session of a Project without the answer, scoped to %q: %v", line, p.workspace, err)
+			}
+		}
+	}
+	// A folder in the body is a folder named.
+	for path, body := range map[string]obj{
+		"/api/session":               {"title": "t", "location": obj{"directory": held.Directory}},
+		"/api/session/ses_mine/move": {"directory": filepath.Join(held.Directory, "sub")},
+	} {
+		if _, err := f.reads.call(ctx, "POST", path, body); !errors.Is(err, errConfigUntrusted) {
+			t.Fatalf("POST %s naming the folder in its body: %v", path, err)
+		}
+	}
+	if sent := append(f.native.about("ses_held"), f.native.about(held.Directory)...); len(sent) != 0 {
+		t.Fatalf("Native was asked about a session of a Project without the answer:\n%s", strings.Join(sent, "\n"))
+	}
+	// A session the Daemon does not know: only what Native answers without
+	// reading the session's folder goes out.
+	for line, sent := range map[string]bool{
+		"GET /api/session/%s": true, "GET /api/session/%s/message": true, "POST /api/session/%s/interrupt": true,
+		"GET /api/experimental/session/%s/context/usage": true,
+		"POST /api/session/%s/permission/per_1/reply":    false, "POST /api/session/%s/prompt": false,
+		"POST /api/session/%s/compact": false, "POST /api/session/%s/fork": false, "GET /api/session/%s/message/msg_1": false,
+		"POST /api/session/%s/agent": false,
+	} {
+		f.native.forget()
+		err := send(f.reads, line, "ses_other")
+		if went := len(f.native.about("ses_other")) == 1; went != sent || sent != (err == nil) || !sent && !errors.Is(err, errConfigUntrusted) {
+			t.Errorf("%s for a session the Daemon does not know: sent %v, %v", line, went, err)
+		}
+	}
+	// Controls: a session with the answer, a Provider that reads no project
+	// config, and the session lists, which name no session.
+	for _, line := range byID {
+		f.native.forget()
+		if err := send(f.reads, line, "ses_mine"); err != nil || len(f.native.about("ses_mine")) != 1 {
+			t.Fatalf("%s for a session with the answer: %v", line, err)
+		}
+		f.native.forget()
+		if err := send(f.plain, line, "ses_held"); err != nil || len(f.native.about("ses_held")) != 1 {
+			t.Fatalf("%s by a Provider that reads no project config: %v", line, err)
+		}
+	}
+	for _, path := range []string{"/api/session/active", "/api/session?limit=50"} {
+		if _, err := f.reads.call(ctx, "GET", path, nil); err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+	}
+	// Forgotten, the session is one the Daemon does not know.
+	f.s.mu.Lock()
+	f.s.removeSession("reads~ses_held")
+	f.s.mu.Unlock()
+	if err := send(f.reads, "GET /api/session/%s", "ses_held"); err != nil {
+		t.Fatalf("reading a forgotten session: %v", err)
+	}
+	if err := send(f.reads, "POST /api/session/%s/prompt", "ses_held"); !errors.Is(err, errConfigUntrusted) {
+		t.Fatalf("a prompt for a forgotten session: %v", err)
 	}
 }
 

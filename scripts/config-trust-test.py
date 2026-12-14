@@ -134,7 +134,7 @@ def register_provider(binary, version, model):
     return ident
 
 
-def native(ident, method, path):
+def native(ident, method, path, body=None):
     """One request sent straight to a Provider's serve, to see what it holds."""
     row = J.provider_row(ident)
     process = Path("/proc") / str(row["pid"])
@@ -142,9 +142,12 @@ def native(ident, method, path):
     assert b"serve" in args and args[args.index(b"--hostname") + 1] == b"127.0.0.1", args
     environment = dict(entry.split(b"=", 1) for entry in (process / "environ").read_bytes().split(b"\0") if b"=" in entry)
     credential = base64.b64encode(b"opencode:" + environment[b"OPENCODE_PASSWORD"]).decode()
+    headers = {"Authorization": "Basic " + credential}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
     connection = http.client.HTTPConnection("127.0.0.1", int(args[args.index(b"--port") + 1]), timeout=20)
     try:
-        connection.request(method, path, headers={"Authorization": "Basic " + credential})
+        connection.request(method, path, None if body is None else json.dumps(body), headers)
         with connection.getresponse() as response:
             return response.status, response.read()
     finally:
@@ -232,31 +235,95 @@ def reads_project_config(case, reads):
 
 
 INSIGHTS = ("collaboration", "usage", "tasks", "tools", "plan", "todo", "performance", "git")
+# Routes the sweep does not send: they stop, remove or reconfigure the
+# Provider the sweep goes through, or leave the Project it is about (leaving
+# has its own steps below).
+SWEEP_SKIPS = {
+    "POST /api/providers/{id}/{action}", "DELETE /api/providers/{id}", "PATCH /api/providers/{id}",
+    "PUT /api/providers/{id}/config", "DELETE /api/projects/{project}", "DELETE /api/projects/{project}/workspaces/{workspace}",
+}
 
 
-def read_routes(item):
-    """Every GET route the Daemon declares, filled in for a session and its workspace.
-
-    Read from the source, so a route added later is asked too. Each is sent
-    bare and with the queries that name the workspace, Provider and Project.
-    """
+def daemon_routes():
+    """Every route the Daemon declares, as METHOD /api/... patterns read from the source."""
     declared = set()
     for source in sorted((REPO / "internal" / "ade").glob("*.go")):
         if not source.name.endswith("_test.go"):
-            declared.update(re.findall(r'"GET (/api/[^"]*)"', source.read_text()))
-    assert len(declared) > 30, f"only {len(declared)} GET routes were found in the source"
+            declared.update(re.findall(r'HandleFunc\("((?:GET|POST|PUT|PATCH|DELETE) /api/[^"]*)"', source.read_text()))
+    declared -= SWEEP_SKIPS
+    assert sum(route.startswith("GET ") for route in declared) > 30, f"only {len(declared)} routes were found in the source"
+    assert sum(not route.startswith("GET ") for route in declared) > 30, f"only {len(declared)} routes were found in the source"
+    return sorted(declared)
+
+
+def route_requests(item):
+    """Every route the Daemon declares, with each method, filled in for a session and its workspace.
+
+    Read from the source, so a route added later is sent too. A GET is sent
+    bare and with the queries that name the workspace, Provider and Project;
+    a request with a body is sent with each shape of body a route of the
+    Daemon takes (the routes refuse a field they do not know), naming the
+    same session, workspace and folder.
+    """
     project, ws = item["project"]["id"], item["project"]["workspaces"][0]["id"]
+    native_id = item["key"].split("~", 1)[1]
     values = {"key": item["key"], "workspace": ws, "project": project, "messageID": "none", "hash": "0" * 40,
               "name": "none", "job": "none"}
-    paths = []
-    for pattern in sorted(declared):
+    named = f"workspace={quote(ws, safe='')}&provider={quote(item['ident'], safe='')}"
+    bodies = [{}, {"text": "hello", "requestID": secrets.token_hex(16)},
+              {"provider": item["ident"], "project": project, "workspace": ws, "model": "fixture/local", "agent": "build", "title": "sweep"},
+              {"provider": item["ident"], "items": [{"directory": str(item["workspace"]), "native": native_id}]},
+              {"directory": str(item["workspace"])}, {"action": "fork"}]
+    requests = []
+    for route in daemon_routes():
+        method, pattern = route.split(" ", 1)
         values["id"] = item["ident"] if pattern.startswith("/api/providers/") else "none"
         for kind in INSIGHTS if "{kind}" in pattern else ("",):
             path = re.sub(r"\{(\w+)\}", lambda m: quote(kind if m[1] == "kind" else values.get(m[1], "none"), safe=""), pattern)
-            named = f"workspace={quote(ws, safe='')}&provider={quote(item['ident'], safe='')}"
-            paths += [path, f"{path}?{named}", f"{path}?{named}&project={quote(project, safe='')}",
-                      f"{path}?workspace={quote(ws, safe='')}", f"{path}?provider={quote(item['ident'], safe='')}"]
-    return paths
+            if method == "GET":
+                requests += [(method, p, None) for p in (path, f"{path}?{named}", f"{path}?{named}&project={quote(project, safe='')}",
+                                                         f"{path}?workspace={quote(ws, safe='')}", f"{path}?provider={quote(item['ident'], safe='')}")]
+            else:
+                requests += [(method, p, body) for p in (path, f"{path}?{named}&project={quote(project, safe='')}") for body in bodies]
+    return requests
+
+
+def session_reads():
+    """What the Daemon asks about a session it has no row for (sessionReads in config_trust.go)."""
+    source = (REPO / "internal" / "ade" / "config_trust.go").read_text()
+    table = source[source.index("var sessionReads = map[string]bool{"):]
+    reads = re.findall(r'"((?:GET|PATCH|DELETE|POST) [^"]+)": +true', table[:table.index("\n}\n")])
+    assert len(reads) >= 6, reads
+    return reads
+
+
+def probe_session_reads(probe):
+    """Native answers each of sessionReads without reading the session's folder.
+
+    Sent straight to the serve, for sessions whose folder it has not loaded
+    (the second one is the one deleted). The control: the pending
+    permissions of a session do read the folder, and its config then runs.
+    """
+    ident, folder = probe["ident"], str(probe["workspace"])
+    session_path = "/api/session/" + quote(probe["key"].split("~", 1)[1], safe="")
+    spare_path = "/api/session/" + quote(probe["spare"].split("~", 1)[1], safe="")
+    assert folder not in loaded(ident), f"{probe['version']}: the probe folder is loaded before it is asked about"
+    asked = [("GET", "/api/session?" + urlencode({"directory": folder, "limit": 100}), None)]
+    for read in session_reads():
+        method, pattern = read.split(" ", 1)
+        path = pattern.replace("/api/session/{id}", spare_path if method == "DELETE" else session_path)
+        path = path.replace("{id}", quote(probe["key"].split("~", 1)[1], safe=""))
+        asked.append((method, path, {"title": "probe"} if method == "PATCH" else {} if method == "POST" else None))
+    for method, path, body in asked:
+        status, data = native(ident, method, path, body)
+        assert status < 500, (probe["version"], method, path, status, data[:200])
+        time.sleep(1)
+        assert folder not in loaded(ident), f"{probe['version']}: {method} {path} loaded the session's folder"
+    nothing_ran([probe], 4, f"after the {len(asked)} requests the Daemon may send about a session it has no row for")
+    native(ident, "GET", session_path + "/permission")
+    wait_until(lambda: folder in loaded(ident) and ran(probe), timeout=30,
+               message=f"{probe['version']}: the pending permissions of the session did not read its folder: the probe shows nothing")
+    return len(asked)
 
 
 def held_sessions(cases):
@@ -271,26 +338,33 @@ def held_sessions(cases):
     """
     for case in cases:
         reads_project_config(case, False)
-    held = []
+    held, probes = [], []
     for case in cases:
-        label = "held-" + case["version"]
-        workspace = repository(label)
-        project = api("/api/projects", {"directory": str(workspace)})
-        assert project["configTrusted"] is False, project
-        item = {"version": label, "ident": case["ident"], "workspace": workspace, "project": project}
-        item["key"] = api("/api/sessions", session(item))["key"]
-        held.append(item)
-    nothing_ran(held, 6, "though its Provider skips project config")
+        for label, into in (("held-" + case["version"], held), ("probe-" + case["version"], probes)):
+            workspace = repository(label)
+            project = api("/api/projects", {"directory": str(workspace)})
+            assert project["configTrusted"] is False, project
+            item = {"version": label, "ident": case["ident"], "workspace": workspace, "project": project}
+            item["key"] = api("/api/sessions", session(item))["key"]
+            if into is probes:
+                item["spare"] = api("/api/sessions", session(item))["key"]
+            into.append(item)
+    nothing_ran(held + probes, 6, "though its Provider skips project config")
     for case in cases:
         reads_project_config(case, True)
+    for probe in probes:
+        asked = probe_session_reads(probe)
+    print(f"config trust: the {asked} requests the Daemon may send about a session it has no row for, sent straight to each "
+          "Provider for a session whose folder it had not loaded: none loaded the folder; its pending permissions did (control)",
+          flush=True)
     for item in held:
-        reads = read_routes(item)
-        for path in reads:
+        requests = route_requests(item)
+        for method, path, body in requests:
             try:
-                daemon_request(path, timeout=4)
+                daemon_request(path, body, method=method, timeout=4)
             except (OSError, http.client.HTTPException):
                 pass  # an event stream stays open
-        nothing_ran([item], 8, f"after the Daemon's {len(reads)} reads of its session and workspace")
+        nothing_ran([item], 8, f"after the Daemon's {len(requests)} requests about its session and workspace")
         status, code, sentence = refused(f"/api/sessions/{quote(item['key'], safe='')}/prompt",
                                          {"text": "hello", "requestID": secrets.token_hex(16)})
         assert (status, code) == (409, "project-untrusted"), (status, code, sentence)
@@ -314,7 +388,7 @@ def held_sessions(cases):
         nothing_ran([item], 8, "after an import that paired its session with a folder that has the answer")
     nothing_ran(held, REFRESH_CYCLE, "with a session in it, through a full refresh cycle")
     print("config trust: sessions made while their Provider skipped project config, then the Provider reads it: "
-          f"every GET route of the Daemon ({len(reads)} requests) for the session and its workspace, a prompt, "
+          f"every route of the Daemon with each method ({len(requests)} requests) for the session and its workspace, a prompt, "
           "an import pairing the session with a trusted folder, a full refresh cycle: nothing ran", flush=True)
     return held
 

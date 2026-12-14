@@ -500,6 +500,7 @@ func (s *State) saveSession(p *Provider, key string, m obj, status string, obser
 		s.sessions[key] = next
 		s.emit("", "session", next)
 	}
+	s.trust.place(key, next.Workspace)
 	s.observeExecutionSummary(p, next)
 }
 func (s *State) cloneDirectory() string {
@@ -701,6 +702,7 @@ func (s *State) removeSession(key string) {
 	delete(s.executions, key)
 	s.dirtyExecutions[key] = true
 	delete(s.sessions, key)
+	s.trust.place(key, "")
 	delete(s.live, key)
 	delete(s.liveReasoning, key)
 	delete(s.liveGap, key)
