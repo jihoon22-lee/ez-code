@@ -64,6 +64,12 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
     const { pane, rich } = await openSession(page, record.key);
     await page.mouse.move(0, 0);
 
+    // The fence is highlighted by Shiki (both themes as CSS variables), not
+    // left as the plain text shown when a grammar or theme fails to load.
+    const fence = rich.locator('.ez-code-block[data-lang="bash"] pre.shiki');
+    await expect(fence).toHaveText("pnpm install");
+    await expect(fence.locator('span[style*="--shiki-dark"]').filter({ hasText: "pnpm" }).first()).toBeVisible();
+
     // The transcript shows both StructuredError messages.
     const toolCard = rich.locator("[data-tool-card]").filter({ hasText: record.toolError }).first();
     await expect(toolCard).toBeVisible();
