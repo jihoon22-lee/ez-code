@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // scopedFixture is a surface broker over two Projects: demo, with the
@@ -849,5 +850,148 @@ func TestPanelsGoWithTheirWorkspaceAndProject(t *testing.T) {
 	}
 	if got, want := left(), []string{"d-other", "e-other-workspace"}; !slices.Equal(got, want) {
 		t.Fatalf("after the unregistration = %q, want %q", got, want)
+	}
+}
+
+// The status surface is a panel an agent could have written: at most 16
+// blocks whatever the number of sessions, every title on one line within a
+// block's limit, and every row it points to a session that waits.
+func TestTheStatusSurfaceIsAValidPanelForAnyNumberOfSessions(t *testing.T) {
+	f := createScopedFixture(t)
+	ctx := context.Background()
+	toolText(t, f.put(ctx, "ses_other", "msg_s1", "", "project", "one", scopedPanel("One")))
+	toolText(t, f.put(ctx, "ses_other", "msg_s2", "", "workspace", "two", scopedPanel("Two")))
+	// A form in a slot and one in a session's timeline wait.
+	waiting, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan surfaceHTTPResult, 2)
+	go func() { done <- f.put(waiting, "ses_owner", "msg_ask", "ask", "project", "ask", scopedForm("Ask")) }()
+	go func() { done <- f.put(waiting, "ses_side", "msg_side", "side", "", "", scopedForm("Side")) }()
+	waitSurface(t, func() bool { return f.b.hasPending("demo", f.main.ID) && f.b.hasPending("demo", f.side.ID) })
+	if got := f.formEvents(t); len(got) != 2 || !slices.Contains(got, "provider~ses_owner") || !slices.Contains(got, "provider~ses_side") {
+		t.Fatalf("two forms that wait made the surface-forms events %q", got)
+	}
+
+	long := strings.Repeat("긴 제목\n", 80)
+	f.s.mu.Lock()
+	for i := range 200 {
+		key := fmt.Sprintf("provider~ses_many_%03d", i)
+		project, workspace := "demo", f.main.ID
+		if i%2 == 1 {
+			project, workspace = "far", f.farMain.ID
+		}
+		title := long
+		if i == 7 {
+			title = "\xffbroken\x00title"
+		}
+		f.s.sessions[key] = Session{Key: key, Native: key[len("provider~"):], Provider: "provider", Project: project, Workspace: workspace,
+			Title: title, Updated: int64(i), Attention: Attention{Permissions: i % 3, Questions: i % 2, Known: i%5 != 0}}
+	}
+	var permissions, questions, unknown, rows int
+	for _, session := range f.s.sessions {
+		permissions, questions = permissions+session.Attention.Permissions, questions+session.Attention.Questions
+		if !session.Attention.Known {
+			unknown++
+		}
+		if session.Attention.Permissions+session.Attention.Questions > 0 || !session.Attention.Known ||
+			session.Key == "provider~ses_owner" || session.Key == "provider~ses_side" {
+			rows++
+		}
+	}
+	f.s.mu.Unlock()
+
+	w := f.api("GET", "/api/surfaces/status", nil)
+	var status struct {
+		Document surfaceDocument
+		Messages []obj
+		Targets  map[string]string
+		Revision uint64
+		Projects map[string]struct{ Surfaces, Pending int }
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &status) != nil {
+		t.Fatalf("status read %d: %s", w.Code, w.Body)
+	}
+	doc := status.Document
+	if !doc.valid() || doc.Kind != "panel" || len(doc.Blocks) != 16 || doc.Title != "전체 상태" {
+		t.Fatalf("the status surface is no valid panel: %+v", doc)
+	}
+	for i, want := range []struct{ label, text string }{
+		{"권한 요청", fmt.Sprint(permissions)}, {"질문", fmt.Sprint(questions)}, {"입력 대기", "2"}, {"요청 확인 중", fmt.Sprint(unknown)},
+	} {
+		if block := doc.Blocks[i]; block.Kind != "metric" || block.Label != want.label || block.Text != want.text {
+			t.Fatalf("count %d = %+v, want %+v", i, block, want)
+		}
+	}
+	if want := fmt.Sprintf("권한 요청 %d, 질문 %d, 입력 대기 2, 요청 확인 중 %d", permissions, questions, unknown); doc.Fallback != want {
+		t.Fatalf("fallback = %q, want %q", doc.Fallback, want)
+	}
+	if len(status.Targets) != statusSurfaceRows-1 {
+		t.Fatalf("%d targets, want %d", len(status.Targets), statusSurfaceRows-1)
+	}
+	f.s.mu.Lock()
+	for block, key := range status.Targets {
+		var index int
+		if _, err := fmt.Sscanf(block, "block_%d", &index); err != nil || index < 4 || index >= 15 || doc.Blocks[index].Kind != "status" {
+			t.Fatalf("target %s -> %s is no status row", block, key)
+		}
+		if session, ok := f.s.sessions[key]; !ok || session.Attention.Permissions+session.Attention.Questions == 0 &&
+			session.Key != "provider~ses_owner" && session.Key != "provider~ses_side" {
+			t.Fatalf("target %s -> %s waits for nothing", block, key)
+		}
+	}
+	f.s.mu.Unlock()
+	if rest := doc.Blocks[15]; rest.Kind != "text" || rest.Label != fmt.Sprintf("그 밖의 세션 %d개", rows-(statusSurfaceRows-1)) {
+		t.Fatalf("the last block = %+v, want the %d sessions not shown", rest, rows-(statusSurfaceRows-1))
+	}
+	// The most waiting first (two permissions and a question), the latest
+	// among them.
+	if first := status.Targets["block_4"]; first != "provider~ses_many_197" {
+		t.Fatalf("the first row is %s", first)
+	}
+	if demo, far := status.Projects["demo"], status.Projects["far"]; demo.Surfaces != 3 || demo.Pending != 2 || far.Surfaces != 0 || far.Pending != 0 {
+		t.Fatalf("Project counts = %+v", status.Projects)
+	}
+	if messages := surfaceJSON(status.Messages); !bytes.Contains(messages, []byte(`"surfaceId":"status"`)) || !bytes.Contains(messages, []byte(surfaceCatalogID)) {
+		t.Fatalf("the status messages are no A2UI surface: %s", messages)
+	}
+	cancel()
+	<-done
+	<-done
+
+	empty := createScopedFixture(t)
+	empty.s.mu.Lock()
+	clear(empty.s.sessions)
+	empty.s.mu.Unlock()
+	if doc, _ := empty.b.statusSurface(nil)["document"].(surfaceDocument); !doc.valid() || len(doc.Blocks) != 4 {
+		t.Fatalf("with no session the status surface = %+v", doc)
+	}
+}
+
+func TestStatusLabelsFitABlock(t *testing.T) {
+	for _, value := range []string{strings.Repeat("가", 200), strings.Repeat("a", 300), "\xff\xfe", "  \n\t ", "line\nbreak\x00"} {
+		label := statusLabel(value, "없음", 240)
+		if !surfaceLabel(label) || !utf8.ValidString(label) || strings.ContainsAny(label, "\n\x00") {
+			t.Fatalf("statusLabel(%q) = %q", value, label)
+		}
+	}
+	if got := statusLabel(strings.Repeat("가", 200), "없음", 240); !strings.HasSuffix(got, "…") || len(got) > 240 {
+		t.Fatalf("a long title became %q", got)
+	}
+	if got := statusLabel(" \n ", "없음", 240); got != "없음" {
+		t.Fatalf("an empty title became %q", got)
+	}
+}
+
+// The browser learns of scoped surfaces from the Daemon; a new Gateway does
+// not require them of its Daemon, and names their routes in its logs.
+func TestTheDaemonAnnouncesScopedSurfaces(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "scoped-surfaces-v1") {
+		t.Fatal("scoped-surfaces-v1 is not announced")
+	}
+	if slices.Contains(gatewayFeatures, "scoped-surfaces-v1") {
+		t.Fatal("the Gateway requires scoped-surfaces-v1 of its Daemon")
+	}
+	if !gatewayAreas["surfaces"] {
+		t.Fatal("the Gateway does not name /api/surfaces when the Daemon is out of reach")
 	}
 }

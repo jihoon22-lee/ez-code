@@ -750,6 +750,7 @@ func (b *surfaceBroker) scopedRoutes(mux *http.ServeMux) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("GET /api/surfaces/status", b.statusRoute)
 }
 
 // lockScoped finds a slot by its surface ID and holds its Project's lock and

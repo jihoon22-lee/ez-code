@@ -159,7 +159,7 @@ const ipcVersion = 1
 // "workflows" and "parallel-review" named features that are gone and were
 // required only by Gateways up to v0.4.1, older than any release an update is
 // supported from (v0.7.1), so they are no longer announced.
-var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1", "telemetry-otlp-v2", "a2a-v1", "session-context-usage-v1", "store-status-v1", "error-codes-v1", "shared-state-v1", "project-trust-v1"}
+var daemonFeatures = []string{"session", "sse", "a2ui-1.0", "project-workspaces", "provider-lifecycle", "execution-history", "attention-replies", "project-management", "session-navigation", "workspace-tools", "terminals", "conversation-parts-v1", "generated-surfaces", "release-admission", "prompt-receipts", "text-delta-v1", "prompt-queue", "timeline-parts", "surface-panels", "git-index", "session-management", "provider-capabilities-v2", "native-composer-v2", "workspace-search", "collaboration-insight", "v040-ide-tools", "v050-enterprise", "v060-paseo", "read-only-git-review", "prompt-receipt-fence", "sse-heartbeat-event", "extension-management", "usage-ledger", "terminal-cwd", "conversation-export", "health-v1", "provider-autorestart", "diagnostics-v1", "telemetry-otlp-v1", "push-v1", "session-compact-v1", "session-background-v1", "session-activity-v1", "schedule-v1", "telemetry-otlp-v2", "a2a-v1", "session-context-usage-v1", "store-status-v1", "error-codes-v1", "shared-state-v1", "project-trust-v1", "scoped-surfaces-v1"}
 
 type IPCReleaseContract struct {
 	Version  int      `json:"version"`
@@ -494,7 +494,7 @@ func noteDaemonUnreachable(r *http.Request) {
 // gatewayAreas are the first words of the Daemon's browser API.
 var gatewayAreas = map[string]bool{"state": true, "events": true, "projects": true, "workspaces": true, "sessions": true,
 	"providers": true, "attention": true, "usage": true, "search": true, "diagnostics": true, "telemetry": true, "terminals": true,
-	"schedules": true, "shared": true}
+	"schedules": true, "shared": true, "surfaces": true}
 
 func Gateway(ctx context.Context, dist string) error {
 	if err := prepareInstanceRoot(); err != nil {
