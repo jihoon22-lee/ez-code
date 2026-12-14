@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, every_pin_registered, wait_until
 from instance import daemon_json as api
 
 REPLY = "완료했습니다."
@@ -41,10 +41,11 @@ def derived_rows(key):
 def main():
     if not ISOLATED:
         raise SystemExit("Run this check in a disposable instance")
+    registered = every_pin_registered()
 
     def configured_providers():
         rows = api("/api/state")["providers"]
-        if len(rows) == 2 and all(
+        if len(rows) == len(registered) and all(
             p["lifecycle"] == "running"
             and all(p["health"].values())
             and p["models"]

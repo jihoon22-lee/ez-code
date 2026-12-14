@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlencode
 
-from instance import accepted, ISOLATED, ROOT, daemon_json as api, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_json as api, daemon_request, registered_providers, wait_until
 from instance import gateway, gateway_cookie, gateway_json, identities, kill_gateway
 
 
@@ -58,7 +58,7 @@ def main():
     control = Path(__file__).with_name("dev")
     wait_until(
         lambda: (
-            len(rows := api("/api/state")["providers"]) == 2
+            len(rows := api("/api/state")["providers"]) == len(registered_providers())
             and all(
                 p["lifecycle"] == "running" and all(p["health"].values()) for p in rows
             )

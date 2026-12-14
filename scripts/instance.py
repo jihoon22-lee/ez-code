@@ -151,6 +151,23 @@ def registered_providers():
     return sorted(rows, key=lambda row: tuple(int(part) for part in row["version"].split(".")))
 
 
+def every_pin_registered():
+    """The registered Providers, which have to be one per pinned version (oldest first).
+
+    The suites that test-stack runs on the triple-v2 preset start with this,
+    so a newly pinned version (internal/ade/native_releases.json) fails them
+    until they run on it too.
+    """
+    from provider_registry import RELEASES
+
+    rows = registered_providers()
+    pinned = sorted(RELEASES, key=lambda version: tuple(int(part) for part in version.split(".")))
+    assert [row["version"] for row in rows] == pinned, (
+        f"This suite runs on every pinned version {pinned}; the instance registered {[row['version'] for row in rows]}"
+    )
+    return rows
+
+
 def supervisor_report(after=0.0):
     """supervisor.json once the supervisor has written it after `after`."""
 

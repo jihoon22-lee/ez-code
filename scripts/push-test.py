@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove browser push notifications end to end on both pinned Native binaries.
+"""Prove browser push notifications end to end on every pinned Native binary.
 
 scripts/push-mock-server.mjs stands in for the browsers' push services: it
 makes each device's keys, checks the VAPID token of every request (RFC 8292)
@@ -36,7 +36,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, every_pin_registered, wait_until
 from instance import daemon_json as api
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -1019,7 +1019,7 @@ def run(mock, fixture):
     features = api("/ipc")["features"]
     assert "push-v1" in features, features
     providers = sorted(api("/api/state")["providers"], key=lambda p: tuple(int(part) for part in p["version"].split(".")))
-    assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], [p["version"] for p in providers]
+    assert [p["version"] for p in providers] == [row["version"] for row in every_pin_registered()], [p["version"] for p in providers]
     ctx = SimpleNamespace(
         mock=mock,
         fixture=fixture,
@@ -1076,7 +1076,7 @@ def main():
                 mock.stop()
             fixture.shutdown()
             thread.join()
-    print("Push notifications reached both pinned providers.", flush=True)
+    print("Push notifications reached every pinned provider.", flush=True)
 
 
 if __name__ == "__main__":

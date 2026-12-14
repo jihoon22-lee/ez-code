@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Project, StateSnapshot } from "../src/lib/types";
+import { registeredProviders } from "./private-browser";
 
 test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, and mobile views", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
@@ -51,7 +52,7 @@ test("v0.4.0 3-pane cockpit handles multi-project dual-V2 sessions, files, Git, 
   const providers = (await snapshot()).providers.sort((a, b) =>
     a.version.localeCompare(b.version, undefined, { numeric: true }),
   );
-  expect(providers).toHaveLength(2);
+  expect(providers).toHaveLength(registeredProviders(root));
 
   if (screenshots) {
     mkdirSync(screenshots, { recursive: true });

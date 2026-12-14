@@ -4,6 +4,11 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
+/** How many Providers the instance registered (providers.json): a live suite runs on every one. */
+export function registeredProviders(root: string): number {
+  return (JSON.parse(readFileSync(join(root, "providers.json"), "utf8")) as unknown[]).length;
+}
+
 export async function openPrivateBrowser(page: Page) {
   const root = realpathSync(process.env.EZ_CODE_INSTANCE_ROOT!);
   const { Local, Public } = JSON.parse(readFileSync(join(root, "access.json"), "utf8"));

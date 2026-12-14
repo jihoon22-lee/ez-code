@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Prove scheduled prompts (예약 실행) on both pinned Native binaries.
+"""Prove scheduled prompts (예약 실행) on every pinned Native binary.
 
-A loopback model fixture answers both Providers and counts, per marker, the
+A loopback model fixture answers every Provider and counts, per marker, the
 model requests each prompt causes. Each prompt carries a marker of its own,
 so a prompt sent twice shows up as two requests and as two user messages in
 the session. For each pinned version:
@@ -16,7 +16,7 @@ the session. For each pinned version:
 - 지금 실행 queues one run and leaves the due time as it was.
 
 Then the 예약 screen in a browser (web/tests/schedule-live.pw.ts, skipped with
-EZ_SCHEDULE_SKIP_BROWSER=1), and, for both versions at once: a schedule due after the Daemon is stopped
+EZ_SCHEDULE_SKIP_BROWSER=1), and, for every version at once: a schedule due after the Daemon is stopped
 runs once after it starts again; one whose due time is more than two minutes
 before the start (moved there in the registry while the Daemon was down) is
 missed and not run; an unregister is refused while a schedule exists; and the
@@ -38,7 +38,7 @@ from urllib.parse import quote
 
 import importlib.util
 
-from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, every_pin_registered, wait_until
 from instance import daemon_json as api
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -360,7 +360,7 @@ def start():
 
 
 def check_restart_and_missed(ctx):
-    """One Daemon restart for both versions: a run due after the stop runs
+    """One Daemon restart for every version: a run due after the stop runs
     once after the start; runs moved more than two minutes before the start
     are missed."""
     pending, missed = [], []
@@ -443,7 +443,7 @@ def run(fixture):
     features = api("/ipc")["features"]
     assert "schedule-v1" in features, features
     providers = sorted(api("/api/state")["providers"], key=lambda p: tuple(int(part) for part in p["version"].split(".")))
-    assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], [p["version"] for p in providers]
+    assert [p["version"] for p in providers] == [row["version"] for row in every_pin_registered()], [p["version"] for p in providers]
     listing = api("/api/schedules")
     assert listing["schedules"] == [] and isinstance(listing["timezone"], str) and isinstance(listing["offset"], int), listing
     print(f"Daemon time zone {listing['timezone'] or '(unnamed)'}, offset {listing['offset']} min", flush=True)
@@ -478,7 +478,7 @@ def main():
         finally:
             fixture.shutdown()
             thread.join()
-    print("Scheduled prompts ran once on both pinned providers.", flush=True)
+    print("Scheduled prompts ran once on every pinned provider.", flush=True)
 
 
 if __name__ == "__main__":

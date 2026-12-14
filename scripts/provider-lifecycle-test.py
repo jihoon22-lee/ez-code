@@ -12,7 +12,8 @@ from instance import daemon_json as api
 
 control = Path(__file__).with_name("dev")
 complete = "완료했습니다."
-versions = {"v1": "1.19.6", "v2": "2.4.3"}
+# The single-Provider presets: the default one and the newest pinned version.
+versions = {"v1": "1.19.6", "v2": "2.4.3", "v2-251": "2.5.1"}
 
 
 def providers():
@@ -196,7 +197,7 @@ def check_recovery():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("test", choices=("v1", "v2", "prepare-failure", "recovery"))
+    parser.add_argument("test", choices=("v1", "v2", "v2-251", "prepare-failure", "recovery"))
     test = parser.parse_args().test
     if not ISOLATED:
         raise SystemExit("Use make smoke to run in a private test instance")

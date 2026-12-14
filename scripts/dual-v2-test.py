@@ -1,4 +1,4 @@
-"""Acceptance checks on two pinned V2 servers, three projects and a local model."""
+"""Acceptance checks on every pinned V2 server, three projects and a local model."""
 
 import concurrent.futures
 import os
@@ -16,8 +16,14 @@ from instance import (
     gateway_json,
     identities,
     kill_gateway,
+    registered_providers,
     wait_until,
 )
+
+
+def sends_first_token(version):
+    """2.2.5 is the one pinned version without session.step.first-token."""
+    return version != "2.2.5"
 
 
 def native_composer(provider):
@@ -112,8 +118,10 @@ def native_composer(provider):
 
 def main():
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_NATIVE_RECONNECT") == "1"
-    providers = sorted(api("/api/state")["providers"], key=lambda p: p["version"])
-    assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"]
+    registered = registered_providers()
+    order = [r["id"] for r in registered]
+    providers = sorted(api("/api/state")["providers"], key=lambda p: order.index(p["id"]))
+    assert [(p["id"], p["version"]) for p in providers] == [(r["id"], r["version"]) for r in registered], providers
     batches = [[], []]
     for index in range(3):
         directory = ROOT / "test-workspaces" / f"project-{index}"
@@ -150,14 +158,14 @@ def main():
                         batch,
                     )
                 )
-            wait_until(lambda: api("/ipc")["modelRequests"] == count + 3)
+            wait_until(lambda: api("/ipc")["modelRequests"] == count + len(batch))
             # Disconnect only after first-output provenance was actually observed.
             for path, provider in batch:
                 wait_until(
                     lambda: any(
                         e.get("firstOutputObserved")
                         and (
-                            provider["version"] == "2.2.5" or e.get("nativeFirstToken")
+                            not sends_first_token(provider["version"]) or e.get("nativeFirstToken")
                         )
                         for e in api(path + "/execution")["items"]
                     )
@@ -201,12 +209,14 @@ def main():
                 if e["kind"] == "step"
             ]
             assert any(e.get("firstOutputObserved") for e in steps), provider["version"]
-            assert any(e.get("nativeFirstToken") for e in steps) == (
-                provider["version"] == "2.4.3"
+            assert any(e.get("nativeFirstToken") for e in steps) == sends_first_token(
+                provider["version"]
             ), provider["version"]
-        assert identities() == before and api("/ipc")["modelRequests"] == count + 3
+        assert identities() == before and api("/ipc")["modelRequests"] == count + len(batch)
+    conversations = sum(len(batch) for batch in batches)
     print(
-        "Six V2 conversations completed across three projects, both upstream streams reopened, two Gateway replacements, six model calls."
+        f"{conversations} V2 conversations completed across three projects on {', '.join(p['version'] for p in providers)}, "
+        f"every upstream stream reopened, two Gateway replacements, {conversations} model calls."
     )
 
     for provider in providers:

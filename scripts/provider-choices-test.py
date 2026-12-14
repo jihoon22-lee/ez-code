@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify configured choices and actual model requests from both pinned Providers."""
+"""Verify configured choices and actual model requests from every pinned Provider."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 from queue import Queue
 from threading import Thread
 
-from instance import ISOLATED, demo_project, wait_until
+from instance import ISOLATED, demo_project, every_pin_registered, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -72,7 +72,7 @@ class FixtureModel(BaseHTTPRequestHandler):
 def configure(port):
     registrations = root / "providers.json"
     configs = json.loads(registrations.read_text())
-    assert len(configs) == 2, configs
+    assert len(configs) == len(every_pin_registered()), configs
     provider_ids = []
     for item in configs:
         provider_id = item["id"]

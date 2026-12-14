@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { openPrivateBrowser } from "./private-browser";
+import { openPrivateBrowser, registeredProviders } from "./private-browser";
 
 // Copy and export on the "Export fixture" sessions that history-test.py
-// imports into both pinned binaries: 330 Native rows over four pages, a
+// imports into every pinned binary: 330 Native rows over four pages, a
 // failing webfetch step and an errored reply in Session.StructuredError shape,
 // and a last answer with a heading, a code fence and a table.
 
@@ -27,7 +27,7 @@ const roleHeadings = (text: string) => text.match(/^## (사용자|어시스턴�
 
 function records(root: string): CopyRecord[] {
   const list = JSON.parse(readFileSync(join(root, "copy-browser.json"), "utf8")) as CopyRecord[];
-  expect(list).toHaveLength(2);
+  expect(list).toHaveLength(registeredProviders(root));
   return list;
 }
 
@@ -291,7 +291,8 @@ test("메시지를 Markdown·텍스트·도구 단계로 복사하고, 질문과
   await page.route("**/export?format=markdown*", (route) =>
     route.fulfill({ status: 200, contentType: "text/markdown; charset=utf-8", body: big }));
   const list = records(root);
-  const lastPane = page.locator(`[data-session-key="${list[1].key}"]`);
+  // The session the loop opened last is the one on screen.
+  const lastPane = page.locator(`[data-session-key="${list[list.length - 1].key}"]`);
   await sessionMenu(page, lastPane, "대화 전체 복사 (Markdown)");
   const ask = page.getByRole("dialog", { name: "긴 대화를 복사할까요?" });
   await expect(ask).toBeVisible();
