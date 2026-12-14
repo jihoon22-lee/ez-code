@@ -434,8 +434,9 @@ func parseEvents(t *testing.T, body string) []sseEvent {
 }
 
 // followEvents is followFrames for a framed event stream: a replay event
-// first, output events whose id is the offset after them, gap events, and the
-// status last.
+// first, output events whose id is the offset after them, gap events, and
+// status events: one whenever the stream finds the status changed, the last
+// when the terminal has ended.
 func followEvents(t *testing.T, events []sseEvent, output []byte) (replay terminalControl, gaps int) {
 	t.Helper()
 	var at uint64
@@ -463,10 +464,13 @@ func followEvents(t *testing.T, events []sseEvent, output []byte) (replay termin
 				t.Fatalf("output event %d (id %s) is not the output at %d", i, event.id, at)
 			}
 			at += uint64(len(chunk))
-		case event.name == "status" && i == len(events)-1:
+		case event.name == "status":
 		default:
 			t.Fatalf("unexpected event %d %q at %d", i, event.name, at)
 		}
+	}
+	if len(events) == 0 || events[len(events)-1].name != "status" {
+		t.Fatal("the event stream did not end with the status")
 	}
 	if at != uint64(len(output)) {
 		t.Fatalf("the event stream ended at %d of %d bytes", at, len(output))
