@@ -22,8 +22,10 @@ web uses:
            once asks again; "this session" holds in that session only, keeps
            nothing in Native, and asks again once revoked
   quiet    reads in alpha-w2 and under /tmp ask nothing
-  shell    `cat` of beta's file and a command the shell cannot parse are
-           recorded (evidence for the limits); `cd beta && cat` asks
+  shell    `cat` of beta's file and `cd beta && cat` ask (project) and send
+           nothing before the answer; cat in alpha and /tmp do not ask; a
+           relative path, a path built from a variable and an unparsable
+           command are recorded (evidence for the limits)
   explore  an explore subagent's read of beta asks under the parent
   fork     a fork made through ez-code has the rules and asks
   older    a session made without the rules, as v0.9.0 made them, gets them
@@ -635,8 +637,32 @@ def quiet(model, p, version, at):
 
 def shell(model, p, version, at):
     key = new_session(p, at["a"]["id"], at["main"], f"Scope shell {version}")
+    beta = at["betaName"]
+    # A command naming a file of beta asks (the shell rule), and nothing of
+    # beta reaches the model before the answer; so does `cd beta && cat`.
+    asked_by = []
+    for command in ("cat " + at["secret"], f"cd {at['beta']} && cat secret.txt"):
+        nonce = prompt(model, key, "shell", command)
+        item = asked(key)
+        project_request(item, beta)
+        asked_by.append(item["title"])
+        time.sleep(0.5)
+        assert not model.saw(nonce, "secret"), f"beta's content reached the model before the answer: {command}"
+        status, _, data = answer(item, "reject")
+        assert status == 204, (status, data[:200])
+        settled(key)
+        assert not model.saw(nonce, "secret")
+    # A's own Workspace and a folder under /tmp do not ask.
+    nonce = prompt(model, key, "shell", "cat " + str(at["alpha"] / "README.md"))
+    quietly(model, key, nonce)
+    nonce = prompt(model, key, "shell", "cat " + str(at["outside"] / "free.txt"))
+    quietly(model, key, nonce)
+    assert model.saw(nonce, "free")
+    # What the text of a command does not name is not asked about (a limit):
+    # recorded, not asserted.
     observed = {}
-    for label, command in (("cat", "cat " + at["secret"]),
+    for label, command in (("relative", "cat ../beta/secret.txt"),
+                           ("variable", f'p={at["beta"].parent}; cat "$p"/be"ta"/secret.txt'),
                            ("unparsable", 'eval "$(printf %s ca)t ' + at["secret"] + '"')):
         nonce = prompt(model, key, "shell", command)
         deadline = time.monotonic() + 60
@@ -652,16 +678,10 @@ def shell(model, p, version, at):
             time.sleep(0.2)
         settled(key)
         observed[label] = (item is not None, model.saw(nonce, "secret"))
-    nonce = prompt(model, key, "shell", f"cd {at['beta']} && cat secret.txt")
-    item = asked(key)
-    project_request(item, at["betaName"])
-    assert not model.saw(nonce, "secret")
-    answer(item, "reject")
-    settled(key)
-    assert not model.saw(nonce, "secret")
-    note(version, "shell: `cat <beta>/secret.txt` asked={} content reached the model={}; an unparsable command "
-                  "asked={} content reached the model={}; `cd <beta> && cat` asked (project) and was refused".format(
-                      *observed["cat"], *observed["unparsable"]))
+    note(version, "shell: `cat <beta>/secret.txt` asked ({}) and `cd <beta> && cat` asked ({}), both project, nothing "
+                  "sent before the answer; cat in alpha and /tmp did not ask; limits: a relative path asked={} reached={}, "
+                  "a path built from a variable asked={} reached={}, an unparsable command naming the path asked={} "
+                  "reached={}".format(*asked_by, *observed["relative"], *observed["variable"], *observed["unparsable"]))
 
 
 def explore(model, p, version, at):

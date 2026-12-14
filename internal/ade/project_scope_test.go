@@ -332,17 +332,27 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 	}
 	got := scopeRules(registry, "a", []string{b + "/notes/*"})
 	// The grant sorts at its folder's depth, after the registered folders of
-	// that depth: C, registered deeper inside B, still asks after it.
+	// that depth: C, registered deeper inside B, still asks after it. A
+	// command whose text names B or C asks too.
 	want := []scopeRule{
 		{"external_directory", a + "/*", "allow"},
+		{"shell", "*" + b + "*", "ask"},
 		{"external_directory", b + "/*", "ask"},
 		{"external_directory", link + "/*", "allow"},
 		{"external_directory", tree + "/*", "allow"},
 		{"external_directory", b + "/notes/*", "allow"},
+		{"shell", "*" + inner + "*", "ask"},
 		{"external_directory", inner + "/*", "ask"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("rules for A:\n got %v\nwant %v", got, want)
+	}
+	// A grant of shell commands for B takes B's shell rule away and adds
+	// nothing: C's stays, and so does B's folder rule.
+	shell := scopeRules(registry, "a", []string{"*" + b + "*"})
+	if slices.Contains(shell, scopeRule{"shell", "*" + b + "*", "ask"}) || !slices.Contains(shell, scopeRule{"shell", "*" + inner + "*", "ask"}) ||
+		!slices.Contains(shell, scopeRule{"external_directory", b + "/*", "ask"}) || slices.ContainsFunc(shell, func(r scopeRule) bool { return r.Action == "shell" && r.Effect != "ask" }) {
+		t.Fatalf("rules for A with B's shell commands granted: %v", shell)
 	}
 	// Seen from C, nested in B: B asks, and C's own folder is allowed
 	// after it, so C's files never ask while B's do.
@@ -356,13 +366,19 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 		t.Fatalf("rules for B: %v", fromB)
 	}
 	for _, rule := range got {
-		if strings.ContainsAny(strings.TrimSuffix(rule.Resource, "/*"), "*?") {
+		folder := strings.TrimSuffix(rule.Resource, "/*")
+		if rule.Action == "shell" {
+			folder = strings.TrimSuffix(strings.TrimPrefix(rule.Resource, "*"), "*")
+		}
+		if strings.ContainsAny(folder, "*?") {
 			t.Fatalf("a wildcard path became a rule: %v", rule)
 		}
 	}
-	// Nothing outside the registered Workspaces, and nothing for MCP.
+	// Nothing outside the registered Workspaces, and nothing for MCP; a
+	// shell rule only asks, about a registered folder.
 	for _, rule := range append(got, fromB...) {
-		if rule.Action != "external_directory" || rule.Resource == "*" || rule.Effect == "deny" {
+		shellRule := rule.Action == "shell" && rule.Effect == "ask" && slices.Contains([]string{"*" + b + "*", "*" + inner + "*", "*" + a + "*", "*" + link + "*", "*" + tree + "*"}, rule.Resource)
+		if rule.Action != "external_directory" && !shellRule || rule.Resource == "*" || rule.Effect == "deny" {
 			t.Fatalf("a rule beyond the boundary: %v", rule)
 		}
 	}
@@ -813,6 +829,10 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 		{"A's other Workspace", "external_directory", []string{f.w2 + "/*"}, []string{f.w2 + "/*"}, "", "", []string{"once", "always", "reject"}},
 		{"a folder outside every Workspace", "external_directory", []string{"/tmp/elsewhere/*"}, []string{"/tmp/elsewhere/*"}, "", "", []string{"once", "always", "reject"}},
 		{"another permission naming B", "bash", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
+		// A command whose text names B (the shell rule); its pattern to save
+		// is the command's, which is never what "this session" grants.
+		{"a command naming B", "shell", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "project", "B", []string{"once", "session", "reject"}},
+		{"a command naming no other Project", "shell", []string{"cat " + f.w1 + "/notes"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := f.ask("per_"+strings.ReplaceAll(tc.name, " ", "_"), "ses_1", tc.action, tc.resources, tc.save)
@@ -852,6 +872,47 @@ func TestABoundaryRequestIsNotSavedForEverySession(t *testing.T) {
 	other := f.ask("per_2", "ses_1", "external_directory", []string{"/tmp/elsewhere/*"}, []string{"/tmp/elsewhere/*"})
 	if w := f.answer(other, "always"); w.Code != http.StatusNoContent || !slices.Equal(f.replies(), []string{"per_2 always"}) {
 		t.Fatalf("always outside the boundary: %d %v", w.Code, f.replies())
+	}
+}
+
+func TestThisSessionGrantsShellCommandsNamingTheOtherProjectAndNothingMore(t *testing.T) {
+	f := newScopeFixture(t)
+	ask := obj{"action": "shell", "resource": "*" + f.b1 + "*", "effect": "ask"}
+	// The block asks about commands naming B before any grant.
+	if w := f.prompt(obj{"text": "계속", "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+		t.Fatalf("prompt: %d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(ruleList(f.native.session("ses_1")["permissions"]), ruleList(ask)) {
+		t.Fatalf("no shell rule for B: %s", ruleList(f.native.session("ses_1")["permissions"]))
+	}
+	// OpenCode's pattern to save is the command's ("cat *"): granting it
+	// would let every cat through. The grant is B's folder for commands.
+	entry := f.ask("per_shell", "ses_1", "shell", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"})
+	if w := f.answer(entry, "always"); w.Code != http.StatusBadRequest {
+		t.Fatalf("always: %d %s", w.Code, w.Body)
+	}
+	if w := f.answer(entry, "session"); w.Code != http.StatusNoContent {
+		t.Fatalf("session: %d %s", w.Code, w.Body)
+	}
+	if got := f.replies(); !slices.Equal(got, []string{"per_shell once"}) {
+		t.Fatalf("Native was answered %v", got)
+	}
+	if got := f.ledger(); !slices.Equal(got, []string{"one~ses_1 one~ses_1 b *" + f.b1 + "*"}) {
+		t.Fatalf("ledger %v", got)
+	}
+	// The session's rules lose B's shell rule and gain no allow: B's folder
+	// rule stays, and so does nothing that lets "cat *" through.
+	rules := ruleList(f.native.session("ses_1")["permissions"])
+	if strings.Contains(rules, ruleList(ask)) || !strings.Contains(rules, ruleList(obj{"action": "external_directory", "resource": f.b1 + "/*", "effect": "ask"})) ||
+		strings.Contains(rules, `"action":"shell","effect":"allow"`) || strings.Contains(rules, `"cat *"`) {
+		t.Fatalf("the rules after the grant: %s", rules)
+	}
+	// Revoked, the shell rule is back.
+	grants := f.s.projectScope.grantsOf(f.row.Key)
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/sessions/"+f.row.Key+"/boundary/grants/"+grants[0].ID, nil))
+	if w.Code != http.StatusNoContent || !strings.Contains(ruleList(f.native.session("ses_1")["permissions"]), ruleList(ask)) {
+		t.Fatalf("revoke: %d %s, rules %s", w.Code, w.Body, ruleList(f.native.session("ses_1")["permissions"]))
 	}
 }
 

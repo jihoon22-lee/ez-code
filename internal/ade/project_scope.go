@@ -29,10 +29,17 @@ import (
 //
 //   - external_directory ask for each Workspace of every other registered
 //     Project;
+//   - shell ask, resource "*<folder>*", for each of those Workspaces: a
+//     command whose text names the folder asks (OpenCode does not ask
+//     external_directory for the arguments of a command such as cat);
 //   - external_directory allow for each Workspace of the session's own
 //     Project, so a Worktree of the same Project never asks;
 //   - external_directory allow for each grant the user gave the session
-//     (its root session's boundary_grants, see boundary_grants.go).
+//     (its root session's boundary_grants, see boundary_grants.go). A grant
+//     of shell commands removes the shell ask of its folder instead of
+//     adding an allow: an allow would also let through a command that names
+//     that folder and another Project's, and the user's own rules for shell
+//     commands keep applying to the granted folder.
 //
 // Each folder is named in two forms, cleaned and with links resolved; a form
 // OpenCode would read as a pattern (with * or ?) is left out. The rules go
@@ -40,9 +47,12 @@ import (
 // folder it names and after the rules of that depth, so where registered
 // folders lie inside each other, or inside a granted folder, the deepest
 // one decides: a Project registered inside a granted folder still asks.
-// Folders
-// outside every registered Workspace, shell commands OpenCode cannot parse
-// (resource "*") and MCP tools are left to the user's own configuration.
+// Folders outside every registered Workspace and MCP tools are left to the
+// user's own configuration. A shell command reaches another Project without
+// asking when its text does not name the folder: a relative path, a path
+// built from variables or at run time. OpenCode applies a saved "always"
+// for shell commands (its pattern is the command's, "cat *") before the
+// session's rules, so a command such a grant covers does not ask either.
 //
 // metadata.ezCodeScope {v, digest, count} marks the block, so that rules
 // other clients wrote around it are kept when the Daemon writes it again.
@@ -159,7 +169,8 @@ func scopeForms(directory string) []string {
 	return forms
 }
 
-// scopeRules is the block for a session of project, in order.
+// scopeRules is the block for a session of project, in order. grants are
+// the patterns of its grants (see boundaryGrant.Pattern).
 func scopeRules(registry []scopeProject, project string, grants []string) []scopeRule {
 	type entry struct {
 		depth int
@@ -183,11 +194,16 @@ func scopeRules(registry []scopeProject, project string, grants []string) []scop
 		for _, directory := range e.directories {
 			for _, form := range scopeForms(directory) {
 				add(form, false, scopeRule{"external_directory", form + "/*", effect})
+				if effect == "ask" && !slices.Contains(grants, shellGrantPattern(form)) {
+					add(form, false, scopeRule{"shell", shellGrantPattern(form), "ask"})
+				}
 			}
 		}
 	}
 	for _, pattern := range grants {
-		add(literalDirectory(pattern), true, scopeRule{"external_directory", pattern, "allow"})
+		if !shellGrant(pattern) {
+			add(literalDirectory(pattern), true, scopeRule{"external_directory", pattern, "allow"})
+		}
 	}
 	// Shallowest first: the last rule that matches decides, so the deepest
 	// folder does. A grant comes after the registered folders of its depth,

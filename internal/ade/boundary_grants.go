@@ -15,8 +15,9 @@ import (
 // Approvals at the Project boundary.
 //
 // A permission request OpenCode raises because of the Daemon's ask rules
-// (external_directory inside a Workspace of another registered Project, see
-// project_scope.go) is marked Boundary "project" with that Project's name.
+// (external_directory inside a Workspace of another registered Project, or
+// shell for a command whose text names one, see project_scope.go) is marked
+// Boundary "project" with that Project's name.
 // It is answered once, for this session, or rejected; OpenCode's own
 // "always" would save a grant for every session of the OpenCode project, so
 // it is not offered for it and is refused (400). Every other request is
@@ -28,7 +29,10 @@ import (
 // the request once. When a step fails nothing is answered, the row is taken
 // back and the request stays pending. A grant holds for the root session and
 // the sessions descending from it until it is revoked, which writes the
-// rules again without it.
+// rules again without it. For a shell request the grant is not OpenCode's
+// pattern to save (that is the command's, "cat *"): it is one grant of
+// shell commands, "*<folder>*", for each folder of another Project the
+// command names.
 
 // boundaryGrantLimit is how many grants a root session may hold.
 const boundaryGrantLimit = 64
@@ -45,7 +49,9 @@ var (
 
 // boundaryGrant is one grant the user gave a session to reach into another
 // Project: an OpenCode request pattern that the root session Session and
-// the sessions descending from it may use without asking again.
+// the sessions descending from it may use without asking again. Pattern is
+// an external_directory pattern ("<folder>/*"), or, for shell commands,
+// "*<folder>*" (shellGrant).
 type boundaryGrant struct {
 	ID        string `json:"id"`
 	Session   string `json:"session"`
@@ -159,6 +165,50 @@ func (st *projectScopeState) ownerOfLocked(directory string) (scopeOwner, bool) 
 	}
 }
 
+// shellGrantPattern is the shell rule, and the grant of shell commands, for
+// a registered folder form: any command whose text names it.
+func shellGrantPattern(form string) string { return "*" + form + "*" }
+
+// shellGrant reports whether pattern is a grant of shell commands; an
+// external_directory grant always names an absolute folder first.
+func shellGrant(pattern string) bool { return strings.HasPrefix(pattern, "*") }
+
+// grantFolder is the folder a grant names.
+func grantFolder(pattern string) string {
+	if shellGrant(pattern) {
+		return strings.TrimSuffix(strings.TrimPrefix(pattern, "*"), "*")
+	}
+	return literalDirectory(pattern)
+}
+
+// commandFormsLocked lists the folder forms of other Projects (not project)
+// that the text of a shell request names, in order.
+func (st *projectScopeState) commandFormsLocked(commands []string, project string) []string {
+	var forms []string
+	for _, form := range slices.Sorted(maps.Keys(st.owners)) {
+		if st.owners[form].id != project && slices.ContainsFunc(commands, func(c string) bool { return strings.Contains(c, form) }) {
+			forms = append(forms, form)
+		}
+	}
+	return forms
+}
+
+// grantPatterns are the grants "이 세션에서 허용" gives for request: its
+// patterns to save, or for a shell request a grant of shell commands for
+// each folder of another Project the command names.
+func (st *projectScopeState) grantPatterns(request AttentionRequest, project string) []string {
+	if request.Title != "shell" {
+		return request.SaveResources
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var patterns []string
+	for _, form := range st.commandFormsLocked(request.Resources, project) {
+		patterns = append(patterns, shellGrantPattern(form))
+	}
+	return patterns
+}
+
 // literalDirectory is the folder an OpenCode request pattern names before
 // its first wildcard: "<dir>/*" names dir. A pattern without an absolute
 // folder before its first wildcard ("*", the resource of a command OpenCode
@@ -208,15 +258,25 @@ func (st *projectScopeState) crossingsLocked(pattern, project string, names []st
 // Project (see the top of this file). Such a request is never offered
 // "always"; "session" only when every pattern to save is grantable.
 func (st *projectScopeState) classify(request *AttentionRequest, project string) {
-	if st == nil || request.Kind != "permission" || request.Title != "external_directory" {
+	if st == nil || request.Kind != "permission" || request.Title != "external_directory" && request.Title != "shell" {
 		return
 	}
+	grants := st.grantPatterns(*request, project)
 	st.mu.Lock()
 	var names []string
-	for _, pattern := range slices.Concat(request.Resources, request.SaveResources) {
-		names = st.crossingsLocked(pattern, project, names)
+	if request.Title == "shell" {
+		// The command's text, as the shell rules match it.
+		for _, form := range st.commandFormsLocked(request.Resources, project) {
+			if name := st.owners[form].name; !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	} else {
+		for _, pattern := range slices.Concat(request.Resources, request.SaveResources) {
+			names = st.crossingsLocked(pattern, project, names)
+		}
 	}
-	grantable := len(request.SaveResources) != 0 && !slices.ContainsFunc(request.SaveResources, func(pattern string) bool {
+	grantable := len(grants) != 0 && !slices.ContainsFunc(grants, func(pattern string) bool {
 		return st.grantProblemLocked(pattern, project, "") != ""
 	})
 	st.mu.Unlock()
@@ -247,7 +307,7 @@ func (st *projectScopeState) grantable(pattern, project string) bool {
 // of a third Project may lie inside that folder (the grant would open it
 // too). "" when it may.
 func (st *projectScopeState) grantProblemLocked(pattern, project, target string) string {
-	directory := literalDirectory(pattern)
+	directory := grantFolder(pattern)
 	owner, found := st.ownerOfLocked(directory)
 	if !found || owner.id == project || target != "" && owner.id != target {
 		return "허용한 경로가 더 이상 그 Project의 Workspace가 아닙니다."
@@ -292,16 +352,17 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 		return errBoundaryGrant
 	}
 	st := s.projectScope
-	if len(st.grantsOf(root))+len(request.SaveResources) > boundaryGrantLimit {
+	patterns := st.grantPatterns(request, row.Project)
+	if len(st.grantsOf(root))+len(patterns) > boundaryGrantLimit {
 		return errBoundaryGrantLimit
 	}
 	now := time.Now().UnixMilli()
 	var added []boundaryGrant
-	for _, pattern := range request.SaveResources {
+	for _, pattern := range patterns {
 		if !st.grantable(pattern, row.Project) {
 			return errBoundaryGrant
 		}
-		owner, _ := st.ownerOf(literalDirectory(pattern))
+		owner, _ := st.ownerOf(grantFolder(pattern))
 		added = append(added, boundaryGrant{ID: "bg_" + token()[:24], Session: root, Origin: key, Project: row.Project,
 			Workspace: row.Workspace, Target: owner.id, Pattern: pattern, Created: now})
 	}
