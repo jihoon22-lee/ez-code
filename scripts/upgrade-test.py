@@ -886,15 +886,16 @@ def main():
             {"action": "rerun", "version": button["version"], "request": uuid.uuid4().hex},
         )
         assert code == 200 and json.loads(body)["session"] == writer, (code, body)
-        run(new_control, "release", "rollback", "daemon", fail="Newer activity")
-        assert running_release("daemon") == new
-        report = status(new_control)
-        assert report["daemon"]["rollbackAvailable"] is False and "Newer activity" in report["daemon"]["rollbackBlocked"], report
         wait_until(
             lambda: "[ez-code surface action]" in texts(paths[writer]) and texts(paths[writer]).count(REPLY) > seen,
             timeout=40,
             message="The button's prompt did not reach the session that wrote the panel",
         )
+        wait_update_ready(60, "The candidate never became idle")
+        run(new_control, "release", "rollback", "daemon", fail="Newer activity")
+        assert running_release("daemon") == new
+        report = status(new_control)
+        assert report["daemon"]["rollbackAvailable"] is False and "Newer activity" in report["daemon"]["rollbackBlocked"], report
         versions = {row["id"]: row["version"] for row in api("/api/state")["providers"]}
         print(
             f"{new} with {old}'s web: a waiting form of a Project's panel was answered through its writer's "
