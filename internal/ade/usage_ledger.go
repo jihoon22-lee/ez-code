@@ -3,6 +3,8 @@ package ade
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 	"sync"
 	"time"
 )
@@ -200,8 +202,8 @@ func nativeParentMessage(item obj) string {
 
 // nativeUsageRecords reads a page of history in its order, oldest first. An
 // assistant message answers the user message before it on the page; one
-// whose user message is on an earlier page is left without (and a row that
-// has one keeps it).
+// whose user message is on an earlier page is left without (see
+// usageParents, and a row that has one keeps it).
 func nativeUsageRecords(items []obj) []usageRecord {
 	out := make([]usageRecord, 0, len(items))
 	positions := map[string]int{}
@@ -264,6 +266,11 @@ func (l *usageLedger) loadProgress(ctx context.Context) (map[string]usageProgres
 // An observation without time.completed never replaces a completed one: a
 // browser read that started during the run may commit after the final read.
 // A nil progress leaves the walk position untouched (head re-reads).
+//
+// The user message a response answers names its turn in the usage export,
+// so once known it stays: a later read cannot move the response to another
+// turn. A response the export already sent without one (by a release that
+// sent such responses) stays the turn it was sent as, its own.
 func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProgress, records []usageRecord) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -291,7 +298,9 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 			parent_native=excluded.parent_native,model=excluded.model,variant=excluded.variant,agent=excluded.agent,
 			created=excluded.created,completed=excluded.completed,input=excluded.input,output=excluded.output,
 			reasoning=excluded.reasoning,cache_read=excluded.cache_read,cache_write=excluded.cache_write,cost=excluded.cost,
-			parent_message=CASE WHEN excluded.parent_message<>'' THEN excluded.parent_message ELSE usage_ledger.parent_message END
+			parent_message=CASE WHEN usage_ledger.parent_message<>'' OR excluded.parent_message='' THEN usage_ledger.parent_message
+				WHEN EXISTS (SELECT 1 FROM usage_export e WHERE e.session=usage_ledger.session AND e.message_id=usage_ledger.message_id)
+				THEN usage_ledger.message_id ELSE excluded.parent_message END
 			WHERE usage_ledger.completed=0 OR excluded.completed>0`,
 			row.Key, r.Message, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative,
 			r.Model, r.Variant, r.Agent, r.Created, r.Completed, r.Input, r.Output, r.Reasoning, r.CacheRead, r.CacheWrite, r.Cost, r.Parent)
@@ -328,6 +337,27 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 		l.mu.Unlock()
 	}
 	return nil
+}
+
+// knownParent is the user message one of the session's stored responses
+// among messages answers, or "" when none is stored with one. A response
+// stored as its own turn names none.
+func (l *usageLedger) knownParent(ctx context.Context, session string, messages []string) (string, error) {
+	if len(messages) == 0 {
+		return "", nil
+	}
+	args := make([]any, 0, len(messages)+1)
+	args = append(args, session)
+	for _, message := range messages {
+		args = append(args, message)
+	}
+	var parent string
+	err := l.db.QueryRowContext(ctx, `SELECT parent_message FROM usage_ledger WHERE session=? AND parent_message<>''
+		AND parent_message<>message_id AND message_id IN (?`+strings.Repeat(",?", len(messages)-1)+`) LIMIT 1`, args...).Scan(&parent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return parent, err
 }
 
 // forkState is the session's fork state as last read from Native; Known is

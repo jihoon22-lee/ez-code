@@ -258,6 +258,19 @@ func normalizeTelemetry(settings telemetrySettings) (telemetrySettings, error) {
 	return settings, nil
 }
 
+// wants reports whether the export may send a response completed at
+// completed (0 while it runs): the export is on and the response completes
+// after it was turned on. Reads find the turn of such a response before
+// storing it (see usageParents). A nil exporter wants none.
+func (t *telemetry) wants(completed int64) bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.settings.Enabled && t.settings.Endpoint != "" && (completed == 0 || completed >= t.settings.Since)
+}
+
 func (t *telemetry) poke() {
 	select {
 	case t.wake <- struct{}{}:
