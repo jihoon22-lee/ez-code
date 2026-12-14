@@ -51,12 +51,20 @@ type titleNative struct {
 	renames     []string
 	failRename  bool
 	rejectInput bool
+	// When set before the first request, a prompt POST tells arrived and
+	// then waits for gate to close before Native takes it.
+	gate    chan struct{}
+	arrived chan struct{}
 }
 
 func (n *titleNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	const session = "/api/session/ses_1"
+	if n.gate != nil && r.Method == http.MethodPost && r.URL.Path == session+"/prompt" {
+		n.arrived <- struct{}{}
+		<-n.gate
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	const session = "/api/session/ses_1"
 	current := func() obj {
 		return obj{"id": "ses_1", "title": n.title, "location": obj{"directory": n.workspace}, "time": obj{"updated": float64(len(n.renames) + 1)}}
 	}

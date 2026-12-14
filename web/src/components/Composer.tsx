@@ -40,6 +40,7 @@ import {
   checkFailed,
   discardPending,
   getPendingPrompts,
+  nextRequestId,
   onPendingChange,
   promptParts,
   retryPrompt,
@@ -548,8 +549,15 @@ export function Composer({
         setReferences([]);
         // The text goes back into the composer only when it provably was not
         // stored; an add whose fate is unknown stays listed until settled.
-        const result = await addToQueue(queueDeps, session.key, queuedText, (id) =>
-          buildQueueMutation({ id, session, epoch: provider.epoch, generation, action: "add", text: queuedText }),
+        // The prompt of a failed bubble is queued under the ID its resend
+        // would take: another tab that holds it and sends it again directly
+        // reaches the same receipt, and it is delivered once.
+        const result = await addToQueue(
+          queueDeps,
+          session.key,
+          queuedText,
+          (id) => buildQueueMutation({ id, session, epoch: provider.epoch, generation, action: "add", text: queuedText }),
+          resend ? nextRequestId(session.key, restored.key) : undefined,
         );
         await refreshQueue();
         if (result.outcome === "rejected" || result.outcome === "absent") {

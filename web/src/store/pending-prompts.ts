@@ -10,7 +10,7 @@ import {
   type PendingPrompt,
 } from "../lib/conversation-state";
 import type { ConversationPart, Message, Session } from "../lib/types";
-import { newRequestID } from "../request-id";
+import { newRequestID, resendRequestID } from "../request-id";
 import { keepsSessionState } from "./session-lifecycle";
 
 // Prompts sent from this browser that are not in canonical history yet, per
@@ -20,7 +20,10 @@ import { keepsSessionState } from "./session-lifecycle";
 // Delivery is idempotent per request ID on the Daemon (a repeated POST with
 // the same ID and body replays the stored receipt). So a lost response is
 // resolved by reading the receipt, and a retry reuses the request ID unless
-// the Daemon definitely rejected it or never stored it.
+// the Daemon definitely rejected it or never stored it. The ID it then takes
+// is derived from the previous one (resendRequestID): two tabs that hold the
+// same lost first prompt (store/held-requests.ts) send it again under the
+// same ID, and it is delivered once.
 
 export interface PromptPayload {
   text: string;
@@ -35,6 +38,12 @@ export interface PendingEntry extends PendingPrompt {
   sentBody?: Record<string, unknown>;
   /** POSTs made with the current request ID. */
   posts?: number;
+  /**
+   * The current request ID was derived from the previous one: another tab
+   * that held the same request may send under it too, so a refusal of this
+   * tab's first POST does not prove that nothing was stored under it.
+   */
+  chained?: boolean;
 }
 
 export interface SessionPending {
@@ -52,6 +61,8 @@ export interface PendingDeps {
   request<T>(url: string, options?: { method?: string; body?: unknown }): Promise<T>;
   sleep(ms: number): Promise<void>;
   newId(): string;
+  /** The ID a request is sent under again once its previous ID was fenced or refused (resendRequestID). */
+  resendId(previous: string): string;
   nextSeq(): number;
 }
 
@@ -385,7 +396,7 @@ export function createPendingStore(deps: PendingDeps) {
         await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body }),
       );
     } catch (err) {
-      if (posts === 1 && definiteFailure(err)) {
+      if (posts === 1 && definiteFailure(err) && !entry.chained) {
         update(sessionKey, key, { state: "failed", failure: "definite", error: errorMessage(err) });
         throw err;
       }
@@ -450,7 +461,8 @@ export function createPendingStore(deps: PendingDeps) {
       }
       const delivery = fresh ? (running && entry.payload.delivery === "steer" ? "steer" : undefined) : entry.payload.delivery;
       update(sessionKey, key, {
-        requestId: fresh ? deps.newId() : entry.requestId,
+        requestId: fresh ? deps.resendId(entry.requestId) : entry.requestId,
+        chained: fresh || entry.chained,
         sentBody: fresh ? undefined : entry.sentBody,
         posts: fresh ? 0 : entry.posts,
         state: "sending",
@@ -470,6 +482,17 @@ export function createPendingStore(deps: PendingDeps) {
     await submitPrompt(key, target);
   }
 
+  /**
+   * The ID a failed bubble's prompt goes out under when it leaves another
+   * way (the queue) after checkFailed found it absent: the one a resend from
+   * another tab that held the same request uses, so the Daemon delivers it
+   * once whichever way arrives first.
+   */
+  function nextRequestId(sessionKey: string, key: string): string | undefined {
+    const entry = find(sessionKey, key);
+    return entry ? deps.resendId(entry.requestId) : undefined;
+  }
+
   /** Resolves when background receipt polling has finished (tests). */
   async function settled() {
     while (background.size > 0) await Promise.all([...background]);
@@ -484,6 +507,7 @@ export function createPendingStore(deps: PendingDeps) {
     submitPrompt,
     retryPrompt,
     checkFailed,
+    nextRequestId,
     recheckReceipts,
     discardPending,
     wasResolved,
@@ -498,6 +522,7 @@ const store = createPendingStore({
   request: (url, options) => api(url, options),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   newId: newRequestID,
+  resendId: resendRequestID,
   nextSeq: nextTailSeq,
 });
 
@@ -507,6 +532,7 @@ export const {
   submitPrompt,
   retryPrompt,
   checkFailed,
+  nextRequestId,
   recheckReceipts,
   discardPending,
   wasResolved,

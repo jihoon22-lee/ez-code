@@ -28,10 +28,17 @@ function harness(responders: Responder[]) {
       if (control.idError) throw control.idError;
       return `req${++ids}`;
     },
+    // The next ID in this harness's sequence; what it was derived from is kept.
+    resendId: (previous: string) => {
+      if (control.idError) throw control.idError;
+      resentFrom.push(previous);
+      return `req${++ids}`;
+    },
     nextSeq: () => ++seq,
   };
+  const resentFrom: string[] = [];
   const store = createPendingStore(deps);
-  return { store, calls, sleeps, control };
+  return { store, calls, sleeps, control, resentFrom };
 }
 
 const target = { session: { key: "s1", project: "p", workspace: "w" }, epoch: "e", generation: "g" };
@@ -88,7 +95,7 @@ describe("pending prompt store", () => {
   });
 
   it("mints a new ID only after the fence answers abandoned", async () => {
-    const { store, calls } = harness([
+    const { store, calls, resentFrom } = harness([
       throwing(new ApiError(502, "Bad Gateway")),
       () => ({ requestID: "req1", status: "unseen" }),
       () => ({ requestID: "req1", status: "abandoned" }),
@@ -104,9 +111,28 @@ describe("pending prompt store", () => {
       "POST /api/sessions/s1/prompt-receipts/req1/abandon",
       "POST /api/sessions/s1/prompt",
     ]);
-    // A genuinely new request ID carries the current epoch/generation.
+    // A genuinely new request ID carries the current epoch/generation. It is
+    // derived from the fenced one, as another tab holding it would derive it.
+    expect(resentFrom).toEqual(["req1"]);
     expect(calls[3].body).toMatchObject({ requestId: "req2", generation: "g2" });
-    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102 });
+    expect(entry(store, key)).toMatchObject({ state: "accepted", requestId: "req2", seq: 102, chained: true });
+  });
+
+  it("does not take a refusal of the first POST under a derived ID as proof that nothing was stored", async () => {
+    const { store, calls } = harness([
+      throwing(new ApiError(502, "Bad Gateway")),
+      () => ({ requestID: "req1", status: "unseen" }),
+      () => ({ requestID: "req1", status: "abandoned" }),
+      // Another tab's prompt runs: this one is refused, and its receipt is read.
+      throwing(new ApiError(409, "세션이 실행 중입니다.", undefined, "session-running")),
+      () => ({ requestID: "req2", status: "unseen" }),
+    ]);
+    const key = begin(store);
+    await expect(store.submitPrompt(key, target)).rejects.toBeInstanceOf(ApiError);
+    await expect(store.retryPrompt(key, target, false)).rejects.toBeInstanceOf(ApiError);
+    expect(calls.map((c) => `${c.method} ${c.url}`).slice(3)).toEqual(["POST /api/sessions/s1/prompt", "GET /api/sessions/s1/prompt-receipts/req2"]);
+    // Left open: the next retry fences req2 before anything else goes out.
+    expect(entry(store, key)).toMatchObject({ state: "failed", failure: "indeterminate", requestId: "req2" });
   });
 
   it("a bubble put back after a reload asks the Daemon before anything is sent", async () => {
