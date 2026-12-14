@@ -1005,15 +1005,37 @@ func remoteSettingRefused(key string) bool {
 // remoteConfigRefusal says why a fetch, pull, push or gh command does not run
 // with the configuration in entries, or "" when it may: the first setting of
 // the repository's own files that changes the connection (see
-// remoteSettingRefused). The same settings in the user's own files are the
-// user's and are followed.
+// remoteSettingRefused), named without the user name and password a URL in
+// it may hold (see maskedUserinfo). The same settings in the user's own files
+// are the user's and are followed.
 func remoteConfigRefusal(entries []gitConfigEntry) string {
 	for _, entry := range entries {
 		if !entry.own() && remoteSettingRefused(entry.key) {
-			return fmt.Sprintf("저장소 설정에 원격 연결을 바꾸는 항목(%s)이 있습니다. ez-code는 저장소 설정이 바꾼 연결로 원격 명령을 실행하지 않으므로 이 작업은 터미널에서 실행하세요.", entry.key)
+			return fmt.Sprintf("저장소 설정에 원격 연결을 바꾸는 항목(%s)이 있습니다. ez-code는 저장소 설정이 바꾼 연결로 원격 명령을 실행하지 않으므로 이 작업은 터미널에서 실행하세요.", maskedUserinfo(entry.key))
 		}
 	}
 	return ""
+}
+
+// maskedUserinfo is key, as Git lists it, with what may be a URL's user name
+// and password replaced by "***": everything before the last "@", back to a
+// scheme's "://" or, in the scp-like form (user@host:path), to the start of
+// the subsection. A URL rewrite or a URL-scoped http setting may carry a
+// token there; the rest of the key still says which setting it is. Only a
+// subsection can hold "@" or "://", so the section and the variable stay.
+func maskedUserinfo(key string) string {
+	at := strings.LastIndex(key, "@")
+	if at < 0 {
+		return key
+	}
+	start := strings.Index(key, ".") + 1
+	if scheme := strings.Index(key, "://"); scheme >= 0 && scheme < at {
+		start = scheme + len("://")
+	}
+	if start > at {
+		start = 0
+	}
+	return key[:start] + "***" + key[at:]
 }
 
 func cutLast(s, sep string) (string, string, bool) {

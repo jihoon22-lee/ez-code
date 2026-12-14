@@ -1,10 +1,15 @@
 package ade
 
 import (
+	"bytes"
 	"encoding/base64"
+	"io"
+	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +27,7 @@ import (
 type remoteFixture struct {
 	home, work, bare, marks string
 	mux                     *http.ServeMux
+	state                   *State
 }
 
 func writeScript(t *testing.T, path, body string) string {
@@ -71,7 +77,7 @@ func newRemoteFixture(t *testing.T) remoteFixture {
 
 	state := newState()
 	state.projects["project-0"] = Project{ID: "project-0", Directory: f.work, Workspaces: []Workspace{{ID: "ws-0", Directory: f.work, Host: "local"}}}
-	f.mux = http.NewServeMux()
+	f.mux, f.state = http.NewServeMux(), state
 	state.gitRoutes(f.mux)
 	state.githubRoutes(f.mux, publicGitHub())
 	return f
@@ -362,6 +368,18 @@ func TestRemoteConfigRefusalNamesTheRepositorysConnectionSettings(t *testing.T) 
 		"http.https://example.com/.sslverify", "http.https://example.com.proxy", "http.https://user@example.com/x.extraheader",
 		"remote.origin.proxy", "remote.my.mirror.proxyauthmethod",
 		"remote.origin.uploadpack", "remote.my.mirror.receivepack",
+		"url.https://user:secret@example.com/.insteadof", "url.https://secret@example.com/x.pushinsteadof",
+		"url.user:secret@example.com:.insteadof", "http.https://user:secret@example.com/.sslverify",
+	}
+	// A URL's user name and password, which may be a token, are masked; the
+	// rest of the key still says which setting it is.
+	shown := map[string]string{
+		"url.git@example.com:.pushinsteadof":              "url.***@example.com:.pushinsteadof",
+		"http.https://user@example.com/x.extraheader":     "http.https://***@example.com/x.extraheader",
+		"url.https://user:secret@example.com/.insteadof":  "url.https://***@example.com/.insteadof",
+		"url.https://secret@example.com/x.pushinsteadof":  "url.https://***@example.com/x.pushinsteadof",
+		"url.user:secret@example.com:.insteadof":          "url.***@example.com:.insteadof",
+		"http.https://user:secret@example.com/.sslverify": "http.https://***@example.com/.sslverify",
 	}
 	allowed := []string{
 		"http.postbuffer", "http.lowspeedlimit", "http.lowspeedtime", "http.version", "http.maxretries",
@@ -373,8 +391,13 @@ func TestRemoteConfigRefusalNamesTheRepositorysConnectionSettings(t *testing.T) 
 		return []gitConfigEntry{{scope: scope, key: key, value: "x"}}
 	}
 	for _, key := range refused {
+		name := key
+		if masked, ok := shown[key]; ok {
+			name = masked
+		}
 		for _, scope := range []string{"local", "worktree", "command"} {
-			if reason := remoteConfigRefusal(entry(scope, key)); !strings.Contains(reason, "("+key+")") || !strings.Contains(reason, "터미널") {
+			reason := remoteConfigRefusal(entry(scope, key))
+			if !strings.Contains(reason, "("+name+")") || !strings.Contains(reason, "터미널") || strings.Contains(reason, "secret") || strings.Contains(reason, "user:") || strings.Contains(reason, "user@") {
 				t.Errorf("%s in the %s scope: refusal %q", key, scope, reason)
 			}
 		}
@@ -772,6 +795,73 @@ func TestGitHubCLICommandsAreRefusedWhereTheRepositoryChangesTheConnection(t *te
 	}
 	if _, err := os.Stat(called); err != nil {
 		t.Fatalf("gh did not run with the user's own setting: %v", err)
+	}
+}
+
+// A refused setting is named with what may be a URL's user name and password
+// masked, so a token written into the repository's URL rewrite stays out of
+// the response the Gateway passes on, the diagnostics events and the log.
+func TestRefusedRemoteCommandsShowNoUserinfoOfTheSetting(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { log.SetOutput(os.Stderr); slog.SetDefault(previous) })
+	f := newRemoteFixture(t)
+	called := filepath.Join(f.home, "gh.called")
+	bin := filepath.Join(f.home, "fakebin")
+	writeScript(t, filepath.Join(bin, "gh"), ": > "+called+"\n")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	daemon := httptest.NewServer(f.mux)
+	t.Cleanup(daemon.Close)
+	target, err := url.Parse(daemon.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := daemonProxies(http.DefaultTransport, target)
+	gateway := httptest.NewServer(api)
+	t.Cleanup(gateway.Close)
+	leaked := func(text string) bool {
+		return strings.Contains(text, "secret") || strings.Contains(text, "user:")
+	}
+	requests := [][2]string{
+		{"git/remote", `{"action":"fetch"}`},
+		{"git/remote", `{"action":"pull"}`},
+		{"git/remote", `{"action":"push"}`},
+		{"github/pulls/checkout", `{"number":7}`},
+		{"github/pulls/create", `{"title":"A change"}`},
+	}
+	for _, setting := range [][3]string{
+		{"url.https://user:secret@example.invalid/.insteadOf", "ssh://localhost/", "url.https://***@example.invalid/.insteadof"},
+		{"http.https://user:secret@example.invalid/.sslVerify", "false", "http.https://***@example.invalid/.sslverify"},
+	} {
+		fixtureGit(t, f.work, "config", setting[0], setting[1])
+		for _, request := range requests {
+			res, err := http.Post(gateway.URL+"/api/workspaces/ws-0/"+request[0], "application/json", strings.NewReader(request[1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != http.StatusConflict || leaked(string(body)) || !strings.Contains(string(body), "("+setting[2]+")") {
+				t.Errorf("%s %s with %s in the repository = %d %s", request[0], request[1], setting[0], res.StatusCode, body)
+			}
+		}
+		fixtureGit(t, f.work, "config", "--unset-all", setting[0])
+	}
+	if _, err := os.Stat(called); !os.IsNotExist(err) {
+		t.Fatalf("gh was started for a refused command: %v", err)
+	}
+	for _, event := range f.state.diag.recent(diagEventLimit) {
+		if text := mustJSON(event); leaked(text) {
+			t.Errorf("diagnostics event: %s", text)
+		}
+	}
+	if leaked(logs.String()) {
+		t.Errorf("log: %s", logs.String())
 	}
 }
 
