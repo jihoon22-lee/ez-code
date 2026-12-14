@@ -730,7 +730,9 @@ func TestUnresolvedReceiptsAreAnOptionalDaemonFeature(t *testing.T) {
 func TestSessionChangeWaitsOnlyForAFollowedRequest(t *testing.T) {
 	s, p, row, native := followSetup(t)
 	native.set(func() { native.lookFail = true })
-	id := send(t, s, p, row, promptAttachment{Name: "a.txt", Mime: "text/plain", Data: "aGk="})
+	// A command: absence never closes its receipt, so it stays uncertain once
+	// the follow-up has ended.
+	id := sendKind(t, s, p, row, native, "command")
 	if err := s.sessionIdleForChange(context.Background(), row, p, true); err == nil || !strings.Contains(err.Error(), "전송 결과") {
 		t.Fatalf("change while a request is followed: %v", err)
 	}
