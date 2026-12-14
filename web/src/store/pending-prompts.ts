@@ -200,6 +200,7 @@ export function createPendingStore(deps: PendingDeps) {
       baselineUserIds: init.baselineUserIds,
       seq: deps.nextSeq(),
       steer: init.steer,
+      ...(init.command ? { command: true } : {}),
       payload: init.payload,
     };
     const cur = read(sessionKey);
@@ -291,7 +292,7 @@ export function createPendingStore(deps: PendingDeps) {
     return { kind: "absent" as const };
   }
 
-  function adopt(sessionKey: string, key: string, requestId: string, outcome: { state: PendingPrompt["state"]; messageId?: string }) {
+  function adopt(sessionKey: string, key: string, requestId: string, outcome: { state: PendingPrompt["state"]; messageId?: string; unresolved?: boolean }) {
     const entry = find(sessionKey, key);
     if (!entry) return;
     update(sessionKey, key, {
@@ -300,8 +301,10 @@ export function createPendingStore(deps: PendingDeps) {
       matchById: entry.matchById && Boolean(outcome.messageId ?? entry.messageId),
       failure: undefined,
       error: undefined,
+      unresolved: outcome.unresolved || undefined,
     });
-    if (outcome.state === "uncertain") track(pollReceipt(sessionKey, key, requestId));
+    // One the Daemon no longer follows is read again when its session changes.
+    if (outcome.state === "uncertain" && !outcome.unresolved) track(pollReceipt(sessionKey, key, requestId));
   }
 
   function track(task: Promise<void>) {
@@ -322,13 +325,20 @@ export function createPendingStore(deps: PendingDeps) {
   ): boolean {
     const entry = find(sessionKey, key);
     if (!entry || entry.requestId !== requestId || entry.state !== "uncertain") return true;
-    if (!outcome || outcome.state === "uncertain" || outcome.unseen) return false;
+    if (!outcome || outcome.unseen) return false;
+    if (outcome.state === "uncertain") {
+      // The Daemon no longer follows it: the bubble says so, and polling
+      // stops; the session's events still bring a read (recheckReceipts).
+      if (!outcome.unresolved) return false;
+      if (!entry.unresolved) update(sessionKey, key, { unresolved: true });
+      return true;
+    }
     if (outcome.state === "failed") {
       // Closed by the Daemon: Native never took it, so a retry under a new
       // ID cannot deliver it twice. "Missing from history" no longer applies.
-      update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error, stale: undefined });
+      update(sessionKey, key, { state: "failed", failure: "definite", error: outcome.error, stale: undefined, unresolved: undefined });
     } else {
-      update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId });
+      update(sessionKey, key, { state: outcome.state, messageId: outcome.messageId ?? entry.messageId, unresolved: undefined });
     }
     return true;
   }

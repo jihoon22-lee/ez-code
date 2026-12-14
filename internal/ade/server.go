@@ -2,7 +2,6 @@ package ade
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -479,40 +478,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 		writeJSON(w, obj{"messages": msgs, "session": row, "revision": rev})
 	})
 	mux.HandleFunc("POST /api/sessions/{key}/prompt-receipts/{id}/abandon", s.abandonPromptReceiptRoute(lookup))
-	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		id := r.PathValue("id")
-		if !validPromptID(id) {
-			http.Error(w, "전송 ID를 확인하세요.", 400)
-			return
-		}
-		row, p := lookup(w, r)
-		if p == nil {
-			return
-		}
-		binding, err := promptBinding(p, row.Native)
-		if err != nil {
-			http.Error(w, "작업 경로를 확인할 수 없습니다.", 409)
-			return
-		}
-		rec, err := findPromptReceipt(r.Context(), s.registry.db, id, binding)
-		if errors.Is(err, sql.ErrNoRows) {
-			writeJSON(w, promptReceipt{ID: id, Status: "unseen"})
-			return
-		}
-		if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
-			http.Error(w, err.Error(), 409)
-			return
-		}
-		if err == nil {
-			err = rec.observe(r.Context(), s.registry.db, p, row.Native)
-		}
-		if err != nil {
-			http.Error(w, "전송 상태를 읽을 수 없습니다.", 503)
-			return
-		}
-		writeJSON(w, rec)
-	})
+	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", s.promptReceiptRoute(lookup))
 	mux.HandleFunc("GET /api/sessions/{key}/native-choices", s.nativeComposerCatalog)
 	mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(ctx, lookup))
 	s.stopRoutes(ctx, mux, lookup)
@@ -944,7 +910,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			writeJSON(w, rec)
+			writeJSON(w, s.described(rec))
 			return
 		}
 		// A client older than receipts sends no request ID and so cannot

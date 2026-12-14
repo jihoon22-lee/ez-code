@@ -491,6 +491,34 @@ describe("pending prompt store", () => {
     expect(entry(store, uncertain)).toMatchObject({ state: "accepted" });
   });
 
+  it("says so and stops asking once the Daemon no longer follows an uncertain receipt; a later read still settles it", async () => {
+    const { store, sleeps, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain", unresolved: true }),
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted" }),
+    ]);
+    const key = begin(store, { command: true });
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(sleeps).toEqual([800, 1600]);
+    expect(entry(store, key)).toMatchObject({ state: "uncertain", unresolved: true, command: true });
+    // Its session changed: the Daemon may have found the message after all.
+    await store.recheckReceipts("s1");
+    expect(calls).toHaveLength(4);
+    expect(entry(store, key)).toMatchObject({ state: "accepted" });
+    expect(entry(store, key)?.unresolved).toBeUndefined();
+  });
+
+  it("does not poll a replayed receipt the Daemon no longer follows", async () => {
+    const { store, sleeps } = harness([() => ({ requestID: "req1", messageID: "msg_1", status: "uncertain", unresolved: true })]);
+    const key = begin(store);
+    await store.submitPrompt(key, target);
+    await store.settled();
+    expect(sleeps).toEqual([]);
+    expect(entry(store, key)).toMatchObject({ state: "uncertain", unresolved: true });
+  });
+
   it("settles an uncertain receipt from polling", async () => {
     const { store, sleeps } = harness([
       () => ({ requestID: "req1", messageID: "msg_1", status: "uncertain" }),

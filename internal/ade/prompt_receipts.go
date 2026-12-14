@@ -23,11 +23,27 @@ import (
 // before the Native write. Even an unobserved row must survive restarts because
 // an absent Native message does not prove that a previous POST was never read.
 type promptReceipt struct {
-	ID       string `json:"requestID"`
-	Message  string `json:"messageID"`
-	Status   string `json:"status"`
-	binding  string
-	bodyHash string
+	ID      string `json:"requestID"`
+	Message string `json:"messageID"`
+	Status  string `json:"status"`
+	// Unresolved marks an uncertain receipt that nothing in this Daemon
+	// sends or follows any more (prompt-receipt-unresolved-v1): Native could
+	// not be asked about the message (a command does not carry its ID) or did
+	// not say. A later read can still find the message.
+	Unresolved bool `json:"unresolved,omitempty"`
+	binding    string
+	bodyHash   string
+}
+
+// described is rec as an answer gives it: an uncertain receipt says whether
+// a dispatch of this process still follows it.
+func (s *State) described(rec promptReceipt) promptReceipt {
+	if rec.Status == "uncertain" {
+		s.mu.Lock()
+		rec.Unresolved = s.dispatches[rec.ID] == nil
+		s.mu.Unlock()
+	}
+	return rec
 }
 
 var errSteerIdle = errors.New("실행이 끝났습니다. 일반 메시지로 보내세요.")
@@ -150,6 +166,46 @@ func (s *State) abandonPromptReceipt(ctx context.Context, p *Provider, row Sessi
 	return rec, err
 }
 
+// promptReceiptRoute serves GET …/prompt-receipts/{id}: the stored receipt,
+// looked at again in Native while it is uncertain, or "unseen" when the ID has
+// none in this session.
+func (s *State) promptReceiptRoute(lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id := r.PathValue("id")
+		if !validPromptID(id) {
+			http.Error(w, "전송 ID를 확인하세요.", 400)
+			return
+		}
+		row, p := lookup(w, r)
+		if p == nil {
+			return
+		}
+		binding, err := promptBinding(p, row.Native)
+		if err != nil {
+			http.Error(w, "작업 경로를 확인할 수 없습니다.", 409)
+			return
+		}
+		rec, err := findPromptReceipt(r.Context(), s.registry.db, id, binding)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSON(w, promptReceipt{ID: id, Status: "unseen"})
+			return
+		}
+		if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		if err == nil {
+			err = rec.observe(r.Context(), s.registry.db, p, row.Native)
+		}
+		if err != nil {
+			http.Error(w, "전송 상태를 읽을 수 없습니다.", 503)
+			return
+		}
+		writeJSON(w, s.described(rec))
+	}
+}
+
 // abandonPromptReceiptRoute serves POST …/prompt-receipts/{id}/abandon with
 // the same session and binding checks as the receipt read.
 func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http.Request) (Session, *Provider)) http.HandlerFunc {
@@ -173,7 +229,7 @@ func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http
 			http.Error(w, "전송 상태를 저장할 수 없습니다.", 503)
 			return
 		}
-		writeJSON(w, rec)
+		writeJSON(w, s.described(rec))
 	}
 }
 

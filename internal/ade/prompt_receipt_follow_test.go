@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -555,6 +556,61 @@ func TestLeftoverSweepLeavesAPromptInFlightAlone(t *testing.T) {
 	close(native.release)
 	if rec := <-result; rec.Status != "accepted" {
 		t.Errorf("the prompt Native took ended as %s", rec.Status)
+	}
+}
+
+// A receipt that stays uncertain once nothing in the Daemon follows it any
+// more says so, for the browser to say what is known; one that is still
+// being sent or followed, or that is settled, does not.
+func TestAReceiptLeftUncertainSaysThatNothingFollowsIt(t *testing.T) {
+	s, p, row, native := followSetup(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sessions/{key}/prompt-receipts/{id}", s.promptReceiptRoute(s.sessionLookup))
+	read := func(id string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/sessions/"+row.Key+"/prompt-receipts/"+id, nil))
+		var out map[string]any
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatalf("read %s = %d %s", id, w.Code, w.Body)
+		}
+		return out
+	}
+	// Native answers, but not about this message: the follow-up looks on.
+	native.set(func() { native.lookFail = true })
+	followedID := send(t, s, p, row)
+	if got := read(followedID); got["status"] != "uncertain" || got["unresolved"] != nil {
+		t.Fatalf("while followed: %v", got)
+	}
+	// It gives up: the receipt stays uncertain and nothing follows it.
+	settled(t, s, row.Key)
+	if got := read(followedID); got["status"] != "uncertain" || got["unresolved"] != true {
+		t.Fatalf("after the follow-up: %v", got)
+	}
+	// A command: Native cannot be asked about it at all.
+	command := promptReceipt{ID: token()[:32], Message: "msg_command", Status: "uncertain", binding: mustBinding(t, p, row), bodyHash: handoffDigest("hello") + ":" + handoffDigest("command")}
+	if _, err := s.registry.db.Exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,?,?,'uncertain')", command.ID, command.binding, command.bodyHash, command.Message); err != nil {
+		t.Fatal(err)
+	}
+	native.set(func() { native.lookFail = false })
+	turn := s.markSubmitting(row.Key)
+	s.followReceipt(p, row, command, turn, receiptFollow{answered: true}, s.holdDispatch(command.ID, row.Key, p.epoch))
+	if got := read(command.ID); got["status"] != "uncertain" || got["unresolved"] != true {
+		t.Fatalf("a command after its follow-up: %v", got)
+	}
+	// Settled receipts say nothing of the kind.
+	rejected := send(t, s, p, row)
+	settled(t, s, row.Key)
+	if got := read(rejected); got["status"] != "rejected" || got["unresolved"] != nil {
+		t.Fatalf("a closed receipt: %v", got)
+	}
+}
+
+// The browser reads the mark when it is there; a Daemon without it is
+// answered as before, so the Gateway does not require it.
+func TestUnresolvedReceiptsAreAnOptionalDaemonFeature(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "prompt-receipt-unresolved-v1") || slices.Contains(gatewayFeatures, "prompt-receipt-unresolved-v1") {
+		t.Fatal("prompt-receipt-unresolved-v1 is to be announced by the Daemon and not required by the Gateway")
 	}
 }
 
