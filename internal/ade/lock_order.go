@@ -14,6 +14,7 @@ import "sync"
 //	Provider admission  providerControl.admission  submissions against a Provider's lifecycle change
 //	checkpoints         State.checkpointMu         the checkpoint index
 //	cache write         State.cacheWrite           one writer of the Provider cache
+//	surface slots       surfaceBroker.slots        one writer of the Workspace and Project panels
 //	state               State.mu                   everything the Daemon holds in memory
 //	watermark           releaseAdmission.flushMu   one writer of the activity watermark
 //
@@ -47,6 +48,7 @@ const (
 	rankProviderAdmission
 	rankCheckpoints
 	rankCacheWrite
+	rankSurfaceSlots
 	rankState
 	rankWatermark
 )
@@ -65,6 +67,8 @@ func (r lockRank) String() string {
 		return "checkpoints"
 	case rankCacheWrite:
 		return "cache write"
+	case rankSurfaceSlots:
+		return "surface slots"
 	case rankState:
 		return "state"
 	case rankWatermark:
@@ -88,6 +92,7 @@ type (
 	providerAdmissionLock struct{}
 	checkpointsLock       struct{}
 	cacheWriteLock        struct{}
+	surfaceSlotsLock      struct{}
 	stateLock             struct{}
 	watermarkLock         struct{}
 )
@@ -98,6 +103,7 @@ func (projectLifeLock) rank() lockRank       { return rankProject }
 func (providerAdmissionLock) rank() lockRank { return rankProviderAdmission }
 func (checkpointsLock) rank() lockRank       { return rankCheckpoints }
 func (cacheWriteLock) rank() lockRank        { return rankCacheWrite }
+func (surfaceSlotsLock) rank() lockRank      { return rankSurfaceSlots }
 func (stateLock) rank() lockRank             { return rankState }
 func (watermarkLock) rank() lockRank         { return rankWatermark }
 

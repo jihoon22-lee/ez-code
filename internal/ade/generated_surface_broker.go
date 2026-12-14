@@ -55,6 +55,10 @@ type generatedSurface struct {
 	Version  string           `json:"version,omitempty"`
 	Document *surfaceDocument `json:"document,omitempty"`
 	Messages []obj            `json:"messages"`
+	// A form an agent put in a slot of its Workspace's or Project's panel,
+	// listed in the writer's timeline while it waits (scoped_surface.go).
+	Scope string `json:"scope,omitempty"`
+	Slot  string `json:"slot,omitempty"`
 }
 
 type pendingSurface struct {
@@ -65,6 +69,10 @@ type pendingSurface struct {
 	doc     surfaceDocument
 	ctx     context.Context
 	answer  chan map[string]string
+	// The slot of a form in a Workspace's or Project's panel, and why it
+	// ended unanswered (replaced or removed); zero for a session's form.
+	target surfaceTarget
+	ended  chan string
 }
 
 type surfaceBroker struct {
@@ -72,10 +80,16 @@ type surfaceBroker struct {
 	mu      sync.Mutex
 	pending map[string]*pendingSurface
 	native  chan struct{}
+	// slots is held by one writer of the Workspace and Project panels at a
+	// time, from its stored row to what is pending (scoped_surface.go).
+	slots orderedMutex[surfaceSlotsLock]
+	// writes counts what each Native message wrote to slots (guarded by mu).
+	writes map[string]*messageWrites
 }
 
 func newSurfaceBroker(state *State) *surfaceBroker {
-	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, 24)}
+	return &surfaceBroker{state: state, pending: map[string]*pendingSurface{}, native: make(chan struct{}, 24),
+		writes: map[string]*messageWrites{}}
 }
 
 func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, string, error) {
@@ -97,13 +111,11 @@ func (b *surfaceBroker) startNative(ctx context.Context, p *Provider) (string, s
 		return "", "", err
 	}
 	secret := token()
-	mux := http.NewServeMux()
-	mux.Handle("POST /native/surfaces", b.nativeHandler(p, secret))
 	// A panic here would be recovered by net/http like any other and could
 	// leave the state lock held, so it ends the Daemon as one in the main
 	// server does.
 	server := &http.Server{
-		Handler: failFast(mux), ConnContext: surfaceConnContext, ReadHeaderTimeout: 3 * time.Second,
+		Handler: failFast(b.nativeHandler(p, secret)), ConnContext: surfaceConnContext, ReadHeaderTimeout: 3 * time.Second,
 		IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4 << 10,
 	}
 	done := make(chan struct{})
@@ -217,7 +229,11 @@ func validNativeSurface(r nativeSurfaceRequest) bool {
 		surfaceText(r.Directory, 4095, false) && r.Document.valid()
 }
 
-func (p *Provider) verifySurfaceCall(ctx context.Context, owner surfaceOwner, request nativeSurfaceRequest) (string, error) {
+// verifySurfaceCall confirms that the request comes from a running call of
+// the named tool in the message, and returns the call's ID. A removal is
+// confirmed only against a running ez_surface_remove call, a write only
+// against a running ez_surface call.
+func (p *Provider) verifySurfaceCall(ctx context.Context, owner surfaceOwner, messageID, callID, tool string) (string, error) {
 	p = p.inWorkspace(owner.Project, Workspace{ID: owner.Workspace, Directory: owner.Directory})
 	value, err := p.call(ctx, http.MethodGet, p.sessionPath(owner.Native), nil)
 	if err != nil {
@@ -227,7 +243,7 @@ func (p *Provider) verifySurfaceCall(ctx context.Context, owner surfaceOwner, re
 	if session["id"] != owner.Native || p.sessionDirectory(session) != owner.Directory {
 		return "", errors.New("native surface session ownership changed")
 	}
-	message, err := p.nativeMessage(ctx, owner.Native, request.Message)
+	message, err := p.nativeMessage(ctx, owner.Native, messageID)
 	if err != nil {
 		return "", err
 	}
@@ -238,10 +254,10 @@ func (p *Provider) verifySurfaceCall(ctx context.Context, owner surfaceOwner, re
 	verified := ""
 	for _, raw := range parts {
 		part := object(raw)
-		if part["type"] == "tool" && part["name"] == "ez_surface" &&
+		if part["type"] == "tool" && part["name"] == tool &&
 			object(part["state"])["status"] == "running" {
 			call := str(part["id"])
-			if call == "" || (request.Call != "" && request.Call != call) {
+			if call == "" || (callID != "" && callID != call) {
 				continue
 			}
 			if verified != "" && verified != call {
@@ -256,88 +272,187 @@ func (p *Provider) verifySurfaceCall(ctx context.Context, owner surfaceOwner, re
 	return verified, nil
 }
 
+// nativeHandler serves one Provider process's tool calls: ez_surface on
+// /native/surfaces, ez_surface_remove on /native/surfaces/remove. Both are
+// admitted only from that process (nativePeer) and share its request slots.
 func (b *surfaceBroker) nativeHandler(p *Provider, secret string) http.Handler {
 	providerSlots := make(chan struct{}, 12)
 	epoch := p.epoch
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !b.nativePeer(p, r, secret, epoch) {
-			http.Error(w, "unauthorized surface request", http.StatusUnauthorized)
-			return
-		}
-		select {
-		case providerSlots <- struct{}{}:
-			defer func() { <-providerSlots }()
-		default:
-			http.Error(w, "surface request limit reached", http.StatusTooManyRequests)
-			return
-		}
-		select {
-		case b.native <- struct{}{}:
-			defer func() { <-b.native }()
-		default:
-			http.Error(w, "surface request limit reached", http.StatusTooManyRequests)
-			return
-		}
-		controller := http.NewResponseController(w)
-		_ = controller.SetReadDeadline(time.Now().Add(4 * time.Second))
-		var request nativeSurfaceRequest
-		err := readSurfaceJSON(w, r, surfaceNativeLimit, &request)
-		_ = controller.SetReadDeadline(time.Time{})
-		if err != nil || !validNativeSurface(request) || (request.Document.Kind == "form" && request.Call == "") {
-			surfaceValidationError(w, err)
-			return
-		}
-		owner, current, release, ok := b.acquireOwner(p.ID + "~" + request.Session)
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		if current != p || (request.Directory != "" && request.Directory != owner.Directory) {
-			release()
-			http.NotFound(w, r)
-			return
-		}
-		verification, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-		request.Call, err = p.verifySurfaceCall(verification, owner, request)
-		cancel()
-		if err != nil {
-			release()
-			http.Error(w, "surface ownership could not be confirmed", http.StatusConflict)
-			return
-		}
-		outcome, pending, err := b.admit(r.Context(), p, epoch, owner, request)
-		release()
-		if err != nil {
-			switch {
-			case errors.Is(err, errSurfaceDuplicate):
-				http.Error(w, "surface call already settled", http.StatusConflict)
-			case errors.Is(err, errSurfaceLimit):
-				http.Error(w, "surface request limit reached", http.StatusTooManyRequests)
-			default:
-				http.Error(w, "surface could not be registered", http.StatusServiceUnavailable)
-			}
-			return
-		}
-		if pending == nil {
-			writeJSON(w, obj{"text": outcome.Fallback})
-			return
-		}
-		defer b.clearPending(outcome.ID, pending)
-		timer := time.NewTimer(surfaceFormLifetime)
-		defer timer.Stop()
-		select {
-		case values := <-pending.answer:
-			if r.Context().Err() != nil {
+	admit := func(serve func(http.ResponseWriter, *http.Request, *Provider, string)) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !b.nativePeer(p, r, secret, epoch) {
+				http.Error(w, "unauthorized surface request", http.StatusUnauthorized)
 				return
 			}
-			_ = controller.SetWriteDeadline(time.Now().Add(3 * time.Second))
-			text, _ := json.Marshal(obj{"answers": values})
-			writeJSON(w, obj{"text": string(text)})
-		case <-r.Context().Done():
-		case <-timer.C:
-			http.Error(w, "surface form expired", http.StatusGone)
+			select {
+			case providerSlots <- struct{}{}:
+				defer func() { <-providerSlots }()
+			default:
+				http.Error(w, "surface request limit reached", http.StatusTooManyRequests)
+				return
+			}
+			select {
+			case b.native <- struct{}{}:
+				defer func() { <-b.native }()
+			default:
+				http.Error(w, "surface request limit reached", http.StatusTooManyRequests)
+				return
+			}
+			serve(w, r, p, epoch)
+		})
+	}
+	mux := http.NewServeMux()
+	mux.Handle("POST /native/surfaces", admit(b.nativeWrite))
+	mux.Handle("POST /native/surfaces/remove", admit(b.nativeRemove))
+	return mux
+}
+
+// nativeOwner finds the session a tool request names, in the Provider that
+// sent it and in the folder it runs in, and holds its Project's lock.
+func (b *surfaceBroker) nativeOwner(w http.ResponseWriter, r *http.Request, p *Provider, session, directory string) (surfaceOwner, func(), bool) {
+	owner, current, release, ok := b.acquireOwner(p.ID + "~" + session)
+	if !ok {
+		http.NotFound(w, r)
+		return surfaceOwner{}, nil, false
+	}
+	if current != p || (directory != "" && directory != owner.Directory) {
+		release()
+		http.NotFound(w, r)
+		return surfaceOwner{}, nil, false
+	}
+	return owner, release, true
+}
+
+// refuseNativeSurface answers a write or removal that could not be made, in
+// a line the tool passes on to the agent.
+func refuseNativeSurface(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errSurfaceDuplicate):
+		http.Error(w, "surface call already settled", http.StatusConflict)
+	case errors.Is(err, errSurfaceLimit):
+		http.Error(w, "surface request limit reached", http.StatusTooManyRequests)
+	case errors.Is(err, errSurfaceReadOnly):
+		http.Error(w, err.Error(), http.StatusForbidden)
+	default:
+		http.Error(w, "surface could not be registered", http.StatusServiceUnavailable)
+	}
+}
+
+func (b *surfaceBroker) nativeWrite(w http.ResponseWriter, r *http.Request, p *Provider, epoch string) {
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(4 * time.Second))
+	var request nativeSurfaceRequest
+	err := readSurfaceJSON(w, r, surfaceNativeLimit, &request)
+	_ = controller.SetReadDeadline(time.Time{})
+	if err != nil || !validNativeSurface(request) || (request.Document.Kind == "form" && request.Call == "") {
+		surfaceValidationError(w, err)
+		return
+	}
+	if problem := scopedSurfaceProblem(request); problem != "" {
+		http.Error(w, problem, http.StatusBadRequest)
+		return
+	}
+	scoped := request.Scope == "workspace" || request.Scope == "project"
+	owner, release, ok := b.nativeOwner(w, r, p, request.Session, request.Directory)
+	if !ok {
+		return
+	}
+	if scoped {
+		b.state.mu.Lock()
+		readOnly := b.readOnlyLocked(owner)
+		b.state.mu.Unlock()
+		if readOnly {
+			release()
+			refuseNativeSurface(w, errSurfaceReadOnly)
+			return
 		}
-	})
+	}
+	verification, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	request.Call, err = p.verifySurfaceCall(verification, owner, request.Message, request.Call, "ez_surface")
+	cancel()
+	if err != nil {
+		release()
+		http.Error(w, "surface ownership could not be confirmed", http.StatusConflict)
+		return
+	}
+	var outcome generatedSurface
+	var pending *pendingSurface
+	var text string
+	if scoped {
+		outcome, pending, text, err = b.admitScoped(r.Context(), p, epoch, owner, request)
+	} else {
+		outcome, pending, err = b.admit(r.Context(), p, epoch, owner, request)
+		text = outcome.Fallback
+	}
+	release()
+	if err != nil {
+		refuseNativeSurface(w, err)
+		return
+	}
+	if pending == nil {
+		writeJSON(w, obj{"text": text})
+		return
+	}
+	defer b.clearPending(outcome.ID, pending)
+	timer := time.NewTimer(surfaceFormLifetime)
+	defer timer.Stop()
+	select {
+	case values := <-pending.answer:
+		if r.Context().Err() != nil {
+			return
+		}
+		_ = controller.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		text, _ := json.Marshal(obj{"answers": values})
+		writeJSON(w, obj{"text": string(text)})
+	case why := <-pending.ended:
+		if r.Context().Err() != nil {
+			return
+		}
+		_ = controller.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		writeJSON(w, obj{"text": why})
+	case <-r.Context().Done():
+	case <-timer.C:
+		http.Error(w, "surface form expired", http.StatusGone)
+	}
+}
+
+func (b *surfaceBroker) nativeRemove(w http.ResponseWriter, r *http.Request, p *Provider, epoch string) {
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(4 * time.Second))
+	var request nativeSurfaceRemoval
+	err := readSurfaceJSON(w, r, surfaceRemovalLimit, &request)
+	_ = controller.SetReadDeadline(time.Time{})
+	if err != nil || !validSurfaceRemoval(request) {
+		surfaceValidationError(w, err)
+		return
+	}
+	owner, release, ok := b.nativeOwner(w, r, p, request.Session, request.Directory)
+	if !ok {
+		return
+	}
+	b.state.mu.Lock()
+	readOnly := b.readOnlyLocked(owner)
+	b.state.mu.Unlock()
+	if readOnly {
+		release()
+		refuseNativeSurface(w, errSurfaceReadOnly)
+		return
+	}
+	verification, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	request.Call, err = p.verifySurfaceCall(verification, owner, request.Message, request.Call, "ez_surface_remove")
+	cancel()
+	if err != nil {
+		release()
+		http.Error(w, "surface ownership could not be confirmed", http.StatusConflict)
+		return
+	}
+	text, err := b.removeNative(r.Context(), p, epoch, owner, request)
+	release()
+	if err != nil {
+		refuseNativeSurface(w, err)
+		return
+	}
+	writeJSON(w, obj{"text": text})
 }
 
 func surfaceValidationError(w http.ResponseWriter, err error) {
@@ -419,6 +534,7 @@ func (b *surfaceBroker) admit(ctx context.Context, p *Provider, epoch string, ow
 		pending = &pendingSurface{surface: surface, owner: owner, issuer: p, epoch: epoch, doc: doc, ctx: ctx,
 			answer: make(chan map[string]string, 1)}
 		b.pending[surface.ID] = pending
+		b.formsChanged(owner.Session)
 	}
 	b.notify(owner.Session, surface.ID)
 	return surface, pending, nil
@@ -429,6 +545,25 @@ func (b *surfaceBroker) notify(key string, id string) {
 	b.state.emit(key, "surface", obj{"session": key, "id": id})
 }
 
+// formsChanged tells every browser that a form of the session started or
+// stopped waiting, for the app's status surface, which counts them: the
+// session's own event reaches only the browsers that show the session.
+// Caller holds State.mu.
+func (b *surfaceBroker) formsChanged(session string) {
+	b.state.emit("", "surface-forms", obj{"session": session})
+}
+
+// settledLocked tells the browsers that a form no longer waits: the writer's
+// timeline, the panel of a form in a slot, and the status surface. Caller
+// holds State.mu.
+func (b *surfaceBroker) settledLocked(id string, pending *pendingSurface) {
+	b.notify(pending.owner.Session, id)
+	if pending.target.Scope != "" {
+		b.notifyScoped(pending.target, id)
+	}
+	b.formsChanged(pending.owner.Session)
+}
+
 func (b *surfaceBroker) clearPending(id string, pending *pendingSurface) {
 	b.state.mu.Lock()
 	defer b.state.mu.Unlock()
@@ -436,7 +571,7 @@ func (b *surfaceBroker) clearPending(id string, pending *pendingSurface) {
 	defer b.mu.Unlock()
 	if b.pending[id] == pending {
 		delete(b.pending, id)
-		b.notify(pending.owner.Session, id)
+		b.settledLocked(id, pending)
 	}
 }
 
@@ -569,6 +704,7 @@ WHERE project=? AND workspace=? AND provider=? AND native=? AND created>=? ORDER
 }
 
 func (b *surfaceBroker) routes(mux *http.ServeMux) {
+	b.scopedRoutes(mux)
 	mux.HandleFunc("GET /api/sessions/{key}/surfaces", func(w http.ResponseWriter, r *http.Request) {
 		owner, p, release, ok := b.acquireOwner(r.PathValue("key"))
 		if !ok {
@@ -628,6 +764,6 @@ func (b *surfaceBroker) submit(owner surfaceOwner, p *Provider, id string, answe
 	}
 	delete(b.pending, id)
 	pending.answer <- answer.Values
-	b.notify(owner.Session, id)
+	b.settledLocked(id, pending)
 	return http.StatusNoContent
 }
