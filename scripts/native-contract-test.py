@@ -18,7 +18,10 @@ executables that are not pinned files: scripts that start the 2.2.5 and the
   4. the schema each official binary publishes reads exactly as the summary
      in internal/ade/testdata, and holds the contract;
   5. the same check fails on a 2.5.1 schema with one operation taken out;
-  6. no Provider was sent a request the contract does not name.
+  6. no Provider was sent a request the contract does not name;
+  7. the OPENCODE_ names in each official binary read exactly as
+     internal/ade/testdata/native-env.json, the record that keeps the Daemon
+     from handing a Provider a variable no pinned binary knows.
 
 Between 3 and 4 a browser checks that the Provider cards and the Provider form
 say the same (web/tests/contract-live.pw.ts); EZ_CONTRACT_SCREENSHOTS keeps
@@ -42,6 +45,7 @@ from instance import daemon_json as api  # noqa: E402
 from provider_registry import RELEASES  # noqa: E402
 
 GO_TEST = "TestPinnedBinariesPublishTheRecordedSchema"
+ENV_TEST = "TestPinnedBinariesKnowTheRecordedEnvironment"
 CONTRACT = json.loads((REPO / "internal/ade/native_contract.json").read_text())
 JOBS = ["GET /api/experimental/job", "POST /api/experimental/job/{}/cancel",
         "event experimental.job.updated", "event session.step.first-token"]
@@ -117,6 +121,12 @@ def facts(p):
 def go_schema_test(folder):
     return subprocess.run(["go", "test", "-tags", "sqlite_fts5", "./internal/ade", "-run", f"^{GO_TEST}$", "-count=1", "-v"],
                           cwd=REPO, env={**os.environ, "EZ_NATIVE_SCHEMAS": str(folder)}, text=True, capture_output=True)
+
+
+def go_env_test(binaries):
+    return subprocess.run(["go", "test", "-tags", "sqlite_fts5", "./internal/ade", "-run", f"^{ENV_TEST}$", "-count=1", "-v"],
+                          cwd=REPO, env={**os.environ, "EZ_NATIVE_BINARIES": os.pathsep.join(map(str, binaries))},
+                          text=True, capture_output=True)
 
 
 def main():
@@ -246,6 +256,11 @@ def main():
         asked = {r["id"]: r["uncontracted"] for r in rows if r["uncontracted"]}
         assert not asked, f"requests the contract does not name: {asked}"
         print(f"no uncontracted request on {len(rows)} Providers", flush=True)
+
+        # 7. The environment names each official binary contains.
+        result = go_env_test(binaries.values())
+        assert result.returncode == 0 and f"--- PASS: {ENV_TEST}" in result.stdout, result.stdout[-2000:] + result.stderr[-2000:]
+        print(f"OPENCODE_ names of {', '.join(sorted(binaries))}: read as recorded", flush=True)
     finally:
         subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
     print("native contract: passed", flush=True)

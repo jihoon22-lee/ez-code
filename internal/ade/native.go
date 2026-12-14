@@ -317,13 +317,15 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Stdout = p.logs
 	cmd.Stderr = p.logs
+	// Only names a pinned binary reads (testdata/native-env.json). Sharing
+	// has no switch here: the config the Daemon writes sets share to
+	// "disabled", and an operator's own config keeps its own setting.
 	cmd.Env = []string{
 		"PATH=" + buildProviderPATH(c),
 		"LANG=C.UTF-8",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"OPENCODE_CONFIG=" + cfgpath,
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
-		"OPENCODE_DISABLE_SHARE=1",
 		"OPENCODE_DISABLE_FILEWATCHER=1",
 		"OPENCODE_PASSWORD=" + p.password,
 	}
@@ -332,8 +334,6 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			"OPENCODE_DISABLE_MODELS_FETCH=1",
 			"OPENCODE_DISABLE_PROJECT_CONFIG=1",
 			"OPENCODE_DISABLE_CLAUDE_CODE=1",
-			"OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
-			"OPENCODE_DISABLE_LSP_DOWNLOAD=1",
 		)
 	}
 	cmd.Env = append(cmd.Env, allowedEnv...)
