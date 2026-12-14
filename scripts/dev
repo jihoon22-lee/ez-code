@@ -389,6 +389,11 @@ UNIT_RECORD = "unit.json"
 RESTART_LIMIT = 10
 RESTART_WINDOW = 1800
 RESTART_DELAY_LIMIT = 60
+# A Daemon that answers but says its own work stopped is ended and started
+# again once it has said so at this many looks in a row. It says so only of
+# a step minutes past its limit, so the looks guard against a passing slip
+# and add little.
+STALL_LOOKS = 3
 # What a copy of the control scripts outside a checkout or bundle consists of.
 CONTROL_FILES = (
     "scripts/dev",
@@ -467,6 +472,9 @@ class Watch:
         self.retry_at = {"daemon": 0.0, "gateway": 0.0}
         self.notes = {}
         self.seen = None
+        # The Daemon process, and how many looks in a row found its work
+        # stopped. Not handed over: a new program counts again.
+        self.stalls = (None, 0)
 
     def state(self):
         """What the limits depend on, for the program a re-execution starts.
@@ -529,13 +537,20 @@ class Watch:
     def tend(self, role, wanted):
         if wanted != "running":
             return "stopped by the operator" if wanted == "stopped" else "not started by the operator"
-        if owned(role):
+        pid = owned(role)
+        if pid and role == "daemon":
+            return self.tend_daemon(pid)
+        if pid:
             return "running"
         if ended_on_request(role):
             return "ended because it was told to and is left stopped. Run scripts/dev start."
         if role == "gateway" and not owned("daemon"):
             return "waiting for the Daemon"
         now = self.clock()
+        return self.held(role, now) or self.restart(role, now, "is not running")
+
+    def held(self, role, now):
+        """Why the role may not be started now, or None."""
         recent = [at for at in self.attempts[role] if now - at < RESTART_WINDOW]
         self.attempts[role] = recent
         if len(recent) >= RESTART_LIMIT:
@@ -552,15 +567,43 @@ class Watch:
             # A release directory that was removed, or an executable that does
             # not answer: said here, and looked at again next time.
             return f"the selected release could not be read: {error}"
+        return None
+
+    def restart(self, role, now, why):
+        """Start the role, counting the start toward the limit."""
+        recent = self.attempts[role]
         recent.append(now)
         self.retry_at[role] = now + min(2 ** len(recent), RESTART_DELAY_LIMIT)
-        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {role} is not running; starting it", flush=True)
+        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {role} {why}; starting it", flush=True)
         try:
             start(role, access())
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             print(f"{role} did not start: {error}", flush=True)
             return f"did not start: {error}"
         return "restarted"
+
+    def tend_daemon(self, pid):
+        """A running Daemon: ended and started again once it has said at
+        STALL_LOOKS looks in a row that its own work stopped, if it would be
+        started again at once. Otherwise it is left running."""
+        stopped = stopped_work(pid)
+        if not stopped:
+            self.stalls = (None, 0)
+            return "running"
+        looks = self.stalls[1] + 1 if self.stalls[0] == pid else 1
+        self.stalls = (pid, looks)
+        what = ", ".join(stopped)
+        if looks < STALL_LOOKS:
+            return f"running; its work stopped: {what} (look {looks} of {STALL_LOOKS})"
+        now = self.clock()
+        held = self.held("daemon", now)
+        if held:
+            return f"running; its work stopped: {what}, but it is left running: {held}"
+        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} daemon (pid {pid}) answers, but its work stopped: {what}; ending it", flush=True)
+        end_stuck(pid)
+        self.stalls = (None, 0)
+        started = self.restart("daemon", now, "was ended because its work stopped")
+        return f"{started}: its work had stopped ({what})"
 
 
 def healthy():
@@ -573,6 +616,45 @@ def healthy():
         return bool(daemon_json("/ipc/health", timeout=3).get("ok"))
     except (OSError, RuntimeError, ValueError):
         return False
+
+
+def stopped_work(pid):
+    """What the running Daemon says of its own work that stopped, as text:
+    empty while its work goes on, None when it does not say.
+
+    Only a Daemon that announces liveness-v1 is asked, and only its answer
+    about the process the record names counts. An older Daemon, and one that
+    does not answer, say nothing: such a Daemon is never ended from here
+    (one that does not answer may be busy, and one whose state lock is stuck
+    ends itself).
+    """
+    try:
+        about = daemon_json("/ipc", timeout=3)
+        if not isinstance(about, dict) or about.get("pid") != pid or "liveness-v1" not in (about.get("features") or ()):
+            return None
+        answer = daemon_json("/ipc/liveness", timeout=3)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not isinstance(answer, dict) or answer.get("pid") != pid or not isinstance(answer.get("stalled"), list):
+        return None
+
+    def told(item):
+        seconds = isinstance(item, dict) and item.get("seconds")
+        return isinstance(item, dict) and isinstance(item.get("work"), str) and isinstance(seconds, int) and not isinstance(seconds, bool)
+
+    return [f"{item['work']} for {item['seconds']} s" for item in answer["stalled"] if told(item)]
+
+
+def end_stuck(pid):
+    """End the Daemon whose work stopped: SIGTERM, and SIGKILL when it does
+    not end in time, as stopped work may keep it from ending in order. Ended
+    by the supervisor and not by the operator: a record of being told to end
+    must not keep the supervisor from starting it again."""
+    try:
+        stop("daemon")
+    except RuntimeError:
+        stop("daemon", hard=True)
+    forget_ended("daemon", pid)
 
 
 def report(value):
@@ -687,7 +769,7 @@ def supervise(interval=5.0, rounds=None):
         status = dict(pid=os.getpid(), start=me[0] if me else "", updated=time.time(), roles=dict(watch.notes))
         if idle:
             status["standingBy"] = idle
-        elif watch.notes.get("daemon") in ("running", "restarted"):
+        elif str(watch.notes.get("daemon")).startswith(("running", "restarted")):
             status["daemonAnswers"] = healthy()
         if following:
             status["control"] = running
@@ -1227,11 +1309,19 @@ class Pseudonyms:
             self.add(key.split("~", 1)[0])
 
 
+# The fields of the Native event counts in GET /api/diagnostics
+# (native-event-counts-v1).
+NATIVE_EVENT_FIELDS = frozenset(
+    {"since", "providers", "provider", "total", "types", "type", "handling", "count", "first", "last", "untyped", "overflow", "unparsable"}
+)
+
+
 class Scrub:
     """The privacy pass over every member, keys and values alike: the
     instance root becomes <root>, the home directory ~ (the longer path
     first), then every known Provider ID its pseudonym, the longest ID first
-    and in one pass, so that no replacement is replaced again."""
+    and in one pass, so that no replacement is replaced again. The Native
+    event counts go by their structure instead (native_events)."""
 
     def __init__(self, pseudonyms):
         labels = {os.fspath(root): "<root>"}
@@ -1244,9 +1334,13 @@ class Scrub:
         ordered = sorted(self.names, key=len, reverse=True)
         self.pattern = re.compile("|".join(map(re.escape, ordered))) if ordered else None
 
-    def text(self, value):
+    def paths_only(self, value):
         for path, label in self.paths:
             value = value.replace(path, label)
+        return value
+
+    def text(self, value):
+        value = self.paths_only(value)
         if self.pattern:
             value = self.pattern.sub(lambda match: self.names[match.group()], value)
         return value
@@ -1259,6 +1353,38 @@ class Scrub:
         if isinstance(value, list):
             return [self(item) for item in value]
         return value
+
+    def native_events(self, value, field=None):
+        """The Native event counts by their structure: a provider field
+        becomes that Provider's pseudonym, and the names the counts carry
+        (type, handling) keep their words, so that a Provider named session
+        leaves session.created as it is. Only paths are taken out of those
+        names (the Daemon keeps none with a slash); a field the counts do not
+        have goes through the text pass, as every other member does."""
+        if isinstance(value, dict):
+            return {
+                (key if key in NATIVE_EVENT_FIELDS else self(key)): self.native_events(item, key)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [self.native_events(item, field) for item in value]
+        if isinstance(value, str):
+            if field == "provider":
+                return self.names.get(value) or self.text(value)
+            if field in ("type", "handling"):
+                return self.paths_only(value)
+            return self.text(value)
+        return value
+
+    def diagnostics(self, answer):
+        """GET /api/diagnostics through the pass, its Native event counts
+        (nativeEvents) by their structure."""
+        if not isinstance(answer, dict):
+            return self(answer)
+        return {
+            (key if key == "nativeEvents" else self(key)): (self.native_events(item) if key == "nativeEvents" else self(item))
+            for key, item in answer.items()
+        }
 
 
 def tool_version():
@@ -1294,6 +1420,11 @@ def shareable_diagnostics(answer, pseudonyms):
     for provider in answer.get("providers") if isinstance(answer.get("providers"), list) else []:
         if isinstance(provider, dict):
             pseudonyms.add(provider.get("id"))
+    # The Native event counts name each Provider they count (native-event-counts-v1).
+    native = answer.get("nativeEvents")
+    for counts in native.get("providers") if isinstance(native, dict) and isinstance(native.get("providers"), list) else []:
+        if isinstance(counts, dict):
+            pseudonyms.add(counts.get("provider"))
     for event in answer.get("events") if isinstance(answer.get("events"), list) else []:
         if isinstance(event, dict):
             pseudonyms.add(event.get("provider"))
@@ -1800,6 +1931,8 @@ def diagnose(output=None):
             if name == "events.jsonl":
                 lines = [json.dumps(scrub(event), ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n" for event in events]
                 members.append((name, "".join(lines).encode()))
+            elif name == "diagnostics.json" and name in data:
+                members.append((name, json_member(scrub.diagnostics(data[name]))))
             elif name in data:
                 members.append((name, json_member(scrub(data[name]))))
         manifest = {

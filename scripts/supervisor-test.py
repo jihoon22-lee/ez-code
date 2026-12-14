@@ -342,6 +342,144 @@ with instance() as (root, roles, watch):
         signal.signal(number, signal.SIG_DFL)
     release._ending = False
 
+class Daemon:
+    """A Daemon that answers: what it announces and says of its own work."""
+
+    def __init__(self, roles, root, features=("health-v1", "liveness-v1")):
+        self.roles, self.root, self.features = roles, root, list(features)
+        self.stalled = []  # What GET /ipc/liveness lists.
+        self.pid = 4242
+        self.asked = []
+        self.stops = []  # (role, hard) of each stop asked for.
+        self.stubborn = False  # Does not end on SIGTERM.
+
+    def json(self, path, **_):
+        self.asked.append(path)
+        if not self.roles.alive["daemon"]:
+            raise OSError("no daemon.sock")
+        if path == "/ipc":
+            return {"version": 1, "pid": self.pid, "features": self.features}
+        if path == "/ipc/liveness":
+            return {"pid": self.pid, "stalled": self.stalled}
+        if path == "/ipc/health":
+            return {"ok": True, "pid": self.pid}
+        raise RuntimeError(f"{path} returned HTTP 404")
+
+    def stop(self, role, hard=False):
+        self.stops.append((role, hard))
+        if self.stubborn and not hard:
+            raise RuntimeError(f"{role} did not stop")
+        # A Daemon that ends in order on SIGTERM says it was told to.
+        (self.root / f"{role}.ended.json").write_text(json.dumps({"pid": self.pid, "start": "1", "boot": boot}))
+        self.roles.alive[role] = False
+
+
+STALLED = [{"work": "provider one refresh", "seconds": 700}]
+
+# A Daemon that answers but says its own work stopped is ended once it has
+# said so at STALL_LOOKS looks in a row, and started again like a role that
+# ended: the start counts toward the limit. Its record of being told to end
+# is the supervisor's own doing, not the operator's.
+with instance() as (root, roles, watch):
+    scope["intend"](daemon=True, gateway=True)
+    roles.alive.update(daemon=True, gateway=True)
+    daemon = Daemon(roles, root)
+    daemon.stalled = STALLED
+    with patch.dict(scope, daemon_json=daemon.json, stop=daemon.stop):
+        for look in range(scope["STALL_LOOKS"] - 1):
+            quiet(watch.round)
+            assert daemon.stops == [] and roles.started == [], (look, daemon.stops, roles.started)
+            assert "provider one refresh" in watch.notes["daemon"], watch.notes
+        quiet(watch.round)
+    assert daemon.stops == [("daemon", False)], daemon.stops
+    assert roles.started == ["daemon"] and roles.alive["daemon"], roles.started
+    assert not (root / "daemon.ended.json").exists(), "the supervisor's own stop was kept as the operator's"
+    assert len(watch.attempts["daemon"]) == 1, watch.attempts
+    assert "provider one refresh" in watch.notes["daemon"] and "restarted" in watch.notes["daemon"], watch.notes
+    assert watch.notes["gateway"] == "running", watch.notes
+
+# One that does not end on SIGTERM is ended with SIGKILL.
+with instance() as (root, roles, watch):
+    scope["intend"](daemon=True, gateway=False)
+    roles.alive["daemon"] = True
+    daemon = Daemon(roles, root)
+    daemon.stalled, daemon.stubborn = STALLED, True
+    with patch.dict(scope, daemon_json=daemon.json, stop=daemon.stop):
+        for _ in range(scope["STALL_LOOKS"]):
+            quiet(watch.round)
+    assert daemon.stops == [("daemon", False), ("daemon", True)], daemon.stops
+    assert roles.started == ["daemon"], roles.started
+
+# Nothing is ended for a Daemon whose work goes on, for one that does not say
+# (an older release without liveness-v1, one that does not answer, an answer
+# about another process), nor when the looks that find the work stopped are
+# not in a row.
+for case in ("going on", "older release", "no answer", "another process", "not in a row"):
+    with instance() as (root, roles, watch):
+        scope["intend"](daemon=True, gateway=False)
+        roles.alive["daemon"] = True
+        daemon = Daemon(roles, root)
+        daemon.stalled = [] if case == "going on" else STALLED
+        if case == "older release":
+            daemon.features = ["health-v1"]
+        answers = daemon.json
+        if case == "no answer":
+
+            def answers(path, **_):
+                raise OSError("timed out")
+
+        if case == "another process":
+
+            def answers(path, **_):
+                found = daemon.json(path)
+                return {**found, "pid": 7} if path == "/ipc/liveness" else found
+
+        with patch.dict(scope, daemon_json=answers, stop=daemon.stop):
+            for look in range(3 * scope["STALL_LOOKS"]):
+                if case == "not in a row":
+                    daemon.stalled = [] if look % scope["STALL_LOOKS"] == scope["STALL_LOOKS"] - 1 else STALLED
+                quiet(watch.round)
+        assert daemon.stops == [] and roles.started == [], (case, daemon.stops, roles.started)
+        assert watch.notes["daemon"].startswith("running"), (case, watch.notes)
+        if case == "older release":
+            assert "/ipc/liveness" not in daemon.asked, "a Daemon that does not announce liveness-v1 was asked"
+
+# A Daemon whose work stopped is not ended when it would not be started
+# again at once: at the restart limit, while a restart waits, or with a
+# selected release that is not supervised. That is said instead.
+for case in ("limit", "waiting", "not supervised"):
+    with instance(supervised=case != "not supervised") as (root, roles, watch):
+        scope["intend"](daemon=True, gateway=False)
+        roles.alive["daemon"] = True
+        daemon = Daemon(roles, root)
+        daemon.stalled = STALLED
+        # The looks that see the record of intent are behind; it is not news.
+        watch.seen = json.loads((root / scope["INTENT"]).read_text())["at"]
+        if case == "limit":
+            watch.attempts["daemon"] = [roles.now] * scope["RESTART_LIMIT"]
+        if case == "waiting":
+            watch.attempts["daemon"] = [roles.now]
+            watch.retry_at["daemon"] = roles.now + 30
+        with patch.dict(scope, daemon_json=daemon.json, stop=daemon.stop):
+            for _ in range(scope["STALL_LOOKS"] + 1):
+                quiet(watch.round)
+        assert daemon.stops == [] and roles.started == [], (case, daemon.stops, roles.started)
+        assert "provider one refresh" in watch.notes["daemon"] and "left running" in watch.notes["daemon"], (case, watch.notes)
+
+# What the supervisor says of it reaches the diagnostics as it is.
+with instance() as (root, roles, watch):
+    scope["intend"](daemon=True, gateway=False)
+    roles.alive["daemon"] = True
+    daemon = Daemon(roles, root)
+    daemon.stalled = STALLED
+    with patch.dict(scope, daemon_json=daemon.json, stop=daemon.stop):
+        quiet(scope["supervise"], 0, 1)
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_DFL)
+    release._ending = False
+    summary = scope["supervisor_summary"]()
+    assert "provider one refresh" in summary["roles"]["daemon"] and summary["daemonAnswers"] is True, summary
+
 # Whether a release is supervised is read from its own Daemon.
 with tempfile.TemporaryDirectory(prefix="ez-supervise-") as directory:
     root = Path(directory)

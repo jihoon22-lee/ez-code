@@ -259,7 +259,12 @@ func (s *State) drainQueue(ctx context.Context) {
 	defer items.Wait()
 	s.notifyQueue()
 	sweep := true
+	// A pass and each row it dispatches are steps of the Daemon's work (see
+	// workWatch); waiting for news is not.
+	var step *workStep
+	defer func() { step.done() }()
 	for {
+		step.done()
 		news := true
 		select {
 		case <-ctx.Done():
@@ -270,6 +275,7 @@ func (s *State) drainQueue(ctx context.Context) {
 		case <-fallback.C:
 			sweep = true
 		}
+		step = s.work.begin("prompt queue", queueStepLimit)
 		if sweep {
 			// Rows whose owner is gone can never be drained or removed
 			// through their session; clear them on the slow sweep.
@@ -290,7 +296,9 @@ func (s *State) drainQueue(ctx context.Context) {
 		rows.Close()
 		for _, q := range flights.start(batch, news) {
 			items.Go(func() {
+				row := s.work.begin("prompt queue", queueStepLimit)
 				s.drainQueueItem(ctx, db, q)
+				row.done()
 				if flights.done(q.Session) {
 					select {
 					case again <- struct{}{}:

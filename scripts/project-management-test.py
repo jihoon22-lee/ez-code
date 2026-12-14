@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise project settings, default routing, and linked worktrees with both native servers."""
+"""Exercise project settings, default routing, and linked worktrees with the pinned native servers."""
 
 import os
 import subprocess
 from pathlib import Path
 
-from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, daemon_request, registered_providers, wait_until
 from instance import daemon_json as api
 
 
@@ -22,7 +22,7 @@ def main():
 
     def configured_providers():
         rows = api("/api/state")["providers"]
-        if len(rows) == 2 and all(
+        if len(rows) == len(registered_providers()) and all(
             p["lifecycle"] == "running"
             and all(p["health"].values())
             and p["models"]

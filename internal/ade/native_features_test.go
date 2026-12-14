@@ -515,6 +515,82 @@ func TestNativeFixturesStreamARunningShellToolsOutput(t *testing.T) {
 	}
 }
 
+// The toolFailed sections hold the toolfail turn of
+// scripts/native-features-test.py: a read of a file that is not there, a
+// shell command that exits with 3 (a success in Native) and a read whose
+// arguments the tool refuses. A failed call's result names neither its tool
+// nor its input, only its start does, and its error is an object.
+func TestNativeFixturesShowAFailedToolCallWithItsNameAndError(t *testing.T) {
+	for _, version := range pinnedVersions() {
+		t.Run(version, func(t *testing.T) {
+			fastShellFollow(t)
+			events := loadNativeFixture(t, version).Sections["toolFailed"]
+			names := map[string]string{}
+			var failed []obj
+			var shell, command string
+			for _, e := range events {
+				data := object(e["data"])
+				switch e["type"] {
+				case "session.tool.input.started":
+					names[str(data["id"])] = str(data["name"])
+				case "session.tool.called":
+					if c := str(object(data["input"])["command"]); c != "" {
+						command = c
+					}
+				case "session.tool.progress":
+					shell = str(object(data["metadata"])["shellID"])
+				case "session.tool.failed":
+					if data["name"] != nil || data["input"] != nil || str(object(data["error"])["message"]) == "" {
+						t.Fatalf("the fixture's failed call is not the shape this test is about: %v", data)
+					}
+					failed = append(failed, data)
+				}
+			}
+			if len(failed) != 2 || shell == "" || command == "" {
+				t.Fatalf("fixture: %d failed calls, shell %q running %q", len(failed), shell, command)
+			}
+			fake := &fakeShells{command: command, status: "exited", output: "toolfail-before\n"}
+			native := httptest.NewServer(fake.handler(t, shell))
+			defer native.Close()
+			h := newFeatureHarness(t, version, fixtureSession(t, events), native.URL, native.Client())
+			before := h.seq()
+			h.replay(events, nil)
+			featureWait(t, "the shell's follow to end", func() bool { return h.follows() == 0 })
+			updates := toolUpdates(t, h, before)
+			h.s.mu.Lock()
+			steps := map[string]ExecutionItem{}
+			for _, item := range h.s.executions[h.key].tracker.items() {
+				if item.Kind == "tool" {
+					steps[item.Part] = item
+				}
+			}
+			h.s.mu.Unlock()
+			for _, data := range failed {
+				call := str(data["id"])
+				want := LiveToolUpdateForTest{Key: h.key, MessageID: str(data["assistantMessageID"]), Call: call, Name: names[call], Status: "error",
+					Error: clippedText(str(object(data["error"])["message"]), 1024)}
+				var shown []LiveToolUpdateForTest
+				for _, u := range updates {
+					if u.Call == call {
+						shown = append(shown, u)
+					}
+				}
+				if want.Name == "" || len(shown) != 1 || shown[0] != want {
+					t.Errorf("call %s: updates %+v, want only %+v", call, shown, want)
+				}
+				if step := steps[call]; step.Status != "failed" || step.Title != names[call] {
+					t.Errorf("call %s: step %+v, want failed %q", call, step, names[call])
+				}
+			}
+			for _, u := range updates {
+				if u.Status == "error" && !slices.ContainsFunc(failed, func(data obj) bool { return str(data["id"]) == u.Call }) {
+					t.Errorf("an error shown for a call Native did not fail: %+v", u)
+				}
+			}
+		})
+	}
+}
+
 func TestNativeFixturesMoveABlockingShellToTheBackground(t *testing.T) {
 	for _, version := range pinnedVersions() {
 		t.Run(version, func(t *testing.T) {

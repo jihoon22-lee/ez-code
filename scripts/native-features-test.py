@@ -12,6 +12,7 @@ scenario; the browser check (web/tests/native-live.pw.ts) runs at the end
 while it still answers.
 """
 
+import http.client
 import importlib.util
 import json
 import os
@@ -41,7 +42,7 @@ def load(name, file):
 history_test = load("history_test", "history-test.py")
 MCP_FIXTURE = SCRIPTS / "mcp-fixture-server.py"
 MARKER = "ez native live"
-SCENARIOS = ("plain", "retry", "progress", "background", "burst")
+SCENARIOS = ("plain", "retry", "progress", "background", "burst", "toolfail")
 REPLY = "The native live check finished."
 SUMMARY = "Native live summary: plain, retry, progress, background and burst turns."
 RETRY_AFTER = 6
@@ -52,6 +53,34 @@ COMMANDS = {
     "burst": "head -c 150000 /dev/zero | tr '\\0' x | fold -w 100; echo BURST-END; sleep 4",
 }
 FEATURES = {"session-compact-v1", "session-background-v1", "session-activity-v1"}
+# The calls of the toolfail turn, one per model turn, and how each ends in
+# Native: a read of a file that is not there fails, a shell command that exits
+# with 3 succeeds (its exit code is part of the result), and a read whose
+# arguments do not match the tool's schema fails. Each builds its arguments
+# from the workspace and the tool's schema; check_toolfail reads what Native
+# made of each.
+TOOL_FAILURES = (
+    ("read", "failed", lambda workspace, schema: {path_key(schema): str(workspace / "missing-file.txt")}),
+    ("shell", "success", lambda workspace, schema: shell_args(schema, "echo toolfail-before; exit 3", "native toolfail")),
+    ("read", "failed", lambda workspace, schema: {"offset": "not a number"}),
+)
+
+
+def path_key(schema):
+    """The name the read tool's schema gives the path ("filePath" before V2)."""
+    properties = schema.get("properties") or {}
+    return next((key for key in ("path", "filePath") if key in properties), "path")
+
+
+def shell_args(schema, command, description):
+    """Arguments for the shell tool, under the names its schema gives them."""
+    args = {}
+    for key in schema.get("properties") or {}:
+        if key in ("command", "cmd"):
+            args[key] = command
+        elif key == "description":
+            args[key] = description
+    return args or {"command": command}
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -94,16 +123,14 @@ class Fixture(BaseHTTPRequestHandler):
             return
         shell = next((name for name in ("bash", "shell") if name in tools), None)
         call = None
-        if scenario in COMMANDS and not tool_results and shell:
-            schema = tools[shell]
-            args = {}
-            for key in schema.get("properties") or {}:
-                if key in ("command", "cmd"):
-                    args[key] = COMMANDS[scenario]
-                elif key == "description":
-                    args[key] = f"native {scenario}"
-            if not args:
-                args = {"command": COMMANDS[scenario]}
+        if scenario == "toolfail" and len(tool_results) < len(TOOL_FAILURES):
+            # One call per turn, each answered with its result before the next.
+            name, _, arguments = TOOL_FAILURES[len(tool_results)]
+            name = shell if name == "shell" else name
+            args = arguments(server.toolfail[provider], tools.get(name) or {})
+            call = {"index": 0, "id": f"call_fail_{sequence}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+        elif scenario in COMMANDS and not tool_results and shell:
+            args = shell_args(tools[shell], COMMANDS[scenario], f"native {scenario}")
             call = {"index": 0, "id": f"call_live_{sequence}", "type": "function", "function": {"name": shell, "arguments": json.dumps(args)}}
         text = REPLY
         if scenario is None and users:
@@ -224,6 +251,52 @@ class Stream:
         self.connection.close()
 
 
+class NativeStream:
+    """The Provider's own event stream (/api/event), read beside the Daemon's subscription."""
+
+    def __init__(self, native):
+        self.events = []
+        self.lock = threading.Lock()
+        self.connection = http.client.HTTPConnection("127.0.0.1", native.port, timeout=600)
+        headers = {name: value for name, value in native.headers.items() if name != "Content-Type"}
+        self.connection.request("GET", "/api/event", headers=headers)
+        self.response = self.connection.getresponse()
+        assert self.response.status == 200, self.response.status
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def read(self):
+        data = []
+        try:
+            while True:
+                line = self.response.readline()
+                if not line:
+                    return
+                line = line.decode().rstrip("\n")
+                if line.startswith("data:"):
+                    data.append(line[5:].lstrip())
+                    continue
+                if line or not data:
+                    continue
+                try:
+                    event = json.loads("\n".join(data))
+                except ValueError:
+                    event = None
+                data = []
+                if isinstance(event, dict):
+                    with self.lock:
+                        self.events.append(event)
+        except (OSError, ValueError, AttributeError):
+            return
+
+    def of(self, session):
+        with self.lock:
+            return [e for e in self.events if (e.get("data") or {}).get("sessionID") == session]
+
+    def close(self):
+        self.connection.close()
+
+
 def session_path(key):
     return "/api/sessions/" + quote(key, safe="")
 
@@ -305,6 +378,61 @@ def check_progress(provider, key, stream):
     part = next((p for p in timeline_parts(key) if p.get("call") == first["call"]), None)
     assert part and part.get("status") == "completed" and part.get("name") == first["name"], part
     return {"tool": first["name"], "updates": len(updates), "outputs": len(set(outputs))}
+
+
+def check_toolfail(provider, key, stream, native, workspace, fixture):
+    """Tool calls that fail in the real process: what Native sends, and what the Daemon shows of it.
+
+    The fixture model makes the calls of TOOL_FAILURES one turn after another.
+    Native's own stream says which of them failed; each failed call must reach
+    the screen at once (tool-update) with its tool's name and Native's error
+    text, and be a failed step of the run.
+    """
+    session = key.split("~", 1)[1]
+    with fixture.lock:
+        fixture.toolfail[provider["id"]] = workspace
+    side = NativeStream(native)
+    mark = stream.mark()
+    known = run_ids(key)
+    try:
+        prompt(provider, key, "toolfail")
+        run = wait_run_end(key, known, 90)
+        assert run["status"] == "succeeded", run
+        events = side.of(session)
+    finally:
+        side.close()
+    calls = {}
+    for e in events:
+        kind, data = e.get("type", ""), e.get("data") or {}
+        if not kind.startswith("session.tool.") or not data.get("id"):
+            continue
+        call = calls.setdefault(data["id"], {"types": []})
+        call["types"].append(kind)
+        if kind == "session.tool.input.started":
+            call["name"] = data.get("name")
+        elif kind in ("session.tool.success", "session.tool.failed"):
+            call["outcome"], call["event"] = kind, e
+    assert len(calls) == len(TOOL_FAILURES), {c: v["types"] for c, v in calls.items()}
+    outcomes = [("shell" if v.get("name") == "bash" else v.get("name"), v.get("outcome", "").removeprefix("session.tool.")) for v in calls.values()]
+    assert outcomes == [(name, outcome) for name, outcome, _ in TOOL_FAILURES], outcomes
+    updates = tool_updates(stream, mark, key)
+    steps = {item["part"]: item for item in api(session_path(key) + "/execution")["items"] if item["kind"] == "tool"}
+    parts = {p.get("call"): p for p in timeline_parts(key)}
+    shapes = []
+    for ident, call in calls.items():
+        data = call["event"]["data"]
+        shapes.append({"name": call["name"], "outcome": call["outcome"].removeprefix("session.tool."), "fields": sorted(data),
+                       **({"error": data["error"], "executed": data.get("executed")} if call["outcome"] == "session.tool.failed" else {})})
+        if call["outcome"] != "session.tool.failed":
+            continue
+        message = data["error"]["message"]
+        assert isinstance(message, str) and message, data
+        shown = [u for u in updates if u.get("call") == ident]
+        assert shown and shown[-1]["status"] == "error", (ident, shown)
+        assert shown[-1]["name"] == call["name"] and shown[-1].get("error") == message[:1024], (ident, call["name"], message, shown[-1])
+        assert steps.get(ident, {}).get("status") == "failed", (ident, steps.get(ident))
+        assert parts.get(ident, {}).get("status") == "error", (ident, parts.get(ident))
+    return shapes
 
 
 def check_burst(provider, key, stream, native, workspace):
@@ -440,6 +568,7 @@ def check(provider, configs, fixture):
     try:
         report["retry"] = check_retry(provider, key, stream)
         report["progress"] = check_progress(provider, key, stream)
+        report["toolfail"] = check_toolfail(provider, key, stream, native, workspace, fixture)
         report["burst"] = check_burst(provider, key, stream, native, workspace)
         report["background"] = check_background(provider, key, stream, project)
         report["compaction"] = check_compaction(provider, key, stream, fixture)
@@ -470,6 +599,7 @@ def main():
         fixture.sequence = 0
         fixture.seen = Counter()
         fixture.fail_compaction = {}
+        fixture.toolfail = {}
         configure(fixture.server_port)
         thread = threading.Thread(target=fixture.serve_forever, daemon=True)
         thread.start()
@@ -493,8 +623,7 @@ def main():
             projects = {}
             for provider in providers:
                 projects[provider["id"]] = check(provider, configs, fixture)
-            if os.getenv("EZ_NATIVE_SKIP_BROWSER") != "1":
-                browser(providers, projects)
+            browser(providers, projects)
         finally:
             fixture.shutdown()
             thread.join()

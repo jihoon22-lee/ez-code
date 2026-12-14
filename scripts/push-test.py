@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove browser push notifications end to end on both pinned Native binaries.
+"""Prove browser push notifications end to end on every pinned Native binary.
 
 scripts/push-mock-server.mjs stands in for the browsers' push services: it
 makes each device's keys, checks the VAPID token of every request (RFC 8292)
@@ -36,7 +36,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from instance import accepted, ISOLATED, ROOT, daemon_request, wait_until
+from instance import accepted, ISOLATED, ROOT, check_native_event_types, daemon_request, every_pin_registered, wait_until
 from instance import daemon_json as api
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -704,6 +704,7 @@ def check_provider(ctx, provider):
     check_push(ctx, new["A"][0], "failed", "ez-done-" + key, key, finished_body(key, "실패했습니다."))
     after = event_types(provider)
     sent = {name: after.get(name, {}).get("count", 0) - types.get(name, {}).get("count", 0) for name in ("session.execution.failed", "session.error")}
+    assert sent == {"session.execution.failed": 1, "session.error": 0}, (version, sent)
     print(
         f"{version}: a model request refused with HTTP 400 ends the run failed (Native sent session.execution.failed x{sent['session.execution.failed']}, "
         f"session.error x{sent['session.error']}) -> one failed push, tag ez-done-<key>",
@@ -755,9 +756,18 @@ def check_filters(ctx):
     )
 
 
+# Whether a pinned version lists a pending permission request again after it
+# is restarted with the Daemon. None does: each keeps them in memory only, so
+# there is no request a restart could push twice. A version that keeps them
+# fails here, and then the check below has requests to look at.
+KEPT_OVER_A_RESTART = {"2.2.5": False, "2.4.3": False, "2.5.1": False}
+
+
 def check_restart(ctx):
     before = api("/api/push")
     mark = ctx.devices.mark()
+    # The Daemon's event counts start again with it.
+    check_native_event_types("push, before the Daemon restart")
     subprocess.run([SCRIPTS / "dev", "stop-all"], check=True)
     subprocess.run([SCRIPTS / "dev", "start"], check=True)
     wait_until(attention_test.providers_ready, timeout=90, message="The Providers were not ready after the Daemon restart")
@@ -765,22 +775,30 @@ def check_restart(ctx):
     # restarted with it: a Native that keeps pending requests lists the same
     # ones again (and they must not be pushed again); one that keeps them in
     # memory only has lost them, and there is nothing left to push.
+    def back(held):
+        items = api("/api/attention?" + urlencode({"session": held["key"]}))["items"]
+        return next((item for item in items if item["id"] == held["item"]["id"]), None)
+
+    # A version that keeps them lists them within a minute; all are watched at once.
+    found = {}
+    deadline = time.monotonic() + 60
+    while len(found) < len(ctx.pending) and time.monotonic() < deadline:
+        for index, held in enumerate(ctx.pending):
+            if index not in found and (item := back(held)):
+                found[index] = item
+        time.sleep(0.5)
     listed_again, lost = [], []
-    for held in ctx.pending:
-        version = held["provider"]["version"]
-
-        def back(held=held):
-            items = api("/api/attention?" + urlencode({"session": held["key"]}))["items"]
-            return next((item for item in items if item["id"] == held["item"]["id"]), None)
-
-        try:
-            held["item"] = wait_until(back, timeout=60, message="")
-            listed_again.append(version)
-        except AssertionError:
+    for index, held in enumerate(ctx.pending):
+        if index in found:
+            held["item"] = found[index]
+            listed_again.append(held["provider"]["version"])
+        else:
             held["lost"] = True
-            lost.append(version)
-    for version in lost:
-        print(f"{version}: NOTE the pending permission request was not listed again after the restart (Native restarted with the Daemon and did not keep it)", flush=True)
+            lost.append(held["provider"]["version"])
+    kept = {held["provider"]["version"]: held["provider"]["version"] in listed_again for held in ctx.pending}
+    assert kept == {version: KEPT_OVER_A_RESTART[version] for version in kept}, kept
+    print(f"pending permission requests after the restart: listed again on {listed_again or 'none'}, lost on {lost or 'none'}, "
+          "as each version did before", flush=True)
     after = api("/api/push")
     assert (after["publicKey"], after["contact"]) == (before["publicKey"], before["contact"]), (before, after)
 
@@ -983,9 +1001,8 @@ def check_privacy(ctx):
 
 
 def clean_up(ctx):
-    """No device and, as far as Native lets it, no pending request are left
-    for the browser step. Answering after the restart is not a check of its
-    own: what goes wrong there is only noted."""
+    """No device and no pending request are left for the browser step, which
+    starts from none."""
     for device in ctx.devices.all.values():
         if device["id"] in registered():
             code, data = daemon_request(device_path(device), method="DELETE")
@@ -999,19 +1016,13 @@ def clean_up(ctx):
         action = "reject" if "reject" in item["decisions"] else item["decisions"][-1]
         path = session_path(held["key"]) + f"/attention/{quote(item['kind'], safe='')}/{quote(item['id'], safe='')}"
         code, data = daemon_request(path, {"epoch": item["epoch"], "version": item["version"], "action": action})
-        if code != 204:
-            print(f"NOTE answering the pending request of {held['provider']['version']} gave HTTP {code}: {data[:200]!r}", flush=True)
-    for what, done in (
-        ("a permission request was still pending", lambda: not api("/api/attention")["items"]),
-        (
-            "a session whose request was answered was still running",
-            lambda: all((session_row(held["key"]) or {}).get("status") not in ("running", "busy", "retry") for held in ctx.pending),
-        ),
-    ):
-        try:
-            wait_until(done, timeout=60, message="")
-        except AssertionError:
-            print(f"NOTE {what} when the check ended", flush=True)
+        assert code == 204, (held["provider"]["version"], code, data[:200])
+    wait_until(lambda: not api("/api/attention")["items"], timeout=60, message="a permission request was still pending")
+    wait_until(
+        lambda: all((session_row(held["key"]) or {}).get("status") not in ("running", "busy", "retry") for held in ctx.pending),
+        timeout=60,
+        message="a session whose request was answered was still running",
+    )
     print("clean up: every device removed and the pending requests answered; push.json and its key stay (no API removes them)", flush=True)
 
 
@@ -1019,7 +1030,7 @@ def run(mock, fixture):
     features = api("/ipc")["features"]
     assert "push-v1" in features, features
     providers = sorted(api("/api/state")["providers"], key=lambda p: tuple(int(part) for part in p["version"].split(".")))
-    assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], [p["version"] for p in providers]
+    assert [p["version"] for p in providers] == [row["version"] for row in every_pin_registered()], [p["version"] for p in providers]
     ctx = SimpleNamespace(
         mock=mock,
         fixture=fixture,
@@ -1076,7 +1087,7 @@ def main():
                 mock.stop()
             fixture.shutdown()
             thread.join()
-    print("Push notifications reached both pinned providers.", flush=True)
+    print("Push notifications reached every pinned provider.", flush=True)
 
 
 if __name__ == "__main__":

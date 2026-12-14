@@ -5,14 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -187,23 +191,146 @@ func writeDurable(path string, data []byte) error {
 
 // started writes down a Native process that has just been started and
 // returns its start time, which reaped needs to cross out this entry and no
-// other. "" when nothing was written down.
-func (r *nativeRecords) started(provider, profile string, pid int) string {
+// other. "" when nothing was written down. A process that could not be
+// written down must not be let through its gate.
+func (r *nativeRecords) started(provider, profile string, pid int) (string, error) {
 	if r == nil {
-		return ""
+		return "", nil
 	}
 	_, start, ok := procStat(pid)
 	if !ok {
 		// Gone already; there is nothing to find later.
-		return ""
+		return "", nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.list = append(r.list, nativeProcess{Provider: provider, Profile: profile, PID: pid, Start: start})
 	if err := r.save(); err != nil {
-		log.Printf("could not record the Native process %d of %s; it would not be ended after a Daemon crash: %v", pid, provider, err)
+		r.list = r.list[:len(r.list)-1]
+		return "", fmt.Errorf("could not record the Native process: %w", err)
 	}
-	return start
+	return start, nil
+}
+
+// A Native process starts as a gate: the Daemon's own executable, with the
+// server's environment, directory and process group, that becomes the
+// server only once the Daemon has written the process down. A server
+// started directly would run unrecorded until then, and a Daemon killed in
+// between would leave it to nobody: Pdeathsig only asks it to end, and
+// whatever it started is not told at all. A Daemon killed before it lets
+// the gate through closes the go-ahead pipe, and the gate ends without
+// starting anything; one killed after has written the process down, and the
+// next Daemon ends it.
+const nativeGateArg = "native-gate"
+
+// nativeGateExecutable is the Daemon's own executable, whatever has become
+// of the path it was started from.
+const nativeGateExecutable = "/proc/self/exe"
+
+// The gate's descriptors: the go-ahead it waits for, and where it reports a
+// server it could not execute. A successful exec closes the second.
+const (
+	nativeGateAheadFD  = 3
+	nativeGateStatusFD = 4
+)
+
+// nativeGateExecWait bounds the wait for the gate to execute the server; a
+// gate that takes longer is left to the readiness wait.
+const nativeGateExecWait = 10 * time.Second
+
+// RunNativeGate is the gate of a Native process (see nativeGateArg). Its
+// arguments are the server's path and its command line. It returns only
+// when it does not become the server.
+func RunNativeGate(command []string) int {
+	if len(command) < 2 {
+		return 125
+	}
+	unix.CloseOnExec(nativeGateStatusFD)
+	ahead := os.NewFile(nativeGateAheadFD, "native gate")
+	var mark [1]byte
+	n, _ := io.ReadFull(ahead, mark[:])
+	ahead.Close()
+	if n != 1 {
+		// The Daemon ended, or did not let it through.
+		return 125
+	}
+	err := syscall.Exec(command[0], command[1:], os.Environ())
+	errno, ok := err.(syscall.Errno)
+	if !ok || errno == 0 {
+		errno = syscall.EINVAL
+	}
+	status := os.NewFile(nativeGateStatusFD, "native gate status")
+	_, _ = status.WriteString(strconv.Itoa(int(errno)))
+	return 127
+}
+
+// nativeGate is the Daemon's side of a gate's two pipes.
+type nativeGate struct {
+	ahead, status *os.File
+	// The gate's ends, closed here once it has them.
+	theirs []*os.File
+}
+
+func newNativeGate(cmd *exec.Cmd) (*nativeGate, error) {
+	aheadRead, ahead, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	status, statusWrite, err := os.Pipe()
+	if err != nil {
+		aheadRead.Close()
+		ahead.Close()
+		return nil, err
+	}
+	cmd.ExtraFiles = []*os.File{aheadRead, statusWrite}
+	return &nativeGate{ahead: ahead, status: status, theirs: []*os.File{aheadRead, statusWrite}}, nil
+}
+
+// started leaves the gate's ends to the gate, so that the status pipe closes
+// when the gate executes the server or ends.
+func (g *nativeGate) started() {
+	for _, f := range g.theirs {
+		f.Close()
+	}
+}
+
+// open lets the gate through and returns why the server could not be
+// executed, as starting it directly would have.
+func (g *nativeGate) open(server string) error {
+	if _, err := g.ahead.Write([]byte{1}); err != nil {
+		// The gate is gone; the wait for the process tells.
+		return nil
+	}
+	g.ahead.Close()
+	_ = g.status.SetReadDeadline(time.Now().Add(nativeGateExecWait))
+	raw, _ := io.ReadAll(io.LimitReader(g.status, 16))
+	if len(raw) == 0 {
+		return nil
+	}
+	errno, err := strconv.Atoi(string(raw))
+	if err != nil || errno <= 0 {
+		return errors.New("the Native server could not be executed")
+	}
+	return &os.PathError{Op: "fork/exec", Path: server, Err: syscall.Errno(errno)}
+}
+
+// close drops what is left of the Daemon's side. A gate not let through by
+// then finds its go-ahead pipe closed and ends.
+func (g *nativeGate) close() {
+	for _, f := range append(g.theirs, g.ahead, g.status) {
+		f.Close()
+	}
+}
+
+// nativeStartStep, when set, is called at each step of a Native start that
+// a Daemon can be killed between, with the process's PID (a variable for
+// tests).
+var nativeStartStep func(step string, pid int)
+
+func nativeStep(step string, pid int) {
+	if nativeStartStep != nil {
+		nativeStartStep(step, pid)
+	}
 }
 
 // reaped crosses out a process group whose leader was reaped after the whole

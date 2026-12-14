@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { openPrivateBrowser } from "./private-browser";
+import { openPrivateBrowser, registeredProviders } from "./private-browser";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AttentionItem, Provider } from "../src/lib/types";
 
-test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만 처리한다", async ({ page }) => {
+test("모든 고정 Native 버전의 승인과 질문을 해당 세션에서 한 번만 처리한다", async ({ page }) => {
   test.skip(process.env.EZ_CODE_TEST_ATTENTION !== "1", "Run scripts/test-stack attention");
   test.setTimeout(120_000);
   const shots = process.env.EZ_PHASE3_SHOTS;
@@ -12,7 +12,7 @@ test("양쪽 Native 버전의 승인과 질문을 해당 세션에서 한 번만
   const { root, base, post, headers } = await openPrivateBrowser(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { providers }: { providers: Provider[] } = await (await page.request.get(base + "/api/state")).json();
-  expect(providers).toHaveLength(2);
+  expect(providers).toHaveLength(registeredProviders(root));
   const observed = (protocol: string, scenario: string) => readFileSync(join(root, "attention-model.ndjson"), "utf8").split("\n")
     .filter(Boolean).map(s => JSON.parse(s)).filter(row => row.protocol === protocol && row.scenario === scenario &&
       row.observation === "tool-result" && row.read).length;

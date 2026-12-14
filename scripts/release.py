@@ -126,6 +126,15 @@ class Interrupted(BaseException):
 # one that was just started is given to answer at all.
 READY_WAIT = 65
 ANSWER_WAIT = 20
+# A Provider the Daemon starts again by itself, after a start that failed or
+# an unexpected end, shows as "restarting" until an attempt works or the
+# Daemon gives up on it. Its attempts follow each other 1 to 16 s apart, and
+# one can take over a minute, so while a Provider is restarting the wait goes
+# on, READY_WAIT past the last time it was seen so, but no longer in all than
+# the ten minutes within which the Daemon gives up. RETRY_LOOK is how often
+# the Providers are looked at meanwhile.
+RETRY_WAIT = 600
+RETRY_LOOK = 2
 
 _shield = 0
 _noted = []
@@ -816,32 +825,68 @@ def update_ready():
     return True
 
 
+def provider_states():
+    """The Providers as the Daemon describes them; [] when it does not say."""
+    try:
+        providers = daemon_json("/api/state", timeout=4)["providers"]
+        return [p for p in providers if isinstance(p, dict) and p.get("id")]
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return []
+
+
 def provider_reasons():
     """What each Provider that is not running says about itself.
 
     The reason a Provider gives ends with the last line of its own log. A
-    Provider whose first start fails is not started again by itself, and a
-    Daemon that is not accepted is ended next, so this is the only moment
-    the reason can be read. "" when the Daemon does not say.
+    Daemon that is not accepted is ended next, and a Daemon of a release
+    before v0.9.1 does not start a Provider whose first start failed again,
+    so this can be the only moment the reason can be read. "" when the Daemon
+    does not say.
     """
-    try:
-        providers = daemon_json("/api/state", timeout=4)["providers"]
-        return "; ".join(
-            f"{p.get('name') or p['id']}: {p.get('lifecycle')}" + (f" ({p['error']})" if p.get("error") else "")
-            for p in providers
-            if p.get("lifecycle") != "running"
-        )
-    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
-        return ""
+    return "; ".join(
+        f"{p.get('name') or p['id']}: {p.get('lifecycle')}" + (f" ({p['error']})" if p.get("error") else "")
+        for p in provider_states()
+        if p.get("lifecycle") != "running"
+    )
 
 
 def wait_ready(message):
-    """Wait until the Daemon could be updated, or say what its Providers gave as the reason."""
-    try:
-        wait(update_ready, READY_WAIT, message)
-    except RuntimeError as error:
-        reasons = provider_reasons()
-        raise RuntimeError(f"{error}. Providers: {reasons}" if reasons else str(error)) from None
+    """Wait until the Daemon could be updated, or say what its Providers gave as the reason.
+
+    While the Daemon starts a Provider again by itself, the wait goes on (see
+    RETRY_WAIT) and says once for each reason why the Provider is being
+    started again: the Daemon drops the reason as soon as an attempt works,
+    and a switch that then succeeds would leave no trace of it.
+    """
+    began = time.monotonic()
+    deadline = began + READY_WAIT
+    looked = None
+    told = set()
+    last = None
+    while True:
+        try:
+            if update_ready():
+                return True
+        except (OSError, RuntimeError) as error:
+            last = str(error)
+        now = time.monotonic()
+        if looked is None or now - looked >= RETRY_LOOK:
+            looked = now
+            restarting = [p for p in provider_states() if p.get("lifecycle") == "restarting"]
+            for p in restarting:
+                said = (p["id"], p.get("error") or "")
+                if said not in told:
+                    told.add(said)
+                    reason = f": {p['error']}" if p.get("error") else ""
+                    print(f"{p.get('name') or p['id']} is being started again by the Daemon{reason}", flush=True)
+            if restarting:
+                deadline = min(began + RETRY_WAIT, max(deadline, now + READY_WAIT))
+        if now >= deadline:
+            break
+        time.sleep(0.2)
+    error = message + (f": {last}" if last else "")
+    reasons = provider_reasons()
+    raise RuntimeError(f"{error}. Providers: {reasons}" if reasons else error)
 
 
 @contextlib.contextmanager

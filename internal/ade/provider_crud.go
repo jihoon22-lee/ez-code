@@ -529,6 +529,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		}
 		s.emit("", "providers", s.providerViews())
 		s.mu.Unlock()
+		s.eventCounts.forget(id)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	s.providerConfigRoutes(mux)

@@ -55,8 +55,9 @@ def wait_update_ready(timeout=60, message="The Daemon never became ready for an 
 
     When it never does, say what held it back: the blockers it names and each
     Provider's state with the reason it gives, which ends with the last line
-    of the Provider's own log. (A Provider whose first start fails is not
-    started again by itself, so the reason is all there is to go by.)
+    of the Provider's own log. (A Provider whose start failed is started
+    again by the Daemon a few times and is then left failed with its reason,
+    which is all there is to go by.)
     """
     try:
         return wait_until(lambda: daemon_json("/ipc/update-readiness")["ready"], timeout=timeout)
@@ -98,26 +99,44 @@ SCHEMA_SUMMARIES = Path(__file__).resolve().parents[1] / "internal/ade/testdata"
 
 
 def check_native_event_types(label):
-    """Read what each running Provider sent since the Daemon started.
+    """Read what each Provider sent since the Daemon started.
 
-    Needs the test model control (the counts are kept only then). Fails on a
-    retired event name and prints, without failing, any other type its
-    pinned schema summary does not declare. Returns {provider: {type: count}}.
+    Needs the test model control (the samples with their content are kept
+    only then). Every Provider is read, running or not; one that is running
+    has sent at least its stream's first event. Fails on a retired event
+    name and prints, without failing, any other type its pinned schema
+    summary does not declare. The Daemon's own counts (GET /api/diagnostics,
+    nativeEvents) are read after the samples and must have counted every
+    sampled event of each type; the types they call unknown are printed.
+    Returns {provider: {type: count}}.
     """
     seen = {}
     for provider in daemon_json("/api/state")["providers"]:
-        if provider.get("lifecycle") != "running":
-            continue
         query = "/ipc/test-model/native-event-samples?provider=" + provider["id"]
-        types = {name: item["count"] for name, item in (daemon_json(query)["types"] or {}).items()}
+
+        def read(query=query):
+            return {name: item["count"] for name, item in (daemon_json(query)["types"] or {}).items()}
+
+        types = read()
+        if provider.get("lifecycle") == "running" and not types:
+            # A stream that has only just connected sends its first event next.
+            types = wait_until(read, timeout=10, message=f"{label}: {provider['id']} is running and sent no event")
         seen[provider["id"]] = types
         retired = sorted(set(types) & RETIRED_EVENTS)
         assert not retired, f"{label}: {provider['id']} ({provider['version']}) sent retired events {retired}"
         summary = SCHEMA_SUMMARIES / f"native-schema-v{provider['version']}.json"
         extra = sorted(set(types) - set(json.loads(summary.read_text())["events"])) if summary.exists() else ["(no summary)"]
+        native = daemon_json("/api/diagnostics")["nativeEvents"]
+        (counts,) = [row for row in native["providers"] if row["provider"] == provider["id"]]
+        counted = {item["type"]: item for item in counts["types"]}
+        behind = sorted(name for name, count in types.items() if counted.get(name, {}).get("count", 0) < count)
+        assert not behind, f"{label}: {provider['id']} ({provider['version']}) counted fewer events than were sampled of {behind}"
+        unknown = sorted(name for name, item in counted.items() if item["handling"] == "unknown")
         print(
             f"{label}: {provider['id']} ({provider['version']}) sent {sum(types.values())} events of {len(types)} types, "
-            f"none retired; outside its schema summary: {', '.join(extra) or 'none'}",
+            f"none retired; outside its schema summary: {', '.join(extra) or 'none'}; "
+            f"the Daemon counted {counts['total']} ({counts['untyped']} untyped, {counts['unparsable']} unparsable) "
+            f"and knows every type but: {', '.join(unknown) or 'none'}",
             flush=True,
         )
     return seen
@@ -138,17 +157,78 @@ def demo_project():
     return daemon_json("/api/projects", accepted({"directory": str(directory)}))
 
 
+def registry_row(row):
+    """A row of providers.json with lower-case keys ("id", "version").
+
+    setup-dev-providers.py writes lower-case keys; a Daemon that saved the
+    registry since wrote its own ("ID", "Version"). The Daemon reads either.
+    """
+    return {"id" if key == "ID" else key[:1].lower() + key[1:]: value for key, value in row.items()}
+
+
 def registered_providers():
     """The Providers this instance registered (providers.json), oldest version first.
 
     Suites compare /api/state with this rather than with a fixed list, so a
     preset with more pinned versions is checked on every one of them.
     """
-    # setup-dev-providers.py writes lower-case keys; a Daemon that saved the
-    # registry since wrote its own ("ID", "Version"). The Daemon reads either.
-    rows = [{"id" if key == "ID" else key[:1].lower() + key[1:]: value for key, value in row.items()}
-            for row in json.loads((ROOT / "providers.json").read_text())]
+    rows = [registry_row(row) for row in json.loads((ROOT / "providers.json").read_text())]
     return sorted(rows, key=lambda row: tuple(int(part) for part in row["version"].split(".")))
+
+
+def every_pin_registered():
+    """The registered Providers, which have to be one per pinned version (oldest first).
+
+    The suites that test-stack runs on the triple-v2 preset start with this,
+    so a newly pinned version (internal/ade/native_releases.json) fails them
+    until they run on it too.
+    """
+    from provider_registry import RELEASES
+
+    rows = registered_providers()
+    pinned = sorted(RELEASES, key=lambda version: tuple(int(part) for part in version.split(".")))
+    assert [row["version"] for row in rows] == pinned, (
+        f"This suite runs on every pinned version {pinned}; the instance registered {[row['version'] for row in rows]}"
+    )
+    return rows
+
+
+def native_serves():
+    """The Native serve processes running on this instance's Provider profiles.
+
+    A process counts when its arguments name serve (not --help) and its
+    environment puts XDG_RUNTIME_DIR in the profile of a Provider this root
+    registered, as the Daemon starts them; other instances on the machine are
+    left out. Returns {provider id: sorted PIDs}.
+    """
+    marks = {os.fsencode(f"XDG_RUNTIME_DIR={row['profile']}/runtime"): row["id"] for row in registered_providers()}
+    found = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = (entry / "cmdline").read_bytes().split(b"\0")
+            environment = (entry / "environ").read_bytes().split(b"\0")
+            state = (entry / "stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            continue
+        if state in "ZX" or b"serve" not in args or b"--help" in args:
+            continue
+        ident = next((marks[item] for item in environment if item in marks), None)
+        if ident:
+            found.setdefault(ident, []).append(int(entry.name))
+    return {ident: sorted(pids) for ident, pids in found.items()}
+
+
+def one_serve_per_provider(label):
+    """Exactly one Native serve per running Provider: the one the Daemon reports.
+
+    Fails with what was found otherwise. Returns {provider id: PID}.
+    """
+    expected = {p["id"]: [p["pid"]] for p in daemon_json("/api/state")["providers"] if p.get("lifecycle") == "running"}
+    found = native_serves()
+    assert expected and found == expected, f"{label}: Native serve processes {found}, the Daemon runs {expected}"
+    return {ident: pids[0] for ident, pids in found.items()}
 
 
 def supervisor_report(after=0.0):
