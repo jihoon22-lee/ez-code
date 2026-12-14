@@ -58,6 +58,9 @@ var keptSessionTables = map[string]string{
 	// itself off with the reason on its next run, where the user sees it and
 	// deletes or retargets it (see scheduler.target).
 	"prompt_schedules": "user setting, turned off with a reason",
+	// A Workspace's or a Project's panel outlives the session that wrote it:
+	// it shows the writer as gone, and its buttons are refused (410).
+	"scoped_surfaces": "belongs to its Workspace or Project",
 }
 
 func namedPurgeArgs(row Session, binding string) []any {
