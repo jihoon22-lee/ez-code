@@ -658,6 +658,13 @@ func (r *projectRegistry) clone(ctx context.Context, input string, authenticated
 	defer os.RemoveAll(stage)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	// No repository's configuration reaches the clone, so it has no URL
+	// rewrite, http.* or proxy setting to refuse (see remoteConfigRefusal):
+	// stage is a directory made for it just now and holds only what the
+	// clone writes, Git does not read the configuration of the directory a
+	// clone is started in, and the user's files are left out
+	// (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1). Its settings are
+	// the options given here.
 	args := []string{"-c", "core.hooksPath=/dev/null", "-c", "credential.helper="}
 	if authenticated {
 		if _, err := exec.LookPath("gh"); err != nil {

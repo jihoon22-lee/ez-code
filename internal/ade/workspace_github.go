@@ -57,7 +57,9 @@ func workspaceRepository(ctx context.Context, ws Workspace) (string, error) {
 // repository. gh starts git for its fetch, checkout and push, and that git
 // would honour hooks, core.sshCommand and credential helpers written into
 // the repository's config. The overrides reach it through the environment,
-// as they do for Pull and Push (see repositoryConfigOverrides).
+// as they do for Pull and Push (see repositoryConfigOverrides), and a
+// setting that refuses those refuses the gh command too: the error is then
+// the gitRemoteRefusal.
 func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
 	cmd, err := hostGitHubCommand(ctx, args...)
 	if err != nil {
@@ -69,6 +71,9 @@ func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*e
 		git = "/usr/bin/git"
 	}
 	overrides, err := repositoryConfigOverrides(ctx, git, dir, cmd.Env)
+	if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
+		return nil, refusal
+	}
 	if err != nil {
 		return nil, errors.New("Git 설정을 확인할 수 없어 GitHub CLI를 실행하지 않았습니다.")
 	}
@@ -76,6 +81,16 @@ func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*e
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh")
 	cmd.Env = append(cmd.Env, overrides...)
 	return cmd, nil
+}
+
+// githubCommandStatus is the status of a request whose gh command was not
+// started: a setting of the repository that refuses it is for the user to
+// resolve, anything else is the host's.
+func githubCommandStatus(err error) int {
+	if errors.As(err, new(gitRemoteRefusal)) {
+		return http.StatusConflict
+	}
+	return http.StatusBadGateway
 }
 
 type githubRecord struct {
@@ -288,7 +303,7 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		}
 		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, "pr", "checkout", strconv.Itoa(in.Number))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			http.Error(w, err.Error(), githubCommandStatus(err))
 			return
 		}
 		out, err := cmd.CombinedOutput()
@@ -341,7 +356,7 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		}
 		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, args...)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			http.Error(w, err.Error(), githubCommandStatus(err))
 			return
 		}
 		out, err := cmd.CombinedOutput()

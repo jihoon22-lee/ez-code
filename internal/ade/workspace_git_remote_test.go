@@ -2,12 +2,15 @@ package ade
 
 import (
 	"encoding/base64"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -344,6 +347,284 @@ func TestGitHubCLICommandsIgnoreRepositoryPrograms(t *testing.T) {
 		if !strings.Contains(string(env), want) {
 			t.Fatalf("gh ran without %s", want)
 		}
+	}
+}
+
+// The decision behind the refusals, by scope and spelling as Git lists them:
+// the repository's own files and the worktree's refuse, the user's do not.
+func TestRemoteConfigRefusalNamesTheRepositorysConnectionSettings(t *testing.T) {
+	refused := []string{
+		"url.ssh://example.com/x.insteadof", "url.git@example.com:.pushinsteadof", "url.a.b.c.insteadof",
+		"http.proxy", "http.proxyauthmethod", "http.proxysslcert", "http.sslverify", "http.sslcainfo", "http.sslcert",
+		"http.sslkey", "http.extraheader", "http.cookiefile", "http.savecookies", "http.curloptresolve", "http.emptyauth",
+		"http.proactiveauth", "http.followredirects", "http.delegation", "http.useragent", "http.settingofalatergit",
+		"http.https://example.com/.sslverify", "http.https://example.com.proxy", "http.https://user@example.com/x.extraheader",
+		"remote.origin.proxy", "remote.my.mirror.proxyauthmethod",
+	}
+	allowed := []string{
+		"http.postbuffer", "http.lowspeedlimit", "http.lowspeedtime", "http.version", "http.maxretries",
+		"http.https://example.com/.postbuffer", "http.https://example.com.keepaliveidle",
+		"remote.origin.url", "remote.origin.pushurl", "remote.origin.fetch", "remote.pushdefault", "remote.proxy",
+		"fetch.bundleuri", "fetch.prune", "core.sshcommand", "credential.helper", "urls.x", "httpx.proxy", "branch.main.remote",
+	}
+	entry := func(scope, key string) []gitConfigEntry {
+		return []gitConfigEntry{{scope: scope, key: key, value: "x"}}
+	}
+	for _, key := range refused {
+		for _, scope := range []string{"local", "worktree", "command"} {
+			if reason := remoteConfigRefusal(entry(scope, key)); !strings.Contains(reason, "("+key+")") || !strings.Contains(reason, "터미널") {
+				t.Errorf("%s in the %s scope: refusal %q", key, scope, reason)
+			}
+		}
+		for _, scope := range []string{"global", "system"} {
+			if reason := remoteConfigRefusal(entry(scope, key)); reason != "" {
+				t.Errorf("the user's own %s (%s) is refused: %q", key, scope, reason)
+			}
+		}
+	}
+	for _, key := range allowed {
+		if reason := remoteConfigRefusal(entry("local", key)); reason != "" {
+			t.Errorf("%s in the repository is refused: %q", key, reason)
+		}
+	}
+}
+
+// markConnections makes the user's ssh program leave the mark "connected"
+// each time a command reaches the remote.
+func (f remoteFixture) markConnections(t *testing.T) {
+	t.Helper()
+	ssh := writeScript(t, filepath.Join(f.home, "bin", "ssh-mark"), ": > "+f.mark("connected")+"\n"+localSSH)
+	f.global(t, "[core]\n\tsshCommand = "+ssh+"\n")
+}
+
+// remoteConnectionSettings change where a network command connects, what it
+// trusts or what it sends: one setting of each kind, with a value of its form.
+var remoteConnectionSettings = [][2]string{
+	{"url.ssh://localhost/elsewhere.git.insteadOf", "ssh://localhost/"},
+	{"url.ssh://localhost/elsewhere.git.pushInsteadOf", "ssh://localhost/"},
+	{"http.proxy", "http://127.0.0.1:9"},
+	{"http.proxyAuthMethod", "basic"},
+	{"http.proxySSLCert", "/nonexistent/proxy.pem"},
+	{"http.sslVerify", "false"},
+	{"http.sslCAInfo", "/nonexistent/ca.pem"},
+	{"http.sslCAPath", "/nonexistent"},
+	{"http.sslCert", "/nonexistent/cert.pem"},
+	{"http.sslKey", "/nonexistent/key.pem"},
+	{"http.sslBackend", "openssl"},
+	{"http.pinnedPubkey", "sha256//AAAA"},
+	{"http.extraHeader", "X-Fixture: 1"},
+	{"http.cookieFile", "/nonexistent/cookies"},
+	{"http.saveCookies", "true"},
+	{"http.curloptResolve", "localhost:443:127.0.0.1"},
+	{"http.emptyAuth", "true"},
+	{"http.proactiveAuth", "basic"},
+	{"http.followRedirects", "true"},
+	{"http.delegation", "always"},
+	{"http.userAgent", "fixture"},
+	{"http.https://localhost/.sslVerify", "false"},
+	{"http.https://localhost/.proxy", "http://127.0.0.1:9"},
+	// A setting of a later Git, which nobody has looked at yet.
+	{"http.settingOfALaterGit", "x"},
+	{"remote.origin.proxy", "http://127.0.0.1:9"},
+	{"remote.origin.proxyAuthMethod", "basic"},
+}
+
+// A setting of the repository's own files that changes where a fetch, pull
+// or push connects, what it trusts or what it sends refuses the command
+// before it connects, whether the repository's config file holds it or a
+// file that one includes.
+func TestRemoteCommandsAreRefusedWhereTheRepositoryChangesTheConnection(t *testing.T) {
+	f := newRemoteFixture(t)
+	f.markConnections(t)
+	// The harness sees a connection: without such a setting there is one.
+	if w := f.remote(t, "fetch"); w.Code != http.StatusOK || !slices.Contains(f.marked(t), "connected") {
+		t.Fatalf("fetch = %d %s, marks %v", w.Code, w.Body, f.marked(t))
+	}
+	if err := os.Remove(f.mark("connected")); err != nil {
+		t.Fatal(err)
+	}
+	makeGitFile(t, f.work, "code.txt", "local\n")
+	fixtureGit(t, f.work, "commit", "-qam", "local")
+	before := fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main")
+	included := filepath.Join(t.TempDir(), "included")
+	for _, setting := range remoteConnectionSettings {
+		key := setting[0]
+		for _, place := range []string{"config", "include"} {
+			if place == "config" {
+				fixtureGit(t, f.work, "config", key, setting[1])
+			} else {
+				fixtureGit(t, f.work, "config", "--file", included, key, setting[1])
+				fixtureGit(t, f.work, "config", "include.path", included)
+			}
+			for _, action := range []string{"fetch", "pull", "push"} {
+				w := f.remote(t, action)
+				if w.Code != http.StatusConflict || !strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(key)) || !strings.Contains(w.Body.String(), "터미널") {
+					t.Errorf("%s with %s in the repository's %s = %d %s", action, key, place, w.Code, w.Body)
+				}
+			}
+			if place == "config" {
+				fixtureGit(t, f.work, "config", "--unset-all", key)
+			} else {
+				fixtureGit(t, f.work, "config", "--unset-all", "include.path")
+				if err := os.Remove(included); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if got := f.marked(t); len(got) != 0 {
+		t.Fatalf("a refused command reached the remote: %v", got)
+	}
+	if after := fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main"); after != before {
+		t.Fatal("a refused push reached the remote")
+	}
+
+	// Settings that only tune a transfer stay with the repository.
+	fixtureGit(t, f.work, "config", "http.postBuffer", "524288000")
+	fixtureGit(t, f.work, "config", "http.https://localhost/.lowSpeedTime", "30")
+	fixtureGit(t, f.work, "config", "http.version", "HTTP/1.1")
+	for _, action := range []string{"fetch", "pull", "push"} {
+		if w := f.remote(t, action); w.Code != http.StatusOK {
+			t.Fatalf("%s with transfer tuning = %d %s", action, w.Code, w.Body)
+		}
+	}
+	if local, remote := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"), fixtureGitOutput(t, f.bare, "rev-parse", "refs/heads/main"); local != remote {
+		t.Fatalf("push did not arrive: %s != %s", local, remote)
+	}
+}
+
+// The same kinds of settings in the user's own configuration are the user's
+// choice: the commands run with them, and the user's rewrite is followed.
+func TestRemoteCommandsUseTheUsersOwnConnectionSettings(t *testing.T) {
+	f := newRemoteFixture(t)
+	want := f.upstreamCommit(t, "two\n")
+	f.markConnections(t)
+	pushed := filepath.Join(t.TempDir(), "pushed.git")
+	fixtureGit(t, f.work, "init", "-q", "--bare", "-b", "main", "--template=", pushed)
+	f.global(t, "[url \"ssh://localhost"+f.bare+"\"]\n\tinsteadOf = fixture-remote:\n"+
+		"[url \"ssh://localhost"+pushed+"\"]\n\tpushInsteadOf = fixture-remote:\n"+
+		"[http]\n\tproxy = http://127.0.0.1:9\n\tsslVerify = false\n\textraHeader = X-Fixture: 1\n"+
+		"[http \"https://localhost/\"]\n\tsslVerify = false\n"+
+		"[remote \"origin\"]\n\tproxy = http://127.0.0.1:9\n")
+	fixtureGit(t, f.work, "remote", "set-url", "origin", "fixture-remote:")
+	for _, action := range []string{"fetch", "pull"} {
+		if w := f.remote(t, action); w.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", action, w.Code, w.Body)
+		}
+	}
+	if got := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("pull through the user's rewrite did not arrive: %s != %s", got, want)
+	}
+	makeGitFile(t, f.work, "code.txt", "three\n")
+	fixtureGit(t, f.work, "commit", "-qam", "three")
+	if w := f.remote(t, "push"); w.Code != http.StatusOK {
+		t.Fatalf("push = %d %s", w.Code, w.Body)
+	}
+	if local, remote := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"), fixtureGitOutput(t, pushed, "rev-parse", "refs/heads/main"); local != remote {
+		t.Fatalf("push through the user's push rewrite did not arrive: %s != %s", local, remote)
+	}
+	if !slices.Contains(f.marked(t), "connected") {
+		t.Fatal("the commands did not reach the remote")
+	}
+}
+
+// A fetch downloads bundles from fetch.bundleURI before it asks the remote.
+// The repository's address is not asked, and the fetch arrives all the same:
+// the setting is the user's, or none.
+func TestFetchDownloadsNoBundleFromWhereTheRepositorySays(t *testing.T) {
+	f := newRemoteFixture(t)
+	want := f.upstreamCommit(t, "two\n")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var asked atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			asked.Add(1)
+			conn.Close()
+		}
+	}()
+	fixtureGit(t, f.work, "config", "fetch.bundleURI", "https://"+listener.Addr().String()+"/bundle")
+	for _, action := range []string{"fetch", "pull"} {
+		if w := f.remote(t, action); w.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", action, w.Code, w.Body)
+		}
+	}
+	if got := fixtureGitOutput(t, f.work, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("pull did not arrive: %s != %s", got, want)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("the repository's bundle address was asked %d times", n)
+	}
+	f.global(t, "[fetch]\n\tbundleURI = https://bundles.invalid/mine\n")
+	env, err := remoteGitEnv(t.Context(), f.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pairs := overridePairs(env); !slices.Contains(pairs, "fetch.bundleURI=https://bundles.invalid/mine") {
+		t.Fatalf("the user's bundle address is not the one a fetch is given:\n%s", strings.Join(pairs, "\n"))
+	}
+}
+
+// overridePairs returns the "key=value" overrides env carries in
+// GIT_CONFIG_COUNT, in their order.
+func overridePairs(env []string) []string {
+	values := map[string]string{}
+	for _, entry := range env {
+		name, value, _ := strings.Cut(entry, "=")
+		values[name] = value
+	}
+	var pairs []string
+	for i := 0; ; i++ {
+		key, ok := values["GIT_CONFIG_KEY_"+itoa(i)]
+		if !ok {
+			return pairs
+		}
+		pairs = append(pairs, key+"="+values["GIT_CONFIG_VALUE_"+itoa(i)])
+	}
+}
+
+// gh starts git for its fetch and push. A setting that refuses Pull and Push
+// refuses a checkout or a creation of a pull request before gh runs; the
+// user's own does not.
+func TestGitHubCLICommandsAreRefusedWhereTheRepositoryChangesTheConnection(t *testing.T) {
+	f := newRemoteFixture(t)
+	called := filepath.Join(f.home, "gh.called")
+	bin := filepath.Join(f.home, "fakebin")
+	writeScript(t, filepath.Join(bin, "gh"), ": > "+called+"\n")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	post := func(route string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/workspaces/ws-0/github/pulls/"+route, strings.NewReader(mustJSON(body))))
+		return w
+	}
+	for _, setting := range [][2]string{{"url.ssh://localhost/elsewhere.git.insteadOf", "ssh://localhost/"}, {"http.proxy", "http://127.0.0.1:9"}, {"remote.origin.proxy", "http://127.0.0.1:9"}} {
+		fixtureGit(t, f.work, "config", setting[0], setting[1])
+		for route, body := range map[string]any{"checkout": obj{"number": 7}, "create": obj{"title": "A change"}} {
+			if w := post(route, body); w.Code != http.StatusConflict || !strings.Contains(strings.ToLower(w.Body.String()), strings.ToLower(setting[0])) {
+				t.Errorf("%s with %s in the repository = %d %s", route, setting[0], w.Code, w.Body)
+			}
+		}
+		fixtureGit(t, f.work, "config", "--unset-all", setting[0])
+	}
+	if _, err := os.Stat(called); !os.IsNotExist(err) {
+		t.Fatalf("gh was started for a refused command: %v", err)
+	}
+	f.global(t, "[http]\n\tproxy = http://127.0.0.1:9\n")
+	for route, body := range map[string]any{"checkout": obj{"number": 7}, "create": obj{"title": "A change"}} {
+		if w := post(route, body); w.Code != http.StatusOK {
+			t.Fatalf("%s with the user's own proxy = %d %s", route, w.Code, w.Body)
+		}
+	}
+	if _, err := os.Stat(called); err != nil {
+		t.Fatalf("gh did not run with the user's own setting: %v", err)
 	}
 }
 

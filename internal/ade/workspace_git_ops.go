@@ -863,13 +863,16 @@ func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
 // through GIT_CONFIG_COUNT. They are read after the repository's file and
 // are inherited by every git a child (gh) starts.
 //
-// Not covered: settings that run no program here. The remote URL,
-// url.*.insteadOf and http.* (proxy, sslVerify, extraHeader) still decide
-// where a command connects and what it sends. Hooks are off for the user's
-// own hooks too, so a Git LFS pre-push hook does not upload objects from
-// here. A filter the user's own configuration defines still runs when a pull
-// checks files out; one that only the repository defines does not, and the
-// pull is refused when a path uses it (see gitWorkspace.blocked).
+// The repository's settings that decide where a command connects, what it
+// trusts and what it sends cannot be taken back that way, and the command is
+// refused instead (see remoteConfigRefusal). The remote's URL and push URL
+// still are the repository's: they say which remote it is, and transports
+// other than https and ssh are refused (GIT_ALLOW_PROTOCOL). Hooks are off
+// for the user's own hooks too, so a Git LFS pre-push hook does not upload
+// objects from here. A filter the user's own configuration defines still runs
+// when a pull checks files out; one that only the repository defines does
+// not, and the pull is refused when a path uses it (see
+// gitWorkspace.blocked).
 
 // gitPrograms are the single-valued settings naming a program Git may run.
 // Each is pinned to the user's value, or to Git's built-in default when the
@@ -877,6 +880,12 @@ func (g gitWorkspace) aheadBehind(ctx context.Context) (int, int) {
 // has no value that means "unset": without a user setting it lists no
 // alternate tips, which only costs a repository with alternates some
 // negotiation.
+//
+// fetch.bundleURI names no program but an address a fetch downloads bundles
+// from before it asks the remote. An empty value switches it off, the last
+// value counts, and a fetch without bundles gets the same from the remote:
+// so it is pinned the same way rather than refused (see
+// remoteSettingRefused).
 var gitPrograms = []struct {
 	key      string
 	synonyms []string
@@ -889,16 +898,26 @@ var gitPrograms = []struct {
 	{"gpg.ssh.program", nil, "ssh-keygen"},
 	{"gpg.x509.program", nil, "gpgsm"},
 	{"gpg.ssh.defaultKeyCommand", nil, ""},
+	{"fetch.bundleURI", nil, ""},
 }
 
 // repositoryConfigOverrides returns the GIT_CONFIG_* environment that takes
 // hooks, the filesystem monitor, program settings, drivers and credential
 // helpers away from the repository's own configuration while keeping the
 // user's. git is the program the command will run and env its environment.
+// A setting no override can take back refuses the command instead: the
+// error is then a gitRemoteRefusal that says which.
 func repositoryConfigOverrides(ctx context.Context, git, dir string, env []string) ([]string, error) {
 	entries, err := readGitConfigScopes(ctx, git, dir, env)
 	if err != nil {
 		return nil, err
+	}
+	// Only the repository's own files: no command here uses the network
+	// inside a submodule (fetch.recurseSubmodules and submodule.recurse are
+	// pinned off, and push reads the later of push.recurseSubmodules and
+	// submodule.recurse).
+	if reason := remoteConfigRefusal(entries); reason != "" {
+		return nil, gitRemoteRefusal(reason)
 	}
 	// A pull or a checkout of a pull request looks for changes inside the
 	// submodules that are checked out, with their own filters.
@@ -916,6 +935,81 @@ func repositoryConfigOverrides(ctx context.Context, git, dir string, env []strin
 		return nil, errors.New("Git does not apply configuration overrides")
 	}
 	return out, nil
+}
+
+// gitRemoteRefusal is why a command that uses the network is not run: a
+// setting of the repository's own configuration that it would have to follow.
+type gitRemoteRefusal string
+
+func (r gitRemoteRefusal) Error() string { return string(r) }
+
+// gitTransferTuning are the http.* variables that tune a transfer and change
+// neither where Git connects nor what it trusts or sends: buffer and request
+// sizes, timeouts, keep-alive, retries, the HTTP version, and FTP's passive
+// mode (FTP is never allowed). The repository may set them.
+var gitTransferTuning = []string{
+	"postbuffer", "lowspeedlimit", "lowspeedtime", "keepalivecount", "keepaliveidle", "keepaliveinterval",
+	"maxrequests", "minsessions", "maxretries", "maxretrytime", "retryafter", "version", "noepsv",
+}
+
+// remoteSettingRefused reports whether key, as Git lists it, is a setting a
+// network command does not run under when the repository's own files set it.
+// Each is refused rather than overridden: an override read after the
+// repository's file would not take it back, or the command would then
+// connect otherwise than the user's terminal does without a word.
+//
+//   - url.<base>.insteadOf and pushInsteadOf: of every rewrite whose prefix
+//     a URL starts with, Git takes the longest, and of equal ones the first
+//     it read. A later scope can add a rewrite but not remove one.
+//   - http.<url>.<variable>: Git uses the value of the most specific URL
+//     that matches, and a value without a URL, read later, does not replace
+//     it.
+//   - http.<variable>, the rest: several have no value that means "unset"
+//     (an empty http.proxy also switches off the proxy the environment
+//     names; an empty sslCAInfo is a file name), and the others decide whom
+//     the command trusts and what it sends: without them a fetch that
+//     needs one fails for a reason it does not give. A variable a later Git
+//     adds is refused until it is looked at; only gitTransferTuning stays
+//     with the repository.
+//   - remote.<name>.proxy and proxyAuthMethod: as http.proxy.
+//
+// A setting an override does take back, and without which the command does
+// the same, is overridden instead: fetch.bundleURI (see gitPrograms).
+func remoteSettingRefused(key string) bool {
+	section, rest, found := strings.Cut(key, ".")
+	if !found {
+		return false
+	}
+	// Git lists the section and the variable in lower case, and the
+	// subsection (a URL or a remote's name, which may hold dots) as written.
+	_, variable, scoped := cutLast(rest, ".")
+	if !scoped {
+		variable = rest
+	}
+	section, variable = strings.ToLower(section), strings.ToLower(variable)
+	switch section {
+	case "url":
+		return true
+	case "http":
+		return !slices.Contains(gitTransferTuning, variable)
+	case "remote":
+		return scoped && (variable == "proxy" || variable == "proxyauthmethod")
+	}
+	return false
+}
+
+// remoteConfigRefusal says why a fetch, pull, push or gh command does not run
+// with the configuration in entries, or "" when it may: the first setting of
+// the repository's own files that changes the connection (see
+// remoteSettingRefused). The same settings in the user's own files are the
+// user's and are followed.
+func remoteConfigRefusal(entries []gitConfigEntry) string {
+	for _, entry := range entries {
+		if !entry.own() && remoteSettingRefused(entry.key) {
+			return fmt.Sprintf("저장소 설정에 원격 연결을 바꾸는 항목(%s)이 있습니다. ez-code는 저장소 설정이 바꾼 연결로 원격 명령을 실행하지 않으므로 이 작업은 터미널에서 실행하세요.", entry.key)
+		}
+	}
+	return ""
 }
 
 func cutLast(s, sep string) (string, string, bool) {
@@ -973,7 +1067,8 @@ func hasPrePushHook(ctx context.Context, dir string, env []string) bool {
 
 // gitRemote runs fetch / pull (--ff-only) / push with host credentials,
 // restricted https/ssh protocols and the repository's own hooks, program
-// settings and credential helpers overridden (see remoteGitEnv).
+// settings and credential helpers overridden (see remoteGitEnv), or refuses
+// it where the repository's own settings change the connection.
 func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action string `json:"action"`
@@ -1017,6 +1112,10 @@ func (s *State) gitRemote(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	env, err := remoteGitEnv(ctx, workspace.Directory)
+	if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
+		http.Error(w, string(refusal), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
 		return
