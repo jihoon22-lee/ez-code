@@ -74,6 +74,13 @@ function render(over: Partial<SchedulesListProps> = {}) {
 }
 
 describe("the schedule list", () => {
+  it("says on the card when the schedule's target is gone, and not otherwise", () => {
+    const gone = render({ schedules: [schedule({ attention: { code: "deleted", message: "대상 세션이 삭제되었습니다." } })] });
+    expect(gone).toContain('data-schedule-field="attention"');
+    expect(gone).toContain("대상 세션이 삭제되었습니다. 대상을 되돌리거나, 예약을 편집해 다른 대상을 고르거나, 예약을 삭제하세요.");
+    expect(render()).not.toContain('data-schedule-field="attention"');
+  });
+
   it("shows the name, repeat, target, next run, last result and actions", () => {
     const html = render();
     for (const text of ["아침 빌드 확인", "매주 월·수 07:00", "세션 · 결제 리팩터링", "12월 14일 (월) 07:00", "실패", "대기열 한도에 도달했습니다.", "지금 실행", "편집", "삭제"]) {

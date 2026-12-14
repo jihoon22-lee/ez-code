@@ -130,6 +130,11 @@ interface UIState {
   /** Session whose new-schedule dialog the schedules screen opens next ("" none). */
   scheduleFor: string;
   clearScheduleFor: () => void;
+  /** Opens the schedules screen with the edit dialog of schedule `id` (from its notice). */
+  editSchedule: (id: string) => void;
+  /** Schedule whose edit dialog the schedules screen opens next ("" none). */
+  scheduleEdit: string;
+  clearScheduleEdit: () => void;
   /**
    * Opens a session. Sub-agent sessions open inside their root's tab. A
    * session already shown in a pane is focused there, never duplicated.
@@ -525,6 +530,10 @@ export const useUI = create<UIState>()(
       openSchedules: (sessionKey) =>
         set({ mainView: "schedules", scheduleFor: sessionKey ?? "", mobileNavOpen: false, mobileToolsOpen: false }),
       clearScheduleFor: () => set({ scheduleFor: "" }),
+      scheduleEdit: "",
+      editSchedule: (id) =>
+        set({ mainView: "schedules", scheduleEdit: id, scheduleFor: "", attentionOpen: false, mobileNavOpen: false, mobileToolsOpen: false }),
+      clearScheduleEdit: () => set({ scheduleEdit: "" }),
 
       openSession: (key, target) =>
         set((s) => {

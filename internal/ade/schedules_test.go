@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1774,5 +1775,301 @@ func TestScheduleRunStartedFromAnOlderRowDoesNotRunAgain(t *testing.T) {
 	}
 	if events := f.events("schedule.failed"); len(events) != 1 {
 		t.Fatalf("failed events %+v", events)
+	}
+}
+
+// ---- notices: a target that is gone ----
+
+// listedNotice is the notice GET /api/schedules shows for schedule id.
+func (f *scheduleFixture) listedNotice(t *testing.T, id string) *scheduleNotice {
+	t.Helper()
+	w := f.call(t, http.MethodGet, "/api/schedules", nil)
+	var out struct {
+		Schedules []schedule `json:"schedules"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, sc := range out.Schedules {
+		if sc.ID == id {
+			return sc.Attention
+		}
+	}
+	t.Fatalf("schedule %s is not listed: %s", id, w.Body)
+	return nil
+}
+
+// scheduleEvents counts the "schedules" events State sent.
+func (f *scheduleFixture) scheduleEvents() int {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	n := 0
+	for _, e := range f.s.history {
+		if e.Kind == "schedules" {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *scheduleFixture) deleteSession(key string) {
+	f.s.mu.Lock()
+	if _, ok := f.s.sessions[key]; ok {
+		f.s.removeSession(key)
+	}
+	f.s.mu.Unlock()
+	f.native.mu.Lock()
+	delete(f.native.sessions, strings.TrimPrefix(key, "native~"))
+	f.native.mu.Unlock()
+}
+
+// A schedule whose target is gone says so as soon as the Daemon can prove it,
+// before its due time, whether it is on or off; it is not run or turned off
+// for that. The notice goes when the target comes back.
+func TestScheduleNoticeSaysThatItsTargetIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		target  obj
+		damage  func(t *testing.T, f *scheduleFixture)
+		repair  func(t *testing.T, f *scheduleFixture)
+		code    string
+		message string
+	}{
+		{"the session is deleted", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.deleteSession("native~s1")
+		}, nil, "deleted", "대상 세션이 삭제되었습니다."},
+		{"the session moved to another workspace", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			project := f.s.projects["proj"]
+			project.Workspaces = append(project.Workspaces, Workspace{ID: "ws2", Directory: t.TempDir()})
+			f.s.projects["proj"] = project
+			row := f.s.sessions["native~s1"]
+			row.Workspace = "ws2"
+			f.s.sessions[row.Key] = row
+			f.s.mu.Unlock()
+		}, func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			row := f.s.sessions["native~s1"]
+			row.Workspace = "ws"
+			f.s.sessions[row.Key] = row
+			f.s.mu.Unlock()
+		}, "moved", "대상 세션의 작업 경로가 바뀌었습니다."},
+		{"the workspace is no longer registered", newSessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.projects, "proj")
+			f.s.mu.Unlock()
+		}, func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			f.s.projects["proj"] = Project{ID: "proj", Directory: f.dir, Workspaces: []Workspace{{ID: "ws", Directory: f.dir}}}
+			f.s.mu.Unlock()
+		}, "unregistered", "작업 경로의 등록이 해제되었습니다."},
+		{"the workspace folder is gone", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			if err := os.Remove(f.dir); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, f *scheduleFixture) {
+			if err := os.Mkdir(f.dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}, "missing", "작업 경로 폴더를 찾을 수 없습니다."},
+		{"the Provider of a new session is deleted", newSessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.controls, "native")
+			f.s.mu.Unlock()
+		}, func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			f.s.controls["native"] = &providerControl{config: f.p.Config, lifecycle: "running"}
+			f.s.mu.Unlock()
+		}, "provider", "Provider가 삭제되었습니다."},
+		{"the Provider of the session is deleted", sessionSchedule(nil), func(t *testing.T, f *scheduleFixture) {
+			// As DELETE /api/providers/{id} does: its sessions go with it.
+			f.s.mu.Lock()
+			delete(f.s.controls, "native")
+			delete(f.s.providers, "native")
+			f.s.removeSession("native~s1")
+			f.s.mu.Unlock()
+		}, nil, "provider", "Provider가 삭제되었습니다."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, enabled := range []bool{true, false} {
+				f := newScheduleFixture(t)
+				sc := f.create(t, func() obj { tc.target["enabled"] = enabled; return tc.target }())
+				f.c.review(t.Context())
+				if got := f.listedNotice(t, sc.ID); got != nil || f.scheduleEvents() != 0 {
+					t.Fatalf("before the damage: notice %+v, %d events", got, f.scheduleEvents())
+				}
+				tc.damage(t, f)
+				f.c.review(t.Context())
+				got := f.listedNotice(t, sc.ID)
+				if got == nil || got.Code != tc.code || got.Message != tc.message {
+					t.Fatalf("enabled %v: notice %+v", enabled, got)
+				}
+				if f.scheduleEvents() != 1 {
+					t.Fatalf("enabled %v: %d schedules events", enabled, f.scheduleEvents())
+				}
+				// Looking again finds the same: nothing more is sent.
+				f.c.review(t.Context())
+				if f.scheduleEvents() != 1 {
+					t.Fatalf("an unchanged notice was sent again: %d events", f.scheduleEvents())
+				}
+				if row := f.row(t, sc.ID); row.Enabled != enabled || row.Next != sc.Next || row.LastStatus != "" || len(f.queueRows(t)) != 0 {
+					t.Fatalf("the notice changed the schedule: %+v", row)
+				}
+				if tc.repair == nil {
+					continue
+				}
+				tc.repair(t, f)
+				f.c.review(t.Context())
+				if got := f.listedNotice(t, sc.ID); got != nil || f.scheduleEvents() != 2 {
+					t.Fatalf("after the repair: notice %+v, %d events", got, f.scheduleEvents())
+				}
+			}
+		})
+	}
+}
+
+// A session or workspace the Daemon only does not list yet, or cannot ask
+// about, is not taken for gone: no notice without proof.
+func TestScheduleNoticeWaitsForProof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, f *scheduleFixture)
+	}{
+		{"the session list has not loaded", func(t *testing.T, f *scheduleFixture) {
+			f.s.mu.Lock()
+			delete(f.s.sessions, "native~s1")
+			f.s.mu.Unlock()
+		}},
+		{"the Provider is stopped", func(t *testing.T, f *scheduleFixture) {
+			f.deleteSession("native~s1")
+			f.lifecycle("stopped")
+			f.s.mu.Lock()
+			f.s.health["native"] = Health{}
+			f.s.mu.Unlock()
+		}},
+		{"the Provider restarts", func(t *testing.T, f *scheduleFixture) {
+			f.deleteSession("native~s1")
+			f.lifecycle("restarting")
+		}},
+		{"State has not caught up with the registry", func(t *testing.T, f *scheduleFixture) {
+			if _, err := f.db.Exec("INSERT INTO workspaces(id,project,directory,git_common) VALUES('ws','proj',?,'')", f.dir); err != nil {
+				t.Fatal(err)
+			}
+			f.s.mu.Lock()
+			delete(f.s.projects, "proj")
+			f.s.mu.Unlock()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			sc := f.create(t, sessionSchedule(nil))
+			tc.damage(t, f)
+			f.c.review(t.Context())
+			if got := f.listedNotice(t, sc.ID); got != nil || f.scheduleEvents() != 0 {
+				t.Fatalf("notice %+v, %d events", got, f.scheduleEvents())
+			}
+		})
+	}
+}
+
+// The Daemon looks as soon as a session, a project or a Provider changes, not
+// at the next due time or the next timer: a deleted session's schedule has
+// its notice at once. An edit that points the schedule at a session that is
+// there, or deleting the schedule, clears it at once too.
+func TestScheduleNoticeFollowsChangesAtOnce(t *testing.T) {
+	f := newScheduleFixture(t)
+	edited := f.create(t, sessionSchedule(nil))
+	deleted := f.create(t, sessionSchedule(obj{"minute": 10 * 60}))
+	// What the two saves asked for is done by the first look.
+	select {
+	case <-f.c.again:
+	default:
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		f.c.watch(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
+	// The first look is over before anything changes.
+	waitFor(t, func() bool {
+		f.c.runMu.Lock()
+		defer f.c.runMu.Unlock()
+		return f.c.notices != nil
+	})
+	f.native.mu.Lock()
+	f.native.sessions["s2"] = true
+	f.native.mu.Unlock()
+	f.s.mu.Lock()
+	other := f.queueFixture.row
+	other.Key, other.Native, other.Title = "native~s2", "s2", "다른 세션"
+	f.s.sessions[other.Key] = other
+	f.s.mu.Unlock()
+	f.deleteSession("native~s1")
+	noticed := func(id string) func() bool {
+		return func() bool {
+			f.c.runMu.Lock()
+			defer f.c.runMu.Unlock()
+			_, ok := f.c.notices[id]
+			return ok
+		}
+	}
+	waitFor(t, noticed(edited.ID))
+	waitFor(t, noticed(deleted.ID))
+	w := f.call(t, http.MethodPatch, "/api/schedules/"+edited.ID, obj{"session": "native~s2"})
+	var answer schedule
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK || answer.Attention != nil {
+		t.Fatalf("edit = %d %s", w.Code, w.Body)
+	}
+	if got := f.listedNotice(t, edited.ID); got != nil {
+		t.Fatalf("after the edit %+v", got)
+	}
+	if w := f.call(t, http.MethodDelete, "/api/schedules/"+deleted.ID, nil); w.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d", w.Code)
+	}
+	waitFor(t, func() bool {
+		f.c.runMu.Lock()
+		defer f.c.runMu.Unlock()
+		return len(f.c.notices) == 0
+	})
+	// An edit of the text alone leaves a notice that still holds.
+	kept := f.create(t, sessionSchedule(obj{"session": "native~s2", "minute": 11 * 60}))
+	f.deleteSession("native~s2")
+	waitFor(t, noticed(kept.ID))
+	w = f.call(t, http.MethodPatch, "/api/schedules/"+kept.ID, obj{"text": "고친 메시지"})
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || answer.Attention == nil || answer.Attention.Code != "deleted" {
+		t.Fatalf("a text edit = %d %s", w.Code, w.Body)
+	}
+}
+
+// A run whose workspace folder is gone fails without turning the schedule
+// off: the folder can come back.
+func TestScheduleRunFailsWhileItsFolderIsGone(t *testing.T) {
+	f := newScheduleFixture(t)
+	sc := f.create(t, newSessionSchedule(nil))
+	if err := os.Remove(f.dir); err != nil {
+		t.Fatal(err)
+	}
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.step(t)
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "failed" || got.LastDetail != "작업 경로 폴더를 찾을 수 없어 실행하지 못했습니다." || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
+		t.Fatalf("%+v", got)
+	}
+	if len(f.opened()) != 0 || len(f.queueRows(t)) != 0 {
+		t.Fatalf("opened %d, queue %+v", len(f.opened()), f.queueRows(t))
+	}
+}
+
+func TestScheduleNoticesAreAnnouncedToTheBrowserOnly(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "schedule-attention-v1") {
+		t.Fatal("schedule-attention-v1 is not announced")
+	}
+	if slices.Contains(gatewayFeatures, "schedule-attention-v1") {
+		t.Fatal("the Gateway requires schedule-attention-v1 of its Daemon")
 	}
 }

@@ -19,7 +19,7 @@ import {
   type ScheduleForm,
   type ScheduleList,
 } from "../../lib/schedules";
-import { useAppStore } from "../../store/app-store";
+import { streamBus, useAppStore } from "../../store/app-store";
 import { toast } from "../../store/toast-store";
 import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
@@ -44,6 +44,8 @@ export function SchedulesView() {
   const openOverview = useUI((s) => s.openOverview);
   const scheduleFor = useUI((s) => s.scheduleFor);
   const clearScheduleFor = useUI((s) => s.clearScheduleFor);
+  const scheduleEdit = useUI((s) => s.scheduleEdit);
+  const clearScheduleEdit = useUI((s) => s.clearScheduleEdit);
   const supported = hasSchedules(features);
 
   const [list, setList] = useState<ScheduleList | null>(null);
@@ -84,8 +86,11 @@ export function SchedulesView() {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void reload();
     }, REFRESH_MS);
+    // A schedule's target went or came back: its card says so at once.
+    const stop = streamBus.onSchedules(() => void reload());
     return () => {
       window.clearInterval(timer);
+      stop();
       inflight.current?.abort();
     };
   }, [supported, reload]);
@@ -111,6 +116,15 @@ export function SchedulesView() {
     openNew(scheduleFor);
     clearScheduleFor();
   }, [scheduleFor, list, openNew, clearScheduleFor]);
+
+  // "예약 편집" from a schedule's notice: its edit dialog, once the list is in.
+  useEffect(() => {
+    if (!scheduleEdit || !list) return;
+    const sc = list.schedules.find((x) => x.id === scheduleEdit);
+    if (sc) setDialog({ editing: sc.id, form: formFromSchedule(sc, daemon, Date.now() + skew) });
+    else toast("예약을 찾을 수 없습니다", "error", "이미 삭제된 예약입니다.");
+    clearScheduleEdit();
+  }, [scheduleEdit, list, daemon, skew, clearScheduleEdit]);
 
   async function act(sc: Schedule, work: () => Promise<unknown>, fail: string, done?: string) {
     setBusy(sc.id);
@@ -228,6 +242,7 @@ export function SchedulesView() {
           providers={online}
           registered={providers}
           sessions={sessions}
+          notice={dialog.editing ? list?.schedules.find((x) => x.id === dialog.editing)?.attention : undefined}
           onSaved={() => void reload()}
         />
       )}

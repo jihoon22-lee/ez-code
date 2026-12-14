@@ -13,6 +13,7 @@ import {
   type ScheduleRepeat,
   type ZoneSpec,
 } from "../../lib/schedules";
+import type { ScheduleNotice } from "../../lib/schedule-notices";
 import type { Project, Provider, Session } from "../../lib/types";
 import { cn, workspaceLabel } from "../../lib/utils";
 import { Modal } from "../../ui/dialog";
@@ -117,6 +118,7 @@ export function ScheduleDialog({
   providers,
   registered,
   sessions,
+  notice,
   onSaved,
 }: {
   open: boolean;
@@ -134,6 +136,8 @@ export function ScheduleDialog({
   /** Every Provider the Daemon lists, running or not: the names of the ones that cannot be chosen now. */
   registered: Provider[];
   sessions: Session[];
+  /** The edited schedule's notice: its target is gone. */
+  notice?: ScheduleNotice;
   onSaved: () => void;
 }) {
   const [form, setForm] = useState(initial);
@@ -198,6 +202,14 @@ export function ScheduleDialog({
           void save();
         }}
       >
+        {notice && (
+          <p
+            data-schedule-notice-dialog
+            className="rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning break-words"
+          >
+            {notice.message} 다른 대상을 고르거나 예약을 삭제하세요.
+          </p>
+        )}
         <Field label="이름 (선택)">
           <Input value={form.title} maxLength={240} placeholder="비워 두면 메시지 첫 줄" onChange={(e) => set({ title: e.target.value })} disabled={busy} />
         </Field>

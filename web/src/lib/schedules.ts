@@ -6,6 +6,9 @@
 // everything here takes the zone as an argument so the tests do not depend
 // on the zone of the machine running them.
 import { api } from "./api";
+import type { ScheduleNotice } from "./schedule-notices";
+
+export { scheduleName } from "./schedule-notices";
 
 export type ScheduleRepeat = "once" | "daily" | "weekdays" | "weekly";
 export type ScheduleStatus = "" | "queued" | "deferred" | "missed" | "failed";
@@ -37,6 +40,8 @@ export interface Schedule {
   lastStatus: ScheduleStatus | string;
   lastDetail: string;
   lastSession: string;
+  /** Set while the schedule's target is gone (schedule-attention-v1). */
+  attention?: ScheduleNotice;
 }
 
 export interface ScheduleList {
@@ -272,11 +277,6 @@ export function statusTone(status: string): "ok" | "warn" | "danger" | "none" {
 }
 
 /** The schedule's name: its title, or the first line of its text. */
-export function scheduleName(sc: Pick<Schedule, "title" | "text">): string {
-  if (sc.title.trim()) return sc.title.trim();
-  const line = sc.text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
-  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
-}
 
 // ---- the form ----
 

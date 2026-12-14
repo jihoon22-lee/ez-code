@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -101,6 +102,9 @@ type schedule struct {
 	LastStatus  string `json:"lastStatus"`
 	LastDetail  string `json:"lastDetail"`
 	LastSession string `json:"lastSession"`
+	// Attention says that the schedule's target is gone (see review); the
+	// API sets it, it is not stored.
+	Attention *scheduleNotice `json:"attention,omitempty"`
 }
 
 const scheduleColumns = "id,project,workspace,session,provider,agent,model,title,text,repeat,days,minute,at,enabled,next,created,updated,last_at,last_status,last_detail,last_session"
@@ -149,11 +153,21 @@ type scheduler struct {
 	// more. A run that stays due also keeps it in its schedule's record (see
 	// openedFor), which outlives the Daemon.
 	opened map[string]string
+	// notices are the schedules whose target is gone, by ID, as review last
+	// found them (nil before it first looked); deleted remembers the
+	// sessions it proved gone. A save or delete bumps noticed: a review that
+	// began before it throws its findings away.
+	notices map[string]scheduleNotice
+	deleted map[string]bool
+	noticed int
+	// again asks watch to look at the notices again.
+	again chan struct{}
 }
 
 func newScheduler(s *State, db *sql.DB, admission *releaseAdmission) *scheduler {
 	now := time.Now()
-	return &scheduler{s: s, db: db, admission: admission, now: time.Now, loc: time.Local, zone: zoneName(time.Local, now), started: now, wake: make(chan struct{}, 1)}
+	return &scheduler{s: s, db: db, admission: admission, now: time.Now, loc: time.Local, zone: zoneName(time.Local, now), started: now,
+		wake: make(chan struct{}, 1), again: make(chan struct{}, 1)}
 }
 
 func (c *scheduler) poke() {
@@ -554,27 +568,23 @@ func sessionFailure(err error) scheduleOutcome {
 }
 
 // target finds where a run of sc goes: the existing session it names, or a
-// zero Session when it opens a new one. A target that cannot come back turns
-// the schedule off; one that is not ready yet leaves the run due.
+// zero Session when it opens a new one. It looks in the order and with the
+// proof of the schedule's notice (see gone). A target that cannot come back
+// turns the schedule off; a folder that is gone fails the run; a target that
+// is not ready yet leaves the run due.
 func (c *scheduler) target(ctx context.Context, sc schedule) (Session, *scheduleOutcome) {
 	s := c.s
-	s.mu.Lock()
-	_, registered := s.projects[sc.Project].workspace(sc.Workspace)
-	s.mu.Unlock()
-	if !registered {
-		// State mirrors the registry; before the schedule is turned off,
-		// the registry itself must say the workspace is gone.
-		var listed int
-		err := c.db.QueryRowContext(ctx, "SELECT 1 FROM workspaces WHERE id=? AND project=?", sc.Workspace, sc.Project).Scan(&listed)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Session{}, disabledRun("프로젝트 또는 작업 경로의 등록이 해제되어 예약을 껐습니다.")
-		}
+	switch code, unsure := c.placeGone(ctx, sc); {
+	case unsure:
 		return Session{}, deferredRun("작업 경로 등록을 확인하고 있습니다.")
+	case code == goneUnregistered:
+		return Session{}, disabledRun("프로젝트 또는 작업 경로의 등록이 해제되어 예약을 껐습니다.")
+	case code == goneProvider:
+		return Session{}, disabledRun("Provider가 더 이상 등록되어 있지 않아 예약을 껐습니다.")
+	case code == goneFolder:
+		return Session{}, failedRun("작업 경로 폴더를 찾을 수 없어 실행하지 못했습니다.")
 	}
-	providerID := sc.Provider
-	if sc.Session != "" {
-		providerID, _, _ = strings.Cut(sc.Session, "~")
-	}
+	providerID := scheduleProvider(sc)
 	control := s.control(providerID)
 	if control == nil {
 		return Session{}, disabledRun("Provider가 더 이상 등록되어 있지 않아 예약을 껐습니다.")
@@ -597,23 +607,233 @@ func (c *scheduler) target(ctx context.Context, sc schedule) (Session, *schedule
 		}
 		return Session{}, nil
 	}
-	s.mu.Lock()
-	row, loaded := s.sessions[sc.Session]
-	s.mu.Unlock()
-	if !loaded {
-		// A session missing from State proves nothing (see queueOwnerGone).
-		probe, cancel := context.WithTimeout(ctx, 8*time.Second)
-		gone := s.queueOwnerGone(probe, sc.Session, sc.Project, sc.Workspace)
-		cancel()
-		if gone {
-			return Session{}, disabledRun("대상 세션이 삭제되어 예약을 껐습니다.")
-		}
+	row, code, unsure := c.sessionGone(ctx, sc, nil)
+	switch {
+	case unsure:
 		return Session{}, deferredRun("세션 목록을 기다리고 있습니다.")
-	}
-	if row.Project != sc.Project || row.Workspace != sc.Workspace {
+	case code == goneSession:
+		return Session{}, disabledRun("대상 세션이 삭제되어 예약을 껐습니다.")
+	case code == goneMoved:
 		return Session{}, disabledRun("대상 세션의 작업 경로가 바뀌어 예약을 껐습니다.")
 	}
 	return row, nil
+}
+
+// What of a schedule's target can be gone, in the order gone and target look.
+const (
+	goneUnregistered = "unregistered"
+	goneProvider     = "provider"
+	goneFolder       = "missing"
+	goneSession      = "deleted"
+	goneMoved        = "moved"
+)
+
+// scheduleNotice says that a schedule's target is gone (see review). Code is
+// one of the gone codes; Message says it in the user's words.
+type scheduleNotice struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+var scheduleNoticeMessages = map[string]string{
+	goneUnregistered: "작업 경로의 등록이 해제되었습니다.",
+	goneProvider:     "Provider가 삭제되었습니다.",
+	goneFolder:       "작업 경로 폴더를 찾을 수 없습니다.",
+	goneSession:      "대상 세션이 삭제되었습니다.",
+	goneMoved:        "대상 세션의 작업 경로가 바뀌었습니다.",
+}
+
+// scheduleProvider is the Provider a run of sc uses: its session's, or the
+// one it opens a new session with.
+func scheduleProvider(sc schedule) string {
+	if sc.Session != "" {
+		id, _, _ := strings.Cut(sc.Session, "~")
+		return id
+	}
+	return sc.Provider
+}
+
+// placeGone is what of the place sc runs in is proved gone: the workspace's
+// registration, the Provider, or the workspace's folder, in that order; ""
+// when all are there. unsure: State does not list the workspace and the
+// registry does not say that it is gone.
+func (c *scheduler) placeGone(ctx context.Context, sc schedule) (code string, unsure bool) {
+	s := c.s
+	s.mu.Lock()
+	ws, registered := s.projects[sc.Project].workspace(sc.Workspace)
+	s.mu.Unlock()
+	if !registered {
+		// State mirrors the registry; the registry itself must say the
+		// workspace is gone.
+		var listed int
+		err := c.db.QueryRowContext(ctx, "SELECT 1 FROM workspaces WHERE id=? AND project=?", sc.Workspace, sc.Project).Scan(&listed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return goneUnregistered, false
+		}
+		return "", true
+	}
+	if s.control(scheduleProvider(sc)) == nil {
+		return goneProvider, false
+	}
+	// Only a folder that does not exist: one that cannot be read is there.
+	if _, err := os.Stat(ws.Directory); errors.Is(err, os.ErrNotExist) {
+		return goneFolder, false
+	}
+	return "", false
+}
+
+// sessionGone is whether the session sc targets is proved deleted, or has
+// moved out of the schedule's workspace; row is the session when State lists
+// it. unsure: State does not list it and Native did not say that it is gone
+// (a list that has not loaded, a Provider that is not running). known holds
+// sessions proved deleted before, which are not asked about again (nil asks).
+func (c *scheduler) sessionGone(ctx context.Context, sc schedule, known map[string]bool) (row Session, code string, unsure bool) {
+	s := c.s
+	s.mu.Lock()
+	row, loaded := s.sessions[sc.Session]
+	p := s.providers[scheduleProvider(sc)]
+	s.mu.Unlock()
+	if loaded {
+		if row.Project != sc.Project || row.Workspace != sc.Workspace {
+			return row, goneMoved, false
+		}
+		return row, "", false
+	}
+	if known[sc.Session] {
+		return Session{}, goneSession, false
+	}
+	if p == nil {
+		return Session{}, "", true
+	}
+	// A session missing from State proves nothing (see queueOwnerGone).
+	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+	gone := s.queueOwnerGone(probe, sc.Session, sc.Project, sc.Workspace)
+	cancel()
+	if !gone {
+		return Session{}, "", true
+	}
+	return Session{}, goneSession, false
+}
+
+// ---- notices ----
+
+// scheduleWatchEvery is how often watch looks again when nothing asks it to:
+// for a folder that was removed or put back, and a session list that loaded.
+const scheduleWatchEvery = 30 * time.Second
+
+// watch keeps the schedules' notices up to date (see review): at the start,
+// whenever a session, a project or a Provider changes or a schedule is saved
+// or deleted (lookAgain), and every scheduleWatchEvery. It runs beside the
+// loop that runs them, so that asking Native about a session never holds a
+// due run back.
+func (c *scheduler) watch(ctx context.Context) {
+	for {
+		c.review(ctx)
+		timer := time.NewTimer(scheduleWatchEvery)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-c.again:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// lookAgain asks watch to look at the notices again. It never blocks: State
+// calls it as it sends an event, with State.mu held.
+func (c *scheduler) lookAgain() {
+	if c == nil {
+		return
+	}
+	select {
+	case c.again <- struct{}{}:
+	default:
+	}
+}
+
+// review finds every schedule whose target is gone, on or off, so that the
+// user hears of it before its next due time rather than from a run that
+// failed; a run that finds the same records it as it always did (target).
+// Only proof counts (placeGone, sessionGone): a list that has not loaded or a
+// Provider that is not running says nothing. The browsers are told when the
+// notices change. The notices are not stored: a Daemon that starts finds
+// them again.
+func (c *scheduler) review(ctx context.Context) {
+	c.runMu.Lock()
+	noticed := c.noticed
+	known := maps.Clone(c.deleted)
+	c.runMu.Unlock()
+	rows, err := c.read(ctx, "ORDER BY created,id")
+	if err != nil {
+		return
+	}
+	found := map[string]scheduleNotice{}
+	deleted := map[string]bool{}
+	for _, sc := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		code, unsure := c.placeGone(ctx, sc)
+		if code == "" && !unsure && sc.Session != "" {
+			_, code, _ = c.sessionGone(ctx, sc, known)
+			if code == goneSession {
+				deleted[sc.Session] = true
+			}
+		}
+		if code != "" {
+			found[sc.ID] = scheduleNotice{Code: code, Message: scheduleNoticeMessages[code]}
+		}
+	}
+	c.runMu.Lock()
+	if noticed != c.noticed {
+		// A schedule changed meanwhile; the look it asked for follows.
+		c.runMu.Unlock()
+		return
+	}
+	changed := !maps.Equal(c.notices, found)
+	c.notices, c.deleted = found, deleted
+	c.runMu.Unlock()
+	if changed {
+		c.announce(len(found))
+	}
+}
+
+// announce tells the browsers that the notices changed; they read them with
+// the schedules (GET /api/schedules).
+func (c *scheduler) announce(count int) {
+	c.s.mu.Lock()
+	c.s.emit("", "schedules", obj{"attention": count})
+	c.s.mu.Unlock()
+}
+
+// scheduleChanged is called once schedule id was saved or deleted: its
+// notice goes at once when it was deleted or points elsewhere now (moved),
+// and the notices are looked at again.
+func (c *scheduler) scheduleChanged(id string, moved bool) {
+	c.runMu.Lock()
+	c.noticed++
+	_, had := c.notices[id]
+	if moved {
+		delete(c.notices, id)
+	}
+	count := len(c.notices)
+	c.runMu.Unlock()
+	if had && moved {
+		c.announce(count)
+	}
+	c.lookAgain()
+}
+
+// noticeOf is schedule id's notice, or nil.
+func (c *scheduler) noticeOf(id string) *scheduleNotice {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	if n, ok := c.notices[id]; ok {
+		return &n
+	}
+	return nil
 }
 
 func (c *scheduler) recorded(ctx context.Context, id string) (bool, error) {
@@ -900,14 +1120,17 @@ func (c *scheduler) get(ctx context.Context, id string) (schedule, error) {
 	return scanSchedule(c.db.QueryRowContext(ctx, "SELECT "+scheduleColumns+" FROM prompt_schedules WHERE id=?", id))
 }
 
-// list answers with every schedule, and the Daemon's time zone and clock:
-// times of day are the Daemon's, due times are instants.
+// list answers with every schedule and its notice, and the Daemon's time
+// zone and clock: times of day are the Daemon's, due times are instants.
 func (c *scheduler) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	rows, err := c.read(r.Context(), "ORDER BY created,id")
 	if err != nil {
 		http.Error(w, "예약을 읽지 못했습니다.", 500)
 		return
+	}
+	for i := range rows {
+		rows[i].Attention = c.noticeOf(rows[i].ID)
 	}
 	now := c.now()
 	_, offset := now.In(c.loc).Zone()
@@ -1116,6 +1339,7 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.poke()
+	c.scheduleChanged(sc.ID, true)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, sc)
@@ -1166,6 +1390,9 @@ func (c *scheduler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.poke()
+	// A notice stays with a schedule that still points where it did.
+	c.scheduleChanged(sc.ID, target)
+	sc.Attention = c.noticeOf(sc.ID)
 	writeJSON(w, sc)
 }
 
@@ -1187,6 +1414,7 @@ func (c *scheduler) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.poke()
+	c.scheduleChanged(id, true)
 	w.WriteHeader(http.StatusNoContent)
 }
 
