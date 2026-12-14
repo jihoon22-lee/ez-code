@@ -243,10 +243,11 @@ async def main():
         print("run: held runs followed by polling read WORKING from when they were sent, then COMPLETED; CancelTask refused (UnsupportedOperationError)", flush=True)
 
         # A generated form the session waits on is input the task requires.
+        # One session at a time: a Workspace holds at most two waiting forms
+        # (surfaceWorkspacePending), and these sessions share one.
         completed = {}
-        for key in keys.values():
-            api(a2a_test.session_url(key) + "/prompt", {"text": FORM})
         for version, key in keys.items():
+            api(a2a_test.session_url(key) + "/prompt", {"text": FORM})
             waiting = await poll(
                 lambda key=key: _in_state(task, key, "TASK_STATE_INPUT_REQUIRED"),
                 timeout=60,
