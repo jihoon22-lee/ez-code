@@ -25,6 +25,7 @@ import { CUT_RUN, INTERRUPTED, isInterruptPart, partFailed, type SurfaceSummary 
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
+import type { ScopedSurface } from "../lib/scoped-surfaces";
 import { cn, formatClockTime, formatTokens } from "../lib/utils";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
@@ -33,6 +34,7 @@ import { countRender } from "../lib/render-probe";
 import { EzMark } from "../ui/brand";
 import { AttentionCard } from "./AttentionCard";
 import { RichCard } from "./RichCard";
+import { SurfaceChip } from "./SurfaceChip";
 import { BackgroundButton, ShellOutput, type ShellBackground } from "./ShellToolLive";
 
 const READ_TOOLS = new Set(["read", "grep", "glob", "search", "list", "ls", "find"]);
@@ -382,12 +384,15 @@ function turnMenuHeader(turn: GroupedTurn): string {
  */
 const RunCutContext = createContext(false);
 
+const NO_PANELS: ScopedSurface[] = [];
+
 export const MessageTurn = memo(function MessageTurn({
   turn,
   assistantLabel,
   workspaceId,
   workspaceDir,
   surfaces,
+  panels = NO_PANELS,
   attentionItems,
   streaming,
   cutShort,
@@ -411,6 +416,8 @@ export const MessageTurn = memo(function MessageTurn({
   workspaceId: string;
   workspaceDir?: string;
   surfaces: GeneratedSurfaceEntry[];
+  /** Panels whose shown revision a message of this turn wrote: a chip each, which opens the tools' Surface tab. */
+  panels?: ScopedSurface[];
   attentionItems: AttentionItem[];
   streaming?: boolean;
   /** This turn is the answer of a run that ended with its Provider process. */
@@ -546,6 +553,12 @@ export const MessageTurn = memo(function MessageTurn({
               node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
             });
           }
+          for (const panel of panels.filter((x) => x.call === part.call)) {
+            allItems.push({
+              isStep: false,
+              node: <SurfaceChip key={`panel:${panel.id}`} panel={panel} workspaceId={workspaceId} />,
+            });
+          }
           const matchedAttention = attentionItems.filter((a) => a.call === part.call);
           for (const a of matchedAttention) {
             allItems.push({
@@ -578,6 +591,14 @@ export const MessageTurn = memo(function MessageTurn({
         allItems.push({
           isStep: false,
           node: <RichCard key={`surface:${s.id}`} entry={s} workspaceId={workspaceId} onSubmitted={onSurfaceUpdated} />,
+        });
+      }
+    }
+    for (const panel of panels) {
+      if (!panel.call || !attachedCalls.has(panel.call)) {
+        allItems.push({
+          isStep: false,
+          node: <SurfaceChip key={`panel:${panel.id}`} panel={panel} workspaceId={workspaceId} />,
         });
       }
     }
@@ -623,7 +644,7 @@ export const MessageTurn = memo(function MessageTurn({
       editCount,
       hasError,
     };
-  }, [turn, workspaceId, workspaceDir, surfaces, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming, background]);
+  }, [turn, workspaceId, workspaceDir, surfaces, panels, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming, background]);
 
   if (turn.kind === "user") {
     const message = turn.message;

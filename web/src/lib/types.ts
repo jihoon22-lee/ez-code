@@ -353,6 +353,9 @@ export interface GeneratedSurfaceEntry {
   created: number;
   version?: string;
   document?: SurfaceDocument;
+  /** A form in a slot of its Workspace's or Project's panel, listed in the writer's timeline while it waits. */
+  scope?: "workspace" | "project";
+  slot?: string;
 }
 
 export interface ProjectUsageResponse {

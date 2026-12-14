@@ -2,6 +2,8 @@ import { useMemo } from "react";
 import {
   Activity,
   Bell,
+  Gauge,
+  LayoutPanelTop,
   MoreHorizontal,
   Folder,
   FolderPlus,
@@ -17,9 +19,11 @@ import { buildDashboardSessionMenu, pendingFormCount, placementOf } from "../lib
 import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
 import { targetFromPointer, type OpenTarget } from "../lib/pane-layout";
 import { getSessionForest, isLiveRunning, pendingOf, runningRoots, type SessionForest } from "../lib/session-forest";
+import { hasScopedSurfaces, statusView, type StatusSurface } from "../lib/scoped-surfaces";
 import type { Session } from "../lib/types";
 import { cn, formatRelativeTime, shortPath, statusMeta, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
+import { useStatusSurface } from "../store/scoped-surfaces";
 import { setSessionArchived } from "../store/session-actions";
 import { useUI } from "../store/ui-store";
 import { sameNameHints } from "../lib/project-names";
@@ -35,6 +39,8 @@ export function DashboardView() {
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
   const attention = useAppStore((s) => s.attention);
+  const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
+  const status = useStatusSurface(scopedSurfaces);
 
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
@@ -49,6 +55,7 @@ export function DashboardView() {
   const layout = useUI((s) => s.layout);
   const moveTabToOtherPane = useUI((s) => s.moveTabToOtherPane);
   const togglePinSession = useUI((s) => s.togglePinSession);
+  const openToolFor = useUI((s) => s.openToolFor);
   const isDesktop = useIsDesktop();
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -215,6 +222,11 @@ export function DashboardView() {
           </div>
         )}
 
+        {/* What waits for the user in every Project: the Daemon's status surface. */}
+        {scopedSurfaces && status.data && (
+          <StatusCard status={status.data} stale={status.error !== undefined} onOpen={(key) => openSession(key)} />
+        )}
+
         {/* Priority Section: Needs Attention (Inline Actionable Cards!) */}
         {attention.length > 0 && (
           <section className="space-y-2.5">
@@ -291,6 +303,8 @@ export function DashboardView() {
                   .reduce((a, s) => a + s.attention.permissions + s.attention.questions, 0);
                 const pErrors = pSessions.filter((s) => s.status === "failed").length;
                 const lastUpdated = pSessions[0]?.updated;
+                const pPanels = status.data?.projects[p.id];
+                const pToolsWorkspace = p.workspaces.find((w) => w.primary) ?? p.workspaces[0];
 
                 return (
                   <div
@@ -355,6 +369,26 @@ export function DashboardView() {
                           오류 {pErrors}
                         </Badge>
                       )}
+                      {pPanels && pPanels.surfaces > 0 && pToolsWorkspace && (
+                        <button
+                          type="button"
+                          data-project-surfaces={pPanels.surfaces}
+                          onClick={() => openToolFor(p.id, pToolsWorkspace.id, "surfaces")}
+                          title="프로젝트·작업 경로 Surface 보기"
+                          className="cursor-pointer"
+                        >
+                          <Badge className="hover:border-border2">
+                            <LayoutPanelTop size={10} /> Surface {pPanels.surfaces}
+                          </Badge>
+                        </button>
+                      )}
+                      {pPanels && pPanels.pending > 0 && (
+                        <span data-project-forms={pPanels.pending}>
+                          <Badge className="text-status-input bg-status-input/12 border-status-input/30">
+                            입력 대기 {pPanels.pending}
+                          </Badge>
+                        </span>
+                      )}
                       <span className="ml-auto text-[11px] text-faint tabular-nums">
                         세션 {pSessions.length}{lastUpdated ? ` · ${formatRelativeTime(lastUpdated)}` : ""}
                       </span>
@@ -400,6 +434,53 @@ export function DashboardView() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The app's status surface: what waits for an answer in every Project
+ * (permission requests, questions, generated forms) and the sessions whose
+ * requests could not be confirmed. A row opens its session.
+ */
+export function StatusCard({ status, stale, onOpen }: { status: StatusSurface; stale: boolean; onOpen: (session: string) => void }) {
+  const { counts, rows } = statusView(status);
+  return (
+    <section data-status-surface className="space-y-2.5">
+      <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-faint flex items-center gap-1.5">
+        <Gauge size={13} /> {status.document.title}
+      </h2>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {counts.map((count) => (
+          <div key={count.label} data-status-count={count.label} className="rounded-lg bg-panel border border-border px-3 py-2">
+            <div className="text-[11px] text-dim">{count.label}</div>
+            <div className={cn("text-[18px] font-bold font-mono tabular-nums", count.text === "0" ? "text-faint" : "text-text")}>{count.text}</div>
+          </div>
+        ))}
+      </div>
+      {rows.length > 0 && (
+        <div className="rounded-lg border border-border bg-panel divide-y divide-border overflow-hidden">
+          {rows.map(({ block, session }, index) =>
+            session ? (
+              <button
+                key={session}
+                type="button"
+                data-status-row={session}
+                onClick={() => onOpen(session)}
+                className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-panel2 cursor-pointer"
+              >
+                <span className="text-[12.5px] text-text truncate">{block.label}</span>
+                <span className="text-[11.5px] text-dim truncate shrink-0 max-w-[55%]">{block.text}</span>
+              </button>
+            ) : (
+              <div key={`rest-${index}`} className="px-3 py-2 text-[12px] text-dim">
+                {block.label} · {block.text}
+              </div>
+            ),
+          )}
+        </div>
+      )}
+      {stale && <p className="text-[11.5px] text-warning">상태를 새로 읽지 못했습니다. 표시된 수가 오래되었을 수 있습니다.</p>}
+    </section>
   );
 }
 

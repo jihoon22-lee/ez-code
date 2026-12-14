@@ -43,7 +43,7 @@ import { heldDraftChanged } from "./held-requests";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 
 export type ThemeMode = "system" | "dark" | "light";
-export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal";
+export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces";
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
 export type CollectionFilter = "running" | "attention" | "pinned";
 export type CollabAction = "review" | "compare" | "handoff" | "worktree";

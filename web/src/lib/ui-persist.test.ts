@@ -225,3 +225,13 @@ describe("the screen to restore", () => {
     expect(migratePersistedUI({ mainView: "diagnostics", layout: tabs }, 0).mainView).toBe("overview");
   });
 });
+
+describe("the Surface tab", () => {
+  it("is restored as the tools tab that was open", () => {
+    expect(sanitizePersistedUI({ rightTab: "surfaces" }).rightTab).toBe("surfaces");
+  });
+
+  it("is dropped when the value is not a tab this web knows, as a web before v0.9.1 drops it", () => {
+    expect(sanitizePersistedUI({ rightTab: "panels" }).rightTab).toBeUndefined();
+  });
+});
