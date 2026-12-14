@@ -55,8 +55,9 @@ def wait_update_ready(timeout=60, message="The Daemon never became ready for an 
 
     When it never does, say what held it back: the blockers it names and each
     Provider's state with the reason it gives, which ends with the last line
-    of the Provider's own log. (A Provider whose first start fails is not
-    started again by itself, so the reason is all there is to go by.)
+    of the Provider's own log. (A Provider whose start failed is started
+    again by the Daemon a few times and is then left failed with its reason,
+    which is all there is to go by.)
     """
     try:
         return wait_until(lambda: daemon_json("/ipc/update-readiness")["ready"], timeout=timeout)
