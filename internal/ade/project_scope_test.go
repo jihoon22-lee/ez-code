@@ -289,13 +289,15 @@ func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T)
 		{id: "w", directories: []string{wild}},
 	}
 	got := scopeRules(registry, "a", []string{b + "/notes/*"})
+	// The grant sorts at its folder's depth, after the registered folders of
+	// that depth: C, registered deeper inside B, still asks after it.
 	want := []scopeRule{
 		{"external_directory", a + "/*", "allow"},
 		{"external_directory", b + "/*", "ask"},
 		{"external_directory", link + "/*", "allow"},
 		{"external_directory", tree + "/*", "allow"},
-		{"external_directory", inner + "/*", "ask"},
 		{"external_directory", b + "/notes/*", "allow"},
+		{"external_directory", inner + "/*", "ask"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("rules for A:\n got %v\nwant %v", got, want)
@@ -748,10 +750,11 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 		{"a file of B", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}, "project", "B", []string{"once", "session", "reject"}},
 		{"a folder deep in B", "external_directory", []string{deep + "/*"}, []string{deep + "/*"}, "project", "B", []string{"once", "session", "reject"}},
 		{"B without a pattern to save", "external_directory", []string{f.b1 + "/*"}, nil, "project", "B", []string{"once", "reject"}},
+		// A command OpenCode could not read can reach every folder.
+		{"a command OpenCode could not read", "external_directory", []string{"*"}, []string{"*"}, "project", "B", []string{"once", "reject"}},
 		// Everything else is as it was.
 		{"A's other Workspace", "external_directory", []string{f.w2 + "/*"}, []string{f.w2 + "/*"}, "", "", []string{"once", "always", "reject"}},
 		{"a folder outside every Workspace", "external_directory", []string{"/tmp/elsewhere/*"}, []string{"/tmp/elsewhere/*"}, "", "", []string{"once", "always", "reject"}},
-		{"a command OpenCode could not read", "external_directory", []string{"*"}, []string{"*"}, "", "", []string{"once", "always", "reject"}},
 		{"another permission naming B", "bash", []string{"cat " + f.b1 + "/secret"}, []string{"cat *"}, "", "", []string{"once", "always", "reject"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -761,8 +764,8 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 			}
 		})
 	}
-	// A Workspace of a third Project inside the folder: granting the folder
-	// would open it too, so only once is offered.
+	// A Workspace of a third Project inside the folder: the pattern reaches
+	// both, and granting the folder would open C too, so only once is offered.
 	inner := filepath.Join(f.b1, "vendor", "c")
 	if err := os.MkdirAll(inner, 0o700); err != nil {
 		t.Fatal(err)
@@ -771,7 +774,7 @@ func TestARequestIntoAnotherProjectIsMarkedWithThatProject(t *testing.T) {
 	f.s.projects["c"] = Project{ID: "c", Name: "C", Directory: inner, Workspaces: []Workspace{{ID: "c1", Directory: inner}}}
 	f.s.projectScope.index(f.s.scopeRegistryLocked())
 	f.s.mu.Unlock()
-	if entry := f.ask("per_wide", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}); entry.BoundaryProject != "B" || !slices.Equal(entry.Decisions, []string{"once", "reject"}) {
+	if entry := f.ask("per_wide", "ses_1", "external_directory", []string{f.b1 + "/*"}, []string{f.b1 + "/*"}); entry.BoundaryProject != "B, C" || !slices.Equal(entry.Decisions, []string{"once", "reject"}) {
 		t.Fatalf("a pattern over a third Project: %q %v", entry.BoundaryProject, entry.Decisions)
 	}
 	if entry := f.ask("per_inner", "ses_1", "external_directory", []string{inner + "/*"}, []string{inner + "/*"}); entry.BoundaryProject != "C" {
@@ -855,7 +858,7 @@ func TestThisSessionWritesTheGrantBeforeTheRequestIsAnswered(t *testing.T) {
 	}
 	// A grant is remembered across a Daemon restart.
 	g := newScopeFixture(t)
-	g.native.put("ses_1", f.native.session("ses_1"))
+	pattern = g.b1 + "/*"
 	if err := g.s.storeBoundaryGrants(context.Background(), []boundaryGrant{{ID: "bg_1", Session: g.row.Key, Origin: g.row.Key, Project: "a", Workspace: "w1", Target: "b", Pattern: pattern, Created: 1}}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -34,9 +35,12 @@ import (
 //     (its root session's boundary_grants, see boundary_grants.go).
 //
 // Each folder is named in two forms, cleaned and with links resolved; a form
-// OpenCode would read as a pattern (with * or ?) is left out. The ask and
-// allow rules go from the shallowest folder to the deepest, so where two
-// registered folders lie inside each other the deeper one decides. Folders
+// OpenCode would read as a pattern (with * or ?) is left out. The rules go
+// from the shallowest folder to the deepest, a grant at the depth of the
+// folder it names and after the rules of that depth, so where registered
+// folders lie inside each other, or inside a granted folder, the deepest
+// one decides: a Project registered inside a granted folder still asks.
+// Folders
 // outside every registered Workspace, shell commands OpenCode cannot parse
 // (resource "*") and MCP tools are left to the user's own configuration.
 //
@@ -157,43 +161,61 @@ func scopeForms(directory string) []string {
 
 // scopeRules is the block for a session of project, in order.
 func scopeRules(registry []scopeProject, project string, grants []string) []scopeRule {
-	type folder struct{ path, effect string }
-	var folders []folder
-	seen := map[folder]bool{}
-	for _, entry := range registry {
+	type entry struct {
+		depth int
+		grant bool
+		path  string // the folder the rule names
+		rule  scopeRule
+	}
+	var entries []entry
+	seen := map[scopeRule]bool{}
+	add := func(path string, grant bool, rule scopeRule) {
+		if !seen[rule] {
+			seen[rule] = true
+			entries = append(entries, entry{scopeDepth(path), grant, path, rule})
+		}
+	}
+	for _, e := range registry {
 		effect := "ask"
-		if entry.id == project {
+		if e.id == project {
 			effect = "allow"
 		}
-		for _, directory := range entry.directories {
+		for _, directory := range e.directories {
 			for _, form := range scopeForms(directory) {
-				f := folder{form, effect}
-				if !seen[f] {
-					seen[f] = true
-					folders = append(folders, f)
-				}
+				add(form, false, scopeRule{"external_directory", form + "/*", effect})
 			}
 		}
 	}
-	// Shallowest first: the last rule that matches decides, so the deepest
-	// registered folder does. On one folder named twice ask comes last.
-	slices.SortFunc(folders, func(a, b folder) int {
-		if d := strings.Count(a.path, "/") - strings.Count(b.path, "/"); d != 0 {
-			return d
-		}
-		if c := strings.Compare(a.path, b.path); c != 0 {
-			return c
-		}
-		return strings.Compare(a.effect, b.effect)
-	})
-	rules := make([]scopeRule, 0, len(folders)+len(grants))
-	for _, f := range folders {
-		rules = append(rules, scopeRule{"external_directory", f.path + "/*", f.effect})
-	}
 	for _, pattern := range grants {
-		rules = append(rules, scopeRule{"external_directory", pattern, "allow"})
+		add(literalDirectory(pattern), true, scopeRule{"external_directory", pattern, "allow"})
+	}
+	// Shallowest first: the last rule that matches decides, so the deepest
+	// folder does. A grant comes after the registered folders of its depth,
+	// and on one folder named twice ask comes last.
+	slices.SortFunc(entries, func(a, b entry) int {
+		grant := func(e entry) int {
+			if e.grant {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Or(cmp.Compare(a.depth, b.depth), cmp.Compare(grant(a), grant(b)), strings.Compare(a.path, b.path),
+			strings.Compare(a.rule.Effect, b.rule.Effect), strings.Compare(a.rule.Resource, b.rule.Resource))
+	})
+	rules := make([]scopeRule, 0, len(entries))
+	for _, e := range entries {
+		rules = append(rules, e.rule)
 	}
 	return rules
+}
+
+// scopeDepth is the number of names in an absolute folder ("/" has none).
+func scopeDepth(path string) int {
+	path = strings.Trim(filepath.Clean(path), "/")
+	if path == "" {
+		return 0
+	}
+	return strings.Count(path, "/") + 1
 }
 
 // projectScopeState is what the Daemon knows of the boundary rules of its

@@ -3,6 +3,8 @@ package ade
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -48,6 +50,9 @@ type boundaryGrant struct {
 	Target    string `json:"target"`
 	Pattern   string `json:"pattern"`
 	Created   int64  `json:"created"`
+	// Invalid says why the grant no longer applies, after the registry
+	// changed under it; such a grant stays in the ledger as 무효.
+	Invalid string `json:"invalid,omitempty"`
 }
 
 // patterns lists the grants of the root session root, oldest first.
@@ -59,7 +64,9 @@ func (st *projectScopeState) patterns(root string) []string {
 	defer st.mu.Unlock()
 	var out []string
 	for _, grant := range st.grants[root] {
-		out = append(out, grant.Pattern)
+		if grant.Invalid == "" {
+			out = append(out, grant.Pattern)
+		}
 	}
 	return out
 }
@@ -99,6 +106,7 @@ func (s *State) loadBoundaryGrants(ctx context.Context) error {
 	s.projectScope.mu.Lock()
 	s.projectScope.grants = grants
 	s.projectScope.mu.Unlock()
+	s.projectScope.revalidate()
 	return nil
 }
 
@@ -123,6 +131,7 @@ func (st *projectScopeState) index(registry []scopeProject) {
 	st.mu.Lock()
 	st.owners = index
 	st.mu.Unlock()
+	st.revalidate()
 }
 
 // ownerOf is the Project of the nearest registered folder at or above
@@ -130,6 +139,10 @@ func (st *projectScopeState) index(registry []scopeProject) {
 func (st *projectScopeState) ownerOf(directory string) (scopeOwner, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	return st.ownerOfLocked(directory)
+}
+
+func (st *projectScopeState) ownerOfLocked(directory string) (scopeOwner, bool) {
 	for at := filepath.Clean(directory); ; at = filepath.Dir(at) {
 		if owner, ok := st.owners[at]; ok {
 			return owner, true
@@ -141,8 +154,10 @@ func (st *projectScopeState) ownerOf(directory string) (scopeOwner, bool) {
 }
 
 // literalDirectory is the folder an OpenCode request pattern names before
-// its first wildcard: "<dir>/*" names dir. "*" names none.
-func literalDirectory(pattern string) (string, bool) {
+// its first wildcard: "<dir>/*" names dir. A pattern without an absolute
+// folder before its first wildcard ("*", the resource of a command OpenCode
+// could not read) names the root: it can reach every folder.
+func literalDirectory(pattern string) string {
 	literal := pattern
 	if cut := strings.IndexAny(pattern, "*?"); cut >= 0 {
 		literal = pattern[:cut]
@@ -151,58 +166,107 @@ func literalDirectory(pattern string) (string, bool) {
 		}
 	}
 	if !filepath.IsAbs(literal) {
-		return "", false
+		return string(filepath.Separator)
 	}
-	return filepath.Clean(literal), true
+	return filepath.Clean(literal)
 }
 
-// classify marks request, of a session of project, when it reaches into a
-// Workspace of another registered Project (see the top of this file).
+// below reports whether form lies inside directory.
+func below(form, directory string) bool {
+	if directory == string(filepath.Separator) {
+		return form != directory
+	}
+	return strings.HasPrefix(form, directory+string(filepath.Separator))
+}
+
+// crossingsLocked adds to names the other Projects (not project) whose
+// registered folders pattern can reach: the Project of the nearest
+// registered folder at or above the folder it names, and every Project with
+// a registered folder below it.
+func (st *projectScopeState) crossingsLocked(pattern, project string, names []string) []string {
+	directory := literalDirectory(pattern)
+	if owner, found := st.ownerOfLocked(directory); found && owner.id != project && !slices.Contains(names, owner.name) {
+		names = append(names, owner.name)
+	}
+	for _, form := range slices.Sorted(maps.Keys(st.owners)) {
+		other := st.owners[form]
+		if below(form, directory) && other.id != project && !slices.Contains(names, other.name) {
+			names = append(names, other.name)
+		}
+	}
+	return names
+}
+
+// classify marks request, of a session of project, when a pattern it would
+// allow (its resources) or save reaches a registered folder of another
+// Project (see the top of this file). Such a request is never offered
+// "always"; "session" only when every pattern to save is grantable.
 func (st *projectScopeState) classify(request *AttentionRequest, project string) {
 	if st == nil || request.Kind != "permission" || request.Title != "external_directory" {
 		return
 	}
+	st.mu.Lock()
 	var names []string
-	for _, resource := range request.Resources {
-		directory, ok := literalDirectory(resource)
-		if !ok {
-			continue
-		}
-		if owner, found := st.ownerOf(directory); found && owner.id != project && !slices.Contains(names, owner.name) {
-			names = append(names, owner.name)
-		}
+	for _, pattern := range slices.Concat(request.Resources, request.SaveResources) {
+		names = st.crossingsLocked(pattern, project, names)
 	}
+	grantable := len(request.SaveResources) != 0 && !slices.ContainsFunc(request.SaveResources, func(pattern string) bool {
+		return st.grantProblemLocked(pattern, project, "") != ""
+	})
+	st.mu.Unlock()
 	if len(names) == 0 {
 		return
 	}
+	if len(names) > 3 {
+		names = append(names[:3], fmt.Sprintf("외 %d개", len(names)-3))
+	}
 	request.Boundary, request.BoundaryProject = "project", strings.Join(names, ", ")
 	request.Decisions = []string{"once", "reject"}
-	if len(request.SaveResources) != 0 && !slices.ContainsFunc(request.SaveResources, func(pattern string) bool { return !st.grantable(pattern, project) }) {
+	if grantable {
 		request.Decisions = []string{"once", "session", "reject"}
 	}
 }
 
 // grantable reports whether "이 세션에서 허용" may grant pattern to a session
-// of project: it names a folder inside another Project's Workspace, and no
-// Workspace of a third Project lies inside that folder (the grant would
-// open it too).
+// of project (see grantProblemLocked).
 func (st *projectScopeState) grantable(pattern, project string) bool {
-	directory, ok := literalDirectory(pattern)
-	if !ok {
-		return false
-	}
-	owner, found := st.ownerOf(directory)
-	if !found || owner.id == project {
-		return false
-	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	for form, other := range st.owners {
-		if strings.HasPrefix(form, directory+"/") && other.id != owner.id && other.id != project {
-			return false
+	return st.grantProblemLocked(pattern, project, "") == ""
+}
+
+// grantProblemLocked says why pattern may not be, or no longer is, granted
+// to a session of project: it must name a folder whose nearest registered
+// folder belongs to another Project (target, when given), and no Workspace
+// of a third Project may lie inside that folder (the grant would open it
+// too). "" when it may.
+func (st *projectScopeState) grantProblemLocked(pattern, project, target string) string {
+	directory := literalDirectory(pattern)
+	owner, found := st.ownerOfLocked(directory)
+	if !found || owner.id == project || target != "" && owner.id != target {
+		return "허용한 경로가 더 이상 그 Project의 Workspace가 아닙니다."
+	}
+	for _, form := range slices.Sorted(maps.Keys(st.owners)) {
+		if other := st.owners[form]; below(form, directory) && other.id != owner.id && other.id != project {
+			return "허용한 경로 안에 다른 Project ‘" + other.name + "’의 Workspace가 등록되었습니다."
 		}
 	}
-	return true
+	return ""
+}
+
+// revalidate decides again, after the registry changed or the ledger was
+// read, which grants still apply: a grant stops applying, and shows as 무효
+// with the reason, once its folder no longer belongs to the Project it was
+// given for or another Project's Workspace lies inside it.
+func (st *projectScopeState) revalidate() {
+	st.mu.Lock()
+	for _, grants := range st.grants {
+		for i := range grants {
+			grants[i].Invalid = st.grantProblemLocked(grants[i].Pattern, grants[i].Project, grants[i].Target)
+		}
+	}
+	st.mu.Unlock()
+	st.generation.Add(1)
 }
 
 // grantBoundary answers "이 세션에서 허용" for request, asked by the session
@@ -224,8 +288,10 @@ func (s *State) grantBoundary(ctx context.Context, p *Provider, key string, requ
 	now := time.Now().UnixMilli()
 	var added []boundaryGrant
 	for _, pattern := range request.SaveResources {
-		directory, _ := literalDirectory(pattern)
-		owner, _ := st.ownerOf(directory)
+		if !st.grantable(pattern, row.Project) {
+			return errBoundaryGrant
+		}
+		owner, _ := st.ownerOf(literalDirectory(pattern))
 		added = append(added, boundaryGrant{ID: "bg_" + token()[:24], Session: root, Origin: key, Project: row.Project,
 			Workspace: row.Workspace, Target: owner.id, Pattern: pattern, Created: now})
 	}
