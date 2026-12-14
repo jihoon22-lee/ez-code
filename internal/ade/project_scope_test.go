@@ -1,0 +1,663 @@
+package ade
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+// scopeNative is a Native double that keeps each session's rules and
+// metadata the way 2.2.5, 2.4.3 and 2.5.1 were seen to: POST /api/session
+// keeps the ones it is sent, PATCH replaces each list whole, and a fork
+// copies the rules but not the metadata.
+type scopeNative struct {
+	mu       sync.Mutex
+	sessions map[string]obj
+	seen     []string // "METHOD path"
+	// ignores makes PATCH answer 204 and keep nothing; fails makes it fail.
+	ignores, fails bool
+	prompts        int
+	compacts       int
+	created        []obj // the bodies of POST /api/session
+}
+
+func (n *scopeNative) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.seen = append(n.seen, r.Method+" "+r.URL.Path)
+	var body obj
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	reply := func(value any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(obj{"data": value})
+	}
+	copyOf := func(value any) any {
+		raw, _ := json.Marshal(value)
+		var out any
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+	if r.URL.Path == "/api/session/active" {
+		reply(obj{})
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/session") {
+		reply([]any{})
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session"), "/")
+	if r.Method == http.MethodPost && len(parts) == 1 {
+		n.created = append(n.created, copyOf(body).(obj))
+		id := fmt.Sprintf("ses_new%d", len(n.created))
+		m := obj{"id": id, "title": body["title"], "agent": body["agent"], "model": body["model"], "location": body["location"], "permissions": []any{}}
+		for _, field := range []string{"permissions", "metadata"} {
+			if value, ok := body[field]; ok {
+				m[field] = copyOf(value)
+			}
+		}
+		n.sessions[id] = m
+		reply(copyOf(m))
+		return
+	}
+	if len(parts) < 2 {
+		http.NotFound(w, r)
+		return
+	}
+	m, ok := n.sessions[parts[1]]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case len(parts) == 2 && r.Method == http.MethodGet:
+		reply(copyOf(m))
+	case len(parts) == 2 && r.Method == http.MethodPatch:
+		if n.fails {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
+		if !n.ignores {
+			for _, field := range []string{"permissions", "metadata", "title"} {
+				if value, ok := body[field]; ok {
+					m[field] = copyOf(value)
+				}
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case len(parts) == 3 && parts[2] == "prompt" && r.Method == http.MethodPost:
+		n.prompts++
+		reply(obj{"id": body["id"], "sessionID": parts[1], "type": "user"})
+	case len(parts) == 3 && parts[2] == "compact" && r.Method == http.MethodPost:
+		n.compacts++
+		reply(obj{"id": "msg_compaction"})
+	case len(parts) == 3 && parts[2] == "fork" && r.Method == http.MethodPost:
+		id := fmt.Sprintf("ses_fork%d", len(n.sessions)+1)
+		fork := obj{"id": id, "title": m["title"], "location": m["location"], "permissions": copyOf(m["permissions"])}
+		n.sessions[id] = fork
+		reply(copyOf(fork))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (n *scopeNative) session(id string) obj {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	raw, _ := json.Marshal(n.sessions[id])
+	var out obj
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func (n *scopeNative) put(id string, m obj) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	raw, _ := json.Marshal(m)
+	var stored obj
+	_ = json.Unmarshal(raw, &stored)
+	n.sessions[id] = stored
+}
+
+// count is the number of requests seen whose line is line.
+func (n *scopeNative) count(line string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	found := 0
+	for _, seen := range n.seen {
+		if seen == line {
+			found++
+		}
+	}
+	return found
+}
+
+func (n *scopeNative) sent() (prompts, compacts int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.prompts, n.compacts
+}
+
+func (n *scopeNative) set(ignores, fails bool) {
+	n.mu.Lock()
+	n.ignores, n.fails = ignores, fails
+	n.mu.Unlock()
+}
+
+// scopeFixture is a Daemon with Project A (Workspaces w1 and w2) and
+// Project B, and a session of A in w1 on a Provider the Daemon runs.
+type scopeFixture struct {
+	t          *testing.T
+	s          *State
+	native     *scopeNative
+	p          *Provider
+	w1, w2, b1 string
+	row        Session
+	mux        *http.ServeMux
+}
+
+func scopeDirectory(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func newScopeFixture(t *testing.T) *scopeFixture {
+	t.Helper()
+	native := &scopeNative{sessions: map[string]obj{}}
+	server := httptest.NewServer(native)
+	t.Cleanup(server.Close)
+	s := promptTestState(t, filepath.Join(t.TempDir(), "receipts.sqlite"))
+	f := &scopeFixture{t: t, s: s, native: native, w1: scopeDirectory(t), w2: scopeDirectory(t), b1: scopeDirectory(t)}
+	f.p = &Provider{Config: Config{ID: "one", Protocol: "v2", Version: "2.4.3", Profile: scopeDirectory(t), Management: "managed"}, epoch: "first",
+		client: server.Client(), address: server.URL, manageSessions: true, upstream: true, boundary: true, jobSupport: new(atomic.Int32)}
+	f.p.catalog = new(atomic.Pointer[nativeCatalog])
+	f.p.catalog.Store(&nativeCatalog{agents: []string{"build"}, models: []string{"a/b"}})
+	s.projects["a"] = Project{ID: "a", Name: "A", Directory: f.w1, Workspaces: []Workspace{{ID: "w1", Directory: f.w1}, {ID: "w2", Directory: f.w2}}}
+	s.projects["b"] = Project{ID: "b", Name: "B", Directory: f.b1, Workspaces: []Workspace{{ID: "b1", Directory: f.b1}}}
+	s.providers[f.p.ID] = f.p
+	s.health[f.p.ID] = Health{Process: true, API: true, Stream: true}
+	s.controls = map[string]*providerControl{f.p.ID: {config: f.p.Config, lifecycle: "running"}}
+	f.row = Session{Key: "one~ses_1", Native: "ses_1", Provider: f.p.ID, Project: "a", Workspace: "w1", Title: "작업", Agent: "build", Model: "a/b", Status: "idle", Attention: Attention{Known: true}}
+	s.sessions[f.row.Key] = f.row
+	// A v0.9.0 session: a rule of the user's own, and no block.
+	native.put("ses_1", obj{"id": "ses_1", "title": "작업", "location": obj{"directory": f.w1},
+		"permissions": []any{obj{"action": "bash", "resource": "rm *", "effect": "deny"}}, "metadata": obj{"other": "kept"}})
+	f.mux = http.NewServeMux()
+	f.mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(context.Background(), s.sessionLookup))
+	f.mux.HandleFunc("POST /api/sessions", s.createSessionRoute(context.Background()))
+	s.sessionControlRoutes(context.Background(), f.mux, s.sessionLookup)
+	s.managementRoutes(f.mux, s.sessionLookup)
+	t.Cleanup(s.background.Wait)
+	return f
+}
+
+func (f *scopeFixture) post(path string, body obj) *httptest.ResponseRecorder {
+	f.t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw))))
+	return w
+}
+
+func (f *scopeFixture) prompt(body obj) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return f.post("/api/sessions/"+f.row.Key+"/prompt", body)
+}
+
+// block is the block a session of project should hold now.
+func (f *scopeFixture) block(project string, grants ...string) []any {
+	f.s.mu.Lock()
+	registry := f.s.scopeRegistryLocked()
+	f.s.mu.Unlock()
+	var out []any
+	for _, rule := range scopeRules(registry, project, grants) {
+		out = append(out, rule.native())
+	}
+	return out
+}
+
+func (f *scopeFixture) receipts() int {
+	f.t.Helper()
+	var n int
+	if err := f.s.registry.db.QueryRow("SELECT count(*) FROM prompt_receipts").Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+func ruleList(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+func TestTheBoundaryRulesAskForOtherProjectsAndAllowTheSessionsOwn(t *testing.T) {
+	root := scopeDirectory(t)
+	mk := func(path string) string {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	a := mk(filepath.Join(root, "a"))
+	tree := mk(filepath.Join(root, "trees", "a-two"))
+	b := mk(filepath.Join(root, "b"))
+	inner := mk(filepath.Join(b, "vendor", "c"))
+	// A Worktree of A registered through a link: both forms are named.
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(tree, link); err != nil {
+		t.Fatal(err)
+	}
+	wild := mk(filepath.Join(root, "odd*name"))
+	registry := []scopeProject{
+		{id: "a", directories: []string{a, link + "/"}},
+		{id: "b", directories: []string{b}},
+		{id: "c", directories: []string{inner}},
+		{id: "w", directories: []string{wild}},
+	}
+	got := scopeRules(registry, "a", []string{b + "/notes/*"})
+	want := []scopeRule{
+		{"external_directory", a + "/*", "allow"},
+		{"external_directory", b + "/*", "ask"},
+		{"external_directory", link + "/*", "allow"},
+		{"external_directory", tree + "/*", "allow"},
+		{"external_directory", inner + "/*", "ask"},
+		{"external_directory", b + "/notes/*", "allow"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rules for A:\n got %v\nwant %v", got, want)
+	}
+	// Seen from C, nested in B: B asks, and C's own folder is allowed
+	// after it, so C's files never ask while B's do.
+	fromC := scopeRules(registry, "c", nil)
+	if fromC[len(fromC)-1] != (scopeRule{"external_directory", inner + "/*", "allow"}) || !slices.Contains(fromC, scopeRule{"external_directory", b + "/*", "ask"}) {
+		t.Fatalf("rules for C: %v", fromC)
+	}
+	// Seen from B, C is asked about after B's own allow.
+	fromB := scopeRules(registry, "b", nil)
+	if i, j := slices.Index(fromB, scopeRule{"external_directory", b + "/*", "allow"}), slices.Index(fromB, scopeRule{"external_directory", inner + "/*", "ask"}); i < 0 || j < i {
+		t.Fatalf("rules for B: %v", fromB)
+	}
+	for _, rule := range got {
+		if strings.ContainsAny(strings.TrimSuffix(rule.Resource, "/*"), "*?") {
+			t.Fatalf("a wildcard path became a rule: %v", rule)
+		}
+	}
+	// Nothing outside the registered Workspaces, and nothing for MCP.
+	for _, rule := range append(got, fromB...) {
+		if rule.Action != "external_directory" || rule.Resource == "*" || rule.Effect == "deny" {
+			t.Fatalf("a rule beyond the boundary: %v", rule)
+		}
+	}
+}
+
+func TestANewSessionIsCreatedWithTheBoundaryRules(t *testing.T) {
+	f := newScopeFixture(t)
+	w := f.post("/api/sessions", obj{"provider": "one", "project": "a", "workspace": "w2", "model": "a/b", "agent": "build"})
+	if w.Code != 200 {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	f.native.mu.Lock()
+	body := f.native.created[0]
+	f.native.mu.Unlock()
+	if ruleList(body["permissions"]) != ruleList(f.block("a")) {
+		t.Fatalf("the create body's rules: %s", ruleList(body["permissions"]))
+	}
+	marker, ok := scopeMarkerOf(body["metadata"])
+	if !ok || marker.Count != len(f.block("a")) {
+		t.Fatalf("the create body's marker: %v", body["metadata"])
+	}
+	var created struct{ Key string }
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	if f.s.projectScope.sessionFailed(created.Key) || f.native.count("PATCH /api/session/ses_new1") != 0 {
+		t.Fatal("a session created with its rules was not taken as verified")
+	}
+	// The Daemon's own self-check, and a Provider it does not run, send none.
+	f.p.boundary = false
+	if w := f.post("/api/sessions", obj{"provider": "one", "project": "a", "workspace": "w1", "model": "a/b", "agent": "build"}); w.Code != 200 {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	f.native.mu.Lock()
+	plain := f.native.created[1]
+	f.native.mu.Unlock()
+	if _, ok := plain["permissions"]; ok {
+		t.Fatalf("rules were sent without the boundary: %v", plain)
+	}
+}
+
+func TestAReadOnlyReviewKeepsOnlyItsDenyRule(t *testing.T) {
+	f := newScopeFixture(t)
+	if _, err := f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1}).createSession(context.Background(), "리뷰", "build", "a/b", "ses_review", nil); err == nil {
+		// The double does not keep the review ID, so the create is refused
+		// after it was sent; the body is what this is about.
+		t.Fatal("the double was taken for a review")
+	}
+	f.native.mu.Lock()
+	body := f.native.created[0]
+	f.native.mu.Unlock()
+	if ruleList(body["permissions"]) != `[{"action":"*","effect":"deny","resource":"*"}]` || ruleList(body["metadata"]) != `{"ezCodeReadOnlyReview":true}` {
+		t.Fatalf("a review's create body: %v", body)
+	}
+	// And a prompt to a review is not given the block.
+	review := f.row
+	review.Key, review.Native, review.ReadOnlyReview = "one~ses_rev", "ses_rev", true
+	if err := f.s.ensureProjectScope(context.Background(), f.p.inWorkspace("a", Workspace{ID: "w1", Directory: f.w1}), review, nil); err != nil || f.native.count("GET /api/session/ses_rev") != 0 {
+		t.Fatalf("a review was checked for the block: %v", err)
+	}
+}
+
+func TestAPromptIsSentOnlyAfterTheBoundaryRulesAreVerified(t *testing.T) {
+	user := obj{"action": "bash", "resource": "rm *", "effect": "deny"}
+	t.Run("a session without the rules gets them first, and keeps its own", func(t *testing.T) {
+		f := newScopeFixture(t)
+		if w := f.prompt(obj{"text": "계속", "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+			t.Fatalf("prompt: %d %s", w.Code, w.Body)
+		}
+		m := f.native.session("ses_1")
+		if want := ruleList(append([]any{user}, f.block("a")...)); ruleList(m["permissions"]) != want {
+			t.Fatalf("rules after the first prompt:\n got %s\nwant %s", ruleList(m["permissions"]), want)
+		}
+		if object(m["metadata"])["other"] != "kept" {
+			t.Fatalf("the session's own metadata was lost: %v", m["metadata"])
+		}
+		if prompts, _ := f.native.sent(); prompts != 1 || f.native.count("PATCH /api/session/ses_1") != 1 {
+			t.Fatalf("prompts %d, patches %d", prompts, f.native.count("PATCH /api/session/ses_1"))
+		}
+		// Verified: the next prompt reads the session once and writes nothing.
+		f.s.mu.Lock()
+		delete(f.s.submitting, f.row.Key)
+		f.s.mu.Unlock()
+		reads := f.native.count("GET /api/session/ses_1")
+		if w := f.prompt(obj{"text": "다음", "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+			t.Fatalf("second prompt: %d %s", w.Code, w.Body)
+		}
+		if f.native.count("PATCH /api/session/ses_1") != 1 || f.native.count("GET /api/session/ses_1") != reads+1 {
+			t.Fatalf("a verified session was written again: patches %d, reads %d", f.native.count("PATCH /api/session/ses_1"), f.native.count("GET /api/session/ses_1")-reads)
+		}
+	})
+	t.Run("rules another client put after the block are kept before it", func(t *testing.T) {
+		f := newScopeFixture(t)
+		block := f.block("a")
+		opened := obj{"action": "external_directory", "resource": "*", "effect": "allow"}
+		f.native.put("ses_1", obj{"id": "ses_1", "location": obj{"directory": f.w1},
+			"permissions": append(append([]any{user}, block...), opened),
+			"metadata":    obj{"ezCodeScope": markerOf(scopeViewOf(block)).native()}})
+		if w := f.prompt(obj{"text": "계속", "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+			t.Fatalf("prompt: %d %s", w.Code, w.Body)
+		}
+		if got, want := ruleList(f.native.session("ses_1")["permissions"]), ruleList(append([]any{user, opened}, block...)); got != want {
+			t.Fatalf("rules:\n got %s\nwant %s", got, want)
+		}
+	})
+	t.Run("a block changed in place is written again", func(t *testing.T) {
+		f := newScopeFixture(t)
+		block := f.block("a")
+		changed := slices.Clone(block)
+		changed[0] = obj{"action": "external_directory", "resource": f.b1 + "/*", "effect": "allow"}
+		f.native.put("ses_1", obj{"id": "ses_1", "location": obj{"directory": f.w1},
+			"permissions": changed, "metadata": obj{"ezCodeScope": markerOf(scopeViewOf(block)).native()}})
+		if w := f.prompt(obj{"text": "계속", "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+			t.Fatalf("prompt: %d %s", w.Code, w.Body)
+		}
+		got := f.native.session("ses_1")["permissions"]
+		if tail := rows(got)[len(rows(got))-len(block):]; ruleList(tail) != ruleList(block) {
+			t.Fatalf("rules: %s", ruleList(got))
+		}
+	})
+	for _, failure := range []struct {
+		name           string
+		ignores, fails bool
+	}{
+		{"Native does not keep the rules", true, false},
+		{"Native refuses the change", false, true},
+	} {
+		t.Run(failure.name, func(t *testing.T) {
+			f := newScopeFixture(t)
+			f.native.set(failure.ignores, failure.fails)
+			refusedWith(t, f.prompt(obj{"text": "계속", "requestId": token()[:32]}), http.StatusConflict, errProjectScopeUnverified.Error(), codeProjectScopeUnverified)
+			if prompts, _ := f.native.sent(); prompts != 0 || f.receipts() != 0 {
+				t.Fatalf("refused, yet %d prompts and %d receipts", prompts, f.receipts())
+			}
+			// A client older than receipts is refused the same way, before
+			// the session is marked as sending.
+			refusedWith(t, f.prompt(obj{"text": "계속"}), http.StatusConflict, errProjectScopeUnverified.Error(), codeProjectScopeUnverified)
+			f.s.mu.Lock()
+			marked := f.s.submitting[f.row.Key]
+			f.s.mu.Unlock()
+			if prompts, _ := f.native.sent(); prompts != 0 || marked {
+				t.Fatalf("a plain prompt went on: %d prompts, marked %v", prompts, marked)
+			}
+			if !f.s.projectScope.sessionFailed(f.row.Key) {
+				t.Fatal("the failure was not recorded")
+			}
+			// Once Native keeps them, the prompt goes.
+			f.native.set(false, false)
+			if w := f.prompt(obj{"text": "계속", "requestId": token()[:32]}); w.Code != http.StatusAccepted || f.s.projectScope.sessionFailed(f.row.Key) {
+				t.Fatalf("after recovery: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+func scopeViewOf(rules []any) []scopeRule {
+	view := make([]scopeRule, len(rules))
+	for i, rule := range rules {
+		view[i] = scopeRuleOf(rule)
+	}
+	return view
+}
+
+func TestACompactionWaitsForTheBoundaryRules(t *testing.T) {
+	f := newScopeFixture(t)
+	f.native.set(true, false)
+	refusedWith(t, f.post("/api/sessions/"+f.row.Key+"/compact", obj{}), http.StatusConflict, errProjectScopeUnverified.Error(), codeProjectScopeUnverified)
+	if _, compacts := f.native.sent(); compacts != 0 {
+		t.Fatal("a compaction was started without the rules")
+	}
+	f.native.set(false, false)
+	if w := f.post("/api/sessions/"+f.row.Key+"/compact", obj{}); w.Code != http.StatusAccepted {
+		t.Fatalf("compaction: %d %s", w.Code, w.Body)
+	}
+	if _, compacts := f.native.sent(); compacts != 1 || ruleList(rows(f.native.session("ses_1")["permissions"])[1:]) != ruleList(f.block("a")) {
+		t.Fatalf("compactions %d, rules %s", compacts, ruleList(f.native.session("ses_1")["permissions"]))
+	}
+}
+
+func TestAQueuedPromptWhoseRulesCannotBeVerifiedStaysQueuedWithTheReason(t *testing.T) {
+	f := newQueueFixture(t)
+	shortQueueGrace(t)
+	// The double's session has no location: its rules cannot be verified.
+	f.p.boundary = true
+	f.insert(t, queueID(0), "waiting")
+	f.drain(t, queueID(0))
+	if got := f.state(t, queueID(0)); got != "blocked" || f.native.sent() != 0 || f.receipts(t) != 0 {
+		t.Fatalf("state %s, Native writes %d, receipts %d", got, f.native.sent(), f.receipts(t))
+	}
+	items := f.listed(t)
+	if len(items) != 1 || items[0].Reason != "scope" {
+		t.Fatalf("listed %+v", items)
+	}
+	// The same row goes out once the rules can be checked (control).
+	g := newQueueFixture(t)
+	g.insert(t, queueID(0), "waiting")
+	g.drain(t, queueID(0))
+	if got := g.state(t, queueID(0)); got != "sending" || g.native.sent() != 1 {
+		t.Fatalf("control: state %s, writes %d", got, g.native.sent())
+	}
+}
+
+func TestAScheduledRunWhoseRulesCannotBeVerifiedIsRecordedAndTheScheduleGoesOn(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.p.boundary = true
+	sc := f.create(t, sessionSchedule(nil))
+	f.at(seoul(t, f, 11, 9, 0, 1))
+	f.c.step(t.Context())
+	got := f.row(t, sc.ID)
+	if got.LastStatus != "failed" || got.LastDetail != scheduleScopeFailure || !got.Enabled || got.Next != seoul(t, f, 12, 9, 0, 0).UnixMilli() {
+		t.Fatalf("after the refused run %+v", got)
+	}
+	if rows := f.queueRows(t); len(rows) != 0 || f.native.sent() != 0 {
+		t.Fatalf("queued %d rows, sent %d", len(rows), f.native.sent())
+	}
+}
+
+func TestAForkGetsTheRulesOfItsOwnAndNotTheGrantsOfItsSource(t *testing.T) {
+	f := newScopeFixture(t)
+	user := obj{"action": "bash", "resource": "rm *", "effect": "deny"}
+	// The source holds its block with a grant to B, as "이 세션에서 허용" left it.
+	f.s.projectScope.grants[f.row.Key] = []boundaryGrant{{ID: "g1", Pattern: f.b1 + "/*"}}
+	source := f.block("a", f.b1+"/*")
+	f.native.put("ses_1", obj{"id": "ses_1", "title": "작업", "location": obj{"directory": f.w1},
+		"permissions": append([]any{user}, source...), "metadata": obj{"ezCodeScope": markerOf(scopeViewOf(source)).native()}})
+	w := f.post("/api/sessions/"+f.row.Key+"/manage", obj{"project": "a", "workspace": "w1", "epoch": "first", "generation": f.s.generation, "action": "fork"})
+	if w.Code != 200 {
+		t.Fatalf("fork: %d %s", w.Code, w.Body)
+	}
+	var out struct{ Key string }
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	_, id, _ := strings.Cut(out.Key, "~")
+	fork := f.native.session(id)
+	if got, want := ruleList(fork["permissions"]), ruleList(append([]any{user}, f.block("a")...)); got != want {
+		t.Fatalf("the fork's rules:\n got %s\nwant %s", got, want)
+	}
+	if _, ok := scopeMarkerOf(fork["metadata"]); !ok {
+		t.Fatalf("the fork has no marker: %v", fork["metadata"])
+	}
+}
+
+func TestRulesTheDaemonDidNotWriteAreCheckedAgain(t *testing.T) {
+	f := newScopeFixture(t)
+	if w := f.prompt(obj{"text": "계속", "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+		t.Fatalf("prompt: %d %s", w.Code, w.Body)
+	}
+	written := rows(f.native.session("ses_1")["permissions"])
+	// The event of the Daemon's own write.
+	f.s.nativeEvent(context.Background(), f.p, obj{"type": "session.permissions", "data": obj{"sessionID": "ses_1", "permissions": written}})
+	if batch := f.s.projectScope.take(10); len(batch) != 0 {
+		t.Fatalf("the Daemon's own write was queued: %v", batch)
+	}
+	// Another client opens B.
+	opened := append(slices.Clone(written), obj{"action": "external_directory", "resource": f.b1 + "/*", "effect": "allow"})
+	f.native.put("ses_1", obj{"id": "ses_1", "location": obj{"directory": f.w1}, "permissions": opened, "metadata": f.native.session("ses_1")["metadata"]})
+	f.s.nativeEvent(context.Background(), f.p, obj{"type": "session.permissions", "data": obj{"sessionID": "ses_1", "permissions": opened}})
+	batch := f.s.projectScope.take(10)
+	if _, queued := batch[f.row.Key]; !queued {
+		t.Fatalf("a foreign change was not queued: %v", batch)
+	}
+	for key, hint := range batch {
+		f.s.recheckProjectScope(context.Background(), key, hint)
+	}
+	got := rows(f.native.session("ses_1")["permissions"])
+	if ruleList(got[len(got)-len(f.block("a")):]) != ruleList(f.block("a")) {
+		t.Fatalf("the block is not last again: %s", ruleList(got))
+	}
+}
+
+func TestARegistryChangeChecksTheSessionsAgain(t *testing.T) {
+	f := newScopeFixture(t)
+	if w := f.prompt(obj{"text": "계속", "requestId": token()[:32]}); w.Code != http.StatusAccepted {
+		t.Fatalf("prompt: %d %s", w.Code, w.Body)
+	}
+	before := f.s.projectScope.generation.Load()
+	c := scopeDirectory(t)
+	f.s.mu.Lock()
+	f.s.projects["c"] = Project{ID: "c", Name: "C", Directory: c, Workspaces: []Workspace{{ID: "c1", Directory: c}}}
+	f.s.projectsChanged()
+	f.s.mu.Unlock()
+	if f.s.projectScope.generation.Load() == before {
+		t.Fatal("the registry change did not move the generation")
+	}
+	batch := f.s.projectScope.take(10)
+	if _, queued := batch[f.row.Key]; !queued {
+		t.Fatalf("the session was not queued: %v", batch)
+	}
+	for key, hint := range batch {
+		f.s.recheckProjectScope(context.Background(), key, hint)
+	}
+	if !slices.ContainsFunc(rows(f.native.session("ses_1")["permissions"]), func(v any) bool {
+		return scopeRuleOf(v) == scopeRule{"external_directory", c + "/*", "ask"}
+	}) {
+		t.Fatalf("the new Project is not asked about: %s", ruleList(f.native.session("ses_1")["permissions"]))
+	}
+}
+
+func TestTheDaemonAnnouncesProjectScopeAndTheGatewayDoesNotRequireIt(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "project-scope-v1") {
+		t.Fatal("project-scope-v1 is not announced")
+	}
+	if slices.Contains(gatewayFeatures, "project-scope-v1") {
+		t.Fatal("the Gateway requires project-scope-v1 of its Daemon")
+	}
+}
+
+func TestTheProviderShowsWhetherTheBoundaryIsApplied(t *testing.T) {
+	f := newScopeFixture(t)
+	status := func() (any, string) {
+		f.s.mu.Lock()
+		defer f.s.mu.Unlock()
+		caps := f.s.providerCapabilities(f.p)
+		return caps["projectScope"], caps["reasons"].(map[string]string)["projectScope"]
+	}
+	if got, reason := status(); got != "applied" || reason != "" {
+		t.Fatalf("a verified pin: %v %q", got, reason)
+	}
+	f.native.set(true, false)
+	f.prompt(obj{"text": "계속", "requestId": token()[:32]})
+	if got, reason := status(); got != "unverified" || reason == "" {
+		t.Fatalf("after a failed check: %v %q", got, reason)
+	}
+	f.native.set(false, false)
+	f.prompt(obj{"text": "계속", "requestId": token()[:32]})
+	if got, _ := status(); got != "applied" {
+		t.Fatalf("after the check passed again: %v", got)
+	}
+	// treatAs does not raise it: only an official pinned binary was verified.
+	f.p.upstream, f.p.treatedAs = false, "2.4.3"
+	if got, _ := status(); got != "unverified" {
+		t.Fatalf("a binary treated as a pin: %v", got)
+	}
+}
+
+func TestAnImportedSessionIsCheckedForTheBoundaryRules(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "selected")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	registry, _, err := openProjects(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.db.Close()
+	s := newState()
+	s.registry = registry
+	if err := s.initImports(); err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{Config: Config{ID: "v2", Protocol: "v2"}, boundary: true}
+	s.providers[p.ID] = p
+	selection := importSelections{dirs: []string{path},
+		paths:    map[string]importLocalPath{path: {info: importPathInfo(path)}},
+		sessions: map[string][]obj{path: {{"id": "ses_selected", "title": "selected"}}},
+	}
+	if _, err := s.applyImport(p, selection, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, queued := s.projectScope.take(10)["v2~ses_selected"]; !queued {
+		t.Fatal("the imported session was not queued for a check")
+	}
+}

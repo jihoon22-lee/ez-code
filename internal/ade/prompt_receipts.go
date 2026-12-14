@@ -751,6 +751,11 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		}
 		files = []promptAttachment{evidence}
 	}
+	// The session's Project boundary rules, before anything is stored for
+	// the turn (see project_scope.go).
+	if err := s.ensureProjectScope(ctx, p, row, nil); err != nil {
+		return rec, err
+	}
 	body, command, err := p.nativeInput(ctx, opt)
 	if err != nil {
 		return rec, err

@@ -81,6 +81,9 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 				return
 			}
 			q.Reason = queueBlockReason(p, row, q)
+			if q.Reason == "" && q.State == "blocked" && s.projectScope.sessionFailed(row.Key) {
+				q.Reason = "scope" // see project_scope.go
+			}
 			out = append(out, q)
 		}
 		if rows.Err() != nil {
@@ -651,7 +654,9 @@ func (s *State) holdOrBlockQueueItem(ctx context.Context, db *sql.DB, p *Provide
 
 // queueBlockReason says why a blocked item cannot be sent, when known:
 // "choices" when the session's model or agent mode is no longer offered,
-// "workspace" when the workspace directory can no longer be bound.
+// "workspace" when the workspace directory can no longer be bound. (The
+// queue route adds "scope" when the session's Project boundary rules could
+// not be verified.)
 func queueBlockReason(p *Provider, row Session, q queueItem) string {
 	if q.State != "blocked" {
 		return ""

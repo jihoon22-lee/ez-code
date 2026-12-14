@@ -534,5 +534,10 @@ func (s *State) applyImport(p *Provider, selected importSelections, trustConfig 
 			break
 		}
 	}
+	imported := map[string]bool{}
+	for _, key := range sessions {
+		imported[key] = true
+	}
+	s.queueProjectScopeLocked(func(row Session) bool { return imported[row.Key] })
 	return obj{"projects": projects, "sessions": sessions}, nil
 }

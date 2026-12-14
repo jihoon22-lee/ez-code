@@ -118,6 +118,10 @@ type Provider struct {
 	// user's word for one that is not registered yet (see configTrust).
 	trust     *configTrust
 	trustSaid bool
+	// boundary says the Daemon keeps the Project boundary rules in this
+	// Provider's sessions (see project_scope.go). Set, with trust, for every
+	// Provider the Daemon starts.
+	boundary bool
 	// startDirectory is the folder the process was started in, when it was
 	// given one (an isolated test instance's demo folder; "" in an operating
 	// instance, whose process starts in its own profile).
@@ -727,9 +731,13 @@ func (p *Provider) sessionPath(id string) string {
 	return "/api/session/" + url.PathEscape(id)
 }
 func (p *Provider) create(ctx context.Context, title, agent, model string) (obj, error) {
-	return p.createSession(ctx, title, agent, model, "")
+	return p.createSession(ctx, title, agent, model, "", nil)
 }
-func (p *Provider) createSession(ctx context.Context, title, agent, model string, reviewID string) (obj, error) {
+
+// createSession opens a Native session. A read-only review (reviewID) gets
+// its single deny rule; another session gets block, the Project boundary
+// rules, when the Daemon keeps them (see project_scope.go).
+func (p *Provider) createSession(ctx context.Context, title, agent, model string, reviewID string, block []scopeRule) (obj, error) {
 	choices := p.choices()
 	if !slices.Contains(choices.agents, agent) || !slices.Contains(choices.models, model) {
 		return nil, errors.New("unsupported model or agent")
@@ -748,6 +756,13 @@ func (p *Provider) createSession(ctx context.Context, title, agent, model string
 		}
 		body["metadata"] = obj{"ezCodeReadOnlyReview": true}
 		body["permissions"] = []obj{{"action": "*", "resource": "*", "effect": "deny"}}
+	} else if block != nil {
+		rules := make([]obj, len(block))
+		for i, rule := range block {
+			rules[i] = rule.native()
+		}
+		body["permissions"] = rules
+		body["metadata"] = obj{"ezCodeScope": markerOf(block).native()}
 	}
 	v, err := p.call(ctx, "POST", "/api/session", body)
 	m := object(p.unwrap(v))

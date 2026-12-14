@@ -202,6 +202,20 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 				return
 			}
 			s.save(p, fork, "", nil)
+			// Native copies the source's rules into the fork but not its
+			// metadata: the source's marker finds the block to replace. A
+			// failure is recorded; the fork's first turn is refused until
+			// its rules are verified.
+			s.mu.Lock()
+			forked, saved := s.sessions[p.ID+"~"+id]
+			s.mu.Unlock()
+			var hint *scopeMarker
+			if marker, marked := scopeMarkerOf(m["metadata"]); marked {
+				hint = &marker
+			}
+			if saved {
+				_ = s.ensureProjectScope(ctx, p, forked, hint)
+			}
 			writeJSON(w, obj{"key": p.ID + "~" + id})
 			return
 		case "delete":

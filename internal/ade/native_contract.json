@@ -58,6 +58,7 @@
     {"type": "session.renamed"},
     {"type": "session.agent.selected"},
     {"type": "session.model.selected"},
+    {"type": "session.permissions"},
     {"type": "session.status"},
     {"type": "permission.asked"},
     {"type": "permission.replied"},

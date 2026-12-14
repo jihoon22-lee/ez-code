@@ -517,6 +517,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(ctx, lookup))
 	s.stopRoutes(ctx, mux, lookup)
 	s.background.Go(func() { s.drainQueue(ctx) })
+	s.background.Go(func() { s.sweepProjectScope(ctx) })
 	s.background.Go(func() { s.backfillMessages(ctx) })
 	s.background.Go(func() { s.backfillUsage(ctx) })
 	s.background.Go(func() { s.telemetry.run(ctx) })
@@ -787,7 +788,11 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 			return "", false, refuse(503, "리뷰 권한을 기록할 수 없습니다.")
 		}
 	}
-	m, err := p.createSession(ctx, in.Title, in.Agent, in.Model, reviewID)
+	var block []scopeRule
+	if reviewID == "" {
+		block = s.projectScopeCreate(p, project.ID)
+	}
+	m, err := p.createSession(ctx, in.Title, in.Agent, in.Model, reviewID, block)
 	if errors.Is(err, errReadOnlyReview) {
 		return "", false, refuse(409, err.Error())
 	}
@@ -808,6 +813,7 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 		return "", false, refuse(500, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.")
 	}
 	s.save(p, m, "", nil)
+	s.projectScopeCreated(p, p.ID+"~"+str(m["id"]), m, block)
 	return p.ID + "~" + str(m["id"]), reviewID != "", nil
 }
 
@@ -880,6 +886,15 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			http.Error(w, "메시지를 입력하세요.", 400)
 			return
 		}
+		// A prompt with a request ID is checked in submitNativePrompt,
+		// before its receipt; one without is checked here, before the
+		// session is marked as sending.
+		if in.RequestID == "" {
+			if err := s.ensureProjectScope(ctx, p, row, nil); err != nil {
+				refuseWithCode(w, codeProjectScopeUnverified, errProjectScopeUnverified.Error(), http.StatusConflict)
+				return
+			}
+		}
 		s.mu.Lock()
 		row, ok := s.sessions[row.Key]
 		if !ok {
@@ -918,6 +933,10 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			}
 			untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
 			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
+			if errors.Is(err, errProjectScopeUnverified) {
+				refuseWithCode(w, codeProjectScopeUnverified, errProjectScopeUnverified.Error(), http.StatusConflict)
+				return
+			}
 			if errors.Is(err, errReadOnlyReview) {
 				http.Error(w, err.Error(), 409)
 				return

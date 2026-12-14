@@ -268,4 +268,5 @@ func (s *State) forgetLeft(ctx context.Context) {
 // projectsChanged is called with State.mu held after State.projects changed.
 func (s *State) projectsChanged() {
 	s.trust.follow(s.projects)
+	s.projectScopeChangedLocked()
 }

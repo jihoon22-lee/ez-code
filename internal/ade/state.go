@@ -66,6 +66,9 @@ type State struct {
 	// scoped to (see configTrust). It has its own lock, which is taken
 	// after mu or alone.
 	trust *configTrust
+	// projectScope is what the Daemon knows of the Project boundary rules of
+	// its sessions (see project_scope.go). It has its own lock, taken last.
+	projectScope *projectScopeState
 
 	// Queue item ID -> when its session's model or agent was first seen
 	// missing from the catalog (see drainQueueItem).
@@ -158,6 +161,12 @@ func newState() *State {
 	s := &State{store: &storeHealth{}, archives: map[archiveKey]bool{}, reviews: map[archiveKey]bool{}, attentionSecret: []byte(token()), inbox: map[attentionKey]*inboxEntry{}, deliveries: map[attentionKey]string{}, dirtyExecutions: map[string]bool{}, executions: map[string]*sessionExecution{}, cacheDirty: map[string]bool{}, projectLife: map[string]*orderedRWMutex[projectLifeLock]{}, scopeLocks: map[string]*scopeRefresh{}, submitting: map[string]bool{}, pushArmed: map[string]string{}, projects: map[string]Project{}, live: map[string]*textPreview{}, liveReasoning: map[string]*textPreview{}, generation: token()[:16], providers: map[string]*Provider{}, health: map[string]Health{}, sessions: map[string]Session{}, broker: newSSEBroker(), wakeQueue: make(chan struct{}, 1)}
 	s.lifetime = context.Background()
 	s.trust = &configTrust{}
+	s.projectScope = newProjectScopeState()
+	s.projectScope.changed = func(string) {
+		s.mu.Lock()
+		s.emit("", "providers", s.providerViews())
+		s.mu.Unlock()
+	}
 	s.receiptAnswered, s.receiptUnanswered = receiptAnsweredPace, receiptUnansweredPace
 	s.receiptIdle, s.receiptSweepGap = 3*time.Second, 5*time.Second
 	s.resyncRetryDelay = 5 * time.Second
@@ -321,7 +330,7 @@ func (s *State) providerViews() []obj {
 			"enableProjectConfig": useProjectConfig(cfg),
 			"defaultModel":        choices.defaultModel,
 			"modelSpeeds":         choices.speeds,
-			"capabilities":        p.nativeCapabilities(),
+			"capabilities":        s.providerCapabilities(p),
 			"distribution":        p.distributionView(cfg.TreatAs),
 			"name":                cfg.Name,
 			"version":             p.Version,
@@ -707,6 +716,7 @@ func (s *State) removeSession(key string) {
 	delete(s.submitting, key)
 	delete(s.submitTurns, key)
 	delete(s.pushArmed, key)
+	s.projectScope.forget(key)
 	s.emit("", "remove", key)
 }
 
@@ -1099,6 +1109,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	switch typ {
 	case "mcp.status.changed", "mcp.resources.changed":
 		s.mcpChanged(p, str(data["server"]))
+		return nil
+	case "session.permissions":
+		s.projectScopeEvent(p, id, rows(data["permissions"]))
 		return nil
 	case "shell.exited":
 		s.mu.Lock()
