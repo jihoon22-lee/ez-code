@@ -152,6 +152,9 @@ type State struct {
 	startedAt int64
 	// a2a serves the experimental read-only A2A endpoint (see a2a.go).
 	a2a *a2aService
+	// eventCounts counts each Provider's Native events by type since the
+	// Daemon started, for the diagnostics (native_event_counts.go).
+	eventCounts nativeEventCounts
 }
 
 func newState() *State {
@@ -1020,7 +1023,9 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 				s.setHealth(p, func(h *Health) { h.Stream = true })
 				queue.add(nil, false, true)
 			}, func(e obj) {
-				queue.heard.Store(time.Now().UnixNano())
+				now := time.Now()
+				queue.heard.Store(now.UnixNano())
+				s.eventCounts.note(p.ID, e, now)
 				nativeFaults.Load().sample(p.ID, e)
 				select {
 				case ch <- e:

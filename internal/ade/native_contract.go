@@ -33,6 +33,9 @@ type contractEvent struct {
 type nativeContractSpec struct {
 	Operations []contractOperation `json:"operations"`
 	Events     []contractEvent     `json:"events"`
+	// Declared are the other events the pinned schemas declare. Nothing acts
+	// on them; the diagnostics tell them from names no pinned version has.
+	Declared []string `json:"declared"`
 }
 
 var nativeContract = func() nativeContractSpec {
