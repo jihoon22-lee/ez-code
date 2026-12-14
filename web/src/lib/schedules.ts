@@ -50,7 +50,8 @@ export interface ScheduleList {
 
 export const SCHEDULE_LIMIT = 64;
 export const SCHEDULE_TEXT_BYTES = 48000;
-export const SCHEDULE_TITLE_CHARS = 240;
+/** A schedule's name is each new session's name, which the Daemon holds to 240 bytes. */
+export const SCHEDULE_TITLE_BYTES = 240;
 
 // ---- API ----
 
@@ -376,7 +377,7 @@ function utf8Length(text: string): number {
 /** Why the form cannot be saved, in the Daemon's words where it has them. */
 export function formProblem(form: ScheduleForm, daemon: ZoneSpec, now: number): string | undefined {
   if (!form.text.trim() || utf8Length(form.text) > SCHEDULE_TEXT_BYTES) return "예약할 메시지 길이를 확인하세요.";
-  if ([...form.title.trim()].length > SCHEDULE_TITLE_CHARS) return `예약 이름을 ${SCHEDULE_TITLE_CHARS}자 이내로 줄여 주세요.`;
+  if (utf8Length(form.title.trim()) > SCHEDULE_TITLE_BYTES) return "예약 이름이 너무 깁니다. 한글은 80자, 영문은 240자까지 쓸 수 있습니다.";
   if (form.target === "session" && !form.session) return "예약할 세션을 고르세요.";
   if (form.target === "new" && (!form.project || !form.workspace)) return "등록된 프로젝트와 작업 경로를 선택하세요.";
   if (form.target === "new" && (!form.provider || !form.model || !form.agent)) return "사용 가능한 모델과 Agent 모드를 다시 선택하세요.";

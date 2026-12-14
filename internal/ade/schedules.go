@@ -35,10 +35,15 @@ import (
 // ("deferred"); one that waits for its Provider or its session gives up
 // after scheduleGiveUp.
 
+// A schedule's name is the name of each session it opens, so it is held to
+// the 240 bytes a session's name may have (POST /api/sessions): counted in
+// characters, a Korean name was cut short without a word.
+const scheduleTitleTooLong = "예약 이름이 너무 깁니다. 한글은 80자, 영문은 240자까지 쓸 수 있습니다."
+
 const (
 	scheduleLimit      = 64
 	scheduleTextBytes  = 48000
-	scheduleTitleRunes = 240
+	scheduleTitleBytes = 240
 	// A due time this long before the Daemon started passed while it was
 	// down: it is not run.
 	scheduleMissAfter = 2 * time.Minute
@@ -555,7 +560,9 @@ func (c *scheduler) hold(ctx context.Context, sc schedule, detail string) {
 
 // scheduleSessionTitle names the session a schedule opens: the schedule's
 // title, or the start of its text the way a first prompt names a session,
-// within the 240 bytes the session route accepts.
+// within the 240 bytes the session route accepts. A name is checked against
+// that when it is saved; only one saved before v0.9.1, when the limit was
+// 240 characters, is still cut here.
 func scheduleSessionTitle(sc schedule) string {
 	title := strings.TrimSpace(sc.Title)
 	if title == "" {
@@ -748,8 +755,8 @@ func (in scheduleInput) apply(sc *schedule) (target, timing bool) {
 func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unlock func(), refusal *requestError) {
 	s := c.s
 	sc.Title = strings.TrimSpace(sc.Title)
-	if utf8.RuneCountInString(sc.Title) > scheduleTitleRunes {
-		return nil, refuse(400, fmt.Sprintf("예약 이름을 %d자 이내로 줄여 주세요.", scheduleTitleRunes))
+	if len(sc.Title) > scheduleTitleBytes {
+		return nil, refuse(400, scheduleTitleTooLong)
 	}
 	if strings.ContainsFunc(sc.Title, unicode.IsControl) {
 		return nil, refuse(400, "예약 이름은 한 줄로 입력하세요.")
@@ -809,6 +816,14 @@ func (c *scheduler) check(sc *schedule, target, timing bool, now time.Time) (unl
 			}
 			if row.ReadOnlyReview {
 				return fail(400, "읽기 전용 리뷰 세션에는 예약할 수 없습니다.")
+			}
+			// The screen does not offer these; a request that names one
+			// anyway is refused the same way.
+			if row.Archived {
+				return fail(400, "보관된 세션에는 예약할 수 없습니다. 먼저 복원하세요.")
+			}
+			if row.ParentNative != "" {
+				return fail(400, "하위 에이전트 세션에는 예약할 수 없습니다.")
 			}
 		}
 	} else {

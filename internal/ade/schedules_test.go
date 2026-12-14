@@ -447,7 +447,9 @@ func TestScheduleAPIValidation(t *testing.T) {
 		{"unknown field", sessionSchedule(obj{"cron": "* * * * *"}), 400, "요청 형식을 확인하세요."},
 		{"blank text", sessionSchedule(obj{"text": " \n "}), 400, "예약할 메시지 길이를 확인하세요."},
 		{"text too long", sessionSchedule(obj{"text": strings.Repeat("a", scheduleTextBytes+1)}), 400, "예약할 메시지 길이를 확인하세요."},
-		{"title too long", sessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleRunes+1)}), 400, "예약 이름을 240자 이내로 줄여 주세요."},
+		{"title too long", sessionSchedule(obj{"title": strings.Repeat("a", scheduleTitleBytes+1)}), 400, scheduleTitleTooLong},
+		// 81 syllables are 243 bytes: more than a session's name holds.
+		{"title too long in Korean", newSessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleBytes/3+1)}), 400, scheduleTitleTooLong},
 		{"title with a line break", sessionSchedule(obj{"title": "첫 줄\n둘째 줄"}), 400, "예약 이름은 한 줄로 입력하세요."},
 		{"unknown repeat", sessionSchedule(obj{"repeat": "hourly"}), 400, "반복 방식을 확인하세요."},
 		{"minute out of the day", sessionSchedule(obj{"minute": 24 * 60}), 400, "실행 시각을 확인하세요."},
@@ -492,6 +494,44 @@ func TestScheduleAPIValidation(t *testing.T) {
 	f.s.mu.Lock()
 	f.s.sessions[review.Key] = review
 	f.s.mu.Unlock()
+	// Nor an archived session or a sub-agent's: the screen leaves them out
+	// of its choices, and the Daemon refuses them as well.
+	for _, tc := range []struct {
+		name    string
+		change  func(*Session)
+		message string
+	}{
+		{"an archived session", func(row *Session) { row.Archived = true }, "보관된 세션에는 예약할 수 없습니다. 먼저 복원하세요."},
+		{"a sub-agent session", func(row *Session) { row.ParentNative = "ses_parent" }, "하위 에이전트 세션에는 예약할 수 없습니다."},
+	} {
+		f.s.mu.Lock()
+		row := f.s.sessions["native~s1"]
+		saved := row
+		tc.change(&row)
+		f.s.sessions[row.Key] = row
+		f.s.mu.Unlock()
+		if w := f.call(t, http.MethodPost, "/api/schedules", sessionSchedule(nil)); w.Code != 400 || strings.TrimSpace(w.Body.String()) != tc.message {
+			t.Fatalf("%s = %d %s", tc.name, w.Code, w.Body)
+		}
+		// An existing schedule cannot be pointed at it or turned on there.
+		off := func() schedule {
+			f.s.mu.Lock()
+			f.s.sessions[row.Key] = saved
+			f.s.mu.Unlock()
+			sc := f.create(t, sessionSchedule(obj{"enabled": false}))
+			f.s.mu.Lock()
+			f.s.sessions[row.Key] = row
+			f.s.mu.Unlock()
+			return sc
+		}()
+		if w := f.call(t, http.MethodPatch, "/api/schedules/"+off.ID, obj{"enabled": true}); w.Code != 400 || strings.TrimSpace(w.Body.String()) != tc.message {
+			t.Fatalf("turning on a schedule for %s = %d %s", tc.name, w.Code, w.Body)
+		}
+		f.s.mu.Lock()
+		f.s.sessions[row.Key] = saved
+		f.s.mu.Unlock()
+		f.call(t, http.MethodDelete, "/api/schedules/"+off.ID, nil)
+	}
 	// Without a catalog there is nothing to check a model against.
 	f.p.catalog.Store(&nativeCatalog{})
 	if w := f.call(t, http.MethodPost, "/api/schedules", newSessionSchedule(nil)); w.Code != 409 || !strings.Contains(w.Body.String(), "Provider가 실행 중이어야") {
@@ -536,9 +576,18 @@ func TestScheduleAPIValidation(t *testing.T) {
 
 func TestScheduleLimits(t *testing.T) {
 	f := newScheduleFixture(t)
-	if sc := f.create(t, sessionSchedule(obj{"title": strings.Repeat("가", scheduleTitleRunes), "text": strings.Repeat("a", scheduleTextBytes)})); sc.Title == "" {
+	if sc := f.create(t, sessionSchedule(obj{"title": strings.Repeat("a", scheduleTitleBytes), "text": strings.Repeat("a", scheduleTextBytes)})); sc.Title == "" {
 		t.Fatal("the longest title and text were refused")
 	}
+	// The longest Korean name is a new session's name as it is, not cut.
+	korean := strings.Repeat("가", scheduleTitleBytes/3)
+	named := f.create(t, newSessionSchedule(obj{"title": korean, "minute": 8*60 + 30}))
+	f.at(seoul(t, f, 11, 8, 30, 1))
+	f.c.step(t.Context())
+	if opened := f.opened(); len(opened) != 1 || opened[0]["title"] != korean {
+		t.Fatalf("the run of %q opened %+v", named.Title, opened)
+	}
+	f.call(t, http.MethodDelete, "/api/schedules/"+named.ID, nil)
 	for range scheduleLimit - 1 {
 		f.create(t, sessionSchedule(nil))
 	}
