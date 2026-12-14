@@ -387,10 +387,19 @@ func (p *Provider) refusal(method, path string, body []byte) error {
 	if err := p.untrusted(); err != nil {
 		return err
 	}
-	if p.trust == nil || p.trustSaid || !useProjectConfig(p.Config) {
+	if p.trust == nil || !useProjectConfig(p.Config) {
 		return nil
 	}
 	endpoint, raw, _ := strings.Cut(path, "?")
+	session, shape := sessionNamed(endpoint)
+	if p.trustSaid {
+		// The answer in the request is about the folder it names: a session
+		// the Daemon has no row for goes by the rule for such sessions.
+		if session != "" && p.trust.sessionFolder(p.ID+"~"+session) == "" && !sessionReads[method+" "+shape] {
+			return errSessionUnknown
+		}
+		return nil
+	}
 	query, err := url.ParseQuery(raw)
 	if err != nil {
 		// Native would read it its own way.
@@ -402,7 +411,6 @@ func (p *Provider) refusal(method, path string, body []byte) error {
 			return err
 		}
 	}
-	session, shape := sessionNamed(endpoint)
 	if session == "" {
 		return nil
 	}
@@ -489,7 +497,8 @@ func bodyFolders(body []byte) []string {
 
 // trusting is p for a directory the user accepted in the request being
 // served, before the directory is registered: an import reads the sessions
-// it is about to register.
+// it is about to register. A session the Daemon has no row for still goes by
+// sessionReads.
 func (p *Provider) trusting() *Provider {
 	scoped := *p
 	scoped.trustSaid = true
