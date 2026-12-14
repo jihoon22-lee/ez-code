@@ -233,17 +233,36 @@ func externalMCPDefinition(docs []nativeConfigDoc, managed []string, name string
 
 // runtimeLocations lists Native locations already loaded by the serve. Each
 // keeps its own MCP connections; unloaded locations read the file when loaded.
+//
+// Native also lists a folder the Daemon could not have it drop (a Project
+// that was left, a drop that failed: forgetLocations), and a request that
+// names a folder runs its config again. A Provider that reads project config
+// is asked only about the folders the Daemon would ask it about, and its own
+// start folder.
 func (s *State) runtimeLocations(ctx context.Context, p *Provider) []string {
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var out []string
 	if raw, err := p.call(callCtx, http.MethodGet, "/api/debug/location", nil); err == nil {
+		gated := p.trust != nil && !p.trustSaid && useProjectConfig(p.Config)
+		own, asked := "", false
 		for _, item := range rows(raw) {
-			// A location loaded before its Project lost the answer (left and
-			// registered again) is not addressed until it has one.
-			if dir := str(object(item)["directory"]); filepath.IsAbs(dir) && !p.withholds(dir) {
-				out = append(out, dir)
+			dir := str(object(item)["directory"])
+			if !filepath.IsAbs(dir) {
+				continue
 			}
+			if gated && !p.trust.covers(p.ID, dir) {
+				if !asked {
+					asked = true
+					if at, err := p.call(callCtx, http.MethodGet, "/api/location", nil); err == nil {
+						own = str(object(at)["directory"])
+					}
+				}
+				if !filepath.IsAbs(own) || dir != own {
+					continue
+				}
+			}
+			out = append(out, dir)
 		}
 		return out
 	}

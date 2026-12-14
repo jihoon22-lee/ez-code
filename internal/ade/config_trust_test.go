@@ -331,7 +331,7 @@ func TestARequestThatNamesAnUnansweredProjectsDirectoryIsNotSent(t *testing.T) {
 	// Project that was left and registered again is listed there).
 	home := filepath.Join(f.reads.Profile, "home")
 	f.native.mu.Lock()
-	f.native.loaded = []string{home, dir, mine.Directory}
+	f.native.own, f.native.loaded = home, []string{home, dir, mine.Directory}
 	f.native.mu.Unlock()
 	if got := f.s.runtimeLocations(ctx, f.reads); !slices.Equal(got, []string{home, mine.Directory}) {
 		t.Fatalf("the locations a saved MCP change is applied in: %v", got)
@@ -447,6 +447,37 @@ func TestARequestThatNamesOnlyASessionGoesByTheSessionsFolder(t *testing.T) {
 	}
 	if err := send(f.reads, "POST /api/session/%s/prompt", "ses_held"); !errors.Is(err, errConfigUntrusted) {
 		t.Fatalf("a prompt for a forgotten session: %v", err)
+	}
+}
+
+// A saved MCP change is made live in the folders Native has loaded, each
+// named as the location of the request. Native also lists a folder the
+// Daemon could not have it drop (a Project that was left, a drop that
+// failed), and a request that names it runs its config again. Only the
+// folders the Daemon would ask about are named, and Native's own.
+func TestAnMCPChangeIsAppliedOnlyWhereTheDaemonWouldAsk(t *testing.T) {
+	f := newTrustFixture(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	mine := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "mine")), "trust": true}))
+	held := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "held"))}))
+	own, gone, below := filepath.Join(root, "home"), filepath.Join(root, "left before"), filepath.Join(mine.Directory, "pkg")
+	f.native.mu.Lock()
+	f.native.own, f.native.loaded = own, []string{own, mine.Directory, below, held.Directory, gone}
+	f.native.mu.Unlock()
+	if got := f.s.runtimeLocations(ctx, f.reads); !slices.Equal(got, []string{own, mine.Directory, below}) {
+		t.Fatalf("the locations of a Provider that reads project config: %v", got)
+	}
+	// A Provider that reads none loads nothing of a folder by naming it.
+	if got := f.s.runtimeLocations(ctx, f.plain); !slices.Equal(got, []string{own, mine.Directory, below, held.Directory, gone}) {
+		t.Fatalf("the locations of a Provider that reads no project config: %v", got)
+	}
+	// Without Native's own folder, nothing outside the registry is named.
+	f.native.mu.Lock()
+	f.native.own = ""
+	f.native.mu.Unlock()
+	if got := f.s.runtimeLocations(ctx, f.reads); !slices.Equal(got, []string{mine.Directory, below}) {
+		t.Fatalf("the locations when Native does not name its own: %v", got)
 	}
 }
 
