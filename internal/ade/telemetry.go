@@ -550,9 +550,11 @@ func (t *telemetry) turnsOwed(ctx context.Context, since int64) ([]telemetryTurn
 // the session has no run in flight, the turn settles from the later of its
 // last completed response and when this process first saw the session idle,
 // so that a response the ledger has yet to read as completed is not cut off.
-// Without that knowledge (Provider down or not reconciled since it or the
-// Daemon started, a run in flight) the turn waits. remember keeps the first
-// sightings (collect); owed only looks.
+// A session the Daemon no longer has (deleted, its Project unregistered) is
+// known once its Provider is reconciled without it or removed. Without that
+// knowledge (Provider down or not reconciled since it or the Daemon started,
+// a run in flight) the turn waits. remember keeps the first sightings
+// (collect); owed only looks.
 func (t *telemetry) released(turns []telemetryTurn, now time.Time, remember bool) map[[2]string]int64 {
 	open := map[[2]string]bool{}
 	asked := map[string]bool{}

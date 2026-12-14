@@ -973,9 +973,14 @@ func (s *State) reconciledLocked(id string) bool {
 // flight, for the exporter (telemetry.idle). Anything it cannot vouch for is
 // left out: a Provider not running, unhealthy or not reconciled yet, a
 // session running, sending, or with requests pending or not known, and one
-// whose usage the ledger still owes a read. A session that is not in the
-// state (deleted, or its Project unregistered) is not followed, so nothing is
-// known of it either. Takes s.mu, then the ledger's lock.
+// whose usage the ledger still owes a read.
+//
+// A session that is not in the state (deleted, its Project unregistered or
+// its Provider removed) runs nothing the Daemon will see, which is known once
+// its Provider is no longer configured or is reconciled without it: the
+// Daemon then follows every session of the Provider's registered Workspaces
+// (a Project is not unregistered while one of its sessions runs). Until then
+// it may still be listed. Takes s.mu, then the ledger's lock.
 func (s *State) knownIdle(keys []string) map[string]bool {
 	idle := map[string]bool{}
 	s.mu.Lock()
@@ -985,11 +990,17 @@ func (s *State) knownIdle(keys []string) map[string]bool {
 	}
 	for _, key := range keys {
 		provider, _, ok := splitSessionKey(key)
-		if !ok || !s.reconciledLocked(provider) {
+		if !ok {
 			continue
 		}
 		row, found := s.sessions[key]
-		if !found || executing(row.Status) || s.submitting[key] || sending[key] ||
+		if !found {
+			if _, configured := s.controls[provider]; (!configured || s.reconciledLocked(provider)) && !s.submitting[key] && !sending[key] {
+				idle[key] = true
+			}
+			continue
+		}
+		if !s.reconciledLocked(provider) || executing(row.Status) || s.submitting[key] || sending[key] ||
 			!row.Attention.Known || row.Attention.Permissions+row.Attention.Questions > 0 || row.Compaction.State == "running" {
 			continue
 		}
