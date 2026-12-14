@@ -251,14 +251,14 @@ def browser(held):
     env = dict(os.environ, EZ_CODE_TEST_TRUST="1", EZ_TRUST_LIVE=json.dumps(live))
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/project-trust-live.pw.ts",
                     "--output", str(ROOT / "playwright")], cwd=REPO, env=env, check=True)
-    # What the dialog and the button sent is what the Daemon acts on.
-    for role in ("later", "atOnce"):
-        wait_until(lambda: ran(repos[role]) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
-                   message=f"{role}: accepted in the browser, only {ran(repos[role])} of {sorted(MECHANISMS)} ran")
+    # What the dialog and the buttons sent is what the Daemon acts on.
+    for role, repo in (("later", repos["later"]), ("atOnce", repos["atOnce"]), ("the older session's", held)):
+        wait_until(lambda: ran(repo) == sorted(MECHANISMS), timeout=REFRESH_CYCLE + 30,
+                   message=f"{role}: accepted in the browser, only {ran(repo)} of {sorted(MECHANISMS)} ran")
     assert not anything_ran(repos["waiting"]), f"the repository left unanswered in the browser ran {anything_ran(repos['waiting'])}"
     print("config trust: browser, desktop and 390×844: registered unanswered and answered from the new-session screen, "
-          "answered in the dialog, an unanswered Project's notice and settings, the notice above an older session; "
-          "the two answered ran, the others did not", flush=True)
+          "answered in the dialog, an unanswered Project's notice and settings, the notice above an older session and "
+          "its conversation read as soon as it was answered there; the three answered ran, the other did not", flush=True)
     return {**repos["waiting"], "project": waiting}
 
 
@@ -612,7 +612,8 @@ def main():
             # Registered before the browser opened it and never answered: a
             # full cycle has passed since, next to repositories that ran.
             assert not anything_ran(unanswered), f"the unanswered repository ran {anything_ran(unanswered)}"
-            for item in held:
+            # (The first was answered in the browser.)
+            for item in held[1:]:
                 assert not anything_ran(item), f"{item['version']}: the repository of the older session ran {anything_ran(item)}"
             assert project_row(unanswered)["configTrusted"] is False
             print("config trust: accepted, every mechanism of the same repositories ran (control): the load, both commands "
