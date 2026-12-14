@@ -23,8 +23,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Formatting
@@ -63,6 +63,21 @@ jobs:
           EZ_CODE_TEST_FULL_DISK="$full" go test -tags sqlite_fts5 ./internal/ade -run '^TestStoppingWorksOnAFullDisk$' -count=1 -v > "$RUNNER_TEMP/full-disk.log" 2>&1 || { cat "$RUNNER_TEMP/full-disk.log"; exit 1; }
           grep -- '--- PASS: TestStoppingWorksOnAFullDisk' "$RUNNER_TEMP/full-disk.log"
           sudo umount "$full"
+      # A suite of the default list in scripts/test-stack that no Native shard
+      # names would never run in CI, and one named twice would run twice.
+      - name: Every suite of scripts/test-stack runs in exactly one Native shard
+        run: |
+          python3 - <<'EOF'
+          import re
+          stack = open("scripts/test-stack").read()
+          default = re.search(r"^if \[\[ \$# -eq 0 \]\]; then tests=\(([^)]*)\)", stack, re.M).group(1).split()
+          shards = [line.split(":", 1)[1].split() for line in open(".github/workflows/ci.yml") if re.match(r"\s+suites: ", line)]
+          named = [suite for shard in shards for suite in shard]
+          missing, twice = sorted(set(default) - set(named)), sorted({s for s in named if named.count(s) > 1})
+          unknown = sorted(set(named) - set(default))
+          assert not (missing or twice or unknown), f"not in a shard: {missing}; in two: {twice}; not a default suite: {unknown}"
+          print(f"{len(default)} suites in {len(shards)} shards")
+          EOF
 
   native:
     name: Native providers (${{ matrix.shard }})
@@ -70,26 +85,31 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # The suites are split so each shard stays well under the time limit.
-      # A suite added to the default list in scripts/test-stack must also be
-      # added to a shard here.
+      # The suites are split so each shard stays well under the time limit
+      # (about 15 minutes of suites each, on all three pinned versions). A
+      # suite added to the default list in scripts/test-stack must also be
+      # added to one shard here; the Go job checks that.
       matrix:
         include:
           - shard: a
-            suites: v2 recovery choices shell experience history usage
+            suites: v2 v2-251 recovery choices shell experience
           - shard: b
-            suites: workspace extensions attention surfaces read-only dual-v2 faults push
+            suites: native contract push journey
           - shard: c
-            suites: native schedule a2a journey trust contract
+            suites: workspace trust schedule read-only
+          - shard: d
+            suites: dual-v2 history faults extensions usage attention surfaces a2a
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Install browser test dependencies
+        env:
+          SUITES: ${{ matrix.suites }}
         run: |
           npm install --prefix "$RUNNER_TEMP/ez-tools" pnpm@9.15.9
           echo "$RUNNER_TEMP/ez-tools/node_modules/.bin" >> "$GITHUB_PATH"
@@ -97,7 +117,7 @@ jobs:
           pnpm -C web install --frozen-lockfile
           pnpm -C web exec playwright install --with-deps --only-shell chromium
           # The shard that runs the input checks runs them on WebKit as well.
-          if [[ "${{ matrix.shard }}" == a ]]; then
+          if [[ " $SUITES " == *" experience "* ]]; then
             pnpm -C web exec playwright install --with-deps webkit
           fi
       # The live browser specs skip themselves unless their harness enabled
@@ -131,71 +151,71 @@ jobs:
       # Screenshots taken before a failure are what a reviewer needs most, so
       # they are kept whatever the outcome. A passing run must still produce them.
       - name: Keep Milestone 1 review screenshots
-        if: ${{ !cancelled() && matrix.shard == 'a' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && contains(matrix.suites, 'shell') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: milestone-1-screenshots
           path: ${{ runner.temp }}/shell-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep conversation and workflow review screenshots
-        if: ${{ !cancelled() && matrix.shard == 'a' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && contains(matrix.suites, 'experience') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: experience-review
           path: ${{ runner.temp }}/experience-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep diagnostics review screenshots
-        if: ${{ !cancelled() && matrix.shard == 'b' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && contains(matrix.suites, 'faults') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: diagnostics-review
           path: ${{ runner.temp }}/diagnostics-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep push review screenshots
-        if: ${{ !cancelled() && matrix.shard == 'b' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && contains(matrix.suites, 'push') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: push-review
           path: ${{ runner.temp }}/push-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep Native session feature review screenshots
-        if: ${{ !cancelled() && matrix.shard == 'c' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && contains(matrix.suites, 'native') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-review
           path: ${{ runner.temp }}/native-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep schedule review screenshots
         if: ${{ !cancelled() && contains(matrix.suites, 'schedule') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: schedule-review
           path: ${{ runner.temp }}/schedule-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep journey review screenshots
         if: ${{ !cancelled() && contains(matrix.suites, 'journey') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: journey-review
           path: ${{ runner.temp }}/journey-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep Provider distribution review screenshots
         if: ${{ !cancelled() && contains(matrix.suites, 'contract') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: contract-review
           path: ${{ runner.temp }}/contract-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep repository-config trust review screenshots
         if: ${{ !cancelled() && contains(matrix.suites, 'trust') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trust-review
           path: ${{ runner.temp }}/trust-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep logs and browser traces of a failed run
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-diagnostics-${{ matrix.shard }}
           path: ${{ runner.temp }}/smoke-diagnostics
@@ -225,8 +245,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Install pinned pnpm in runner temp
@@ -243,13 +263,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
       - name: Install build tools in the runner temporary directory
@@ -279,7 +299,7 @@ jobs:
           ./scripts/release-smoke --runtimes "$fixtures/runtimes" --previous-bundle "$PREVIOUS_BUNDLE"
       - name: Keep role logs of a failed release check
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-diagnostics
           path: ${{ runner.temp }}/smoke-diagnostics
@@ -295,13 +315,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
       - name: Install build tools in the runner temporary directory
@@ -331,7 +351,7 @@ jobs:
           ./scripts/release-smoke --runtimes "$fixtures/runtimes" --previous-bundle "$OLDEST_BUNDLE" --upgrade-only
       - name: Keep role logs of a failed upgrade check
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: upgrade-oldest-diagnostics
           path: ${{ runner.temp }}/smoke-diagnostics

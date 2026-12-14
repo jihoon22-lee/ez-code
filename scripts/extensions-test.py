@@ -346,8 +346,7 @@ def main():
     for item in providers:
         check_provider(item)
     check_external()
-    log = (ROOT / "daemon.log").read_text(errors="replace") if (ROOT / "daemon.log").exists() else ""
-    assert SECRET not in log, "secret written to the daemon log"
+    assert SECRET not in (ROOT / "daemon.log").read_text(errors="replace"), "secret written to the daemon log"
 
 
 if __name__ == "__main__":

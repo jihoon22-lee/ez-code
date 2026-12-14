@@ -222,6 +222,9 @@ func removeCheckpointRefs(ctx context.Context, dir, key string, owners [][2]stri
 // the event means is fixed by the Native version, not by this repository. The
 // Native is asked for the session, and only its 404 purges. An unreachable
 // Native, another answer, or a provider restarted meanwhile leaves the rows.
+// When Native answers with the session, its workspace is listed again at
+// once, which puts the session back on the list (an idle workspace is
+// otherwise listed once a minute).
 func (s *State) purgeDeletedSession(ctx context.Context, p *Provider, row Session) {
 	if s.registry == nil || s.registry.db == nil || p == nil || row.Native == "" {
 		return
@@ -235,6 +238,12 @@ func (s *State) purgeDeletedSession(ctx context.Context, p *Provider, row Sessio
 		check, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if _, err := scoped.call(check, http.MethodGet, scoped.sessionPath(row.Native), nil); nativeStatus(err) != http.StatusNotFound {
+			if err == nil {
+				select {
+				case p.refreshRequests <- scoped:
+				default:
+				}
+			}
 			return
 		}
 		s.mu.Lock()

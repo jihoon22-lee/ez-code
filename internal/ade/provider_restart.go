@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -38,6 +41,30 @@ var (
 	// the time without any answer that counts as a hang is this one.
 	providerHangBusyAfter = 3 * time.Minute
 )
+
+// testHangBusyLimit is the variable through which a suite on an isolated
+// instance with the test model shortens providerHangBusyAfter, so that it can
+// watch a Provider that stops answering during a response be ended without
+// waiting three minutes. It must stay above providerHangAfter, or a responding
+// Provider could not be told from an idle one.
+const testHangBusyLimit = "EZ_CODE_TEST_PROVIDER_HANG_BUSY_SECONDS"
+
+// applyTestHangBusyLimit reads testHangBusyLimit. The Daemon calls it only
+// with the test model on, before any Provider starts.
+func applyTestHangBusyLimit() error {
+	raw := os.Getenv(testHangBusyLimit)
+	if raw == "" {
+		return nil
+	}
+	seconds, err := strconv.Atoi(raw)
+	limit := time.Duration(seconds) * time.Second
+	if err != nil || limit <= providerHangAfter || limit > 10*time.Minute {
+		return fmt.Errorf("%s=%q: give whole seconds above %d and at most 600", testHangBusyLimit, raw, int(providerHangAfter.Seconds()))
+	}
+	providerHangBusyAfter = limit
+	log.Printf("test model: a Provider whose session is responding is ended after %s without an answer", limit)
+	return nil
+}
 
 // restartDelay is the wait before an automatic restart that follows n
 // others in the window.

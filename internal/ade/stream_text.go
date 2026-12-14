@@ -92,8 +92,10 @@ func (s *State) appendLiveReasoning(key, id, chunk string) {
 }
 
 // emitToolUpdate shows a failed tool call (session.tool.failed) at once; the
-// other tool events reach the screen through the message history.
-func (s *State) emitToolUpdate(key string, data obj) {
+// other tool events reach the screen through the message history. started is
+// the name the call began with (session.tool.input.started): the result of a
+// pinned V2 version names neither the tool nor its input.
+func (s *State) emitToolUpdate(key string, data obj, started string) {
 	state := object(data["state"])
 	args := object(state["input"])
 	if args == nil {
@@ -102,6 +104,9 @@ func (s *State) emitToolUpdate(key string, data obj) {
 	name := str(data["name"])
 	if name == "" {
 		name = str(data["tool"])
+	}
+	if name == "" {
+		name = started
 	}
 	callID := str(data["callID"])
 	if callID == "" {
@@ -132,7 +137,12 @@ func (s *State) emitToolUpdate(key string, data obj) {
 	if out := str(state["output"]); out != "" {
 		payload["output"] = clippedText(out, 2048)
 	}
-	if errText := str(state["error"]); errText != "" {
+	errText := str(state["error"])
+	if errText == "" {
+		// V2: {"error": {"type": "tool.execution", "message": …}}
+		errText = str(object(data["error"])["message"])
+	}
+	if errText != "" {
 		payload["error"] = clippedText(errText, 1024)
 	}
 	s.emit(key, "tool-update", payload)

@@ -16,7 +16,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from instance import ISOLATED, ROOT, accepted, daemon_json as api, daemon_request, wait_until
+from instance import ISOLATED, ROOT, accepted, check_native_event_types, daemon_json as api, daemon_request, wait_until
 
 CONTROL = Path(__file__).with_name("dev")
 if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
@@ -112,10 +112,13 @@ def configure(port):
         assert not path.exists(), "external mode starts from a root without providers.json"
         owned = ROOT / "owned"
         owned.mkdir(mode=0o700)
+        # The binary's runtime unpacks its native libraries into TMPDIR, and
+        # into the shared /tmp when it is unset.
+        (owned / "tmp").mkdir(mode=0o700)
         for binary in EXTERNAL:
             version = subprocess.check_output(
                 [binary, "--version"], text=True, timeout=30, cwd=ROOT,
-                env={"HOME": str(owned), "PATH": "/usr/bin:/bin"},
+                env={"HOME": str(owned), "PATH": "/usr/bin:/bin", "TMPDIR": str(owned / "tmp")},
             ).strip().removeprefix("opencode v").removeprefix("v")
             ident = "operator-" + version.replace(".", "-")
             config = owned / f"{ident}.json"
@@ -234,6 +237,8 @@ def exercise(server):
             "ordinary shell write verified; forced review write blocked, Git diff received",
             flush=True,
         )
+    # The Daemon's event counts start again with it.
+    check_native_event_types("read-only, before the Daemon restart")
     subprocess.run([CONTROL, "stop-all"], check=True)
     subprocess.run([CONTROL, "start"], check=True)
     wait_until(ready, timeout=120)

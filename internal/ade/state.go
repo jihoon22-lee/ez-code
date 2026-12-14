@@ -1014,6 +1014,15 @@ func (s *State) monitor(ctx context.Context, p *Provider) (hung bool) {
 		workers.Go(func() { s.recoverExecutions(ctx, p) })
 	}
 	ch := make(chan obj, 256)
+	// With the test model, the harness can replay an event into this loop.
+	defer nativeFaults.Load().follow(p.ID, func(e obj) bool {
+		select {
+		case ch <- e:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	})()
 	workers.Go(func() {
 		for ctx.Err() == nil {
 			s.nativeEventTest.subscribe(ctx, p, func() {
@@ -1184,6 +1193,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		row = s.sessionActivity(row, typ, data, e)
 	}
 	shellCallDone := false
+	started := ""
 	switch typ {
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
@@ -1192,6 +1202,8 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			s.startShellFollow(ctx, p, row, data, e)
 		}
 	case "session.tool.success", "session.tool.failed":
+		// The call's result does not name it; its start did.
+		started = s.toolNames[toolNameID(key, str(data["id"]))]
 		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		s.stopShellFollows(p.ID, key, "")
@@ -1209,7 +1221,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	}
 	// A followed shell call's result was sent with its name and command.
 	if !shellCallDone && typ == "session.tool.failed" {
-		s.emitToolUpdate(key, data)
+		s.emitToolUpdate(key, data, started)
 	}
 	if typ == "session.text.delta" {
 		mid := str(data["assistantMessageID"])

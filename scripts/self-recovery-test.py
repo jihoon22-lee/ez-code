@@ -8,12 +8,13 @@ recorded start time first, so a reused PID is never signalled.
 
 import json
 import os
+import re
 import signal
 import subprocess
 import time
 from pathlib import Path
 
-from instance import ISOLATED, demo_project, gateway_json, registered_providers, supervisor_report, wait_until
+from instance import ISOLATED, check_native_event_types, demo_project, gateway_json, one_serve_per_provider, registered_providers, supervisor_report, wait_until
 from instance import ROOT as root
 from instance import daemon_json as api
 
@@ -113,20 +114,95 @@ def check_provider_ends(ident, peers):
     return new
 
 
-def check_provider_hangs(ident):
-    """A Provider that stops answering is ended and started again."""
-    old = signal_provider(ident, signal.SIGSTOP)
+def silence_ended(since, ident):
+    """The seconds without an answer after which the Daemon ended ident's process.
+
+    Read from what daemon.log gained after the byte offset since; exactly one
+    such line is expected.
+    """
+    with (root / "daemon.log").open("rb") as log:
+        log.seek(since)
+        text = log.read().decode(errors="replace")
+    found = re.findall(rf"provider {re.escape(ident)}: no answer for (?:(\d+)m)?(\d+)s, ending the process", text)
+    assert len(found) == 1, f"{ident}: {len(found)} lines say why its process was ended"
+    minutes, seconds = found[0]
+    return int(minutes or 0) * 60 + int(seconds)
+
+
+def check_providers_hang(registered):
+    """Providers that stop answering are ended and started again.
+
+    One Provider has a response running, held mid-answer by the test model.
+    The Daemon gives a responding Provider a longer limit without an answer
+    (EZ_CODE_TEST_PROVIDER_HANG_BUSY_SECONDS, which the recovery suite gives
+    it in place of three minutes). First only the model stalls, for longer
+    than that limit, while every Native process still answers: nothing is
+    ended. Then every Provider is stopped at once: the responding one is
+    ended after that limit, the idle ones after their three failed checks.
+    """
+    busy_limit = int(os.environ["EZ_CODE_TEST_PROVIDER_HANG_BUSY_SECONDS"])
+    responding = next((r["id"] for r in registered if r["version"] == "2.4.3"), registered[0]["id"])
+    views = providers()
+    key = api(
+        "/api/sessions",
+        {"project": demo_project()["id"], "provider": responding, "agent": views[responding]["agents"][0], "model": "demo/demo", "title": "응답 중 멈춤"},
+    )["key"]
+    url = "/api/sessions/" + key
+    api("/ipc/test-model/hold", method="POST")
+    stopped = {}
     try:
-        # Three failed health checks of 20 s each, at least 30 s apart from
-        # the last answer, then the back-off.
-        new = running(ident, other_than=old["pid"], timeout=180)
+        api(url + "/prompt", {"text": "응답하는 도중 멈추는 Provider를 확인해 줘."})
+        wait_until(
+            lambda: any(m["role"] == "assistant" and m["text"] for m in api(url)["messages"])
+            and api(url)["session"]["status"] in ("running", "busy"),
+            timeout=30,
+            message="the held response did not start",
+        )
+        # The stream is silent while the model stalls, but the processes answer.
+        mark = (root / "daemon.log").stat().st_size
+        pids = {ident: view["pid"] for ident, view in providers().items()}
+        stall = time.monotonic() + busy_limit + 10
+        while time.monotonic() < stall:
+            now = providers()
+            assert {ident: view["pid"] for ident, view in now.items()} == pids and all(all(v["health"].values()) for v in now.values()), (
+                "a Provider changed while only its model stalled", pids, now)
+            time.sleep(5)
+        with (root / "daemon.log").open("rb") as log:
+            log.seek(mark)
+            assert b"no answer for" not in log.read(), "the Daemon ended a Provider whose model stalled"
+        assert api(url)["session"]["status"] in ("running", "busy"), api(url)["session"]
+        mark = (root / "daemon.log").stat().st_size
+        for ident in views:
+            stopped[ident] = signal_provider(ident, signal.SIGSTOP)
+        try:
+            # Failed health checks of 20 s each until the limit is passed,
+            # then the back-off.
+            back = {ident: running(ident, other_than=view["pid"], timeout=busy_limit + 120) for ident, view in stopped.items()}
+        finally:
+            for ident, view in stopped.items():
+                seen = stat(view["pid"])
+                if seen and seen[2] == recorded().get(ident, {}).get("start"):
+                    os.kill(view["pid"], signal.SIGCONT)
     finally:
-        seen = stat(old["pid"])
-        if seen and seen[2] == recorded().get(ident, {}).get("start"):
-            os.kill(old["pid"], signal.SIGCONT)
-    assert stat(old["pid"]) is None, "The Provider that did not answer is still there"
-    assert new.get("restarts", 0) >= 1, new
-    answer(new, "응답 없음 뒤")
+        api("/ipc/test-model/release", method="POST")
+    silent = {}
+    for ident, view in stopped.items():
+        assert stat(view["pid"]) is None, f"{ident}: the Provider that did not answer is still there"
+        assert back[ident].get("restarts", 0) >= 1, back[ident]
+        silent[ident] = silence_ended(mark, ident)
+        if ident == responding:
+            assert busy_limit <= silent[ident] < 180, (ident, silent[ident], busy_limit)
+        else:
+            assert 30 <= silent[ident] < busy_limit, (ident, silent[ident], busy_limit)
+    # The response ended with its process and is not left running.
+    status = wait_until(
+        lambda: (s := api(url)["session"]["status"]) not in ("running", "busy", "retry") and s,
+        timeout=60,
+        message="the response of the ended process stayed running",
+    )
+    for ident in back:
+        answer(back[ident], "응답 없음 뒤")
+    return {ident: (views[ident]["version"], silent[ident]) for ident in stopped}, responding, status
 
 
 def check_second_daemon_refused():
@@ -172,6 +248,8 @@ def check_daemon_ends():
 
         views = providers()
         earlier = {ident: answer(view, "Daemon 종료 전") for ident, view in views.items()}
+        # The Daemon's event counts end with it.
+        check_native_event_types("recovery, before the Daemon is killed")
         gateway_before = json.loads((root / "gateway.pid").read_text())
 
         # One Provider is stopped first, so that it cannot act on the signal
@@ -205,6 +283,7 @@ def check_daemon_ends():
             assert answered(earlier[ident]), "The conversation from before the Daemon ended is gone"
             answer(new, "Daemon 재시작 후")
         assert {p["pid"] for p in recorded().values()} == {p["pid"] for p in providers().values()}
+        one_serve_per_provider("after the Daemon was killed and started again")
 
         # The Gateway was never touched and reaches the new Daemon.
         assert json.loads((root / "gateway.pid").read_text()) == gateway_before
@@ -265,11 +344,13 @@ def main():
     for ident in sorted(views):
         check_provider_ends(ident, {pid: p for pid, p in providers().items() if pid != ident})
         print(ident, views[ident]["version"], "killed Provider restarted by the Daemon; earlier conversation kept, peers untouched")
-    # The newest registered version is made to hang (before 2.5.1 was
-    # pinned this was provider-v2-225, 2.2.5); every version is killed above.
-    hung = registered[-1]["id"]
-    check_provider_hangs(hung)
-    print(hung, views[hung]["version"], "Provider that stopped answering was ended and restarted")
+    one_serve_per_provider("after each Provider was killed and restarted")
+    # Every registered version is made to hang, as every one is killed above.
+    silent, responding, status = check_providers_hang(registered)
+    one_serve_per_provider("after the Providers that stopped answering were restarted")
+    for ident, (version, seconds) in silent.items():
+        state = f"with a response running (its session then read {status})" if ident == responding else "idle"
+        print(ident, version, f"Provider that stopped answering {state} was ended after {seconds} s without an answer and restarted")
     check_second_daemon_refused()
     print("second Daemon refused; Providers, their record and the crash record unchanged")
     check_daemon_ends()

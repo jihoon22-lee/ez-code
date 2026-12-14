@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove the experimental read-only A2A endpoint on both pinned Native binaries.
+"""Prove the experimental read-only A2A endpoint on every pinned Native binary.
 
 Two isolated Projects get fixture-model sessions; `scripts/dev a2a enable`
 turns the endpoint on for the first only. Everything is then asked through
@@ -26,7 +26,7 @@ import tarfile
 from pathlib import Path
 from urllib.parse import quote
 
-from instance import accepted, ISOLATED, ROOT, wait_until
+from instance import accepted, ISOLATED, ROOT, every_pin_registered, registered_providers, wait_until
 from instance import daemon_json as api
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -122,7 +122,7 @@ def control(*args):
 def providers_ready():
     rows = api("/api/state")["providers"]
     assert all(p["lifecycle"] != "failed" for p in rows), rows
-    if len(rows) == 2 and all(p["lifecycle"] == "running" and all(p["health"].values()) and p["models"] for p in rows):
+    if len(rows) == len(registered_providers()) and all(p["lifecycle"] == "running" and all(p["health"].values()) and p["models"] for p in rows):
         return sorted(rows, key=lambda p: tuple(int(part) for part in p["version"].split(".")))
     return None
 
@@ -381,6 +381,8 @@ def check_privacy(tokens, printed):
         assert not found(text), f"{what} holds {found(text)}"
     for name in ("daemon.log", "daemon.log.1", "gateway.log", "gateway.log.1"):
         path = ROOT / name
+        # The rotated copies exist only once a log has grown past its limit.
+        assert path.exists() or name.endswith(".1"), f"{name} is missing"
         if path.exists():
             assert not found(path.read_text(errors="replace")), f"{name} holds a token"
     for name, text in diagnose_bundle().items():
@@ -401,8 +403,9 @@ def main():
     if not ISOLATED or os.getenv("EZ_CODE_TEST_MODEL_CONTROL") != "1":
         raise SystemExit("Use ./scripts/test-stack a2a in a private test instance")
     assert "a2a-v1" in api("/ipc")["features"]
-    providers = wait_until(providers_ready, timeout=80, message="Both pinned Providers must be ready")
-    assert [p["version"] for p in providers] == ["2.2.5", "2.4.3"], [p["version"] for p in providers]
+    pinned = [row["version"] for row in every_pin_registered()]
+    providers = wait_until(providers_ready, timeout=80, message=f"The Providers of {pinned} must be ready")
+    assert [p["version"] for p in providers] == pinned, [p["version"] for p in providers]
     alpha, beta = register("a2a-alpha"), register("a2a-beta")
     titles = {}
     alpha_keys = []
@@ -456,7 +459,7 @@ def main():
     printed += again["printed"]
     check_real_client(alpha, again["token"])
     check_privacy([token, rotated["token"], again["token"]], printed)
-    print("A2A read-only endpoint verified on both pinned providers.", flush=True)
+    print("A2A read-only endpoint verified on every pinned provider.", flush=True)
 
 
 if __name__ == "__main__":

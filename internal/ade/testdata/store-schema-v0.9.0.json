@@ -1,0 +1,1587 @@
+{
+  "release": "0.9.0",
+  "userVersion": 6,
+  "objects": [
+    {
+      "type": "index",
+      "name": "generated_surfaces_call",
+      "table": "generated_surfaces",
+      "sql": "CREATE UNIQUE INDEX generated_surfaces_call ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id\u003c\u003e''"
+    },
+    {
+      "type": "index",
+      "name": "generated_surfaces_owner",
+      "table": "generated_surfaces",
+      "sql": "CREATE INDEX generated_surfaces_owner ON generated_surfaces(project,workspace,provider,native,created,id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_checkpoint_failures_session",
+      "table": "checkpoint_failures",
+      "sql": "CREATE INDEX idx_checkpoint_failures_session ON checkpoint_failures(session, created)"
+    },
+    {
+      "type": "index",
+      "name": "idx_managed_worktrees_child",
+      "table": "managed_worktrees",
+      "sql": "CREATE INDEX idx_managed_worktrees_child ON managed_worktrees(child)"
+    },
+    {
+      "type": "index",
+      "name": "idx_prompt_receipts_binding_status",
+      "table": "prompt_receipts",
+      "sql": "CREATE INDEX idx_prompt_receipts_binding_status ON prompt_receipts(binding, status)"
+    },
+    {
+      "type": "index",
+      "name": "idx_session_checkpoints_session",
+      "table": "session_checkpoints",
+      "sql": "CREATE INDEX idx_session_checkpoints_session ON session_checkpoints(session, created)"
+    },
+    {
+      "type": "index",
+      "name": "idx_session_messages_updated",
+      "table": "session_messages_index",
+      "sql": "CREATE INDEX idx_session_messages_updated ON session_messages_index(updated DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_usage_ledger_completed",
+      "table": "usage_ledger",
+      "sql": "CREATE INDEX idx_usage_ledger_completed ON usage_ledger(completed)"
+    },
+    {
+      "type": "index",
+      "name": "idx_usage_ledger_created",
+      "table": "usage_ledger",
+      "sql": "CREATE INDEX idx_usage_ledger_created ON usage_ledger(created)"
+    },
+    {
+      "type": "index",
+      "name": "idx_usage_ledger_project_created",
+      "table": "usage_ledger",
+      "sql": "CREATE INDEX idx_usage_ledger_project_created ON usage_ledger(project, created)"
+    },
+    {
+      "type": "index",
+      "name": "idx_usage_ledger_session_created",
+      "table": "usage_ledger",
+      "sql": "CREATE INDEX idx_usage_ledger_session_created ON usage_ledger(session, created)"
+    },
+    {
+      "type": "index",
+      "name": "idx_usage_tool_export_queue",
+      "table": "usage_tool_export",
+      "sql": "CREATE INDEX idx_usage_tool_export_queue ON usage_tool_export(exported, ended)"
+    },
+    {
+      "type": "index",
+      "name": "idx_workspaces_project",
+      "table": "workspaces",
+      "sql": "CREATE INDEX idx_workspaces_project ON workspaces(project)"
+    },
+    {
+      "type": "index",
+      "name": "ix_prompt_queue_session",
+      "table": "prompt_queue",
+      "sql": "CREATE INDEX ix_prompt_queue_session ON prompt_queue(session,position)"
+    },
+    {
+      "type": "index",
+      "name": "managed_source",
+      "table": "managed_worktrees",
+      "sql": "CREATE INDEX managed_source ON managed_worktrees(source)"
+    },
+    {
+      "type": "index",
+      "name": "workspace_common",
+      "table": "workspaces",
+      "sql": "CREATE INDEX workspace_common ON workspaces(git_common)"
+    },
+    {
+      "type": "table",
+      "name": "a2a_tokens",
+      "table": "a2a_tokens",
+      "sql": "CREATE TABLE a2a_tokens(project TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "attention_delivery",
+      "table": "attention_delivery",
+      "sql": "CREATE TABLE attention_delivery ( provider TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY(provider,profile,session,kind,request))"
+    },
+    {
+      "type": "table",
+      "name": "checkpoint_failures",
+      "table": "checkpoint_failures",
+      "sql": "CREATE TABLE checkpoint_failures ( id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, created INTEGER NOT NULL )"
+    },
+    {
+      "type": "table",
+      "name": "checkpoint_restore_failures",
+      "table": "checkpoint_restore_failures",
+      "sql": "CREATE TABLE checkpoint_restore_failures ( session TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, checkpoint TEXT NOT NULL, undo TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL )"
+    },
+    {
+      "type": "table",
+      "name": "execution_summary",
+      "table": "execution_summary",
+      "sql": "CREATE TABLE execution_summary( id TEXT NOT NULL, profile TEXT NOT NULL, session TEXT NOT NULL, items BLOB NOT NULL, PRIMARY KEY(id,profile,session))"
+    },
+    {
+      "type": "table",
+      "name": "generated_surfaces",
+      "table": "generated_surfaces",
+      "sql": "CREATE TABLE generated_surfaces ( id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL, native TEXT NOT NULL, epoch TEXT NOT NULL, message TEXT NOT NULL, call_id TEXT NOT NULL, created INTEGER NOT NULL, document TEXT NOT NULL )"
+    },
+    {
+      "type": "table",
+      "name": "import_sessions",
+      "table": "import_sessions",
+      "sql": "CREATE TABLE import_sessions(workspace TEXT NOT NULL,provider TEXT NOT NULL,native TEXT NOT NULL,PRIMARY KEY(workspace,provider,native))"
+    },
+    {
+      "type": "table",
+      "name": "import_workspaces",
+      "table": "import_workspaces",
+      "sql": "CREATE TABLE import_workspaces(workspace TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "managed_worktrees",
+      "table": "managed_worktrees",
+      "sql": "CREATE TABLE managed_worktrees ( id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '', base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL, status TEXT NOT NULL, commit_oid TEXT NOT NULL DEFAULT '' , verified_source INTEGER NOT NULL DEFAULT 0)"
+    },
+    {
+      "type": "table",
+      "name": "message_index_progress",
+      "table": "message_index_progress",
+      "sql": "CREATE TABLE message_index_progress( session TEXT PRIMARY KEY, owner TEXT NOT NULL, updated INTEGER NOT NULL, cursor TEXT NOT NULL, anchor TEXT NOT NULL, newest TEXT NOT NULL, stop_at TEXT NOT NULL, complete INTEGER NOT NULL )"
+    },
+    {
+      "type": "table",
+      "name": "message_search_backend",
+      "table": "message_search_backend",
+      "sql": "CREATE TABLE message_search_backend( id INTEGER PRIMARY KEY CHECK(id=1), terms_current INTEGER NOT NULL DEFAULT 0 )"
+    },
+    {
+      "type": "table",
+      "name": "message_search_terms",
+      "table": "message_search_terms",
+      "sql": "CREATE VIRTUAL TABLE message_search_terms USING fts5(title,body,tokenize='unicode61')"
+    },
+    {
+      "type": "table",
+      "name": "projects",
+      "table": "projects",
+      "sql": "CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,directory TEXT NOT NULL UNIQUE,repository TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)), sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order \u003e= 0), default_provider TEXT NOT NULL DEFAULT '', default_model TEXT NOT NULL DEFAULT '', default_agent TEXT NOT NULL DEFAULT '', config_trusted INTEGER NOT NULL DEFAULT 0 CHECK(config_trusted IN (0,1)))"
+    },
+    {
+      "type": "table",
+      "name": "prompt_queue",
+      "table": "prompt_queue",
+      "sql": "CREATE TABLE prompt_queue(id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, epoch TEXT NOT NULL, generation TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "prompt_receipts",
+      "table": "prompt_receipts",
+      "sql": "CREATE TABLE prompt_receipts( request_id TEXT PRIMARY KEY, binding TEXT NOT NULL, body_hash TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('uncertain','accepted','rejected')), created INTEGER NOT NULL DEFAULT 0)"
+    },
+    {
+      "type": "table",
+      "name": "prompt_schedules",
+      "table": "prompt_schedules",
+      "sql": "CREATE TABLE prompt_schedules(id TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, repeat TEXT NOT NULL, days INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, next INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL, last_at INTEGER NOT NULL DEFAULT 0, last_status TEXT NOT NULL DEFAULT '', last_detail TEXT NOT NULL DEFAULT '', last_session TEXT NOT NULL DEFAULT '')"
+    },
+    {
+      "type": "table",
+      "name": "provider_intent",
+      "table": "provider_intent",
+      "sql": "CREATE TABLE provider_intent( id TEXT NOT NULL, profile TEXT NOT NULL, stopped INTEGER NOT NULL, PRIMARY KEY(id,profile))"
+    },
+    {
+      "type": "table",
+      "name": "provider_summary",
+      "table": "provider_summary",
+      "sql": "CREATE TABLE provider_summary( id TEXT NOT NULL, profile TEXT NOT NULL, observed INTEGER NOT NULL, sessions BLOB NOT NULL, PRIMARY KEY(id,profile))"
+    },
+    {
+      "type": "table",
+      "name": "push_devices",
+      "table": "push_devices",
+      "sql": "CREATE TABLE push_devices( id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', events TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, last_success INTEGER NOT NULL DEFAULT 0, last_failure INTEGER NOT NULL DEFAULT 0, failure_status INTEGER NOT NULL DEFAULT 0, failure TEXT NOT NULL DEFAULT '')"
+    },
+    {
+      "type": "table",
+      "name": "push_sent",
+      "table": "push_sent",
+      "sql": "CREATE TABLE push_sent(marker TEXT PRIMARY KEY, at INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "read_only_reviews",
+      "table": "read_only_reviews",
+      "sql": "CREATE TABLE read_only_reviews(project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "registry_host",
+      "table": "registry_host",
+      "sql": "CREATE TABLE registry_host(id TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "release_activity",
+      "table": "release_activity",
+      "sql": "CREATE TABLE release_activity(id INTEGER PRIMARY KEY CHECK(id=1), watermark INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "session_archives",
+      "table": "session_archives",
+      "sql": "CREATE TABLE session_archives(project TEXT NOT NULL,workspace TEXT NOT NULL,session TEXT NOT NULL, PRIMARY KEY(project,workspace,session))"
+    },
+    {
+      "type": "table",
+      "name": "session_checkpoints",
+      "table": "session_checkpoints",
+      "sql": "CREATE TABLE session_checkpoints ( id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', tree_oid TEXT NOT NULL, created INTEGER NOT NULL , unfiltered INTEGER NOT NULL DEFAULT 0)"
+    },
+    {
+      "type": "table",
+      "name": "session_messages_index",
+      "table": "session_messages_index",
+      "sql": "CREATE TABLE session_messages_index ( session TEXT NOT NULL, message_id TEXT NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL, PRIMARY KEY (session, message_id) )"
+    },
+    {
+      "type": "table",
+      "name": "session_plans",
+      "table": "session_plans",
+      "sql": "CREATE TABLE session_plans ( project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL, revision INTEGER NOT NULL, items TEXT NOT NULL, PRIMARY KEY(project,workspace,session))"
+    },
+    {
+      "type": "table",
+      "name": "shared_values",
+      "table": "shared_values",
+      "sql": "CREATE TABLE shared_values( kind TEXT NOT NULL, session TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind, session))"
+    },
+    {
+      "type": "table",
+      "name": "usage_export",
+      "table": "usage_export",
+      "sql": "CREATE TABLE usage_export( session TEXT NOT NULL, message_id TEXT NOT NULL, exported INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, message_id))"
+    },
+    {
+      "type": "table",
+      "name": "usage_ledger",
+      "table": "usage_ledger",
+      "sql": "CREATE TABLE usage_ledger( session TEXT NOT NULL, message_id TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL, native TEXT NOT NULL, parent_native TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', variant TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, reasoning INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, parent_message TEXT NOT NULL DEFAULT '', PRIMARY KEY(session, message_id) )"
+    },
+    {
+      "type": "table",
+      "name": "usage_sessions",
+      "table": "usage_sessions",
+      "sql": "CREATE TABLE usage_sessions( session TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, provider TEXT NOT NULL, native TEXT NOT NULL, parent_native TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0, cursor TEXT NOT NULL DEFAULT '', anchor TEXT NOT NULL DEFAULT '', newest TEXT NOT NULL DEFAULT '', stop_at TEXT NOT NULL DEFAULT '', complete INTEGER NOT NULL DEFAULT 0, ingested INTEGER NOT NULL DEFAULT 0, fork_known INTEGER NOT NULL DEFAULT 0, fork_of TEXT NOT NULL DEFAULT '', fork_at INTEGER NOT NULL DEFAULT 0 )"
+    },
+    {
+      "type": "table",
+      "name": "usage_tool_export",
+      "table": "usage_tool_export",
+      "sql": "CREATE TABLE usage_tool_export( session TEXT NOT NULL, call_id TEXT NOT NULL, message_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL, exported INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session, call_id))"
+    },
+    {
+      "type": "table",
+      "name": "usage_turn_export",
+      "table": "usage_turn_export",
+      "sql": "CREATE TABLE usage_turn_export( session TEXT NOT NULL, turn TEXT NOT NULL, exported INTEGER NOT NULL, accepted INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session, turn))"
+    },
+    {
+      "type": "table",
+      "name": "workspaces",
+      "table": "workspaces",
+      "sql": "CREATE TABLE workspaces(id TEXT PRIMARY KEY,project TEXT NOT NULL,directory TEXT UNIQUE NOT NULL,git_common TEXT NOT NULL,previous_project TEXT NOT NULL DEFAULT '')"
+    }
+  ],
+  "columns": {
+    "a2a_tokens": [
+      {
+        "name": "project",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "token_hash",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "attention_delivery": [
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "profile",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 3
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 4
+      },
+      {
+        "name": "request",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 5
+      }
+    ],
+    "checkpoint_failures": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "label",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "checkpoint_restore_failures": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "checkpoint",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "undo",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "execution_summary": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "profile",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 3
+      },
+      {
+        "name": "items",
+        "type": "BLOB",
+        "notNull": true
+      }
+    ],
+    "generated_surfaces": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "native",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "epoch",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "message",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "call_id",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "document",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "import_sessions": [
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "native",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 3
+      }
+    ],
+    "import_workspaces": [
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "pk": 1
+      }
+    ],
+    "managed_worktrees": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "source",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "child",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "base",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "ref",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "common",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "commit_oid",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "verified_source",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
+    "message_index_progress": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "owner",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "cursor",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "anchor",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "newest",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "stop_at",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "complete",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "message_search_backend": [
+      {
+        "name": "id",
+        "type": "INTEGER",
+        "pk": 1
+      },
+      {
+        "name": "terms_current",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
+    "projects": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "directory",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "repository",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "favorite",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "sort_order",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "default_provider",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "default_model",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "default_agent",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "config_trusted",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
+    "prompt_queue": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "epoch",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "generation",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "text",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "state",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "position",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "prompt_receipts": [
+      {
+        "name": "request_id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "binding",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "body_hash",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
+    "prompt_schedules": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "agent",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "model",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "text",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "repeat",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "days",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "minute",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "at",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "enabled",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "1"
+      },
+      {
+        "name": "next",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "last_at",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "last_status",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "last_detail",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "last_session",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      }
+    ],
+    "provider_intent": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "profile",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "stopped",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "provider_summary": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "profile",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "observed",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "sessions",
+        "type": "BLOB",
+        "notNull": true
+      }
+    ],
+    "push_devices": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "endpoint",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "p256dh",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "auth",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "label",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "events",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "last_success",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "last_failure",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "failure_status",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "failure",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      }
+    ],
+    "push_sent": [
+      {
+        "name": "marker",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "at",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "read_only_reviews": [
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      }
+    ],
+    "registry_host": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      }
+    ],
+    "release_activity": [
+      {
+        "name": "id",
+        "type": "INTEGER",
+        "pk": 1
+      },
+      {
+        "name": "watermark",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "session_archives": [
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 3
+      }
+    ],
+    "session_checkpoints": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "label",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "tree_oid",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "unfiltered",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
+    "session_messages_index": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "role",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "body",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "session_plans": [
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 3
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "items",
+        "type": "TEXT",
+        "notNull": true
+      }
+    ],
+    "shared_values": [
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "value",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "usage_export": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "exported",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "accepted",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "1"
+      }
+    ],
+    "usage_ledger": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "native",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "parent_native",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "model",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "variant",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "agent",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "completed",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "input",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "output",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "reasoning",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "cache_read",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "cache_write",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "cost",
+        "type": "REAL",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "parent_message",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      }
+    ],
+    "usage_sessions": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "native",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "parent_native",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "owner",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "cursor",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "anchor",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "newest",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "stop_at",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "complete",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "ingested",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "fork_known",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "fork_of",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      },
+      {
+        "name": "fork_at",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
+    "usage_tool_export": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "call_id",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "message_id",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "started",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "ended",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "exported",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      },
+      {
+        "name": "accepted",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "0"
+      }
+    ],
+    "usage_turn_export": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 1
+      },
+      {
+        "name": "turn",
+        "type": "TEXT",
+        "notNull": true,
+        "pk": 2
+      },
+      {
+        "name": "exported",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "accepted",
+        "type": "INTEGER",
+        "notNull": true,
+        "default": "1"
+      }
+    ],
+    "workspaces": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "directory",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "git_common",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "previous_project",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
+      }
+    ]
+  }
+}

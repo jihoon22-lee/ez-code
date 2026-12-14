@@ -6,15 +6,19 @@ Run through ./scripts/test-stack contract, in a root without providers.json:
 
     native-contract-test.py <opencode 2.2.5> <opencode 2.4.3> <opencode 2.5.1>
 
-It registers every binary the way an operator does (--external), plus two
+It registers every binary the way an operator does (--external), plus three
 executables that are not pinned files: scripts that start the 2.2.5 and the
-2.4.3 binary. Then, with no model call:
+2.4.3 binary, and one that runs the newest pinned binary behind a proxy that
+reports a version no pin names, higher than all of them
+(scripts/native-version-proxy.py). Then, with no model call:
 
   1. the official files report their own version's features, read-only review
      included, and are not asked for a schema;
   2. the stand-in for 2.4.3 has nothing turned on until the operator names a
      version (treatAs), and read-only review stays off after;
   3. the stand-in for 2.2.5, named as 2.4.3, is refused with what is missing;
+     the one that reports an unpinned version has nothing turned on and is
+     compared with the newest pin;
   4. the schema each official binary publishes reads exactly as the summary
      in internal/ade/testdata, and holds the contract;
   5. the same check fails on a 2.5.1 schema with one operation taken out;
@@ -57,13 +61,22 @@ CONTRACT = json.loads((REPO / "internal/ade/native_contract.json").read_text())
 JOBS = ["GET /api/experimental/job", "POST /api/experimental/job/{}/cancel",
         "event experimental.job.updated", "event session.step.first-token"]
 UNVERIFIED = "이 OpenCode 버전에서는 확인되지 않았습니다."
+# What the proxied stand-in reports: above every pin for a long time to come.
+UNPINNED = "2.99.0"
 
 
 def scratch_env():
+    """An environment whose home, caches and temporary files are inside the instance root.
+
+    TMPDIR too: the binary's runtime unpacks its native libraries there,
+    into /tmp when it is unset.
+    """
     home = ROOT / "contract-home"
     home.mkdir(mode=0o700, exist_ok=True)
+    (home / "tmp").mkdir(mode=0o700, exist_ok=True)
     return {"HOME": str(home), "PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": str(home / "config"),
-            "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state")}
+            "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
+            "TMPDIR": str(home / "tmp")}
 
 
 def binary_version(binary):
@@ -100,6 +113,17 @@ def stand_in(binary, version):
     folder.mkdir(mode=0o700, exist_ok=True)
     path = folder / f"opencode-{version}"
     path.write_text(f"#!/bin/sh\nexec {shlex.quote(str(binary))} \"$@\"\n")
+    path.chmod(0o700)
+    return path
+
+
+def version_proxy(binary, version):
+    """An executable that runs the pinned binary and reports another version."""
+    folder = ROOT / "stand-ins"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / f"opencode-reports-{version}"
+    proxy = SCRIPTS / "native-version-proxy.py"
+    path.write_text(f"#!/bin/sh\nexec /usr/bin/python3 -I {shlex.quote(str(proxy))} {shlex.quote(str(binary))} {version} \"$@\"\n")
     path.chmod(0o700)
     return path
 
@@ -148,6 +172,8 @@ def main():
         register(ident, binaries[version], version)
     register("stand-in-243", stand_in(binaries["2.4.3"], "2.4.3"), "2.4.3")
     register("stand-in-225", stand_in(binaries["2.2.5"], "2.2.5"), "2.2.5", treat_as="2.4.3")
+    newest_pin = max(binaries, key=lambda v: tuple(map(int, v.split("."))))
+    register("stand-in-unpinned", version_proxy(binaries[newest_pin], UNPINNED), UNPINNED)
     # Registered --external through a link that is replaced further down, in
     # the row the script wrote before v0.9.1: with the file's SHA-256.
     versions = sorted(official, key=lambda v: tuple(map(int, v.split("."))))
@@ -201,12 +227,21 @@ def main():
         assert f["compaction"] is False and f["readOnlyGitReview"] is False and "2.4.3과 달라" in f["reason"], f
         print(f"[stand-in for 2.2.5] named as 2.4.3: refused, its schema lacks {len(f['missing'])} entries ({f['missing'][0]}, …)", flush=True)
 
+        # A version no pin names, above all of them: compared with the newest
+        # pin, and nothing on until the operator names one.
+        p = running("stand-in-unpinned")
+        f = facts(p)
+        assert p["version"] == UNPINNED and f == {
+            "compaction": False, "backgroundTools": False, "readOnlyGitReview": False, "verifiedDistribution": False,
+            "reason": UNVERIFIED, "verified": False, "pinned": False, "treatAs": "", "applied": "",
+            "compared": newest_pin, "missing": [], "problem": ""}, (p["version"], f)
+        print(f"[reports {UNPINNED}] not a pinned version: features off, schema compared with {newest_pin} and nothing missing", flush=True)
+
         # The Provider cards and the form say the same, on a desktop and a phone.
-        if os.environ.get("EZ_CONTRACT_SKIP_BROWSER") != "1":
-            subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
-                           cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
-            print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3 and the refused one apart; "
-                  "the form offers the choice only where it has an effect", flush=True)
+        subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/contract-live.pw.ts", "--output", str(ROOT / "playwright")],
+                       cwd=REPO, env=dict(os.environ, EZ_CODE_TEST_CONTRACT="1"), check=True)
+        print("browser, desktop and 390×844: the cards tell the official files, the stand-in treated as 2.4.3, the refused one "
+              f"and the one that reports {UNPINNED} apart; the form offers the choice only where it has an effect", flush=True)
 
         # An executable replaced in place. A registration made through the API
         # (as the web form makes it) records no hash of the file, so a newer

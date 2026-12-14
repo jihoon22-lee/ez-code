@@ -44,11 +44,10 @@ def main():
     failed = False
     for p in state["providers"]:
         cfg = configs[p["id"]]
-        if p["lifecycle"] == "stopped":
-            print(p["id"], "stopped · runtime checks skipped")
-            continue
-        if p["lifecycle"] == "failed":
-            print(p["id"], "failed ·", p.get("error", "startup failed"))
+        # Every configured Provider of a test instance runs here: one that
+        # does not has none of the checks below.
+        if p["lifecycle"] in ("stopped", "failed"):
+            print(p["id"], p["lifecycle"], "·", p.get("error") or "not started")
             failed = True
             continue
         proc = Path("/proc") / str(p["pid"])
@@ -80,14 +79,13 @@ def main():
             p["version"],
             "release hash, API, SSE, native executable, workspace, private DB and log paths verified",
         )
-    if seen_db:
-        assert daemon_json("/ipc/check", method="POST", timeout=60) == {
-            "crud": True,
-            "isolated": True,
-        }
-        print("Native CRUD and session list isolation verified")
     if failed:
-        raise SystemExit("One or more configured Providers failed")
+        raise SystemExit("One or more configured Providers is not running")
+    assert daemon_json("/ipc/check", method="POST", timeout=60) == {
+        "crud": True,
+        "isolated": True,
+    }
+    print("Native CRUD and session list isolation verified")
 
 
 if __name__ == "__main__":

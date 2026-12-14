@@ -3,10 +3,12 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openPrivateBrowser } from "./private-browser";
 
-// Driven by scripts/native-contract-test.py: six Providers are running, the
-// three official files, two stand-ins that are not pinned files and the 2.4.3
-// file registered --external through a link the suite replaces later. One
-// stand-in is treated as 2.4.3; the other was named as 2.4.3 and refused.
+// Driven by scripts/native-contract-test.py: seven Providers are running, the
+// three official files, three stand-ins that are not pinned files and the
+// 2.4.3 file registered --external through a link the suite replaces later.
+// One stand-in is treated as 2.4.3; another was named as 2.4.3 and refused;
+// the third reports 2.99.0, a version no pin names, and was compared with
+// 2.5.1.
 const enabled = () => process.env.EZ_CODE_TEST_CONTRACT === "1";
 const shots = process.env.EZ_CONTRACT_SCREENSHOTS;
 
@@ -23,7 +25,7 @@ async function shot(page: Page, name: string) {
 test.describe("Provider의 배포 확인", () => {
   test.skip(!enabled(), "Run scripts/native-contract-test.py (./scripts/test-stack contract)");
 
-  test("공식 파일, 고정 버전으로 취급한 실행 파일, 거절된 실행 파일을 구분해 보인다 (데스크톱, 390×844)", async ({ page }) => {
+  test("공식 파일, 고정 버전으로 취급한 실행 파일, 거절된 실행 파일, 확인하지 않은 버전을 구분해 보인다 (데스크톱, 390×844)", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openPrivateBrowser(page);
     await page.getByRole("button", { name: "OpenCode 6/6 실행 중" }).click();
@@ -37,6 +39,16 @@ test.describe("Provider의 배포 확인", () => {
       const refused = card(page, "stand-in-225").getByText("2.4.3과 달라 취급하지 않음", { exact: true });
       await expect(refused).toBeVisible();
       await expect(refused).toHaveAttribute("title", /GET \/api\/experimental\/job/);
+      // A version above every pin: said so, with the pins and what to choose.
+      const unpinned = card(page, "stand-in-unpinned");
+      await expect(unpinned.getByText("2.99.0", { exact: true })).toBeVisible();
+      const notice = unpinned.getByText("확인하지 않은 버전", { exact: true });
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveAttribute(
+        "title",
+        "확인하지 않은 버전입니다(확인한 버전: 2.2.5, 2.4.3, 2.5.1). API는 2.5.1에서 쓰는 것을 모두 갖추고 있습니다. " +
+          "설정에서 '2.5.1과 같게 취급'을 고르면 대화 압축과 백그라운드 전환을 켤 수 있습니다.",
+      );
       // Nothing on the page is wider than the screen.
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await refused.scrollIntoViewIfNeeded();

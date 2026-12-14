@@ -412,6 +412,8 @@ for number in (signal.SIGTERM, signal.SIGHUP):
                 raise RuntimeError("recovery failed")
         except RuntimeError:
             pass
+        else:
+            raise AssertionError("the failure inside the shielded block was dropped")
 
 scope = runpy.run_path(str(Path(__file__).with_name("dev")))["start"].__globals__
 

@@ -667,8 +667,7 @@ def step_m(journeys, model):
     for j in journeys:
         step(j["version"], "m", cut_by_restart, j, before[j["key"]], old[j["ident"]])
     # While every cut session still reads interrupted: what its conversation shows.
-    if os.environ.get("EZ_JOURNEY_SKIP_BROWSER") != "1":
-        cut_in_browser(journeys)
+    cut_in_browser(journeys)
     for j in journeys:
         step(j["version"], "m", after_cut, j, before[j["key"]], model)
 
@@ -851,8 +850,7 @@ def main():
             for j in journeys:
                 journey(j, model)
             step_m(journeys, model)
-            if os.environ.get("EZ_JOURNEY_SKIP_BROWSER") != "1":
-                browser(journeys)
+            browser(journeys)
             failed = False
         finally:
             if model.missing:

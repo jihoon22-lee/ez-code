@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Live acceptance check. Only terminate the verified development gateway."""
+"""Live acceptance check, in the dual-v2 suite. Only terminate the verified development gateway.
+
+On every registered Provider: a response finishes during a Gateway outage and
+is replayed without another model request, a run without output is shown and
+interrupted, and a refused model request ends the run failed; then the
+cross-project task list pages over all of them.
+"""
 
 import json
 import subprocess
@@ -7,13 +13,13 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import accepted, ISOLATED, wait_until, identities, kill_gateway, gateway, gateway_cookie, gateway_json
+from instance import accepted, ISOLATED, wait_until, identities, kill_gateway, gateway, gateway_cookie, gateway_json, registered_providers
 from instance import ROOT as root
 from instance import daemon_json as api
 
 control = Path(__file__).with_name("dev")
 if not ISOLATED:
-    raise SystemExit("Use make smoke to run in a private test instance")
+    raise SystemExit("Use ./scripts/test-stack dual-v2 to run in a private test instance")
 
 
 def observe_event(key, kind, cursor="", matches=lambda _: True):
@@ -166,7 +172,7 @@ def check_provider(p, expected):
 
 def check():
     providers = api("/api/state")["providers"]
-    assert len(providers) == 2 and all(
+    assert len(providers) == len(registered_providers()) and all(
         p["health"]["api"] and p["health"]["stream"] for p in providers
     )
     expected = {}
@@ -184,7 +190,7 @@ def check():
         == tasks["total"]
     )
     projects = {item["project"] for item in expected.values()}
-    assert len(projects) == 2
+    assert len(projects) == len(providers)
     for key, run in expected.items():
         items = gateway_json("/api/sessions/" + quote(key, safe="") + "/execution")[
             "items"

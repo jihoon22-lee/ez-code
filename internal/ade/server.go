@@ -207,6 +207,11 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if testModel && !isolatedInstanceRoot() {
 		return errors.New("EZ_CODE_TEST_MODEL_CONTROL은 기본 경로가 아닌 전용 EZ_CODE_INSTANCE_ROOT 테스트 인스턴스에서만 사용할 수 있습니다. 운영 인스턴스에서는 이 변수를 해제하세요.")
 	}
+	if testModel {
+		if err := applyTestHangBusyLimit(); err != nil {
+			return err
+		}
+	}
 	lock, err := os.OpenFile(filepath.Join(Root(), "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
