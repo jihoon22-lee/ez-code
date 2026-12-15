@@ -3,13 +3,13 @@ import {
   BarChart3,
   FileCode2,
   GitBranch,
-  Github,
   LayoutPanelTop,
   Puzzle,
   Terminal,
   X,
 } from "lucide-react";
 import { hasScopedSurfaces } from "../lib/scoped-surfaces";
+import { GithubIcon } from "./GithubIcon";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useDirtyEditors } from "../store/editor-buffers";
@@ -64,7 +64,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   const tabs: { id: RightTab; label: string; icon: React.ReactNode }[] = [
     { id: "files", label: "파일", icon: <FileCode2 size={13} /> },
     { id: "git", label: "Git", icon: <GitBranch size={13} /> },
-    { id: "github", label: "GitHub", icon: <Github size={13} /> },
+    { id: "github", label: "GitHub", icon: <GithubIcon size={13} /> },
     { id: "usage", label: "사용량", icon: <BarChart3 size={13} /> },
     { id: "extensions", label: "확장", icon: <Puzzle size={13} /> },
     ...(!terminalDockedBottom || mobile ? [{ id: "terminal" as const, label: "터미널", icon: <Terminal size={13} /> }] : []),
