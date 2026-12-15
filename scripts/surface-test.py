@@ -494,7 +494,7 @@ def main():
                                 "workspace": projects[p]["workspaces"][0]["id"],
                                 "sessions": scoped[p],
                             }
-                            for p in (first, second)
+                            for p in (first, second, *rest)
                         ]
                     ),
                 },

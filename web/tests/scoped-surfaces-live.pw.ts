@@ -33,12 +33,13 @@ const shots = process.env.EZ_SURFACES_SCREENSHOTS;
 const DESKTOP = { width: 1440, height: 900 };
 const MOBILE = { width: 390, height: 844 };
 
-function scoped(): [Scoped, Scoped] {
+/** Every Provider's Project with the scenes' sessions; the first two are the ones driven here. */
+function scoped(): Scoped[] {
   const parsed = JSON.parse(process.env.EZ_CODE_TEST_SCOPED_SURFACES ?? "[]") as Scoped[];
-  if (parsed.length !== 2 || parsed.some((p) => !p.project || !p.workspace || !p.sessions?.["scoped-update"] || !p.sessions["scoped-ask"])) {
-    throw new Error("EZ_CODE_TEST_SCOPED_SURFACES must name both Providers' Projects and the sessions of their scenes");
+  if (parsed.length < 2 || parsed.some((p) => !p.project || !p.workspace || !p.sessions?.["scoped-update"] || !p.sessions["scoped-ask"])) {
+    throw new Error("EZ_CODE_TEST_SCOPED_SURFACES must name every Provider's Project and the sessions of their scenes");
   }
-  return [parsed[0], parsed[1]];
+  return parsed;
 }
 
 async function shot(page: Page, name: string) {
@@ -88,7 +89,8 @@ const pathOf = (response: Response) => new URL(response.url()).pathname;
 test("a Project's and a Workspace's panels open from the overview and the timeline, and take a press, an answer and a removal", async ({ page }) => {
   test.skip(!process.env.EZ_CODE_TEST_SCOPED_SURFACES, "Run scripts/test-stack surfaces");
   test.setTimeout(180_000);
-  const [first, second] = scoped();
+  const all = scoped();
+  const [first] = all;
   const foreign = watchRequests(page);
   await page.setViewportSize(DESKTOP);
   const { base } = await openPrivateBrowser(page);
@@ -99,12 +101,12 @@ test("a Project's and a Workspace's panels open from the overview and the timeli
   // Project's slots and waiting forms.
   const status = page.locator("[data-status-surface]");
   await expect(status).toBeVisible({ timeout: 30_000 });
-  await expect(status.locator('[data-status-count="입력 대기"]')).toContainText("2");
-  for (const p of [first, second]) {
+  await expect(status.locator('[data-status-count="입력 대기"]')).toContainText(String(all.length));
+  for (const p of all) {
     await expect(status.locator(`[data-status-row="${p.sessions["scoped-ask"]}"]`)).toBeVisible();
   }
-  await expect(page.locator('[data-project-surfaces="4"]')).toHaveCount(2);
-  await expect(page.locator('[data-project-forms="1"]')).toHaveCount(2);
+  await expect(page.locator('[data-project-surfaces="4"]')).toHaveCount(all.length);
+  await expect(page.locator('[data-project-forms="1"]')).toHaveCount(all.length);
   await shot(page, "desktop-overview.png");
 
   // The session that wrote the revision shown marks its call; the mark opens
