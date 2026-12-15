@@ -307,6 +307,10 @@ func deferredRun(detail string) *scheduleOutcome {
 	return &scheduleOutcome{status: "deferred", detail: detail, code: http.StatusConflict}
 }
 
+// scheduleScopeFailure is the record of a run whose session's Project
+// boundary rules could not be verified.
+const scheduleScopeFailure = "세션에 Project 경계 규칙을 적용했는지 확인하지 못해 실행하지 못했습니다."
+
 func failedRun(detail string) *scheduleOutcome {
 	return &scheduleOutcome{status: "failed", detail: detail, code: http.StatusConflict}
 }
@@ -422,7 +426,17 @@ func (c *scheduler) queue(ctx context.Context, sc schedule, id string, due int64
 			c.remember(id, created)
 		}
 	}
-	result := c.record(ctx, sc, id, due, key, recorded)
+	var result scheduleOutcome
+	if !recorded && c.s.checkProjectScope(ctx, key) != nil {
+		// The session's Project boundary rules, before the run is queued
+		// and outside the release gate, like the session a run opens (the
+		// check may wait on Native for up to 20 s): a run that cannot be
+		// sent fails, and the schedule keeps its next due time (see
+		// project_scope.go).
+		result = *failedRun(scheduleScopeFailure)
+	} else {
+		result = c.record(ctx, sc, id, due, key, recorded)
+	}
 	switch {
 	case result.status == "deferred":
 		// Kept for the next attempt, in the schedule's record as well.

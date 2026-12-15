@@ -119,6 +119,10 @@ type Provider struct {
 	// user's word for one that is not registered yet (see configTrust).
 	trust     *configTrust
 	trustSaid bool
+	// boundary says the Daemon keeps the Project boundary rules in this
+	// Provider's sessions (see project_scope.go). Set, with trust, for every
+	// Provider the Daemon starts.
+	boundary bool
 	// startDirectory is the folder the process was started in, when it was
 	// given one (an isolated test instance's demo folder; "" in an operating
 	// instance, whose process starts in its own profile).
@@ -161,11 +165,24 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 		return nil, errors.New("provider process exited")
 	default:
 	}
-	if p.refuses(path) {
-		return nil, errConfigUntrusted
+	var sent []byte
+	if body != nil {
+		// Read here so the gate sees the folders a body names.
+		var err error
+		if sent, err = io.ReadAll(body); err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(sent)
+	}
+	// On record before the gate looks at it (configTrust.fly).
+	flight := p.fly(path, sent)
+	if err := p.refusal(method, path, sent); err != nil {
+		flight.land()
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.address+path, body)
 	if err != nil {
+		flight.land()
 		return nil, err
 	}
 	req.SetBasicAuth("opencode", p.password)
@@ -177,6 +194,7 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	}
 	r, err := p.client.Do(req)
 	if err != nil {
+		flight.land()
 		var transport *url.Error
 		if errors.As(err, &transport) {
 			// The request query can carry a registered directory or a cursor.
@@ -187,8 +205,10 @@ func (p *Provider) request(ctx context.Context, method, path string, body io.Rea
 	if r.StatusCode < 200 || r.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
 		r.Body.Close()
+		flight.land()
 		return nil, &nativeHTTPError{p.ID, method, endpoint, r.StatusCode, extractNativeErrorDetail(raw)}
 	}
+	r.Body = flight.landWith(ctx, r.Body)
 	return r, nil
 }
 func (p *Provider) unwrap(v any) any {
@@ -753,9 +773,13 @@ func (p *Provider) sessionPath(id string) string {
 	return "/api/session/" + url.PathEscape(id)
 }
 func (p *Provider) create(ctx context.Context, title, agent, model string) (obj, error) {
-	return p.createSession(ctx, title, agent, model, "")
+	return p.createSession(ctx, title, agent, model, "", nil)
 }
-func (p *Provider) createSession(ctx context.Context, title, agent, model string, reviewID string) (obj, error) {
+
+// createSession opens a Native session. A read-only review (reviewID) gets
+// its single deny rule; another session gets block, the Project boundary
+// rules, when the Daemon keeps them (see project_scope.go).
+func (p *Provider) createSession(ctx context.Context, title, agent, model string, reviewID string, block []scopeRule) (obj, error) {
 	choices := p.choices()
 	if !slices.Contains(choices.agents, agent) || !slices.Contains(choices.models, model) {
 		return nil, errors.New("unsupported model or agent")
@@ -774,6 +798,13 @@ func (p *Provider) createSession(ctx context.Context, title, agent, model string
 		}
 		body["metadata"] = obj{"ezCodeReadOnlyReview": true}
 		body["permissions"] = []obj{{"action": "*", "resource": "*", "effect": "deny"}}
+	} else if block != nil {
+		rules := make([]obj, len(block))
+		for i, rule := range block {
+			rules[i] = rule.native()
+		}
+		body["permissions"] = rules
+		body["metadata"] = obj{"ezCodeScope": markerOf(block).native()}
 	}
 	v, err := p.call(ctx, "POST", "/api/session", body)
 	m := object(p.unwrap(v))

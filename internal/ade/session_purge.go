@@ -30,6 +30,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"read_only_reviews", "session=:key"},
 	// The draft and the pin shared between the user's browsers.
 	{"shared_values", "session=:key"},
+	// What the user let the session reach in another Project.
+	{"boundary_grants", "session=:key"},
 	{"execution_summary", "id=:provider AND session=:key"},
 	{"attention_delivery", "provider=:provider AND session=:key"},
 	{"generated_surfaces", "provider=:provider AND native=:native"},
@@ -168,6 +170,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 	for _, filter := range s.imports.filters {
 		delete(filter[row.Provider], row.Native)
 	}
+	s.projectScope.dropGrants(row.Key)
 	dir := ""
 	if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok && row.Workspace != "" {
 		dir = ws.Directory

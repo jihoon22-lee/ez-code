@@ -147,6 +147,8 @@ func (f *purgeFixture) session(native string) Session {
 	f.exec("INSERT INTO prompt_receipts(request_id,binding,body_hash,message_id,status) VALUES(?,?,'hash',?,'accepted')", "request-"+native, binding, "msg_receipt_"+native)
 	f.exec("INSERT INTO session_plans(project,workspace,session,revision,items) VALUES(?,?,?,1,'[]'),('old-project','old-ws',?,1,'[]')", row.Project, row.Workspace, row.Key, row.Key)
 	f.exec("INSERT INTO shared_values(kind,session,value,revision,updated) VALUES('draft',?,'unsent words',1,1),('pin',?,'1',2,1)", row.Key, row.Key)
+	f.exec("INSERT INTO boundary_grants(id,session,origin,project,workspace,target,action,pattern,created) VALUES(?,?,?,?,?,'other','external_directory','/elsewhere/*',1)", "bg_"+native, row.Key, row.Key, row.Project, row.Workspace)
+	f.s.projectScope.grants[row.Key] = []boundaryGrant{{ID: "bg_" + native, Session: row.Key, Action: "external_directory", Pattern: "/elsewhere/*"}}
 	f.exec("INSERT INTO generated_surfaces(id,project,workspace,provider,native,epoch,message,call_id,created,document) VALUES(?,?,?,?,?,'e','m','',1,'{}'),(?,'old-project','old-ws',?,?,'e','m','',1,'{}')",
 		"surface-"+native, row.Project, row.Workspace, row.Provider, native, "surface-old-"+native, row.Provider, native)
 	f.exec("INSERT INTO execution_summary(id,profile,session,items) VALUES(?,?,?,'[]')", row.Provider, f.p.Profile, row.Key)
@@ -225,6 +227,7 @@ func (f *purgeFixture) stored(row Session) map[string]int {
 	if f.s.importAllows(row.Workspace, row.Provider, row.Native) {
 		counts["memory"]++
 	}
+	counts["memory"] += len(f.s.projectScope.applied(row.Key))
 	return counts
 }
 

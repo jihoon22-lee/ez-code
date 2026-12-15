@@ -66,6 +66,7 @@ describe("queued prompt state", () => {
   it("says why a blocked item was not sent", () => {
     expect(queueItemView(item({ state: "blocked", reason: "choices" }), live).reason).toContain("모델이나 Agent 모드");
     expect(queueItemView(item({ state: "blocked", reason: "workspace" }), live).reason).toContain("작업 경로를 확인할 수 없어");
+    expect(queueItemView(item({ state: "blocked", reason: "scope" }), live).reason).toContain("Project 경계 규칙을 적용했는지 확인하지 못해");
     expect(queueItemView(item({ state: "blocked" }), live).reason).toContain("전달하지 못했습니다");
   });
 

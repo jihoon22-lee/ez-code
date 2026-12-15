@@ -317,6 +317,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = s.initImports(); err != nil {
 		return err
 	}
+	if err = s.loadBoundaryGrants(ctx); err != nil {
+		return err
+	}
 	var barrier *modelBarrier
 	var faults *nativeFaultControl
 	if testModel {
@@ -344,6 +347,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	if err = json.Unmarshal(b, &configs); err != nil {
 		return err
 	}
+	s.keepCarriersNoting(configs)
 	if err = s.initProviders(ctx, configs, demoDir, model); err != nil {
 		return err
 	}
@@ -403,6 +407,9 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	s.githubRoutes(mux, publicGitHub())
 	mux.HandleFunc("GET /api/search", s.search)
 	s.attentionRoutes(mux, ctx)
+	s.boundaryRoutes(mux)
+	s.transferRoutes(mux)
+	s.savedGrantRoutes(mux)
 	mux.HandleFunc("DELETE /api/projects/{project}", s.unregister)
 	mux.HandleFunc("GET /ipc/health", s.ipcHealth)
 	mux.HandleFunc("GET /ipc/liveness", s.ipcLiveness)
@@ -495,6 +502,8 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(ctx, lookup))
 	s.stopRoutes(ctx, mux, lookup)
 	s.background.Go(func() { s.drainQueue(ctx) })
+	s.background.Go(func() { s.sweepProjectScope(ctx) })
+	s.background.Go(func() { s.sweepSavedGrants(ctx) })
 	s.background.Go(func() { s.backfillMessages(ctx) })
 	s.background.Go(func() { s.backfillUsage(ctx) })
 	s.background.Go(func() { s.telemetry.run(ctx) })
@@ -648,8 +657,8 @@ func (s *State) sessionLookup(w http.ResponseWriter, r *http.Request) (Session, 
 	// reason: a prompt that was taken first and refused at delivery would
 	// leave a receipt nobody can settle. Reads go on; each is refused where
 	// it would name the folder.
-	if r.Method != http.MethodGet && scoped.configUntrusted() {
-		nativeError(w, errConfigUntrusted)
+	if err := scoped.untrusted(); r.Method != http.MethodGet && err != nil {
+		nativeError(w, err)
 		return row, nil
 	}
 	return row, scoped
@@ -748,8 +757,8 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 		return "", false, refuse(409, "프로젝트 폴더를 찾을 수 없습니다.")
 	}
 	p = p.inWorkspace(project.ID, workspace)
-	if p.configUntrusted() {
-		return "", false, errConfigUntrusted
+	if err := p.untrusted(); err != nil {
+		return "", false, err
 	}
 	reviewID := ""
 	if in.ReviewSource != "" {
@@ -770,7 +779,11 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 			return "", false, refuse(503, "리뷰 권한을 기록할 수 없습니다.")
 		}
 	}
-	m, err := p.createSession(ctx, in.Title, in.Agent, in.Model, reviewID)
+	var block []scopeRule
+	if reviewID == "" {
+		block = s.projectScopeCreate(p, project.ID)
+	}
+	m, err := p.createSession(ctx, in.Title, in.Agent, in.Model, reviewID, block)
 	if errors.Is(err, errReadOnlyReview) {
 		return "", false, refuse(409, err.Error())
 	}
@@ -791,6 +804,7 @@ func (s *State) createSession(ctx context.Context, in sessionRequest) (string, b
 		return "", false, refuse(500, "Native 세션은 생성됐지만 연결을 저장하지 못했습니다. 가져오기에서 세션을 선택하세요.")
 	}
 	s.save(p, m, "", nil)
+	s.projectScopeCreated(p, p.ID+"~"+str(m["id"]), m, block)
 	return p.ID + "~" + str(m["id"]), reviewID != "", nil
 }
 
@@ -863,6 +877,15 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			http.Error(w, "메시지를 입력하세요.", 400)
 			return
 		}
+		// A prompt with a request ID is checked in submitNativePrompt,
+		// before its receipt; one without is checked here, before the
+		// session is marked as sending.
+		if in.RequestID == "" {
+			if err := s.ensureProjectScope(ctx, p, row, nil); err != nil {
+				refuseWithCode(w, codeProjectScopeUnverified, errProjectScopeUnverified.Error(), http.StatusConflict)
+				return
+			}
+		}
 		s.mu.Lock()
 		row, ok := s.sessions[row.Key]
 		if !ok {
@@ -901,6 +924,13 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			}
 			untitled := s.awaitsFirstPromptTitle(ctx, p, row, in.Text)
 			rec, err := s.submitNativePrompt(ctx, p, row, in.RequestID, in.Text, in.Native, in.Attachments...)
+			if errors.Is(err, errProjectScopeUnverified) {
+				refuseWithCode(w, codeProjectScopeUnverified, errProjectScopeUnverified.Error(), http.StatusConflict)
+				return
+			}
+			if refuseBoundary(w, err) {
+				return
+			}
 			if errors.Is(err, errReadOnlyReview) {
 				http.Error(w, err.Error(), 409)
 				return
@@ -962,7 +992,7 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 func nativeError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errConfigUntrusted) {
 		// Refused by the Daemon; Native was not asked.
-		refuseWithCode(w, codeProjectUntrusted, errConfigUntrusted.Error(), http.StatusConflict)
+		refuseWithCode(w, codeProjectUntrusted, trustSentence(err), http.StatusConflict)
 		return
 	}
 	log.Printf("native API: %v", err)

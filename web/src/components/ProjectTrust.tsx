@@ -9,6 +9,8 @@ import {
   TRUST_ANSWER_LABEL,
   TRUST_ANSWER_LATER,
   TRUST_ANSWER_LATER_IMPORT,
+  TRUST_CARRIED_BODY,
+  TRUST_CARRIED_TITLE,
   TRUST_NOTICE_BODY,
   TRUST_NOTICE_TITLE,
 } from "../lib/project-trust";
@@ -53,10 +55,18 @@ export function TrustAnswerField({
 
 /**
  * The notice for a Project that still waits for the answer, with the button
- * that gives it. The caller decides whether the Project needs it.
+ * that gives it. The caller decides whether the Project needs it. A trust
+ * that came over from before the question is asked about in its own words.
  */
-export function ProjectTrustNotice({ project, className }: { project: Pick<Project, "id" | "name">; className?: string }) {
+export function ProjectTrustNotice({
+  project,
+  className,
+}: {
+  project: Pick<Project, "id" | "name" | "configTrusted" | "configTrustCarried">;
+  className?: string;
+}) {
   const [busy, setBusy] = useState(false);
+  const carried = project.configTrusted === true && project.configTrustCarried === true;
   return (
     <div
       data-project-trust="notice"
@@ -64,8 +74,8 @@ export function ProjectTrustNotice({ project, className }: { project: Pick<Proje
     >
       <ShieldCheck size={16} className="hidden sm:block shrink-0 text-warning" />
       <div className="min-w-0 flex-1 space-y-0.5 text-left">
-        <div className="text-[12.5px] font-medium text-text">{TRUST_NOTICE_TITLE}</div>
-        <div className="text-[11.5px] text-dim leading-relaxed">{TRUST_NOTICE_BODY}</div>
+        <div className="text-[12.5px] font-medium text-text">{carried ? TRUST_CARRIED_TITLE : TRUST_NOTICE_TITLE}</div>
+        <div className="text-[11.5px] text-dim leading-relaxed">{carried ? TRUST_CARRIED_BODY : TRUST_NOTICE_BODY}</div>
       </div>
       <Button
         size="sm"

@@ -1,0 +1,247 @@
+package ade
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// routesBesideTheSweep are the routes of the Daemon that the sweep below
+// does not send, each with the reason.
+var routesBesideTheSweep = map[string]string{
+	// Registered inline in Serve, where a test cannot reach them; the
+	// real-binary sweep of scripts/config-trust-test.py sends them.
+	"GET /api/sessions/{key}":                               "inline in Serve",
+	"GET /api/sessions/{key}/prompt-receipts/{id}":          "inline in Serve",
+	"GET /api/sessions/{key}/native-choices":                "inline in Serve",
+	"POST /api/sessions/{key}/prompt-receipts/{id}/abandon": "inline in Serve",
+	"GET /api/state":                                        "inline in Serve",
+	"GET /api/events":                                       "inline in Serve",
+	"PUT /api/events/subscription":                          "inline in Serve",
+	"GET /api/search":                                       "inline in Serve",
+	"POST /api/github/repositories":                         "inline in Serve",
+	"POST /api/providers/{id}/{action}":                     "starts and stops the Provider the sweep sends through",
+	"DELETE /api/providers/{id}":                            "removes the Provider the sweep sends through",
+	"DELETE /api/projects/{project}":                        "leaves the Project the sweep is about; see TestNativeIsToldToDropAFolderTheDaemonWouldNotAskAbout",
+	"DELETE /api/projects/{project}/workspaces/{workspace}": "leaves the workspace the sweep is about",
+}
+
+// daemonRoutes lists the route patterns the Daemon's source registers.
+func daemonRoutes(t *testing.T) []string {
+	t.Helper()
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`HandleFunc\("((?:GET|POST|PUT|PATCH|DELETE) /api/[^"]*)"`)
+	var routes []string
+	for _, source := range sources {
+		if strings.HasSuffix(source, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range pattern.FindAllStringSubmatch(string(raw), -1) {
+			routes = append(routes, match[1])
+		}
+	}
+	slices.Sort(routes)
+	routes = slices.Compact(routes)
+	if len(routes) < 100 {
+		t.Fatalf("only %d routes were found in the source", len(routes))
+	}
+	return routes
+}
+
+// A request reaches Native only through Provider.request, where the gate
+// is: the Native double hears of no request the gate did not see. Every
+// route of the Daemon is sent, with each method, for a session and a
+// workspace of a Project without the answer, and none of them reaches
+// Native about that Project; the same routes for a Project with the answer
+// do reach it, so the sweep is not empty.
+func TestEveryRouteReachesNativeOnlyThroughTheGate(t *testing.T) {
+	f := newTrustFixture(t)
+	root := t.TempDir()
+	held := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "held"))}))
+	mine := f.register(t, jsonText(obj{"directory": lifecycleDirectory(t, filepath.Join(root, "mine")), "trust": true}))
+	f.s.save(f.reads.inWorkspace(held.ID, held.Workspaces[0]), obj{"id": "ses_held", "title": "held"}, "", nil)
+	f.s.save(f.reads.inWorkspace(mine.ID, mine.Workspaces[0]), obj{"id": "ses_mine", "title": "mine"}, "", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mux := http.NewServeMux()
+	s := f.s
+	lookup := s.sessionLookup
+	var err error
+	if s.push, err = openPush(root, s.registry.db, s.note, false); err != nil {
+		t.Fatal(err)
+	}
+	if s.telemetry, err = openTelemetry(root, "test", s.registry.db, s.note); err != nil {
+		t.Fatal(err)
+	}
+	s.schedules = newScheduler(s, s.registry.db, nil)
+	s.providerCRUDRoutes(mux, ctx, "", "")
+	s.contextInspectorRoutes(mux)
+	s.projectRoutes(mux, ctx)
+	s.importRoutes(mux)
+	s.executionRoutes(mux)
+	s.historyRoutes(mux)
+	s.exportRoutes(mux)
+	s.managedTrees.routes(mux)
+	s.surfaces.routes(mux)
+	s.insightRoutes(mux)
+	s.usageRoutes(mux)
+	s.diagnosticsRoutes(mux)
+	s.storeRoutes(mux)
+	s.sharedRoutes(mux)
+	s.telemetry.routes(mux)
+	s.push.routes(mux)
+	s.schedules.routes(mux)
+	s.a2aRoutes(mux)
+	s.terminalRoutes(mux)
+	s.fileRoutes(mux)
+	s.gitRoutes(mux)
+	s.checkpointRoutes(mux)
+	s.githubRoutes(mux, publicGitHub())
+	s.attentionRoutes(mux, ctx)
+	s.boundaryRoutes(mux)
+	s.transferRoutes(mux)
+	s.savedGrantRoutes(mux)
+	mux.HandleFunc("POST /api/sessions", s.createSessionRoute(ctx))
+	s.queueRoutes(mux, lookup)
+	s.composerRoutes(mux, lookup)
+	s.managementRoutes(mux, lookup)
+	s.sessionControlRoutes(ctx, mux, lookup)
+	mux.HandleFunc("POST /api/sessions/{key}/prompt", s.promptRoute(ctx, lookup))
+	s.stopRoutes(ctx, mux, lookup)
+
+	// What the gate saw go out, next to what the double heard.
+	var gateMu sync.Mutex
+	var passed []string
+	was := observeNativeRequest
+	observeNativeRequest = func(method, endpoint string) {
+		if was != nil {
+			was(method, endpoint)
+		}
+		gateMu.Lock()
+		passed = append(passed, method+" "+endpoint)
+		gateMu.Unlock()
+	}
+	t.Cleanup(func() { observeNativeRequest = was })
+
+	type target struct {
+		project Project
+		key     string
+	}
+	fill := func(route string, to target) (string, string) {
+		method, pattern, _ := strings.Cut(route, " ")
+		values := map[string]string{"key": to.key, "workspace": to.project.Workspaces[0].ID, "project": to.project.ID}
+		path := regexp.MustCompile(`\{(\w+)\}`).ReplaceAllStringFunc(pattern, func(name string) string {
+			name = strings.Trim(name, "{}")
+			if value, ok := values[name]; ok {
+				return url.PathEscape(value)
+			}
+			if name == "id" && strings.HasPrefix(pattern, "/api/providers/") {
+				return "reads"
+			}
+			if name == "kind" {
+				return "usage"
+			}
+			return "none"
+		})
+		return method, path
+	}
+	// The routes decode their bodies strictly, so each shape a route takes
+	// is sent on its own.
+	bodies := func(to target) []string {
+		native := strings.TrimPrefix(to.key, "reads~")
+		ws := to.project.Workspaces[0].ID
+		return []string{"{}",
+			jsonText(obj{"text": "hello", "requestID": "0123456789abcdef0123456789abcdef"}),
+			jsonText(obj{"provider": "reads", "project": to.project.ID, "workspace": ws, "model": "demo/demo", "agent": "build", "title": "sweep"}),
+			jsonText(obj{"provider": "reads", "epoch": "gen", "items": []obj{{"directory": to.project.Directory, "native": native}}}),
+			jsonText(obj{"directory": to.project.Directory}),
+			jsonText(obj{"action": "fork"}),
+		}
+	}
+	queries := func(to target) []string {
+		ws := url.QueryEscape(to.project.Workspaces[0].ID)
+		return []string{"", "?workspace=" + ws + "&provider=reads&project=" + url.QueryEscape(to.project.ID)}
+	}
+	// heard and gated count what reached the double and what passed the
+	// gate, over every request sent.
+	var heard, gated int
+	send := func(route string, to target) (reached bool) {
+		method, path := fill(route, to)
+		for _, query := range queries(to) {
+			for _, body := range append([]string{""}, bodies(to)...) {
+				if (method == http.MethodGet) != (body == "") {
+					continue
+				}
+				f.native.forget()
+				gateMu.Lock()
+				before := len(passed)
+				gateMu.Unlock()
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(method, path+query, strings.NewReader(body)).WithContext(ctx)
+				req.Header.Set("Content-Type", "application/json")
+				mux.ServeHTTP(rec, req)
+				f.native.mu.Lock()
+				got := len(f.native.seen)
+				f.native.mu.Unlock()
+				gateMu.Lock()
+				gated += len(passed) - before
+				gateMu.Unlock()
+				heard += got
+				reached = reached || got > 0
+			}
+		}
+		return reached
+	}
+
+	routes := daemonRoutes(t)
+	var swept, reachedForMine []string
+	for _, route := range routes {
+		method, pattern, _ := strings.Cut(route, " ")
+		if _, beside := routesBesideTheSweep[route]; beside {
+			continue
+		}
+		_, registered := mux.Handler(httptest.NewRequest(method, regexp.MustCompile(`\{\w+\}`).ReplaceAllString(pattern, "x"), nil))
+		if registered != route {
+			t.Errorf("%s is neither in the sweep nor beside it (matched %q)", route, registered)
+			continue
+		}
+		swept = append(swept, route)
+		if send(route, target{mine, "reads~ses_mine"}) {
+			reachedForMine = append(reachedForMine, route)
+		}
+		send(route, target{held, "reads~ses_held"})
+		if about := append(f.native.about(held.Directory), f.native.about("ses_held")...); len(about) != 0 {
+			t.Errorf("%s reached Native about a Project without the answer:\n%s", route, strings.Join(about, "\n"))
+		}
+	}
+	// Each request the double heard passed the gate.
+	if heard == 0 || heard != gated {
+		t.Errorf("Native heard %d requests and the gate saw %d", heard, gated)
+	}
+	t.Logf("swept %d routes; %d of them reached Native for a Project with the answer, %d requests in all", len(swept), len(reachedForMine), heard)
+	for _, route := range []string{
+		"GET /api/sessions/{key}/messages", "GET /api/sessions/{key}/extensions", "GET /api/sessions/{key}/context-usage",
+		"GET /api/sessions/{key}/export", "POST /api/sessions/{key}/prompt", "POST /api/sessions/{key}/interrupt",
+		"POST /api/sessions", "POST /api/import", "GET /api/workspaces/{workspace}/extensions", "GET /api/providers/{id}/skills/{name}",
+	} {
+		if !slices.Contains(reachedForMine, route) {
+			t.Errorf("%s did not reach Native for a Project with the answer, so the sweep says nothing of it", route)
+		}
+	}
+}

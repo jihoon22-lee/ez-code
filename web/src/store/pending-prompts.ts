@@ -11,6 +11,7 @@ import {
 } from "../lib/conversation-state";
 import type { ConversationPart, Message, Session } from "../lib/types";
 import { newRequestID, resendRequestID } from "../request-id";
+import { approvedGrants } from "./boundary-transfers";
 import { keepsSessionState } from "./session-lifecycle";
 
 // Prompts sent from this browser that are not in canonical history yet, per
@@ -28,7 +29,12 @@ import { keepsSessionState } from "./session-lifecycle";
 export interface PromptPayload {
   text: string;
   attachments: { name: string; mime: string; data: string }[];
-  references: { kind: "file" | "agent" | "skill" | "command"; value: string }[];
+  /**
+   * `workspace` is set for a reference outside the session's own Workspace
+   * (and for a session's result), `label` is how the bubble names it; both
+   * only with `project-scope-v1`.
+   */
+  references: { kind: "file" | "agent" | "skill" | "command" | "session"; value: string; workspace?: string; label?: string }[];
   delivery?: "steer";
 }
 
@@ -64,6 +70,8 @@ export interface PendingDeps {
   /** The ID a request is sent under again once its previous ID was fenced or refused (resendRequestID). */
   resendId(previous: string): string;
   nextSeq(): number;
+  /** The approvals a new request ID's body names for its references from another Project. */
+  grants?(sessionKey: string, references: PromptPayload["references"]): string[];
 }
 
 export interface BeginInit {
@@ -397,6 +405,7 @@ export function createPendingStore(deps: PendingDeps) {
         attachments: entry.payload.attachments,
         references: entry.payload.references,
         delivery: entry.payload.delivery,
+        grants: deps.grants?.(sessionKey, entry.payload.references),
       });
     const posts = (entry.posts ?? 0) + 1;
     update(sessionKey, key, { sentBody: body, posts });
@@ -534,6 +543,7 @@ const store = createPendingStore({
   newId: newRequestID,
   resendId: resendRequestID,
   nextSeq: nextTailSeq,
+  grants: (sessionKey, references) => approvedGrants(sessionKey, references),
 });
 
 export const {
@@ -573,7 +583,9 @@ export function promptParts(payload: PromptPayload, attachmentPreview?: (index: 
   }));
   for (const r of payload.references) {
     if (r.kind === "command") continue;
-    parts.push({ id: `reference-${r.kind}-${r.value}`, kind: r.kind, name: r.value });
+    // A session's result goes to Native as a file, and shows as one.
+    const id = r.workspace ? `reference-${r.kind}-${r.workspace}-${r.value}` : `reference-${r.kind}-${r.value}`;
+    parts.push({ id, kind: r.kind === "session" ? "file" : r.kind, name: r.label ?? r.value });
   }
   return parts;
 }

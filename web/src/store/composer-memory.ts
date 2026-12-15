@@ -13,7 +13,12 @@ export interface AttachedFile {
   previewUrl?: string;
 }
 
-export type ComposerReference = { kind: "file" | "agent" | "skill"; value: string };
+/**
+ * `workspace` marks a file of another Workspace, or a session's result
+ * (`kind: "session"`, the session's key as value); `label` names it on the
+ * chip. Both come only from the picker of `project-scope-v1`.
+ */
+export type ComposerReference = { kind: "file" | "agent" | "skill" | "session"; value: string; workspace?: string; label?: string };
 
 /** A failed prompt put back into the composer, kept to resend under its own ID. */
 export type RestoredPrompt = { key: string; draft: string; attachments: AttachedFile[]; references: ComposerReference[] };

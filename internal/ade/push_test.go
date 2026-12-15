@@ -510,6 +510,9 @@ func TestPushSendsEncryptedSignedMessagesToTheBrowsersThatWantThem(t *testing.T)
 		}
 		return false
 	})
+	// The push service has the test message before the Daemon has recorded
+	// its answer, so the count is read once nothing is on its way.
+	pushEventually(t, "the test push recorded", func() bool { return h.p.status(context.Background())["pending"] == 0 })
 	if status := h.p.status(context.Background()); status["sent"] != int64(6) || status["devices"] != 4 || status["failed"] != int64(0) {
 		t.Fatalf("status %v", status)
 	}

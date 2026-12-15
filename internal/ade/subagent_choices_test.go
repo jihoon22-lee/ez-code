@@ -61,7 +61,7 @@ func TestSessionMayUseItsOwnListedSubAgentMode(t *testing.T) {
 	if sessionChoicesAvailable(p, Session{Agent: "removed", Model: "demo/demo"}) {
 		t.Fatal("an agent Native no longer lists must stay unavailable")
 	}
-	if _, err := p.createSession(t.Context(), "x", "general", "demo/demo", ""); err == nil {
+	if _, err := p.createSession(t.Context(), "x", "general", "demo/demo", "", nil); err == nil {
 		t.Fatal("new sessions must still require a primary agent")
 	}
 }

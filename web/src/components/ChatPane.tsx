@@ -110,6 +110,7 @@ import { useUI } from "../store/ui-store";
 import { ActionMenu } from "../ui/action-menu";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Badge, Button, Input } from "../ui/primitives";
+import { BoundaryGrantsChip } from "./ProjectBoundary";
 import { AttentionCard } from "./AttentionCard";
 import { CutRunNotice } from "./CutRunNotice";
 import { Composer } from "./Composer";
@@ -446,6 +447,22 @@ export function ChatPane({
     void fetchPlan();
     void fetchCheckpoints();
   }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
+
+  // A session older than the question is refused what it asks its Provider
+  // until its Project has the answer. Once it has (from the notice above the
+  // composer, the settings or another browser), everything is read again at
+  // once instead of at the next retry or on 다시 시도.
+  useEffect(
+    () =>
+      streamBus.onTrustAnswered((project) => {
+        if (project !== session.project) return;
+        requestHistory();
+        void fetchSurfaces();
+        void fetchPlan();
+        void fetchCheckpoints();
+      }),
+    [session.project, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints],
+  );
 
   // Run boundaries: a new run opens a new turn for its first live message; on
   // running -> idle the overlay stays until canonical history covers it.
@@ -1219,6 +1236,7 @@ export function ChatPane({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          <BoundaryGrantsChip session={session} />
           {!editingTitle && (
             <Button size="xs" variant="ghost" onClick={() => startRename(session.key)} title="세션 이름 변경" aria-label="세션 이름 변경">
               <Pencil size={12} />
