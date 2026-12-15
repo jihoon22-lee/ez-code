@@ -23,7 +23,7 @@ export interface DraftLaunchDeps {
   refreshState: () => Promise<void>;
   upsertSession: (row: Session) => void;
   beginPrompt: typeof beginPrompt;
-  submitPrompt: typeof submitPrompt;
+  submitPrompt: (key: string, target: Parameters<typeof submitPrompt>[1]) => Promise<unknown>;
   openSession: (key: string) => void;
   /**
    * Leaves a prompt that was not sent in the session's composer; with the

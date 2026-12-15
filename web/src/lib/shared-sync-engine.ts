@@ -9,6 +9,7 @@ import {
   noteOfferDeclined,
   noteUploaded,
   parseBook,
+  planRows,
   planSync,
   type SharedRow,
   type SyncBook,
@@ -20,6 +21,33 @@ export type SharedKind = "drafts" | "pins";
 export interface SharedAnswer {
   drafts?: { session: string; text: string; revision: number }[];
   pins?: { session: string; pinned: boolean; revision: number }[];
+}
+
+/**
+ * What a `shared` event says. From a Daemon with shared-state-v2 it carries
+ * the value where that holds no unsent text: `pinned` for a pin, `cleared`
+ * for a draft that was emptied. A draft with text is read by its session.
+ */
+export interface SharedChange {
+  kind: string;
+  session: string;
+  revision: number;
+  pinned?: boolean;
+  cleared?: boolean;
+}
+
+/** Reads a `shared` event's frame; undefined when it does not name a row. */
+export function parseSharedChange(data: unknown): SharedChange | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const { kind, session, revision, pinned, cleared } = data as Record<string, unknown>;
+  if (typeof kind !== "string" || typeof session !== "string" || typeof revision !== "number" || !Number.isFinite(revision)) return undefined;
+  return {
+    kind,
+    session,
+    revision,
+    ...(typeof pinned === "boolean" ? { pinned } : {}),
+    ...(cleared === true ? { cleared } : {}),
+  };
 }
 
 /** What the Daemon answers to a write: the row's revision, and for an offer whether it was taken. */
@@ -54,6 +82,14 @@ export interface SharedSyncDeps {
   saveBooks(books: Record<SharedKind, SyncBook>): void;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(id: unknown): void;
+  /**
+   * A Daemon with shared-state-v2: its `shared` events carry pins and
+   * cleared drafts, it reads one session's rows, and a prompt can clear its
+   * session's draft. Without it every event reads the whole list (v1).
+   */
+  rows?(): boolean;
+  /** One session's rows (GET /api/shared?session=), shared-state-v2 only. */
+  readSession?(session: string): Promise<SharedAnswer>;
 }
 
 /** How long a draft rests before it is sent: once per pause in typing, not per key press. */
@@ -91,6 +127,10 @@ export function createSharedSync(deps: SharedSyncDeps) {
   let waiting = false;
   // True while flush() sends: the page is going away.
   let leaving = false;
+  // Sessions whose draft is being cleared by the prompt sent from it: the
+  // Daemon empties the row when it takes the prompt (shared-state-v2).
+  const riding = new Set<string>();
+  const v2 = () => Boolean(deps.rows?.()) && deps.readSession !== undefined;
 
   function books(): Record<SharedKind, SyncBook> {
     const raw = deps.loadBooks();
@@ -186,6 +226,7 @@ export function createSharedSync(deps: SharedSyncDeps) {
     }
   }
 
+  /** `whole`: the rows are the Daemon's whole list (GET /api/shared); otherwise some named rows. */
   function apply<V>(
     kind: SharedKind,
     rows: SharedRow<V>[],
@@ -193,24 +234,24 @@ export function createSharedSync(deps: SharedSyncDeps) {
     empty: V,
     withheld: (session: string) => boolean,
     adopt: (changes: ReadonlyMap<string, V>) => void,
+    whole = true,
   ) {
     const all = books();
-    const result = planSync(all[kind], local, rows, empty, withheld);
+    const result = (whole ? planSync : planRows)(all[kind], local, rows, empty, withheld);
     deps.saveBooks({ ...all, [kind]: result.book });
     if (result.adopt.size > 0) adopt(result.adopt);
     for (const session of result.upload) {
       // An edit waiting for its pause, or already on its way, is not sent a
-      // second time because the Daemon's news of it arrived before its answer.
+      // second time because the Daemon's news of it arrived before its answer;
+      // nor is a clear that rides on its prompt.
       const key = id(kind, session);
+      if (kind === "drafts" && riding.has(session)) continue;
       if (!timers.has(key) && !inFlight.has(key)) plan(kind, session, UNSENT_UPLOAD_MS, "unsent");
     }
     for (const session of result.offer) void send(kind, session, "offer");
   }
 
-  async function readOnce() {
-    const answer = await deps.read();
-    if (!deps.enabled()) return;
-    waiting = false;
+  function applyDrafts(answer: SharedAnswer, whole: boolean) {
     const drafts = deps.drafts();
     apply(
       "drafts",
@@ -219,7 +260,11 @@ export function createSharedSync(deps: SharedSyncDeps) {
       "",
       (session) => Boolean(drafts[session]) && deps.withheld(session, drafts[session]),
       deps.adoptDrafts,
+      whole,
     );
+  }
+
+  function applyPins(answer: SharedAnswer, whole: boolean) {
     apply(
       "pins",
       (answer.pins ?? []).filter((r) => shareable(r.session)).map((r) => ({ session: r.session, value: Boolean(r.pinned), revision: r.revision })),
@@ -227,7 +272,16 @@ export function createSharedSync(deps: SharedSyncDeps) {
       false,
       () => false,
       deps.adoptPins,
+      whole,
     );
+  }
+
+  async function readOnce() {
+    const answer = await deps.read();
+    if (!deps.enabled()) return;
+    waiting = false;
+    applyDrafts(answer, true);
+    applyPins(answer, true);
   }
 
   return {
@@ -240,7 +294,79 @@ export function createSharedSync(deps: SharedSyncDeps) {
       if (!shareable(session)) return;
       // Noted even when there is nothing to talk to: the edit is sent once there is.
       update(kind, (book) => noteEdit(book, session));
+      if (kind === "drafts" && atOnce && riding.has(session)) {
+        // The prompt carries the clear; a text still resting would be older.
+        const planned = timers.get(id(kind, session));
+        if (planned !== undefined) deps.clearTimer(planned);
+        timers.delete(id(kind, session));
+        return;
+      }
       if (deps.enabled()) plan(kind, session, kind === "drafts" && !atOnce ? DRAFT_UPLOAD_MS : 0);
+    },
+    /**
+     * A prompt is about to be sent from the session's draft. True when the
+     * prompt may ask the Daemon to clear the draft as it takes it
+     * (shared-state-v2), so the clear needs no request of its own; then
+     * `promptSettled` must follow. False when it goes the plain way: an old
+     * Daemon, or a write of the draft still on its way, which could land
+     * after the prompt's clear and bring the sent text back.
+     */
+    rideClear(session: string): boolean {
+      if (!deps.enabled() || !v2() || !shareable(session) || !deps.known(session)) return false;
+      if (inFlight.has(id("drafts", session))) return false;
+      riding.add(session);
+      return true;
+    },
+    /**
+     * The prompt `rideClear` was asked for is answered: `revision` is the
+     * draft row the Daemon cleared, or undefined when it cleared nothing (the
+     * prompt failed, or its answer was lost); the clear is then sent as before.
+     */
+    promptSettled(session: string, revision: number | undefined) {
+      if (!riding.delete(session)) return;
+      const key = id("drafts", session);
+      const empty = (deps.drafts()[session] ?? "") === "";
+      if (revision !== undefined && revision > 0) {
+        update("drafts", (book) => noteUploaded(book, session, revision, empty));
+        if (empty || timers.has(key) || inFlight.has(key)) return;
+        plan("drafts", session, DRAFT_UPLOAD_MS);
+        return;
+      }
+      if (books().drafts.dirty[session] && !timers.has(key) && !inFlight.has(key)) plan("drafts", session, 0);
+    },
+    /**
+     * A `shared` event. From a v2 Daemon a pin or a cleared draft is taken
+     * over as it comes, and a draft with text is read by its session; any
+     * other event reads the whole list.
+     */
+    async changed(change?: SharedChange): Promise<void> {
+      if (!deps.enabled()) return;
+      if (!change || !v2() || (change.kind !== "pin" && change.kind !== "draft")) return this.sync();
+      const { session, revision } = change;
+      if (!shareable(session)) return;
+      if (change.kind === "pin") {
+        if (change.pinned === undefined) return this.sync();
+        applyPins({ pins: [{ session, pinned: change.pinned, revision }] }, false);
+        return;
+      }
+      if (change.cleared) {
+        applyDrafts({ drafts: [{ session, text: "", revision }] }, false);
+        return;
+      }
+      // Already as new here, or edited here and not confirmed (this page's
+      // own write, whose event may come before its answer): a read would
+      // change nothing, since an unconfirmed edit here is never replaced.
+      const book = books().drafts;
+      if ((book.seen[session] ?? 0) >= revision || book.dirty[session] || inFlight.has(id("drafts", session))) return;
+      let answer: SharedAnswer;
+      try {
+        answer = await deps.readSession!(session);
+      } catch {
+        // Nothing was applied; the next event or reconnect reads again.
+        return;
+      }
+      if (!deps.enabled()) return;
+      applyDrafts({ drafts: (answer.drafts ?? []).filter((r) => r.session === session) }, false);
     },
     /**
      * Reads the Daemon's copy and settles both ways. Calls while a read is
@@ -293,6 +419,7 @@ export function createSharedSync(deps: SharedSyncDeps) {
         timers.delete(key);
         again.delete(key);
         failures.delete(key);
+        if (kind === "drafts") riding.delete(session);
         update(kind, (book) => {
           if (book.seen[session] === undefined && !book.dirty[session]) return book;
           const { [session]: _seen, ...seen } = book.seen;
@@ -310,6 +437,7 @@ export function createSharedSync(deps: SharedSyncDeps) {
       for (const timer of timers.values()) deps.clearTimer(timer);
       timers.clear();
       again.clear();
+      riding.clear();
     },
   };
 }

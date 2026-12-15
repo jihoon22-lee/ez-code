@@ -93,8 +93,9 @@ func (r *projectRegistry) dropShared(ctx context.Context, session string) error 
 	return err
 }
 
-func (r *projectRegistry) listShared(ctx context.Context, kind string) ([]sharedValue, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT session,value,revision FROM shared_values WHERE kind=? ORDER BY session", kind)
+// listShared lists the rows of one kind; of one session only when session is not "".
+func (r *projectRegistry) listShared(ctx context.Context, kind, session string) ([]sharedValue, error) {
+	rows, err := r.db.QueryContext(ctx, "SELECT session,value,revision FROM shared_values WHERE kind=?1 AND (?2='' OR session=?2) ORDER BY session", kind, session)
 	if err != nil {
 		return nil, err
 	}
@@ -124,10 +125,13 @@ type sharedPinRow struct {
 
 func (s *State) sharedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/shared", func(w http.ResponseWriter, r *http.Request) {
-		drafts, err := s.registry.listShared(r.Context(), sharedDrafts)
+		// ?session= reads one session's rows: what a browser reads after a
+		// `shared` event about a draft with text (shared-state-v2).
+		session := r.URL.Query().Get("session")
+		drafts, err := s.registry.listShared(r.Context(), sharedDrafts, session)
 		var pins []sharedValue
 		if err == nil {
-			pins, err = s.registry.listShared(r.Context(), sharedPins)
+			pins, err = s.registry.listShared(r.Context(), sharedPins, session)
 		}
 		if err != nil {
 			refuseWithCode(w, codeStoreUnavailable, "공유한 초안과 고정을 읽지 못했습니다.", http.StatusServiceUnavailable)
@@ -209,8 +213,7 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 	s.mu.Lock()
 	_, known = s.sessions[key]
 	if known && taken {
-		// Which row changed, never its text: every browser reads the rows.
-		s.emit("", "shared", obj{"kind": kind, "session": key, "revision": revision})
+		s.emitSharedLocked(kind, key, value, revision)
 	}
 	s.mu.Unlock()
 	if !known {
@@ -224,6 +227,48 @@ func (s *State) putSharedAfter(w http.ResponseWriter, r *http.Request, kind, val
 		return
 	}
 	writeJSON(w, obj{"revision": revision, "taken": taken})
+}
+
+// emitSharedLocked announces a row that changed. It says which row, and the
+// value itself where it holds no unsent text (shared-state-v2): a pin, and a
+// draft that was cleared. A browser then takes the row over without reading
+// anything; for a draft with text it reads that one session's rows.
+func (s *State) emitSharedLocked(kind, session, value string, revision int64) {
+	data := obj{"kind": kind, "session": session, "revision": revision}
+	switch {
+	case kind == sharedPins:
+		data["pinned"] = value != ""
+	case value == "":
+		data["cleared"] = true
+	}
+	s.emit("", "shared", data)
+}
+
+// clearDraftForPrompt empties a session's shared draft for a prompt the
+// Daemon just took from that draft (the prompt asked with clearDraft), so the
+// browser that sent it needs no request of its own to say the draft is empty.
+// It returns the row's revision, or 0 when nothing was written (the store
+// failed, or the session went); the browser then clears it itself.
+func (s *State) clearDraftForPrompt(ctx context.Context, session string) int64 {
+	revision, _, err := s.registry.writeShared(ctx, sharedDrafts, session, "", false)
+	if err != nil {
+		log.Printf("could not clear the shared draft of a prompt that was taken: %v", err)
+		return 0
+	}
+	s.mu.Lock()
+	_, known := s.sessions[session]
+	if known {
+		s.emitSharedLocked(sharedDrafts, session, "", revision)
+	}
+	s.mu.Unlock()
+	if !known {
+		// As in putSharedAfter: a deletion may have removed the rows first.
+		if err := s.registry.dropShared(context.WithoutCancel(ctx), session); err != nil {
+			log.Printf("could not remove the shared values of a session that is gone: %v", err)
+		}
+		return 0
+	}
+	return revision
 }
 
 // sharedStateWrite reports the two requests that store a draft or a pin. An

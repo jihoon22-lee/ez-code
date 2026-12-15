@@ -827,8 +827,11 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 		var in struct {
 			Text, Epoch, Generation, RequestID, Project, Workspace string
 			Queued                                                 bool
-			Attachments                                            []promptAttachment
-			Native                                                 nativePromptOptions
+			// ClearDraft asks that the session's shared draft be emptied once
+			// the prompt is taken (shared-state-v2): the composer sent it.
+			ClearDraft  bool
+			Attachments []promptAttachment
+			Native      nativePromptOptions
 		}
 		if !inputLimit(w, r, &in, 16<<20) {
 			return
@@ -924,9 +927,18 @@ func (s *State) promptRoute(ctx context.Context, lookup func(http.ResponseWriter
 			if untitled && rec.Status == "accepted" {
 				s.nameSessionFromFirstPrompt(ctx, p, row, in.Text)
 			}
+			answer := struct {
+				promptReceipt
+				DraftRevision int64 `json:"draftRevision,omitempty"`
+			}{promptReceipt: s.described(rec)}
+			// Only the request that stored the receipt clears: a replay of it
+			// may come after the user typed the next draft.
+			if in.ClearDraft && rec.fresh {
+				answer.DraftRevision = s.clearDraftForPrompt(ctx, row.Key)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
-			writeJSON(w, s.described(rec))
+			writeJSON(w, answer)
 			return
 		}
 		// A client older than receipts sends no request ID and so cannot

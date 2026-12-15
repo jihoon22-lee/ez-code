@@ -49,6 +49,7 @@ import {
   type PromptPayload,
 } from "../store/pending-prompts";
 import { readMemory, subscribeMemory, writeMemory, type ComposerMemory, type RestoredPrompt } from "../store/composer-memory";
+import { sharedSync } from "../store/shared-state";
 import { putBackUnfollowedQueueText, queuesAfterRefusal, sendTakenDraft, toastSendFailure } from "../store/composer-send";
 import { rehydrateHeldRequest } from "../store/held-requests";
 import { toast } from "../store/toast-store";
@@ -606,6 +607,9 @@ export function Composer({
       }
 
       const sentDraft = draft;
+      // With shared-state-v2 the prompt asks the Daemon to clear the draft
+      // it was sent from; other devices learn it from the Daemon's event.
+      const ridesClear = sharedSync.rideClear(session.key);
       clearDraft(session.key);
       setAttachments([]);
       setReferences([]);
@@ -627,11 +631,23 @@ export function Composer({
       });
       onSending?.();
       // Restore draft/attachments only if the user hasn't started typing a new message
-      await sendTakenDraft(session.key, sentDraft, () => submitPrompt(key, { session, epoch: provider.epoch, generation }), () => {
-        setAttachments((prev) => (prev.length === 0 ? pendingAttachments : prev));
-        setReferences((prev) => (prev.length === 0 ? pendingRefs : prev));
-        restoredRef.current = { key, draft: sentDraft, attachments: pendingAttachments, references: pendingRefs };
-      });
+      let draftRevision: number | undefined;
+      try {
+        await sendTakenDraft(
+          session.key,
+          sentDraft,
+          async () => {
+            draftRevision = await submitPrompt(key, { session, epoch: provider.epoch, generation }, { clearDraft: ridesClear });
+          },
+          () => {
+            setAttachments((prev) => (prev.length === 0 ? pendingAttachments : prev));
+            setReferences((prev) => (prev.length === 0 ? pendingRefs : prev));
+            restoredRef.current = { key, draft: sentDraft, attachments: pendingAttachments, references: pendingRefs };
+          },
+        );
+      } finally {
+        if (ridesClear) sharedSync.promptSettled(session.key, draftRevision);
+      }
       onSent?.();
     }
   }

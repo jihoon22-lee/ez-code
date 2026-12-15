@@ -32,6 +32,7 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   const project: Project = await registered.json();
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
   expect(state.features).toContain("shared-state-v1");
+  expect(state.features).toContain("shared-state-v2");
   const sessionFor = async (title: string) => {
     const created = await page.request.post(base + "/api/sessions", {
       headers,
@@ -93,10 +94,23 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   }
 
   // Sent from the desktop: the phone's composer is emptied too, so the
-  // same request cannot be sent a second time from there.
+  // same request cannot be sent a second time from there. The prompt itself
+  // clears the Daemon's draft and the event carries the cleared row: no
+  // browser sends or reads anything more for it (shared-state-v2).
+  const extra: string[] = [];
+  const count = (label: string) => (r: { method(): string; url(): string }) => {
+    if ((r.method() === "PUT" && r.url().endsWith("/draft")) || r.url().includes("/api/shared")) extra.push(`${label} ${r.method()} ${r.url()}`);
+  };
+  page.on("request", count("desktop"));
+  phone.on("request", count("phone"));
   await page.locator(`[data-session-key="${first}"]`).getByRole("button", { name: "메시지 전송" }).click();
   await expect(desk1).toHaveValue("");
   await expect(phone1).toHaveValue("", { timeout: 15_000 });
+  // Past the pause of an unsent edit (4 s), so a late write would be seen.
+  await page.waitForTimeout(5_000);
+  expect(extra).toEqual([]);
+  page.removeAllListeners("request");
+  phone.removeAllListeners("request");
   await expect.poll(async () => (await shared()).drafts.find((d) => d.session === first)?.text).toBe("");
   const { messages } = await (await page.request.get(base + "/api/sessions/" + encodeURIComponent(first) + "/messages")).json();
   expect(messages.filter((m: { role: string }) => m.role === "user").map((m: { text: string }) => m.text)).toEqual([

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_BOOK, noteEdit, noteOfferDeclined, noteUploaded, parseBook, planSync, type SharedRow, type SyncBook } from "./shared-sync";
+import { EMPTY_BOOK, noteEdit, noteOfferDeclined, noteUploaded, parseBook, planRows, planSync, type SharedRow, type SyncBook } from "./shared-sync";
 
 const row = (session: string, value: string, revision: number): SharedRow<string> => ({ session, value, revision });
 const drafts = (entries: Record<string, string>) => new Map(Object.entries(entries));
@@ -146,5 +146,39 @@ describe("pins", () => {
     const p = planSync(EMPTY_BOOK, pins("pv~mine", "pv~both"), [pin("pv~both", false, 4)], false);
     expect(Object.fromEntries(p.adopt)).toEqual({});
     expect(p.offer).toEqual(["pv~mine"]);
+  });
+});
+
+describe("planRows", () => {
+  it("settles the named rows and leaves every other key's book alone", () => {
+    const book = { seen: { a: 5, b: 7 }, dirty: { c: true as const } };
+    const local = new Map([
+      ["a", "old"],
+      ["d", "only here"],
+    ]);
+    const plan = planRows(book, local, [{ session: "a", value: "", revision: 9 }], "");
+    expect(plan.book).toEqual({ seen: { a: 9, b: 7 }, dirty: { c: true } });
+    expect([...plan.adopt]).toEqual([["a", ""]]);
+    // A value held here that the row does not name is not offered.
+    expect(plan.offer).toEqual([]);
+    expect(plan.upload).toEqual([]);
+  });
+
+  it("follows the rules of the whole list for a named row", () => {
+    const book = { seen: { a: 9 }, dirty: { b: true as const } };
+    const local = new Map([["b", "typed here"]]);
+    const plan = planRows(
+      book,
+      local,
+      [
+        { session: "a", value: "older", revision: 8 },
+        { session: "b", value: "from elsewhere", revision: 10 },
+        { session: "c", value: "met", revision: 3 },
+      ],
+      "",
+    );
+    expect(plan.adopt).toEqual(new Map([["c", "met"]]));
+    expect(plan.upload).toEqual(["b"]);
+    expect(plan.book).toEqual({ seen: { a: 9, c: 3 }, dirty: { b: true } });
   });
 });
