@@ -774,6 +774,8 @@ def browser(journeys):
             "project": j["project"]["name"], "real": REAL, "contextUsage": j["contextUsage"],
             "prompts": {name: p.text(name) for name in ("plain", "reasoning", "edit", "approval")},
             "mobile": {name: p.text(name) for name in ("plain", "reasoning", "edit", "approval")},
+            # Streams for 8 s: the desktop run cuts the browser's network during it.
+            "cut": p.text("slow", cap=8), "workspace": str(j["workspace"]),
         })
     env = dict(os.environ, EZ_CODE_TEST_JOURNEY="1", EZ_JOURNEY_LIVE=json.dumps({"sessions": sessions}))
     if shots:
@@ -782,7 +784,11 @@ def browser(journeys):
                    cwd=REPO, env=env, check=True)
     for j in journeys:
         log(j["version"], "browser", "desktop and 390×844 each: overview, session, composer reply, reasoning block, tool cards, "
-            "approval card, Git tool and diff review hunk, terminal echo, context usage "
+            "approval card, Git tool and diff review hunk, "
+            + ("network cut: skipped (fixture only), " if REAL else
+               "on desktop a network cut during a streaming answer with the Git tool open (the answer, "
+               "an idle session and a file written meanwhile shown after it, without a reload), ")
+            + "terminal echo, context usage "
             + ("shown" if j["contextUsage"] else "absent") + " in the usage tool; on the phone each closed tool returned to the conversation")
 
 

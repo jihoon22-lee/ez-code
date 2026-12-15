@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { startNetworkCutProxy, type NetworkCutProxy } from "./network-cut-proxy";
 import { openPrivateBrowser } from "./private-browser";
 
 // The browser half of the journey (scripts/journey-test.py): what a user of an
@@ -12,7 +13,8 @@ import { openPrivateBrowser } from "./private-browser";
 // EZ_JOURNEY_LIVE is {"sessions": [{version, key, title, project, real,
 // contextUsage, prompts and mobile: {plain, reasoning, edit, approval}}]},
 // one set per size (contextUsage: the Provider serves the session's context
-// window usage):
+// window usage; cut: a slow answer the desktop run loses the network during;
+// workspace: the session's workspace directory):
 // the prompts the harness's model answers (with a real model, `real` is true
 // and the reasoning block may be absent). With EZ_JOURNEY_SCREENSHOTS set,
 // desktop-*.png and mobile-*.png are saved there.
@@ -32,12 +34,14 @@ interface JourneySession {
   contextUsage: boolean;
   prompts: { plain: string; reasoning: string; edit: string; approval: string };
   mobile: { plain: string; reasoning: string; edit: string; approval: string };
+  cut: string;
+  workspace: string;
 }
 
 function journeySessions(): JourneySession[] {
   const parsed = JSON.parse(process.env.EZ_JOURNEY_LIVE ?? "{}") as { sessions?: JourneySession[] };
   const sessions = parsed.sessions ?? [];
-  if (sessions.length === 0 || sessions.some((s) => !s.key || !s.prompts?.plain || !s.mobile?.approval)) {
+  if (sessions.length === 0 || sessions.some((s) => !s.key || !s.prompts?.plain || !s.mobile?.approval || !s.cut || !s.workspace)) {
     throw new Error("EZ_JOURNEY_LIVE must list the harness's sessions and their prompts");
   }
   return sessions;
@@ -243,11 +247,76 @@ async function contextUsage(page: Page, base: string, pane: Locator, s: JourneyS
   await closeTools(page, pane, size);
 }
 
-async function journey(page: Page, base: string, s: JourneySession, size: Size) {
+/**
+ * The browser loses the network while an answer streams and the Git tool is
+ * open. Meanwhile the answer ends and a file appears in the workspace. Once
+ * the network is back, the same page (no reload) shows the whole answer, an
+ * idle session and the new file in the Git tool.
+ */
+async function networkCut(page: Page, base: string, pane: Locator, s: JourneySession, network: NetworkCutProxy) {
+  if (s.real) {
+    test.info().annotations.push({ type: "network cut", description: `${s.version}: skipped (fixture only)` });
+    return;
+  }
+  const panel = await openTools(page, "desktop");
+  await panel.getByRole("tab", { name: "Git", exact: true }).click();
+  await expect(panel.getByText("journey.txt", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  const marker = `journey-no-reload-${Date.now().toString(36)}`;
+  await page.evaluate((m) => ((window as unknown as { journeyMarker: string }).journeyMarker = m), marker);
+  const status = page.locator("[data-stream-status]").first();
+  await expect(status).toHaveAttribute("data-stream-status", "open");
+
+  // While the network is cut, the Daemon is asked outside the browser.
+  const cookie = (await page.context().cookies(base)).map((c) => `${c.name}=${c.value}`).join("; ");
+  const daemon = async (path: string) => {
+    const res = await fetch(base + path, { headers: { cookie } });
+    expect(res.ok, path).toBe(true);
+    return res.json();
+  };
+  const last = async () => {
+    const list = ((await daemon(`/api/sessions/${encodeURIComponent(s.key)}/messages`)) as { messages?: { id: string; role: string; text: string }[] }).messages ?? [];
+    return list[list.length - 1] ?? null;
+  };
+
+  const before = await send(page, base, pane, s.key, s.cut);
+  await expect(history(pane)).toHaveAttribute("data-live", "running", { timeout: 30_000 });
+  await expect(pane.getByText(/tick \d+/).last()).toBeVisible({ timeout: 30_000 });
+  // The browser goes offline and every connection it has is reset.
+  await page.context().setOffline(true);
+  network.cut();
+  // The cut is real: the app noticed it lost the Daemon.
+  await expect(status).toHaveAttribute("data-stream-status", "reconnecting", { timeout: 60_000 });
+  const file = `network-cut-${s.version}.txt`;
+  writeFileSync(join(s.workspace, file), "written while the browser was offline\n");
+  await expect
+    .poll(async () => {
+      const message = await last();
+      return Boolean(message && message.id !== before && message.role === "assistant" && message.text.includes("The journey fixture finished."));
+    }, { message: "the answer ended while the browser was offline", timeout: 60_000, intervals: [500] })
+    .toBe(true);
+  const answer = (await last())!;
+  await expect(status).toHaveAttribute("data-stream-status", "reconnecting");
+  await shot(page, `desktop-${s.version}-network-cut.png`);
+
+  network.restore();
+  await page.context().setOffline(false);
+  await expect(status).toHaveAttribute("data-stream-status", "open", { timeout: 60_000 });
+  await expect(history(pane)).toHaveAttribute("data-live", "idle", { timeout: 60_000 });
+  const row = pane.locator(`[data-message-id="${css(answer.id)}"]`);
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await expect(row).toContainText("The journey fixture finished.");
+  await expect(row).toContainText(answer.text.trim().split(/\s+/).slice(-6).join(" "));
+  await expect(panel.getByText(file, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  expect(await page.evaluate(() => (window as unknown as { journeyMarker?: string }).journeyMarker)).toBe(marker);
+  await shot(page, `desktop-${s.version}-network-back.png`);
+}
+
+async function journey(page: Page, base: string, s: JourneySession, size: Size, network: NetworkCutProxy) {
   await page.setViewportSize(size === "mobile" ? MOBILE : DESKTOP);
   const pane = await openFromOverview(page, base, s, size);
   await conversation(page, base, pane, s, size, size === "mobile" ? s.mobile : s.prompts);
   await gitReview(page, pane, s, size);
+  if (size === "desktop") await networkCut(page, base, pane, s, network);
   await terminal(page, pane, s, size);
   await contextUsage(page, base, pane, s, size);
 }
@@ -255,14 +324,23 @@ async function journey(page: Page, base: string, s: JourneySession, size: Size) 
 test.describe("사용자 여정", () => {
   test.skip(!enabled(), "Run scripts/journey-test.py (./scripts/test-stack journey)");
 
-  test("외부 등록 OpenCode: 전체 프로젝트, 대화, 도구와 승인, Git 리뷰, 터미널 (데스크톱, 390×844)", async ({ page }) => {
+  test("외부 등록 OpenCode: 전체 프로젝트, 대화, 도구와 승인, Git 리뷰, 터미널, 네트워크 단절 (데스크톱, 390×844)", async ({ browser }) => {
     const sessions = journeySessions();
-    test.setTimeout(60_000 + sessions.length * (sessions[0].real ? 900_000 : 240_000));
-    await page.setViewportSize(DESKTOP);
-    const { base } = await openPrivateBrowser(page);
-    for (const s of sessions) {
-      await test.step(`${s.version} 데스크톱`, () => journey(page, base, s, "desktop"));
-      await test.step(`${s.version} 390×844`, () => journey(page, base, s, "mobile"));
+    test.setTimeout(60_000 + sessions.length * (sessions[0].real ? 900_000 : 300_000));
+    // Everything the browser sends goes through a proxy the network cut can unplug.
+    const network = await startNetworkCutProxy();
+    const context = await browser.newContext({ proxy: network.proxy, viewport: DESKTOP });
+    try {
+      const page = await context.newPage();
+      const { base } = await openPrivateBrowser(page);
+      expect(network.seen(), "the browser reaches the app through the proxy").toBeGreaterThan(0);
+      for (const s of sessions) {
+        await test.step(`${s.version} 데스크톱`, () => journey(page, base, s, "desktop", network));
+        await test.step(`${s.version} 390×844`, () => journey(page, base, s, "mobile", network));
+      }
+    } finally {
+      await context.close();
+      await network.close();
     }
   });
 });

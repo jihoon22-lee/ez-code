@@ -28,18 +28,16 @@ function recordSends(page: Page) {
 }
 
 /**
- * Picks a row of the command palette. The list is drawn again when the
- * conversation search answers, and a click that lands during that is lost
- * (seen on WebKit), so the pick is repeated until what it opens is there.
+ * Picks a row of the command palette with one click. The conversation and
+ * file search answer while the list is shown; a row the user is pressing
+ * stays where it is until the press ends (see the palette step below).
  */
 async function pick(page: Page, query: string, row: (page: Page) => Locator, opened: Locator) {
   if (await opened.isVisible()) return;
   await page.keyboard.press("Control+k");
   await page.locator("[cmdk-input]").fill(query);
-  await expect(async () => {
-    if (!(await opened.isVisible())) await row(page).click({ timeout: 2000 });
-    await expect(opened).toBeVisible({ timeout: 2000 });
-  }).toPass({ timeout: 20000 });
+  await row(page).click();
+  await expect(opened).toBeVisible();
 }
 
 async function openSession(page: Page, key: string) {
@@ -118,6 +116,61 @@ test("입력은 IME 조합, 붙여넣기, 실패한 시작과 새로고침에도
     await expect(started.locator("article .prose-ez").last()).toContainText(DONE, { timeout: 60000 });
     expect(sends.creates).toHaveLength(1);
     expect(sends.prompts).toHaveLength(2);
+  });
+
+  await test.step("검색 결과가 도착하는 순간 누른 명령 팔레트 항목도 한 번에 열린다", async () => {
+    // The conversation search answers between the press and the release: a
+    // match of another session and the index coverage, both drawn above the
+    // pressed row. A press and a release on different rows is a lost click
+    // (seen on WebKit before), and a row that moved under the pointer opens
+    // the wrong session.
+    const wanted = await createSession("팔레트 누르는 중 검색 결과");
+    const other = await createSession("팔레트의 다른 세션");
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    let asked = () => {};
+    const askedOnce = new Promise<void>((resolve) => (asked = resolve));
+    await page.route("**/api/search?*", async (route) => {
+      asked();
+      await answered;
+      await route.fulfill({
+        json: {
+          messageCoverage: { complete: 2, sessions: 2, characters: 4000 },
+          messages: [{ session: other.key, project: project.id, title: "팔레트의 다른 세션", snippet: `${wanted.key} 를 언급한 메시지` }],
+        },
+      });
+    });
+    await page.keyboard.press("Control+k");
+    await page.locator("[cmdk-input]").fill(wanted.key);
+    const row = page.locator("[cmdk-item]").filter({ hasText: "팔레트 누르는 중 검색 결과" });
+    await expect(row).toHaveCount(1);
+    await askedOnce;
+    const box = (await row.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await row.evaluate((el) => ((window as unknown as { pressedRow: Element }).pressedRow = el));
+    const delivered = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/search");
+    answer();
+    await delivered;
+    // Long enough for the answer to be drawn.
+    await page.waitForTimeout(500);
+    const stillUnder = await page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y)?.closest("[cmdk-item]") === (window as unknown as { pressedRow: Element }).pressedRow,
+      { x, y },
+    );
+    expect(stillUnder, "the pressed row stays under the pointer while the press lasts").toBe(true);
+    await page.mouse.up();
+    await expect(page.locator(`[data-session-key="${wanted.key}"]`)).toBeVisible();
+    await expect(page.locator(`[data-session-key="${other.key}"]`)).toHaveCount(0);
+    await expect(page.locator("[cmdk-input]")).toHaveCount(0);
+    await page.unroute("**/api/search?*");
+    // With nothing pressed, search results are drawn as they come.
+    await page.keyboard.press("Control+k");
+    await page.locator("[cmdk-input]").fill(wanted.key);
+    await expect(page.getByText("대화 색인")).toBeVisible();
+    await page.keyboard.press("Escape");
   });
 
   await test.step("텍스트와 파일을 함께 붙여 넣으면 텍스트 입력을 막지 않고 파일을 첨부한다", async () => {

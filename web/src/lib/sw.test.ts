@@ -48,7 +48,21 @@ function load(windows: FakeWindow[] = []) {
     },
     registration: {
       showNotification: vi.fn(async (title: string, options: NotificationOptions) => void log.push(`show ${title} ${JSON.stringify(options)}`)),
+      pushManager: {
+        getSubscription: vi.fn(async (): Promise<FakePushSubscription | null> => {
+          log.push("getSubscription");
+          return null;
+        }),
+        subscribe: vi.fn(async (options: { userVisibleOnly: boolean; applicationServerKey: ArrayBuffer }) => {
+          log.push(`subscribe userVisibleOnly=${options.userVisibleOnly} key=${new Uint8Array(options.applicationServerKey).join(",")}`);
+          return subscription("https://push.example.com/new");
+        }),
+      },
     },
+    fetch: vi.fn(async (url: string, init: RequestInit) => {
+      log.push(`${init.method} ${url} ${String(init.body)}`);
+      return new Response("{}", { status: 200 });
+    }),
     location: new URL(`${ORIGIN}/sw.js`),
   };
   // Handlers set as properties (self.onfetch = …) are listeners too: record every assignment.
@@ -70,6 +84,22 @@ function load(windows: FakeWindow[] = []) {
   return { log, listeners, assigned, scope, fire };
 }
 
+interface FakePushSubscription {
+  endpoint: string;
+  options: { applicationServerKey: ArrayBuffer | null };
+  toJSON: () => unknown;
+}
+
+const OLD_KEY = new Uint8Array([4, 1, 2, 3]).buffer;
+
+function subscription(endpoint: string, key: ArrayBuffer | null = OLD_KEY): FakePushSubscription {
+  return {
+    endpoint,
+    options: { applicationServerKey: key },
+    toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: "P", auth: "A" } }),
+  };
+}
+
 const pushOf = (payload: unknown) => ({ data: { json: () => payload } });
 
 function click(data: unknown) {
@@ -78,9 +108,9 @@ function click(data: unknown) {
 }
 
 describe("sw.js", () => {
-  it("adds exactly install, activate, push and notificationclick: no fetch handler, no cache", () => {
+  it("adds exactly install, activate, push, pushsubscriptionchange and notificationclick: no fetch handler, no cache", () => {
     const { listeners, assigned } = load();
-    expect([...listeners.keys()].sort()).toEqual(["activate", "install", "notificationclick", "push"]);
+    expect([...listeners.keys()].sort()).toEqual(["activate", "install", "notificationclick", "push", "pushsubscriptionchange"]);
     for (const [type, list] of listeners) expect(list, type).toHaveLength(1);
     expect(assigned).toEqual([]);
     expect(source).not.toMatch(/\bcaches\b|importScripts|respondWith|\bonfetch\b/);
@@ -226,5 +256,63 @@ describe("sw.js", () => {
     await sw.fire("notificationclick", click({ url: "/?session=k", session: "k" }));
     expect(log).toEqual([]);
     expect(sw.scope.clients.openWindow).toHaveBeenCalledWith("/?session=k");
+  });
+
+  describe("a subscription the browser replaced (pushsubscriptionchange)", () => {
+    const put = (endpoint: string, replaces: string) =>
+      `PUT /api/push/devices ${JSON.stringify({ endpoint, expirationTime: null, keys: { p256dh: "P", auth: "A" }, replaces })}`;
+
+    it("hands the Daemon the new subscription with the old endpoint, so the row keeps its name and alerts", async () => {
+      const sw = load();
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old"), newSubscription: subscription("https://push.example.com/given") });
+      expect(sw.log).toEqual([put("https://push.example.com/given", "https://push.example.com/old")]);
+      expect(sw.scope.fetch.mock.calls[0][1]).toMatchObject({ method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" } });
+    });
+
+    it("subscribes again with the old subscription's key when the browser gave no new one", async () => {
+      const sw = load();
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old"), newSubscription: null });
+      expect(sw.log).toEqual([
+        "getSubscription",
+        "subscribe userVisibleOnly=true key=4,1,2,3",
+        put("https://push.example.com/new", "https://push.example.com/old"),
+      ]);
+    });
+
+    it("uses a subscription the browser already made in its place", async () => {
+      const sw = load();
+      sw.scope.registration.pushManager.getSubscription.mockResolvedValueOnce(subscription("https://push.example.com/already"));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old") });
+      expect(sw.scope.registration.pushManager.subscribe).not.toHaveBeenCalled();
+      expect(sw.log).toEqual([put("https://push.example.com/already", "https://push.example.com/old")]);
+    });
+
+    it("does nothing without the old subscription: the Daemon's row cannot be named, and nothing is registered by itself", async () => {
+      const sw = load();
+      await sw.fire("pushsubscriptionchange", { oldSubscription: null, newSubscription: subscription("https://push.example.com/given") });
+      expect(sw.log).toEqual([]);
+      expect(sw.scope.fetch).not.toHaveBeenCalled();
+    });
+
+    it("subscribes with the Daemon's key when the old subscription does not say which key it had", async () => {
+      const sw = load();
+      sw.scope.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ publicKey: "BAECAw" }), { status: 200 }));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old", null) });
+      expect(sw.log).toEqual([
+        "getSubscription",
+        "subscribe userVisibleOnly=true key=4,1,2,3",
+        put("https://push.example.com/new", "https://push.example.com/old"),
+      ]);
+      expect(sw.scope.fetch.mock.calls[0]).toEqual(["/api/push", { method: "GET", credentials: "same-origin" }]);
+    });
+
+    it("never lets a refusal or a failure escape the event", async () => {
+      const sw = load();
+      sw.scope.fetch.mockResolvedValueOnce(new Response("바뀐 구독이 이어받을 알림 기기가 없습니다.", { status: 404 }));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old"), newSubscription: subscription("https://push.example.com/given") });
+      sw.scope.registration.pushManager.subscribe.mockRejectedValueOnce(new DOMException("no", "AbortError"));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old") });
+      expect(sw.scope.fetch).toHaveBeenCalledTimes(1);
+    });
   });
 });

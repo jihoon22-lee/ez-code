@@ -296,6 +296,7 @@ describe("turning push on", () => {
       "register /sw.js",
       "ready",
       "getSubscription",
+      "GET /api/push",
       "subscribe userVisibleOnly=true key=KEY",
       "PUT /api/push/devices",
     ]);
@@ -332,6 +333,7 @@ describe("turning push on", () => {
       "getSubscription",
       "unsubscribe https://fcm.googleapis.com/fcm/send/old",
       `DELETE /api/push/devices/${old}`,
+      "GET /api/push",
       "subscribe userVisibleOnly=true key=KEY",
       "PUT /api/push/devices",
     ]);
@@ -350,6 +352,36 @@ describe("turning push on", () => {
     await expect(c.enable()).resolves.toBe(true);
     expect(world.log).toContain("unsubscribe https://fcm.googleapis.com/fcm/send/unknown");
     expect(sent("PUT")[0].body).toMatchObject({ endpoint: "https://fcm.googleapis.com/fcm/send/first" });
+  });
+
+  it("keeps the name and alerts another tab gave this browser's row when a tab opened before turns push on again", async () => {
+    // This tab read the settings while push was off here.
+    const c = controller();
+    await c.load();
+    expect(c.getSnapshot().current).toBe("");
+    // Another tab of this browser turned it on, then renamed it and chose fewer alerts.
+    const id = await subscribed("https://fcm.googleapis.com/fcm/send/mine", KEY, true);
+    daemon.publicKey = KEY;
+    Object.assign(daemon.devices[0], { label: "업무 노트북", events: ["attention"] });
+    await expect(c.enable()).resolves.toBe(true);
+    expect(sent("PUT")[0].body).toEqual({
+      endpoint: "https://fcm.googleapis.com/fcm/send/mine",
+      keys: { p256dh: P256DH, auth: AUTH },
+      label: "업무 노트북",
+      events: ["attention"],
+    });
+    expect(c.getSnapshot()).toMatchObject({ current: id });
+    expect(daemon.devices).toMatchObject([{ id, label: "업무 노트북", events: ["attention"] }]);
+  });
+
+  it("makes no subscription when the Daemon's rows cannot be read before it", async () => {
+    const c = controller();
+    await c.load();
+    daemon.fail["GET /api/push"] = json(500, { error: "알림 설정을 읽지 못했습니다." });
+    await expect(c.enable()).resolves.toBe(false);
+    expect(world.log.some((l) => l.startsWith("subscribe"))).toBe(false);
+    expect(world.subscription).toBeNull();
+    expect(sent("PUT")).toEqual([]);
   });
 
   it("keeps a subscription made with the Daemon's key", async () => {
@@ -435,10 +467,12 @@ describe("turning push on", () => {
     await vi.waitFor(() => expect(world.log).toContain("PUT /api/push/devices"));
     const reading = c.load();
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(world.log).not.toContain("GET /api/push");
+    // Only the enable's own read of the rows, before it subscribes.
+    expect(world.log.filter((l) => l === "GET /api/push")).toHaveLength(1);
     answerPut();
     await Promise.all([enabling, reading]);
-    expect(world.log.slice(-5)).toEqual([
+    expect(world.log.slice(-6)).toEqual([
+      "GET /api/push",
       "subscribe userVisibleOnly=true key=KEY",
       "PUT /api/push/devices",
       "GET /api/push",

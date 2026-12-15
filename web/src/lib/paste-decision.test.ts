@@ -23,6 +23,24 @@ describe("pasteDecision", () => {
     expect(pasteDecision({ files: ["a.txt"], text: "  a.txt \n", readOnly: false })).toEqual(attachOnly);
   });
 
+  test("a file copied in Nautilus 3.30–3.36 carries its old clipboard form as text, which is not inserted", () => {
+    // convert_file_list_to_string() of nautilus-clipboard.c (3.30.0, 3.36.0) for the text target:
+    // the marker line, "copy" or "cut", then one file URI per line, each ending in a newline.
+    const copied = "x-special/nautilus-clipboard\ncopy\nfile:///home/u/%EC%82%AC%EC%A7%84/a.png\n";
+    expect(pasteDecision({ files: ["a.png"], text: copied, readOnly: false })).toEqual(attachOnly);
+    const cut = "x-special/nautilus-clipboard\ncut\nfile:///home/u/a.png\nfile:///home/u/b%20c.pdf\n";
+    expect(pasteDecision({ files: ["a.png", "b c.pdf"], text: cut, readOnly: false })).toEqual(attachOnly);
+    expect(pasteDecision({ files: ["a.png"], text: copied.replace(/\n/g, "\r\n"), readOnly: false })).toEqual(attachOnly);
+  });
+
+  test("the words of that form are inserted anywhere else: alone, out of place, or before prose", () => {
+    expect(pasteDecision({ files: ["a.png"], text: "copy", readOnly: false })).toEqual(attachAndInsert);
+    expect(pasteDecision({ files: ["a.png"], text: "cut\nfile:///home/u/a.png", readOnly: false })).toEqual(attachAndInsert);
+    expect(pasteDecision({ files: ["a.png"], text: "x-special/nautilus-clipboard\n이 줄은 설명입니다", readOnly: false })).toEqual(attachAndInsert);
+    expect(pasteDecision({ files: ["a.png"], text: "x-special/nautilus-clipboard\ncopy\n설명 한 줄", readOnly: false })).toEqual(attachAndInsert);
+    expect(pasteDecision({ files: ["a.png"], text: "file:///home/u/a.png\nx-special/nautilus-clipboard\ncopy", readOnly: false })).toEqual(attachAndInsert);
+  });
+
   test("a file copied on GNOME carries its path or file URI, which is not inserted", () => {
     expect(pasteDecision({ files: ["a.png"], text: "/home/u/사진/a.png", readOnly: false })).toEqual(attachOnly);
     expect(pasteDecision({ files: ["a.png"], text: "~/사진/a.png", readOnly: false })).toEqual(attachOnly);
