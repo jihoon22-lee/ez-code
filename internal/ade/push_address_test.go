@@ -1,6 +1,8 @@
 package ade
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -167,12 +169,16 @@ func TestPushThroughTheProxyTheEnvironmentSelects(t *testing.T) {
 	h := newPushHarness(t)
 	h.call("POST", "/api/push/key", nil, 200, nil)
 	public := h.register("public", "completed")
+	unresolved := h.register("unresolved", "completed")
 	private := h.register("private", "completed")
 	local := h.register("local", "completed")
+	rebound := h.register("rebound", "completed")
 	for id, endpoint := range map[string]string{
-		public:  "http://push.example.com/push/public",
-		private: "http://10.0.0.5/push/private",
-		local:   "http://localhost/push/local",
+		public:     "http://push.example.com/push/public",
+		unresolved: "http://outside.example.net/push/unresolved",
+		private:    "http://10.0.0.5/push/private",
+		local:      "http://localhost/push/local",
+		rebound:    "http://rebound.example.com/push/rebound",
 	} {
 		if _, err := h.db.Exec(`UPDATE push_devices SET endpoint=? WHERE id=?`, endpoint, id); err != nil {
 			t.Fatal(err)
@@ -181,21 +187,36 @@ func TestPushThroughTheProxyTheEnvironmentSelects(t *testing.T) {
 	proxyURL, _ := url.Parse(proxy.URL)
 	h.p.allowLoopback = false
 	h.p.proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
+	// The Daemon's own resolver: a public answer, a private one, and a name
+	// only the proxy can resolve.
+	h.p.resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "push.example.com":
+			return []netip.Addr{netip.MustParseAddr("142.250.196.106")}, nil
+		case "rebound.example.com":
+			return []netip.Addr{netip.MustParseAddr("142.250.196.106"), netip.MustParseAddr("10.1.2.3")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
 	h.p.post(turnEndPush(Session{Key: "p~ses_1", Title: "done"}, false))
 	failure := func(id string) (problem string, success int64) {
 		_ = h.db.QueryRow(`SELECT failure, last_success FROM push_devices WHERE id=?`, id).Scan(&problem, &success)
 		return
 	}
-	pushEventually(t, "the three outcomes", func() bool {
+	pushEventually(t, "the five outcomes", func() bool {
 		_, ok := failure(public)
+		_, ok2 := failure(unresolved)
 		a, _ := failure(private)
 		b, _ := failure(local)
-		return ok > 0 && a != "" && b != ""
+		c, _ := failure(rebound)
+		return ok > 0 && ok2 > 0 && a != "" && b != "" && c != ""
 	})
-	if got := proxied(); len(got) != 1 || got[0] != "POST http://push.example.com/push/public" {
+	got := proxied()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"POST http://outside.example.net/push/unresolved", "POST http://push.example.com/push/public"}) {
 		t.Fatalf("the proxy was asked %v", got)
 	}
-	for _, id := range []string{private, local} {
+	for _, id := range []string{private, local, rebound} {
 		if problem, _ := failure(id); !strings.Contains(problem, "공개 주소가 아니어서") {
 			t.Errorf("%s: %q", id, problem)
 		}
