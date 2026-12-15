@@ -142,6 +142,76 @@ export function sharedUIChanges(current: SharedUI, raw: string | null): Partial<
   return Object.keys(changes).length > 0 ? (changes as Partial<SharedUI>) : null;
 }
 
+const SHARED_MAPS = new Set<string>(["collapsedProjects", "pinnedSessions", "expandedSessions", "workspaceByProject"]);
+
+/** The shared keys a stored payload (zustand envelope) holds, sanitized; null when unreadable. */
+function storedShared(raw: string | null): Record<string, unknown> | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const state = parsed && typeof parsed === "object" ? (parsed as { state?: unknown }).state : undefined;
+  if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+  const clean = sanitizePersistedUI(state) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of SHARED_UI_KEYS) {
+    if (key in state && clean[key] !== undefined) out[key] = clean[key];
+  }
+  return out;
+}
+
+/**
+ * What this tab stores when storage holds another tab's write that this tab
+ * has not heard of yet (its `storage` event is still on the way).
+ *
+ * `mine` is this tab's whole state as it would store it, `stored` what
+ * storage holds now, and `base` the payload this tab was last in step with
+ * (what it read at load, stored itself or took over). The shared part is
+ * merged three ways, each entry of a map on its own: what this tab changed
+ * since `base` is its own, anything else is taken from `stored`. The rest
+ * (panes, screen, sidebars) belongs to this tab and is stored as it is.
+ * `adopted` is what this tab takes over from the other tab's write.
+ */
+export function mergeStoredUI(base: string | null, mine: string, stored: string | null): { payload: string; adopted: Partial<SharedUI> | null } {
+  const theirs = storedShared(stored);
+  let envelope: { state?: Record<string, unknown> };
+  try {
+    envelope = JSON.parse(mine) as { state?: Record<string, unknown> };
+  } catch {
+    return { payload: mine, adopted: null };
+  }
+  const own = envelope?.state;
+  if (!theirs || !own || typeof own !== "object") return { payload: mine, adopted: null };
+  const before = storedShared(base) ?? {};
+  const adopted: Record<string, unknown> = {};
+  for (const key of SHARED_UI_KEYS) {
+    if (!(key in theirs)) continue;
+    let merged: unknown;
+    if (SHARED_MAPS.has(key)) {
+      const m = (own[key] ?? {}) as Record<string, unknown>;
+      const b = (before[key] ?? {}) as Record<string, unknown>;
+      const t = theirs[key] as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const entry of new Set([...Object.keys(m), ...Object.keys(t), ...Object.keys(b)])) {
+        const value = m[entry] === b[entry] ? t[entry] : m[entry];
+        if (value !== undefined) out[entry] = value;
+      }
+      merged = out;
+    } else {
+      merged = sameValue(own[key], before[key]) ? theirs[key] : own[key];
+    }
+    if (!sameValue(merged, own[key])) adopted[key] = merged;
+  }
+  if (Object.keys(adopted).length === 0) return { payload: mine, adopted: null };
+  return {
+    payload: JSON.stringify({ ...envelope, state: { ...own, ...adopted } }),
+    adopted: adopted as Partial<SharedUI>,
+  };
+}
+
 /** Converts a raw `ez-code-ui-v4` payload (zustand envelope) to the v5 state. */
 export function importLegacyUI(raw: unknown): Partial<PersistedUI> {
   const state = raw && typeof raw === "object" ? (raw as { state?: unknown }).state : undefined;

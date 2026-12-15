@@ -152,3 +152,51 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   expect(phoneComplaints.filter((text) => !text.includes("unreadable")), "the phone's stream").toEqual([]);
   await phoneContext.close();
 });
+
+test("다른 탭의 저장 알림을 아직 받지 못한 탭이 저장해도 그 탭이 바꾼 것을 덮지 않는다", async ({ page, context }) => {
+  test.skip(process.env.EZ_EXPERIENCE_TEST !== "1", "Run scripts/test-stack experience");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { base, root, headers } = await openPrivateBrowser(page);
+  const register = async () => {
+    const dir = mkdtempSync(join(root, "test-workspaces/tabs-"));
+    const res = await page.request.post(base + "/api/projects", { headers, data: { directory: dir, trust: true } });
+    expect(res.ok()).toBeTruthy();
+    return (await res.json()) as Project;
+  };
+  const one = await register();
+  const two = await register();
+
+  // A second tab of the same browser (one storage) that never hears the
+  // first one: its storage, focus and visibility events are held back, as
+  // they are for the moment between another tab's write and its event.
+  const late = await context.newPage();
+  await late.setViewportSize({ width: 1440, height: 900 });
+  await late.addInitScript(() => {
+    const hold = (e: Event) => e.stopImmediatePropagation();
+    window.addEventListener("storage", hold, true);
+    window.addEventListener("focus", hold, true);
+    document.addEventListener("visibilitychange", hold, true);
+  });
+  await late.goto(base);
+  const header = (on: Page, project: Project) =>
+    on.getByRole("button", { name: project.name, exact: true }).and(on.locator("[aria-expanded]"));
+  await expect(header(late, two)).toHaveAttribute("aria-expanded", "true");
+  await page.reload();
+  await expect(header(page, one)).toHaveAttribute("aria-expanded", "true");
+
+  await header(page, one).click();
+  await expect(header(page, one)).toHaveAttribute("aria-expanded", "false");
+  // The late tab still shows the first Project open, and stores a change of its own.
+  await expect(header(late, one)).toHaveAttribute("aria-expanded", "true");
+  await header(late, two).click();
+
+  const stored = async () =>
+    Object.keys(
+      (JSON.parse((await page.evaluate(() => localStorage.getItem("ez-code-ui-v5"))) ?? "{}").state?.collapsedProjects ?? {}) as Record<string, boolean>,
+    ).sort();
+  await expect.poll(stored).toEqual([one.id, two.id].sort());
+  // Each tab shows both: the late one took over what it kept.
+  await expect(header(late, one)).toHaveAttribute("aria-expanded", "false");
+  await expect(header(page, two)).toHaveAttribute("aria-expanded", "false");
+  await late.close();
+});
