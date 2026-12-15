@@ -6,6 +6,7 @@ import {
   READER_SCROLL_MS,
   readerIsScrolling,
   readerScrollInput,
+  createTranscriptFollow,
 } from "./follow-bottom";
 
 class StubObserver {
@@ -313,5 +314,82 @@ describe("readerScrollInput", () => {
     expect(readerIsScrolling(1000, 1000 + READER_SCROLL_MS)).toBe(true);
     expect(readerIsScrolling(1000, 1001 + READER_SCROLL_MS)).toBe(false);
     expect(readerIsScrolling(-Infinity, 5)).toBe(false);
+  });
+});
+
+describe("createTranscriptFollow", () => {
+  function rig() {
+    // A scroller clamps its position as a browser does.
+    let top = 900;
+    const el = {
+      scrollHeight: 1000,
+      clientHeight: 100,
+      get scrollTop() {
+        return top;
+      },
+      set scrollTop(v: number) {
+        top = Math.max(0, Math.min(v, this.scrollHeight - this.clientHeight));
+      },
+    };
+    const frames: (() => void)[] = [];
+    let t = 0;
+    const shown: boolean[] = [];
+    const follow = createTranscriptFollow(
+      (b) => shown.push(b),
+      () => t,
+      (fn) => frames.push(fn),
+      () => {},
+    );
+    const tick = (ms: number) => {
+      t += ms;
+      for (const fn of frames.splice(0)) fn();
+    };
+    return { el, follow, tick, shown };
+  }
+
+  it("does not undo a wheel move up that a stream update meets before its scroll event", () => {
+    const { el, follow, tick, shown } = rig();
+    follow.follow(el);
+    tick(16);
+    follow.scrolled(el);
+    expect(el.scrollTop).toBe(900);
+    // The reader turns the wheel up; the browser moves the view at once, and
+    // its scroll event comes with the next frame.
+    follow.input({ type: "wheel", deltaY: -100 }, el);
+    el.scrollTop = 800;
+    // A batch of streamed text lands first.
+    el.scrollHeight = 1100;
+    follow.follow(el);
+    tick(16);
+    follow.scrolled(el);
+    expect(el.scrollTop).toBe(800);
+    expect(follow.pinned).toBe(false);
+    expect(shown.at(-1)).toBe(true);
+  });
+
+  it("keeps following after a wheel turned down, or up where the view cannot move", () => {
+    const { el, follow, tick } = rig();
+    follow.follow(el);
+    tick(16);
+    follow.input({ type: "wheel", deltaY: 100 }, el);
+    el.scrollHeight = 1100;
+    follow.follow(el);
+    tick(16);
+    expect(el.scrollTop).toBe(1000);
+    expect(follow.pinned).toBe(true);
+
+    const short = { scrollTop: 0, scrollHeight: 100, clientHeight: 100 };
+    follow.input({ type: "wheel", deltaY: -100 }, short);
+    expect(follow.pinned).toBe(true);
+  });
+
+  it("lets a scroll key typed into a field of the transcript leave the follow alone", () => {
+    const { el, follow, tick } = rig();
+    follow.follow(el);
+    tick(16);
+    follow.input({ type: "keydown", key: "ArrowUp", editable: true }, el);
+    expect(follow.pinned).toBe(true);
+    follow.input({ type: "keydown", key: "PageUp" }, el);
+    expect(follow.pinned).toBe(false);
   });
 });

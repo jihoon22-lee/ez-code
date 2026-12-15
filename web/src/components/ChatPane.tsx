@@ -38,7 +38,7 @@ import {
   type SessionCheckpoint,
 } from "../lib/checkpoints";
 import { createCoalescedTask, createThrottle, type CoalescedTask } from "../lib/coalesce";
-import { followAfterScroll, followBottomOnResize, readerIsScrolling, readerScrollInput } from "../lib/follow-bottom";
+import { createTranscriptFollow, followBottomOnResize } from "../lib/follow-bottom";
 import { mergeDraft } from "../lib/draft-merge";
 import {
   announce,
@@ -267,8 +267,9 @@ export function ChatPane({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
-  const stickToBottomRef = useRef(true);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
+  // Whether the transcript follows its last line (lib/follow-bottom.ts).
+  const [transcriptFollow] = useState(() => createTranscriptFollow(setShowScrollBtn));
 
   const running = isRunningStatus(session.status);
   // The last run ended with its Provider process (a Daemon with the field).
@@ -440,7 +441,7 @@ export function ChatPane({
   }, [session.workspace]);
 
   useEffect(() => {
-    stickToBottomRef.current = true;
+    transcriptFollow.pinned = true;
     requestHistory();
     void fetchSurfaces();
     void fetchPlan();
@@ -632,27 +633,12 @@ export function ChatPane({
     [messages, overlay, pendingPrompts],
   );
 
-  const lastScrollTopRef = useRef(0);
-  const autoScrollingRef = useRef(false);
-  const readerInputAtRef = useRef(-Infinity);
-
   // Auto-follow bottom during streaming when user hasn't scrolled up
   useEffect(() => {
-    if (!stickToBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
-    autoScrollingRef.current = true;
-    el.scrollTop = el.scrollHeight;
-    lastScrollTopRef.current = el.scrollTop;
-    const raf = window.requestAnimationFrame(() => {
-      if (stickToBottomRef.current && scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-        lastScrollTopRef.current = scrollRef.current.scrollTop;
-      }
-      autoScrollingRef.current = false;
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [displayMessages.length, overlay, sessionAttention.length]);
+    return transcriptFollow.follow(el);
+  }, [displayMessages.length, overlay, sessionAttention.length, transcriptFollow]);
 
   // Stay on the last line when the scroller or its content changes size
   // without a new message (change-set bar, composer growing, late layout).
@@ -663,60 +649,37 @@ export function ChatPane({
     if (!el || !content) return;
     return followBottomOnResize(el, content, {
       row: "[data-transcript-row]",
-      pinned: () => stickToBottomRef.current,
-      moved: (top) => { lastScrollTopRef.current = top; },
-      released: () => {
-        stickToBottomRef.current = false;
-        setShowScrollBtn(true);
-      },
-      rejoined: () => {
-        stickToBottomRef.current = true;
-        setShowScrollBtn(false);
-      },
+      pinned: () => transcriptFollow.pinned,
+      moved: transcriptFollow.moved,
+      released: transcriptFollow.released,
+      rejoined: transcriptFollow.rejoined,
     });
-  }, [session.key]);
+  }, [session.key, transcriptFollow]);
 
   function onScroll() {
-    const el = scrollRef.current;
-    if (!el) return;
-    const prevTop = lastScrollTopRef.current;
-    const top = el.scrollTop;
-    lastScrollTopRef.current = top;
-    const reader = readerIsScrolling(readerInputAtRef.current, performance.now());
-    // The follow's own scroll says nothing; a reader who scrolls during it is still heard.
-    if (autoScrollingRef.current && !reader) return;
-    const pinned = followAfterScroll({
-      pinned: stickToBottomRef.current,
-      prevTop,
-      top,
-      gap: el.scrollHeight - top - el.clientHeight,
-      reader,
-    });
-    stickToBottomRef.current = pinned;
-    setShowScrollBtn(!pinned);
+    if (scrollRef.current) transcriptFollow.scrolled(scrollRef.current);
   }
 
   // Wheel, touch drag, scroll keys and the scrollbar: a scroll right after
   // one of these is the reader's, so even a small move up releases the follow.
   function onReaderInput(e: React.WheelEvent | React.TouchEvent | React.KeyboardEvent | React.PointerEvent) {
-    const input = {
-      type: e.type,
-      key: "key" in e ? e.key : undefined,
-      button: "button" in e ? e.button : undefined,
-      onScroller: e.target === e.currentTarget,
-    };
-    if (readerScrollInput(input)) readerInputAtRef.current = performance.now();
+    const target = e.target as HTMLElement;
+    transcriptFollow.input(
+      {
+        type: e.type,
+        key: "key" in e ? e.key : undefined,
+        button: "button" in e ? e.button : undefined,
+        onScroller: e.target === e.currentTarget,
+        deltaY: "deltaY" in e ? e.deltaY : undefined,
+        shiftKey: "shiftKey" in e ? e.shiftKey : undefined,
+        editable: Boolean(target?.closest?.("input, textarea, select, [contenteditable='true']")),
+      },
+      scrollRef.current ?? undefined,
+    );
   }
 
   function scrollToBottom() {
-    const el = scrollRef.current;
-    if (!el) return;
-    stickToBottomRef.current = true;
-    autoScrollingRef.current = true;
-    el.scrollTop = el.scrollHeight;
-    lastScrollTopRef.current = el.scrollTop;
-    setShowScrollBtn(false);
-    window.requestAnimationFrame(() => { autoScrollingRef.current = false; });
+    if (scrollRef.current) transcriptFollow.toBottom(scrollRef.current);
   }
 
   async function loadOlder() {
@@ -748,7 +711,7 @@ export function ChatPane({
           const delta = el.scrollHeight - prevHeight;
           if (delta > 0) {
             el.scrollTop = prevTop + delta;
-            lastScrollTopRef.current = el.scrollTop;
+            transcriptFollow.moved(el.scrollTop);
           }
         });
       }
@@ -1126,7 +1089,7 @@ export function ChatPane({
     const { session: target, provider: p, generation: gen } = promptTargetRef.current;
     const entry = getPendingPrompts(target.key).pending.find((e) => e.key === key);
     if (!p || !entry) return;
-    stickToBottomRef.current = true;
+    transcriptFollow.pinned = true;
     retryPrompt(key, { session: target, epoch: p.epoch, generation: gen }, runningRef.current).catch((err) => {
       toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
     });
@@ -1705,7 +1668,7 @@ export function ChatPane({
           provider={provider}
           transcriptUserIds={transcriptUserIds}
           onSending={() => {
-            stickToBottomRef.current = true;
+            transcriptFollow.pinned = true;
           }}
           onSent={() => {
             void fetchCheckpoints();
