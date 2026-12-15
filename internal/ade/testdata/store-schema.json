@@ -100,9 +100,21 @@
     },
     {
       "type": "index",
+      "name": "scoped_surfaces_slot",
+      "table": "scoped_surfaces",
+      "sql": "CREATE UNIQUE INDEX scoped_surfaces_slot ON scoped_surfaces(project, workspace, slot)"
+    },
+    {
+      "type": "index",
       "name": "workspace_common",
       "table": "workspaces",
       "sql": "CREATE INDEX workspace_common ON workspaces(git_common)"
+    },
+    {
+      "type": "table",
+      "name": "a2a_task_state",
+      "table": "a2a_task_state",
+      "sql": "CREATE TABLE a2a_task_state(session TEXT PRIMARY KEY, state TEXT NOT NULL, since INTEGER NOT NULL)"
     },
     {
       "type": "table",
@@ -262,6 +274,12 @@
     },
     {
       "type": "table",
+      "name": "scoped_surfaces",
+      "table": "scoped_surfaces",
+      "sql": "CREATE TABLE scoped_surfaces( id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK(scope IN ('workspace','project')), project TEXT NOT NULL, workspace TEXT NOT NULL, slot TEXT NOT NULL, provider TEXT NOT NULL, native TEXT NOT NULL, message TEXT NOT NULL, call_id TEXT NOT NULL, epoch TEXT NOT NULL, revision INTEGER NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, document TEXT NOT NULL, actions TEXT NOT NULL, CHECK((scope='project') = (workspace='')))"
+    },
+    {
+      "type": "table",
       "name": "session_archives",
       "table": "session_archives",
       "sql": "CREATE TABLE session_archives(project TEXT NOT NULL,workspace TEXT NOT NULL,session TEXT NOT NULL, PRIMARY KEY(project,workspace,session))"
@@ -328,6 +346,23 @@
     }
   ],
   "columns": {
+    "a2a_task_state": [
+      {
+        "name": "session",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "state",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "since",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
     "a2a_tokens": [
       {
         "name": "project",
@@ -1155,6 +1190,88 @@
       {
         "name": "watermark",
         "type": "INTEGER",
+        "notNull": true
+      }
+    ],
+    "scoped_surfaces": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "scope",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "slot",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "native",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "message",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "call_id",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "epoch",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "version",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "updated",
+        "type": "INTEGER",
+        "notNull": true
+      },
+      {
+        "name": "document",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "actions",
+        "type": "TEXT",
         "notNull": true
       }
     ],

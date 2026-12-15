@@ -173,7 +173,7 @@ func TestUsageLedgerResumesAcrossRestartWithoutDoubleCounting(t *testing.T) {
 		t.Fatal("complete, unchanged session was read again")
 	}
 	// A browser history read and a head re-read of the same rows upsert.
-	s.recordUsagePage(key, fake.head)
+	s.recordUsagePage(key, fake.head, historyCursor{Native: "old-page"})
 	waitFor(t, func() bool { return len(s.usage.reads) == 0 })
 	if ok, err := s.ingestUsageHead(ctx, key); !ok || err != nil {
 		t.Fatal(ok, err)
@@ -381,7 +381,7 @@ func TestUsageIncompleteRowNeverReplacesCompletedRow(t *testing.T) {
 	s := newState()
 	s.usage = ledger
 	s.sessions[row.Key] = row
-	s.recordUsagePage(row.Key, []obj{partial})
+	s.recordUsagePage(row.Key, []obj{partial}, historyCursor{})
 	deadline := time.Now().Add(5 * time.Second)
 	for len(ledger.reads) > 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -499,7 +499,7 @@ func TestUsageForkCountsOnlyItsOwnTurns(t *testing.T) {
 	ctx := context.Background()
 
 	// A browser reads the fork before the sweep knows it is a fork.
-	s.recordUsagePage(fork.Key, copied)
+	s.recordUsagePage(fork.Key, copied, historyCursor{})
 	waitFor(t, func() bool { return len(s.usage.reads) == 0 })
 	if got := sumLedger(t, db, fork.Key); got.rows != 0 {
 		t.Fatalf("copied history stored before the fork was known: %+v", got)
@@ -523,7 +523,7 @@ func TestUsageForkCountsOnlyItsOwnTurns(t *testing.T) {
 	if ok, err := s.ingestUsageHead(ctx, fork.Key); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	s.recordUsagePage(fork.Key, append(append([]obj{}, own...), copied...))
+	s.recordUsagePage(fork.Key, append(append([]obj{}, own...), copied...), historyCursor{})
 	waitFor(t, func() bool { return len(s.usage.reads) == 0 })
 	if got := sumLedger(t, db, fork.Key); got.rows != 1 || got.input != 500 {
 		t.Fatalf("fork's own turn: %+v", got)

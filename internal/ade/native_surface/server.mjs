@@ -1,17 +1,27 @@
 // Managed by ez-code Native Surface integration.
-import { callSurfaceBroker } from "./transport.mjs";
+import { callSurfaceBroker, callSurfaceRemove } from "./transport.mjs";
 
 const text = (maxLength, minLength = 0) => ({ type: "string", minLength, maxLength });
 const list = (items, maxItems) => ({ type: "array", items, maxItems });
 const shape = (properties, required) => ({ type: "object", properties, required, additionalProperties: false });
+const slot = text(48, 1);
 
 export default {
   id: "ez-code-native-surface-kit",
   async setup(host) {
+    const origin = (context, place) => ({
+      session: context.sessionID,
+      message: context.messageID,
+      directory: host.location.directory,
+      call: context.id,
+      ...place,
+    });
     await host.tool.transform(editor => editor.add({
       name: "ez_surface",
-      description: "Display a table, review, form, or panel of charts, metrics, checklists and workspace references in the local app. Include a plain-text fallback. A form waits for the user's answer.",
+      description: "Display a table, review, form, or panel of charts, metrics, checklists and workspace references in the local app. Include a plain-text fallback. A form waits for the user's answer. It shows in this session unless scope is \"workspace\" or \"project\": then it fills the named slot of this Workspace's or Project's panel (a later write to the slot replaces it), and its actions are buttons that send this session a prompt.",
       input: shape({
+        scope: { type: "string", enum: ["session", "workspace", "project"] },
+        slot,
         kind: { type: "string", enum: ["table", "review", "form", "panel"] },
         title: text(120, 1),
         layout: { type: "string", enum: ["row", "column"] },
@@ -31,16 +41,27 @@ export default {
         rows: list(list(text(1024), 12), 80),
         sections: list(shape({ title: text(120, 1), text: text(4096) }, ["title", "text"]), 16),
         fields: list(shape({ id: text(64, 1), label: text(120, 1), type: { type: "string", enum: ["text", "radio", "select", "checkbox"] }, options: list(text(240, 1), 12) }, ["id", "label"]), 16),
+        actions: list(shape({ id: text(64, 1), label: text(120, 1) }, ["id", "label"]), 4),
         fallback: text(8192, 1),
       }, ["kind", "title", "fallback"]),
       options: { codemode: false },
-      async execute(document, context) {
-        const content = await callSurfaceBroker({
-          session: context.sessionID,
-          message: context.messageID,
-          directory: host.location.directory,
-          call: context.id,
-        }, document, context.signal);
+      async execute(input, context) {
+        // Where the surface goes is not part of the document the app shows.
+        const { scope, slot: name, actions, ...document } = input;
+        const content = await callSurfaceBroker(origin(context, { scope, slot: name, actions }), document, context.signal);
+        return { content };
+      },
+    }));
+    await host.tool.transform(editor => editor.add({
+      name: "ez_surface_remove",
+      description: "Remove the surface shown in a slot of this Workspace's or Project's panel in the local app.",
+      input: shape({
+        scope: { type: "string", enum: ["workspace", "project"] },
+        slot,
+      }, ["scope", "slot"]),
+      options: { codemode: false },
+      async execute(input, context) {
+        const content = await callSurfaceRemove(origin(context, { scope: input.scope, slot: input.slot }), undefined, context.signal);
         return { content };
       },
     }));

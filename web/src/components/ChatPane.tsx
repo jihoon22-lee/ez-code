@@ -74,6 +74,8 @@ import { backgroundOffered, requestBackground, useSessionControls } from "../lib
 import { countRender } from "../lib/render-probe";
 import { useWorkspaceGit, workspaceGit } from "../store/workspace-git";
 import { createListKeeper, createTurnGrouper, type GroupedTurn } from "../lib/turn-grouping";
+import { chipsByMessage, hasScopedSurfaces, type ScopedSurface } from "../lib/scoped-surfaces";
+import { useProjectPanels } from "../store/scoped-surfaces";
 import {
   EMPTY_SELECTION,
   pruneSelection,
@@ -136,6 +138,7 @@ interface GitSummary {
 }
 
 const EMPTY_SURFACES: GeneratedSurfaceEntry[] = [];
+const EMPTY_PANELS: ScopedSurface[] = [];
 const SETTLE_ATTEMPTS = 4;
 const SETTLE_RETRY_MS = 700;
 const GAP_REFETCH_MS = 1000;
@@ -773,6 +776,14 @@ export function ChatPane({
     return map;
   }, [surfaces]);
 
+  // The panels this session wrote, as a chip on the message that wrote the
+  // revision shown (the Project's and this Workspace's panels).
+  const panelsQuery = useProjectPanels(session.project, session.workspace, hasScopedSurfaces(features));
+  const panelsByMsg = useMemo(
+    () => chipsByMessage(panelsQuery.data ?? EMPTY_PANELS, session.key, surfaces),
+    [panelsQuery.data, session.key, surfaces],
+  );
+
   const attentionByMsg = useMemo(() => {
     const map = new Map<string, AttentionItem[]>();
     for (const a of sessionAttention) {
@@ -789,6 +800,7 @@ export function ChatPane({
   const [groupTurns] = useState(createTurnGrouper);
   const [turnLists] = useState(() => ({
     surfaces: createListKeeper<GeneratedSurfaceEntry>(EMPTY_SURFACES),
+    panels: createListKeeper<ScopedSurface>(EMPTY_PANELS),
     attention: createListKeeper<AttentionItem>(EMPTY_ATTENTION),
   }));
   const groupedTurns = useMemo<GroupedTurn[]>(() => groupTurns(displayMessages), [groupTurns, displayMessages]);
@@ -1542,6 +1554,10 @@ export function ChatPane({
                   turn.kind === "assistant"
                     ? turnLists.attention(turn.key, turn.messageIds.flatMap((id) => attentionByMsg.get(id) ?? EMPTY_ATTENTION))
                     : EMPTY_ATTENTION;
+                const turnPanels =
+                  turn.kind === "assistant"
+                    ? turnLists.panels(turn.key, turn.messageIds.flatMap((id) => panelsByMsg.get(id) ?? EMPTY_PANELS))
+                    : EMPTY_PANELS;
                 const isTurnStreaming =
                   running &&
                   turn.kind === "assistant" &&
@@ -1553,6 +1569,7 @@ export function ChatPane({
                     workspaceId={session.workspace}
                     workspaceDir={workspace?.directory}
                     surfaces={turnSurfaces}
+                    panels={turnPanels}
                     attentionItems={turnAttention}
                     streaming={isTurnStreaming}
                     cutShort={runCut && turn.kind === "assistant" && vRow.index === groupedTurns.length - 1}

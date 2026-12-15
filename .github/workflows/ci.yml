@@ -144,6 +144,7 @@ jobs:
           EZ_JOURNEY_SCREENSHOTS: ${{ runner.temp }}/journey-review
           EZ_CONTRACT_SCREENSHOTS: ${{ runner.temp }}/contract-review
           EZ_TRUST_SCREENSHOTS: ${{ runner.temp }}/trust-review
+          EZ_SURFACES_SCREENSHOTS: ${{ runner.temp }}/surfaces-review
           EZ_SCOPE_SCREENSHOTS: ${{ runner.temp }}/scope-review
           EZ_CODE_SMOKE_DOWNLOAD: '1'
           EZ_RELEASE_API_TOKEN: ${{ github.token }}
@@ -213,6 +214,13 @@ jobs:
         with:
           name: trust-review
           path: ${{ runner.temp }}/trust-review/*.png
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
+      - name: Keep Project and Workspace surface review screenshots
+        if: ${{ !cancelled() && contains(matrix.suites, 'surfaces') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surfaces-review
+          path: ${{ runner.temp }}/surfaces-review/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Keep Project boundary review screenshots
         if: ${{ !cancelled() && contains(matrix.suites, 'scope') }}

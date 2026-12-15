@@ -410,14 +410,14 @@ func TestA2AAgentCardShape(t *testing.T) {
 	var want map[string]any
 	json.Unmarshal([]byte(`{
 		"name": "ez-code · `+f.alpha.Name+`",
-		"description": "Read-only and experimental: lists this ez-code project's sessions as tasks with their state, last update time, title and provider. It accepts no messages.",
+		"description": "Read-only and experimental: lists this ez-code project's sessions as tasks with their state, the time they entered it, title and provider. It accepts no messages.",
 		"version": "v0.8.0",
 		"supportedInterfaces": [{"url": "https://ez.example.ts.net/a2a/alpha", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}],
 		"capabilities": {"streaming": false, "pushNotifications": false, "extendedAgentCard": false},
 		"defaultInputModes": ["application/json"],
 		"defaultOutputModes": ["application/json"],
 		"skills": [{"id": "session-status", "name": "Session status",
-			"description": "Use ListTasks and GetTask to see each session of this project as a task: working, input required, completed, failed or canceled, with its last update time, title and provider. Message text, files and history are never returned.",
+			"description": "Use ListTasks and GetTask to see each session of this project as a task: working, input required, completed, failed or canceled, with the time it entered that state, its title and provider. Message text, files and history are never returned.",
 			"tags": ["sessions", "status", "read-only"]}],
 		"securitySchemes": {"bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer", "bearerFormat": "opaque"}}},
 		"securityRequirements": [{"schemes": {"bearer": {"list": []}}}]
@@ -525,7 +525,8 @@ func TestA2AListTasksFiltersAndPages(t *testing.T) {
 	f := newA2AFixture(t)
 	token := f.enable("alpha")
 	base := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC).UnixMilli()
-	// Two ties in update time; both Workspaces of alpha; one running.
+	// Two ties in state time (a session first met takes its update time);
+	// both Workspaces of alpha; one running.
 	f.session(f.alpha, 0, "ses_a", base+5000, nil)
 	f.session(f.alpha, 1, "ses_b", base+4000, func(r *Session) { r.Status = "busy" })
 	f.session(f.alpha, 0, "ses_c", base+4000, func(r *Session) { r.Status = "failed" })
@@ -577,7 +578,7 @@ func TestA2AListTasksFiltersAndPages(t *testing.T) {
 		t.Fatalf("task %v", first)
 	}
 	if status := tasks[6].(map[string]any)["status"].(map[string]any); len(status) != 1 {
-		t.Fatalf("a task without an update time has a timestamp: %v", status)
+		t.Fatalf("a task that never said when it changed has a timestamp: %v", status)
 	}
 	states := map[string]string{}
 	for _, task := range tasks {
@@ -716,29 +717,33 @@ func TestA2ATaskStateFollowsTheSessionState(t *testing.T) {
 		name       string
 		row        Session
 		submitting bool
+		forms      int
 		lastRun    string
 		want       string
 	}{
-		{"running", Session{Status: "running"}, false, "", "TASK_STATE_WORKING"},
-		{"busy", Session{Status: "busy"}, false, "", "TASK_STATE_WORKING"},
-		{"retry", Session{Status: "retry"}, false, "", "TASK_STATE_WORKING"},
-		{"being sent", Session{Status: "idle"}, true, "", "TASK_STATE_WORKING"},
-		{"waiting for a permission while busy", Session{Status: "busy", Attention: waiting}, false, "", "TASK_STATE_INPUT_REQUIRED"},
-		{"waiting for an answer", Session{Status: "idle", Attention: Attention{Known: true, Questions: 2}}, false, "", "TASK_STATE_INPUT_REQUIRED"},
-		{"requests not yet known", Session{Status: "busy", Attention: Attention{Permissions: 1}}, false, "", "TASK_STATE_WORKING"},
-		{"failed", Session{Status: "failed"}, false, "", "TASK_STATE_FAILED"},
-		{"error", Session{Status: "error"}, false, "", "TASK_STATE_FAILED"},
-		{"interrupted", Session{Status: "interrupted"}, false, "", "TASK_STATE_CANCELED"},
-		{"succeeded", Session{Status: "succeeded"}, false, "failed", "TASK_STATE_COMPLETED"},
-		{"idle", Session{Status: "idle"}, false, "", "TASK_STATE_COMPLETED"},
-		{"never run", Session{}, false, "", "TASK_STATE_COMPLETED"},
+		{"running", Session{Status: "running"}, false, 0, "", "TASK_STATE_WORKING"},
+		{"busy", Session{Status: "busy"}, false, 0, "", "TASK_STATE_WORKING"},
+		{"retry", Session{Status: "retry"}, false, 0, "", "TASK_STATE_WORKING"},
+		{"being sent", Session{Status: "idle"}, true, 0, "", "TASK_STATE_WORKING"},
+		{"waiting for a permission while busy", Session{Status: "busy", Attention: waiting}, false, 0, "", "TASK_STATE_INPUT_REQUIRED"},
+		{"waiting for an answer", Session{Status: "idle", Attention: Attention{Known: true, Questions: 2}}, false, 0, "", "TASK_STATE_INPUT_REQUIRED"},
+		{"requests not yet known", Session{Status: "busy", Attention: Attention{Permissions: 1}}, false, 0, "", "TASK_STATE_WORKING"},
+		// A generated form waits whether or not the requests are known.
+		{"waiting for a generated form", Session{Status: "busy", Attention: Attention{Known: true}}, false, 1, "", "TASK_STATE_INPUT_REQUIRED"},
+		{"a form, requests not yet known", Session{Status: "busy"}, false, 2, "", "TASK_STATE_INPUT_REQUIRED"},
+		{"failed", Session{Status: "failed"}, false, 0, "", "TASK_STATE_FAILED"},
+		{"error", Session{Status: "error"}, false, 0, "", "TASK_STATE_FAILED"},
+		{"interrupted", Session{Status: "interrupted"}, false, 0, "", "TASK_STATE_CANCELED"},
+		{"succeeded", Session{Status: "succeeded"}, false, 0, "failed", "TASK_STATE_COMPLETED"},
+		{"idle", Session{Status: "idle"}, false, 0, "", "TASK_STATE_COMPLETED"},
+		{"never run", Session{}, false, 0, "", "TASK_STATE_COMPLETED"},
 		// A list refresh without Native's outcome turns the status back to
 		// idle; the execution history still knows how the run ended.
-		{"failed, then listed as idle", Session{Status: "idle"}, false, "failed", "TASK_STATE_FAILED"},
-		{"interrupted, then listed as idle", Session{Status: "idle"}, false, "interrupted", "TASK_STATE_CANCELED"},
-		{"last run unknown", Session{Status: "idle"}, false, "unknown", "TASK_STATE_COMPLETED"},
+		{"failed, then listed as idle", Session{Status: "idle"}, false, 0, "failed", "TASK_STATE_FAILED"},
+		{"interrupted, then listed as idle", Session{Status: "idle"}, false, 0, "interrupted", "TASK_STATE_CANCELED"},
+		{"last run unknown", Session{Status: "idle"}, false, 0, "unknown", "TASK_STATE_COMPLETED"},
 	} {
-		if got := a2aTaskState(tc.row, tc.submitting, tc.lastRun); got != tc.want {
+		if got := a2aTaskState(tc.row, tc.submitting, tc.forms, tc.lastRun); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
 	}
@@ -766,17 +771,17 @@ func TestA2ATaskStateFollowsTheSessionState(t *testing.T) {
 	live.tracker.apply(p, row, "session.execution.failed", data, obj{"id": "evt_2", "created": float64(2000)})
 	row.Status = "idle"
 	live.tracker.reconcile(p, row)
-	if got := a2aTaskState(row, false, a2aLastRun(live)); got != "TASK_STATE_FAILED" {
+	if got := a2aTaskState(row, false, 0, a2aLastRun(live)); got != "TASK_STATE_FAILED" {
 		t.Fatalf("failed on the stream, then listed idle: %s (%+v)", got, live.tracker.rows)
 	}
 	row.Status = "busy"
 	live.tracker.reconcile(p, row)
-	if got := a2aTaskState(row, false, a2aLastRun(live)); got != "TASK_STATE_WORKING" {
+	if got := a2aTaskState(row, false, 0, a2aLastRun(live)); got != "TASK_STATE_WORKING" {
 		t.Fatalf("polled run: %s", got)
 	}
 	row.Status = "idle"
 	live.tracker.reconcile(p, row)
-	if got := a2aTaskState(row, false, a2aLastRun(live)); got != "TASK_STATE_COMPLETED" {
+	if got := a2aTaskState(row, false, 0, a2aLastRun(live)); got != "TASK_STATE_COMPLETED" {
 		t.Fatalf("a later run seen only by polling: %s (%+v)", got, live.tracker.rows)
 	}
 	f := newA2AFixture(t)

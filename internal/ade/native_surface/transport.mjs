@@ -3,6 +3,7 @@ import { request } from "node:http";
 
 const requestLimit = 60 * 1024;
 const responseLimit = 16 * 1024;
+const reasonLimit = 240;
 
 async function callNativeBroker(path, unavailable, origin, document, signal) {
   const socketPath = process.env.EZ_NATIVE_TOOL_SOCKET;
@@ -26,16 +27,12 @@ async function callNativeBroker(path, unavailable, origin, document, signal) {
           "Content-Length": String(payload.length),
         },
       }, (response) => {
-        if (response.statusCode !== 200) {
-          response.destroy();
-          resolve(unavailable);
-          return;
-        }
         const chunks = [];
         let total = 0;
+        const limit = response.statusCode === 200 ? responseLimit : reasonLimit;
         response.on("data", (chunk) => {
           total += chunk.length;
-          if (total > responseLimit) {
+          if (total > limit) {
             response.destroy();
             resolve(unavailable);
             return;
@@ -45,8 +42,17 @@ async function callNativeBroker(path, unavailable, origin, document, signal) {
         response.on("error", reject);
         response.on("aborted", () => reject(new Error("aborted")));
         response.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf8");
+          if (response.statusCode !== 200) {
+            // The broker says in one line why it refused (a read-only
+            // review, a limit, an expired form), so the agent need not retry
+            // something that cannot succeed.
+            const reason = body.trim();
+            resolve(reason && !/[\u0000-\u001f\u007f]/.test(reason) ? `${unavailable} (${reason})` : unavailable);
+            return;
+          }
           try {
-            const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            const result = JSON.parse(body);
             resolve(typeof result.text === "string" ? result.text : unavailable);
           } catch {
             resolve(unavailable);
@@ -66,3 +72,6 @@ async function callNativeBroker(path, unavailable, origin, document, signal) {
 
 export const callSurfaceBroker = (...args) =>
   callNativeBroker("/native/surfaces", "The app could not display the structured response.", ...args);
+
+export const callSurfaceRemove = (...args) =>
+  callNativeBroker("/native/surfaces/remove", "The app could not remove the surface.", ...args);

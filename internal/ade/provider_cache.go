@@ -28,6 +28,29 @@ func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// When each session's A2A task state last changed, also for sessions the
+	// cache below does not hold: a session that comes back keeps its time.
+	marks, err := s.registry.db.Query("SELECT session,state,since FROM a2a_task_state WHERE substr(session,1,length(?))=?", p.ID+"~", p.ID+"~")
+	if err != nil {
+		return false, err
+	}
+	for marks.Next() {
+		var key string
+		var mark a2aMark
+		if err := marks.Scan(&key, &mark.State, &mark.Since); err != nil {
+			marks.Close()
+			return false, err
+		}
+		if s.a2aMarks == nil {
+			s.a2aMarks, s.a2aDirty = map[string]a2aMark{}, map[string]bool{}
+		}
+		s.a2aMarks[key] = mark
+	}
+	err = marks.Err()
+	marks.Close()
+	if err != nil {
+		return false, err
+	}
 	var stopped bool
 	err = s.registry.db.QueryRow("SELECT stopped FROM provider_intent WHERE id=? AND profile=?", p.ID, p.Profile).Scan(&stopped)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -138,8 +161,21 @@ func (s *State) persistProvider(id string, force bool) error {
 		}
 		delete(s.dirtyExecutions, key)
 	}
+	// The A2A task state marks of this Provider's sessions; nil deletes.
+	marks := map[string]*a2aMark{}
+	for key := range s.a2aDirty {
+		if provider, _, _ := strings.Cut(key, "~"); provider != id {
+			continue
+		}
+		if mark, ok := s.a2aMarks[key]; ok {
+			marks[key] = &mark
+		} else {
+			marks[key] = nil
+		}
+		delete(s.a2aDirty, key)
+	}
 	s.mu.Unlock()
-	err := s.writeProviderCache(id, p.Profile, seen, rows, changes)
+	err := s.writeProviderCache(id, p.Profile, seen, rows, changes, marks)
 	if err == nil && s.telemetry != nil {
 		// Tool calls that ended are queued for the export before the tracker
 		// can evict them; nothing is queued while the export is off.
@@ -152,12 +188,15 @@ func (s *State) persistProvider(id string, force bool) error {
 		for key := range changes {
 			s.dirtyExecutions[key] = true
 		}
+		for key := range marks {
+			s.a2aDirty[key] = true
+		}
 		s.cacheDirty[id] = true
 		s.mu.Unlock()
 	}
 	return err
 }
-func (s *State) writeProviderCache(id, profile string, seen int64, rows []Session, changes map[string][]ExecutionItem) error {
+func (s *State) writeProviderCache(id, profile string, seen int64, rows []Session, changes map[string][]ExecutionItem, marks map[string]*a2aMark) error {
 	tx, err := s.registry.db.Begin()
 	if err != nil {
 		return err
@@ -179,6 +218,17 @@ func (s *State) writeProviderCache(id, profile string, seen int64, rows []Sessio
 			if err == nil {
 				_, err = tx.Exec("INSERT INTO execution_summary VALUES(?,?,?,?) ON CONFLICT(id,profile,session) DO UPDATE SET items=excluded.items", id, profile, key, data)
 			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for key, mark := range marks {
+		if mark == nil {
+			_, err = tx.Exec("DELETE FROM a2a_task_state WHERE session=?", key)
+		} else {
+			_, err = tx.Exec(`INSERT INTO a2a_task_state(session,state,since) VALUES(?,?,?)
+				ON CONFLICT(session) DO UPDATE SET state=excluded.state,since=excluded.since`, key, mark.State, mark.Since)
 		}
 		if err != nil {
 			return err

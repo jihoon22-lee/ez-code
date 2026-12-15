@@ -46,8 +46,11 @@ func prepareNativeSurfaceTool(c Config, socketPath, secret string) ([]string, er
 		return nil, err
 	}
 	overlay := obj{
-		"plugins":     []string{filepath.Join(c.Profile, plugin)},
-		"permissions": []obj{{"action": "ez_surface", "resource": "*", "effect": "allow"}},
+		"plugins": []string{filepath.Join(c.Profile, plugin)},
+		"permissions": []obj{
+			{"action": "ez_surface", "resource": "*", "effect": "allow"},
+			{"action": "ez_surface_remove", "resource": "*", "effect": "allow"},
+		},
 	}
 	config, err := json.Marshal(overlay)
 	if err != nil {

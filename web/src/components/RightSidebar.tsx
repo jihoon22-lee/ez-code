@@ -4,10 +4,12 @@ import {
   FileCode2,
   GitBranch,
   Github,
+  LayoutPanelTop,
   Puzzle,
   Terminal,
   X,
 } from "lucide-react";
+import { hasScopedSurfaces } from "../lib/scoped-surfaces";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useDirtyEditors } from "../store/editor-buffers";
@@ -22,6 +24,7 @@ const GitHubPanel = lazy(() => import("./tools/GitHubPanel").then((m) => ({ defa
 const GitPanel = lazy(() => import("./tools/GitPanel").then((m) => ({ default: m.GitPanel })));
 const TerminalPanel = lazy(() => import("./tools/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const UsageLoadPanel = lazy(() => import("./tools/UsageLoadPanel").then((m) => ({ default: m.UsageLoadPanel })));
+const SurfacesPanel = lazy(() => import("./tools/SurfacesPanel").then((m) => ({ default: m.SurfacesPanel })));
 
 /**
  * One tool panel's crash stays in that panel: the tabs and the other panels
@@ -37,6 +40,7 @@ function Guard({ label, resetKey, children }: { label: string; resetKey: string;
 
 export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }) {
   const projects = useAppStore((s) => s.projects);
+  const scopedSurfaces = useAppStore((s) => hasScopedSurfaces(s.features));
 
   // The project and workspace follow the focused pane (see lib/tools-workspace.ts).
   const { project, workspace, focusedSession } = useToolsWorkspace();
@@ -64,6 +68,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     { id: "usage", label: "사용량", icon: <BarChart3 size={13} /> },
     { id: "extensions", label: "확장", icon: <Puzzle size={13} /> },
     ...(!terminalDockedBottom || mobile ? [{ id: "terminal" as const, label: "터미널", icon: <Terminal size={13} /> }] : []),
+    // What agents put in this Project's and Workspace's panels (a Daemon with scoped-surfaces-v1).
+    ...(scopedSurfaces ? [{ id: "surfaces" as const, label: "Surface", icon: <LayoutPanelTop size={13} /> }] : []),
   ];
 
   const activeTab: RightTab = tabs.some((t) => t.id === rightTab) ? rightTab : "files";
@@ -142,8 +148,9 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
         )}
       </div>
 
-      {/* Tool tabs: three columns on mobile; one row on desktop that drops to
-          icons (names stay as aria-label and tooltip) when the labels do not fit. */}
+      {/* Tool tabs: three columns on mobile (four when there are seven); one row
+          on desktop that drops to icons (names stay as aria-label and tooltip)
+          when the labels do not fit. */}
       <div
         ref={tabRowRef}
         role="tablist"
@@ -151,7 +158,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
         data-compact={compactTabs ? "true" : undefined}
         className={cn(
           "px-1.5 py-1 border-b border-border bg-panel2/40 gap-0.5 shrink-0",
-          mobile ? "grid grid-cols-3" : "flex items-center min-w-0 overflow-hidden",
+          mobile ? (tabs.length > 6 ? "grid grid-cols-4" : "grid grid-cols-3") : "flex items-center min-w-0 overflow-hidden",
         )}
       >
         {tabs.map((tab) => {
@@ -230,6 +237,13 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
                     workspaceId={workspace.id}
                     providerId={focusedSession?.provider}
                   />
+                </Guard>
+              </div>
+            )}
+            {visitedTabs.surfaces && scopedSurfaces && (
+              <div className={activeTab === "surfaces" ? "h-full" : "hidden"}>
+                <Guard label="Surface" resetKey={workspace.id}>
+                  <SurfacesPanel projectId={project.id} workspaceId={workspace.id} workspaceName={workspaceLabel(workspace, project.name)} />
                 </Guard>
               </div>
             )}

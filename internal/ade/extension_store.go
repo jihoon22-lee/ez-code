@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -522,13 +523,25 @@ func buildMCPEntry(in mcpInput, existing map[string]any) (map[string]any, error)
 	return entry, nil
 }
 
-// urlOrigin is scheme://host[:port], lowercased.
+// urlOrigin is scheme://host:port, lowercased, with the port of an http or
+// https address written out when the address leaves it to the scheme: an
+// address with and one without its default port name the same server, so a
+// value stored for one stays with the other.
 func urlOrigin(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Scheme + "://" + u.Host)
+	scheme, port := strings.ToLower(u.Scheme), u.Port()
+	if port == "" {
+		switch scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 // resolveMCPCommand keeps the stored command when the client sends back the
