@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { CheckSquare, FileCode2, Send, Square, Table2 } from "lucide-react";
-import { api, ApiError } from "../lib/api";
-import { buildSurfaceAnswerBody } from "../lib/contracts";
+import { ApiError } from "../lib/api";
+import { scopeLabel } from "../lib/scoped-surfaces";
 import { formDraftKey, formDrafts, formValuesFor, type SurfaceField } from "../lib/surface-form";
 import type { GeneratedSurfaceEntry, SurfaceBlock } from "../lib/types";
 import { cn } from "../lib/utils";
+import { sendSurfaceAnswer } from "../store/scoped-surfaces";
 import { toast } from "../store/toast-store";
 import { useUI } from "../store/ui-store";
 import { Badge, Button, Input, Select } from "../ui/primitives";
@@ -16,10 +17,13 @@ export function RichCard({
   entry,
   workspaceId,
   onSubmitted,
+  answerRoute = "session",
 }: {
   entry: GeneratedSurfaceEntry;
   workspaceId: string;
   onSubmitted?: () => void;
+  /** "panel": a form shown in the tools tab answers through the surface's own route. */
+  answerRoute?: "session" | "panel";
 }) {
   const jumpToFile = useUI((s) => s.jumpToFile);
   const [busy, setBusy] = useState(false);
@@ -44,13 +48,7 @@ export function RichCard({
     if (busy || !entry.version) return;
     setBusy(true);
     try {
-      await api(
-        `/api/sessions/${encodeURIComponent(entry.session)}/surfaces/${encodeURIComponent(entry.id)}/answer`,
-        {
-          method: "POST",
-          body: buildSurfaceAnswerBody(entry.version, formValues),
-        },
-      );
+      await sendSurfaceAnswer(entry, answerRoute, formValues);
       formDrafts.delete(draftKey);
       toast("응답을 전송했습니다", "success");
       onSubmitted?.();
@@ -68,9 +66,19 @@ export function RichCard({
           <Table2 size={13} className="text-accent shrink-0" />
           <span className="text-[12.5px] font-semibold text-text truncate">{entry.title}</span>
         </div>
-        <Badge className="text-[10.5px]">
-          {entry.state === "pending" ? "응답 대기" : entry.state === "retired" ? "완료됨" : entry.kind}
-        </Badge>
+        <div className="flex items-center gap-1 shrink-0">
+          {entry.scope && answerRoute === "session" && (
+            // A form in a panel, waiting in this timeline: say where else it shows.
+            <span data-surface-scope={entry.scope} title={`${scopeLabel(entry.scope)} 화면 · ${entry.slot ?? ""}`} className="min-w-0">
+              <Badge className="text-[10.5px] max-w-[14rem] truncate">
+                {scopeLabel(entry.scope)} · {entry.slot}
+              </Badge>
+            </span>
+          )}
+          <Badge className="text-[10.5px]">
+            {entry.state === "pending" ? "응답 대기" : entry.state === "retired" ? "완료됨" : entry.kind}
+          </Badge>
+        </div>
       </div>
 
       <div className="p-3 space-y-3 text-[12.5px]">
@@ -111,7 +119,7 @@ export function RichCard({
             ))}
           </div>
         ) : doc.kind === "form" && doc.fields && entry.state === "pending" ? (
-          <form onSubmit={submitForm} className="space-y-3">
+          <form onSubmit={submitForm} data-answer-route={answerRoute} className="space-y-3">
             {doc.fields.map((field) => {
               if (field.type === "checkbox") {
                 return (

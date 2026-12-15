@@ -217,6 +217,10 @@ func openProjects(root, demo string) (*projectRegistry, []Project, error) {
 		db.Close()
 		return nil, nil, err
 	}
+	if err = pruneScopedSurfaces(db); err != nil {
+		db.Close()
+		return nil, nil, err
+	}
 	items, err := listProjects(db, "")
 	if err != nil {
 		db.Close()
@@ -666,6 +670,10 @@ func (r *projectRegistry) unlink(id string, checked ...Workspace) error {
 	}
 	// An A2A token never outlives its Project, and does not hold it back.
 	if _, err = tx.Exec("DELETE FROM a2a_tokens WHERE project=?", id); err != nil {
+		return err
+	}
+	// Nor do the panels of the Project and of its Workspaces.
+	if _, err = tx.Exec("DELETE FROM scoped_surfaces WHERE project=?", id); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM workspaces WHERE project=?", id); err != nil {

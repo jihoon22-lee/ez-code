@@ -273,7 +273,7 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			}
 			return
 		}
-		s.recordUsagePage(scope.Key, items)
+		s.recordUsagePage(scope.Key, items, older)
 		result := obj{"messages": messages, "revision": revision, "epoch": scope.Epoch}
 		if older.Native != "" {
 			sealed, err := scope.sealCursor(aead, older)

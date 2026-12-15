@@ -1,7 +1,9 @@
 package ade
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -79,5 +81,48 @@ func TestFixtureModelCallsReadOnceUnderTestControl(t *testing.T) {
 		if strings.Contains(reply, "tool_calls") {
 			t.Fatalf("%s: a tool was called: %s", name, reply)
 		}
+	}
+}
+
+// The upgrade harness asks the test-control model to call ez_surface once,
+// with the arguments it gives.
+func TestFixtureModelCallsTheSurfaceToolOnceUnderTestControl(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	base, err := demoModel(ctx, new(atomic.Uint64), &modelBarrier{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	panel := `{"scope":"workspace","slot":"checks","kind":"panel","title":"Checks","fallback":"Checked.","blocks":[{"kind":"text","label":"Checks","text":"ok"}]}`
+	asked := func(arguments string) []obj {
+		return []obj{{"role": "user", "content": "[ez-code fixture: surface] " + arguments}}
+	}
+	offered := []obj{{"type": "function", "function": obj{"name": "ez_surface"}}}
+	body, _ := json.Marshal(obj{"stream": true, "tools": offered, "messages": asked(panel)})
+	response, err := http.Post(base+"/chat/completions", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, _ := io.ReadAll(response.Body)
+	quoted, _ := json.Marshal(panel)
+	if call := string(raw); !strings.Contains(call, `"name":"ez_surface"`) || !strings.Contains(call, `"arguments":`+string(quoted)) ||
+		!strings.Contains(call, `"finish_reason":"tool_calls"`) {
+		t.Fatalf("no ez_surface call: %s", call)
+	}
+	answered := append(asked(panel), obj{"role": "assistant", "tool_calls": []any{}}, obj{"role": "tool", "content": "Shown in the Workspace as checks, revision 1."})
+	for name, request := range map[string]struct{ messages, tools []obj }{
+		"after the result":        {answered, offered},
+		"without ez_surface":      {asked(panel), []obj{{"type": "function", "function": obj{"name": "read"}}}},
+		"with no object":          {asked(`["checks"]`), offered},
+		"with arguments not JSON": {asked(`{"slot":`), offered},
+	} {
+		if tool, _, ok := fixtureToolCall(request.messages, request.tools); ok {
+			t.Fatalf("%s: %s was called", name, tool)
+		}
+	}
+	read := []obj{{"type": "function", "function": obj{"name": "read"}}}
+	if tool, arguments, ok := fixtureToolCall([]obj{{"role": "user", "content": "[ez-code fixture: read file] /tmp/w/f.txt"}}, read); !ok || tool != "read" || arguments != `{"path":"/tmp/w/f.txt"}` {
+		t.Fatalf("read marker: %q %q %v", tool, arguments, ok)
 	}
 }

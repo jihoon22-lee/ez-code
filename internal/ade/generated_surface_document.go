@@ -50,12 +50,36 @@ type surfaceDocument struct {
 	Fallback string           `json:"fallback"`
 }
 
+// nativeSurfaceRequest is what the tool sends for one ez_surface call. Scope,
+// Slot and Actions are left out for a session's surface, as releases before
+// v0.9.1 sent it. Where a surface goes comes from the calling session alone:
+// a request that names a Project or a Workspace is not one of these.
 type nativeSurfaceRequest struct {
 	Session   string          `json:"session"`
 	Message   string          `json:"message"`
 	Call      string          `json:"call,omitempty"`
 	Directory string          `json:"directory,omitempty"`
+	Scope     string          `json:"scope,omitempty"`
+	Slot      string          `json:"slot,omitempty"`
+	Actions   []surfaceAction `json:"actions,omitempty"`
 	Document  surfaceDocument `json:"document"`
+}
+
+// nativeSurfaceRemoval is what the tool sends for one ez_surface_remove call.
+type nativeSurfaceRemoval struct {
+	Session   string `json:"session"`
+	Message   string `json:"message"`
+	Call      string `json:"call,omitempty"`
+	Directory string `json:"directory,omitempty"`
+	Scope     string `json:"scope"`
+	Slot      string `json:"slot"`
+}
+
+// surfaceAction is a button of a Workspace's or a Project's surface. Pressed,
+// it queues a prompt for the session that wrote the surface.
+type surfaceAction struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
 }
 
 type surfaceAnswer struct {
@@ -219,7 +243,7 @@ func surfaceEnvelope(id, operation string, payload obj) obj {
 	return obj{"version": "1.0", operation: payload}
 }
 
-func generatedSurfaceMessages(id string, doc surfaceDocument, pending bool) []obj {
+func generatedSurfaceMessages(id string, doc surfaceDocument, pending bool, actions ...surfaceAction) []obj {
 	components := []obj{surfaceLiteral("title", "h2", doc.Title)}
 	children := []string{"title"}
 	var updates []obj
@@ -289,6 +313,12 @@ func generatedSurfaceMessages(id string, doc surfaceDocument, pending bool) []ob
 	if doc.Kind == "form" && !pending {
 		components = append(components, surfaceLiteral("fallback", "caption", doc.Fallback))
 		children = append(children, "fallback")
+	}
+	for i, action := range actions {
+		label, button := "action_label_"+strconv.Itoa(i), "action_"+strconv.Itoa(i)
+		components = append(components, surfaceLiteral(label, "caption", action.Label),
+			obj{"id": button, "component": "Button", "child": label, "action": obj{"event": obj{"name": action.ID}}})
+		children = append(children, button)
 	}
 	root := obj{"id": "root", "component": "Column", "children": children}
 	messages := []obj{

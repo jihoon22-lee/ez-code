@@ -323,6 +323,25 @@ var registrySteps = []storeStep{
 	// v0.9.0: whether the user accepted the repository's own OpenCode config
 	// for a Project (see configTrust).
 	{run: applyProjectConfigTrust},
+
+	// v0.9.1: what agents show in a Workspace's or a Project's panel, one row
+	// per slot (scoped_surface.go); workspace is '' for a Project's. Releases
+	// before v0.9.1 neither know nor read the table, and leave the rows of a
+	// Project or Workspace they unregister: pruneScopedSurfaces removes those
+	// on open.
+	{stmt: `CREATE TABLE IF NOT EXISTS scoped_surfaces(
+		id TEXT PRIMARY KEY,
+		scope TEXT NOT NULL CHECK(scope IN ('workspace','project')),
+		project TEXT NOT NULL, workspace TEXT NOT NULL, slot TEXT NOT NULL,
+		provider TEXT NOT NULL, native TEXT NOT NULL, message TEXT NOT NULL, call_id TEXT NOT NULL, epoch TEXT NOT NULL,
+		revision INTEGER NOT NULL, version TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+		document TEXT NOT NULL, actions TEXT NOT NULL,
+		CHECK((scope='project') = (workspace='')));
+	CREATE UNIQUE INDEX IF NOT EXISTS scoped_surfaces_slot ON scoped_surfaces(project, workspace, slot)`},
+	// v0.9.1: each session's A2A task state and when it entered it (see
+	// a2aMark), stored with the Provider cache. Releases before v0.9.1
+	// neither know nor read it.
+	{stmt: `CREATE TABLE IF NOT EXISTS a2a_task_state(session TEXT PRIMARY KEY, state TEXT NOT NULL, since INTEGER NOT NULL)`},
 	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
 	// It reads the Provider configs, which no step here does.
 }
