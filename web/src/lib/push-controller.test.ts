@@ -296,8 +296,8 @@ describe("turning push on", () => {
       "register /sw.js",
       "ready",
       "getSubscription",
-      "subscribe userVisibleOnly=true key=KEY",
       "GET /api/push",
+      "subscribe userVisibleOnly=true key=KEY",
       "PUT /api/push/devices",
     ]);
     expect(sent("POST")[0].body).toBeUndefined();
@@ -333,8 +333,8 @@ describe("turning push on", () => {
       "getSubscription",
       "unsubscribe https://fcm.googleapis.com/fcm/send/old",
       `DELETE /api/push/devices/${old}`,
-      "subscribe userVisibleOnly=true key=KEY",
       "GET /api/push",
+      "subscribe userVisibleOnly=true key=KEY",
       "PUT /api/push/devices",
     ]);
     expect(stale.unsubscribed).toBe(true);
@@ -372,6 +372,16 @@ describe("turning push on", () => {
     });
     expect(c.getSnapshot()).toMatchObject({ current: id });
     expect(daemon.devices).toMatchObject([{ id, label: "업무 노트북", events: ["attention"] }]);
+  });
+
+  it("makes no subscription when the Daemon's rows cannot be read before it", async () => {
+    const c = controller();
+    await c.load();
+    daemon.fail["GET /api/push"] = json(500, { error: "알림 설정을 읽지 못했습니다." });
+    await expect(c.enable()).resolves.toBe(false);
+    expect(world.log.some((l) => l.startsWith("subscribe"))).toBe(false);
+    expect(world.subscription).toBeNull();
+    expect(sent("PUT")).toEqual([]);
   });
 
   it("keeps a subscription made with the Daemon's key", async () => {
@@ -457,13 +467,13 @@ describe("turning push on", () => {
     await vi.waitFor(() => expect(world.log).toContain("PUT /api/push/devices"));
     const reading = c.load();
     await new Promise((resolve) => setTimeout(resolve, 5));
-    // Only the enable's own read of the rows, before its PUT.
+    // Only the enable's own read of the rows, before it subscribes.
     expect(world.log.filter((l) => l === "GET /api/push")).toHaveLength(1);
     answerPut();
     await Promise.all([enabling, reading]);
     expect(world.log.slice(-6)).toEqual([
-      "subscribe userVisibleOnly=true key=KEY",
       "GET /api/push",
+      "subscribe userVisibleOnly=true key=KEY",
       "PUT /api/push/devices",
       "GET /api/push",
       "getRegistration",

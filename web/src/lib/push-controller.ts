@@ -395,16 +395,16 @@ export class PushController {
           }
           subscription = null;
         }
+        // This tab's list may predate another tab turning push on here and
+        // naming the row: the Daemon's rows decide, so the row this endpoint
+        // already has keeps its name and alerts. Read before subscribing, so a
+        // failed read leaves no new subscription without a row.
+        devices = (await getPush()).devices;
         subscription ??= await registration.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: base64urlDecode(publicKey),
         });
         const id = await deviceId(subscription.endpoint);
-        // This tab's list may predate another tab turning push on here and
-        // naming the row: the Daemon's rows decide, so the row this endpoint
-        // already has keeps its name and alerts. Read outside the try below: a
-        // failed read must not drop a subscription that may have its row.
-        devices = (await getPush()).devices;
         const existing = devices.find((d) => d.id === id);
         let device: PushDevice;
         try {
