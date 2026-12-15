@@ -156,6 +156,19 @@ describe("DiagnosticsView with the recorded sample", () => {
     expect(crashes).toContain("Daemon 상태 잠금 지연 2시간 전");
   });
 
+  it("shows why the supervisor stands by in Korean from its code, and the English sentence when it has none", async () => {
+    const standing = (patch: object) => ({ ...sample, supervisor: { ...sample.supervisor, ...patch } });
+    await load(standing({ standingBy: "another command is running", standingByCode: "another-command", roleCodes: { daemon: "running", gateway: "waiting-for-daemon" }, roles: { daemon: "running", gateway: "waiting for the Daemon" } }));
+    let summary = region(render(BOTH), "상태 요약");
+    expect(summary).toContain("대기 중: 다른 명령이 실행 중이라 기다림");
+    expect(summary).toContain("Gateway Daemon을 기다리는 중");
+    expect(summary).not.toContain("another command is running");
+    // A record an older supervisor wrote has no code: its sentence is shown as written.
+    await load(standing({ standingBy: "another command is running", standingByCode: undefined, roleCodes: undefined }));
+    summary = region(render(BOTH), "상태 요약");
+    expect(summary).toContain("대기 중: another command is running");
+  });
+
   it("shows the export's status and its form with header values write-only", async () => {
     await load();
     await loadSettings();

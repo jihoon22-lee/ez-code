@@ -23,6 +23,7 @@ import {
   sessionCounts,
   storeBackupURL,
   supervisorNote,
+  supervisorReason,
   telemetryChanged,
   telemetryForm,
   telemetryUpdate,
@@ -400,6 +401,21 @@ describe("labels", () => {
     expect(supervisorNote("waiting for the Daemon")).toBe("Daemon을 기다리는 중");
     expect(supervisorNote("did not start: boom")).toBe("did not start: boom");
     expect(supervisorNote(undefined)).toBe("기록 없음");
+  });
+
+  it("read a reason from its code, with the English detail only where the code carries one", () => {
+    expect(supervisorNote("waiting for the Daemon", "waiting-for-daemon")).toBe("Daemon을 기다리는 중");
+    expect(supervisorNote("another command is running", "another-command")).toBe("다른 명령이 실행 중이라 기다림");
+    expect(supervisorNote("did not start: boom", "start-failed")).toBe("시작하지 못함 (did not start: boom)");
+    expect(supervisorNote("running; its work stopped: jobs for 30 s (look 1 of 3)", "work-stopped")).toContain("실행 중이지만 작업이 멈춤 (running;");
+  });
+
+  it("show the English sentence when the code is unknown or absent (an older or newer supervisor)", () => {
+    expect(supervisorReason("a new reason", "brand-new-code")).toBe("a new reason");
+    expect(supervisorReason("another command is running")).toBe("another command is running");
+    expect(supervisorReason("running", undefined)).toBe("실행 중");
+    expect(supervisorReason("x", "toString")).toBe("x");
+    expect(supervisorReason(undefined, "unknown")).toBe("기록 없음");
   });
 });
 

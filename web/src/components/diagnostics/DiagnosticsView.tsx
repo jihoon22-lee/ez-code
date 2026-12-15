@@ -11,6 +11,7 @@ import {
   roleLabel,
   sessionCounts,
   supervisorNote,
+  supervisorReason,
   timeAgo,
   type CountPart,
   type CrashRecord,
@@ -271,14 +272,14 @@ function SupervisorLine({ report, now }: { report: NonNullable<Diagnostics["supe
   return (
     <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-border bg-panel2/40 px-3 py-2 text-[12px]">
       <span className="font-medium text-dim">감독자</span>
-      <span className="text-text">Daemon {supervisorNote(roles.daemon)}</span>
-      <span className="text-text">Gateway {supervisorNote(roles.gateway)}</span>
+      <span className="text-text">Daemon {supervisorNote(roles.daemon, report.roleCodes?.daemon)}</span>
+      <span className="text-text">Gateway {supervisorNote(roles.gateway, report.roleCodes?.gateway)}</span>
       {report.daemonAnswers !== undefined && (
         <span className={report.daemonAnswers ? "text-success" : "text-danger"}>
           Daemon 응답 {report.daemonAnswers ? "정상" : "없음"}
         </span>
       )}
-      {report.standingBy && <span className="text-faint break-words">대기 중: {report.standingBy}</span>}
+      {report.standingBy && <span className="text-faint break-words">대기 중: {supervisorReason(report.standingBy, report.standingByCode)}</span>}
       {report.updated ? (
         <span
           className={cn("ml-auto", stale ? "text-warning" : "text-faint")}
