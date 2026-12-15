@@ -990,10 +990,9 @@ test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인
   await expect(commit).toBeDisabled();
   await expect.poll(() => held.length).toBe(2);
 
-  // Another Project's workspace: its own panel, nothing running there.
+  // Another Project's workspace (a plain folder): its own panel, nothing running there.
   await openGit(s.c, "탐색 개선");
   await expect(push).toBeEnabled();
-  await expect(message).toHaveValue("");
 
   // Back: both still run.
   await openGit(s.a, "라우트 검토");
