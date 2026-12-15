@@ -960,6 +960,8 @@ test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
   test.setTimeout(120000);
   const s = await setup(page);
+  // The commit form shows once something is staged.
+  await s.post(`/api/workspaces/${encodeURIComponent(s.projects[0].workspaces[0].id)}/diff`, { path: "notes.txt", action: "stage" });
   // The push and the commit reach no remote and change nothing: the page
   // holds them until it is told to answer.
   const held: (() => Promise<void>)[] = [];
