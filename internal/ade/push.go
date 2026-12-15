@@ -6,6 +6,8 @@ import (
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -89,6 +91,7 @@ type pushService struct {
 	proxy         func(*http.Request) (*url.URL, error) // the Daemon's proxy environment
 	proxied       *http.Client                          // through that proxy
 	resolve       func(ctx context.Context, host string) ([]netip.Addr, error)
+	roots         *x509.CertPool // nil: the system's; a test's own push service otherwise
 	inbox         chan pushMessage
 	slots         chan struct{}
 	now           func() time.Time
@@ -114,9 +117,9 @@ func openPush(root string, db *sql.DB, note func(level, code string, e diagEvent
 	// Two ways out. Direct: the address a push service's name resolves to is
 	// checked as the connection is made (pushDialControl). Through the proxy
 	// the Daemon's environment selects for the URL (a site whose only way out
-	// is an egress proxy): the proxy resolves the name, so only the host as
-	// written is checked, and the Daemon's own resolution of the name
-	// (resolvesPublic); the proxy's own address is not judged.
+	// is an egress proxy): the Daemon resolves the name itself and asks the
+	// proxy for the address it checked (proxiedAddress, proxiedTo); the
+	// proxy's own address is not judged.
 	p.proxy = http.ProxyFromEnvironment
 	p.resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
@@ -778,11 +781,27 @@ func (p *pushService) attempt(ctx context.Context, key *ecdsa.PrivateKey, contac
 	client := p.client
 	if through, err := p.proxy(req); err == nil && through != nil {
 		host := req.URL.Hostname()
-		loopback := p.allowLoopback && host == "127.0.0.1"
-		if !loopback && (onlyLocalPushHost(host) || !p.resolvesPublic(ctx, host)) {
-			return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
-		}
 		client = p.proxied
+		if loopback := p.allowLoopback && host == "127.0.0.1"; !loopback {
+			if onlyLocalPushHost(host) {
+				return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
+			}
+			addr, verdict := p.proxiedAddress(ctx, host)
+			switch verdict {
+			case pushAddressPrivate:
+				return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
+			case pushAddressUnknown:
+				return pushOutcome{retry: true, problem: "푸시 서비스 주소를 확인하지 못했습니다."}
+			case pushAddressPublic:
+				// The proxy is asked for the address that was checked, so
+				// a second answer for the name cannot send it elsewhere.
+				// The name still goes in Host and, over TLS, in SNI and
+				// the certificate check.
+				var done func()
+				client, done = p.proxiedTo(req, host, addr)
+				defer done()
+			}
+		}
 	}
 	resp, err := client.Do(req)
 	if errors.Is(err, errPushAddress) {
@@ -1004,28 +1023,74 @@ func onlyLocalPushHost(host string) bool {
 		strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")
 }
 
-// pushResolveTimeout bounds the Daemon's own lookup of a name a proxy will
-// resolve again.
+// pushResolveTimeout bounds the Daemon's own lookup of a name a proxy would
+// otherwise resolve.
 const pushResolveTimeout = 2 * time.Second
 
-// resolvesPublic is the address check on the proxied path: the Daemon
-// resolves the name itself, and any answer that is not public refuses the
-// push. A name the Daemon cannot resolve (a network where only the proxy
-// reaches outside names) is left to the proxy.
-func (p *pushService) resolvesPublic(ctx context.Context, host string) bool {
-	if _, err := netip.ParseAddr(host); err == nil {
-		return true // a literal address is judged by onlyLocalPushHost
+// What the Daemon's own lookup says about a name a proxied push goes to.
+const (
+	pushAddressPublic  = iota // every answer is public: the push goes to the returned one
+	pushAddressPrivate        // an answer is not public: refused
+	pushAddressAbsent         // the resolver says the name does not exist here: left to the proxy
+	pushAddressUnknown        // no answer (timeout, server failure): not sent now, tried again
+)
+
+// proxiedAddress is the address check on the proxied path. The Daemon
+// resolves the name itself: any answer that is not public refuses the push,
+// and a public answer is the address the proxy is asked for. Only a
+// definite "no such name" (a network where the proxy alone resolves outside
+// names) leaves the name to the proxy; a lookup that fails any other way
+// sends nothing.
+func (p *pushService) proxiedAddress(ctx context.Context, host string) (netip.Addr, int) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr, pushAddressPublic // a literal address was judged by onlyLocalPushHost
 	}
 	ctx, cancel := context.WithTimeout(ctx, pushResolveTimeout)
 	defer cancel()
 	addrs, err := p.resolve(ctx, host)
 	if err != nil {
-		return true
+		var dns *net.DNSError
+		if errors.As(err, &dns) && dns.IsNotFound && !dns.IsTimeout && !dns.IsTemporary {
+			return netip.Addr{}, pushAddressAbsent
+		}
+		return netip.Addr{}, pushAddressUnknown
+	}
+	if len(addrs) == 0 {
+		return netip.Addr{}, pushAddressUnknown
 	}
 	for _, addr := range addrs {
 		if !publicPushAddress(addr) {
-			return false
+			return netip.Addr{}, pushAddressPrivate
 		}
 	}
-	return true
+	return addrs[0].Unmap(), pushAddressPublic
+}
+
+// proxiedTo points req at addr, the checked address of host, and returns
+// the client that sends it through the proxy: the proxy is asked to connect
+// to addr (CONNECT), while Host, SNI and the certificate check keep the
+// name. A push service address is https; for any other scheme the address
+// also stands in Host, since a proxy reads a plain request's target from
+// there. done closes the client's connections; a push is rare enough that
+// none is kept.
+func (p *pushService) proxiedTo(req *http.Request, host string, addr netip.Addr) (*http.Client, func()) {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return p.proxied, func() {}
+	}
+	if req.URL.Scheme == "https" {
+		req.Host = req.URL.Host
+	}
+	target := addr.String()
+	if port := req.URL.Port(); port != "" {
+		target = net.JoinHostPort(target, port)
+	} else if addr.Is6() {
+		target = "[" + target + "]"
+	}
+	req.URL.Host = target
+	transport := &http.Transport{
+		Proxy:             func(r *http.Request) (*url.URL, error) { return p.proxy(r) },
+		TLSClientConfig:   &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: p.roots},
+		ForceAttemptHTTP2: true, DisableKeepAlives: true,
+	}
+	return &http.Client{Timeout: pushTimeout, CheckRedirect: p.proxied.CheckRedirect, Transport: transport}, transport.CloseIdleConnections
 }

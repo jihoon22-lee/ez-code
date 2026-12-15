@@ -2,7 +2,9 @@ package ade
 
 import (
 	"context"
-	"errors"
+	"crypto/x509"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -148,17 +150,50 @@ func TestPushReplacedSubscriptionKeepsTheDevicesNameAndAlerts(t *testing.T) {
 
 // Where the Daemon's proxy environment selects a proxy for the push service,
 // the push goes through it (a site whose only way out is an egress proxy),
-// after the checks the Daemon can still make without seeing the address the
-// proxy connects to: no literal address that is not public, no name that can
-// only be local.
+// after the Daemon's own checks: no literal address that is not public, no
+// name that can only be local, and no name the Daemon resolves to an address
+// that is not public. The proxy is asked for the address that was checked,
+// with the name in Host. Only a name the Daemon's resolver says does not
+// exist is left to the proxy, and a lookup that fails otherwise sends
+// nothing.
 func TestPushThroughTheProxyTheEnvironmentSelects(t *testing.T) {
 	var mu sync.Mutex
 	var asked []string
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	note := func(line string) {
 		mu.Lock()
-		asked = append(asked, r.Method+" "+r.URL.String())
+		asked = append(asked, line)
 		mu.Unlock()
+	}
+	// The push service behind the proxy: its certificate is for example.com
+	// and not for any address, so a request arrives only when the name went
+	// into SNI and the certificate check.
+	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		note("service " + r.Method + " " + r.URL.Path + " for " + r.Host)
 		w.WriteHeader(201)
+	}))
+	t.Cleanup(service.Close)
+	// The proxy: a plain request is answered here; a CONNECT is tunnelled to
+	// the push service whatever address it names, and the address is noted.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			note(r.Method + " " + r.URL.String() + " for " + r.Host)
+			w.WriteHeader(201)
+			return
+		}
+		note("CONNECT " + r.Host)
+		up, err := net.Dial("tcp", service.Listener.Addr().String())
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		down, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			up.Close()
+			return
+		}
+		_, _ = down.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+		go func() { _, _ = io.Copy(up, down); up.Close() }()
+		go func() { _, _ = io.Copy(down, up); down.Close() }()
 	}))
 	t.Cleanup(proxy.Close)
 	proxied := func() []string {
@@ -173,12 +208,14 @@ func TestPushThroughTheProxyTheEnvironmentSelects(t *testing.T) {
 	private := h.register("private", "completed")
 	local := h.register("local", "completed")
 	rebound := h.register("rebound", "completed")
+	unclear := h.register("unclear", "completed")
 	for id, endpoint := range map[string]string{
-		public:     "http://push.example.com/push/public",
+		public:     "https://example.com/push/public",
 		unresolved: "http://outside.example.net/push/unresolved",
 		private:    "http://10.0.0.5/push/private",
 		local:      "http://localhost/push/local",
 		rebound:    "http://rebound.example.com/push/rebound",
+		unclear:    "http://unclear.example.org/push/unclear",
 	} {
 		if _, err := h.db.Exec(`UPDATE push_devices SET endpoint=? WHERE id=?`, endpoint, id); err != nil {
 			t.Fatal(err)
@@ -187,39 +224,55 @@ func TestPushThroughTheProxyTheEnvironmentSelects(t *testing.T) {
 	proxyURL, _ := url.Parse(proxy.URL)
 	h.p.allowLoopback = false
 	h.p.proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
-	// The Daemon's own resolver: a public answer, a private one, and a name
-	// only the proxy can resolve.
+	h.p.roots = x509.NewCertPool()
+	h.p.roots.AddCert(service.Certificate())
+	// The Daemon's own resolver: a public answer, a private one, a name
+	// only the proxy can resolve, and a lookup that times out.
 	h.p.resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
 		switch host {
-		case "push.example.com":
+		case "example.com":
 			return []netip.Addr{netip.MustParseAddr("142.250.196.106")}, nil
 		case "rebound.example.com":
 			return []netip.Addr{netip.MustParseAddr("142.250.196.106"), netip.MustParseAddr("10.1.2.3")}, nil
 		}
-		return nil, errors.New("no such host")
+		if host == "unclear.example.org" {
+			return nil, &net.DNSError{Err: "i/o timeout", Name: host, IsTimeout: true}
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
+	delays := pushDelays
+	pushDelays = []time.Duration{time.Millisecond}
+	t.Cleanup(func() { pushDelays = delays })
 	h.p.post(turnEndPush(Session{Key: "p~ses_1", Title: "done"}, false))
 	failure := func(id string) (problem string, success int64) {
 		_ = h.db.QueryRow(`SELECT failure, last_success FROM push_devices WHERE id=?`, id).Scan(&problem, &success)
 		return
 	}
-	pushEventually(t, "the five outcomes", func() bool {
+	pushEventually(t, "the six outcomes", func() bool {
 		_, ok := failure(public)
 		_, ok2 := failure(unresolved)
 		a, _ := failure(private)
 		b, _ := failure(local)
 		c, _ := failure(rebound)
-		return ok > 0 && ok2 > 0 && a != "" && b != "" && c != ""
+		d, _ := failure(unclear)
+		return ok > 0 && ok2 > 0 && a != "" && b != "" && c != "" && d != ""
 	})
 	got := proxied()
 	slices.Sort(got)
-	if !slices.Equal(got, []string{"POST http://outside.example.net/push/unresolved", "POST http://push.example.com/push/public"}) {
+	if !slices.Equal(got, []string{
+		"CONNECT 142.250.196.106:443",
+		"POST http://outside.example.net/push/unresolved for outside.example.net",
+		"service POST /push/public for example.com",
+	}) {
 		t.Fatalf("the proxy was asked %v", got)
 	}
 	for _, id := range []string{private, local, rebound} {
 		if problem, _ := failure(id); !strings.Contains(problem, "공개 주소가 아니어서") {
 			t.Errorf("%s: %q", id, problem)
 		}
+	}
+	if problem, _ := failure(unclear); !strings.Contains(problem, "확인하지 못했습니다") {
+		t.Errorf("a lookup without an answer: %q", problem)
 	}
 	if got := h.mock.received(""); len(got) != 0 {
 		t.Fatalf("the push service was reached around the proxy: %d", len(got))
