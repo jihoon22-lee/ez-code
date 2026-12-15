@@ -103,7 +103,7 @@
     "reference.updated", "session.archived", "session.compaction.delta", "session.forked",
     "session.idle", "session.inbox.cancelled", "session.inbox.delivered",
     "session.inbox.delivery.changed", "session.inbox.enqueued", "session.instructions.updated",
-    "session.metadata.updated", "session.moved", "session.permissions", "session.reasoning.ended",
+    "session.metadata.updated", "session.moved", "session.reasoning.ended",
     "session.revert.cleared", "session.revert.committed", "session.revert.staged", "session.shell.ended",
     "session.shell.started", "session.skill.activated", "session.synthetic", "session.text.ended",
     "session.tool.durable", "session.tool.input.delta", "session.tool.input.ended", "session.unarchived",
