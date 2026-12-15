@@ -364,6 +364,10 @@ func (p *pushService) putDevice(w http.ResponseWriter, r *http.Request) {
 		} `json:"keys"`
 		Label  string   `json:"label"`
 		Events []string `json:"events"`
+		// The endpoint of the subscription this one replaced
+		// (pushsubscriptionchange): its row's name and alerts carry over,
+		// and that row goes.
+		Replaces string `json:"replaces"`
 	}
 	if !input(w, r, &in) {
 		return
@@ -398,20 +402,47 @@ func (p *pushService) putDevice(w http.ResponseWriter, r *http.Request) {
 	p.saving.Lock()
 	defer p.saving.Unlock()
 	id := pushDeviceID(in.Endpoint)
-	var count int
-	var exists bool
-	if err := p.db.QueryRowContext(r.Context(), `SELECT count(*), coalesce(sum(id = ?), 0) > 0 FROM push_devices`, id).Scan(&count, &exists); err != nil {
+	saved := strings.Join(events, ",")
+	tx, err := p.db.BeginTx(r.Context(), nil)
+	if err != nil {
 		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
 		return
 	}
-	if !exists && count >= pushMaxDevices {
+	defer tx.Rollback()
+	replaced := ""
+	if in.Replaces != "" {
+		replaced = pushDeviceID(in.Replaces)
+		err := tx.QueryRowContext(r.Context(), `SELECT label, events FROM push_devices WHERE id=? AND endpoint=?`, replaced, in.Replaces).Scan(&label, &saved)
+		if errors.Is(err, sql.ErrNoRows) {
+			// Turned off here or removed elsewhere: never registered again by itself.
+			http.Error(w, "바뀐 구독이 이어받을 알림 기기가 없습니다.", 404)
+			return
+		}
+		if err != nil {
+			http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
+			return
+		}
+	}
+	var count int
+	var exists bool
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*), coalesce(sum(id = ?), 0) > 0 FROM push_devices`, id).Scan(&count, &exists); err != nil {
+		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
+		return
+	}
+	if !exists && replaced == "" && count >= pushMaxDevices {
 		http.Error(w, fmt.Sprintf("알림 기기는 %d개까지 등록할 수 있습니다.", pushMaxDevices), 409)
 		return
 	}
-	_, err = p.db.ExecContext(r.Context(), `INSERT INTO push_devices(id, endpoint, p256dh, auth, label, events, created)
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO push_devices(id, endpoint, p256dh, auth, label, events, created)
 		VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth,
 		label=excluded.label, events=excluded.events, last_failure=0, failure_status=0, failure=''`,
-		id, in.Endpoint, b64.EncodeToString(public), b64.EncodeToString(auth), label, strings.Join(events, ","), p.now().UnixMilli())
+		id, in.Endpoint, b64.EncodeToString(public), b64.EncodeToString(auth), label, saved, p.now().UnixMilli())
+	if err == nil && replaced != "" && replaced != id {
+		_, err = tx.ExecContext(r.Context(), `DELETE FROM push_devices WHERE id=?`, replaced)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
 		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
 		return

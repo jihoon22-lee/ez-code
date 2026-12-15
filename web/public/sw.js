@@ -28,10 +28,51 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(message.title, options));
 });
 
+// The push service replaced this browser's subscription (Firefox does when
+// one expires). The Daemon's row is for the old endpoint: hand it the new
+// subscription with the old endpoint, so the row keeps its name and alerts.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(resubscribe(event.oldSubscription || null, event.newSubscription || null).catch(() => {}));
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(openSession(event.notification.data || {}));
 });
+
+/**
+ * Without the old subscription the row cannot be named, and nothing is
+ * registered by itself: the settings then show push off, as before. A
+ * refusal (the row was removed meanwhile, or a Daemon that does not know
+ * `replaces`) leaves the same.
+ */
+async function resubscribe(old, given) {
+  if (!old || typeof old.endpoint !== "string" || !old.endpoint) return;
+  const manager = self.registration.pushManager;
+  let next = given || (await manager.getSubscription());
+  if (!next) {
+    const key = (old.options && old.options.applicationServerKey) || (await daemonKey());
+    if (!key) return;
+    next = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  }
+  if (next.endpoint === old.endpoint) return;
+  await self.fetch("/api/push/devices", {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...next.toJSON(), replaces: old.endpoint }),
+  });
+}
+
+/** The Daemon's public key (raw bytes), or null. */
+async function daemonKey() {
+  const response = await self.fetch("/api/push", { method: "GET", credentials: "same-origin" });
+  if (!response.ok) return null;
+  const { publicKey } = await response.json();
+  if (typeof publicKey !== "string" || !publicKey) return null;
+  const binary = atob(publicKey.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, ""));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer;
+}
 
 /** The Daemon's payload ({v, kind, title, body, tag, session, url}), or null when there is none to read. */
 function readPayload(data) {

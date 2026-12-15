@@ -2,6 +2,7 @@ package ade
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +102,40 @@ func TestPushDoesNotConnectToAnAddressThatIsNotPublic(t *testing.T) {
 	}
 	if codes := h.codes(); len(codes) != 2 || codes[0] != "error push.send" || codes[1] != "error push.send" {
 		t.Fatalf("diagnostics %v", codes)
+	}
+}
+
+// A browser that replaced its subscription (pushsubscriptionchange) names
+// the old endpoint: the new one takes over that row's name and alerts, and
+// the old row goes, in one change.
+func TestPushReplacedSubscriptionKeepsTheDevicesNameAndAlerts(t *testing.T) {
+	h := newPushHarness(t)
+	h.call("POST", "/api/push/key", nil, 200, nil)
+	oldEndpoint, p256dh, auth := h.mock.device("old")
+	h.call("PUT", "/api/push/devices", obj{"endpoint": oldEndpoint, "keys": obj{"p256dh": p256dh, "auth": auth}, "label": "업무 노트북", "events": []string{"attention"}}, 200, nil)
+	other := h.register("other", "completed")
+	newEndpoint, p256dh2, auth2 := h.mock.device("new")
+	var replaced obj
+	h.call("PUT", "/api/push/devices", obj{"endpoint": newEndpoint, "expirationTime": nil, "keys": obj{"p256dh": p256dh2, "auth": auth2}, "replaces": oldEndpoint}, 200, &replaced)
+	if replaced["id"] != pushDeviceID(newEndpoint) || replaced["label"] != "업무 노트북" || len(replaced["events"].([]any)) != 1 || replaced["events"].([]any)[0] != "attention" {
+		t.Fatalf("replaced row %v", replaced)
+	}
+	var ids []string
+	for _, d := range h.view().Devices {
+		ids = append(ids, str(d["id"]))
+	}
+	if len(ids) != 2 || !slices.Contains(ids, other) || !slices.Contains(ids, pushDeviceID(newEndpoint)) {
+		t.Fatalf("devices after the replacement %v", ids)
+	}
+	// The new subscription gets the row's pushes.
+	h.p.post(attentionPush(inboxEntry{AttentionRequest: AttentionRequest{ID: "per_1", Kind: "permission"}, Session: "p~s", Provider: "p"}, "t"))
+	pushEventually(t, "the push to the new subscription", func() bool { return len(h.mock.received("new")) == 1 })
+
+	// The old row is gone (turned off, or removed on another device): the
+	// new subscription is not registered by itself.
+	gone, p256dh3, auth3 := h.mock.device("newer")
+	h.call("PUT", "/api/push/devices", obj{"endpoint": gone, "keys": obj{"p256dh": p256dh3, "auth": auth3}, "replaces": oldEndpoint}, 404, nil)
+	if n := len(h.view().Devices); n != 2 {
+		t.Fatalf("a replacement of a missing row registered a device: %d", n)
 	}
 }
