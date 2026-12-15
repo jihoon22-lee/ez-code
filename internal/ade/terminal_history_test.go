@@ -406,8 +406,11 @@ func TestTerminalHistoryIsReleasedWithItsEntry(t *testing.T) {
 		print(process, 2<<10)
 		settleFakeTerminal(t, s, view, process)
 	}
-	if got := allocated(); got != terminalEndedLimit {
-		t.Fatalf("%d segments allocated for %d ended terminals kept", got, terminalEndedLimit)
+	// A terminal is reaped before the registry trims the ended ones.
+	for deadline := time.Now().Add(2 * time.Second); allocated() != terminalEndedLimit; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d segments allocated for %d ended terminals kept", allocated(), terminalEndedLimit)
+		}
 	}
 
 	// Their workspace leaving takes the rest.
