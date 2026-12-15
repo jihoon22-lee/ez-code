@@ -14,6 +14,7 @@
 // - One operation at a time, across this browser's tabs as well: a read never
 //   runs between a subscribe and the PUT that gives it its row, where it
 //   would take the new subscription for a stale one.
+import { rememberPushEndpoint } from "./push-endpoint-store";
 import { ApiError } from "./api";
 import {
   ALL_PUSH_EVENTS,
@@ -321,12 +322,14 @@ export class PushController {
       const id = await deviceId(subscription.endpoint);
       if (settings.devices.some((d) => d.id === id)) {
         current = id;
+        await rememberPushEndpoint(subscription.endpoint);
         const key = subscribedKey(subscription);
         staleKey = settings.publicKey === "" || (key !== null && key !== plainKey(settings.publicKey));
       } else {
         // No row on the Daemon: push is off here. Never registered again by itself.
         await subscription.unsubscribe().catch(() => false);
         notice = SUBSCRIPTION_LOST;
+        await rememberPushEndpoint(null);
       }
     }
     this.set({ unavailable: null, loaded: true, loadError: "", ...settings, current, staleKey, ...(notice ? { notice } : {}) });
@@ -419,6 +422,7 @@ export class PushController {
           await subscription.unsubscribe().catch(() => false);
           throw err;
         }
+        await rememberPushEndpoint(subscription.endpoint);
         this.set({
           publicKey,
           devices: upsert(devices, device),
@@ -438,6 +442,7 @@ export class PushController {
       const subscription = await this.subscription().catch(() => null);
       // The row is gone: whatever the browser answers, no push comes here any more.
       await subscription?.unsubscribe().catch(() => false);
+      await rememberPushEndpoint(null);
       this.set({
         devices: this.snapshot.devices.filter((d) => d.id !== id),
         current: "",

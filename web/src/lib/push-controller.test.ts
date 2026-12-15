@@ -2,6 +2,7 @@
 // PushManager, permission) and a fake Daemon behind the real API wrapper:
 // one log of both shows the order of every call.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PUSH_ENDPOINT_CACHE, PUSH_ENDPOINT_KEY } from "./push-endpoint-store";
 import { base64urlDecode, base64urlEncode, deviceId, type PushDevice, type PushUnavailable } from "./push";
 import {
   PushController,
@@ -698,5 +699,39 @@ describe("the VAPID contact", () => {
     daemon.fail["PUT /api/push/settings"] = json(400, { error: "연락처는 mailto: 또는 https: 주소여야 합니다." });
     await expect(c.saveContact("me@example.com")).resolves.toBe(false);
     expect(c.getSnapshot()).toMatchObject({ contact: "mailto:me@example.com", error: "연락처는 mailto: 또는 https: 주소여야 합니다." });
+  });
+});
+
+describe("the endpoint kept for the service worker", () => {
+  let kept: Map<string, string>;
+  beforeEach(() => {
+    kept = new Map();
+    vi.stubGlobal("caches", {
+      open: async (name: string) => {
+        expect(name).toBe(PUSH_ENDPOINT_CACHE);
+        return {
+          put: async (key: string, response: Response) => void kept.set(key, await response.text()),
+          delete: async (key: string) => kept.delete(key),
+        };
+      },
+    });
+  });
+
+  it("is stored when push is turned on and removed when it is turned off", async () => {
+    const c = controller();
+    await expect(c.enable()).resolves.toBe(true);
+    expect(kept.get(PUSH_ENDPOINT_KEY)).toBe("https://fcm.googleapis.com/fcm/send/first");
+    await expect(c.disable()).resolves.toBe(true);
+    expect(kept.has(PUSH_ENDPOINT_KEY)).toBe(false);
+  });
+
+  it("is stored when the settings find this browser's row, and removed when they drop a subscription without one", async () => {
+    await subscribed("https://fcm.googleapis.com/fcm/send/mine", KEY, true);
+    daemon.publicKey = KEY;
+    await controller().load();
+    expect(kept.get(PUSH_ENDPOINT_KEY)).toBe("https://fcm.googleapis.com/fcm/send/mine");
+    daemon.devices = [];
+    await controller().load();
+    expect(kept.has(PUSH_ENDPOINT_KEY)).toBe(false);
   });
 });
