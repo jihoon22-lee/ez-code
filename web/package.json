@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "lint": "eslint --max-warnings 14 .",
+    "lint": "eslint --max-warnings 0 .",
     "e2e": "playwright test"
   },
   "dependencies": {

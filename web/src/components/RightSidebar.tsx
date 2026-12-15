@@ -77,6 +77,8 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   const tabRowRef = useRef<HTMLDivElement>(null);
   const [compactTabs, setCompactTabs] = useState(false);
   const labelWidthRef = useRef(0);
+  // The unsaved mark widens a tab label: measured again when it comes or goes.
+  const hasUnsaved = unsaved.length > 0;
   useLayoutEffect(() => {
     const el = tabRowRef.current;
     if (!el || mobile) {
@@ -97,7 +99,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mobile, tabs.length, unsaved.length > 0]);
+  }, [mobile, tabs.length, hasUnsaved]);
 
   return (
     <div className={cn("flex flex-col h-full bg-panel min-w-0", !mobile && "border-l border-border")}>

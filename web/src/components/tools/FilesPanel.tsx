@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeft,
@@ -152,7 +152,9 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
 
   useEffect(() => {
     if (workspaceId) void loadDir("");
-    return () => { fileRequest.current++; };
+    // A counter, not a node: a file still loading for this workspace is dropped.
+    const requests = fileRequest;
+    return () => { requests.current++; };
   }, [workspaceId, loadDir]);
 
   // Real-time fsnotify refresh for workspace file tree
@@ -247,9 +249,10 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
   }), [workspaceId]);
 
   // Reload a clean restored selection once (a dirty one was restored above).
-  useEffect(() => {
+  const reloadRestored = useEffectEvent(() => {
     if (!restored.dirty && restored.entry?.path) void openFile(restored.entry.path, undefined, true);
-  }, []);
+  });
+  useEffect(() => reloadRestored(), []);
 
   // Handle jump-to-file requests from chat/cards
   useEffect(() => {
@@ -287,6 +290,8 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
     };
   }, [query, searchMode, workspaceId]);
 
+  // The line to show once the editor is up; a later jump has its own effect below.
+  const mountedLine = useEffectEvent(() => targetLine);
   // Mount lazy CodeMirror 6 ONCE per opened file; reconfigure editable & theme via Compartments (zero destructive remounts!)
   useEffect(() => {
     if (!file || file.binary || !cmHostRef.current) return;
@@ -415,8 +420,9 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
       };
 
       // Scroll and highlight target line when jumping from search!
-      if (targetLine && targetLine > 0 && targetLine <= view.state.doc.lines) {
-        cmApiRef.current.scrollToLine(targetLine);
+      const line = mountedLine();
+      if (line && line > 0 && line <= view.state.doc.lines) {
+        cmApiRef.current.scrollToLine(line);
       }
     }
 
