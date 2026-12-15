@@ -1,9 +1,13 @@
 package ade
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -137,5 +141,78 @@ func TestPushReplacedSubscriptionKeepsTheDevicesNameAndAlerts(t *testing.T) {
 	h.call("PUT", "/api/push/devices", obj{"endpoint": gone, "keys": obj{"p256dh": p256dh3, "auth": auth3}, "replaces": oldEndpoint}, 404, nil)
 	if n := len(h.view().Devices); n != 2 {
 		t.Fatalf("a replacement of a missing row registered a device: %d", n)
+	}
+}
+
+// Where the Daemon's proxy environment selects a proxy for the push service,
+// the push goes through it (a site whose only way out is an egress proxy),
+// after the checks the Daemon can still make without seeing the address the
+// proxy connects to: no literal address that is not public, no name that can
+// only be local.
+func TestPushThroughTheProxyTheEnvironmentSelects(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.Method+" "+r.URL.String())
+		mu.Unlock()
+		w.WriteHeader(201)
+	}))
+	t.Cleanup(proxy.Close)
+	proxied := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(asked)
+	}
+	h := newPushHarness(t)
+	h.call("POST", "/api/push/key", nil, 200, nil)
+	public := h.register("public", "completed")
+	private := h.register("private", "completed")
+	local := h.register("local", "completed")
+	for id, endpoint := range map[string]string{
+		public:  "http://push.example.com/push/public",
+		private: "http://10.0.0.5/push/private",
+		local:   "http://localhost/push/local",
+	} {
+		if _, err := h.db.Exec(`UPDATE push_devices SET endpoint=? WHERE id=?`, endpoint, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proxyURL, _ := url.Parse(proxy.URL)
+	h.p.allowLoopback = false
+	h.p.proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
+	h.p.post(turnEndPush(Session{Key: "p~ses_1", Title: "done"}, false))
+	failure := func(id string) (problem string, success int64) {
+		_ = h.db.QueryRow(`SELECT failure, last_success FROM push_devices WHERE id=?`, id).Scan(&problem, &success)
+		return
+	}
+	pushEventually(t, "the three outcomes", func() bool {
+		_, ok := failure(public)
+		a, _ := failure(private)
+		b, _ := failure(local)
+		return ok > 0 && a != "" && b != ""
+	})
+	if got := proxied(); len(got) != 1 || got[0] != "POST http://push.example.com/push/public" {
+		t.Fatalf("the proxy was asked %v", got)
+	}
+	for _, id := range []string{private, local} {
+		if problem, _ := failure(id); !strings.Contains(problem, "공개 주소가 아니어서") {
+			t.Errorf("%s: %q", id, problem)
+		}
+	}
+	if got := h.mock.received(""); len(got) != 0 {
+		t.Fatalf("the push service was reached around the proxy: %d", len(got))
+	}
+}
+
+func TestPushHostsThatCanOnlyBeLocal(t *testing.T) {
+	for host, local := range map[string]bool{
+		"push.example.com": false, "fcm.googleapis.com": false, "142.250.196.106": false,
+		"localhost": true, "LOCALHOST": true, "push.localhost": true, "printer.local": true, "metadata.google.internal": true,
+		"intranet": true, "10.0.0.5": true, "127.0.0.1": true, "::1": true, "169.254.169.254": true, "": true,
+	} {
+		if got := onlyLocalPushHost(host); got != local {
+			t.Errorf("%q: %v, want %v", host, got, local)
+		}
 	}
 }

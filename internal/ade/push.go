@@ -85,7 +85,9 @@ type pushService struct {
 	db            *sql.DB
 	note          func(level, code string, e diagEvent)
 	client        *http.Client
-	allowLoopback bool // isolated test-model instances only
+	allowLoopback bool                                  // isolated test-model instances only
+	proxy         func(*http.Request) (*url.URL, error) // the Daemon's proxy environment
+	proxied       *http.Client                          // through that proxy
 	inbox         chan pushMessage
 	slots         chan struct{}
 	now           func() time.Time
@@ -108,13 +110,26 @@ func openPush(root string, db *sql.DB, note func(level, code string, e diagEvent
 		root: root, db: db, note: note, allowLoopback: allowLoopback,
 		inbox: make(chan pushMessage, 64), slots: make(chan struct{}, pushParallel), now: time.Now,
 	}
-	// No proxy: through one, the proxy would resolve the push service's name
-	// and the address check below would judge the proxy instead.
+	// Two ways out. Direct: the address a push service's name resolves to is
+	// checked as the connection is made (pushDialControl). Through the proxy
+	// the Daemon's environment selects for the URL (a site whose only way out
+	// is an egress proxy): the proxy resolves the name, so only the host as
+	// written is checked (attempt), and the proxy's own address is not judged.
+	p.proxy = http.ProxyFromEnvironment
 	dialer := &net.Dialer{Timeout: pushTimeout, Control: p.pushDialControl}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	p.client = &http.Client{
 		Timeout:       pushTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		CheckRedirect: noRedirect,
 		Transport:     &http.Transport{Proxy: nil, DialContext: dialer.DialContext, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute},
+	}
+	p.proxied = &http.Client{
+		Timeout:       pushTimeout,
+		CheckRedirect: noRedirect,
+		Transport: &http.Transport{
+			Proxy:             func(r *http.Request) (*url.URL, error) { return p.proxy(r) },
+			ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute,
+		},
 	}
 	_, _ = db.Exec(`DELETE FROM push_sent WHERE at < ?`, time.Now().Add(-pushMarkerDays*24*time.Hour).UnixMilli())
 	raw, err := os.ReadFile(filepath.Join(root, pushFile))
@@ -755,7 +770,16 @@ func (p *pushService) attempt(ctx context.Context, key *ecdsa.PrivateKey, contac
 	// A newer message with the same topic replaces an undelivered one.
 	req.Header.Set("Topic", b64.EncodeToString(topic[:24]))
 	req.Header.Set("Authorization", authorization)
-	resp, err := p.client.Do(req)
+	client := p.client
+	if through, err := p.proxy(req); err == nil && through != nil {
+		host := req.URL.Hostname()
+		loopback := p.allowLoopback && host == "127.0.0.1"
+		if !loopback && onlyLocalPushHost(host) {
+			return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
+		}
+		client = p.proxied
+	}
+	resp, err := client.Do(req)
 	if errors.Is(err, errPushAddress) {
 		return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
 	}
@@ -960,4 +984,17 @@ func publicPushAddress(ip netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+// onlyLocalPushHost reports whether a push service host, as written, can only
+// be this host or a local network: a literal address that is not public, or a
+// name that cannot be on the public internet. It is the check left when a
+// proxy resolves the name and the Daemon never sees the address.
+func onlyLocalPushHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return !publicPushAddress(ip)
+	}
+	return host == "" || !strings.Contains(host, ".") || host == "localhost" ||
+		strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")
 }
