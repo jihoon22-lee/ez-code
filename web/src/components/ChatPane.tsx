@@ -55,7 +55,7 @@ import {
 } from "../lib/conversation-actions";
 import {
   applyHistoryHead,
-  buildDisplayMessages,
+  createDisplayBuilder,
   createGapLatch,
   EMPTY_OVERLAY,
   mergeOlderPage,
@@ -446,7 +446,7 @@ export function ChatPane({
     void fetchSurfaces();
     void fetchPlan();
     void fetchCheckpoints();
-  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints]);
+  }, [session.key, requestHistory, fetchSurfaces, fetchPlan, fetchCheckpoints, transcriptFollow]);
 
   // Run boundaries: a new run opens a new turn for its first live message; on
   // running -> idle the overlay stays until canonical history covers it.
@@ -627,10 +627,13 @@ export function ChatPane({
     reconcileSessionPending(session.key, messages, afterRun);
   }, [session.key, messages]);
 
-  // Merge canonical history, the live overlay and prompts sent from here
+  // Merge canonical history, the live overlay and prompts sent from here.
+  // The builder keeps what depends on history alone, so a batch of streamed
+  // text does not cost the length of the conversation.
+  const [buildDisplay] = useState(() => createDisplayBuilder());
   const displayMessages = useMemo(
-    () => buildDisplayMessages(messages, overlay, pendingPrompts.pending, pendingPrompts.aliases),
-    [messages, overlay, pendingPrompts],
+    () => buildDisplay(messages, overlay, pendingPrompts.pending, pendingPrompts.aliases),
+    [buildDisplay, messages, overlay, pendingPrompts],
   );
 
   // Auto-follow bottom during streaming when user hasn't scrolled up
@@ -1093,7 +1096,7 @@ export function ChatPane({
     retryPrompt(key, { session: target, epoch: p.epoch, generation: gen }, runningRef.current).catch((err) => {
       toast("전송 실패", "error", err instanceof ApiError ? err.message : undefined);
     });
-  }, []);
+  }, [transcriptFollow]);
   const handlePendingDiscard = useCallback((key: string) => {
     discardPending(promptTargetRef.current.session.key, key);
   }, []);

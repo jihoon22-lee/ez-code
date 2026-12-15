@@ -247,9 +247,13 @@ export function receiptOutcome(body: unknown): {
  * Resolves pending prompts that reached canonical history. Returns the
  * prompts still pending and [messageId, renderKey] aliases for resolved ones.
  */
-export function reconcilePending<T extends PendingPrompt>(pending: readonly T[], canonical: Message[]) {
+export function reconcilePending<T extends PendingPrompt>(
+  pending: readonly T[],
+  canonical: Message[],
+  canonicalUsers?: readonly Message[],
+) {
   if (pending.length === 0) return { remaining: pending, aliases: [] as [string, string][] };
-  const users = canonical.filter((m) => m.role === "user");
+  const users = canonicalUsers ?? canonical.filter((m) => m.role === "user");
   const userIds = new Set(users.map((m) => m.id));
   const reserved = new Set(pending.map((p) => p.messageId).filter((id): id is string => Boolean(id)));
   const claimed = new Set<string>();
@@ -376,12 +380,63 @@ export function buildDisplayMessages(
   pending: readonly PendingPrompt[],
   aliases: ReadonlyMap<string, string>,
 ): Message[] {
-  // Reconcile here too, so a render that sees new history before the store
-  // has resolved the prompt neither duplicates nor re-keys it.
-  const { remaining, aliases: fresh } = reconcilePending(pending, canonical);
-  const resolved = new Map(aliases);
-  for (const [id, key] of fresh) resolved.set(id, key);
-  const canonicalIds = new Set(canonical.map((m) => m.id));
+  return createDisplayBuilder()(canonical, overlay, pending, aliases);
+}
+
+/**
+ * `buildDisplayMessages` for one transcript, called again for every batch
+ * of streamed text. While history stays the same list, which is the case
+ * during a run, what depends only on it (its IDs and user messages, and the
+ * history with the prompts' render keys) is kept from the call before, and a
+ * batch costs a copy of that list plus the messages the live overlay touches.
+ * The result equals `buildDisplayMessages`'s, message for message.
+ */
+export function createDisplayBuilder() {
+  let history: Message[] | null = null;
+  // Every position of an ID: history should not repeat one, but if it did,
+  // each copy is shown live as the plain map would show it.
+  let index = new Map<string, number[]>();
+  let users: Message[] = [];
+  let keyed: { aliases: ReadonlyMap<string, string>; fresh: string; list: Message[] } | null = null;
+  return function build(
+    canonical: Message[],
+    overlay: LiveOverlay,
+    pending: readonly PendingPrompt[],
+    aliases: ReadonlyMap<string, string>,
+  ): Message[] {
+    if (canonical !== history) {
+      history = canonical;
+      index = new Map();
+      canonical.forEach((m, i) => {
+        const at = index.get(m.id);
+        if (at) at.push(i);
+        else index.set(m.id, [i]);
+      });
+      users = canonical.filter((m) => m.role === "user");
+      keyed = null;
+    }
+    // Reconcile here too, so a render that sees new history before the store
+    // has resolved the prompt neither duplicates nor re-keys it.
+    const { remaining, aliases: fresh } = reconcilePending(pending, canonical, users);
+    const freshKey = fresh.map(([id, key]) => `${id}\u0000${key}`).join("\u0001");
+    if (!keyed || keyed.aliases !== aliases || keyed.fresh !== freshKey) {
+      const resolved = new Map(aliases);
+      for (const [id, key] of fresh) resolved.set(id, key);
+      keyed = {
+        aliases,
+        fresh: freshKey,
+        list: canonical.map((m) => {
+          const key = resolved.get(m.id);
+          return key && m.clientKey !== key ? { ...m, clientKey: key } : m;
+        }),
+      };
+    }
+    return withOverlay(keyed.list, index, overlay, remaining);
+  };
+}
+
+/** History (with render keys) + live overlay + unresolved prompts → display list. */
+function withOverlay(base: Message[], index: ReadonlyMap<string, readonly number[]>, overlay: LiveOverlay, remaining: readonly PendingPrompt[]): Message[] {
   const toolsByMessage = new Map<string, LiveToolUpdate[]>();
   const orphanTools: (LiveToolUpdate & { seq: number })[] = [];
   for (const t of Object.values(overlay.tools)) {
@@ -395,22 +450,25 @@ export function buildDisplayMessages(
     else toolsByMessage.set(target, [t]);
   }
 
-  const list = canonical.map((m) => {
-    const key = resolved.get(m.id);
-    const base = key && m.clientKey !== key ? { ...m, clientKey: key } : m;
-    const live = overlay.messages[m.id];
-    const tools = toolsByMessage.get(m.id) ?? [];
-    return live || tools.length > 0 || overlay.reasoning?.id === m.id ? withLive(base, live, overlay, tools) : base;
-  });
+  // Only the messages the overlay touches differ from history.
+  const list = base.slice();
+  const touched = new Set<string>([...Object.keys(overlay.messages), ...toolsByMessage.keys()]);
+  if (overlay.reasoning) touched.add(overlay.reasoning.id);
+  for (const id of touched) {
+    const live = overlay.messages[id];
+    const tools = toolsByMessage.get(id) ?? [];
+    if (!live && tools.length === 0 && overlay.reasoning?.id !== id) continue;
+    for (const at of index.get(id) ?? []) list[at] = withLive(base[at], live, overlay, tools);
+  }
 
   const tail: { seq: number; message: Message; run: number }[] = [];
   for (const [id, live] of Object.entries(overlay.messages)) {
-    if (canonicalIds.has(id)) continue;
+    if (index.has(id)) continue;
     const message = withLive({ id, role: "assistant", text: "" }, live, overlay, toolsByMessage.get(id) ?? []);
     tail.push({ seq: live.seq, message, run: live.run });
   }
   for (const [id, tools] of toolsByMessage) {
-    if (canonicalIds.has(id) || overlay.messages[id]) continue;
+    if (index.has(id) || overlay.messages[id]) continue;
     const message = withLive({ id, role: "assistant", text: "" }, undefined, overlay, tools);
     tail.push({ seq: Math.min(...tools.map((t) => (t as { seq?: number }).seq ?? 0)), message, run: 0 });
   }
