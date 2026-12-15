@@ -112,6 +112,38 @@ export function CommandPalette() {
     }
   }, [open]);
 
+  // Search results that arrive while a row is pressed wait for the release:
+  // drawn in between, they move the rows, so the press and the release land
+  // on different rows and the click is lost (or opens the row that moved in).
+  const pressing = useRef(false);
+  const heldResults = useRef<(() => void)[]>([]);
+  const showResults = (apply: () => void) => {
+    if (pressing.current) heldResults.current.push(apply);
+    else apply();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const release = () => {
+      if (!pressing.current) return;
+      pressing.current = false;
+      // After the click that ends this press, which is dispatched right after pointerup.
+      window.setTimeout(() => {
+        if (pressing.current) return;
+        const held = heldResults.current;
+        heldResults.current = [];
+        for (const apply of held) apply();
+      }, 0);
+    };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      pressing.current = false;
+      heldResults.current = [];
+    };
+  }, [open]);
+
   // Debounced server File Quick-Open + Global Conversation Search when typing >= 2 chars
   useEffect(() => {
     const q = query.trim();
@@ -130,15 +162,20 @@ export function CommandPalette() {
         )
           .then((res) => {
             if (controller.signal.aborted) return;
-            setFileHits((res.matches ?? []).map((m) => ({ path: m.path })));
+            showResults(() => {
+              if (!controller.signal.aborted) setFileHits((res.matches ?? []).map((m) => ({ path: m.path })));
+            });
           })
           .catch(() => { /* ignore aborted or unavailable */ });
       }
       void api<GlobalSearchResp>(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
         .then((res) => {
           if (controller.signal.aborted) return;
-          setCoverage(res.messageCoverage);
-          setMessageHits((res.messages ?? []).slice(0, 8));
+          showResults(() => {
+            if (controller.signal.aborted) return;
+            setCoverage(res.messageCoverage);
+            setMessageHits((res.messages ?? []).slice(0, 8));
+          });
         })
         .catch(() => { /* ignore */ });
     }, 180);
@@ -212,7 +249,12 @@ export function CommandPalette() {
                 대화 색인 {coverage.complete}/{coverage.sessions}세션 · 메시지당 처음 {coverage.characters.toLocaleString()}자
               </p>
             )}
-            <Command.List className="max-h-[60dvh] overflow-y-auto p-1.5">
+            <Command.List
+              className="max-h-[60dvh] overflow-y-auto p-1.5"
+              onPointerDown={(e) => {
+                if (e.button === 0) pressing.current = true;
+              }}
+            >
               <Command.Empty className="py-8 text-center text-[12.5px] text-faint">
                 일치하는 항목이 없습니다.
               </Command.Empty>
