@@ -297,6 +297,7 @@ describe("turning push on", () => {
       "ready",
       "getSubscription",
       "subscribe userVisibleOnly=true key=KEY",
+      "GET /api/push",
       "PUT /api/push/devices",
     ]);
     expect(sent("POST")[0].body).toBeUndefined();
@@ -333,6 +334,7 @@ describe("turning push on", () => {
       "unsubscribe https://fcm.googleapis.com/fcm/send/old",
       `DELETE /api/push/devices/${old}`,
       "subscribe userVisibleOnly=true key=KEY",
+      "GET /api/push",
       "PUT /api/push/devices",
     ]);
     expect(stale.unsubscribed).toBe(true);
@@ -350,6 +352,26 @@ describe("turning push on", () => {
     await expect(c.enable()).resolves.toBe(true);
     expect(world.log).toContain("unsubscribe https://fcm.googleapis.com/fcm/send/unknown");
     expect(sent("PUT")[0].body).toMatchObject({ endpoint: "https://fcm.googleapis.com/fcm/send/first" });
+  });
+
+  it("keeps the name and alerts another tab gave this browser's row when a tab opened before turns push on again", async () => {
+    // This tab read the settings while push was off here.
+    const c = controller();
+    await c.load();
+    expect(c.getSnapshot().current).toBe("");
+    // Another tab of this browser turned it on, then renamed it and chose fewer alerts.
+    const id = await subscribed("https://fcm.googleapis.com/fcm/send/mine", KEY, true);
+    daemon.publicKey = KEY;
+    Object.assign(daemon.devices[0], { label: "업무 노트북", events: ["attention"] });
+    await expect(c.enable()).resolves.toBe(true);
+    expect(sent("PUT")[0].body).toEqual({
+      endpoint: "https://fcm.googleapis.com/fcm/send/mine",
+      keys: { p256dh: P256DH, auth: AUTH },
+      label: "업무 노트북",
+      events: ["attention"],
+    });
+    expect(c.getSnapshot()).toMatchObject({ current: id });
+    expect(daemon.devices).toMatchObject([{ id, label: "업무 노트북", events: ["attention"] }]);
   });
 
   it("keeps a subscription made with the Daemon's key", async () => {
@@ -435,11 +457,13 @@ describe("turning push on", () => {
     await vi.waitFor(() => expect(world.log).toContain("PUT /api/push/devices"));
     const reading = c.load();
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(world.log).not.toContain("GET /api/push");
+    // Only the enable's own read of the rows, before its PUT.
+    expect(world.log.filter((l) => l === "GET /api/push")).toHaveLength(1);
     answerPut();
     await Promise.all([enabling, reading]);
-    expect(world.log.slice(-5)).toEqual([
+    expect(world.log.slice(-6)).toEqual([
       "subscribe userVisibleOnly=true key=KEY",
+      "GET /api/push",
       "PUT /api/push/devices",
       "GET /api/push",
       "getRegistration",

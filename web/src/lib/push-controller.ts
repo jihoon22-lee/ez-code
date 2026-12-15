@@ -399,20 +399,26 @@ export class PushController {
           userVisibleOnly: true,
           applicationServerKey: base64urlDecode(publicKey),
         });
+        const id = await deviceId(subscription.endpoint);
+        // This tab's list may predate another tab turning push on here and
+        // naming the row: the Daemon's rows decide, so the row this endpoint
+        // already has keeps its name and alerts. Read outside the try below: a
+        // failed read must not drop a subscription that may have its row.
+        devices = (await getPush()).devices;
+        const existing = devices.find((d) => d.id === id);
         let device: PushDevice;
         try {
           device = await putDevice({
             endpoint: subscription.endpoint,
             keys: { p256dh: keyOf(subscription, "p256dh"), auth: keyOf(subscription, "auth") },
-            label: clipLabel(this.browser.label()),
-            events: [...ALL_PUSH_EVENTS],
+            label: existing ? existing.label : clipLabel(this.browser.label()),
+            events: existing ? [...existing.events] : [...ALL_PUSH_EVENTS],
           });
         } catch (err) {
           // Without a row the subscription is of no use; it would be dropped at the next read anyway.
           await subscription.unsubscribe().catch(() => false);
           throw err;
         }
-        const id = await deviceId(subscription.endpoint);
         this.set({
           publicKey,
           devices: upsert(devices, device),
