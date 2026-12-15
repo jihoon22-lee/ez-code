@@ -76,6 +76,7 @@ func (s *State) restoreProvider(p *Provider, c *providerControl) (bool, error) {
 		if _, registered := s.projects[row.Project].workspace(row.Workspace); registered {
 			row.Archived = s.archives[archiveKey{row.Project, row.Workspace, row.Key}]
 			s.sessions[row.Key] = row
+			s.trust.place(row.Key, row.Workspace)
 		}
 	}
 	entries, err := s.registry.db.Query("SELECT session,items FROM execution_summary WHERE id=? AND profile=?", p.ID, p.Profile)

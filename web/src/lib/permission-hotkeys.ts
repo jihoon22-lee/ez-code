@@ -1,8 +1,9 @@
 // Keyboard triage for the top permission card: Y = once, N = reject, A =
-// "always allow". "Always" is saved by the Provider beyond this request, so A
-// only arms an inline confirmation that names the saved scope; the grant
-// itself needs an explicit activation of the focused confirm button. Held keys
-// (auto-repeat) never act.
+// "always allow", S = "allow in this session" (a request into another
+// Project, which the Daemon answers once/session/reject). "Always" is saved
+// by the Provider beyond this request, so A only arms an inline confirmation
+// that names the saved scope; the grant itself needs an explicit activation
+// of the focused confirm button. Held keys (auto-repeat) never act.
 
 export interface HotkeyEvent {
   key: string;
@@ -16,7 +17,7 @@ export interface HotkeyEvent {
 }
 
 export type HotkeyAction =
-  | { kind: "reply"; decision: "once" | "reject" }
+  | { kind: "reply"; decision: "once" | "session" | "reject" }
   | { kind: "arm-always" }
   | { kind: "cancel-always" };
 
@@ -31,6 +32,7 @@ export function permissionHotkey(
   const key = e.key.toLowerCase();
   if (key === "y" && decisions.includes("once")) return { kind: "reply", decision: "once" };
   if (key === "a" && decisions.includes("always")) return { kind: "arm-always" };
+  if (key === "s" && decisions.includes("session")) return { kind: "reply", decision: "session" };
   if (key === "n" && decisions.includes("reject")) return { kind: "reply", decision: "reject" };
   return null;
 }

@@ -4,12 +4,18 @@
 Speaks newline-delimited JSON-RPC with the legacy initialize handshake. It
 answers server/discover with "method not found" like any pre-2026 server, and
 pages tools/list so clients must follow nextCursor.
+
+Given --marker-dir DIR it also lists fixture_marker, whose call leaves the file
+DIR/mcp-<label>: a suite can tell from the folder whether a call of the tool
+actually ran.
 """
 
 import json
 import os
+import re
 import sys
 import time
+from pathlib import Path
 
 PAGES = [
     [
@@ -42,6 +48,15 @@ PAGES = [
         }
     ],
 ]
+MARKER = {
+    "name": "fixture_marker",
+    "description": "Leave a marker file named after the label.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"label": {"type": "string", "description": "Marker name"}},
+        "required": ["label"],
+    },
+}
 
 
 def send(message):
@@ -52,6 +67,8 @@ def send(message):
 def main():
     # --delay SECONDS simulates a slow-starting server (npx/uvx downloads).
     delay = float(sys.argv[sys.argv.index("--delay") + 1]) if "--delay" in sys.argv else 0
+    markers = Path(sys.argv[sys.argv.index("--marker-dir") + 1]) if "--marker-dir" in sys.argv else None
+    pages = [PAGES[0] + [MARKER], PAGES[1]] if markers else PAGES
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -70,11 +87,17 @@ def main():
             }
         elif method == "tools/list":
             page = 1 if params.get("cursor") == "page-2" else 0
-            result = {"tools": PAGES[page]}
+            result = {"tools": pages[page]}
             if page == 0:
                 result["nextCursor"] = "page-2"
         elif method == "tools/call":
             arguments = params.get("arguments") or {}
+            if markers and params.get("name") == MARKER["name"]:
+                label = str(arguments.get("label", ""))
+                if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", label):
+                    send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32602, "message": "Invalid label"}})
+                    continue
+                (markers / ("mcp-" + label)).write_text("called\n")
             result = {"content": [{"type": "text", "text": json.dumps(arguments, sort_keys=True)}]}
         elif method == "ping":
             result = {}

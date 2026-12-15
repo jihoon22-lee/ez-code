@@ -122,9 +122,21 @@ type StreamListeners = {
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
   shared: Set<() => void>;
+  boundary: Set<(e: BoundaryChangedEvent) => void>;
   schedules: Set<() => void>;
   resync: Set<() => void>;
+  trustAnswered: Set<(project: string) => void>;
 };
+
+/**
+ * The Project boundary changed (global `boundary` event, `project-scope-v1`):
+ * a session's grants or transfer approvals (`session`, the root session for
+ * grants), or a Provider's saved grants (`provider`).
+ */
+export interface BoundaryChangedEvent {
+  session?: string;
+  provider?: string;
+}
 
 const listeners: StreamListeners = {
   textSnapshot: new Set(),
@@ -138,8 +150,10 @@ const listeners: StreamListeners = {
   workspaceChanged: new Set(),
   mcp: new Set(),
   shared: new Set(),
+  boundary: new Set(),
   schedules: new Set(),
   resync: new Set(),
+  trustAnswered: new Set(),
 };
 
 export const streamBus = {
@@ -191,6 +205,10 @@ export const streamBus = {
     listeners.shared.add(fn);
     return () => { listeners.shared.delete(fn); };
   },
+  onBoundary(fn: (e: BoundaryChangedEvent) => void) {
+    listeners.boundary.add(fn);
+    return () => { listeners.boundary.delete(fn); };
+  },
   /** A schedule's target went or came back (global `schedules` event, schedule-attention-v1). */
   onSchedules(fn: () => void) {
     listeners.schedules.add(fn);
@@ -199,6 +217,15 @@ export const streamBus = {
   onResync(fn: () => void) {
     listeners.resync.add(fn);
     return () => { listeners.resync.delete(fn); };
+  },
+  /**
+   * A Project that waited for the answer about its repository config has it
+   * now, given in this browser or in another one. What its Provider refused
+   * for want of it can be asked again.
+   */
+  onTrustAnswered(fn: (project: string) => void) {
+    listeners.trustAnswered.add(fn);
+    return () => { listeners.trustAnswered.delete(fn); };
   },
 };
 
@@ -418,6 +445,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 }));
+
+/** Whether a Project's answer covers every Provider (not one carried over from before the question). */
+function answered(project: Project): boolean {
+  return project.configTrusted === true && project.configTrustCarried !== true;
+}
+
+// Whichever way the Projects changed (the stream, a state read, this page's
+// own PATCH), one that now has the answer it lacked is told to its listeners.
+useAppStore.subscribe((state, prev) => {
+  if (state.projects === prev.projects) return;
+  const before = new Map(prev.projects.map((project) => [project.id, project]));
+  for (const project of state.projects) {
+    const was = before.get(project.id);
+    if (!was || answered(was) || !answered(project)) continue;
+    for (const fn of listeners.trustAnswered) {
+      try {
+        fn(project.id);
+      } catch (err) {
+        console.error("A listener of the event stream failed", err);
+      }
+    }
+  }
+});
 
 /** Applies a whole state: the stream's snapshot, or a read's answer already put in its place. */
 function applyState(snap: StateSnapshot) {
@@ -782,6 +832,14 @@ function openStream() {
 
   // Which row changed is in the frame; the rows are read whole (shared-state.ts).
   on("shared", () => emit(listeners.shared, undefined));
+
+  on("boundary", (data) => {
+    if (!record(data)) return;
+    emit(listeners.boundary, {
+      session: typeof data.session === "string" ? data.session : undefined,
+      provider: typeof data.provider === "string" ? data.provider : undefined,
+    });
+  });
 
   // The schedules whose target is gone changed: read them again, and so
   // does an open 예약 screen.

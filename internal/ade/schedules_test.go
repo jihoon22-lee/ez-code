@@ -1229,7 +1229,7 @@ func TestScheduleTableIsAdditive(t *testing.T) {
 	}
 	beforeSchema, beforeVersion := schema()
 	for range 2 {
-		if err = applyStoreSchema(db); err != nil {
+		if err = applyStoreSchema(db, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

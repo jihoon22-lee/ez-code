@@ -8,6 +8,11 @@ import type { Project, Provider } from "./types";
 
 /** The Daemon keeps a per-Project answer about the repository's own OpenCode config. */
 export const PROJECT_TRUST_FEATURE = "project-trust-v1";
+/**
+ * The Daemon tells a trust that came over from before the question
+ * (`configTrustCarried`) and the Providers it covers (`configTrustCarrier`).
+ */
+export const PROJECT_TRUST_CARRY_FEATURE = "project-trust-carry-v1";
 
 /** The refusal of a request that needs a config-reading Provider in an untrusted Project. */
 export const PROJECT_UNTRUSTED_CODE = "project-untrusted";
@@ -24,6 +29,9 @@ export const TRUST_ANSWER_LATER_IMPORT =
 export const TRUST_NOTICE_TITLE = "이 저장소의 OpenCode 설정을 아직 신뢰하지 않았습니다";
 export const TRUST_NOTICE_BODY =
   "신뢰하면 저장소의 .opencode 플러그인과 MCP 명령이 이 계정 권한으로 실행되고, 저장소의 권한 규칙이 적용됩니다. 신뢰하기 전에는 OpenCode 세션을 시작할 수 없습니다.";
+export const TRUST_CARRIED_TITLE = "이 Provider로는 이 저장소의 OpenCode 설정을 아직 확인하지 않았습니다";
+export const TRUST_CARRIED_BODY =
+  "이전 버전에서 신뢰한 저장소지만, 이 Provider는 그 설정을 아직 읽은 적이 없습니다. 신뢰를 확인하면 저장소의 .opencode 플러그인과 MCP 명령이 이 계정 권한으로 실행되고, 저장소의 권한 규칙이 적용됩니다.";
 export const TRUST_ACCEPT_LABEL = "저장소 설정 신뢰";
 export const TRUSTED_LINE = "이 저장소의 OpenCode 설정을 신뢰합니다. 신뢰를 거두려면 프로젝트 등록을 해제하세요.";
 export const WIDE_CONFIRM_LABEL = "그대로 등록";
@@ -42,16 +50,20 @@ export function readsProjectConfig(provider: Pick<Provider, "enableProjectConfig
 /**
  * Whether the Project still waits for the answer. An older Daemon sends no
  * `configTrusted` and no token, and then nothing is asked. A Project whose
- * Providers all skip project config has nothing to trust either.
+ * Providers all skip project config has nothing to trust either. A trust
+ * that came over from before the question covers only the Providers that
+ * read the config then, so it is asked about for any other.
  */
 export function needsProjectTrust(
   features: readonly string[],
-  project: Pick<Project, "configTrusted"> | undefined,
-  providers: readonly Pick<Provider, "enableProjectConfig">[],
+  project: Pick<Project, "configTrusted" | "configTrustCarried"> | undefined,
+  providers: readonly Pick<Provider, "enableProjectConfig" | "configTrustCarrier">[],
 ): boolean {
   if (!project || !hasProjectTrust(features)) return false;
-  if (project.configTrusted !== false) return false;
-  return providers.some(readsProjectConfig);
+  if (project.configTrusted === false) return providers.some(readsProjectConfig);
+  if (project.configTrusted !== true || project.configTrustCarried !== true) return false;
+  if (!features.includes(PROJECT_TRUST_CARRY_FEATURE)) return false;
+  return providers.some((provider) => readsProjectConfig(provider) && provider.configTrustCarrier !== true);
 }
 
 /** Whether the Project has the answer, as far as this Daemon says. */

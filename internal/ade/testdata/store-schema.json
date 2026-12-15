@@ -4,6 +4,12 @@
   "objects": [
     {
       "type": "index",
+      "name": "boundary_grants_session",
+      "table": "boundary_grants",
+      "sql": "CREATE INDEX boundary_grants_session ON boundary_grants(session, created)"
+    },
+    {
+      "type": "index",
       "name": "generated_surfaces_call",
       "table": "generated_surfaces",
       "sql": "CREATE UNIQUE INDEX generated_surfaces_call ON generated_surfaces(provider,epoch,native,message,call_id) WHERE call_id\u003c\u003e''"
@@ -124,6 +130,12 @@
     },
     {
       "type": "table",
+      "name": "boundary_grants",
+      "table": "boundary_grants",
+      "sql": "CREATE TABLE boundary_grants( id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL, action TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "checkpoint_failures",
       "table": "checkpoint_failures",
       "sql": "CREATE TABLE checkpoint_failures ( id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, created INTEGER NOT NULL )"
@@ -133,6 +145,18 @@
       "name": "checkpoint_restore_failures",
       "table": "checkpoint_restore_failures",
       "sql": "CREATE TABLE checkpoint_restore_failures ( session TEXT PRIMARY KEY, project TEXT NOT NULL, workspace TEXT NOT NULL, checkpoint TEXT NOT NULL, undo TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL )"
+    },
+    {
+      "type": "table",
+      "name": "config_trust_carried",
+      "table": "config_trust_carried",
+      "sql": "CREATE TABLE config_trust_carried(project TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "config_trust_carriers",
+      "table": "config_trust_carriers",
+      "sql": "CREATE TABLE config_trust_carriers(provider TEXT PRIMARY KEY)"
     },
     {
       "type": "table",
@@ -162,7 +186,7 @@
       "type": "table",
       "name": "managed_worktrees",
       "table": "managed_worktrees",
-      "sql": "CREATE TABLE managed_worktrees ( id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '', base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL, status TEXT NOT NULL, commit_oid TEXT NOT NULL DEFAULT '' , verified_source INTEGER NOT NULL DEFAULT 0)"
+      "sql": "CREATE TABLE managed_worktrees ( id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '', base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL, status TEXT NOT NULL, commit_oid TEXT NOT NULL DEFAULT '' , verified_source INTEGER NOT NULL DEFAULT 0, created_branch TEXT NOT NULL DEFAULT '')"
     },
     {
       "type": "table",
@@ -388,6 +412,53 @@
         "pk": 5
       }
     ],
+    "boundary_grants": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "pk": 1
+      },
+      {
+        "name": "session",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "origin",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "project",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "workspace",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "target",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "action",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "pattern",
+        "type": "TEXT",
+        "notNull": true
+      },
+      {
+        "name": "created",
+        "type": "INTEGER",
+        "notNull": true
+      }
+    ],
     "checkpoint_failures": [
       {
         "name": "id",
@@ -467,6 +538,20 @@
         "name": "created",
         "type": "INTEGER",
         "notNull": true
+      }
+    ],
+    "config_trust_carried": [
+      {
+        "name": "project",
+        "type": "TEXT",
+        "pk": 1
+      }
+    ],
+    "config_trust_carriers": [
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "pk": 1
       }
     ],
     "execution_summary": [
@@ -626,6 +711,12 @@
         "type": "INTEGER",
         "notNull": true,
         "default": "0"
+      },
+      {
+        "name": "created_branch",
+        "type": "TEXT",
+        "notNull": true,
+        "default": "''"
       }
     ],
     "message_index_progress": [

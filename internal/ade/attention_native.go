@@ -34,6 +34,12 @@ type AttentionRequest struct {
 	digest         [32]byte
 	answerFields   []obj
 	hiddenDefaults obj
+
+	// Boundary is "project" for an external_directory request that reaches
+	// into a Workspace of another registered Project, which BoundaryProject
+	// names (see boundary_grants.go). Other requests carry neither.
+	Boundary        string `json:"boundary,omitempty"`
+	BoundaryProject string `json:"boundaryProject,omitempty"`
 }
 
 type AttentionReply struct {

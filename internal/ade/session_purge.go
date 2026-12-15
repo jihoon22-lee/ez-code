@@ -32,6 +32,8 @@ var purgedSessionTables = []struct{ name, where string }{
 	{"shared_values", "session=:key"},
 	// When the session's A2A task state last changed.
 	{"a2a_task_state", "session=:key"},
+	// What the user let the session reach in another Project.
+	{"boundary_grants", "session=:key"},
 	{"execution_summary", "id=:provider AND session=:key"},
 	{"attention_delivery", "provider=:provider AND session=:key"},
 	{"generated_surfaces", "provider=:provider AND native=:native"},
@@ -180,6 +182,7 @@ func (s *State) purgeSession(ctx context.Context, row Session, binding string) e
 		s.a2aDirty[row.Key] = true
 		s.cacheDirty[row.Provider] = true
 	}
+	s.projectScope.dropGrants(row.Key)
 	dir := ""
 	if ws, ok := s.projects[row.Project].workspace(row.Workspace); ok && row.Workspace != "" {
 		dir = ws.Directory

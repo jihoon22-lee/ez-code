@@ -2,6 +2,8 @@ import { reportUnauthorized } from "./auth-events";
 
 /** The response header in which the Daemon names a refusal (a Daemon with "error-codes-v1"). */
 export const ERROR_CODE_HEADER = "Ez-Error";
+/** The approval a `project-boundary` refusal waits for (a Daemon with "project-scope-v1"). */
+export const APPROVAL_HEADER = "Ez-Approval";
 
 /**
  * The refusals the Daemon names, as the page uses them. The sentence in the
@@ -16,18 +18,23 @@ export type ApiErrorCode =
   | "update-held"
   | "store-unavailable"
   | "project-untrusted"
-  | "project-path-wide";
+  | "project-path-wide"
+  | "project-boundary"
+  | "project-scope-unverified";
 
 export class ApiError extends Error {
   status: number;
   payload?: unknown;
   /** Which refusal this is, when the Daemon said so; a name this page does not know is kept as it came. */
   code?: ApiErrorCode | (string & {});
-  constructor(status: number, message: string, payload?: unknown, code?: string) {
+  /** The approval a `project-boundary` refusal waits for. */
+  approval?: string;
+  constructor(status: number, message: string, payload?: unknown, code?: string, approval?: string) {
     super(message);
     this.status = status;
     this.payload = payload;
     if (code) this.code = code;
+    if (approval) this.approval = approval;
   }
 }
 
@@ -162,7 +169,13 @@ async function exchange<T>(url: string, init: RequestInit): Promise<T> {
       const text = (await res.text().catch(() => "")).trim();
       if (text) message = text;
     }
-    throw new ApiError(res.status, message, payload, res.headers.get(ERROR_CODE_HEADER)?.trim() || undefined);
+    throw new ApiError(
+      res.status,
+      message,
+      payload,
+      res.headers.get(ERROR_CODE_HEADER)?.trim() || undefined,
+      res.headers.get(APPROVAL_HEADER)?.trim() || undefined,
+    );
   }
   if (isJSON) {
     return (await res.json()) as T;
