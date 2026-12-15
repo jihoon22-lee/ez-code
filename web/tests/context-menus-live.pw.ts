@@ -961,7 +961,11 @@ test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인
   test.setTimeout(120000);
   const s = await setup(page);
   // The commit form shows once something is staged.
-  await s.post(`/api/workspaces/${encodeURIComponent(s.projects[0].workspaces[0].id)}/diff`, { path: "notes.txt", action: "stage" });
+  const staged = await page.request.post(`${s.base}/api/workspaces/${encodeURIComponent(s.projects[0].workspaces[0].id)}/diff`, {
+    headers: { Origin: s.base },
+    data: { path: "notes.txt", action: "stage" },
+  });
+  expect(staged.ok()).toBeTruthy();
   // The push and the commit reach no remote and change nothing: the page
   // holds them until it is told to answer.
   const held: (() => Promise<void>)[] = [];
