@@ -11,6 +11,7 @@ both roles back, activates them again and keeps working on the same data.
 """
 
 import argparse
+import base64
 import contextlib
 import http.server
 import json
@@ -23,7 +24,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from instance import ISOLATED, ROOT, accepted, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until, wait_update_ready
 from instance import daemon_json as api
@@ -85,6 +86,56 @@ def gateway_status(path):
         response = connection.getresponse()
         response.read()
         return response.status
+    finally:
+        connection.close()
+
+
+def gateway_get(path):
+    """Status, Cache-Control and body of a GET through the Gateway, as a paired browser sends it."""
+    connection = gateway()
+    try:
+        connection.request("GET", path, headers={"Cookie": gateway_cookie()})
+        response = connection.getresponse()
+        return response.status, response.getheader("Cache-Control") or "", response.read()
+    finally:
+        connection.close()
+
+
+def ended_terminal(workspace, script):
+    """The path and epoch of a terminal of the workspace that ran script and ended."""
+    base = f"/api/workspaces/{quote(workspace, safe='')}/terminals"
+    term = api(base, {"cols": 80, "rows": 24})
+    path = base + "/" + term["id"]
+    api(path + "/input", {"epoch": term["epoch"], "data": base64.b64encode(script.encode()).decode()})
+    wait_until(
+        lambda: any(row["id"] == term["id"] and row["status"] == "exited" for row in api(base)["items"]),
+        timeout=30,
+        message="The terminal did not end",
+    )
+    return path, term["epoch"]
+
+
+def terminal_events(path, epoch):
+    """The events of an ended terminal's stream through the Gateway, asked
+    for as every published web client asks: without frames=1 or a cursor."""
+    connection = gateway()
+    try:
+        connection.request("GET", path + "/events?" + urlencode({"epoch": epoch}), headers={"Cookie": gateway_cookie()})
+        with connection.getresponse() as response:
+            assert response.status == 200, response.status
+            events, frame = [], {}
+            for raw in response:
+                line = raw.decode().rstrip("\r\n")
+                if line and not line.startswith(":"):
+                    key, value = line.split(":", 1)
+                    frame[key] = value.lstrip(" ")
+                if line or not frame:
+                    continue
+                events.append((frame.get("event"), json.loads(frame["data"])))
+                if events[-1][0] == "status" and events[-1][1].get("exitCode") is not None:
+                    return events
+                frame = {}
+            raise AssertionError("The terminal stream ended without an exit status")
     finally:
         connection.close()
 
@@ -436,6 +487,14 @@ def main():
         # releases are still there to switch to.
         assert control_marker(ROOT / "control") == copied
         assert sorted(item.name for item in (ROOT / "releases").iterdir()) == sorted([old, new])
+        # A page of the candidate left open finds no history route on a
+        # published Daemon that does not announce one.
+        terminals = f"/api/workspaces/{quote(workspace, safe='')}/terminals"
+        term = api(terminals, {"cols": 80, "rows": 24})
+        code, _, _ = gateway_get(terminals + "/" + term["id"] + "/history?" + urlencode({"epoch": term["epoch"]}))
+        assert code == (200 if "terminal-history-v1" in announced else 404), code
+        api(terminals + "/" + term["id"] + "?" + urlencode({"epoch": term["epoch"]}), method="DELETE")
+        wait_until(lambda: api(terminals)["items"] == [], timeout=30, message="The terminal did not close")
         # A published release that records what the operator wants is
         # supervised, and its stop is respected. One whose stop records
         # nothing is a release the supervisor cannot follow: it leaves that
@@ -656,6 +715,25 @@ def main():
         rows = ledger("SELECT count(*) FROM usage_ledger")[0][0]
         wait_update_ready(60, "The candidate never became idle")
         run(new_control, "release", "activate", "gateway", old)
+        # The published Gateway in front of the candidate's Daemon (here, as
+        # opening a terminal counts as activity that would hold back the
+        # rollbacks above). A terminal printed more than the 256 KiB the
+        # published release keeps: its web client, which does not ask for
+        # frames, reads what that release sent it (a gap, then the last
+        # 256 KiB), and the history route reaches the bytes before.
+        assert "terminal-history-v1" in api("/ipc")["features"]
+        path, epoch = ended_terminal(again["workspaces"][0]["id"], "echo OLDER-OUTPUT; head -c 300000 /dev/zero | tr '\\0' x; exit 7\n")
+        events = terminal_events(path, epoch)
+        output = b"".join(base64.b64decode(data["data"]) for name, data in events if name == "output")
+        assert events[0][0] == "gap" and len(output) == 256 * 1024, (events[0], len(output))
+        assert b"OLDER-OUTPUT" not in output
+        code, cache, body = gateway_get(path + "/history?" + urlencode({"epoch": epoch}))
+        assert code == 200 and "no-store" in [part.strip() for part in cache.split(",")], (code, cache, body[:200])
+        page = json.loads(body)
+        older = base64.b64decode(page["data"])
+        assert page["start"] == page["oldest"] == 0 and len(older) == page["end"] > len(output), page["end"]
+        assert b"OLDER-OUTPUT" in older and older.endswith(output)
+        api(path + "?" + urlencode({"epoch": epoch}), method="DELETE")
         run(new_control, "release", "activate", "daemon", old)
         assert running_release("daemon") == old and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by activating the published release")

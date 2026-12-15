@@ -158,11 +158,59 @@ def main():
         api("/api/projects/" + project, method="DELETE")
         assert (directory / "cwd").is_file()
     terminal_cwd()
+    ended_terminals_leave_with_their_project()
     assert before == identities()
     print(
         "Two real project PTYs maintained identity, completed during SIGKILL outage and replayed separate bytes and exit codes;"
-        " a new PTY started in a hostile-named workspace folder and an escaping folder was refused."
+        " a new PTY started in a hostile-named workspace folder and an escaping folder was refused;"
+        " the ended PTYs of a removed Project left with it."
     )
+
+
+def ended_terminals_leave_with_their_project():
+    """The ended terminals of a removed Project leave the Daemon with it.
+
+    The Daemon keeps the 16 most recently ended terminals of all workspaces
+    for replay, with their output. Those of a removed Project could no longer
+    be read, and would still take places from the Projects that remain. Here
+    twelve terminals end in a Project that stays, four in one that is then
+    removed, and four more in the first: all sixteen of the first stay listed.
+    """
+
+    def project(name):
+        directory = ROOT / "test-workspaces" / name
+        registered = api("/api/projects/new", accepted({"directory": str(directory)}))
+        return registered["id"], f"/api/workspaces/{registered['workspaces'][0]['id']}/terminals"
+
+    def end(base, count):
+        for _ in range(count):
+            term = api(base, {"cols": 80, "rows": 24})
+            api(
+                base + "/" + term["id"] + "/input",
+                {"epoch": term["epoch"], "data": base64.b64encode(b"exit 3\n").decode()},
+            )
+            wait_until(
+                lambda: any(t["id"] == term["id"] and t["status"] == "exited" for t in api(base)["items"]),
+                message="A terminal did not end",
+            )
+
+    kept, kept_base = project("pty-kept")
+    removed, removed_base = project("pty-removed")
+    end(kept_base, 12)
+    end(removed_base, 4)
+    api("/api/projects/" + removed, method="DELETE")
+    end(kept_base, 4)
+    # Left behind, the removed Project's four would push out four of the
+    # first twelve: never more than thirteen would be listed.
+    wait_until(
+        lambda: len(api(kept_base)["items"]) == 16,
+        message="The ended terminals of a removed Project pushed out those of a remaining one",
+    )
+    listed = api(kept_base)
+    for term in listed["items"]:
+        api(kept_base + "/" + term["id"] + "?" + urlencode({"epoch": listed["epoch"]}), method="DELETE")
+    assert api(kept_base)["items"] == []
+    api("/api/projects/" + kept, method="DELETE")
 
 
 def terminal_cwd():
