@@ -74,7 +74,7 @@ export function GitHubPanel({
     detailRequests.begin();
     setSelected(null);
     void load();
-  }, [load]);
+  }, [load, detailRequests]);
 
   async function openDetail(item: GHItem) {
     const request = detailRequests.begin();

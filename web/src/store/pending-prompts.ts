@@ -93,6 +93,10 @@ function errorMessage(err: unknown) {
   return err instanceof ApiError ? err.message : "전송하지 못했습니다.";
 }
 
+function withClear<T extends object>(clearDraft: boolean | undefined, body: T): T {
+  return clearDraft ? { ...body, clearDraft: true } : body;
+}
+
 export function createPendingStore(deps: PendingDeps) {
   const sessions = new Map<string, SessionPending>();
   const listeners = new Map<string, Set<() => void>>();
@@ -378,17 +382,20 @@ export function createPendingStore(deps: PendingDeps) {
    * response is checked against the stored receipt before the bubble fails.
    * Throws after marking the bubble failed, so callers can restore drafts.
    */
-  async function submitPrompt(key: string, target: SubmitTarget): Promise<void> {
+  async function submitPrompt(key: string, target: SubmitTarget, options: { clearDraft?: boolean } = {}): Promise<number | undefined> {
     const sessionKey = target.session.key;
     const entry = find(sessionKey, key);
-    if (!entry) return;
+    if (!entry) return undefined;
     const requestId = entry.requestId;
     // A resend of the same request ID repeats the first body exactly (the
     // Daemon replays the stored receipt); only a new ID takes the current
     // epoch/generation.
+    // Only the first body asks that the draft be cleared (shared-state-v2).
+    // A resend under the same ID repeats it, and the Daemon clears only for
+    // the request that stored the receipt; one under a new ID does not ask.
     const body =
       entry.sentBody ??
-      buildNativePromptBody({
+      withClear(options.clearDraft, buildNativePromptBody({
         text: entry.payload.text,
         requestId,
         session: target.session,
@@ -397,14 +404,16 @@ export function createPendingStore(deps: PendingDeps) {
         attachments: entry.payload.attachments,
         references: entry.payload.references,
         delivery: entry.payload.delivery,
-      });
+      }));
     const posts = (entry.posts ?? 0) + 1;
     update(sessionKey, key, { sentBody: body, posts });
     let outcome: ReturnType<typeof receiptOutcome>;
+    let draftRevision: number | undefined;
     try {
-      outcome = receiptOutcome(
-        await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body }),
-      );
+      const answer = await deps.request<unknown>(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, { method: "POST", body });
+      outcome = receiptOutcome(answer);
+      const revision = answer && typeof answer === "object" ? (answer as { draftRevision?: unknown }).draftRevision : undefined;
+      if (typeof revision === "number" && Number.isFinite(revision) && revision > 0) draftRevision = revision;
     } catch (err) {
       if (posts === 1 && definiteFailure(err) && !entry.chained) {
         update(sessionKey, key, { state: "failed", failure: "definite", error: errorMessage(err) });
@@ -413,7 +422,7 @@ export function createPendingStore(deps: PendingDeps) {
       const stored = await lookupReceipt(sessionKey, requestId);
       if (stored && (stored.state === "accepted" || stored.state === "uncertain")) {
         adopt(sessionKey, key, requestId, stored);
-        return;
+        return undefined;
       }
       const definite = stored?.state === "failed" && !stored.unseen;
       update(sessionKey, key, { state: "failed", failure: definite ? "definite" : "indeterminate", error: errorMessage(err) });
@@ -424,6 +433,8 @@ export function createPendingStore(deps: PendingDeps) {
       throw new ApiError(409, outcome.error ?? "전송하지 못했습니다.");
     }
     adopt(sessionKey, key, requestId, outcome);
+    // The session's shared draft the Daemon emptied with this prompt.
+    return draftRevision;
   }
 
   /**

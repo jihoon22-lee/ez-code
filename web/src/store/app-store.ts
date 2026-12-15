@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { parseSharedChange, type SharedChange } from "../lib/shared-sync-engine";
 import { api, ApiError } from "../lib/api";
 import { onUnauthorized } from "../lib/auth-events";
 import { latestRequests } from "../lib/latest-request";
@@ -111,7 +112,7 @@ type StreamListeners = {
   surface: Set<(e: { session: string; id: string }) => void>;
   workspaceChanged: Set<(e: WorkspaceChangedEvent) => void>;
   mcp: Set<(e: McpChangedEvent) => void>;
-  shared: Set<() => void>;
+  shared: Set<(e: SharedChange | undefined) => void>;
   schedules: Set<() => void>;
   resync: Set<() => void>;
 };
@@ -165,7 +166,7 @@ export const streamBus = {
     return () => { listeners.mcp.delete(fn); };
   },
   /** A pin or a draft the user's browsers share changed on the Daemon (global `shared` event). */
-  onShared(fn: () => void) {
+  onShared(fn: (e: SharedChange | undefined) => void) {
     listeners.shared.add(fn);
     return () => { listeners.shared.delete(fn); };
   },
@@ -745,8 +746,9 @@ function openStream() {
     emit(listeners.mcp, { provider: data.provider, server: typeof data.server === "string" ? data.server : "" });
   });
 
-  // Which row changed is in the frame; the rows are read whole (shared-state.ts).
-  on("shared", () => emit(listeners.shared, undefined));
+  // Which row changed is in the frame, and with shared-state-v2 a pin or a
+  // cleared draft itself (shared-state.ts).
+  on("shared", (data) => emit(listeners.shared, parseSharedChange(data)));
 
   // The schedules whose target is gone changed: read them again, and so
   // does an open 예약 screen.

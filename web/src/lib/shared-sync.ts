@@ -69,24 +69,9 @@ export function planSync<V>(
   const listed = new Set<string>();
 
   for (const row of rows) {
-    const key = row.session;
-    if (listed.has(key)) continue;
-    listed.add(key);
-    if (book.dirty[key]) {
-      dirty[key] = true;
-      if (book.seen[key] !== undefined) seen[key] = book.seen[key];
-      if (!withheld(key)) upload.push(key);
-      continue;
-    }
-    const known = book.seen[key];
-    if (known !== undefined && row.revision <= known) {
-      seen[key] = known;
-      continue;
-    }
-    seen[key] = row.revision;
-    const here = local.get(key) ?? empty;
-    if (known === undefined && here !== empty) continue;
-    if (here !== row.value) adopt.set(key, row.value);
+    if (listed.has(row.session)) continue;
+    listed.add(row.session);
+    settleRow(book, row, local, empty, withheld, { seen, dirty, adopt, upload });
   }
 
   for (const key of Object.keys(book.dirty)) {
@@ -99,6 +84,61 @@ export function planSync<V>(
     offer.push(key);
   }
   return { book: { seen, dirty }, adopt, upload, offer };
+}
+
+/** One row of the Daemon's against what is held here, by the rules of `planSync`. */
+function settleRow<V>(
+  book: SyncBook,
+  row: SharedRow<V>,
+  local: ReadonlyMap<string, V>,
+  empty: V,
+  withheld: (session: string) => boolean,
+  out: { seen: Record<string, number>; dirty: Record<string, true>; adopt: Map<string, V>; upload: string[] },
+) {
+  const key = row.session;
+  if (book.dirty[key]) {
+    out.dirty[key] = true;
+    if (book.seen[key] !== undefined) out.seen[key] = book.seen[key];
+    if (!withheld(key)) out.upload.push(key);
+    return;
+  }
+  const known = book.seen[key];
+  if (known !== undefined && row.revision <= known) {
+    out.seen[key] = known;
+    return;
+  }
+  out.seen[key] = row.revision;
+  const here = local.get(key) ?? empty;
+  if (known === undefined && here !== empty) return;
+  if (here !== row.value) out.adopt.set(key, row.value);
+}
+
+/**
+ * What to do with some of the Daemon's rows (shared-state-v2: the rows a
+ * `shared` event named), by the rules of `planSync` for those keys. Unlike
+ * `planSync` it does not read the rows as the whole list: every other key
+ * keeps its place in the book, and nothing is offered.
+ */
+export function planRows<V>(
+  book: SyncBook,
+  local: ReadonlyMap<string, V>,
+  rows: readonly SharedRow<V>[],
+  empty: V,
+  withheld: (session: string) => boolean = () => false,
+): SyncPlan<V> {
+  const seen = { ...book.seen };
+  const dirty = { ...book.dirty };
+  const adopt = new Map<string, V>();
+  const upload: string[] = [];
+  const listed = new Set<string>();
+  for (const row of rows) {
+    if (listed.has(row.session)) continue;
+    listed.add(row.session);
+    delete seen[row.session];
+    delete dirty[row.session];
+    settleRow(book, row, local, empty, withheld, { seen, dirty, adopt, upload });
+  }
+  return { book: { seen, dirty }, adopt, upload, offer: [] };
 }
 
 /** The book after an edit made here: the key is the user's until the Daemon confirms it. */

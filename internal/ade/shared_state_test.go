@@ -1,6 +1,7 @@
 package ade
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -343,5 +344,168 @@ func TestASharedWriteForASessionThatGoesMeanwhileLeavesNoRow(t *testing.T) {
 	f.s.mu.Unlock()
 	if announced != 1 {
 		t.Fatalf("%d shared events, want only the other session's write", announced)
+	}
+}
+
+func TestTheDaemonAnnouncesSharedRowsOnTheStream(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "shared-state-v2") {
+		t.Fatal("shared-state-v2 is not announced")
+	}
+	// A v0.9.0 Daemon behind a new Gateway lacks it: the web falls back to v1.
+	if slices.Contains(gatewayFeatures, "shared-state-v2") {
+		t.Fatal("the Gateway requires shared-state-v2 of its Daemon")
+	}
+}
+
+// sharedEvents is what the Daemon emitted as shared events, oldest first.
+func (f *sharedFixture) sharedEvents() []map[string]any {
+	f.t.Helper()
+	return sharedEventsOf(f.t, f.s)
+}
+
+func sharedEventsOf(t *testing.T, s *State) []map[string]any {
+	t.Helper()
+	s.mu.Lock()
+	history := slices.Clone(s.history)
+	s.mu.Unlock()
+	var out []map[string]any
+	for _, e := range history {
+		if e.Kind != "shared" {
+			continue
+		}
+		var data map[string]any
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, data)
+	}
+	return out
+}
+
+func TestASharedEventCarriesAPinOrAClearedDraftButNeverText(t *testing.T) {
+	f := newSharedFixture(t)
+	const secret = "아직 보내지 않은 문장"
+	f.put("/api/sessions/v2~a/pin", obj{"pinned": true})
+	f.put("/api/sessions/v2~a/pin", obj{"pinned": false})
+	f.put("/api/sessions/v2~a/draft", obj{"text": secret})
+	cleared := f.put("/api/sessions/v2~a/draft", obj{"text": ""})
+	events := f.sharedEvents()
+	if len(events) != 4 {
+		t.Fatalf("events = %v", events)
+	}
+	if events[0]["pinned"] != true || events[1]["pinned"] != false {
+		t.Fatalf("pin events = %v, %v", events[0], events[1])
+	}
+	if _, ok := events[2]["cleared"]; ok || len(events[2]) != 3 {
+		t.Fatalf("a draft with text is announced with more than which row changed: %v", events[2])
+	}
+	if events[3]["cleared"] != true || events[3]["revision"] != float64(cleared.Revision) {
+		t.Fatalf("cleared draft event = %v", events[3])
+	}
+	for _, e := range events {
+		raw, _ := json.Marshal(e)
+		if strings.Contains(string(raw), secret) || strings.Contains(string(raw), "text") {
+			t.Fatalf("an event carries the draft: %s", raw)
+		}
+	}
+}
+
+func TestTheSharedListCanBeReadForOneSession(t *testing.T) {
+	f := newSharedFixture(t)
+	a := f.put("/api/sessions/v2~a/draft", obj{"text": "에이"})
+	f.put("/api/sessions/v2~b/draft", obj{"text": "비"})
+	pin := f.put("/api/sessions/v2~a/pin", obj{"pinned": true})
+	rec := f.send("GET", "/api/shared?session=v2~a", nil)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("GET: %d %s", rec.Code, rec.Body)
+	}
+	var out sharedListed
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out.Drafts, []sharedDraftRow{{"v2~a", "에이", a.Revision}}) || !slices.Equal(out.Pins, []sharedPinRow{{"v2~a", true, pin.Revision}}) {
+		t.Fatalf("one session's rows = %+v", out)
+	}
+	if rec := f.send("GET", "/api/shared?session=v2~none", nil); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"drafts":[],"pins":[]}` {
+		t.Fatalf("a session without rows: %d %s", rec.Code, rec.Body)
+	}
+	if got := f.list(); len(got.Drafts) != 2 {
+		t.Fatalf("the whole list = %+v", got)
+	}
+}
+
+type promptDraftAnswer struct {
+	Status        string `json:"status"`
+	DraftRevision int64  `json:"draftRevision"`
+}
+
+func (f *titleFixture) draftRow() sharedValue {
+	f.t.Helper()
+	rows, err := f.s.registry.listShared(context.Background(), sharedDrafts, "")
+	if err != nil || len(rows) != 1 {
+		f.t.Fatalf("draft rows = %+v (%v)", rows, err)
+	}
+	return rows[0]
+}
+
+func (f *titleFixture) promptAnswer(body obj) promptDraftAnswer {
+	f.t.Helper()
+	w := f.prompt(body)
+	if w.Code != http.StatusAccepted {
+		f.t.Fatalf("prompt returned %d: %s", w.Code, w.Body)
+	}
+	var out promptDraftAnswer
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+func TestAPromptThatAsksClearsItsSessionsDraftOnceTheDaemonTakesIt(t *testing.T) {
+	f := newTitleFixture(t)
+	ctx := context.Background()
+	typed, _, err := f.s.registry.writeShared(ctx, sharedDrafts, f.row.Key, "보낼 글", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := obj{"text": "보낼 글", "requestId": token()[:32], "clearDraft": true}
+	answer := f.promptAnswer(body)
+	row := f.draftRow()
+	if answer.DraftRevision <= typed || row.Value != "" || row.Revision != answer.DraftRevision {
+		t.Fatalf("answer %+v, row %+v (typed at %d)", answer, row, typed)
+	}
+	events := sharedEventsOf(t, f.s)
+	if len(events) != 1 || events[0]["cleared"] != true || events[0]["session"] != f.row.Key || events[0]["revision"] != float64(answer.DraftRevision) {
+		t.Fatalf("events = %v", events)
+	}
+
+	// The user typed again; the same request sent again (its answer was
+	// lost) is answered from its receipt and clears nothing.
+	if _, _, err := f.s.registry.writeShared(ctx, sharedDrafts, f.row.Key, "다음 글", false); err != nil {
+		t.Fatal(err)
+	}
+	again := f.promptAnswer(body)
+	if again.DraftRevision != 0 || f.draftRow().Value != "다음 글" {
+		t.Fatalf("a replay cleared the draft: %+v, row %+v", again, f.draftRow())
+	}
+}
+
+func TestAPromptThatDoesNotAskOrIsRefusedLeavesTheDraft(t *testing.T) {
+	f := newTitleFixture(t)
+	ctx := context.Background()
+	if _, _, err := f.s.registry.writeShared(ctx, sharedDrafts, f.row.Key, "남는 글", false); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.prompt(obj{"text": "  ", "requestId": token()[:32], "clearDraft": true}); w.Code != http.StatusBadRequest {
+		t.Fatalf("an empty prompt: %d %s", w.Code, w.Body)
+	}
+	if answer := f.promptAnswer(obj{"text": "보낸 글", "requestId": token()[:32]}); answer.DraftRevision != 0 {
+		t.Fatalf("answer = %+v", answer)
+	}
+	if row := f.draftRow(); row.Value != "남는 글" {
+		t.Fatalf("row = %+v", row)
+	}
+	if events := sharedEventsOf(t, f.s); len(events) != 0 {
+		t.Fatalf("events = %v", events)
 	}
 }

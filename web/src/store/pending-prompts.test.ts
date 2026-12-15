@@ -75,6 +75,24 @@ describe("pending prompt store", () => {
     expect(entry(store, key)).toMatchObject({ state: "accepted", messageId: "msg_2", requestId: "req2" });
   });
 
+  it("asks the Daemon to clear the draft in the first body only, and returns the row it cleared", async () => {
+    const { store, calls } = harness([
+      () => ({ requestID: "req1", messageID: "msg_1", status: "accepted", draftRevision: 42 }),
+      () => ({ requestID: "req2", messageID: "msg_2", status: "rejected" }),
+      () => ({ requestID: "req3", messageID: "msg_3", status: "accepted" }),
+    ]);
+    expect(await store.submitPrompt(begin(store), target, { clearDraft: true })).toBe(42);
+    expect(calls[0].body).toMatchObject({ requestId: "req1", clearDraft: true });
+    // Without the option the body is as before.
+    const second = begin(store);
+    await expect(store.submitPrompt(second, target)).rejects.toBeInstanceOf(ApiError);
+    expect(calls[1].body).not.toHaveProperty("clearDraft");
+    // A resend under a new ID never asks: the user may have typed the next draft.
+    expect(await store.retryPrompt(second, target, false)).toBeUndefined();
+    expect(calls[2].body).toMatchObject({ requestId: "req3" });
+    expect(calls[2].body).not.toHaveProperty("clearDraft");
+  });
+
   it("treats a 4xx answer as definite without a receipt lookup", async () => {
     const { store, calls } = harness([throwing(new ApiError(409, "Provider 상태가 변경되었습니다."))]);
     const key = begin(store);

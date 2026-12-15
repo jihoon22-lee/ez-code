@@ -134,7 +134,7 @@ export function PaneTabStrip({
   onSplit: () => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const edges = useScrollEdges(scrollerRef, [entries.length]);
+  const edges = useScrollEdges(scrollerRef, entries.length);
   const multiProject = useMemo(() => new Set(entries.map((e) => e.session.project)).size > 1, [entries]);
   const active = entries.find((e) => e.key === activeKey);
 
@@ -349,7 +349,7 @@ export function SubAgentStrip({
 }) {
   const items = forest.descendants(root.key);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const edges = useScrollEdges(scrollerRef, [items.length]);
+  const edges = useScrollEdges(scrollerRef, items.length);
   useEffect(() => {
     const el = scrollerRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });

@@ -118,3 +118,115 @@ export function followBottomOnResize(
     content.removeEventListener("keydown", onAction, true);
   };
 }
+
+/** A scroll input as the transcript sees it. */
+export interface ReaderInput {
+  type: string;
+  key?: string;
+  button?: number;
+  onScroller?: boolean;
+  /** The wheel's vertical delta (negative: up). */
+  deltaY?: number;
+  shiftKey?: boolean;
+  /** The key went to a field (a form in the transcript), where it moves a caret, not the view. */
+  editable?: boolean;
+}
+
+const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
+
+/**
+ * Whether an input of the reader moves the view up: the wheel turned up, or
+ * a key that scrolls up (outside a field). The browser applies it before its
+ * scroll event is sent, and a follow write in between would put the view back.
+ */
+export function readerMovesUp(e: ReaderInput): boolean {
+  if (e.type === "wheel") return (e.deltaY ?? 0) < 0;
+  if (e.type !== "keydown" || e.editable) return false;
+  return UP_KEYS.has(e.key ?? "") || (e.key === " " && Boolean(e.shiftKey));
+}
+
+/**
+ * The transcript's follow of its last line: whether the reader is pinned
+ * there, and the three things that write the view (a new message or text, the
+ * frame after it, a size change) and the scroll events that read it.
+ * `show` says whether the "맨 아래로" button is due.
+ */
+export function createTranscriptFollow(
+  show: (button: boolean) => void,
+  now: () => number = () => performance.now(),
+  frame: (fn: () => void) => number = (fn) => window.requestAnimationFrame(fn),
+  cancelFrame: (id: number) => void = (id) => window.cancelAnimationFrame(id),
+) {
+  let lastTop = 0;
+  let autoScrolling = false;
+  let inputAt = -Infinity;
+  const follow = {
+    pinned: true,
+    /** The transcript changed: a pinned reader is put on the last line, now and in the next frame. */
+    follow(el: BottomScroller): () => void {
+      if (!follow.pinned) return () => {};
+      autoScrolling = true;
+      el.scrollTop = el.scrollHeight;
+      lastTop = el.scrollTop;
+      const id = frame(() => {
+        if (follow.pinned) {
+          el.scrollTop = el.scrollHeight;
+          lastTop = el.scrollTop;
+        }
+        autoScrolling = false;
+      });
+      return () => cancelFrame(id);
+    },
+    /** A scroll event. */
+    scrolled(el: BottomScroller) {
+      const prevTop = lastTop;
+      const top = el.scrollTop;
+      lastTop = top;
+      const reader = readerIsScrolling(inputAt, now());
+      // The follow's own scroll says nothing; a reader who scrolls during it is still heard.
+      if (autoScrolling && !reader) return;
+      const pinned = followAfterScroll({ pinned: follow.pinned, prevTop, top, gap: el.scrollHeight - top - el.clientHeight, reader });
+      follow.pinned = pinned;
+      show(!pinned);
+    },
+    /**
+     * Wheel, touch drag, scroll keys and the scrollbar: a scroll right after
+     * one of these is the reader's. One that moves the view up, where it can
+     * move, releases the follow at once: the browser may move the view before
+     * its scroll event comes, and a stream update in between must not take
+     * the reader back down.
+     */
+    input(e: ReaderInput, el?: BottomScroller) {
+      if (!readerScrollInput(e)) return;
+      inputAt = now();
+      if (follow.pinned && el && el.scrollTop > 0 && readerMovesUp(e)) {
+        follow.pinned = false;
+        show(true);
+      }
+    },
+    /** The "맨 아래로" button. */
+    toBottom(el: BottomScroller) {
+      follow.pinned = true;
+      autoScrolling = true;
+      el.scrollTop = el.scrollHeight;
+      lastTop = el.scrollTop;
+      show(false);
+      frame(() => {
+        autoScrolling = false;
+      });
+    },
+    /** The view was put somewhere by other code (an older page loaded above). */
+    moved(top: number) {
+      lastTop = top;
+    },
+    released() {
+      follow.pinned = false;
+      show(true);
+    },
+    rejoined() {
+      follow.pinned = true;
+      show(false);
+    },
+  };
+  return follow;
+}

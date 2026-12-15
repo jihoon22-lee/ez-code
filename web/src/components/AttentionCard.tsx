@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, HelpCircle, ShieldAlert, X } from "lucide-react";
 import { getSessionForest } from "../lib/session-forest";
 import { api, ApiError } from "../lib/api";
@@ -122,12 +122,14 @@ export function AttentionCard({
 
   // A new version of the request (a Provider restart changes it) may offer
   // other options: choices that no longer exist are dropped, free text stays.
-  useEffect(() => {
+  // Only a new version restores: the same request read again keeps what is typed.
+  const restoreDraft = useEffectEvent(() => {
     const saved = readAttentionDraft(draftKey);
     setValues(reconcileValues(item.fields, saved?.values));
     setCustomInput(saved?.custom ?? {});
     setAlwaysArmed(false);
-  }, [draftKey, item.version]);
+  });
+  useEffect(() => restoreDraft(), [draftKey, item.version]);
 
   const projectName = projects.find((p) => p.id === item.project)?.name ?? item.project;
   const forest = getSessionForest(sessions);
@@ -203,29 +205,31 @@ export function AttentionCard({
   const decisions = item.decisions && item.decisions.length > 0 ? item.decisions : ["once", "always", "reject"];
 
   // Keyboard triage shortcuts (Y = once, A = arm "always", N = reject) for the top active permission card
+  // The key press reads the card as it is then (decisions, armed, busy).
+  const onHotkey = useEffectEvent((e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const action = permissionHotkey(e, decisions, alwaysArmed);
+    if (!action) return;
+    e.preventDefault();
+    if (action.kind === "arm-always") setAlwaysArmed(true);
+    else if (action.kind === "cancel-always") setAlwaysArmed(false);
+    else void submitReply(buildPermissionReply(item, action.decision) as unknown as Record<string, unknown>);
+  });
   useEffect(() => {
     if (!hotkeyEnabled || item.kind !== "permission") return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      const action = permissionHotkey(e, decisions, alwaysArmed);
-      if (!action) return;
-      e.preventDefault();
-      if (action.kind === "arm-always") setAlwaysArmed(true);
-      else if (action.kind === "cancel-always") setAlwaysArmed(false);
-      else void submitReply(buildPermissionReply(item, action.decision) as unknown as Record<string, unknown>);
-    };
+    const onKeyDown = (e: KeyboardEvent) => onHotkey(e);
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hotkeyEnabled, item, decisions, busy, alwaysArmed]);
+  }, [hotkeyEnabled, item.kind]);
 
   const scope = alwaysScope(item);
 

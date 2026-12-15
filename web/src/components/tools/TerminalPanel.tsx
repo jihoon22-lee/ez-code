@@ -745,7 +745,7 @@ export function TerminalPanel({
   const [view, setView] = useState<TerminalView>({ terminals: [], activeId: "" });
   const { terminals, activeId } = view;
   const stripRef = useRef<HTMLDivElement>(null);
-  const edges = useScrollEdges(stripRef, [terminals.length]);
+  const edges = useScrollEdges(stripRef, terminals.length);
   // The tab that was just opened or chosen must be in view, however many sit in the strip.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -950,7 +950,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, loadList, supportsCwd, postTerminal],
+    [workspaceId, creating, loadList, supportsCwd, postTerminal, setActiveId],
   );
 
   // "이 폴더에서 터미널 열기": always a new terminal that starts in the folder.
@@ -1018,7 +1018,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, terminals, supportsCwd, postTerminal, dismissTerminal, loadList],
+    [workspaceId, creating, terminals, supportsCwd, postTerminal, dismissTerminal, loadList, setActiveId],
   );
 
   function quoteOutputToChat(id = activeId) {

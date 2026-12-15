@@ -8,6 +8,7 @@ import {
   UNSENT_UPLOAD_MS,
   UPLOAD_RETRY_MS,
   type SharedAnswer,
+  type SharedChange,
   type SharedSyncDeps,
 } from "./shared-sync-engine";
 
@@ -16,20 +17,23 @@ function daemon() {
   let revision = 100;
   const drafts = new Map<string, { text: string; revision: number }>();
   const pins = new Map<string, { pinned: boolean; revision: number }>();
-  const listeners = new Set<() => void>();
-  const state = { down: false as boolean | ApiError, writes: 0, leaving: [] as boolean[] };
+  // A listener gets the event's frame as a shared-state-v2 Daemon sends it.
+  const listeners = new Set<(frame: SharedChange) => void>();
+  const state = { down: false as boolean | ApiError, writes: 0, leaving: [] as boolean[], reads: 0, sessionReads: 0 };
   const check = () => {
     if (state.down === true) throw new ApiError(0, "서버와 연결할 수 없습니다.");
     if (state.down) throw state.down;
   };
-  const changed = () => {
-    for (const fn of [...listeners]) fn();
+  const changed = (frame: SharedChange) => {
+    for (const fn of [...listeners]) fn(frame);
   };
+  const draftFrame = (session: string, text: string, rev: number): SharedChange =>
+    text ? { kind: "draft", session, revision: rev } : { kind: "draft", session, revision: rev, cleared: true };
   return {
     state,
     drafts,
     pins,
-    onChange(fn: () => void) {
+    onChange(fn: (frame: SharedChange) => void) {
       listeners.add(fn);
     },
     snapshot(): SharedAnswer {
@@ -40,7 +44,20 @@ function daemon() {
     },
     async read(): Promise<SharedAnswer> {
       check();
+      state.reads += 1;
       return this.snapshot();
+    },
+    async readSession(session: string): Promise<SharedAnswer> {
+      check();
+      state.sessionReads += 1;
+      const all = this.snapshot();
+      return { drafts: all.drafts?.filter((r) => r.session === session), pins: all.pins?.filter((r) => r.session === session) };
+    },
+    /** A prompt sent with clearDraft was taken: the draft row is emptied. */
+    promptTaken(session: string): number {
+      drafts.set(session, { text: "", revision: ++revision });
+      changed(draftFrame(session, "", revision));
+      return revision;
     },
     async writeDraft(session: string, text: string, ifAbsent: boolean) {
       check();
@@ -48,7 +65,7 @@ function daemon() {
       const held = drafts.get(session);
       if (ifAbsent && held) return { revision: held.revision, taken: false };
       drafts.set(session, { text, revision: ++revision });
-      changed();
+      changed(draftFrame(session, text, revision));
       return { revision, taken: true };
     },
     async writePin(session: string, pinned: boolean, ifAbsent: boolean) {
@@ -57,7 +74,7 @@ function daemon() {
       const held = pins.get(session);
       if (ifAbsent && held) return { revision: held.revision, taken: false };
       pins.set(session, { pinned, revision: ++revision });
-      changed();
+      changed({ kind: "pin", session, revision, pinned });
       return { revision, taken: true };
     },
   };
@@ -79,6 +96,8 @@ function device(
     storage?: ReturnType<typeof browser>;
     known?: (session: string) => boolean;
     onAdopt?: () => void;
+    /** A shared-state-v2 Daemon: events carry rows, one session can be read. */
+    v2?: boolean;
   } = {},
 ) {
   const storage = options.storage ?? browser();
@@ -115,10 +134,12 @@ function device(
     },
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+    ...(options.v2 ? { rows: () => true, readSession: (session: string) => server.readSession(session) } : {}),
   };
   const sync = createSharedSync(deps);
   // The stream tells every connected browser that something changed.
-  server.onChange(() => void sync.sync());
+  if (options.v2) server.onChange((frame) => void sync.changed(frame));
+  else server.onChange(() => void sync.sync());
   return {
     drafts,
     pins,
@@ -529,5 +550,115 @@ describe("a session that is gone", () => {
     await settle(DRAFT_UPLOAD_MS * 2);
     expect(desk.sync.sessions()).toEqual(["pv~b"]);
     expect(server.drafts.get("pv~a")?.text).toBe("글");
+  });
+});
+
+describe("a Daemon whose events carry the rows (shared-state-v2)", () => {
+  it("takes a pin over as the event comes, and reads only the session of a draft with text", async () => {
+    const server = daemon();
+    const desk = device(server, { v2: true });
+    const phone = device(server, { v2: true });
+    await desk.sync.sync();
+    await phone.sync.sync();
+    server.state.reads = 0;
+    phone.pin("pv~a", true);
+    await settle();
+    expect(desk.pins).toEqual({ "pv~a": true });
+    expect(server.state.reads + server.state.sessionReads).toBe(0);
+    desk.type("pv~b", "책상에서 쓴 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(phone.drafts).toEqual({ "pv~b": "책상에서 쓴 글" });
+    // The phone read that one session; the desktop, whose own write it was, nothing.
+    expect(server.state.sessionReads).toBe(1);
+    expect(server.state.reads).toBe(0);
+  });
+
+  it("clears a sent draft everywhere with the prompt, and no request of its own", async () => {
+    const server = daemon();
+    const desk = device(server, { v2: true });
+    const phone = device(server, { v2: true });
+    desk.type("pv~a", "보낼 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(phone.drafts).toEqual({ "pv~a": "보낼 글" });
+    const writes = server.state.writes;
+    const reads = server.state.reads + server.state.sessionReads;
+    expect(desk.sync.rideClear("pv~a")).toBe(true);
+    desk.type("pv~a", "");
+    // The Daemon takes the prompt; its event comes before the prompt's answer.
+    const revision = server.promptTaken("pv~a");
+    await settle(UNSENT_UPLOAD_MS);
+    desk.sync.promptSettled("pv~a", revision);
+    await settle(UNSENT_UPLOAD_MS + DRAFT_UPLOAD_MS);
+    expect(phone.drafts).toEqual({});
+    expect(server.drafts.get("pv~a")).toEqual({ text: "", revision });
+    expect(server.state.writes).toBe(writes);
+    expect(server.state.reads + server.state.sessionReads).toBe(reads);
+    // Nothing is left to send.
+    await desk.sync.sync();
+    await settle(UNSENT_UPLOAD_MS);
+    expect(server.state.writes).toBe(writes);
+  });
+
+  it("sends the next draft typed while the prompt was out, after the prompt's clear", async () => {
+    const server = daemon();
+    const desk = device(server, { v2: true });
+    const phone = device(server, { v2: true });
+    desk.type("pv~a", "보낼 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(desk.sync.rideClear("pv~a")).toBe(true);
+    desk.type("pv~a", "");
+    desk.type("pv~a", "다음 글");
+    const revision = server.promptTaken("pv~a");
+    desk.sync.promptSettled("pv~a", revision);
+    await settle(DRAFT_UPLOAD_MS);
+    expect(server.drafts.get("pv~a")?.text).toBe("다음 글");
+    expect(phone.drafts).toEqual({ "pv~a": "다음 글" });
+  });
+
+  it("clears the plain way when the prompt cleared nothing", async () => {
+    const server = daemon();
+    const desk = device(server, { v2: true });
+    const phone = device(server, { v2: true });
+    desk.type("pv~a", "보낼 글");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(desk.sync.rideClear("pv~a")).toBe(true);
+    desk.type("pv~a", "");
+    await settle(DRAFT_UPLOAD_MS);
+    expect(server.drafts.get("pv~a")?.text).toBe("보낼 글");
+    // The answer was lost, or the Daemon could not write the row.
+    desk.sync.promptSettled("pv~a", undefined);
+    await settle();
+    expect(server.drafts.get("pv~a")?.text).toBe("");
+    expect(phone.drafts).toEqual({});
+  });
+
+  it("does not ride on the prompt while a write of the draft is on its way", async () => {
+    const server = daemon();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const desk = device(server, { v2: true });
+    desk.type("pv~a", "보낼 글");
+    // The write leaves after the pause, and its answer is held.
+    const write = server.writeDraft.bind(server);
+    server.writeDraft = async (session, text, ifAbsent) => {
+      await held;
+      return write(session, text, ifAbsent);
+    };
+    await settle(DRAFT_UPLOAD_MS);
+    expect(desk.sync.rideClear("pv~a")).toBe(false);
+    desk.type("pv~a", "");
+    release();
+    await settle();
+    await settle();
+    // The clear went after the write, as with a v1 Daemon: the row is empty.
+    expect(server.drafts.get("pv~a")?.text).toBe("");
+  });
+
+  it("does not ride without the feature, and reads the whole list for every event", async () => {
+    const server = daemon();
+    const desk = device(server);
+    expect(desk.sync.rideClear("pv~a")).toBe(false);
+    await desk.sync.changed({ kind: "pin", session: "pv~a", revision: 5, pinned: true });
+    expect(server.state.reads).toBe(1);
   });
 });

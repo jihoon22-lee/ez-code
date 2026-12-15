@@ -16,6 +16,13 @@ import { withheldQueueTexts } from "./withheld-queue-texts";
 
 /** A Daemon with GET /api/shared, PUT /api/sessions/{key}/draft and /pin, and the `shared` event. */
 export const SHARED_STATE_FEATURE = "shared-state-v1";
+/**
+ * A Daemon whose `shared` events carry a pin or a cleared draft, that reads
+ * one session's rows, and that clears a session's draft as it takes a prompt
+ * sent with `clearDraft`. Without it (a v0.9.0 Daemon) the page reads the
+ * whole list for every event and clears a sent draft with its own request.
+ */
+export const SHARED_ROWS_FEATURE = "shared-state-v2";
 /** What this browser has seen of the Daemon's copy and what it has still to send; one for all its tabs. */
 export const SHARED_BOOKS_STORAGE_KEY = "ez-code-shared-sync-v1";
 /** How long the page waits after sessions appear before it sends what it held back for them. */
@@ -77,6 +84,8 @@ export const sharedSync = createSharedSync({
   saveBooks,
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  rows: () => useAppStore.getState().features.includes(SHARED_ROWS_FEATURE),
+  readSession: (session) => api<SharedAnswer>(`/api/shared?session=${encodeURIComponent(session)}`),
 });
 
 let started = false;
@@ -86,7 +95,7 @@ export function startSharedState() {
   if (started) return;
   started = true;
   onSharedEdit((kind, session, cleared) => sharedSync.edited(kind, session, cleared));
-  streamBus.onShared(() => void sharedSync.sync());
+  streamBus.onShared((change) => void sharedSync.changed(change));
   // What changed while the stream was out is read again.
   streamBus.onResync(() => void sharedSync.sync());
   keepsSessionState({ name: "shared pins and drafts", drop: sharedSync.forget, sessions: () => sharedSync.sessions() });
