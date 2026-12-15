@@ -785,7 +785,8 @@ def browser(journeys):
     for j in journeys:
         log(j["version"], "browser", "desktop and 390×844 each: overview, session, composer reply, reasoning block, tool cards, "
             "approval card, Git tool and diff review hunk, "
-            + ("" if REAL else "on desktop a network cut during a streaming answer with the Git tool open (the answer, "
+            + ("network cut: skipped (fixture only), " if REAL else
+               "on desktop a network cut during a streaming answer with the Git tool open (the answer, "
                "an idle session and a file written meanwhile shown after it, without a reload), ")
             + "terminal echo, context usage "
             + ("shown" if j["contextUsage"] else "absent") + " in the usage tool; on the phone each closed tool returned to the conversation")
