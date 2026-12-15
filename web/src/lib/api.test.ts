@@ -198,4 +198,14 @@ describe("the code the Daemon names a refusal by", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("나중에 생긴 거절", { status: 409, headers: { "Ez-Error": "something-newer" } })));
     expect(((await api("/api/x").catch((err: ApiError) => err)) as ApiError).code).toBe("something-newer");
   });
+
+  it("carries the approval a project-boundary refusal waits for", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("허락해야 합니다.", { status: 409, headers: { "Ez-Error": "project-boundary", "Ez-Approval": "bt_1" } })),
+    );
+    await expect(api("/api/sessions/pv~s1/prompt", { body: {} })).rejects.toMatchObject({ status: 409, code: "project-boundary", approval: "bt_1" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("세션이 실행 중입니다.", { status: 409, headers: { "Ez-Error": "session-running" } })));
+    expect(((await api("/api/x").catch((err: ApiError) => err)) as ApiError).approval).toBeUndefined();
+  });
 });

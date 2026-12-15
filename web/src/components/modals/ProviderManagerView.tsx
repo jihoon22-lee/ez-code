@@ -22,6 +22,8 @@ import { useUI } from "../../store/ui-store";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Modal } from "../../ui/dialog";
 import { Badge, Button, Input, Select, Switch } from "../../ui/primitives";
+import { ProjectScopeLine, SavedGrantRows } from "../ProjectBoundary";
+import { projectScopeView } from "../../lib/project-boundary";
 
 export function ProviderManagerView() {
   const providers = useAppStore((s) => s.providers);
@@ -307,6 +309,7 @@ export function ProviderManagerView() {
                       <span className={cn("truncate", notice.tone === "warn" ? "text-warning" : "text-text")} title={notice.detail}>{notice.label}</span>
                     </div>
                   )}
+                  {running && <ProjectScopeLine provider={p} />}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">연결 상태</span>
                     <span className="text-text">
@@ -315,6 +318,9 @@ export function ProviderManagerView() {
                     </span>
                   </div>
                 </div>
+
+                {/* A saved grant opens another Project: revoked from here. */}
+                {running && projectScopeView(p)?.state === "open" && <SavedGrantRows provider={p.id} />}
 
                 {restartNotice && (
                   <div className="text-[12px] text-status-running bg-status-running/10 border border-status-running/30 rounded-md px-2.5 py-2 break-words">

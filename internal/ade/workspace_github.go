@@ -57,7 +57,9 @@ func workspaceRepository(ctx context.Context, ws Workspace) (string, error) {
 // repository. gh starts git for its fetch, checkout and push, and that git
 // would honour hooks, core.sshCommand and credential helpers written into
 // the repository's config. The overrides reach it through the environment,
-// as they do for Pull and Push (see repositoryConfigOverrides).
+// as they do for Pull and Push (see repositoryConfigOverrides), and a
+// setting that refuses those refuses the gh command too: the error is then
+// the gitRemoteRefusal.
 func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
 	cmd, err := hostGitHubCommand(ctx, args...)
 	if err != nil {
@@ -69,6 +71,9 @@ func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*e
 		git = "/usr/bin/git"
 	}
 	overrides, err := repositoryConfigOverrides(ctx, git, dir, cmd.Env)
+	if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
+		return nil, refusal
+	}
 	if err != nil {
 		return nil, errors.New("Git 설정을 확인할 수 없어 GitHub CLI를 실행하지 않았습니다.")
 	}
@@ -76,6 +81,47 @@ func workspaceGitHubCommand(ctx context.Context, dir string, args ...string) (*e
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https:ssh")
 	cmd.Env = append(cmd.Env, overrides...)
 	return cmd, nil
+}
+
+// githubCommandStatus is the status of a request whose gh command was not
+// started: a setting of the repository that refuses it is for the user to
+// resolve, anything else is the host's.
+func githubCommandStatus(err error) int {
+	if errors.As(err, new(gitRemoteRefusal)) {
+		return http.StatusConflict
+	}
+	return http.StatusBadGateway
+}
+
+var (
+	errGitRemoteEnv   = errors.New("cannot build the environment of a remote Git command")
+	errGitRemoteFetch = errors.New("the fetch failed")
+)
+
+// fetchPullRequestHead fetches the head of pull request number from origin,
+// where GitHub keeps it as refs/pull/<number>/head, in the environment of
+// ez-code's own Fetch, and returns the commit. out is what a fetch that
+// failed printed. Where a setting of the repository refuses that Fetch, the
+// fetch does not start and the error is the gitRemoteRefusal.
+func fetchPullRequestHead(ctx context.Context, dir string, number int) (head string, out []byte, err error) {
+	env, err := remoteGitEnv(ctx, dir)
+	if refusal := gitRemoteRefusal(""); errors.As(err, &refusal) {
+		return "", nil, refusal
+	}
+	if err != nil {
+		return "", nil, errGitRemoteEnv
+	}
+	if out, err := remoteGit(ctx, dir, env, "fetch", "--no-tags", "origin", "refs/pull/"+strconv.Itoa(number)+"/head"); err != nil {
+		return "", out, errGitRemoteFetch
+	}
+	heads, err := fetchedHeads(ctx, dir)
+	if err == nil && len(heads) != 1 {
+		err = errors.New("the fetch of a pull request's head marked no single commit")
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return heads[0], nil, nil
 }
 
 type githubRecord struct {
@@ -270,7 +316,10 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		var in struct {
 			Number int `json:"number"`
 		}
-		if !input(w, r, &in) || in.Number <= 0 {
+		if !input(w, r, &in) {
+			return
+		}
+		if in.Number <= 0 {
 			http.Error(w, "유효한 PR 번호를 지정하세요.", http.StatusBadRequest)
 			return
 		}
@@ -286,9 +335,45 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		if reason, err := gitBlocked(ctx, ws.Directory, gitGuard{remote: true, whole: true}); gitRefused(w, reason, err) {
 			return
 		}
-		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, "pr", "checkout", strconv.Itoa(in.Number))
+		args := []string{"pr", "checkout", strconv.Itoa(in.Number)}
+		if repo, err := workspaceRepository(ctx, ws); err == nil {
+			// The pull requests listed here are origin's, and the head
+			// judged below is fetched from origin: gh does not choose
+			// another of the repository's remotes.
+			args = append(args, "--repo", repo)
+		}
+		// gh writes the files of the pull request's head, which is not here
+		// before gh fetches it. Where a filter could refuse one of them, the
+		// head is fetched first and every file of it is judged. gh fetches
+		// the head again: a commit pushed to the pull request in the seconds
+		// between is written without having been judged.
+		what := gitGuard{remote: true}
+		_, counted, err := what.counted(ctx, ws.Directory)
+		if gitRefused(w, "", err) {
+			return
+		}
+		if !counted.none() {
+			head, out, err := fetchPullRequestHead(ctx, ws.Directory, in.Number)
+			switch {
+			case errors.As(err, new(gitRemoteRefusal)):
+				http.Error(w, err.Error(), http.StatusConflict)
+			case errors.Is(err, errGitRemoteEnv):
+				http.Error(w, "Git 설정을 확인할 수 없어 원격 명령을 실행하지 않았습니다.", http.StatusBadGateway)
+			case errors.Is(err, errGitRemoteFetch):
+				gitRemoteFailed(w, out)
+			case err != nil:
+				gitUnavailable(w, err)
+			}
+			if err != nil {
+				return
+			}
+			if reason, err := gitIncomingBlocked(ctx, ws.Directory, what, gitIncoming{tree: head}); gitRefused(w, reason, err) {
+				return
+			}
+		}
+		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, args...)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			http.Error(w, err.Error(), githubCommandStatus(err))
 			return
 		}
 		out, err := cmd.CombinedOutput()
@@ -341,7 +426,7 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		}
 		cmd, err := workspaceGitHubCommand(ctx, ws.Directory, args...)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			http.Error(w, err.Error(), githubCommandStatus(err))
 			return
 		}
 		out, err := cmd.CombinedOutput()

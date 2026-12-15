@@ -302,8 +302,9 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 		}
 		return fail(nil, code, msg)
 	}
-	// Before the first request: every scoped copy of p carries it.
+	// Before the first request: every scoped copy of p carries them.
 	p.trust = s.trust
+	p.boundary = true
 	ready, finish := context.WithTimeout(runCtx, 40*time.Second)
 	// V2 may report an empty catalog before applying the profile. Custom
 	// profiles can also deliberately expose no models, e.g. before login.
@@ -338,7 +339,11 @@ func (s *State) launch(ctx context.Context, c *providerControl, workspace, model
 	c.cancel = cancel
 	c.done = make(chan struct{})
 	done := c.done
+	// The new process's saved grants are unknown until they are read
+	// (boundary_saved.go).
+	s.savedGrants.forget(p.ID)
 	s.publish(c, p, "running", "", Health{Process: true, API: true})
+	s.savedGrants.queue(p.ID)
 	go func() {
 		cause, code := "OpenCode가 예기치 않게 종료되었습니다.", "provider.ended"
 		if s.monitor(runCtx, p) {
@@ -497,8 +502,11 @@ func (s *State) impact(ctx context.Context, p *Provider) []impact {
 	for _, project := range projects {
 		for _, ws := range project.Workspaces {
 			scope := p.inWorkspace(project.ID, ws)
-			if scope.configUntrusted() {
-				// Nothing of this Provider runs there (see configTrust).
+			if err := scope.untrusted(); err != nil {
+				// Nothing of this Provider runs there (see configTrust),
+				// unless the Project had the answer before one above it
+				// was registered without it.
+				unknown = unknown || heldAbove(err)
 				continue
 			}
 			status, err := scope.activity(ctx)

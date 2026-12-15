@@ -5,6 +5,7 @@ import { api, ApiError } from "../lib/api";
 import { buildFormReply, buildPermissionReply } from "../lib/contracts";
 import type { AttentionCondition, AttentionField, AttentionItem } from "../lib/types";
 import { ALWAYS_CONFIRM_DELAY_MS, alwaysGrantAllowed, alwaysScope, permissionHotkey } from "../lib/permission-hotkeys";
+import { BOUNDARY_TERMS, boundaryMessage, isProjectBoundary, reachesEverywhere } from "../lib/project-boundary";
 import { cn } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { toast } from "../store/toast-store";
@@ -204,7 +205,11 @@ export function AttentionCard({
 
   const decisions = item.decisions && item.decisions.length > 0 ? item.decisions : ["once", "always", "reject"];
 
-  // Keyboard triage shortcuts (Y = once, A = arm "always", N = reject) for the top active permission card
+  // A request into another Project's Workspace: the Daemon offers once,
+  // this session or reject, and refuses "always".
+  const boundary = isProjectBoundary(item);
+
+  // Keyboard triage shortcuts (Y = once, A = arm "always", S = this session, N = reject) for the top active permission card
   // The key press reads the card as it is then (decisions, armed, busy).
   const onHotkey = useEffectEvent((e: KeyboardEvent) => {
     const target = e.target as HTMLElement | null;
@@ -250,10 +255,22 @@ export function AttentionCard({
                   {projectName} · {sessionTitle}
                 </Badge>
               )}
+              {boundary && (
+                <Badge className="text-[10.5px] text-warning bg-warning/12 border-warning/35">
+                  {BOUNDARY_TERMS.badge}
+                </Badge>
+              )}
               {item.status && item.status !== "pending" && (
                 <Badge className="text-[10.5px]">{item.status}</Badge>
               )}
             </div>
+            {boundary && (
+              <div data-boundary="project" className="mt-1 text-[12px] text-text leading-relaxed space-y-0.5">
+                <div>{boundaryMessage(item.boundaryProject ?? "")}</div>
+                {reachesEverywhere(item.resources ?? []) && <div className="text-dim">{BOUNDARY_TERMS.everywhere}</div>}
+                {!decisions.includes("session") && <div className="text-dim">{BOUNDARY_TERMS.wide}</div>}
+              </div>
+            )}
           </div>
         </div>
         {!inline && onOpenSession && (
@@ -401,6 +418,17 @@ export function AttentionCard({
               >
                 <Check size={13} /> 이번만 허용
                 {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] opacity-80">[Y]</kbd>}
+              </Button>
+            )}
+            {decisions.includes("session") && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void submitReply(buildPermissionReply(item, "session") as unknown as Record<string, unknown>)}
+              >
+                {BOUNDARY_TERMS.session}
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[S]</kbd>}
               </Button>
             )}
             {decisions.includes("always") && (

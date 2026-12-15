@@ -531,6 +531,11 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 			return
 		}
 		defer release()
+		// A compaction is a run of its own agent: checked like a prompt.
+		if err := s.ensureProjectScope(ctx, p, row, nil); err != nil {
+			refuseWithCode(w, codeProjectScopeUnverified, errProjectScopeUnverified.Error(), http.StatusConflict)
+			return
+		}
 		s.mu.Lock()
 		latest := s.sessions[row.Key]
 		switch {

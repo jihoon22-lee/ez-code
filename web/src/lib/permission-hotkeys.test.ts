@@ -27,6 +27,16 @@ describe("permission hotkeys", () => {
     expect(permissionHotkey({ key: "y", isComposing: true }, all, false)).toBeNull();
   });
 
+  it("maps S to this session only on a request that offers it", () => {
+    const boundary = ["once", "session", "reject"];
+    expect(permissionHotkey({ key: "s" }, boundary, false)).toEqual({ kind: "reply", decision: "session" });
+    expect(permissionHotkey({ key: "S" }, boundary, false)).toEqual({ kind: "reply", decision: "session" });
+    expect(permissionHotkey({ key: "s" }, all, false)).toBeNull();
+    expect(permissionHotkey({ key: "s", repeat: true }, boundary, false)).toBeNull();
+    // A boundary request never offers "always": A does nothing there.
+    expect(permissionHotkey({ key: "a" }, boundary, false)).toBeNull();
+  });
+
   it("names the saved scope, falling back to the request's resources", () => {
     expect(alwaysScope({ saveResources: ["git *"], resources: ["git status"] })).toEqual(["git *"]);
     expect(alwaysScope({ saveResources: [], resources: ["git status"] })).toEqual(["git status"]);

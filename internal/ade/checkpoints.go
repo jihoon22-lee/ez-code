@@ -36,11 +36,16 @@ const (
 	// The files of one snapshot that go through a Git filter are hashed again
 	// for every snapshot. More than this is not a snapshot's work.
 	checkpointUnfilteredLimit = 128 << 20
+	// Their names are kept to be handed to Git, up to this many bytes.
+	checkpointUnfilteredNames = 12 << 20
 )
 
 const checkpointFilteredReason = "이전 버전이 Git 필터를 거친 내용으로 저장한 체크포인트라 복원할 수 없습니다"
 
-var errCheckpointFiltered = errors.New("Git 필터를 거치는 파일이 커서 작업 경로의 상태를 저장할 수 없습니다")
+var (
+	errCheckpointFiltered     = errors.New("Git 필터를 거치는 파일이 커서 작업 경로의 상태를 저장할 수 없습니다")
+	errCheckpointFilteredMany = errors.New("Git 필터를 거치는 파일이 너무 많아 작업 경로의 상태를 저장할 수 없습니다")
+)
 
 type SessionCheckpoint struct {
 	ID          string `json:"id"`
@@ -111,30 +116,33 @@ func unfilterCheckpointIndex(ctx context.Context, dir string, env []string) erro
 	if err != nil || len(drivers.filter) == 0 {
 		return err
 	}
-	names := map[string]bool{}
-	for name := range drivers.filter {
-		names[name] = true
-	}
-	list, err := gitCommand(ctx, dir, gitIndexLimit, env, "ls-files", "-z", "--cached")
-	if err != nil {
-		return err
-	}
-	used, err := gitAttributePaths(ctx, dir, env, drivers, "", "filter", names, list)
-	if err != nil {
-		return err
-	}
 	var paths strings.Builder
 	var size int64
-	for path := range used {
+	last := ""
+	// Every path of the index is asked about, and only those under a filter
+	// are kept.
+	err = gitAttributeScan(ctx, dir, env, drivers, "", []string{"filter"}, nil, [][]string{{"ls-files", "-z", "--cached"}}, func(path, _, value string) error {
+		// An unmerged path is listed once for each of its stages.
+		if _, used := drivers.filter[value]; !used || path == last {
+			return nil
+		}
+		last = path
 		// A missing file is dropped by `git add -A`; a submodule is not a file.
 		info, err := os.Lstat(filepath.Join(dir, path))
 		if err != nil || !info.Mode().IsRegular() {
-			continue
+			return nil
 		}
 		if size += info.Size(); size > checkpointUnfilteredLimit {
 			return errCheckpointFiltered
 		}
+		if paths.Len()+len(path) >= checkpointUnfilteredNames {
+			return errCheckpointFilteredMany
+		}
 		paths.WriteString(path + "\x00")
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if paths.Len() == 0 {
 		return nil
@@ -339,7 +347,7 @@ func checkpointFailureReason(ctx context.Context, err error) string {
 		return "요청이 취소되었습니다"
 	}
 	switch {
-	case errors.Is(err, errCheckpointFiltered):
+	case errors.Is(err, errCheckpointFiltered), errors.Is(err, errCheckpointFilteredMany):
 		return err.Error()
 	case errors.Is(err, errGitConfiguration):
 		return "Git 설정을 읽을 수 없어 Git을 실행하지 않았습니다"

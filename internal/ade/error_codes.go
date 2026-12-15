@@ -35,6 +35,13 @@ const (
 	// A registration of a home folder, a folder above it or a system folder
 	// that the user has not confirmed (errWideProjectDirectory, 409).
 	codeProjectPathWide = "project-path-wide"
+	// A turn refused because the session's Project boundary rules could not
+	// be written or read back (errProjectScopeUnverified, 409).
+	codeProjectScopeUnverified = "project-scope-unverified"
+	// A prompt whose reference to another Project's file or session result
+	// waits for the user's approval (errProjectBoundary, 409); Ez-Approval
+	// names it.
+	codeProjectBoundary = "project-boundary"
 )
 
 // refuseWithCode answers a refusal with its code and then, unchanged, its

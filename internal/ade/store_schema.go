@@ -1,6 +1,10 @@
 package ade
 
-import "database/sql"
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+)
 
 // This file declares the store: every table, index and virtual table ez-code
 // keeps in projects.sqlite (the registry) and in gateway-sessions.sqlite (the
@@ -74,8 +78,8 @@ const registryPlanTable = `CREATE TABLE IF NOT EXISTS session_plans (
 project TEXT NOT NULL, workspace TEXT NOT NULL, session TEXT NOT NULL,
 revision INTEGER NOT NULL, items TEXT NOT NULL, PRIMARY KEY(project,workspace,session))`
 
-// managed_worktrees and managed_source, below version 6. verified_source is
-// an additive step (registrySteps).
+// managed_worktrees and managed_source, below version 6. verified_source and
+// created_branch are additive steps (registrySteps).
 const registryManagedWorktrees = `CREATE TABLE IF NOT EXISTS managed_worktrees (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL, child TEXT NOT NULL DEFAULT '',
     base TEXT NOT NULL, ref TEXT NOT NULL, common TEXT NOT NULL,
@@ -105,6 +109,11 @@ var registrySteps = []storeStep{
 	// v0.6.1: a named worktree may store its child branch in ref. Existing
 	// databases and rows created by an older Daemon keep the default zero.
 	{table: "managed_worktrees", column: "verified_source", stmt: "ALTER TABLE managed_worktrees ADD COLUMN verified_source INTEGER NOT NULL DEFAULT 0"},
+	// v0.9.1: the branch (refs/heads/...) a reservation's create makes,
+	// written before Git runs, so that a create cut short can take back the
+	// branch `git worktree add -b` made first. '' for a detached worktree;
+	// an earlier release writes rows without the column and so leaves it ''.
+	{table: "managed_worktrees", column: "created_branch", stmt: "ALTER TABLE managed_worktrees ADD COLUMN created_branch TEXT NOT NULL DEFAULT ''"},
 
 	// The prompt queue; v0.7.1 neither knows nor reads it.
 	{stmt: `CREATE TABLE IF NOT EXISTS prompt_queue(id TEXT PRIMARY KEY, session TEXT NOT NULL, project TEXT NOT NULL, workspace TEXT NOT NULL, epoch TEXT NOT NULL, generation TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL);
@@ -285,6 +294,18 @@ var registrySteps = []storeStep{
 		kind TEXT NOT NULL, session TEXT NOT NULL, value TEXT NOT NULL,
 		revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind, session))`},
 
+	// v0.9.1: what the user let a session reach in another Project ("이 세션에서
+	// 허용", boundary_grants.go). session is the root session the grant holds
+	// in, origin the session that asked, target the other Project, action the
+	// permission the request asked (external_directory or shell) and pattern
+	// what the grant lets through. Releases before v0.9.1 neither know nor
+	// read it.
+	{stmt: `CREATE TABLE IF NOT EXISTS boundary_grants(
+		id TEXT PRIMARY KEY, session TEXT NOT NULL, origin TEXT NOT NULL,
+		project TEXT NOT NULL, workspace TEXT NOT NULL, target TEXT NOT NULL,
+		action TEXT NOT NULL, pattern TEXT NOT NULL, created INTEGER NOT NULL);
+		CREATE INDEX IF NOT EXISTS boundary_grants_session ON boundary_grants(session, created)`},
+
 	// The Provider cache. The Native conversation remains in OpenCode; only
 	// the user's intent and the last observed session summaries are needed
 	// to present a stopped profile.
@@ -302,6 +323,8 @@ var registrySteps = []storeStep{
 	// v0.9.0: whether the user accepted the repository's own OpenCode config
 	// for a Project (see configTrust).
 	{run: applyProjectConfigTrust},
+	// v0.9.1: applyProjectConfigCarry follows these steps (applyStoreSchema).
+	// It reads the Provider configs, which no step here does.
 }
 
 // applyProjectConfigTrust adds projects.config_trusted. A Provider that
@@ -327,7 +350,108 @@ func applyProjectConfigTrust(db *sql.DB) error {
 		UPDATE projects SET config_trusted=1`); err != nil {
 		return err
 	}
+	// The trust given here came over without the question: a registry that
+	// already records that (a rollback put the column's copy back) records
+	// it of these rows too.
+	var carried bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_trust_carried')").Scan(&carried); err != nil {
+		return err
+	}
+	if carried {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_carried(project) SELECT id FROM projects"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// applyProjectConfigCarry records which Projects were trusted without the
+// question about each Provider, and the Providers that trust covers. A
+// Project trusted when this release first opens a registry is one of them:
+// v0.9.0 marked every Project from before the question trusted and kept the
+// user's answers in the same column, so the two cannot be told apart. The
+// Providers are the ones of providers (the instance's providers.json) that
+// read project config at that moment: those had read the config of those
+// Projects with the user's rights already. They are taken in the transaction
+// that creates the tables, so they are taken once and from that list only. A
+// list that cannot be read leaves none, and nothing adds one later
+// (keepProjectConfigCarriers). An answer given since (registerWorkspaceTx,
+// updateProject) takes a Project off the list.
+//
+// Releases before this one neither read nor write the tables. A Project they
+// register is not carried, which is right whatever they answered; one they
+// trust after it was carried stays carried, which asks once more.
+func applyProjectConfigCarry(db *sql.DB, providers string) error {
+	var exists bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_trust_carriers')").Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		_, err := db.Exec("DELETE FROM config_trust_carried WHERE project NOT IN (SELECT id FROM projects)")
+		return err
+	}
+	var configs []Config
+	if raw, err := os.ReadFile(providers); err != nil || json.Unmarshal(raw, &configs) != nil {
+		configs = nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS config_trust_carried(project TEXT PRIMARY KEY);
+		CREATE TABLE config_trust_carriers(provider TEXT PRIMARY KEY);
+		INSERT OR IGNORE INTO config_trust_carried(project) SELECT id FROM projects WHERE config_trusted=1`); err != nil {
+		return err
+	}
+	for _, cfg := range configs {
+		if cfg.ID != "" && useProjectConfig(cfg) {
+			if _, err = tx.Exec("INSERT OR IGNORE INTO config_trust_carriers(provider) VALUES(?)", cfg.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// keepProjectConfigCarriers drops from config_trust_carriers the Providers
+// keep does not name (keepCarriers) and returns the rest. It adds none: one
+// switched back on, or registered under the ID of one that was, reads the
+// config for the first time.
+func (r *projectRegistry) keepProjectConfigCarriers(keep func(provider string) bool) (map[string]bool, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query("SELECT provider FROM config_trust_carriers")
+	if err != nil {
+		return nil, err
+	}
+	carriers := map[string]bool{}
+	var gone []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if keep(id) {
+			carriers[id] = true
+		} else {
+			gone = append(gone, id)
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range gone {
+		if _, err = tx.Exec("DELETE FROM config_trust_carriers WHERE provider=?", id); err != nil {
+			return nil, err
+		}
+	}
+	return carriers, tx.Commit()
 }
 
 // applyMessageSearchTerms brings up the FTS5 terms of the message search.
@@ -370,8 +494,14 @@ func applyMessageSearchTerms(db *sql.DB) error {
 
 // applyStoreSchema brings a registry database that migrate() has brought to
 // user_version 6 up to the current schema. It does not change user_version.
-func applyStoreSchema(db *sql.DB) error {
-	return applyStoreSteps(db, registrySteps)
+// providers is the instance's providers.json ("" for none): the first time,
+// the trust from before the question takes its Providers from it
+// (applyProjectConfigCarry).
+func applyStoreSchema(db *sql.DB, providers string) error {
+	if err := applyStoreSteps(db, registrySteps); err != nil {
+		return err
+	}
+	return applyProjectConfigCarry(db, providers)
 }
 
 // ---------------------------------------------------------------------------

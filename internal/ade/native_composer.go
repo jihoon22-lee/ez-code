@@ -22,6 +22,9 @@ type nativeReference struct {
 type nativePromptOptions struct {
 	Delivery   string            `json:"delivery,omitempty"`
 	References []nativeReference `json:"references,omitempty"`
+	// Grants name the approvals of references from another Project
+	// (boundary_transfers.go).
+	Grants []string `json:"grants,omitempty"`
 }
 
 type nativeChoice struct {

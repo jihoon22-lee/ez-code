@@ -131,7 +131,12 @@ func (s *State) unregister(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, work := range workspaces {
 			scope := p.inWorkspace(project.ID, work)
-			if scope.configUntrusted() {
+			if err := scope.untrusted(); heldAbove(err) {
+				// The Project had the answer, so the Provider may run
+				// something there, and it cannot be asked now.
+				http.Error(w, p.Name+"의 작업 상태를 확인할 수 없습니다. "+trustSentence(err), 409)
+				return
+			} else if err != nil {
 				// Nothing of this Provider runs there (see configTrust).
 				continue
 			}

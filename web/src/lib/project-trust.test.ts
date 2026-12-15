@@ -4,6 +4,7 @@ import { buildImportApplyBody } from "./contracts";
 import {
   hasProjectTrust,
   needsProjectTrust,
+  PROJECT_TRUST_CARRY_FEATURE,
   PROJECT_TRUST_FEATURE,
   projectTrusted,
   registrationRequest,
@@ -30,6 +31,19 @@ describe("needsProjectTrust", () => {
     expect(needsProjectTrust(ON, { configTrusted: false }, [])).toBe(false);
     expect(needsProjectTrust(ON, { configTrusted: false }, [{ enableProjectConfig: false }])).toBe(false);
     expect(needsProjectTrust(ON, { configTrusted: false }, [{ enableProjectConfig: false }, {}])).toBe(true);
+  });
+
+  it("asks about a trust that came over from before the question for a Provider that did not read the config then", () => {
+    const CARRY = [PROJECT_TRUST_FEATURE, PROJECT_TRUST_CARRY_FEATURE];
+    const carried = { configTrusted: true, configTrustCarried: true };
+    expect(needsProjectTrust(CARRY, carried, [{ configTrustCarrier: true }])).toBe(false);
+    expect(needsProjectTrust(CARRY, carried, [{}])).toBe(true);
+    expect(needsProjectTrust(CARRY, carried, [{ configTrustCarrier: true }, {}])).toBe(true);
+    expect(needsProjectTrust(CARRY, carried, [{ enableProjectConfig: false }])).toBe(false);
+    // An answer given since covers every Provider.
+    expect(needsProjectTrust(CARRY, { configTrusted: true }, [{}])).toBe(false);
+    // A Daemon that does not announce it is not asked about it.
+    expect(needsProjectTrust(ON, carried, [{}])).toBe(false);
   });
 
   it("calls a Project trusted only when the Daemon says so", () => {
