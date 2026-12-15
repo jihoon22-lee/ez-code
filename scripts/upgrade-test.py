@@ -304,15 +304,13 @@ def main():
         )
         assert running_release("daemon") == old and running_release("gateway") == old
         old_index = served_index()
-        # What the published release already does decides what the candidate
-        # can be seen to add, and what the published release is seen to leave
-        # alone. Its Daemon says which features it has; its start has or has
-        # not recorded what the operator wants running.
+        # An update is supported from v0.9.0 on (v0.7.1 goes through v0.9.0
+        # first): the published release exports usage, notifies browsers,
+        # answers A2A, asks about a repository's own config and records what
+        # the operator wants running. An older bundle fails here, not later.
         announced = set(api("/ipc")["features"])
-        exports, notifies, answers_agents, asks = (
-            name in announced for name in ("telemetry-otlp-v1", "push-v1", "a2a-v1", "project-trust-v1")
-        )
-        records_intent = (ROOT / "run-intent.json").exists()
+        assert {"telemetry-otlp-v1", "push-v1", "a2a-v1", "project-trust-v1"} <= announced, sorted(announced)
+        assert (ROOT / "run-intent.json").exists(), "the published release recorded no start"
 
         directory = ROOT / "test-workspaces" / "upgrade"
         directory.mkdir(parents=True)
@@ -333,8 +331,8 @@ def main():
             ],
             check=True,
         )
-        # A published release that asks about the repository's own OpenCode
-        # config is answered; one from before the question registers as it did.
+        # The published release asks about the repository's own OpenCode
+        # config, and is answered.
         project = api("/api/projects", accepted({"directory": str(directory)}))
         workspace = project["workspaces"][0]["id"]
         paths = {}
@@ -380,18 +378,12 @@ def main():
 
         supervisor = supervise(new_control)
         report = supervisor_rounds()
-        if records_intent:
-            # The published release recorded its start, and a supervisor of
-            # the candidate goes by that record at once.
-            assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
-        else:
-            # The published release recorded no start, so a supervisor of the
-            # candidate stands by.
-            assert not (ROOT / "run-intent.json").exists()
-            assert "recorded" in report.get("standingBy", ""), report
+        # The published release recorded its start, and a supervisor of the
+        # candidate goes by that record at once.
+        assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
         end(supervisor)
-        # Writing the unit records what runs now where nothing was recorded,
-        # and the unit's copy of the scripts supervises from then on.
+        # Writing the unit keeps the record of what runs, and the unit's copy
+        # of the scripts supervises from then on.
         unit = run(new_control, "supervisor-unit")
         assert f'"{ROOT}/control/scripts/dev" supervise' in unit, unit
         intent = json.loads((ROOT / "run-intent.json").read_text())
@@ -436,17 +428,12 @@ def main():
         # releases are still there to switch to.
         assert control_marker(ROOT / "control") == copied
         assert sorted(item.name for item in (ROOT / "releases").iterdir()) == sorted([old, new])
-        # A published release that records what the operator wants is
-        # supervised, and its stop is respected. One whose stop records
-        # nothing is a release the supervisor cannot follow: it leaves that
-        # release alone instead of undoing the stop.
+        # The published release records what the operator wants, so it is
+        # supervised and its stop is respected.
         stopped = json.loads((ROOT / "gateway.pid").read_text())["pid"]
         run(old_control, "stop")
         report = supervisor_rounds()
-        if records_intent:
-            assert report["roles"]["gateway"] == "stopped by the operator", report
-        else:
-            assert "not supervised" in report["roles"]["gateway"], report
+        assert report["roles"]["gateway"] == "stopped by the operator", report
         assert not Path(f"/proc/{stopped}").exists()
         assert json.loads((ROOT / "gateway.pid").read_text())["pid"] == stopped, "The supervisor started a Gateway"
         run(old_control, "start")
@@ -455,14 +442,9 @@ def main():
         assert {key: texts(path) for key, path in paths.items()} == before
         assert registry() == left_by_previous
         # The rollback put back the registry as the published release left
-        # it. A release from before the question has no column, so the
-        # candidate's went with it, and a folder that release registers now is,
-        # to the next update, one more Project from before the question: that
-        # release asked its Provider about the folder as soon as it was
-        # registered, so there is nothing left to withhold, and the update
-        # does not ask about it. A release that asks keeps its column, and a
-        # folder registered there without an answer stays unanswered.
-        assert ("config_trusted" in project_columns()) == asks
+        # it. That release asks too and keeps its column, and a folder
+        # registered there without an answer stays unanswered.
+        assert "config_trusted" in project_columns()
         during = ROOT / "test-workspaces" / "registered-in-rollback"
         during.mkdir(parents=True)
         during_project = api("/api/projects", {"directory": str(during)})
@@ -472,7 +454,7 @@ def main():
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
         came_back = next(row for row in api("/api/state")["projects"] if row["id"] == during_project["id"])
-        assert came_back["configTrusted"] is (not asks), came_back
+        assert came_back["configTrusted"] is False, came_back
         # It is left again, so that what follows compares the same registry.
         wait_update_ready(60, "The candidate never became idle")
         api("/api/projects/" + quote(during_project["id"], safe=""), method="DELETE")
@@ -693,45 +675,30 @@ def main():
         )
         assert listed_sessions() >= set(paths)
         assert (ROOT / "telemetry.json").exists() and (ROOT / "daemon.log.1").exists() and bundles[0].exists()
-        if exports:
-            # It exports what it records itself, to the collector the
-            # candidate was given.
-            wait_until(
-                lambda: len(collector.ids) == sent + len(paths),
-                timeout=60,
-                message="The published release did not export what it recorded",
-            )
-        else:
-            assert len(collector.ids) == sent, "the published release sent usage"
+        # It exports what it records itself, to the collector the candidate
+        # was given.
+        wait_until(
+            lambda: len(collector.ids) == sent + len(paths),
+            timeout=60,
+            message="The published release did not export what it recorded",
+        )
         # The published release opens its own page on the candidate's data.
         assert served_index() == old_index
         assert ledger("SELECT count(*) FROM push_devices")[0][0] == 1 and (ROOT / "push.json").exists()
-        if notifies:
-            # It notifies the browser the candidate registered, with the
-            # candidate's key, of the runs it finished.
-            assert served("/sw.js")[0] == 200
-            wait_until(
-                lambda: len(pushes.got) == 1 + len(paths),
-                timeout=30,
-                message="The published release did not notify the registered browser",
-            )
-        else:
-            # It has no service worker to offer (a browser keeps the one it
-            # has, which handles only push and notificationclick) and sends
-            # nothing.
-            assert served("/sw.js")[0] == 404
-            assert len(pushes.got) == 1, "the published release sent a notification"
+        # It notifies the browser the candidate registered, with the
+        # candidate's key, of the runs it finished.
+        assert served("/sw.js")[0] == 200
+        wait_until(
+            lambda: len(pushes.got) == 1 + len(paths),
+            timeout=30,
+            message="The published release did not notify the registered browser",
+        )
         notified = len(pushes.got)
         kept = ledger("SELECT id, next, last_at FROM prompt_schedules")
         assert kept == [(planned["id"], planned["next"], 0)], kept
-        if answers_agents:
-            # The token the candidate issued opens the same Project there.
-            assert served(card, bearer) == (200, "application/json"), served(card, bearer)
-        else:
-            # The published release has no A2A route: the token opens nothing
-            # there.
-            assert not served(card, bearer)[1].startswith("application/json"), served(card, bearer)
-        # Either way its row is left alone.
+        # The token the candidate issued opens the same Project there, and
+        # its row is left alone.
+        assert served(card, bearer) == (200, "application/json"), served(card, bearer)
         assert ledger("SELECT project FROM a2a_tokens") == [(again["id"],)]
         wait_update_ready(60, "The published release never became idle")
         run(new_control, "release", "activate", "daemon", new)
@@ -795,12 +762,8 @@ def main():
         print(
             f"{old} -> {new}: sessions, timelines and checkpoints of the published "
             "release survived activation, rollback, reactivation and a "
-            "re-registration of their path. "
-            + (
-                "A supervisor went by what the published release recorded, and respected its stop after the rollback."
-                if records_intent
-                else "A supervisor stood by until its unit recorded what runs, and left the published release alone after the rollback."
-            ),
+            "re-registration of their path. A supervisor went by what the published "
+            "release recorded, and respected its stop after the rollback.",
             flush=True,
         )
     finally:
