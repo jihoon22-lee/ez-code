@@ -329,6 +329,15 @@ def forget_ended(role, pid):
         pass
 
 
+def tailnet_addresses():
+    """This device's tailnet addresses, or none when Tailscale does not say."""
+    try:
+        return get_json("tailscale", "status", "--json")["Self"].get("TailscaleIPs") or []
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        # The Gateway then reports what it could not bind.
+        return []
+
+
 def occupied(role, cfg):
     """Refuse to start a role whose port or lock another process holds.
 
@@ -346,6 +355,21 @@ def occupied(role, cfg):
                     "so the Gateway was not started. Stop that program, or remove "
                     f"{root}/access.json to choose a new port."
                 ) from error
+        public = cfg.get("Public")
+        for address in tailnet_addresses() if public else ():
+            # The Gateway listens on each tailnet address of this device
+            # (internal/ade/tailnet.go), and ends at once if one is taken.
+            family = socket.AF_INET6 if ":" in address else socket.AF_INET
+            with socket.socket(family) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    probe.bind((address, public))
+                except OSError as error:
+                    raise RuntimeError(
+                        f"Tailscale 주소 {address}의 포트 {public}을(를) 다른 프로그램이 사용 중이라 "
+                        "Gateway를 시작하지 않았습니다. 그 프로그램을 멈추거나, "
+                        "scripts/dev access local 후 scripts/dev access tailscale로 새 포트를 고르세요."
+                    ) from error
         return
     with (root / "daemon.lock").open("a") as lock:
         try:
@@ -2267,6 +2291,9 @@ def main():
         intend(gateway=True)
         stop("gateway")
     else:
+        if not owned("gateway"):
+            # A taken Gateway port refuses the start before the Daemon runs.
+            occupied("gateway", cfg)
         intend(daemon=True, gateway=True)
         start("daemon", cfg)
     start("gateway", cfg)
