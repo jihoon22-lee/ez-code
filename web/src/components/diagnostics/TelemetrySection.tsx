@@ -93,7 +93,7 @@ function ExportStatus({ status, now, spans }: { status: TelemetryStatus | undefi
             <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5">
               <Badge className="text-success bg-success/12 border-success/35">켜짐</Badge>
               {(status.since ?? 0) > 0 && (
-                <span className="text-[11.5px] text-faint">
+                <span className="text-[12px] text-faint">
                   <When at={status.since ?? 0} now={now} /> 켬
                 </span>
               )}
@@ -120,7 +120,7 @@ function ExportStatus({ status, now, spans }: { status: TelemetryStatus | undefi
           <Field label="마지막 오류">
             <span className="text-danger">{status.lastError}</span>
             {status.lastErrorAt ? (
-              <span className="ml-1.5 text-[11.5px] text-faint">
+              <span className="ml-1.5 text-[12px] text-faint">
                 <When at={status.lastErrorAt} now={now} />
               </span>
             ) : null}
@@ -132,7 +132,7 @@ function ExportStatus({ status, now, spans }: { status: TelemetryStatus | undefi
           </Field>
         ) : null}
       </dl>
-      <p className="py-1.5 text-[11px] text-faint">보낸 수와 거절된 수는 Daemon이 시작된 뒤부터 셉니다.</p>
+      <p className="py-1.5 text-[12px] text-faint">보낸 수와 거절된 수는 Daemon이 시작된 뒤부터 셉니다.</p>
     </div>
   );
 }
@@ -245,13 +245,13 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
           disabled={saving}
           className="font-mono"
         />
-        <p className="text-[11px] text-faint">경로를 비우면 /v1/traces로 보냅니다. 인증 값은 주소에 넣지 말고 헤더로 지정하세요.</p>
+        <p className="text-[12px] text-faint">경로를 비우면 /v1/traces로 보냅니다. 인증 값은 주소에 넣지 말고 헤더로 지정하세요.</p>
       </div>
 
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[12px] font-medium text-dim">헤더</span>
-          <span className="text-[11px] text-faint">
+          <span className="text-[12px] text-faint">
             {form.headers.length}/{MAX_TELEMETRY_HEADERS}
           </span>
         </div>
@@ -307,7 +307,7 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
           >
             <Plus size={12} /> 헤더 추가
           </Button>
-          <span className="text-[11px] text-faint">
+          <span className="text-[12px] text-faint">
             {full ? `헤더는 ${MAX_TELEMETRY_HEADERS}개까지 지정할 수 있습니다.` : "저장한 값은 다시 보여 주지 않습니다. 비워 두면 저장된 값을 그대로 씁니다."}
           </span>
         </div>
@@ -325,7 +325,7 @@ function ExportFormFields({ stored, onSaved }: { stored: TelemetrySettings; onSa
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {changed && <span className="mr-auto text-[11.5px] text-faint">저장하지 않은 변경이 있습니다.</span>}
+        {changed && <span className="mr-auto text-[12px] text-faint">저장하지 않은 변경이 있습니다.</span>}
         {draft && (
           <Button variant="ghost" onClick={cancel} disabled={saving}>
             변경 취소

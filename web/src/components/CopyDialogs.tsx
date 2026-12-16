@@ -71,11 +71,11 @@ export function CopyDialogs() {
         />
         <div className="flex items-center justify-between gap-2 mt-3">
           {copied === "failed" ? (
-            <span role="alert" className="text-[11.5px] text-danger">
+            <span role="alert" className="text-[12px] text-danger">
               복사하지 못했습니다 · {shortcutLabel("C")}를 누르세요
             </span>
           ) : (
-            <span className="text-[11.5px] text-faint tabular-nums">
+            <span className="text-[12px] text-faint tabular-nums">
               {fallback ? `${fallback.text.length.toLocaleString("ko-KR")}자` : ""}
             </span>
           )}

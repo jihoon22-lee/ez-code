@@ -44,7 +44,7 @@ function TypeTable({ types, now }: { types: NativeEventTypeCount[]; now: number 
     <div className="mt-2 overflow-x-auto">
       <table className="w-full min-w-[560px] border-collapse text-[12.5px]">
         <thead>
-          <tr className="border-b border-border text-left text-[11.5px] text-faint">
+          <tr className="border-b border-border text-left text-[12px] text-faint">
             <th scope="col" className="py-1.5 pr-3 font-medium">종류</th>
             <th scope="col" className="py-1.5 pr-3 font-medium">처리</th>
             <th scope="col" className="py-1.5 pr-3 text-right font-medium">개수</th>
@@ -85,7 +85,7 @@ function TypeList({ types, now }: { types: NativeEventTypeCount[]; now: number }
             <span className="min-w-0 font-mono text-[12px] text-text break-all">{t.type}</span>
             <Handling handling={t.handling} />
           </div>
-          <div className="mt-0.5 text-[11.5px] text-faint tabular-nums">
+          <div className="mt-0.5 text-[12px] text-faint tabular-nums">
             {count(t.count)}건 · 처음 <When at={t.first} now={now} /> · 마지막 <When at={t.last} now={now} />
           </div>
         </li>

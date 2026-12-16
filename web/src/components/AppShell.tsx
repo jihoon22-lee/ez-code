@@ -389,7 +389,7 @@ export function AppShell() {
           {reducedMotion && (
             <span
               title="CPU 절약 모드 활성화됨 (애니메이션·블러 꺼짐)"
-              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[11px] text-accent"
+              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[12px] text-accent"
             >
               <Cpu size={11} /> CPU 절약
             </span>
@@ -720,12 +720,12 @@ function MobileNavTab({
       <span className="relative">
         {icon}
         {badge !== undefined && badge > 0 && (
-          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-[10px] font-mono tabular-nums font-bold inline-flex items-center justify-center">
+          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-[12px] font-mono tabular-nums font-bold inline-flex items-center justify-center">
             {badge}
           </span>
         )}
       </span>
-      <span className="text-[10.5px] font-medium leading-none">{label}</span>
+      <span className="text-[12px] font-medium leading-none">{label}</span>
     </button>
   );
 }

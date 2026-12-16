@@ -37,7 +37,7 @@ export function ToastHost() {
           </span>
           <div className="min-w-0 flex-1">
             <div className="font-medium text-text">{t.title}</div>
-            {t.detail && <div className="text-[11.5px] text-dim mt-0.5 break-words">{t.detail}</div>}
+            {t.detail && <div className="text-[12px] text-dim mt-0.5 break-words">{t.detail}</div>}
             {t.action && (
               <button
                 type="button"
@@ -45,7 +45,7 @@ export function ToastHost() {
                   t.action?.run();
                   dismiss(t.id);
                 }}
-                className="mt-1.5 text-[11.5px] font-medium text-accent hover:underline cursor-pointer"
+                className="mt-1.5 text-[12px] font-medium text-accent hover:underline cursor-pointer"
               >
                 {t.action.label}
               </button>

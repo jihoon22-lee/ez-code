@@ -85,12 +85,12 @@ export function ContextUsageSection({
         {current?.usage ? (
           <UsageBody usage={current.usage} />
         ) : current ? (
-          <p className="text-[11.5px] text-faint">
+          <p className="text-[12px] text-faint">
             {T.unavailable}
             {current.error ? ` · ${current.error}` : ""}
           </p>
         ) : (
-          <p className="text-[11.5px] text-faint">{T.loading}</p>
+          <p className="text-[12px] text-faint">{T.loading}</p>
         )}
       </div>
     </section>
@@ -105,7 +105,7 @@ function UsageBody({ usage }: { usage: ContextUsage }) {
   const fill = bar.ratio === undefined ? 0 : Math.min(1, bar.ratio);
   return (
     <>
-      <div className="flex items-baseline justify-between gap-2 text-[11.5px]">
+      <div className="flex items-baseline justify-between gap-2 text-[12px]">
         <span className="text-faint">측정값 / 한도</span>
         <span className="tabular-nums text-text" title={`${formatExact(measured)} / ${limit > 0 ? formatExact(limit) : "?"} 토큰`}>
           {limit > 0 ? `${formatCompact(measured)} / ${formatCompact(limit)} · ${percentLabel(bar.ratio ?? 0)}` : `${formatCompact(measured)} · ${T.noLimit}`}
@@ -128,7 +128,7 @@ function UsageBody({ usage }: { usage: ContextUsage }) {
         </div>
       )}
       {(bar.trigger !== undefined || usage.compactionCount > 0) && (
-        <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-dim tabular-nums">
+        <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-dim tabular-nums">
           {bar.trigger !== undefined && compactionTrigger !== undefined && (
             <span title={`${formatExact(compactionTrigger)} 토큰`}>
               <span aria-hidden className="mr-1 inline-block h-2 w-0.5 rounded-full bg-dim align-middle" />
@@ -143,8 +143,8 @@ function UsageBody({ usage }: { usage: ContextUsage }) {
         </p>
       )}
       {parts.length > 0 && (
-        <div className="space-y-1 border-t border-border pt-2 text-[11.5px]">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-faint">
+        <div className="space-y-1 border-t border-border pt-2 text-[12px]">
+          <div className="flex items-center justify-between gap-2 text-[12px] text-faint">
             <span>{T.parts}</span>
             <span className="tabular-nums" title={`${formatExact(usage.estimatedTotal)} 토큰`}>
               {T.estimated} {formatCompact(usage.estimatedTotal)}

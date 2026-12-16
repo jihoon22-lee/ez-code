@@ -70,12 +70,12 @@ export function RichCard({
           {entry.scope && answerRoute === "session" && (
             // A form in a panel, waiting in this timeline: say where else it shows.
             <span data-surface-scope={entry.scope} title={`${scopeLabel(entry.scope)} 화면 · ${entry.slot ?? ""}`} className="min-w-0">
-              <Badge className="text-[10.5px] max-w-[14rem] truncate">
+              <Badge className="text-[12px] max-w-[14rem] truncate">
                 {scopeLabel(entry.scope)} · {entry.slot}
               </Badge>
             </span>
           )}
-          <Badge className="text-[10.5px]">
+          <Badge className="text-[12px]">
             {entry.state === "pending" ? "응답 대기" : entry.state === "retired" ? "완료됨" : entry.kind}
           </Badge>
         </div>
@@ -227,7 +227,7 @@ function BlockView({
   if (block.kind === "metric") {
     return (
       <div className="rounded-md bg-panel2/60 border border-border p-2.5">
-        <div className="text-[11px] text-dim">{block.label}</div>
+        <div className="text-[12px] text-dim">{block.label}</div>
         <div className="text-[18px] font-bold font-mono text-text mt-0.5">{block.text}</div>
       </div>
     );
@@ -235,8 +235,8 @@ function BlockView({
   if (block.kind === "badge" || block.kind === "status") {
     return (
       <div className="inline-flex items-center gap-1.5 rounded-md bg-panel2/60 border border-border px-2.5 py-1.5">
-        <span className="text-[11px] text-dim">{block.label}</span>
-        <Badge className="text-[11px] text-text">{block.text}</Badge>
+        <span className="text-[12px] text-dim">{block.label}</span>
+        <Badge className="text-[12px] text-text">{block.text}</Badge>
       </div>
     );
   }
@@ -292,7 +292,7 @@ function BlockView({
         <div className="space-y-1.5">
           {block.points.map((pt, i) => (
             <div key={pt.label} className="space-y-0.5">
-              <div className="flex justify-between text-[11px] text-dim">
+              <div className="flex justify-between text-[12px] text-dim">
                 <span>{pt.label}</span>
                 <span className="font-mono text-text">{pt.value}</span>
               </div>
@@ -319,9 +319,9 @@ function BlockView({
       <div className="rounded-md bg-panel2/40 border border-border p-2.5 space-y-2">
         <div className="flex items-center justify-between text-[12px]">
           <span className="font-semibold text-text">{block.label}</span>
-          {block.unit && <span className="text-[11px] text-faint font-mono">{block.unit}</span>}
+          {block.unit && <span className="text-[12px] text-faint font-mono">{block.unit}</span>}
         </div>
-        <div className="flex flex-wrap gap-2 text-[11px] text-dim">
+        <div className="flex flex-wrap gap-2 text-[12px] text-dim">
           {block.series.map((s, si) => (
             <span key={s.label} className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colors[si % colors.length] }} />
@@ -332,7 +332,7 @@ function BlockView({
         <div className="space-y-1.5">
           {block.labels.map((label, li) => (
             <div key={li} className="space-y-0.5">
-              <div className="flex justify-between text-[11px] text-dim">
+              <div className="flex justify-between text-[12px] text-dim">
                 <span>{label}</span>
                 <span className="font-mono">
                   {block.series!.map((s) => `${s.values[li] ?? 0}`).join(" / ")}

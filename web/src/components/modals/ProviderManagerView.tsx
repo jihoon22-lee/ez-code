@@ -281,7 +281,7 @@ export function ProviderManagerView() {
                       <span className="font-semibold text-[15px] text-text truncate">{p.name}</span>
                       <Badge className="font-mono">{p.version}</Badge>
                     </div>
-                    <div className="text-[11.5px] font-mono text-faint mt-0.5 truncate">{p.id}</div>
+                    <div className="text-[12px] font-mono text-faint mt-0.5 truncate">{p.id}</div>
                   </div>
                   <Badge className={lifecycleBadge}>
                     {p.lifecycle === "running" ? "실행 중" : p.lifecycle === "failed" ? "오류" : p.lifecycle === "stopped" ? "정지됨" : "전환 중…"}
@@ -402,7 +402,7 @@ export function ProviderManagerView() {
           <div className="space-y-1">
             <label className="text-[12px] font-medium text-dim">설정 파일 (opencode.json) 경로 (선택)</label>
             <Input value={nativeConfig} onChange={(e) => setNativeConfig(e.target.value)} placeholder="/opt/team/config/opencode.json" className="font-mono" />
-            <p className="text-[11px] text-faint">
+            <p className="text-[12px] text-faint">
               .json 또는 .jsonc 파일의 절대 경로, 또는 이 Provider 프로필의 config 폴더 안에 있는 파일 이름을 입력합니다.
             </p>
           </div>
@@ -428,7 +428,7 @@ export function ProviderManagerView() {
                   <option key={pin} value={pin}>OpenCode {versionWith(pin)} 같게</option>
                 ))}
               </Select>
-              <p className="text-[11px] text-faint">
+              <p className="text-[12px] text-faint">
                 공식 배포 파일이 아닌 실행 파일(직접 빌드, 확인하지 않은 버전)에서 대화 압축과 백그라운드 전환을 켭니다. 시작할 때 이 Provider의 API를 고른 버전과 비교해, 빠진 것이 없을 때만 적용합니다. 읽기 전용 리뷰는 공식 파일에서만 켜집니다.
               </p>
             </div>
@@ -548,7 +548,7 @@ export function ProviderManagerView() {
                   <span className="truncate text-text font-medium">
                     {item.project ? `${item.project} · ` : ""}{item.title || item.key || "활성 작업"}
                   </span>
-                  <Badge className="text-[10.5px] text-warning border-warning/35 shrink-0">{item.reason || "진행 중"}</Badge>
+                  <Badge className="text-[12px] text-warning border-warning/35 shrink-0">{item.reason || "진행 중"}</Badge>
                 </div>
               ))}
             </div>

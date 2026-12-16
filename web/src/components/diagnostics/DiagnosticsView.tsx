@@ -145,7 +145,7 @@ export function DiagnosticsView() {
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {receivedAt > 0 && supported && !unsupported && (
-              <span className="text-[11.5px] text-faint tabular-nums">{timeAgo(receivedAt, seen)} 갱신</span>
+              <span className="text-[12px] text-faint tabular-nums">{timeAgo(receivedAt, seen)} 갱신</span>
             )}
             <IconButton aria-label="새로고침" title="새로고침" onClick={retry} disabled={!supported}>
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
@@ -182,7 +182,7 @@ function Tile({
   return (
     <div className={cn("min-w-0 rounded-lg border border-border bg-panel2/40 px-3 py-2.5", className)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11.5px] text-dim">{label}</span>
+        <span className="text-[12px] text-dim">{label}</span>
         {badge}
       </div>
       <div
@@ -195,7 +195,7 @@ function Tile({
       >
         {value}
       </div>
-      {sub && <div className="mt-1 text-[11.5px] text-faint break-words">{sub}</div>}
+      {sub && <div className="mt-1 text-[12px] text-faint break-words">{sub}</div>}
       {extra}
     </div>
   );
@@ -230,7 +230,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
             sub={facts || undefined}
             extra={
               daemon?.startedAt ? (
-                <div className="mt-0.5 text-[11.5px] text-faint">
+                <div className="mt-0.5 text-[12px] text-faint">
                   <When at={daemon.startedAt} now={now} /> 시작
                 </div>
               ) : undefined
@@ -300,7 +300,7 @@ const HEALTH: { key: keyof DiagnosticsHealth; label: string }[] = [
 
 function HealthDots({ health, stopped }: { health?: DiagnosticsHealth; stopped: boolean }) {
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-dim">
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-dim">
       {HEALTH.map(({ key, label }) => {
         const ok = Boolean(health?.[key]);
         return (
@@ -354,7 +354,7 @@ function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; n
     <div className="overflow-x-auto">
       <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
         <thead>
-          <tr className="border-b border-border text-left text-[11.5px] text-faint">
+          <tr className="border-b border-border text-left text-[12px] text-faint">
             <th scope="col" className="py-2 pr-3 font-medium">Provider</th>
             <th scope="col" className="py-2 pr-3 font-medium">버전</th>
             <th scope="col" className="py-2 pr-3 font-medium">상태</th>
@@ -375,7 +375,7 @@ function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; n
               </th>
               <td className="py-2 pr-3">
                 <div className="font-mono text-dim">{p.version || "—"}</div>
-                <Distribution provider={p} className="block text-[11.5px]" />
+                <Distribution provider={p} className="block text-[12px]" />
               </td>
               <td className="py-2 pr-3">
                 <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
@@ -405,7 +405,7 @@ function ProviderCards({ providers, now }: { providers: DiagnosticsProvider[]; n
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="font-mono text-[13px] font-medium text-text break-all">{p.id}</div>
-              {p.version && <div className="font-mono text-[11.5px] text-faint">{p.version}</div>}
+              {p.version && <div className="font-mono text-[12px] text-faint">{p.version}</div>}
             </div>
             <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
           </div>
@@ -461,9 +461,9 @@ function EventsSection({ events, now, className }: { events: DiagnosticsEvent[];
 function EventRow({ event, now }: { event: DiagnosticsEvent; now: number }) {
   return (
     <li className="py-2.5 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
         <Badge className={toneOfLevel(event.level)}>{levelLabel(event.level)}</Badge>
-        <code className="font-mono text-[11.5px] text-text break-all">{event.code}</code>
+        <code className="font-mono text-[12px] text-text break-all">{event.code}</code>
         {event.provider && (
           <span className="font-mono text-dim break-all" title="Provider">
             {event.provider}
@@ -495,7 +495,7 @@ function CrashesSection({ crashes, now, className }: { crashes: CrashRecord[]; n
                 <span className="font-medium text-text">{roleLabel(c.role)}</span>
                 <span className="ml-2 text-danger">{crashKindLabel(c.kind)}</span>
               </span>
-              <When at={c.at} now={now} className="text-[11.5px] text-faint" />
+              <When at={c.at} now={now} className="text-[12px] text-faint" />
             </li>
           ))}
         </ul>

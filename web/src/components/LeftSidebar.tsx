@@ -440,11 +440,11 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
       {/* Compact Project Header + Search + Active/Archived Toggle */}
       <div className="px-2.5 pt-2.5 pb-2 space-y-2 border-b border-border shrink-0">
         <div className="flex items-center justify-between gap-1">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-faint">
+          <span className="text-[12px] font-semibold uppercase tracking-wider text-faint">
             프로젝트 <span className="font-mono text-dim tabular-nums">{projects.length}</span>
           </span>
           <div className="flex items-center gap-1">
-            <div className="inline-flex rounded-md bg-bg border border-border p-0.5 text-[10.5px]">
+            <div className="inline-flex rounded-md bg-bg border border-border p-0.5 text-[12px]">
               <button
                 type="button"
                 onClick={() => setSidebarFilter("all")}
@@ -539,7 +539,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
                       menu={workspaceMenu(projectMap.get(item.projectId), item.workspace)}
                     />
                   ) : item.kind === "empty" ? (
-                    <div className="pl-5 pr-2 py-1 text-[11.5px] text-faint">세션 없음</div>
+                    <div className="pl-5 pr-2 py-1 text-[12px] text-faint">세션 없음</div>
                   ) : (
                     <div className="pl-2 pb-0.5">
                       <SessionItemRow
@@ -679,7 +679,7 @@ function ProjectHeaderRow({
         </span>
         <Folder size={13} className="text-folder shrink-0" />
         <span className="text-[12.5px] font-semibold text-text truncate">{project.name}</span>
-        {collapsed && rootCount > 0 && <span className="text-[10.5px] font-mono text-faint tabular-nums">{rootCount}</span>}
+        {collapsed && rootCount > 0 && <span className="text-[12px] font-mono text-faint tabular-nums">{rootCount}</span>}
       </button>
 
       {collapsed && <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />}
@@ -731,7 +731,7 @@ function WorkspaceRow({ label, directory, menu }: { label: string; directory: st
       <div
         tabIndex={0}
         title={directory}
-        className="group/ws flex items-center gap-1.5 pl-5 pr-1 py-0.5 rounded-md text-[11px] font-mono text-faint hover:bg-panel2/60 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent -outline-offset-2"
+        className="group/ws flex items-center gap-1.5 pl-5 pr-1 py-0.5 rounded-md text-[12px] font-mono text-faint hover:bg-panel2/60 data-[state=open]:bg-panel2 has-[[data-state=open]]:bg-panel2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent -outline-offset-2"
       >
         <GitBranch size={11} className="shrink-0 text-dim" />
         <span className="truncate flex-1">{label}</span>
@@ -850,13 +850,13 @@ function SessionItemRow({
               {s.title || (child ? "서브에이전트" : "제목 없는 세션")}
             </span>
             {childCount > 0 && !expanded && (
-              <span className="text-[10.5px] font-mono text-faint tabular-nums shrink-0" title={`서브에이전트 ${stats.count}개`}>
+              <span className="text-[12px] font-mono text-faint tabular-nums shrink-0" title={`서브에이전트 ${stats.count}개`}>
                 +{stats.count}
               </span>
             )}
           </span>
           {!child && (
-            <span className="flex items-center gap-1.5 text-[10.5px] text-faint mt-0.5 truncate">
+            <span className="flex items-center gap-1.5 text-[12px] text-faint mt-0.5 truncate">
               <span className="font-mono truncate">{providerName}</span>
               {s.updated > 0 && <span>· {formatRelativeTime(s.updated)}</span>}
             </span>
@@ -867,7 +867,7 @@ function SessionItemRow({
       {hiddenRunning > 0 && (
         <span
           title={`서브에이전트 ${hiddenRunning}개 실행 중`}
-          className="inline-flex items-center gap-1 h-[17px] px-1.5 rounded-full bg-status-running/15 text-status-running text-[10.5px] font-mono tabular-nums shrink-0"
+          className="inline-flex items-center gap-1 h-[17px] px-1.5 rounded-full bg-status-running/15 text-status-running text-[12px] font-mono tabular-nums shrink-0"
         >
           <span className="h-1.5 w-1.5 rounded-full bg-status-running ez-living-dot" />
           {hiddenRunning}

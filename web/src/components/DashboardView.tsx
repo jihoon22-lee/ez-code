@@ -334,7 +334,7 @@ export function DashboardView() {
                             </span>
                           )}
                         </div>
-                        <div className="text-[11.5px] font-mono text-faint mt-1 truncate" title={p.directory}>
+                        <div className="text-[12px] font-mono text-faint mt-1 truncate" title={p.directory}>
                           {shortPath(p.directory)}
                         </div>
                       </div>
@@ -361,7 +361,7 @@ export function DashboardView() {
                     {/* Worktrees & Active Badges (only non-zero status badges shown!) */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {p.workspaces.map((ws) => (
-                        <Badge key={ws.id} className="font-mono text-[10.5px]">
+                        <Badge key={ws.id} className="font-mono text-[12px]">
                           <GitBranch size={10} />
                           {workspaceLabel(ws, p.name)}
                         </Badge>
@@ -401,7 +401,7 @@ export function DashboardView() {
                           </Badge>
                         </span>
                       )}
-                      <span className="ml-auto text-[11px] text-faint tabular-nums">
+                      <span className="ml-auto text-[12px] text-faint tabular-nums">
                         세션 {pSessions.length}{lastUpdated ? ` · ${formatRelativeTime(lastUpdated)}` : ""}
                       </span>
                     </div>
@@ -464,7 +464,7 @@ export function StatusCard({ status, stale, onOpen }: { status: StatusSurface; s
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {counts.map((count) => (
           <div key={count.label} data-status-count={count.label} className="rounded-lg bg-panel border border-border px-3 py-2">
-            <div className="text-[11px] text-dim">{count.label}</div>
+            <div className="text-[12px] text-dim">{count.label}</div>
             <div className={cn("text-[18px] font-bold font-mono tabular-nums", count.text === "0" ? "text-faint" : "text-text")}>{count.text}</div>
           </div>
         ))}
@@ -481,7 +481,7 @@ export function StatusCard({ status, stale, onOpen }: { status: StatusSurface; s
                 className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-panel2 cursor-pointer"
               >
                 <span className="text-[12.5px] text-text truncate">{block.label}</span>
-                <span className="text-[11.5px] text-dim truncate shrink-0 max-w-[55%]">{block.text}</span>
+                <span className="text-[12px] text-dim truncate shrink-0 max-w-[55%]">{block.text}</span>
               </button>
             ) : (
               <div key={`rest-${index}`} className="px-3 py-2 text-[12px] text-dim">
@@ -491,7 +491,7 @@ export function StatusCard({ status, stale, onOpen }: { status: StatusSurface; s
           )}
         </div>
       )}
-      {stale && <p className="text-[11.5px] text-warning">상태를 새로 읽지 못했습니다. 표시된 수가 오래되었을 수 있습니다.</p>}
+      {stale && <p className="text-[12px] text-warning">상태를 새로 읽지 못했습니다. 표시된 수가 오래되었을 수 있습니다.</p>}
     </section>
   );
 }
@@ -541,7 +541,7 @@ function SessionRowCard({
           {parent && <span className="text-dim font-normal">{parent.title || "제목 없는 세션"} › 서브에이전트 · </span>}
           {session.title || "제목 없는 세션"}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-faint mt-0.5">
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-faint mt-0.5">
           <span className="text-dim">{projectName}</span>
           <span>·</span>
           <span className="font-mono">{providerName}</span>
@@ -570,7 +570,7 @@ function SessionRowCard({
         )}
         <Badge className={badge.badgeClass}>{badge.label}</Badge>
         {session.updated > 0 && (
-          <span className="text-[11px] text-faint hidden sm:inline">{formatRelativeTime(session.updated)}</span>
+          <span className="text-[12px] text-faint hidden sm:inline">{formatRelativeTime(session.updated)}</span>
         )}
       </div>
     </button>

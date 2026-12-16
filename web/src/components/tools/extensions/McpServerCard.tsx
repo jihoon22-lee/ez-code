@@ -65,7 +65,7 @@ export function McpServerCard({
             <span className="truncate font-mono text-[12.5px] font-semibold text-text">{item.name}</span>
             <ChevronDown size={13} className={cn("shrink-0 text-faint transition-transform", open && "rotate-180")} aria-hidden />
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-faint">
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-faint">
             <span className="inline-flex items-center gap-1">
               {remote ? <Globe size={11} aria-hidden /> : <TerminalSquare size={11} aria-hidden />}
               {remote ? "원격" : item.type || def ? "로컬" : "종류 미확인"}
@@ -73,7 +73,7 @@ export function McpServerCard({
             <span>{mcpOriginLabel(item.origin)}</span>
           </span>
         </button>
-        <Badge className={cn("mt-0.5 text-[10.5px]", toneClass[status.tone])}>{status.label}</Badge>
+        <Badge className={cn("mt-0.5 text-[12px]", toneClass[status.tone])}>{status.label}</Badge>
         {editable && (
           <button
             type="button"
@@ -92,20 +92,20 @@ export function McpServerCard({
         )}
       </div>
       {item.error && (
-        <p className={cn("mx-3 mb-2.5 rounded-md border px-2.5 py-1.5 text-[11.5px] leading-snug break-words", item.status === "needs_auth" ? toneClass.warning : toneClass.danger, !open && "line-clamp-2")}>
+        <p className={cn("mx-3 mb-2.5 rounded-md border px-2.5 py-1.5 text-[12px] leading-snug break-words", item.status === "needs_auth" ? toneClass.warning : toneClass.danger, !open && "line-clamp-2")}>
           {item.error}
         </p>
       )}
       {open && (
         <div id={detailId} className="space-y-3 border-t border-border px-3 py-3">
           {def ? (
-            <dl className="space-y-2 text-[11.5px]">
+            <dl className="space-y-2 text-[12px]">
               {def.command && def.command.length > 0 && (
                 <div>
                   <dt className="mb-1 text-faint">실행 명령</dt>
                   <dd className="flex flex-wrap gap-1">
                     {def.command.map((arg, i) => (
-                      <code key={i} className={cn("rounded border px-1.5 py-0.5 font-mono text-[11px] break-all", i === 0 ? "border-border2 text-text" : "border-border text-dim")}>
+                      <code key={i} className={cn("rounded border px-1.5 py-0.5 font-mono text-[12px] break-all", i === 0 ? "border-border2 text-text" : "border-border text-dim")}>
                         {arg === "" ? "''" : arg}
                       </code>
                     ))}
@@ -115,7 +115,7 @@ export function McpServerCard({
               {def.url && (
                 <div>
                   <dt className="mb-1 text-faint">URL</dt>
-                  <dd className="font-mono text-[11px] text-dim break-all">{def.url}</dd>
+                  <dd className="font-mono text-[12px] text-dim break-all">{def.url}</dd>
                 </div>
               )}
               {[...(def.environment ?? []), ...(def.headers ?? [])].length > 0 && (
@@ -123,7 +123,7 @@ export function McpServerCard({
                   <dt className="mb-1 text-faint">{def.headers?.length ? "헤더" : "환경 변수"}</dt>
                   <dd className="flex flex-wrap gap-1">
                     {[...(def.environment ?? []), ...(def.headers ?? [])].map((key) => (
-                      <span key={key} className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-dim">
+                      <span key={key} className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-[12px] text-dim">
                         <KeyRound size={10} className="text-faint" aria-hidden />
                         {key}
                         <span className="text-faint">=•••</span>
@@ -135,7 +135,7 @@ export function McpServerCard({
               {def.oauth && <p className="text-faint">OAuth 인증을 사용하는 서버입니다.</p>}
             </dl>
           ) : (
-            <p className="text-[11.5px] text-faint">
+            <p className="text-[12px] text-faint">
               {item.origin === "config" ? "다른 설정 파일에서 정의한 서버라 ez-code가 정의를 읽거나 바꾸지 않습니다." : "OpenCode 실행 중에 추가된 서버라 다시 시작하면 사라집니다."}
             </p>
           )}
@@ -145,7 +145,7 @@ export function McpServerCard({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12px] font-medium text-text">
                   {tools ? `도구 ${tools.tools.length}개` : "도구"}
-                  {tools && <span className="ml-1.5 text-[11px] font-normal text-faint">{formatFetchedAt(tools.fetchedAt)} 불러옴</span>}
+                  {tools && <span className="ml-1.5 text-[12px] font-normal text-faint">{formatFetchedAt(tools.fetchedAt)} 불러옴</span>}
                 </span>
                 {tools ? (
                   <Button size="xs" variant="ghost" onClick={() => void loadTools(true)} disabled={loading} aria-label="도구 목록 새로고침">
@@ -159,11 +159,11 @@ export function McpServerCard({
                 )}
               </div>
               {!tools && !toolError && !loading && (
-                <p className="text-[11px] text-faint">{remote ? "서버에 접속해" : "서버를 잠시 실행해"} 제공하는 도구를 확인합니다.</p>
+                <p className="text-[12px] text-faint">{remote ? "서버에 접속해" : "서버를 잠시 실행해"} 제공하는 도구를 확인합니다.</p>
               )}
-              {toolError && <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[11.5px] text-danger break-words">{toolError}</p>}
+              {toolError && <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[12px] text-danger break-words">{toolError}</p>}
               {tools && <McpToolList tools={tools.tools} />}
-              {tools?.truncated && <p className="text-[11px] text-faint">도구가 많아 일부만 표시합니다.</p>}
+              {tools?.truncated && <p className="text-[12px] text-faint">도구가 많아 일부만 표시합니다.</p>}
             </section>
           )}
 

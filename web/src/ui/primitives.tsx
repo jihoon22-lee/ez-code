@@ -21,7 +21,7 @@ export function Button({
       className={cn(
         !hasHidden && "inline-flex",
         "items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap select-none transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed",
-        size === "xs" && "h-6 px-2 text-[11.5px]",
+        size === "xs" && "h-6 px-2 text-[12px]",
         size === "sm" && "h-8 px-2.5 text-[12.5px]",
         size === "md" && "h-9 px-3.5 text-[13px]",
         variant === "primary" && "bg-accent text-accent-fg hover:opacity-90 border border-transparent",
@@ -88,7 +88,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border border-border bg-panel2 text-dim leading-none whitespace-nowrap shrink-0",
+        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] font-medium border border-border bg-panel2 text-dim leading-none whitespace-nowrap shrink-0",
         className,
       )}
     >
@@ -120,7 +120,7 @@ export function CountBadge({
     <span
       title={title}
       className={cn(
-        "inline-flex items-center justify-center min-w-[18px] h-[17px] px-1.5 rounded-full text-[10.5px] font-mono font-medium tabular-nums leading-none shrink-0",
+        "inline-flex items-center justify-center min-w-[18px] h-[17px] px-1.5 rounded-full text-[12px] font-mono font-medium tabular-nums leading-none shrink-0",
         COUNT_TONES[tone],
         className,
       )}
@@ -145,7 +145,7 @@ export function Switch({
     <label className="flex items-start justify-between gap-3 cursor-pointer select-none">
       <span className="flex flex-col">
         <span className="text-[13px] font-medium text-text">{label}</span>
-        {description && <span className="text-[11.5px] text-dim mt-0.5">{description}</span>}
+        {description && <span className="text-[12px] text-dim mt-0.5">{description}</span>}
       </span>
       <button
         type="button"
@@ -170,7 +170,7 @@ export function Switch({
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex items-center px-1.5 py-0.5 rounded border border-border bg-panel2 text-[10.5px] font-mono text-dim">
+    <kbd className="inline-flex items-center px-1.5 py-0.5 rounded border border-border bg-panel2 text-[12px] font-mono text-dim">
       {children}
     </kbd>
   );

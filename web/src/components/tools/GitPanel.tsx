@@ -357,7 +357,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
               </span>
             )}
             {(status?.ahead || status?.behind) ? (
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-mono tabular-nums text-dim shrink-0">
+              <span className="inline-flex items-center gap-1 text-[12px] font-mono tabular-nums text-dim shrink-0">
                 {status.ahead ? <span className="inline-flex items-center text-success"><ArrowUp size={10} />{status.ahead}</span> : null}
                 {status.behind ? <span className="inline-flex items-center text-warning"><ArrowDown size={10} />{status.behind}</span> : null}
               </span>
@@ -390,25 +390,25 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
       )}
 
       {!showMobileDiff && git.error !== undefined && (
-        <div role="status" className="px-2.5 py-1.5 border-b border-border bg-warning/10 text-[11px] text-warning shrink-0">
+        <div role="status" className="px-2.5 py-1.5 border-b border-border bg-warning/10 text-[12px] text-warning shrink-0">
           {status ? "Git 상태를 새로 읽지 못했습니다. 아래 내용은 이전 상태일 수 있습니다." : "Git 상태를 읽지 못했습니다."}
         </div>
       )}
 
       {!showMobileDiff && stashOpen && (
         <div className="px-2.5 py-2 border-b border-border bg-panel2/40 space-y-1.5 shrink-0">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-dim">
+          <div className="flex items-center justify-between text-[12px] font-semibold text-dim">
             <span>스태시 ({stashItems.length})</span>
             <Button size="xs" variant="secondary" disabled={stagedList.length === 0 && unstagedList.length === 0} onClick={() => void runStash("push")}>
               현재 변경 저장
             </Button>
           </div>
           {stashItems.length === 0 ? (
-            <div className="text-[11px] text-faint">저장된 스태시가 없습니다.</div>
+            <div className="text-[12px] text-faint">저장된 스태시가 없습니다.</div>
           ) : (
             <div className="space-y-1 max-h-28 overflow-y-auto">
               {stashItems.map((st) => (
-                <div key={st.ref} className="flex items-center gap-1.5 text-[11px]">
+                <div key={st.ref} className="flex items-center gap-1.5 text-[12px]">
                   <span className="font-mono text-accent shrink-0">{st.ref}</span>
                   <span className="truncate flex-1 text-text">{st.message}</span>
                   <button type="button" onClick={() => void runStash("pop", st.ref)} className="text-accent hover:underline cursor-pointer shrink-0">복원</button>
@@ -442,7 +442,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
           {/* Staged */}
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-faint">
+            <div className="flex items-center justify-between text-[12px] font-semibold uppercase tracking-wider text-faint">
               <span>스테이징됨 ({stagedList.length})</span>
               {stagedList.length > 0 && (
                 <button type="button" onClick={() => void stageAll(false)} className="text-dim hover:text-text cursor-pointer">
@@ -464,7 +464,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
           {/* Unstaged */}
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-faint">
+            <div className="flex items-center justify-between text-[12px] font-semibold uppercase tracking-wider text-faint">
               <span>변경됨 ({unstagedList.length})</span>
               {unstagedList.length > 0 && (
                 <button type="button" onClick={() => void stageAll(true)} className="text-accent hover:underline cursor-pointer">
@@ -491,14 +491,14 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
           {/* Recent Commits (clickable to view commit diff!) */}
           {status?.commits && status.commits.length > 0 && (
             <div className="space-y-1 pt-2 border-t border-border">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-faint">최근 커밋</div>
+              <div className="text-[12px] font-semibold uppercase tracking-wider text-faint">최근 커밋</div>
               {status.commits.slice(0, 10).map((cm) => (
                 <button
                   key={cm.hash}
                   type="button"
                   onClick={() => void openCommitDiff(cm.hash, cm.subject)}
                   className={cn(
-                    "w-full flex items-baseline gap-2 text-[11.5px] px-1.5 py-1 rounded text-left cursor-pointer transition-colors",
+                    "w-full flex items-baseline gap-2 text-[12px] px-1.5 py-1 rounded text-left cursor-pointer transition-colors",
                     selected?.commitHash === cm.hash ? "bg-accent/15 text-text" : "hover:bg-panel2",
                   )}
                 >
@@ -521,8 +521,8 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
                   <ArrowLeft size={13} /> 목록
                 </Button>
               )}
-              <span className="text-[11.5px] font-mono text-text truncate">{selected.path}</span>
-              <Badge className="text-[10px]">
+              <span className="text-[12px] font-mono text-text truncate">{selected.path}</span>
+              <Badge className="text-[12px]">
                 {selected.commitHash ? "커밋" : selected.staged ? "스테이징됨" : "작업 트리"}
               </Badge>
             </div>
@@ -530,7 +530,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
               <button
                 type="button"
                 onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}
-                className="hidden sm:inline-flex px-2 h-6 items-center rounded border border-border bg-panel2 text-[11px] text-dim hover:text-text cursor-pointer"
+                className="hidden sm:inline-flex px-2 h-6 items-center rounded border border-border bg-panel2 text-[12px] text-dim hover:text-text cursor-pointer"
               >
                 {diffStyle === "unified" ? "Unified" : "Split"}
               </button>
@@ -543,7 +543,7 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto bg-code-bg font-mono text-[11.5px] leading-relaxed">
+          <div className="flex-1 overflow-auto bg-code-bg font-mono text-[12px] leading-relaxed">
             {diff?.binary ? (
               <div className="p-4 text-dim">바이너리 변경 사항</div>
             ) : parsedLines.length === 0 ? (
@@ -676,7 +676,7 @@ function ChangeRow({
       <button type="button" onClick={onSelect} className="flex-1 min-w-0 text-left font-mono truncate cursor-pointer">
         {change.path}
       </button>
-      <span className="text-[10.5px] font-mono text-faint shrink-0">{change.status}</span>
+      <span className="text-[12px] font-mono text-faint shrink-0">{change.status}</span>
       {onDiscard && (
         <button
           type="button"
