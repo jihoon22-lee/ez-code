@@ -112,19 +112,15 @@ describe("ErrorBoundary", () => {
   });
 });
 
-// The call sites cannot be rendered here (they need the whole app), so, like
-// SessionActivity.test.tsx, their source is read: a pane's crash must not stick
-// to the next session, and tool panels reset with the workspace.
+// The call sites need the whole app. tests/browser-faults-live.pw.ts breaks
+// them in a real browser: the session pane (keyed by the shown session), the
+// desktop tool panels (reset with the workspace) and the 사용량, 예약, 진단
+// and Provider 관리 views. What it does not reach is still read from source.
 describe("ErrorBoundary call sites", () => {
-  const raw = import.meta.glob<string>(["./SessionWorkspace.tsx", "./RightSidebar.tsx", "./AppShell.tsx"], { query: "?raw", import: "default", eager: true });
+  const raw = import.meta.glob<string>(["./AppShell.tsx"], { query: "?raw", import: "default", eager: true });
   const src = (name: string) => raw[`./${name}`]!;
 
-  it("keys the session pane's boundary by the shown session", () => {
-    expect(src("SessionWorkspace.tsx")).toMatch(/<ErrorBoundary key=\{shown\.key\}/);
-  });
-
-  it("resets the tool panels' boundaries with the focused workspace", () => {
-    expect(src("RightSidebar.tsx")).toMatch(/<ErrorBoundary scope=\{label\} resetKey=\{resetKey\}/);
+  it("resets the phone's tools sheet and the bottom terminal with the focused workspace", () => {
     // The right sidebar on desktop, the tools sheet on a phone, the bottom-docked terminal.
     expect(src("AppShell.tsx").match(/<ErrorBoundary resetKey=\{focusedWorkspaceId\}/g)).toHaveLength(3);
     expect(src("AppShell.tsx")).toMatch(/<ErrorBoundary resetKey=\{focusedWorkspaceId\} scope="하단 터미널" compact>\s*<Suspense fallback=\{[^}]*\}>\s*<TerminalPanel/);
@@ -136,10 +132,6 @@ describe("ErrorBoundary call sites", () => {
   it.each([
     ["overview", "전체 프로젝트 화면", "DashboardView"],
     ["draft", "새 세션 화면", "DraftSessionPane"],
-    ["usage", "사용량 화면", "UsageView"],
-    ["diagnostics", "진단 화면", "DiagnosticsView"],
-    ["schedules", "예약 화면", "SchedulesView"],
-    ["providers", "Provider 관리 화면", "ProviderManagerView"],
   ])("gives the %s view its own keyed, compact boundary", (key, scope, view) => {
     const re = new RegExp(`<ErrorBoundary key="${key}"(?: resetKey=\\{.*?\\})? scope="${scope}" compact>\\s*(?:<Suspense fallback=\\{[^}]*\\}>\\s*)?<${view} />`);
     expect(src("AppShell.tsx")).toMatch(re);
