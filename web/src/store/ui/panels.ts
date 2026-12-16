@@ -1,7 +1,7 @@
 import { activeToolsScope, type ToolsScope } from "../../lib/tools-scope";
 import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../../lib/tools-workspace";
 import { useAppStore } from "../app-store";
-import { getFocusedSessionKey } from "./screen";
+import { getFocusedSessionKey } from "./focused-session";
 import { rememberedWorkspace } from "./shared-preferences";
 import type { UISlice, UIState } from "./state";
 

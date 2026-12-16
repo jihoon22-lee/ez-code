@@ -39,3 +39,10 @@ export const createDialogsSlice: UISlice<DialogsSlice> = (set) => ({
   setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
   setCollaborateSessionKey: (collaborateSessionKey, action) => set({ collaborateSessionKey, collaborateAction: action ?? "review" }),
 });
+
+// What other concerns change here, inside their own single update.
+
+/** The providers screen opens from the settings dialog, which closes. */
+export const SETTINGS_CLOSED = { settingsOpen: false } as const satisfies Partial<DialogsSlice>;
+/** A schedule's edit dialog opens from its notice in the attention dialog, which closes. */
+export const ATTENTION_CLOSED = { attentionOpen: false } as const satisfies Partial<DialogsSlice>;
