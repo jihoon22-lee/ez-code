@@ -28,22 +28,20 @@ import {
 import { getSessionForest } from "../lib/session-forest";
 import type { Project } from "../lib/types";
 import { migratePersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
-import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
-import { toast } from "./toast-store";
 import { setOpenSessionCheck } from "./composer-memory";
 import { createEmptyProviderWatch } from "./empty-providers";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 import { createDialogsSlice } from "./ui/dialogs";
 import { adoptStoredDrafts, createDraftsSlice, DRAFTS_STORAGE_KEY, flushDrafts } from "./ui/drafts";
 import { createListFiltersSlice } from "./ui/list-filters";
-import { aimedAt, createPanelsSlice, scopedTo, sidebarShown, toolShown } from "./ui/panels";
+import { createPanelsSlice } from "./ui/panels";
+import { createRequestsSlice } from "./ui/requests";
 import {
   adoptStoredUI,
   createSharedPreferencesSlice,
   sessionFlagsKept,
   uiStateStorage,
-  unfoldedFor,
 } from "./ui/shared-preferences";
 import type { UIState } from "./ui/state";
 
@@ -51,19 +49,12 @@ export type { CollabAction } from "./ui/dialogs";
 export { adoptSharedDrafts } from "./ui/drafts";
 export type { SidebarFilter } from "./ui/list-filters";
 export { toolsWorkspaceInput, type RightTab } from "./ui/panels";
+export type { FileFocusTarget } from "./ui/requests";
 export { getFocusedSessionKey } from "./ui/screen";
 export { adoptSharedPins, applyDocumentPreferences, type ThemeMode } from "./ui/shared-preferences";
 
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
 export type CollectionFilter = "running" | "attention" | "pinned";
-
-export interface FileFocusTarget {
-  workspaceId: string;
-  path: string;
-  line?: number;
-  diff?: boolean;
-  seq: number;
-}
 
 /** The concerns not yet in a slice of their own (see ui/). */
 export interface UIRest {
@@ -131,35 +122,7 @@ export interface UIRest {
    */
   settleRestoredDraft: (projects: Pick<Project, "id" | "workspaces">[]) => void;
 
-  // Sidebar reveal
-  /** Last "사이드바에서 보기" request; the sidebar scrolls to and flashes the row. */
-  sidebarReveal: { key: string; seq: number } | null;
-  /** Unfolds the project and parents of a session and asks the sidebar to show it. */
-  revealInSidebar: (key: string) => void;
-
-  // File/diff jump
-  fileTarget: FileFocusTarget | null;
-  /** Makes the tools show `workspaceId`, so the panel of that workspace serves the request. */
-  jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
-  clearFileTarget: () => void;
-
-  // Chat quote insertion (e.g. from FilesPanel "@path:L10-L20")
-  pendingQuote: { sessionKey: string; text: string; seq: number } | null;
-  insertQuote: (sessionKey: string, text: string) => void;
-  clearQuote: () => void;
-
-  // Run shell snippet from Markdown code block directly in workspace terminal
-  pendingTerminalCommand: { workspaceId: string; command: string; seq: number; at: number } | null;
-  /** Refuses (with a toast) a command that has control or bidi characters. */
-  runInTerminal: (workspaceId: string, command: string) => void;
-  clearTerminalCommand: () => void;
-  /** A request for a NEW terminal that starts in a workspace-relative folder ("" = root). */
-  pendingTerminalOpen: { workspaceId: string; cwd: string; seq: number; at: number } | null;
-  openTerminalIn: (workspaceId: string, cwd: string) => void;
-  clearTerminalOpen: () => void;
 }
-
-let jumpSeq = 0;
 
 const emptyProviders = createEmptyProviderWatch();
 
@@ -168,6 +131,7 @@ export const useUI = create<UIState>()(
     (set, get, api) => ({
       ...createSharedPreferencesSlice(set, get, api),
       ...createPanelsSlice(set, get, api),
+      ...createRequestsSlice(set, get, api),
       ...createDialogsSlice(set, get, api),
       ...createListFiltersSlice(set, get, api),
       ...createDraftsSlice(set, get, api),
@@ -318,58 +282,6 @@ export const useUI = create<UIState>()(
           return s;
         }),
 
-      sidebarReveal: null,
-      revealInSidebar: (key) =>
-        set((s) => {
-          const { sessions, sessionsByKey } = useAppStore.getState();
-          const session = sessionsByKey[key];
-          if (!session) return s;
-          // The user's own search and archive filter stay as they set them; the
-          // sidebar says so when the row is hidden by one of them.
-          return {
-            ...unfoldedFor(s, session.project, getSessionForest(sessions).ancestors(key)),
-            ...sidebarShown(),
-            sidebarReveal: { key, seq: ++jumpSeq },
-          };
-        }),
-      fileTarget: null,
-      jumpToFile: (workspaceId, path, opts) =>
-        set((s) => ({
-          fileTarget: { workspaceId, path, line: opts?.line, diff: opts?.diff, seq: ++jumpSeq },
-          ...aimedAt(s, workspaceId),
-          ...toolShown(s, opts?.diff ? "git" : "files"),
-        })),
-      clearFileTarget: () => set({ fileTarget: null }),
-
-      pendingQuote: null,
-      insertQuote: (sessionKey, text) =>
-        set({ pendingQuote: { sessionKey, text, seq: ++jumpSeq } }),
-      clearQuote: () => set({ pendingQuote: null }),
-
-      pendingTerminalCommand: null,
-      runInTerminal: (workspaceId, rawCommand) => {
-        const command = normalizeCommand(rawCommand);
-        const refusal = commandRefusal(command);
-        if (refusal) {
-          toast("터미널에서 실행하지 않았습니다", "error", refusal);
-          return;
-        }
-        set((s) => ({
-          pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq, at: Date.now() },
-          ...aimedAt(s, workspaceId),
-          ...toolShown(s, "terminal"),
-        }));
-      },
-      clearTerminalCommand: () => set({ pendingTerminalCommand: null }),
-      pendingTerminalOpen: null,
-      openTerminalIn: (workspaceId, cwd) =>
-        set((s) => ({
-          pendingTerminalOpen: { workspaceId, cwd, seq: ++jumpSeq, at: Date.now() },
-          // The request is for this workspace's terminal: the tools are scoped to it.
-          ...scopedTo(s, workspaceId),
-          ...toolShown(s, "terminal"),
-        })),
-      clearTerminalOpen: () => set({ pendingTerminalOpen: null }),
     }),
     {
       name: UI_STORAGE_KEY,
