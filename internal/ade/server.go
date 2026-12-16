@@ -326,8 +326,10 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	}
 	var barrier *modelBarrier
 	var faults *nativeFaultControl
+	var storeWrites *storeWriteTestControl
 	if testModel {
 		barrier = &modelBarrier{}
+		storeWrites = &storeWriteTestControl{db: registry.db}
 		if dedicatedNativeEventTestEnabled() {
 			s.nativeEventTest = &nativeEventTestControl{providers: make(map[string]*nativeEventTestProbe)}
 		}
@@ -525,7 +527,7 @@ func daemonWithModel(parent context.Context, startModel func(context.Context, *a
 	workWatched := make(chan struct{})
 	go func() { defer close(workWatched); s.watchWork(ctx) }()
 	defer func() { cancel(); <-workWatched }()
-	srv := &http.Server{Handler: daemonHandler(admission, mux), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	srv := &http.Server{Handler: storeWrites.outside(daemonHandler(admission, mux)), ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Print("daemon ready")
 	// srv.Close does not wait for handlers; end any tool probe still running.

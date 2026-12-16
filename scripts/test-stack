@@ -318,6 +318,14 @@ run_stack() (
       python3 scripts/fault-injection-test.py
       native_events faults
       EZ_CODE_TEST_DIAGNOSTICS=1 pnpm -C web exec playwright test diagnostics-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      # The registry's two bad states, made for real and seen on the screen:
+      # writes refused, then a damaged file, then the file put back.
+      python3 scripts/store-fault-test.py refused
+      EZ_CODE_TEST_STORE_FAULTS=refused pnpm -C web exec playwright test store-faults-live.pw.ts --grep @refused --output "$EZ_CODE_INSTANCE_ROOT/playwright/store-refused"
+      python3 scripts/store-fault-test.py damage
+      EZ_CODE_TEST_STORE_FAULTS=damaged pnpm -C web exec playwright test store-faults-live.pw.ts --grep @damaged --output "$EZ_CODE_INSTANCE_ROOT/playwright/store-damaged"
+      python3 scripts/store-fault-test.py restore
+      EZ_CODE_TEST_STORE_FAULTS=restored pnpm -C web exec playwright test store-faults-live.pw.ts --grep @restored --output "$EZ_CODE_INSTANCE_ROOT/playwright/store-restored"
       ;;
     *)
       echo "The suite '$test' has no checks of its own" >&2
