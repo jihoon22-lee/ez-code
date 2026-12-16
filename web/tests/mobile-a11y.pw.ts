@@ -221,7 +221,7 @@ test("휴대폰에서 터치 영역을 넓힌 버튼의 영역은 옆 버튼의 
   }
 
   // The overview a tap on the title of the drawer's first row leads to.
-  await page.getByRole("button", { name: "전체 프로젝트" }).first().click().catch(() => undefined);
+  await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
   seen["전체 프로젝트 이후"] = await hitOverlaps(page);
   const overlapping = Object.fromEntries(Object.entries(seen).filter(([, found]) => found.length > 0));
   expect(overlapping, "touch areas that overlap").toEqual({});
@@ -237,21 +237,23 @@ for (const [name, size] of [["휴대폰", PHONE], ["데스크톱", DESKTOP]] as 
     await open(page, size);
     await overview(page).click();
     await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
-    const badge = page.locator("span[title]").filter({ hasText: "feature/very-long-branch-name" }).first();
-    await expect(badge).toBeVisible();
-    const fits = await badge.evaluate((node) => {
-      const card = node.closest(".rounded-lg") as HTMLElement;
-      const badgeRect = node.getBoundingClientRect();
+    // The sidebar names the Worktree too (it comes first in the page); the card is the last.
+    const label = page.getByText("feature/very-long-branch-name").last();
+    await expect(label).toBeVisible();
+    const fits = await label.evaluate((node) => {
+      const badge = node.closest("span.rounded") as HTMLElement;
+      const card = badge.closest(".rounded-lg") as HTMLElement;
+      const badgeRect = badge.getBoundingClientRect();
       const cardRect = card.getBoundingClientRect();
-      const label = node.querySelector("[data-workspace-label]") as HTMLElement | null;
       return {
         insideCard: badgeRect.right <= cardRect.right + 0.5 && badgeRect.left >= cardRect.left - 0.5,
-        cut: label ? label.scrollWidth > label.clientWidth : false,
+        cut: node.scrollWidth > node.clientWidth,
         pageScrolls: document.documentElement.scrollWidth > innerWidth,
       };
     });
     expect(fits).toEqual({ insideCard: true, cut: true, pageScrolls: false });
     // The whole name stays reachable: as the tooltip and in the text a screen reader reads.
+    const badge = label.locator("xpath=ancestor-or-self::span[contains(@class,'rounded')][1]");
     await expect(badge).toHaveAttribute("title", new RegExp(LONG_BRANCH.replace(/[/.]/g, "\\$&")));
     await expect(badge).toContainText(LONG_BRANCH);
   });
@@ -312,7 +314,6 @@ test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불�
   test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
   await open(page, DESKTOP);
   const filter = page.getByLabel("프로젝트 및 세션 필터");
-  const pane = (title: string) => page.locator("[data-session-key]").filter({ hasText: title });
   await page.getByRole("tab", { name: /Session beta/ }).first().click();
   await expect(page.locator('[data-session-key="s-beta"]')).toBeVisible();
 
@@ -325,15 +326,16 @@ test("화면 선택과 목록 필터는 서로를 바꾸지 않고, 다시 불�
   await overview(page).click();
   await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
   await expect(filter).toHaveValue("nothing matches this");
-  await page.getByRole("button", { name: "보관됨" }).first().click();
-  await page.getByRole("button", { name: "전체", exact: true }).first().click();
-  await page.getByRole("button", { name: "전체 프로젝트로 이동" }).click();
+  await page.getByRole("button", { name: "보관", exact: true }).click();
+  await expect(filter).toHaveValue("nothing matches this");
+  await page.getByRole("button", { name: "활성", exact: true }).click();
   await expect(filter).toHaveValue("nothing matches this");
 
   // The selection comes back after a reload, with the filter that hid it on.
-  await page.getByRole("tab", { name: /Session gamma/ }).first().click();
+  await filter.fill("");
+  await page.getByText("Session gamma").first().click();
+  await expect(page.locator('[data-session-key="s-gamma"]')).toBeVisible();
   await filter.fill("still hiding");
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-session-key="s-gamma"]')).toBeVisible({ timeout: 30_000 });
-  expect(pane("Session gamma")).toBeTruthy();
 });
