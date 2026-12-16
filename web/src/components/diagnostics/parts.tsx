@@ -29,7 +29,7 @@ export function Section({
             {title}
             {badge}
           </h2>
-          {sub && <p className="mt-0.5 text-[11.5px] text-faint">{sub}</p>}
+          {sub && <p className="mt-0.5 text-[12px] text-faint">{sub}</p>}
         </div>
         {actions}
       </div>

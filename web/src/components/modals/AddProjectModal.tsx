@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FolderOpen, FolderPlus, Github, Import, Search } from "lucide-react";
+import { FolderOpen, FolderPlus, Import, Search } from "lucide-react";
+import { GithubIcon } from "../GithubIcon";
 import { api, ApiError } from "../../lib/api";
 import { buildImportApplyBody } from "../../lib/contracts";
 import {
@@ -179,7 +180,7 @@ export function AddProjectModal() {
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "local", label: "로컬 폴더", icon: <FolderOpen size={13} /> },
     { id: "new", label: "새 폴더", icon: <FolderPlus size={13} /> },
-    { id: "github", label: "GitHub 복제", icon: <Github size={13} /> },
+    { id: "github", label: "GitHub 복제", icon: <GithubIcon size={13} /> },
     { id: "import", label: "기존 세션 가져오기", icon: <Import size={13} /> },
   ];
 
@@ -243,7 +244,7 @@ export function AddProjectModal() {
                   autoFocus
                   required
                 />
-                <p className="text-[11.5px] text-faint">
+                <p className="text-[12px] text-faint">
                   같은 Git 저장소의 Worktree를 등록하면 자동으로 하나의 프로젝트로 묶입니다.
                 </p>
               </div>
@@ -311,7 +312,7 @@ export function AddProjectModal() {
               <div className="max-h-64 overflow-y-auto space-y-2 border border-border rounded-lg p-2 bg-bg">
                 {importSessions.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-[11px] font-semibold text-dim px-1">기존 세션 ({importSessions.length})</div>
+                    <div className="text-[12px] font-semibold text-dim px-1">기존 세션 ({importSessions.length})</div>
                     {importSessions.map((item) => {
                       const key = candidateKey(item);
                       const checked = Boolean(selectedKeys[key]);
@@ -334,12 +335,12 @@ export function AddProjectModal() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium text-text truncate">{item.title || item.native}</span>
-                              {item.registered && <Badge className="text-[10px]">이미 등록됨</Badge>}
-                              {!item.available && <Badge className="text-[10px] text-warning">경로 없음</Badge>}
+                              {item.registered && <Badge className="text-[12px]">이미 등록됨</Badge>}
+                              {!item.available && <Badge className="text-[12px] text-warning">경로 없음</Badge>}
                             </div>
-                            <div className="text-[11px] font-mono text-faint truncate">{item.directory}</div>
+                            <div className="text-[12px] font-mono text-faint truncate">{item.directory}</div>
                             {item.updated ? (
-                              <div className="text-[10.5px] text-faint">{formatRelativeTime(item.updated)}</div>
+                              <div className="text-[12px] text-faint">{formatRelativeTime(item.updated)}</div>
                             ) : null}
                           </div>
                         </label>
@@ -362,7 +363,7 @@ export function AddProjectModal() {
 
                 {importProjects.length > 0 && (
                   <div className="space-y-1 pt-1">
-                    <div className="text-[11px] font-semibold text-dim px-1">프로젝트 폴더 ({importProjects.length})</div>
+                    <div className="text-[12px] font-semibold text-dim px-1">프로젝트 폴더 ({importProjects.length})</div>
                     {importProjects.map((item) => {
                       const key = candidateKey(item);
                       const checked = Boolean(selectedKeys[key]);
@@ -385,10 +386,10 @@ export function AddProjectModal() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium text-text truncate">{item.projectName || item.title || item.directory}</span>
-                              {item.registered && <Badge className="text-[10px]">이미 등록됨</Badge>}
-                              {!item.available && <Badge className="text-[10px] text-warning">경로 없음</Badge>}
+                              {item.registered && <Badge className="text-[12px]">이미 등록됨</Badge>}
+                              {!item.available && <Badge className="text-[12px] text-warning">경로 없음</Badge>}
                             </div>
-                            <div className="text-[11px] font-mono text-faint truncate">{item.directory}</div>
+                            <div className="text-[12px] font-mono text-faint truncate">{item.directory}</div>
                           </div>
                         </label>
                       );

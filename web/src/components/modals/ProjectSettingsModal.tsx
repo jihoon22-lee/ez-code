@@ -164,7 +164,7 @@ export function ProjectSettingsModal() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-dim">기본 Provider</label>
+                  <label className="text-[12px] font-medium text-dim">기본 Provider</label>
                   <Select value={defProvider} onChange={(e) => setDefProvider(e.target.value)} className="w-full">
                     <option value="">지정 안 함</option>
                     {onlineProviders.map((p) => (
@@ -173,7 +173,7 @@ export function ProjectSettingsModal() {
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-dim">기본 모델</label>
+                  <label className="text-[12px] font-medium text-dim">기본 모델</label>
                   <Select value={defModel} onChange={(e) => setDefModel(e.target.value)} className="w-full font-mono">
                     <option value="">지정 안 함</option>
                     {(selectedProv?.models ?? []).map((m) => (
@@ -182,7 +182,7 @@ export function ProjectSettingsModal() {
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-dim">기본 모드</label>
+                  <label className="text-[12px] font-medium text-dim">기본 모드</label>
                   <Select value={defAgent} onChange={(e) => setDefAgent(e.target.value)} className="w-full">
                     <option value="">지정 안 함</option>
                     {(selectedProv?.agents ?? []).map((a) => (
@@ -210,7 +210,7 @@ export function ProjectSettingsModal() {
                         <GitBranch size={12} className="text-accent shrink-0" />
                         <span className="truncate">{workspaceLabel(ws, project.name)}</span>
                       </div>
-                      <div className="text-[11px] font-mono text-faint truncate">{ws.directory}</div>
+                      <div className="text-[12px] font-mono text-faint truncate">{ws.directory}</div>
                     </div>
                     {project.workspaces.length > 1 && (
                       <Button size="xs" variant="ghost" title="경로 연결 해제" onClick={() => requestDetach(ws.id)}>
@@ -248,7 +248,7 @@ export function ProjectSettingsModal() {
                   등록을 해제해도 로컬 폴더, Git 저장소, 에이전트 대화 기록은 보존됩니다.
                 </div>
                 {projectTrusted(features, project) && (
-                  <div data-project-trust="trusted" className="text-[11.5px] text-faint">{TRUSTED_LINE}</div>
+                  <div data-project-trust="trusted" className="text-[12px] text-faint">{TRUSTED_LINE}</div>
                 )}
               </div>
               <Button variant="danger" size="sm" onClick={() => setConfirmUnregister(true)}>

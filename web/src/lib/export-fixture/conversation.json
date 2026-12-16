@@ -220,6 +220,128 @@
    ]
   },
   {
+   "id": "msg_0063",
+   "role": "user",
+   "created": 1765260067000,
+   "text": "두 명령을 실행해 줘",
+   "parts": []
+  },
+  {
+   "id": "msg_0064",
+   "role": "assistant",
+   "created": 1765260067000,
+   "model": "demo/demo",
+   "text": "",
+   "parts": [
+    {
+     "id": "prt_lint",
+     "kind": "tool",
+     "call": "call_lint",
+     "name": "bash",
+     "status": "error",
+     "input": {
+      "command": "make lint"
+     },
+     "detail": "make lint\nexit status 2",
+     "error": "exit status 2"
+    },
+    {
+     "id": "prt_wait",
+     "kind": "tool",
+     "call": "call_wait",
+     "name": "shell",
+     "status": "error",
+     "input": {
+      "command": "echo started; sleep 300"
+     },
+     "detail": "echo started; sleep 300\nstarted\n\n[full output saved to /srv/ez-code/profiles/demo/data/opencode/shell/0f3c/sh_demo.out]\n\nCommand interrupted by the user (shell ID: sh_demo).",
+     "error": "started\n\n[full output saved to /srv/ez-code/profiles/demo/data/opencode/shell/0f3c/sh_demo.out]\n\nCommand interrupted by the user (shell ID: sh_demo)."
+    },
+    {
+     "id": "error",
+     "kind": "error",
+     "name": "aborted",
+     "detail": "Step interrupted",
+     "error": "Step interrupted"
+    }
+   ]
+  },
+  {
+   "id": "msg_0064a",
+   "role": "user",
+   "created": 1765260067000,
+   "text": "다시 기다려 줘",
+   "parts": []
+  },
+  {
+   "id": "msg_0064b",
+   "role": "assistant",
+   "created": 1765260067000,
+   "model": "demo/demo",
+   "text": "",
+   "parts": [
+    {
+     "id": "prt_wait2",
+     "kind": "tool",
+     "call": "call_wait2",
+     "name": "shell",
+     "status": "error",
+     "input": {
+      "command": "sleep 300"
+     },
+     "detail": "sleep 300\nTool execution interrupted",
+     "error": "Tool execution interrupted"
+    },
+    {
+     "id": "error",
+     "kind": "error",
+     "name": "aborted",
+     "detail": "Step interrupted",
+     "error": "Step interrupted"
+    }
+   ]
+  },
+  {
+   "id": "msg_0064c",
+   "role": "user",
+   "created": 1765260067000,
+   "text": "빌드해 줘",
+   "parts": []
+  },
+  {
+   "id": "msg_0064d",
+   "role": "assistant",
+   "created": 1765260067000,
+   "model": "demo/demo",
+   "text": "빌드가 실패했습니다.",
+   "parts": [
+    {
+     "id": "prt_build",
+     "kind": "tool",
+     "call": "call_build",
+     "name": "bash",
+     "status": "error",
+     "input": {
+      "command": "make"
+     },
+     "detail": "make\nexit status 1",
+     "error": "exit status 1"
+    },
+    {
+     "id": "prt_after",
+     "kind": "text",
+     "end": 11
+    },
+    {
+     "id": "error",
+     "kind": "error",
+     "name": "aborted",
+     "detail": "Step interrupted",
+     "error": "Step interrupted"
+    }
+   ]
+  },
+  {
    "id": "msg_0065",
    "role": "user",
    "created": 1765260068000,

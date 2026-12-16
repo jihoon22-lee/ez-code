@@ -159,7 +159,7 @@ export const SelectionBar = forwardRef<HTMLDivElement, {
           </div>
         </div>
         {partial && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pb-0.5 text-[11.5px] text-dim" data-selection-partial>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pb-0.5 text-[12px] text-dim" data-selection-partial>
             <span>이전 메시지는 불러온 만큼만 포함됩니다.</span>
             {onCopyWhole && (
               <button

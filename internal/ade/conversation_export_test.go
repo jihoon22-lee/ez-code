@@ -665,3 +665,39 @@ func TestExportBalanceClosesInTheOpenersContainer(t *testing.T) {
 		}
 	}
 }
+
+// The call that ran when its reply was stopped is the message's last tool
+// call, failed, with nothing but the interrupt part after it (the parts the
+// pinned versions send, journey step o); every other failure stays one.
+func TestExportStoppedCallIsTheLastFailedCallBeforeTheStop(t *testing.T) {
+	stop := conversationPart{ID: "error", Kind: "error", Name: "aborted", Detail: "Step interrupted", Error: "Step interrupted"}
+	failed := conversationPart{ID: "t1", Kind: "tool", Name: "bash", Status: "error", Error: "exit status 2"}
+	closed := conversationPart{ID: "t2", Kind: "tool", Name: "shell", Status: "error",
+		Error: "started\n\n[full output saved to /srv/x/sh_1.out]\n\nCommand interrupted by the user (shell ID: sh_1)."}
+	closed225 := conversationPart{ID: "t3", Kind: "tool", Name: "write", Status: "error", Error: "Tool execution interrupted"}
+	text := conversationPart{ID: "x", Kind: "text", End: 4}
+	for _, c := range []struct {
+		name  string
+		parts []conversationPart
+		want  int
+	}{
+		{"stopped", []conversationPart{closed, stop}, 0},
+		{"stopped after a failure", []conversationPart{failed, closed, stop}, 1},
+		{"2.2.5", []conversationPart{closed225, stop}, 0},
+		{"failure followed by text", []conversationPart{failed, text, stop}, -1},
+		{"not stopped", []conversationPart{closed}, -1},
+		{"completed call", []conversationPart{{ID: "ok", Kind: "tool", Name: "read", Status: "completed"}, stop}, -1},
+	} {
+		if got := exportStoppedCall(historyMessage{Role: "assistant", Parts: c.parts}); got != c.want {
+			t.Errorf("%s: stopped call %d, want %d", c.name, got, c.want)
+		}
+	}
+	if got := exportStoppedOutput(closed); got != "started" {
+		t.Errorf("output %q, want what the command printed", got)
+	}
+	for _, p := range []conversationPart{closed225, {Error: "[no output; output file: /srv/x/sh_2.out]\n\nCommand interrupted by the user (shell ID: sh_2)."}} {
+		if got := exportStoppedOutput(p); got != "" {
+			t.Errorf("output %q, want none: Native's closing words are not output", got)
+		}
+	}
+}

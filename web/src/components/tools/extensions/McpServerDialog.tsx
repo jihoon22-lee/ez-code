@@ -163,7 +163,7 @@ export function McpServerDialog({
               <span className={cn("mt-0.5", form.type === value ? "text-accent" : "text-faint")}>{icon}</span>
               <span className="min-w-0">
                 <span className="block text-[12.5px] font-medium">{label}</span>
-                <span className="block text-[11px] text-faint leading-snug">{hint}</span>
+                <span className="block text-[12px] text-faint leading-snug">{hint}</span>
               </span>
             </button>
           ))}
@@ -193,7 +193,7 @@ export function McpServerDialog({
             {parsed && parsed.args.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1" aria-label="실행할 인자">
                 {parsed.args.map((arg, i) => (
-                  <code key={i} className={cn("rounded border px-1.5 py-0.5 font-mono text-[11px]", i === 0 ? "border-accent/35 bg-accent/10 text-text" : "border-border bg-panel2 text-dim")}>
+                  <code key={i} className={cn("rounded border px-1.5 py-0.5 font-mono text-[12px]", i === 0 ? "border-accent/35 bg-accent/10 text-text" : "border-border bg-panel2 text-dim")}>
                     {arg === "" ? <span className="font-sans italic text-faint">빈 인자</span> : arg}
                   </code>
                 ))}
@@ -227,16 +227,16 @@ export function McpServerDialog({
             <button
               type="button"
               onClick={() => update({ [rowsKey]: [...rows, { key: "", value: "", stored: false }] } as Partial<McpForm>)}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-accent hover:bg-accent/10 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-accent hover:bg-accent/10 cursor-pointer"
             >
               <Plus size={12} /> 추가
             </button>
           </legend>
-          <p className="text-[11px] text-faint">
+          <p className="text-[12px] text-faint">
             값은 저장 후 다시 표시되지 않습니다. 비워 두면 저장된 값을 유지하고, 지우려면 행을 삭제하세요.
             {form.type === "local" ? " 실행 명령을 바꾸면" : " 서버 주소를 바꾸면"} 저장된 값을 다시 입력해야 합니다.
           </p>
-          {rows.length === 0 && <p className="rounded-md border border-dashed border-border px-2.5 py-2 text-[11.5px] text-faint">없음</p>}
+          {rows.length === 0 && <p className="rounded-md border border-dashed border-border px-2.5 py-2 text-[12px] text-faint">없음</p>}
           {rows.map((row, i) => (
             <div key={i} className="space-y-0.5">
               <div className="flex items-center gap-1.5">
@@ -270,7 +270,7 @@ export function McpServerDialog({
                   <X size={14} />
                 </button>
               </div>
-              {show(`row${i}`) && <p className="text-[11px] text-danger">{show(`row${i}`)}</p>}
+              {show(`row${i}`) && <p className="text-[12px] text-danger">{show(`row${i}`)}</p>}
             </div>
           ))}
         </fieldset>
@@ -279,7 +279,7 @@ export function McpServerDialog({
           <div className="flex items-center justify-between gap-2 px-3 py-2">
             <div className="min-w-0">
               <div className="text-[12.5px] font-medium text-text">연결 테스트</div>
-              <div className="text-[11px] text-faint">저장하기 전에 서버를 실행해 도구 목록을 확인합니다.</div>
+              <div className="text-[12px] text-faint">저장하기 전에 서버를 실행해 도구 목록을 확인합니다.</div>
             </div>
             <Button size="xs" variant="secondary" onClick={() => void runTest()} disabled={busy !== ""}>
               {busy === "test" ? <Loader2 size={12} className="animate-spin" /> : <PlugZap size={12} />}
@@ -323,7 +323,7 @@ function Field({ label, hint, error, children }: { label: string; hint?: string;
     <label className="block space-y-1">
       <span className="block text-[12px] font-medium text-text">{label}</span>
       {children}
-      {error ? <span className="block text-[11px] text-danger">{error}</span> : hint && <span className="block text-[11px] text-faint">{hint}</span>}
+      {error ? <span className="block text-[12px] text-danger">{error}</span> : hint && <span className="block text-[12px] text-faint">{hint}</span>}
     </label>
   );
 }

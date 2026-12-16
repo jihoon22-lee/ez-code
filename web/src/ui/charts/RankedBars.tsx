@@ -71,7 +71,7 @@ export function RankedBars({
             <div className="flex items-baseline justify-between gap-3 text-[12px]">
               <span className="min-w-0 truncate text-text">
                 {item.label}
-                {"detail" in item && item.detail && <span className="ml-1.5 text-[11px] text-faint">{item.detail}</span>}
+                {"detail" in item && item.detail && <span className="ml-1.5 text-[12px] text-faint">{item.detail}</span>}
               </span>
               <span className="shrink-0 tabular-nums">
                 <span className="font-medium text-text">{format(item.value)}</span>

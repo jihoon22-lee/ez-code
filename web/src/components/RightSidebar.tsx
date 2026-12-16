@@ -3,13 +3,13 @@ import {
   BarChart3,
   FileCode2,
   GitBranch,
-  Github,
   LayoutPanelTop,
   Puzzle,
   Terminal,
   X,
 } from "lucide-react";
 import { hasScopedSurfaces } from "../lib/scoped-surfaces";
+import { GithubIcon } from "./GithubIcon";
 import { cn, workspaceLabel } from "../lib/utils";
 import { useAppStore } from "../store/app-store";
 import { useDirtyEditors } from "../store/editor-buffers";
@@ -64,7 +64,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   const tabs: { id: RightTab; label: string; icon: React.ReactNode }[] = [
     { id: "files", label: "파일", icon: <FileCode2 size={13} /> },
     { id: "git", label: "Git", icon: <GitBranch size={13} /> },
-    { id: "github", label: "GitHub", icon: <Github size={13} /> },
+    { id: "github", label: "GitHub", icon: <GithubIcon size={13} /> },
     { id: "usage", label: "사용량", icon: <BarChart3 size={13} /> },
     { id: "extensions", label: "확장", icon: <Puzzle size={13} /> },
     ...(!terminalDockedBottom || mobile ? [{ id: "terminal" as const, label: "터미널", icon: <Terminal size={13} /> }] : []),
@@ -110,14 +110,14 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   return (
     <div className={cn("flex flex-col h-full bg-panel min-w-0", !mobile && "border-l border-border")}>
       {/* Context Header */}
-      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-3 shrink-0">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[12.5px] font-semibold text-text truncate">
               {project?.name ?? "프로젝트 없음"}
             </span>
             {focusedSession && (
-              <span className="text-[11px] text-faint truncate hidden sm:inline">
+              <span className="text-[12px] text-faint truncate hidden sm:inline">
                 · {focusedSession.title}
               </span>
             )}
@@ -126,7 +126,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
             <Select
               value={workspace.id}
               onChange={(e) => pickToolsWorkspace(project.id, e.target.value)}
-              className="mt-1 h-6.5 w-full text-[11.5px] font-mono"
+              className="mt-1 h-6.5 w-full text-[12px] font-mono"
             >
               {project.workspaces.map((w) => (
                 <option key={w.id} value={w.id}>
@@ -174,7 +174,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
               aria-selected={activeTab === tab.id}
               onClick={() => setRightTab(tab.id)}
               className={cn(
-                "inline-flex items-center justify-center gap-1 px-2 h-8 sm:h-7.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap flex-1",
+                "inline-flex items-center justify-center gap-1 px-2 h-8 sm:h-7.5 rounded-md text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap flex-1",
                 activeTab === tab.id
                   ? "bg-panel text-text border border-border2 shadow-xs"
                   : "text-dim hover:text-text hover:bg-panel2 border border-transparent",

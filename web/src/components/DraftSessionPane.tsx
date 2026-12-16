@@ -313,7 +313,7 @@ export function DraftSessionPane() {
               value={project?.id ?? ""}
               onChange={(e) => setProjectId(e.target.value)}
               disabled={busy}
-              className="h-7 max-w-[140px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] font-medium text-text outline-none cursor-pointer"
+              className="h-7 max-w-[140px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] font-medium text-text outline-none cursor-pointer"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
@@ -321,7 +321,7 @@ export function DraftSessionPane() {
             </select>
 
             {project && project.workspaces.length > 1 && (
-              <label className="inline-flex items-center gap-1 h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] font-mono text-dim">
+              <label className="inline-flex items-center gap-1 h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] font-mono text-dim">
                 <GitBranch size={11} className="shrink-0" />
                 <select
                   aria-label="워크트리 선택"
@@ -343,7 +343,7 @@ export function DraftSessionPane() {
                 value={provider?.id ?? ""}
                 onChange={(e) => setProviderId(e.target.value)}
                 disabled={busy}
-                className="h-7 max-w-[145px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] text-dim hover:text-text outline-none cursor-pointer"
+                className="h-7 max-w-[145px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] text-dim hover:text-text outline-none cursor-pointer"
               >
                 {onlineProviders.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
@@ -356,7 +356,7 @@ export function DraftSessionPane() {
               value={model}
               onChange={(e) => setModel(e.target.value)}
               disabled={busy}
-              className="h-7 max-w-[180px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] font-mono text-text outline-none cursor-pointer"
+              className="h-7 max-w-[180px] rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] font-mono text-text outline-none cursor-pointer"
             >
               {(provider?.models ?? []).map((m) => (
                 <option key={m} value={m}>
@@ -371,7 +371,7 @@ export function DraftSessionPane() {
                 value={variant}
                 onChange={(e) => setVariant(e.target.value)}
                 disabled={busy}
-                className="h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] text-dim hover:text-text outline-none cursor-pointer"
+                className="h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] text-dim hover:text-text outline-none cursor-pointer"
               >
                 <option value="">기본 강도</option>
                 {variants.map((v) => (
@@ -386,7 +386,7 @@ export function DraftSessionPane() {
                 value={agent}
                 onChange={(e) => setAgent(e.target.value)}
                 disabled={busy}
-                className="h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[11.5px] text-dim hover:text-text outline-none cursor-pointer"
+                className="h-7 rounded-md bg-panel2 border border-border hover:border-border2 px-2 text-[12px] text-dim hover:text-text outline-none cursor-pointer"
               >
                 {provider.agents.map((a) => (
                   <option key={a} value={a}>{a}</option>
@@ -399,7 +399,7 @@ export function DraftSessionPane() {
                 type="button"
                 disabled={inputClosed}
                 onClick={() => void launch("")}
-                className="text-[11.5px] text-faint hover:text-text px-2 h-7 rounded-md hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                className="text-[12px] text-faint hover:text-text px-2 h-7 rounded-md hover:bg-panel2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 빈 세션 열기
               </button>
@@ -423,7 +423,7 @@ export function DraftSessionPane() {
 
         {/* Starter Prompts */}
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-faint px-1">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-faint px-1">
             <Sparkles size={12} />
             <span>빠르게 시작하기</span>
           </div>

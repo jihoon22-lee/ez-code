@@ -251,17 +251,17 @@ export function AttentionCard({
                 {item.title || (item.kind === "permission" ? "권한 승인 요청" : "에이전트 질문")}
               </span>
               {!inline && (
-                <Badge className="text-[10.5px]">
+                <Badge className="text-[12px]">
                   {projectName} · {sessionTitle}
                 </Badge>
               )}
               {boundary && (
-                <Badge className="text-[10.5px] text-warning bg-warning/12 border-warning/35">
+                <Badge className="text-[12px] text-warning bg-warning/12 border-warning/35">
                   {BOUNDARY_TERMS.badge}
                 </Badge>
               )}
               {item.status && item.status !== "pending" && (
-                <Badge className="text-[10.5px]">{item.status}</Badge>
+                <Badge className="text-[12px]">{item.status}</Badge>
               )}
             </div>
             {boundary && (
@@ -283,7 +283,7 @@ export function AttentionCard({
       {item.resources && item.resources.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {item.resources.map((res) => (
-            <code key={res} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[11.5px] font-mono text-text break-all">
+            <code key={res} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[12px] font-mono text-text break-all">
               {res}
             </code>
           ))}
@@ -303,7 +303,7 @@ export function AttentionCard({
                   <div>
                     <div className="font-semibold">{field.title}</div>
                     {field.description && <div className="text-dim mt-0.5">{field.description}</div>}
-                    <div className="text-[11px] text-dim mt-1">
+                    <div className="text-[12px] text-dim mt-1">
                       외부 인증/연동 액션은 보안상 웹에서 자동 실행할 수 없습니다. 거절하거나 Native 클라이언트에서 확인하세요.
                     </div>
                   </div>
@@ -325,7 +325,7 @@ export function AttentionCard({
                   />
                   <div>
                     <div className="text-[12.5px] font-medium text-text">{field.title}</div>
-                    {field.description && <div className="text-[11.5px] text-dim">{field.description}</div>}
+                    {field.description && <div className="text-[12px] text-dim">{field.description}</div>}
                   </div>
                 </label>
               );
@@ -338,7 +338,7 @@ export function AttentionCard({
                     {field.title}
                     {field.required && <span className="text-danger ml-1">*</span>}
                   </div>
-                  {field.description && <div className="text-[11.5px] text-dim whitespace-pre-wrap">{field.description}</div>}
+                  {field.description && <div className="text-[12px] text-dim whitespace-pre-wrap">{field.description}</div>}
                   <div className="grid grid-cols-1 gap-1.5">
                     {field.options.map((opt) => {
                       const optVal = opt.value ?? opt.label;
@@ -369,7 +369,7 @@ export function AttentionCard({
                           )}
                         >
                           <div className="text-[12.5px] font-medium text-text">{opt.label}</div>
-                          {opt.description && <div className="text-[11.5px] text-dim mt-0.5">{opt.description}</div>}
+                          {opt.description && <div className="text-[12px] text-dim mt-0.5">{opt.description}</div>}
                         </button>
                       );
                     })}
@@ -392,7 +392,7 @@ export function AttentionCard({
                   {field.title}
                   {field.required && <span className="text-danger ml-1">*</span>}
                 </label>
-                {field.description && <div className="text-[11.5px] text-dim">{field.description}</div>}
+                {field.description && <div className="text-[12px] text-dim">{field.description}</div>}
                 <Input
                   type={field.type === "number" || field.type === "integer" ? "number" : "text"}
                   step={field.type === "integer" ? "1" : "any"}
@@ -417,7 +417,7 @@ export function AttentionCard({
                 onClick={() => void submitReply(buildPermissionReply(item, "once") as unknown as Record<string, unknown>)}
               >
                 <Check size={13} /> 이번만 허용
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] opacity-80">[Y]</kbd>}
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] opacity-80">[Y]</kbd>}
               </Button>
             )}
             {decisions.includes("session") && (
@@ -428,7 +428,7 @@ export function AttentionCard({
                 onClick={() => void submitReply(buildPermissionReply(item, "session") as unknown as Record<string, unknown>)}
               >
                 {BOUNDARY_TERMS.session}
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[S]</kbd>}
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] text-faint">[S]</kbd>}
               </Button>
             )}
             {decisions.includes("always") && (
@@ -441,7 +441,7 @@ export function AttentionCard({
                 onClick={(e) => { if (e.detail <= 1) setAlwaysArmed(true); }}
               >
                 항상 허용…
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[A]</kbd>}
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] text-faint">[A]</kbd>}
               </Button>
             )}
             {decisions.includes("reject") && (
@@ -452,7 +452,7 @@ export function AttentionCard({
                 onClick={() => void submitReply(buildPermissionReply(item, "reject") as unknown as Record<string, unknown>)}
               >
                 <X size={13} /> 거절
-                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] opacity-80">[N]</kbd>}
+                {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] opacity-80">[N]</kbd>}
               </Button>
             )}
           </>
@@ -489,7 +489,7 @@ export function AttentionCard({
           {scope.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {scope.map((pattern) => (
-                <code key={pattern} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[11.5px] font-mono text-text break-all">
+                <code key={pattern} className="px-2 py-0.5 rounded bg-code-bg border border-border text-[12px] font-mono text-text break-all">
                   {pattern}
                 </code>
               ))}
@@ -511,7 +511,7 @@ export function AttentionCard({
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAlwaysArmed(false, true)}>
               취소
-              {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[10px] text-faint">[Esc]</kbd>}
+              {hotkeyEnabled && <kbd className="ml-1 hidden sm:inline font-mono text-[12px] text-faint">[Esc]</kbd>}
             </Button>
           </div>
         </div>
