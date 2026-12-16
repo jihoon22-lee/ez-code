@@ -1,0 +1,110 @@
+import { getSessionForest } from "../../lib/session-forest";
+import { commandRefusal, normalizeCommand } from "../../lib/terminal-command";
+import { useAppStore } from "../app-store";
+import { toast } from "../toast-store";
+import { aimedAt, scopedTo, sidebarShown, toolShown } from "./panels";
+import { unfoldedFor } from "./shared-preferences";
+import type { UISlice } from "./state";
+
+export interface FileFocusTarget {
+  workspaceId: string;
+  path: string;
+  line?: number;
+  diff?: boolean;
+  seq: number;
+}
+
+/**
+ * One-shot requests one part of the app hands to another (a row to show, a
+ * file to open, a quote to insert, a command to run). Each carries a `seq`
+ * from one counter, so a repeated request is seen as new; the receiver
+ * clears it. Nothing of them is stored. A request also brings up what serves
+ * it: the sidebar, or the tools aimed at the request's workspace.
+ */
+export interface RequestsSlice {
+  // Sidebar reveal
+  /** Last "사이드바에서 보기" request; the sidebar scrolls to and flashes the row. */
+  sidebarReveal: { key: string; seq: number } | null;
+  /** Unfolds the project and parents of a session and asks the sidebar to show it. */
+  revealInSidebar: (key: string) => void;
+
+  // File/diff jump
+  fileTarget: FileFocusTarget | null;
+  /** Makes the tools show `workspaceId`, so the panel of that workspace serves the request. */
+  jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
+  clearFileTarget: () => void;
+
+  // Chat quote insertion (e.g. from FilesPanel "@path:L10-L20")
+  pendingQuote: { sessionKey: string; text: string; seq: number } | null;
+  insertQuote: (sessionKey: string, text: string) => void;
+  clearQuote: () => void;
+
+  // Run shell snippet from Markdown code block directly in workspace terminal
+  pendingTerminalCommand: { workspaceId: string; command: string; seq: number; at: number } | null;
+  /** Refuses (with a toast) a command that has control or bidi characters. */
+  runInTerminal: (workspaceId: string, command: string) => void;
+  clearTerminalCommand: () => void;
+  /** A request for a NEW terminal that starts in a workspace-relative folder ("" = root). */
+  pendingTerminalOpen: { workspaceId: string; cwd: string; seq: number; at: number } | null;
+  openTerminalIn: (workspaceId: string, cwd: string) => void;
+  clearTerminalOpen: () => void;
+}
+
+let jumpSeq = 0;
+
+export const createRequestsSlice: UISlice<RequestsSlice> = (set) => ({
+  sidebarReveal: null,
+  revealInSidebar: (key) =>
+    set((s) => {
+      const { sessions, sessionsByKey } = useAppStore.getState();
+      const session = sessionsByKey[key];
+      if (!session) return s;
+      // The user's own search and archive filter stay as they set them; the
+      // sidebar says so when the row is hidden by one of them.
+      // Crossings: the Project and parent rows unfold (shared preferences)
+      // and the sidebar opens (panels).
+      return {
+        ...unfoldedFor(s, session.project, getSessionForest(sessions).ancestors(key)),
+        ...sidebarShown(),
+        sidebarReveal: { key, seq: ++jumpSeq },
+      };
+    }),
+  fileTarget: null,
+  jumpToFile: (workspaceId, path, opts) =>
+    set((s) => ({
+      fileTarget: { workspaceId, path, line: opts?.line, diff: opts?.diff, seq: ++jumpSeq },
+      ...aimedAt(s, workspaceId),
+      ...toolShown(s, opts?.diff ? "git" : "files"),
+    })),
+  clearFileTarget: () => set({ fileTarget: null }),
+
+  pendingQuote: null,
+  insertQuote: (sessionKey, text) =>
+    set({ pendingQuote: { sessionKey, text, seq: ++jumpSeq } }),
+  clearQuote: () => set({ pendingQuote: null }),
+
+  pendingTerminalCommand: null,
+  runInTerminal: (workspaceId, rawCommand) => {
+    const command = normalizeCommand(rawCommand);
+    const refusal = commandRefusal(command);
+    if (refusal) {
+      toast("터미널에서 실행하지 않았습니다", "error", refusal);
+      return;
+    }
+    set((s) => ({
+      pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq, at: Date.now() },
+      ...aimedAt(s, workspaceId),
+      ...toolShown(s, "terminal"),
+    }));
+  },
+  clearTerminalCommand: () => set({ pendingTerminalCommand: null }),
+  pendingTerminalOpen: null,
+  openTerminalIn: (workspaceId, cwd) =>
+    set((s) => ({
+      pendingTerminalOpen: { workspaceId, cwd, seq: ++jumpSeq, at: Date.now() },
+      // The request is for this workspace's terminal: the tools are scoped to it.
+      ...scopedTo(s, workspaceId),
+      ...toolShown(s, "terminal"),
+    })),
+  clearTerminalOpen: () => set({ pendingTerminalOpen: null }),
+});
