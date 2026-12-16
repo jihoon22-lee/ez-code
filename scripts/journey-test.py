@@ -297,7 +297,9 @@ class Prompts:
         if not REAL:
             return journey_model.prompt(scenario, f"{self.version}-{nonce}", cap)
         return {
-            "plain": "Reply with one short sentence saying hello.",
+            # A model may answer even this with its shell, and then the run
+            # waits for an approval these steps do not give.
+            "plain": "Without using any tool, reply with one short sentence saying hello.",
             "reasoning": "Think step by step about whether 17 is prime, then answer in one short sentence.",
             "edit": f"Use your write tool to create {journey_model.EDIT_FILE} containing exactly the word hello, then read it back and reply with one short sentence.",
             "parallel": f"Use your read tool to read {journey_model.PARALLEL_FILES[0]} and {journey_model.PARALLEL_FILES[1]} (both at once if you can), then reply with one short sentence.",
