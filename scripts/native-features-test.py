@@ -369,7 +369,8 @@ def check_progress(provider, key, stream):
     assert any("probe-1" in o for o in outputs) and any("probe-3" in o for o in outputs), outputs
     assert len(set(outputs)) >= 2, outputs
     times = [t for t, _, d in stream.since(mark, "tool-update") if d.get("key") == key and d.get("status") == "running" and d.get("output")]
-    gaps = [b - a for a, b in zip(times, times[1:])]
+    # Pairs of neighbours: the shifted copy is one shorter by design.
+    gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
     assert all(g >= 0.5 for g in gaps), gaps
     final = updates[-1]
     assert final["status"] == "completed" and "probe-6" in final.get("output", ""), final
