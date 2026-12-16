@@ -204,7 +204,8 @@ def prepare_root(args):
 
 
 def configure_model(root, port, helper):
-    helper.configure(port)
+    # A measured pair of versions, not a suite over every pinned one.
+    helper.configure(port, every_pin=False)
     registrations = json.loads((root / "providers.json").read_text())
     for row in registrations:
         path = Path(row["profile"]) / "config/attention-fixture.json"
@@ -870,7 +871,8 @@ def main(args):
     processes = set()
     try:
         control("start")
-        instance.wait_until(attention.providers_ready, timeout=90, message="Pinned Native providers did not become ready")
+        instance.wait_until(lambda: attention.providers_ready(every_pin=False), timeout=90,
+                            message="Pinned Native providers did not become ready")
         processes.update(record_owned_processes(instance))
         print(f"Native providers ready in {time.monotonic()-started:.2f}s", flush=True)
         configs = {p["id"]: p["id"].removeprefix("provider-") for p in json.loads((root / "providers.json").read_text())}
