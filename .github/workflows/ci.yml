@@ -82,11 +82,14 @@ jobs:
   native:
     name: Native providers (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The longest shard takes about 25 minutes. The rest is for a runner whose
+    # package mirror is slow: installing WebKit's system libraries has taken
+    # 16 minutes instead of one, and the limit then ended a run that was passing.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       # The suites are split so each shard stays well under the time limit
-      # (about 15 minutes of suites each, on all three pinned versions). A
+      # (about 20 minutes of suites each, on all three pinned versions). A
       # suite added to the default list in scripts/test-stack must also be
       # added to one shard here; the Go job checks that.
       matrix:
