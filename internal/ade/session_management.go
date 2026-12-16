@@ -113,15 +113,15 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 			return
 		}
 		if row.ReadOnlyReview && in.Action == "fork" {
-			http.Error(w, "읽기 전용 리뷰를 일반 세션으로 분기할 수 없습니다.", 409)
+			http.Error(w, "읽기 전용 리뷰를 일반 세션으로 분기할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		if !p.manageSessions {
-			http.Error(w, "확인된 Native 버전에서만 세션을 관리할 수 있습니다.", 409)
+			http.Error(w, "확인된 Native 버전에서만 세션을 관리할 수 있습니다.", http.StatusConflict)
 			return
 		}
 		if row.Workspace != in.Workspace || row.Project != in.Project || p.epoch != in.Epoch || s.generation != in.Generation {
-			http.Error(w, "세션 소유 범위가 변경되었습니다.", 409)
+			http.Error(w, "세션 소유 범위가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		if !slices.Contains([]string{"rename", "fork", "archive", "restore", "delete"}, in.Action) {
@@ -134,7 +134,7 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 		}
 		defer release()
 		if provider.epoch != p.epoch {
-			http.Error(w, "Provider를 다시 확인하세요.", 409)
+			http.Error(w, "Provider를 다시 확인하세요.", http.StatusConflict)
 			return
 		}
 		ctx := r.Context()
@@ -157,7 +157,7 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 		}
 		if in.Action != "restore" {
 			if err := s.sessionIdleForChange(ctx, row, p, in.Action == "delete"); err != nil {
-				http.Error(w, err.Error(), 409)
+				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
 		}
@@ -194,7 +194,7 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 			fork := object(p.unwrap(raw))
 			id := str(fork["id"])
 			if !nativeID(id) || id == row.Native || p.sessionDirectory(fork) != p.workspace {
-				http.Error(w, "분기된 Native 세션의 소유 범위를 확인할 수 없습니다.", 502)
+				http.Error(w, "분기된 Native 세션의 소유 범위를 확인할 수 없습니다.", http.StatusBadGateway)
 				return
 			}
 			if err := s.allowCreatedSession(row.Workspace, p.ID, id); err != nil {
@@ -222,7 +222,7 @@ func (s *State) managementRoutes(mux *http.ServeMux, lookup func(http.ResponseWr
 			return
 		case "delete":
 			if in.Title == "" || in.Title != str(m["title"]) {
-				http.Error(w, "현재 세션 이름을 정확히 입력하세요.", 409)
+				http.Error(w, "현재 세션 이름을 정확히 입력하세요.", http.StatusConflict)
 				return
 			}
 			if _, err = p.call(ctx, "DELETE", path, nil); err != nil {

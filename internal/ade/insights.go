@@ -128,7 +128,7 @@ func (s *State) updatePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		http.Error(w, "다른 곳에서 계획이 변경됐습니다. 최신 계획을 다시 확인하세요.", 409)
+		http.Error(w, "다른 곳에서 계획이 변경됐습니다. 최신 계획을 다시 확인하세요.", http.StatusConflict)
 		return
 	}
 	s.mu.Lock()
@@ -155,7 +155,7 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 		table = insightTable{title: "세션 협업", columns: []string{"목표", "Provider", "작업 상태"}, empty: "이 세션에 연결된 협업 작업이 없습니다."}
 	case "usage":
 		if !online || !p.manageSessions {
-			http.Error(w, "Native 사용량을 조회할 수 없습니다.", 409)
+			http.Error(w, "Native 사용량을 조회할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		value, err := p.call(r.Context(), "GET", p.sessionPath(scope.Session), nil)
@@ -165,7 +165,7 @@ func (s *State) sessionInsight(w http.ResponseWriter, r *http.Request) {
 		}
 		info := object(p.unwrap(value))
 		if info["id"] != scope.Session {
-			http.Error(w, "세션 소유 범위가 변경됐습니다.", 409)
+			http.Error(w, "세션 소유 범위가 변경됐습니다.", http.StatusConflict)
 			return
 		}
 		table = insightTable{title: "Native 사용량", columns: []string{"항목", "관측값"}, empty: "Native 사용량 기록이 없습니다."}

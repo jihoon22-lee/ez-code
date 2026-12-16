@@ -419,7 +419,7 @@ func (p *pushService) putDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p.publicKey() == "" {
-		http.Error(w, "먼저 알림 키를 만드세요.", 409)
+		http.Error(w, "먼저 알림 키를 만드세요.", http.StatusConflict)
 		return
 	}
 	p.saving.Lock()
@@ -453,7 +453,7 @@ func (p *pushService) putDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !exists && replaced == "" && count >= pushMaxDevices {
-		http.Error(w, fmt.Sprintf("알림 기기는 %d개까지 등록할 수 있습니다.", pushMaxDevices), 409)
+		http.Error(w, fmt.Sprintf("알림 기기는 %d개까지 등록할 수 있습니다.", pushMaxDevices), http.StatusConflict)
 		return
 	}
 	_, err = tx.ExecContext(r.Context(), `INSERT INTO push_devices(id, endpoint, p256dh, auth, label, events, created)
@@ -545,7 +545,7 @@ func (p *pushService) testDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !p.post(pushMessage{Kind: "test", Title: "ez-code 알림 시험", Body: "이 기기로 알림이 도착했습니다.", Tag: "ez-test", Device: id}) {
-		http.Error(w, "보낼 알림이 밀려 있습니다. 잠시 뒤 다시 시도하세요.", 503)
+		http.Error(w, "보낼 알림이 밀려 있습니다. 잠시 뒤 다시 시도하세요.", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

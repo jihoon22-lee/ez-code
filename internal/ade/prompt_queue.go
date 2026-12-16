@@ -116,7 +116,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			return
 		}
 		if row.Project != in.Project || row.Workspace != in.Workspace || s.generation != in.Generation || p.epoch != in.Epoch {
-			http.Error(w, "작업 경로 또는 Provider가 바뀌었습니다.", 409)
+			http.Error(w, "작업 경로 또는 Provider가 바뀌었습니다.", http.StatusConflict)
 			return
 		}
 		if (in.Action == "add" || in.Action == "edit") && (strings.TrimSpace(in.Text) == "" || len(in.Text) > 48000) {
@@ -141,7 +141,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 		if in.Action == "add" {
 			if readErr == nil {
 				if q.Text != in.Text {
-					http.Error(w, "사용 중인 대기 ID", 409)
+					http.Error(w, "사용 중인 대기 ID", http.StatusConflict)
 					return
 				}
 				writeJSON(w, q)
@@ -154,7 +154,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			if receiptErr == nil {
 				binding, bindingErr := promptBinding(p, row.Native)
 				if bindingErr != nil || binding != deliveredBinding || handoffDigest(in.Text) != deliveredHash {
-					http.Error(w, "전송 ID 충돌", 409)
+					http.Error(w, "전송 ID 충돌", http.StatusConflict)
 					return
 				}
 				w.WriteHeader(http.StatusNoContent)
@@ -167,7 +167,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			var count, total int
 			err = tx.QueryRow("SELECT count(*),(SELECT count(*) FROM prompt_queue) FROM prompt_queue WHERE session=?", row.Key).Scan(&count, &total)
 			if err != nil || count >= 32 || total >= 512 {
-				http.Error(w, "대기열 한도에 도달했습니다.", 409)
+				http.Error(w, "대기열 한도에 도달했습니다.", http.StatusConflict)
 				return
 			}
 			_, err = tx.Exec("INSERT INTO prompt_queue("+queueColumns+",position) VALUES(?,?,?,?,?,?,?,'waiting',1,(SELECT coalesce(max(position),0)+1 FROM prompt_queue WHERE session=?))", in.ID, row.Key, row.Project, row.Workspace, p.epoch, s.generation, in.Text, row.Key)
@@ -182,7 +182,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 			// its receipt, and recovery never sends.
 			_, dispatching := s.queueUnavailable.Load(queueFlight(q.ID))
 			if q.Revision != in.Revision || dispatching || q.State != "waiting" && in.Action != "remove" {
-				http.Error(w, "대기 항목이 변경되었습니다.", 409)
+				http.Error(w, "대기 항목이 변경되었습니다.", http.StatusConflict)
 				return
 			}
 			switch in.Action {
@@ -208,7 +208,7 @@ func (s *State) queueRoutes(mux *http.ServeMux, lookup func(http.ResponseWriter,
 					err = tx.QueryRow("SELECT id,position FROM prompt_queue WHERE session=? AND state='waiting' AND position "+op+" ? ORDER BY position "+order+" LIMIT 1", row.Key, pos).Scan(&other, &otherPos)
 				}
 				if errors.Is(err, sql.ErrNoRows) {
-					http.Error(w, "이동할 위치가 없습니다.", 409)
+					http.Error(w, "이동할 위치가 없습니다.", http.StatusConflict)
 					return
 				}
 				if err == nil {

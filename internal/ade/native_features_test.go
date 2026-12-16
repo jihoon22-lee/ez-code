@@ -1087,7 +1087,7 @@ func TestAnUnreadableShellListIsUnknownWork(t *testing.T) {
 		case "/api/permission/request", "/api/form":
 			writeJSON(w, obj{"data": []obj{}})
 		default:
-			http.Error(w, "unavailable", 503)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		}
 	}))
 	defer native.Close()

@@ -1445,7 +1445,7 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 		if want := r.URL.Query().Get("epoch"); want != "" && want != detailEpoch {
-			http.Error(w, "Provider 세대가 변경되었습니다.", 409)
+			http.Error(w, "Provider 세대가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		if key == "" || !ok {

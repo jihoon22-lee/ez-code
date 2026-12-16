@@ -19,7 +19,7 @@ func TestNativeDiagnosticsKeepPrivateRequestAndResponseValuesOut(t *testing.T) {
 		if _, password, ok := r.BasicAuth(); !ok || password != credentialSentinel {
 			t.Error("fixture transport lost its auth header")
 		}
-		http.Error(w, bodySentinel, 418)
+		http.Error(w, bodySentinel, http.StatusTeapot)
 	}))
 	defer server.Close()
 	p := &Provider{address: server.URL, client: server.Client(), password: credentialSentinel}

@@ -85,26 +85,26 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 			if g.cfg.Public == 443 {
 				origin = "https://" + g.cfg.DNS
 				if host != g.cfg.DNS && host != expectedHost {
-					http.Error(w, "접근 권한이 없습니다.", 403)
+					http.Error(w, "접근 권한이 없습니다.", http.StatusForbidden)
 					return
 				}
 			} else {
 				origin = "https://" + expectedHost
 				if host != expectedHost {
-					http.Error(w, "접근 권한이 없습니다.", 403)
+					http.Error(w, "접근 권한이 없습니다.", http.StatusForbidden)
 					return
 				}
 			}
 			if g.fromThisHost(r) {
-				http.Error(w, fmt.Sprintf("이 호스트에서는 http://localhost:%d 로 접속하세요.", g.cfg.Local), 403)
+				http.Error(w, fmt.Sprintf("이 호스트에서는 http://localhost:%d 로 접속하세요.", g.cfg.Local), http.StatusForbidden)
 				return
 			}
 			if !equal(g.identify(r.Context(), r.RemoteAddr), g.cfg.Owner) {
-				http.Error(w, "접근 권한이 없습니다.", 403)
+				http.Error(w, "접근 권한이 없습니다.", http.StatusForbidden)
 				return
 			}
 		} else if host != fmt.Sprintf("127.0.0.1:%d", g.cfg.Local) && host != fmt.Sprintf("localhost:%d", g.cfg.Local) {
-			http.Error(w, "허용되지 않은 호스트입니다.", 403)
+			http.Error(w, "허용되지 않은 호스트입니다.", http.StatusForbidden)
 			return
 		}
 		isWS := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
@@ -113,11 +113,11 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 			// always does, so another site stays blocked. The bearer token,
 			// checked by the Daemon, is the credential: no pairing cookie.
 			if sources := r.Header.Values("Origin"); len(sources) > 1 || len(sources) == 1 && sources[0] != origin {
-				http.Error(w, "요청 출처를 확인하세요.", 403)
+				http.Error(w, "요청 출처를 확인하세요.", http.StatusForbidden)
 				return
 			}
 		} else if (r.Method != "GET" && r.Method != "HEAD" || isWS) && r.Header.Get("Origin") != origin {
-			http.Error(w, "요청 출처를 확인하세요.", 403)
+			http.Error(w, "요청 출처를 확인하세요.", http.StatusForbidden)
 			return
 		}
 		if !tailnet && r.URL.Path == "/auth/pair" && r.Method == "POST" {

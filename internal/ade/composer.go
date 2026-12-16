@@ -68,11 +68,11 @@ func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWrit
 			return
 		}
 		if row.ReadOnlyReview && in.Field == "agent" {
-			http.Error(w, "리뷰 Agent는 변경할 수 없습니다.", 409)
+			http.Error(w, "리뷰 Agent는 변경할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		if row.Project != in.Project || row.Workspace != in.Workspace || p.epoch != in.Epoch || s.generation != in.Generation {
-			http.Error(w, "세션 실행 범위가 변경되었습니다.", 409)
+			http.Error(w, "세션 실행 범위가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		current, release := s.admit(w, p.ID)
@@ -84,7 +84,7 @@ func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWrit
 		busy := s.submitting[row.Key] || executing(s.sessions[row.Key].Status)
 		s.mu.Unlock()
 		if busy || p.epoch != current.epoch {
-			http.Error(w, "현재 세션의 실행 설정을 변경할 수 없습니다.", 409)
+			http.Error(w, "현재 세션의 실행 설정을 변경할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		options := p.choices()
@@ -114,7 +114,7 @@ func (s *State) composerRoutes(mux *http.ServeMux, lookup func(http.ResponseWrit
 		before, readErr := p.call(r.Context(), http.MethodGet, p.sessionPath(row.Native), nil)
 		native := object(p.unwrap(before))
 		if readErr != nil || native["id"] != row.Native || p.sessionDirectory(native) != p.workspace {
-			http.Error(w, "Native 세션 소유 범위를 확인할 수 없습니다.", 409)
+			http.Error(w, "Native 세션 소유 범위를 확인할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		if _, err := p.call(r.Context(), "POST", "/api/session/"+url.PathEscape(row.Native)+"/"+in.Field, body); err != nil {

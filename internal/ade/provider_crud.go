@@ -291,14 +291,14 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		for _, existing := range configs {
 			if existing.ID == cfg.ID {
 				s.providerFileMu.Unlock()
-				http.Error(w, "이미 같은 ID의 Provider가 등록되어 있습니다.", 409)
+				http.Error(w, "이미 같은 ID의 Provider가 등록되어 있습니다.", http.StatusConflict)
 				return
 			}
 		}
 		// Nothing is created on disk until the profile is known to be free.
 		if conflict := profileConflict(cfg.Profile, configs); conflict != "" {
 			s.providerFileMu.Unlock()
-			http.Error(w, conflict, 409)
+			http.Error(w, conflict, http.StatusConflict)
 			return
 		}
 		if err := ensureProfileDirs(cfg.Profile); err != nil {
@@ -365,7 +365,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		if !ctrl.op.TryLock() {
-			http.Error(w, "다른 Provider 작업이 진행 중입니다.", 409)
+			http.Error(w, "다른 Provider 작업이 진행 중입니다.", http.StatusConflict)
 			return
 		}
 		defer ctrl.op.Unlock()
@@ -477,7 +477,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 			return
 		}
 		if !ctrl.op.TryLock() {
-			http.Error(w, "다른 Provider 작업이 진행 중입니다.", 409)
+			http.Error(w, "다른 Provider 작업이 진행 중입니다.", http.StatusConflict)
 			return
 		}
 		defer ctrl.op.Unlock()
@@ -488,7 +488,7 @@ func (s *State) providerCRUDRoutes(mux *http.ServeMux, rootCtx context.Context, 
 		phase := ctrl.lifecycle
 		s.mu.Unlock()
 		if phase == "running" || phase == "starting" || phase == "restarting" {
-			http.Error(w, "실행 중인 Provider는 먼저 종료한 뒤 삭제하세요.", 409)
+			http.Error(w, "실행 중인 Provider는 먼저 종료한 뒤 삭제하세요.", http.StatusConflict)
 			return
 		}
 
