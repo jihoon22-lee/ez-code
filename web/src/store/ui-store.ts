@@ -43,15 +43,16 @@ import { heldDraftChanged } from "./held-requests";
 import { withheldQueueTexts } from "./withheld-queue-texts";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 import { createDialogsSlice } from "./ui/dialogs";
+import { createListFiltersSlice } from "./ui/list-filters";
 import type { UIState } from "./ui/state";
 
 export type { CollabAction } from "./ui/dialogs";
+export type { SidebarFilter } from "./ui/list-filters";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces";
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
 export type CollectionFilter = "running" | "attention" | "pinned";
-export type SidebarFilter = "all" | "archived";
 
 export interface FileFocusTarget {
   workspaceId: string;
@@ -174,9 +175,7 @@ export interface UIRest {
    */
   settleRestoredDraft: (projects: Pick<Project, "id" | "workspaces">[]) => void;
 
-  // Sidebar search, filters, pins & collapse
-  sidebarQuery: string;
-  sidebarFilter: SidebarFilter;
+  // Sidebar pins & collapse
   collapsedProjects: Record<string, boolean>;
   pinnedSessions: Record<string, boolean>;
   /** Parent sessions whose sub-agent rows are expanded in the sidebar. */
@@ -185,10 +184,8 @@ export interface UIRest {
   sidebarReveal: { key: string; seq: number } | null;
   /** Unfolds the project and parents of a session and asks the sidebar to show it. */
   revealInSidebar: (key: string) => void;
-  setSidebarQuery: (q: string) => void;
   /** Folds or unfolds the given projects in the sidebar. */
   setProjectsCollapsed: (projectIds: string[], collapsed: boolean) => void;
-  setSidebarFilter: (f: SidebarFilter) => void;
   toggleProjectCollapsed: (projectId: string) => void;
   togglePinSession: (key: string) => void;
   toggleSessionExpanded: (key: string) => void;
@@ -464,6 +461,7 @@ export const useUI = create<UIState>()(
   persist(
     (set, get, api) => ({
       ...createDialogsSlice(set, get, api),
+      ...createListFiltersSlice(set, get, api),
       theme: "system",
       reducedMotion: defaultReducedMotion(),
       desktopNotifications: false,
@@ -680,8 +678,6 @@ export const useUI = create<UIState>()(
           return s;
         }),
 
-      sidebarQuery: "",
-      sidebarFilter: "all",
       collapsedProjects: {},
       pinnedSessions: {},
       expandedSessions: {},
@@ -704,7 +700,6 @@ export const useUI = create<UIState>()(
             sidebarReveal: { key, seq: ++jumpSeq },
           };
         }),
-      setSidebarQuery: (sidebarQuery) => set({ sidebarQuery }),
       setProjectsCollapsed: (projectIds, collapsed) =>
         set((s) => {
           const next = { ...s.collapsedProjects };
@@ -714,7 +709,6 @@ export const useUI = create<UIState>()(
           }
           return { collapsedProjects: next };
         }),
-      setSidebarFilter: (sidebarFilter) => set({ sidebarFilter }),
       toggleProjectCollapsed: (projectId) =>
         set((s) => ({
           collapsedProjects: { ...s.collapsedProjects, [projectId]: !s.collapsedProjects[projectId] },
