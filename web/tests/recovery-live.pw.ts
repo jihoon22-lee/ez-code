@@ -155,12 +155,14 @@ test("재시작 뒤 대기열은 사용자 확인 후에만 보내고 실시간 
     await expect(pane).toBeVisible();
     const held = queue.locator("[data-queue-held]");
     await expect(held).toContainText("앞 항목이 중단되어 기다리고 있습니다", { timeout: 15000 });
-    let queueReads = 0;
-    const countQueue = (req: { url(): string }) => { if (new URL(req.url()).pathname.endsWith("/queue")) queueReads++; };
+    // The reloaded page's own reads (mount, first state, stream resync) can
+    // still be on their way on a busy machine, so the check is that the reads
+    // stop: polling (every 2.5 s) would never leave six quiet seconds.
+    let lastQueueRead = Date.now();
+    const countQueue = (req: { url(): string }) => { if (new URL(req.url()).pathname.endsWith("/queue")) lastQueueRead = Date.now(); };
     page.on("request", countQueue);
-    await page.waitForTimeout(6000);
+    await expect.poll(() => Date.now() - lastQueueRead, { timeout: 30000, intervals: [500] }).toBeGreaterThanOrEqual(6000);
     page.off("request", countQueue);
-    expect(queueReads).toBe(0);
     expect((await queued()).map((q) => q.text)).toEqual(["재시작 뒤 후속 요청", "뒤에 기다리는 요청"]);
     await shot("desktop-queue-held.png");
     await page.setViewportSize(MOBILE);
