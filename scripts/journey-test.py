@@ -731,6 +731,27 @@ def step_m(journeys, model):
         step(j["version"], "m", after_cut, j, before[j["key"]], model)
 
 
+def engines():
+    """Chromium, then WebKit: Safari's engine runs the same browser steps.
+    A developer machine without WebKit may leave it out (EZ_SKIP_WEBKIT=1;
+    scripts/test-stack refuses that in CI). The real-model journey runs
+    Chromium only, so its prompts are not paid for twice."""
+    if REAL or os.environ.get("EZ_SKIP_WEBKIT") == "1":
+        print("journey: WebKit was left out of this run" + (" (real model)" if REAL else " (EZ_SKIP_WEBKIT=1). CI runs it."), flush=True)
+        return ("chromium",)
+    return ("chromium", "webkit")
+
+
+def run_spec(spec, env, engine):
+    """One browser spec on one engine, with its own output directory (Playwright empties it first)."""
+    env = dict(env, EZ_PLAYWRIGHT_BROWSER=engine)
+    if engine != "chromium":
+        # One set of review screenshots, from Chromium.
+        env.pop("EZ_JOURNEY_SCREENSHOTS", None)
+    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", spec, "--output", str(ROOT / "playwright" / engine)],
+                   cwd=REPO, env=env, check=True)
+
+
 def cut_in_browser(journeys):
     cut = [{"version": j["version"], "key": j["key"], "kind": "text"} for j in journeys if j.get("cut")]
     for j in journeys:
@@ -743,8 +764,10 @@ def cut_in_browser(journeys):
     if not cut:
         return
     env = dict(os.environ, EZ_CODE_TEST_JOURNEY="1", EZ_JOURNEY_CUT=json.dumps(cut))
-    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/journey-cut.pw.ts", "--output", str(ROOT / "playwright")],
-                   cwd=REPO, env=env, check=True)
+    ran = engines()
+    for engine in ran:
+        # Read only: each engine finds every session as the restart left it.
+        run_spec("tests/journey-cut.pw.ts", env, engine)
     said = {
         "text": "the conversation ends with the notice that its answer was cut, under the last message, and nothing in it reads as running",
         "reasoning": "an answer cut with its reasoning step open: the cut notice, the step reads 생각 과정 (not 생각하는 중…)",
@@ -752,7 +775,8 @@ def cut_in_browser(journeys):
         "stopped-tool": "a run stopped during its shell command: 중단됨, no cut notice, the tool card does not read running",
     }
     for item in cut:
-        log(item["version"], "m" if item["kind"] != "stopped-tool" else "o", "browser, desktop and 390×844: " + said[item["kind"]])
+        log(item["version"], "m" if item["kind"] != "stopped-tool" else "o",
+            f"browser ({', '.join(ran)}), desktop and 390×844: " + said[item["kind"]])
 
 
 def cut_by_restart(j, before, old):
@@ -836,6 +860,26 @@ def after_cut(j, before, model):
 
 
 def browser(journeys):
+    ran = engines()
+    for engine in ran:
+        if engine != ran[0]:
+            # The pass before edited and wrote files: each engine starts from
+            # the committed scratch repository, so its diff review has a hunk.
+            for j in journeys:
+                git(j["workspace"], "checkout", "-q", "--", ".")
+                git(j["workspace"], "clean", "-fdq")
+        browser_pass(journeys, engine)
+    for j in journeys:
+        log(j["version"], "browser", f"{' and '.join(ran)}, desktop and 390×844 each: overview, session, composer reply, reasoning block, tool cards, "
+            "approval card, Git tool and diff review hunk, "
+            + ("network cut: skipped (fixture only), " if REAL else
+               "on desktop (Chromium) a network cut during a streaming answer with the Git tool open (the answer, "
+               "an idle session and a file written meanwhile shown after it, without a reload), ")
+            + "terminal echo, context usage "
+            + ("shown" if j["contextUsage"] else "absent") + " in the usage tool; on the phone each closed tool returned to the conversation")
+
+
+def browser_pass(journeys, engine):
     shots = os.environ.get("EZ_JOURNEY_SCREENSHOTS")
     sessions = []
     for j in journeys:
@@ -851,16 +895,7 @@ def browser(journeys):
     env = dict(os.environ, EZ_CODE_TEST_JOURNEY="1", EZ_JOURNEY_LIVE=json.dumps({"sessions": sessions}))
     if shots:
         env["EZ_JOURNEY_SCREENSHOTS"] = shots
-    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/journey-live.pw.ts", "--output", str(ROOT / "playwright")],
-                   cwd=REPO, env=env, check=True)
-    for j in journeys:
-        log(j["version"], "browser", "desktop and 390×844 each: overview, session, composer reply, reasoning block, tool cards, "
-            "approval card, Git tool and diff review hunk, "
-            + ("network cut: skipped (fixture only), " if REAL else
-               "on desktop a network cut during a streaming answer with the Git tool open (the answer, "
-               "an idle session and a file written meanwhile shown after it, without a reload), ")
-            + "terminal echo, context usage "
-            + ("shown" if j["contextUsage"] else "absent") + " in the usage tool; on the phone each closed tool returned to the conversation")
+    run_spec("tests/journey-live.pw.ts", env, engine)
 
 
 # ---------------------------------------------------------------- main

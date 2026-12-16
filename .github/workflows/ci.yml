@@ -116,8 +116,8 @@ jobs:
           export PATH="$RUNNER_TEMP/ez-tools/node_modules/.bin:$PATH"
           pnpm -C web install --frozen-lockfile
           pnpm -C web exec playwright install --with-deps --only-shell chromium
-          # The shard that runs the input checks runs them on WebKit as well.
-          if [[ " $SUITES " == *" experience "* ]]; then
+          # The suites with browser steps on WebKit as well (experience, shell, journey).
+          if [[ " $SUITES " == *" experience "* || " $SUITES " == *" shell "* || " $SUITES " == *" journey "* ]]; then
             pnpm -C web exec playwright install --with-deps webkit
           fi
       # The live browser specs skip themselves unless their harness enabled
