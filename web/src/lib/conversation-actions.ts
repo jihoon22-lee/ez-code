@@ -24,7 +24,6 @@ import { basename } from "./utils";
 // Copy and export actions, independent of any component so a turn's menu,
 // the pane's context bar, a context menu or the sidebar can all call them.
 
-export const EXPORT_FEATURE = "conversation-export";
 /** Above this size "대화 전체 복사" asks before filling the clipboard. */
 export const LARGE_COPY_BYTES = 1 << 20;
 
@@ -545,11 +544,12 @@ export interface ExportCapability {
   reason?: string;
 }
 
-/** Whether the Daemon can assemble the session's whole conversation now. */
-export function exportCapability(features: readonly string[], providerOnline: boolean): ExportCapability {
-  if (!features.includes(EXPORT_FEATURE)) {
-    return { available: false, reason: "Daemon을 업데이트하면 대화 전체를 복사하거나 내보낼 수 있습니다." };
-  }
+/**
+ * Whether the Daemon can assemble the session's whole conversation now. The
+ * route itself (conversation-export) is not checked: the Gateway requires it
+ * of its Daemon.
+ */
+export function exportCapability(providerOnline: boolean): ExportCapability {
   if (!providerOnline) return { available: false, reason: "Provider가 오프라인이라 전체 기록을 읽을 수 없습니다." };
   return { available: true };
 }
@@ -563,10 +563,10 @@ export const SELECT_MODE = CONVERSATION_TERMS.selectMode;
  * export is assembled by the Daemon alone.
  */
 export function conversationExportState(sessionKey: string): ConversationExportState {
-  const { features, providers, sessionsByKey } = useAppStore.getState();
+  const { providers, sessionsByKey } = useAppStore.getState();
   const session = sessionsByKey[sessionKey];
   const provider = session ? providers.find((p) => p.id === session.provider) : undefined;
-  const capability = exportCapability(features, Boolean(provider?.health?.api));
+  const capability = exportCapability(Boolean(provider?.health?.api));
   return { ...capability, busy: conversationBusy(sessionKey) };
 }
 

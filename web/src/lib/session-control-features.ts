@@ -1,11 +1,7 @@
-// Feature tokens and words of the Native session controls, kept apart from
-// lib/session-controls.ts (which reads the app store) so that menus and the
-// live spec (tests/native-live.pw.ts) can use them without the store.
+// Words of the Native session controls, kept apart from lib/session-controls.ts
+// (which reads the app store) so that menus and the live spec
+// (tests/native-live.pw.ts) can use them without the store.
 
-/** `POST /api/sessions/{key}/compact`. */
-export const COMPACT_FEATURE = "session-compact-v1";
-/** `POST /api/sessions/{key}/background`. */
-export const BACKGROUND_FEATURE = "session-background-v1";
 // "session-activity-v1" (session rows with `retry` and `compaction`, streamed
 // shell output) needs no check: an older Daemon sends none of it.
 
@@ -25,11 +21,3 @@ export const SESSION_CONTROL_TERMS = {
   backgroundDone: "명령을 백그라운드로 옮겼습니다. 끝나면 결과가 이 세션에 이어집니다.",
   backgroundFailed: "백그라운드 전환 실패",
 } as const;
-
-export function hasCompaction(features: readonly string[]): boolean {
-  return features.includes(COMPACT_FEATURE);
-}
-
-export function hasBackground(features: readonly string[]): boolean {
-  return features.includes(BACKGROUND_FEATURE);
-}

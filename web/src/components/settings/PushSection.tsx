@@ -2,9 +2,7 @@ import { BellRing, Check, Pencil, Send, Trash2, X } from "lucide-react";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { MAX_DEVICE_LABEL, PUSH_EVENTS, pushServiceHost, type PushDevice, type PushEventKind } from "../../lib/push";
 import { pushController, type PushBusy, type PushController, type PushSnapshot } from "../../lib/push-controller";
-import { hasPush } from "../../lib/push-features";
 import { cn } from "../../lib/utils";
-import { useAppStore } from "../../store/app-store";
 import { Badge, Button, IconButton, Input } from "../../ui/primitives";
 import { When } from "../diagnostics/parts";
 
@@ -26,16 +24,11 @@ const PROGRESS: Record<Exclude<PushBusy, "">, string> = {
 };
 
 /**
- * Settings › 푸시 알림, on a Daemon with Web Push (`push-v1`). Opening it only
- * reads; nothing is registered until the switch is turned on.
+ * Settings › 푸시 알림 (Web Push, `push-v1`, which the Gateway requires of its
+ * Daemon). Opening it only reads; nothing is registered until the switch is
+ * turned on.
  */
 export function PushSection({ controller = pushController }: { controller?: PushController }) {
-  const supported = useAppStore((s) => hasPush(s.features));
-  if (!supported) return null;
-  return <PushSettings controller={controller} />;
-}
-
-function PushSettings({ controller }: { controller: PushController }) {
   // The server snapshot is the current one too: a static render (the tests) shows what the controller holds.
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useEffect(() => {

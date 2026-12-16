@@ -20,7 +20,7 @@ import {
   type DiagnosticsProvider,
   type LevelFilter,
 } from "../../lib/diagnostics";
-import { hasDiagnostics, hasNativeEventCounts, hasStoreStatus, hasTelemetry, hasTelemetrySpans } from "../../lib/diagnostics-features";
+import { hasNativeEventCounts, hasStoreStatus } from "../../lib/diagnostics-features";
 import { distributionNotice } from "../../lib/provider-distribution";
 import type { Provider } from "../../lib/types";
 import { cn } from "../../lib/utils";
@@ -56,8 +56,7 @@ function count(n: number | undefined): string {
 export function DiagnosticsView() {
   const features = useAppStore((s) => s.features);
   const openOverview = useUI((s) => s.openOverview);
-  const supported = hasDiagnostics(features);
-  const { data, receivedAt, loading, error, unsupported } = useDiagnostics(supported);
+  const { data, receivedAt, loading, error, unsupported } = useDiagnostics();
   const now = useNow();
   const isDesktop = useIsDesktop();
   const seen = Math.max(now, receivedAt);
@@ -66,7 +65,7 @@ export function DiagnosticsView() {
   const retry = () => void diagnosticsLoader.reload();
 
   let body: ReactNode;
-  if (!supported || unsupported) {
+  if (unsupported) {
     body = (
       <div className="rounded-xl border border-border bg-panel">
         <EmptyState
@@ -129,7 +128,7 @@ export function DiagnosticsView() {
           <NativeEventsSection events={data.nativeEvents} now={daemonClock} desktop={isDesktop} />
         )}
         {hasStoreStatus(features) && data.store && <StoreSection store={data.store} now={daemonClock} onMade={retry} />}
-        {hasTelemetry(features) && <TelemetrySection status={data.telemetry} now={daemonClock} spans={hasTelemetrySpans(features)} onSaved={retry} />}
+        <TelemetrySection status={data.telemetry} now={daemonClock} onSaved={retry} />
       </div>
     );
   }
@@ -143,10 +142,10 @@ export function DiagnosticsView() {
             <p className="mt-1 text-[12.5px] text-dim">Daemon과 Provider의 상태와 최근 문제를 5초마다 새로 읽습니다.</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {receivedAt > 0 && supported && !unsupported && (
+            {receivedAt > 0 && !unsupported && (
               <span className="text-[11.5px] text-faint tabular-nums">{timeAgo(receivedAt, seen)} 갱신</span>
             )}
-            <IconButton aria-label="새로고침" title="새로고침" onClick={retry} disabled={!supported}>
+            <IconButton aria-label="새로고침" title="새로고침" onClick={retry}>
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             </IconButton>
           </div>

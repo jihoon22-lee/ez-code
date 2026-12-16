@@ -30,8 +30,6 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import { hasDiagnostics } from "../../lib/diagnostics-features";
-import { hasSchedules } from "../../lib/schedule-features";
 import { focusedTab } from "../../lib/pane-layout";
 import { getSessionForest } from "../../lib/session-forest";
 import { useAppStore } from "../../store/app-store";
@@ -60,8 +58,6 @@ export function CommandPalette() {
 
   const projects = useAppStore((s) => s.projects);
   const sessions = useAppStore((s) => s.sessions);
-  const diagnostics = useAppStore((s) => hasDiagnostics(s.features));
-  const schedules = useAppStore((s) => hasSchedules(s.features));
 
   const openOverview = useUI((s) => s.openOverview);
   const openSession = useUI((s) => s.openSession);
@@ -294,8 +290,8 @@ export function CommandPalette() {
                 <CmdItem icon={<Bell size={14} />} label="응답 필요 열기" onSelect={() => run(() => setAttentionOpen(true))} />
                 <CmdItem icon={<Server size={14} />} label="OpenCode Provider 관리" onSelect={() => run(openProviders)} />
                 <CmdItem icon={<BarChart3 size={14} />} label="사용량 보기 (토큰 차트 · 세션별 표)" onSelect={() => run(openUsage)} />
-                {schedules && <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />}
-                {diagnostics && <CmdItem icon={<Stethoscope size={14} />} label="진단 열기" onSelect={() => run(openDiagnostics)} />}
+                <CmdItem icon={<CalendarClock size={14} />} label="예약 열기" onSelect={() => run(() => openSchedules())} />
+                <CmdItem icon={<Stethoscope size={14} />} label="진단 열기" onSelect={() => run(openDiagnostics)} />
                 <CmdItem icon={<Settings size={14} />} label="설정 열기" onSelect={() => run(() => setSettingsOpen(true))} />
               </Command.Group>
 

@@ -20,8 +20,6 @@ import {
   X,
 } from "lucide-react";
 import { copyText } from "../lib/clipboard";
-import { hasDiagnostics } from "../lib/diagnostics-features";
-import { hasSchedules } from "../lib/schedule-features";
 import { buildProjectMenu, buildWorkspaceMenu, primaryWorkspace, unregisterBlock } from "../lib/menus/project-menus";
 import { buildSessionMenu, pendingFormCount, placementOf } from "../lib/menus/session-menus";
 import { conversationExportActions, conversationExportState } from "../lib/conversation-actions";
@@ -80,8 +78,6 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
   const sessions = useAppStore((s) => s.sessions);
   // Requests to answer and schedules whose target is gone.
   const waiting = useAppStore(attentionCount);
-  const diagnostics = useAppStore((s) => hasDiagnostics(s.features));
-  const schedules = useAppStore((s) => hasSchedules(s.features));
 
   const mainView = useUI((s) => s.mainView);
   const collection = useUI((s) => s.collection);
@@ -312,7 +308,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           remove: () => setDeleteTarget(s),
           conversation: conversationExportActions(s.key),
           compact: () => askCompaction(s.key),
-          schedule: schedules ? () => openSchedules(s.key) : undefined,
+          schedule: () => openSchedules(s.key),
         },
       );
     };
@@ -427,14 +423,8 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
           onClick={() => openCollection("pinned")}
         />
         <NavButton active={mainView === "usage"} icon={<BarChart3 size={14} />} label="사용량" onClick={openUsage} />
-        {/* A Daemon from before scheduled prompts has no screen to open. */}
-        {schedules && (
-          <NavButton active={mainView === "schedules"} icon={<CalendarClock size={14} />} label="예약" onClick={() => openSchedules()} />
-        )}
-        {/* A Daemon from before diagnostics has no screen to open. */}
-        {diagnostics && (
-          <NavButton active={mainView === "diagnostics"} icon={<Stethoscope size={14} />} label="진단" onClick={openDiagnostics} />
-        )}
+        <NavButton active={mainView === "schedules"} icon={<CalendarClock size={14} />} label="예약" onClick={() => openSchedules()} />
+        <NavButton active={mainView === "diagnostics"} icon={<Stethoscope size={14} />} label="진단" onClick={openDiagnostics} />
       </nav>
 
       {/* Compact Project Header + Search + Active/Archived Toggle */}

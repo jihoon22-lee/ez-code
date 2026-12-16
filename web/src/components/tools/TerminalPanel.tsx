@@ -910,8 +910,8 @@ export function TerminalPanel({
     for (const id of autoDismissTargets(terminals)) void dismissTerminal(id, "auto");
   }, [terminals, dismissTerminal]);
 
-  // POST of a new terminal. `cwd` is sent only to a Daemon that announced
-  // "terminal-cwd": an older one refuses unknown fields outright.
+  // POST of a new terminal. The Gateway requires "terminal-cwd" of its Daemon,
+  // so `cwd` is always understood.
   const postTerminal = useCallback(
     (cwd: string) =>
       api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
@@ -920,7 +920,6 @@ export function TerminalPanel({
       }),
     [workspaceId],
   );
-  const supportsCwd = useAppStore((s) => s.features.includes("terminal-cwd"));
 
   // Starts a new shell, optionally in a workspace-relative folder. The Daemon
   // resolves the folder beneath the workspace; no path is ever typed into a shell.
@@ -934,12 +933,7 @@ export function TerminalPanel({
       }
       setCreating(true);
       try {
-        let cwd = opts.cwd ?? "";
-        if (cwd && !supportsCwd) {
-          cwd = "";
-          toast("작업 경로 루트에서 열었습니다", "info", "이 Daemon은 터미널을 열 폴더를 지정할 수 없습니다. Daemon을 업데이트하면 선택한 폴더에서 열립니다.");
-        }
-        const res = await postTerminal(cwd);
+        const res = await postTerminal(opts.cwd ?? "");
         if (res?.id && opts.command) pendingRunRef.current = { id: res.id, command: opts.command, at: Date.now() };
         await loadList();
         if (res?.id) setActiveId(res.id);
@@ -950,7 +944,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, loadList, supportsCwd, postTerminal, setActiveId],
+    [workspaceId, creating, loadList, postTerminal, setActiveId],
   );
 
   // "이 폴더에서 터미널 열기": always a new terminal that starts in the folder.
@@ -1000,7 +994,7 @@ export function TerminalPanel({
         // gone the Daemon says so (404 with its own message) and the restart
         // goes on at the workspace root, which the user is told. Any other
         // refusal, including a bare 404 for an unknown workspace, is not retried.
-        const cwd = supportsCwd ? (terminals.find((t) => t.id === id)?.cwd ?? "") : "";
+        const cwd = terminals.find((t) => t.id === id)?.cwd ?? "";
         let res: TerminalRecord;
         try {
           res = await postTerminal(cwd);
@@ -1018,7 +1012,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, terminals, supportsCwd, postTerminal, dismissTerminal, loadList, setActiveId],
+    [workspaceId, creating, terminals, postTerminal, dismissTerminal, loadList, setActiveId],
   );
 
   function quoteOutputToChat(id = activeId) {
