@@ -227,3 +227,33 @@ test("휴대폰에서 터치 영역을 넓힌 버튼의 영역은 옆 버튼의 
   expect(overlapping, "touch areas that overlap").toEqual({});
 });
 
+const DESKTOP = { width: 1440, height: 900 };
+
+const overview = (page: Page) => page.getByRole("button", { name: "전체 프로젝트로 이동" });
+
+for (const [name, size] of [["휴대폰", PHONE], ["데스크톱", DESKTOP]] as const) {
+  test(`${name}: 전체 프로젝트의 긴 Worktree 브랜치 배지는 카드 안에서 줄어들고 전체 이름을 알려 준다`, async ({ page }) => {
+    test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
+    await open(page, size);
+    await overview(page).click();
+    await expect(page.getByRole("heading", { name: "전체 프로젝트", exact: true })).toBeVisible();
+    const badge = page.locator("span[title]").filter({ hasText: "feature/very-long-branch-name" }).first();
+    await expect(badge).toBeVisible();
+    const fits = await badge.evaluate((node) => {
+      const card = node.closest(".rounded-lg") as HTMLElement;
+      const badgeRect = node.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const label = node.querySelector("[data-workspace-label]") as HTMLElement | null;
+      return {
+        insideCard: badgeRect.right <= cardRect.right + 0.5 && badgeRect.left >= cardRect.left - 0.5,
+        cut: label ? label.scrollWidth > label.clientWidth : false,
+        pageScrolls: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    expect(fits).toEqual({ insideCard: true, cut: true, pageScrolls: false });
+    // The whole name stays reachable: as the tooltip and in the text a screen reader reads.
+    await expect(badge).toHaveAttribute("title", new RegExp(LONG_BRANCH.replace(/[/.]/g, "\\$&")));
+    await expect(badge).toContainText(LONG_BRANCH);
+  });
+}
+

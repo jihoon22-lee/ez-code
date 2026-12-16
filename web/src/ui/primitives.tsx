@@ -81,12 +81,15 @@ export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectE
 export function Badge({
   children,
   className,
+  title,
 }: {
   children: ReactNode;
   className?: string;
+  title?: string;
 }) {
   return (
     <span
+      title={title}
       className={cn(
         "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] font-medium border border-border bg-panel2 text-dim leading-none whitespace-nowrap shrink-0",
         className,

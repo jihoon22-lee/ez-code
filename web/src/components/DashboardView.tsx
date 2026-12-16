@@ -361,9 +361,10 @@ export function DashboardView() {
                     {/* Worktrees & Active Badges (only non-zero status badges shown!) */}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {p.workspaces.map((ws) => (
-                        <Badge key={ws.id} className="font-mono text-[12px]">
-                          <GitBranch size={10} />
-                          {workspaceLabel(ws, p.name)}
+                        // A long branch name shortens inside the card; the whole name is the tooltip.
+                        <Badge key={ws.id} className="font-mono text-[12px] min-w-0 max-w-full shrink" title={workspaceLabel(ws, p.name)}>
+                          <GitBranch size={10} className="shrink-0" />
+                          <span data-workspace-label className="truncate">{workspaceLabel(ws, p.name)}</span>
                         </Badge>
                       ))}
                       {pRunning > 0 && (
