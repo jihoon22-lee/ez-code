@@ -324,8 +324,8 @@ func TestTerminalRouteCwd(t *testing.T) {
 	}
 }
 
-func TestTerminalCwdFeatureIsOptionalForGateway(t *testing.T) {
-	if !slices.Contains(daemonFeatures, "terminal-cwd") || slices.Contains(gatewayFeatures, "terminal-cwd") {
-		t.Fatal("terminal-cwd must be declared by the Daemon and not required by the Gateway")
+func TestTerminalCwdFeatureIsRequiredByTheGateway(t *testing.T) {
+	if !slices.Contains(daemonFeatures, "terminal-cwd") || !slices.Contains(gatewayFeatures, "terminal-cwd") {
+		t.Fatal("terminal-cwd must be declared by the Daemon and required by the Gateway (the web no longer checks it)")
 	}
 }
