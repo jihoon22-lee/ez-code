@@ -1362,6 +1362,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			s.usage.markDirty(key)
 		}
 		row.Status = status
+		// The mark of a run cut with its Provider belongs to the status a
+		// list read gave the row; the stream has now said something newer.
+		row.Cut = false
 		s.sessions[key] = row
 		s.emit("", "session", row)
 		s.observeChild(p, row, "sse."+typ, time.Now().UnixMilli())
