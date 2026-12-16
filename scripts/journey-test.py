@@ -560,13 +560,16 @@ def step_o(ident, version, prompts, project, ws, model):
     assert ended["status"] == "interrupted", ended
     stopped = wait_until(lambda: shell(("error", "completed")), timeout=30 * SLOW,
                          message="the stopped shell command still reads running")
+    # Native's closing words name a file under the instance root: the log keeps only the status.
+    closing = (stopped.get("output") or "") + (stopped.get("error") or "")
+    kept = not REAL and journey_model.SLEEP_PRINTS in closing
     log(version, "o", f"stop during a running shell command: the run ended interrupted, the tool part reads "
-        f"{stopped.get('status')} ({firstline(stopped.get('error') or stopped.get('detail') or '')[:80]!r})")
-    return {"version": version, "key": key, "kind": "stopped-tool"}
-
-
-def firstline(text):
-    return str(text).strip().split("\n")[0]
+        f"{stopped.get('status')}" + (", with what the command printed before the stop" if kept else ""))
+    item = {"version": version, "key": key, "kind": "stopped-tool"}
+    if kept:
+        # The card shows what Native kept of the command's output.
+        item["printed"] = journey_model.SLEEP_PRINTS
+    return item
 
 
 def step_j(key, version, workspace, edit_prompt):
@@ -771,8 +774,8 @@ def cut_in_browser(journeys):
     said = {
         "text": "the conversation ends with the notice that its answer was cut, under the last message, and nothing in it reads as running",
         "reasoning": "an answer cut with its reasoning step open: the cut notice, the step reads 생각 과정 (not 생각하는 중…)",
-        "tool": "an answer cut with a tool call open: the cut notice, the tool card reads 끝나지 않음 (not running)",
-        "stopped-tool": "a run stopped during its shell command: 중단됨, no cut notice, the tool card does not read running",
+        "tool": "an answer cut with a tool call open: the cut notice, the tool card reads 끝나지 않음 (not 오류, not running) without Native's closing words",
+        "stopped-tool": "a run stopped during its shell command: 중단됨, no cut notice, the tool card reads 중단됨 (not 오류, not running) without Native's closing words or the output file",
     }
     for item in cut:
         log(item["version"], "m" if item["kind"] != "stopped-tool" else "o",

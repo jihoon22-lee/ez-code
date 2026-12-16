@@ -13,6 +13,8 @@ import {
   isInterruptPart,
   markdownToPlainText,
   partFailed,
+  stoppedCall,
+  stoppedCalls,
   turnMarkdown,
   turnPlainText,
   turnsMarkdown,
@@ -140,6 +142,72 @@ describe("single turn", () => {
     expect(partFailed({ id: "t", kind: "tool", name: "aborted", status: "error", error: "Step interrupted" })).toBe(true);
     expect(partFailed({ id: "t", kind: "tool", name: "bash", status: "failed" })).toBe(true);
     expect(partFailed({ id: "t", kind: "tool", name: "bash", status: "completed" })).toBe(false);
+  });
+
+  // What the pinned versions send for the call that ran when its reply was
+  // stopped (journey step o) or cut (journey step m): Native closes it as an
+  // error and puts the stop part after it, in the same message.
+  const stopPart = { id: "error", kind: "error", name: "aborted", detail: "Step interrupted", error: "Step interrupted" };
+  const closed243 = {
+    id: "t2",
+    kind: "tool",
+    name: "shell",
+    status: "error",
+    input: { command: "echo started; sleep 300" },
+    detail: "echo started; sleep 300\nstarted\n\n[full output saved to /srv/x/sh_1.out]\n\nCommand interrupted by the user (shell ID: sh_1).",
+    error: "started\n\n[full output saved to /srv/x/sh_1.out]\n\nCommand interrupted by the user (shell ID: sh_1).",
+  };
+  const closedEmpty = { ...closed243, id: "t3", error: "[no output; output file: /srv/x/sh_2.out]\n\nCommand interrupted by the user (shell ID: sh_2)." };
+  const closed225 = { id: "t4", kind: "tool", name: "write", status: "error", detail: "Tool execution interrupted", error: "Tool execution interrupted" };
+  const failed = { id: "t1", kind: "tool", name: "bash", status: "error", error: "exit status 2", input: { command: "make lint" } };
+  const reply = (parts: Message["parts"], text = ""): Message => ({ id: "a1", role: "assistant", text, parts });
+
+  test("the call that ran when its reply was stopped is that call, and nothing else is", () => {
+    for (const call of [closed243, closedEmpty, closed225]) {
+      expect(stoppedCall(reply([call, stopPart]))).toBe(call);
+      // An earlier failed call of the same message stays a failure.
+      expect(stoppedCall(reply([failed, call, stopPart]))).toBe(call);
+    }
+    // A failed call followed by more of the reply had ended before the stop.
+    expect(stoppedCall(reply([failed, { id: "x", kind: "text", end: 4 }, stopPart], "실패함"))).toBeUndefined();
+    expect(stoppedCall(reply([failed, { id: "r", kind: "reasoning", detail: "…" }, stopPart]))).toBeUndefined();
+    expect(stoppedCall(reply([failed, { id: "ok", kind: "tool", name: "read", status: "completed" }, stopPart]))).toBeUndefined();
+    // A reply that was neither stopped nor cut keeps its failure.
+    expect(stoppedCall(reply([closed243]))).toBeUndefined();
+    // Without the stop part nothing says the call ran at the stop: a run cut
+    // with a call Native left open beside a failed one keeps the failure.
+    expect(stoppedCall(reply([{ ...closed225, status: "running", error: undefined }, failed]))).toBeUndefined();
+    // A call that ended well is not a stopped one.
+    expect(stoppedCall(reply([{ id: "ok", kind: "tool", name: "read", status: "completed" }, stopPart]))).toBeUndefined();
+  });
+
+  test("a turn's stopped call reads as stopped, or as unfinished when the run was cut, in its last message only", () => {
+    const earlier: Message = { id: "m1", role: "assistant", text: "", parts: [failed] };
+    const last: Message = { id: "m2", role: "assistant", text: "", parts: [closed243, stopPart] };
+    const [turn] = groupMessagesIntoTurns([earlier, last]);
+    expect([...stoppedCalls(turn, false)]).toEqual([["m2:t2", "stopped"]]);
+    expect([...stoppedCalls(turn, true)]).toEqual([["m2:t2", "cut"]]);
+    // The cut reaches only the message the run ended in.
+    const stoppedEarlier: Message = { id: "m1", role: "assistant", text: "", parts: [closed225, stopPart] };
+    const [both] = groupMessagesIntoTurns([stoppedEarlier, last]);
+    expect([...stoppedCalls(both, true)]).toEqual([["m1:t4", "stopped"], ["m2:t2", "cut"]]);
+  });
+
+  test("a stopped call is copied as 중단됨 with what it printed, without Native's closing words or the output file", () => {
+    const md = turnMarkdown(assistant("", [failed, closed243, stopPart]), { tools: true });
+    expect(md).toContain("**도구** `bash` · 오류");
+    expect(md).toContain("오류: exit status 2");
+    expect(md).toContain("**도구** `shell` · 중단됨");
+    expect(md).toContain("> started");
+    for (const words of ["full output saved", "/srv/x", "Command interrupted", "오류: started"]) expect(md).not.toContain(words);
+    for (const call of [closedEmpty, closed225]) {
+      const only = turnMarkdown(assistant("", [call, stopPart]), { tools: true });
+      expect(only).toContain("· 중단됨");
+      expect(only).not.toContain("오류");
+      for (const words of ["output file", "/srv/x", "Tool execution interrupted", "Command interrupted"]) expect(only).not.toContain(words);
+    }
+    // Without the stop part the same call is a failure, with Native's words.
+    expect(turnMarkdown(assistant("", [closed225]), { tools: true })).toContain("오류: Tool execution interrupted");
   });
 
   test("a streaming turn copies the text on screen", () => {

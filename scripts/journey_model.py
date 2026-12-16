@@ -41,7 +41,9 @@ EDIT_CONTENT = "hello from the journey\n"
 PARALLEL_FILES = ("README.md", "notes.txt")
 APPROVAL_COMMAND = "echo journey-approved"
 # A shell command that is still running when the user stops the run.
-SLEEP_COMMAND = "sleep 300"
+# It prints a line first: what it printed before the stop stays on screen.
+SLEEP_PRINTS = "started-before-stop"
+SLEEP_COMMAND = f"echo {SLEEP_PRINTS}; sleep 300"
 LONG_SIZE = 72 * 1024
 LONG_CHUNK = 512
 SLOW_TICK = 0.25
