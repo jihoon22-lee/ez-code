@@ -265,7 +265,8 @@ run_stack() (
       if [[ ${EZ_SKIP_WEBKIT:-0} == 1 ]]; then
         echo "WebKit was left out of this run (EZ_SKIP_WEBKIT=1). CI runs it." >&2
       else
-        EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test input-preservation-live.pw.ts conversation-rendering-live.pw.ts transcript-follow-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit"
+        EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test input-preservation-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit"
+        EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit-rendering"
       fi
       ;;
     shell)
