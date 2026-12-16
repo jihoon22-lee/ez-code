@@ -10,7 +10,6 @@ import {
   closeTab as closeTabIn,
   closeTabsToRight as closeTabsToRightIn,
   EMPTY_LAYOUT,
-  focusedView,
   focusPane,
   moveTabToOtherPane as moveTabIn,
   openTab,
@@ -28,8 +27,6 @@ import {
 } from "../lib/pane-layout";
 import { getSessionForest } from "../lib/session-forest";
 import type { Project } from "../lib/types";
-import { activeToolsScope, type ToolsScope } from "../lib/tools-scope";
-import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../lib/tools-workspace";
 import { migratePersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
@@ -40,10 +37,10 @@ import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessio
 import { createDialogsSlice } from "./ui/dialogs";
 import { adoptStoredDrafts, createDraftsSlice, DRAFTS_STORAGE_KEY, flushDrafts } from "./ui/drafts";
 import { createListFiltersSlice } from "./ui/list-filters";
+import { aimedAt, createPanelsSlice, scopedTo, sidebarShown, toolShown } from "./ui/panels";
 import {
   adoptStoredUI,
   createSharedPreferencesSlice,
-  rememberedWorkspace,
   sessionFlagsKept,
   uiStateStorage,
   unfoldedFor,
@@ -53,9 +50,10 @@ import type { UIState } from "./ui/state";
 export type { CollabAction } from "./ui/dialogs";
 export { adoptSharedDrafts } from "./ui/drafts";
 export type { SidebarFilter } from "./ui/list-filters";
+export { toolsWorkspaceInput, type RightTab } from "./ui/panels";
+export { getFocusedSessionKey } from "./ui/screen";
 export { adoptSharedPins, applyDocumentPreferences, type ThemeMode } from "./ui/shared-preferences";
 
-export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces";
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
 export type CollectionFilter = "running" | "attention" | "pinned";
 
@@ -69,45 +67,6 @@ export interface FileFocusTarget {
 
 /** The concerns not yet in a slice of their own (see ui/). */
 export interface UIRest {
-  // 3-pane shell geometry
-  leftSidebarOpen: boolean;
-  rightSidebarOpen: boolean;
-  mobileNavOpen: boolean;
-  mobileToolsOpen: boolean;
-  rightTab: RightTab;
-  terminalDockedBottom: boolean;
-  /**
-   * Project or workspace the tools were pointed at from a sidebar menu. It
-   * holds only while the same session stays focused (see lib/tools-scope.ts).
-   */
-  toolsScope: ToolsScope | null;
-  /**
-   * Worktrees picked by hand in the tools header, per project and focused
-   * session (see lib/tools-workspace.ts). They belong to this tab.
-   */
-  toolsPicked: Record<string, string>;
-  /** The tools header's worktree choice for the project it shows. */
-  pickToolsWorkspace: (projectId: string, workspaceId: string) => void;
-  /** Opens a tool for a project/workspace instead of the focused session's. */
-  openToolFor: (projectId: string, workspaceId: string, tab: RightTab) => void;
-  setLeftSidebarOpen: (open: boolean) => void;
-  toggleLeftSidebar: () => void;
-  setRightSidebarOpen: (open: boolean) => void;
-  toggleRightSidebar: () => void;
-  setMobileNavOpen: (open: boolean) => void;
-  setMobileToolsOpen: (open: boolean) => void;
-  openMobileTool: (tab: RightTab) => void;
-  setRightTab: (tab: RightTab) => void;
-  /**
-   * Shows a tool where this screen has its tools: the right sidebar on
-   * desktop, the full-screen sheet below the desktop breakpoint.
-   */
-  openTool: (tab: RightTab, desktop: boolean) => void;
-  /** Opens or closes the tools this screen has (sidebar or sheet). */
-  toggleTools: (desktop: boolean) => void;
-  setTerminalDockedBottom: (docked: boolean) => void;
-  toggleTerminalDockedBottom: () => void;
-
   // Navigation & per-pane session tabs (see lib/pane-layout.ts)
   mainView: MainView;
   collection: CollectionFilter;
@@ -198,105 +157,20 @@ export interface UIRest {
   pendingTerminalOpen: { workspaceId: string; cwd: string; seq: number; at: number } | null;
   openTerminalIn: (workspaceId: string, cwd: string) => void;
   clearTerminalOpen: () => void;
-  /** Drops the tools scope (a sidebar menu pointed the tools somewhere else). */
-  clearToolsScope: () => void;
 }
 
 let jumpSeq = 0;
 
 const emptyProviders = createEmptyProviderWatch();
 
-/** The scope that survives a request aimed at `workspaceId`: its own, or none. */
-function scopeFor(scope: ToolsScope | null, workspaceId: string): ToolsScope | null {
-  return scope && scope.workspaceId === workspaceId ? scope : null;
-}
-
-/** What lib/tools-workspace.ts resolves from, as the two stores are now. */
-export function toolsWorkspaceInput(
-  s: Pick<UIState, "mainView" | "layout" | "toolsScope" | "toolsPicked" | "workspaceByProject">,
-): ToolsWorkspaceInput {
-  const app = useAppStore.getState();
-  const focusedKey = getFocusedSessionKey(s);
-  return {
-    projects: app.projects,
-    focusedKey,
-    session: focusedKey ? app.sessionsByKey[focusedKey] : undefined,
-    toolsScope: s.toolsScope,
-    picked: s.toolsPicked,
-    workspaceByProject: s.workspaceByProject,
-  };
-}
-
-/**
- * A panel ignores a request for a workspace it is not showing. This makes the
- * tools show the workspace the request is for.
- */
-function aimedAt(s: UIState, workspaceId: string): Pick<UIState, "toolsScope" | "toolsPicked"> {
-  const aimed = aimToolsAt(toolsWorkspaceInput(s), workspaceId);
-  return { toolsScope: aimed.toolsScope, toolsPicked: aimed.picked };
-}
-
 export const useUI = create<UIState>()(
   persist(
     (set, get, api) => ({
       ...createSharedPreferencesSlice(set, get, api),
+      ...createPanelsSlice(set, get, api),
       ...createDialogsSlice(set, get, api),
       ...createListFiltersSlice(set, get, api),
       ...createDraftsSlice(set, get, api),
-      leftSidebarOpen: true,
-      rightSidebarOpen: false,
-      mobileNavOpen: false,
-      mobileToolsOpen: false,
-      rightTab: "files",
-      terminalDockedBottom: false,
-      toolsScope: null,
-      toolsPicked: {},
-      pickToolsWorkspace: (projectId, workspaceId) =>
-        set((s) => {
-          const input = toolsWorkspaceInput(s);
-          const scope = activeToolsScope(s.toolsScope, input.focusedKey);
-          return {
-            // A menu's pointer at this project wins over a pick, so it moves with the choice.
-            toolsScope: scope && scope.projectId === projectId ? { ...scope, workspaceId } : s.toolsScope,
-            toolsPicked: withToolsPick(s.toolsPicked, toolsPickKey(projectId, input.session?.key ?? ""), workspaceId),
-            ...rememberedWorkspace(s, projectId, workspaceId),
-          };
-        }),
-      openToolFor: (projectId, workspaceId, tab) =>
-        set((s) => ({
-          toolsScope: { projectId, workspaceId, forKey: getFocusedSessionKey(s) },
-          rightTab: s.terminalDockedBottom && tab === "terminal" ? s.rightTab : tab,
-          rightSidebarOpen: s.terminalDockedBottom && tab === "terminal" ? s.rightSidebarOpen : true,
-          mobileToolsOpen: true,
-          mobileNavOpen: false,
-        })),
-      setLeftSidebarOpen: (leftSidebarOpen) => set({ leftSidebarOpen }),
-      toggleLeftSidebar: () => set((s) => ({ leftSidebarOpen: !s.leftSidebarOpen })),
-      setRightSidebarOpen: (rightSidebarOpen) => set({ rightSidebarOpen }),
-      toggleRightSidebar: () => set((s) => ({ rightSidebarOpen: !s.rightSidebarOpen })),
-      setMobileNavOpen: (mobileNavOpen) => set({ mobileNavOpen }),
-      setMobileToolsOpen: (mobileToolsOpen) => set({ mobileToolsOpen }),
-      openMobileTool: (rightTab) => set({ rightTab, mobileToolsOpen: true, mobileNavOpen: false }),
-      setRightTab: (rightTab) => set({ rightTab, rightSidebarOpen: true }),
-      openTool: (tab, desktop) =>
-        set((s) => {
-          if (!desktop) return { rightTab: tab, mobileToolsOpen: true, mobileNavOpen: false };
-          // The bottom dock is showing the terminal already.
-          if (tab === "terminal" && s.terminalDockedBottom) return s;
-          return { rightTab: tab, rightSidebarOpen: true };
-        }),
-      toggleTools: (desktop) =>
-        set((s) => (desktop ? { rightSidebarOpen: !s.rightSidebarOpen } : { mobileToolsOpen: !s.mobileToolsOpen, mobileNavOpen: false })),
-      setTerminalDockedBottom: (terminalDockedBottom) => set({ terminalDockedBottom }),
-      toggleTerminalDockedBottom: () =>
-        set((s) => {
-          const next = !s.terminalDockedBottom;
-          return {
-            terminalDockedBottom: next,
-            rightTab: !next ? "terminal" : s.rightTab === "terminal" ? "files" : s.rightTab,
-          };
-        }),
-
       mainView: "overview",
       collection: "running",
       draftProjectId: "",
@@ -454,9 +328,7 @@ export const useUI = create<UIState>()(
           // sidebar says so when the row is hidden by one of them.
           return {
             ...unfoldedFor(s, session.project, getSessionForest(sessions).ancestors(key)),
-            leftSidebarOpen: true,
-            // The drawer exists only below the desktop breakpoint.
-            mobileNavOpen: !window.matchMedia("(min-width: 768px)").matches,
+            ...sidebarShown(),
             sidebarReveal: { key, seq: ++jumpSeq },
           };
         }),
@@ -465,9 +337,7 @@ export const useUI = create<UIState>()(
         set((s) => ({
           fileTarget: { workspaceId, path, line: opts?.line, diff: opts?.diff, seq: ++jumpSeq },
           ...aimedAt(s, workspaceId),
-          rightTab: opts?.diff ? "git" : "files",
-          rightSidebarOpen: true,
-          mobileToolsOpen: true,
+          ...toolShown(s, opts?.diff ? "git" : "files"),
         })),
       clearFileTarget: () => set({ fileTarget: null }),
 
@@ -487,28 +357,19 @@ export const useUI = create<UIState>()(
         set((s) => ({
           pendingTerminalCommand: { workspaceId, command, seq: ++jumpSeq, at: Date.now() },
           ...aimedAt(s, workspaceId),
-          rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
-          rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
-          mobileToolsOpen: true,
+          ...toolShown(s, "terminal"),
         }));
       },
       clearTerminalCommand: () => set({ pendingTerminalCommand: null }),
       pendingTerminalOpen: null,
       openTerminalIn: (workspaceId, cwd) =>
-        set((s) => {
-          // The request is for this workspace's terminal: scope the tools to it, so a
-          // bottom dock that follows the focused session's workspace still serves it.
-          const project = useAppStore.getState().projects.find((p) => p.workspaces.some((w) => w.id === workspaceId));
-          return {
-            pendingTerminalOpen: { workspaceId, cwd, seq: ++jumpSeq, at: Date.now() },
-            toolsScope: project ? { projectId: project.id, workspaceId, forKey: getFocusedSessionKey(s) } : scopeFor(s.toolsScope, workspaceId),
-            rightTab: s.terminalDockedBottom ? s.rightTab : "terminal",
-            rightSidebarOpen: s.terminalDockedBottom ? s.rightSidebarOpen : true,
-            mobileToolsOpen: true,
-          };
-        }),
+        set((s) => ({
+          pendingTerminalOpen: { workspaceId, cwd, seq: ++jumpSeq, at: Date.now() },
+          // The request is for this workspace's terminal: the tools are scoped to it.
+          ...scopedTo(s, workspaceId),
+          ...toolShown(s, "terminal"),
+        })),
       clearTerminalOpen: () => set({ pendingTerminalOpen: null }),
-      clearToolsScope: () => set((s) => (s.toolsScope ? { toolsScope: null } : s)),
     }),
     {
       name: UI_STORAGE_KEY,
@@ -590,8 +451,3 @@ export function canSplitFocused(layout: PaneLayout): boolean {
   return canSplitLayout(layout, splitCandidate(layout));
 }
 
-/** The session shown in the focused pane (a sub-agent when one is selected). */
-export function getFocusedSessionKey(s: Pick<UIState, "mainView" | "layout">): string {
-  if (s.mainView !== "session") return "";
-  return focusedView(s.layout);
-}

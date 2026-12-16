@@ -4,10 +4,11 @@ import type { UIRest } from "../ui-store";
 import type { DialogsSlice } from "./dialogs";
 import type { DraftsSlice } from "./drafts";
 import type { ListFiltersSlice } from "./list-filters";
+import type { PanelsSlice } from "./panels";
 import type { SharedPreferencesSlice } from "./shared-preferences";
 
 /** The UI store's state: one slice per concern, composed in ui-store.ts. */
-export type UIState = UIRest & SharedPreferencesSlice & DraftsSlice & ListFiltersSlice & DialogsSlice;
+export type UIState = UIRest & SharedPreferencesSlice & PanelsSlice & DraftsSlice & ListFiltersSlice & DialogsSlice;
 
 /** A slice of the UI store; its `set` is the persisting one. */
 export type UISlice<T> = StateCreator<UIState, [["zustand/persist", unknown]], [], T>;
