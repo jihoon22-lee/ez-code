@@ -34,7 +34,7 @@ function Breakdown({ m }: { m: UsageMetrics }) {
     ["캐시 쓰기", m.cacheWrite],
   ];
   return (
-    <dl className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-[11.5px]">
+    <dl className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-[12px]">
       {parts.map(([label, v]) => (
         <div key={label} className="min-w-0">
           <dt className="text-faint">{label}</dt>
@@ -159,18 +159,18 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
           <div className="rounded-lg border border-border bg-panel2/50 p-3">
             <div className="flex items-end justify-between gap-3">
               <div>
-                <div className="text-[11px] text-faint">최근 7일</div>
+                <div className="text-[12px] text-faint">최근 7일</div>
                 <div className="text-[20px] font-semibold leading-tight text-text" title={`${formatExact(summary.totals.total)} 토큰`}>
                   {formatCompact(summary.totals.total)}
                 </div>
-                <div className="mt-0.5 text-[11px] text-dim tabular-nums">
+                <div className="mt-0.5 text-[12px] text-dim tabular-nums">
                   오늘 {formatCompact(today?.total ?? 0)} · 턴 {summary.totals.turns.toLocaleString("ko-KR")}
                 </div>
               </div>
               <Sparkline values={buckets.map((b) => b.total)} width={112} height={38} label="최근 7일 일별 토큰 추이" />
             </div>
             {summary.coverage.inProgress && (
-              <p className="mt-2 text-[11px] text-faint tabular-nums">
+              <p className="mt-2 text-[12px] text-faint tabular-nums">
                 세션 {summary.coverage.sessionsTotal}개 중 {summary.coverage.sessionsIngested}개 집계됨 · 집계 중…
               </p>
             )}
@@ -188,7 +188,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
                 <Breakdown m={focused} />
                 {ctx && !measured && (
                   <div className="space-y-1 pt-1">
-                    <div className="flex justify-between text-[11px]">
+                    <div className="flex justify-between text-[12px]">
                       <span className="text-faint">컨텍스트 창 (마지막 턴)</span>
                       <span className="tabular-nums text-dim">
                         {ctx.limit ? `${formatCompact(ctx.used)} / ${formatCompact(ctx.limit)} · ${formatPercent(ctx.ratio)}` : `${formatCompact(ctx.used)} · 한도 알 수 없음`}
@@ -198,7 +198,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
                   </div>
                 )}
                 {focused.rollup && (
-                  <p className="text-[11px] text-faint tabular-nums">
+                  <p className="text-[12px] text-faint tabular-nums">
                     서브에이전트 {focused.descendants}개 포함 {formatCompact(focused.rollup.total)}
                   </p>
                 )}
@@ -227,7 +227,7 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
                       >
                         <span className="min-w-0 truncate text-text">
                           {r.title || "제목 없는 세션"}
-                          {r.state === "deleted" && <span className="ml-1.5 text-[10.5px] text-faint">삭제됨</span>}
+                          {r.state === "deleted" && <span className="ml-1.5 text-[12px] text-faint">삭제됨</span>}
                         </span>
                         <span className="shrink-0 tabular-nums text-dim" title={`${formatExact(total)} 토큰`}>
                           {formatCompact(total)}
@@ -255,13 +255,13 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
           </div>
           <div className="space-y-1.5">
             {load.load.providers.map((p) => (
-              <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-panel2/50 px-2.5 py-2 text-[11.5px]">
+              <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-panel2/50 px-2.5 py-2 text-[12px]">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 font-medium text-text">
                     <Server size={12} className="shrink-0 text-dim" />
                     <span className="truncate">{p.name}</span>
                   </div>
-                  <div className="mt-0.5 font-mono text-[10.5px] text-faint">
+                  <div className="mt-0.5 font-mono text-[12px] text-faint">
                     세션 {p.totalSessions} · 실행 {p.activeSessions}
                     {p.rssKiB ? ` · ${formatKiB(p.rssKiB)}` : ""}
                   </div>
@@ -281,9 +281,9 @@ export function UsageLoadPanel({ projectId }: { projectId: string }) {
 function MetricBox({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-lg border border-border bg-panel2/60 p-2.5">
-      <div className="text-[11px] text-faint">{label}</div>
+      <div className="text-[12px] text-faint">{label}</div>
       <div className="mt-0.5 font-mono text-[15px] font-bold text-text">{value}</div>
-      {sub && <div className="mt-0.5 truncate text-[10.5px] text-dim">{sub}</div>}
+      {sub && <div className="mt-0.5 truncate text-[12px] text-dim">{sub}</div>}
     </div>
   );
 }

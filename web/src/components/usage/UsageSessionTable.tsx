@@ -77,7 +77,7 @@ function costText(m: UsageMetrics): string {
 
 function Tag({ icon, children, title }: { icon?: React.ReactNode; children: React.ReactNode; title?: string }) {
   return (
-    <span title={title} className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-[10.5px] text-faint ring-1 ring-border">
+    <span title={title} className="inline-flex shrink-0 items-center gap-1 rounded px-1 text-[12px] text-faint ring-1 ring-border">
       {icon}
       {children}
     </span>
@@ -223,7 +223,7 @@ export function UsageSessionTable({
     <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-3">
       <div>
         <h2 className="text-[14px] font-semibold text-text">세션별 사용량</h2>
-        <p className="mt-0.5 text-[11.5px] text-faint">
+        <p className="mt-0.5 text-[12px] text-faint">
           세션 {rootCount}개{rows.length > rootCount ? ` · 서브에이전트 ${rows.length - rootCount}개 포함` : ""} · 상위 세션 수치는 서브에이전트를 합한 값
         </p>
       </div>
@@ -276,7 +276,7 @@ export function UsageSessionTable({
           toggle(line.row.key);
         }}
         onKeyDown={(e) => e.stopPropagation()}
-        className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10.5px] font-medium text-dim ring-1 ring-border hover:bg-panel3 hover:text-text cursor-pointer"
+        className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[12px] font-medium text-dim ring-1 ring-border hover:bg-panel3 hover:text-text cursor-pointer"
       >
         <ChevronRight size={11} className={cn("transition-transform", line.expanded && "rotate-90")} />
         {desktop ? line.childCount : `서브에이전트 ${line.childCount}`}
@@ -318,7 +318,7 @@ export function UsageSessionTable({
                           {line.depth > 0 && <CornerDownRight size={12} className="shrink-0 text-faint" />}
                           <span className="truncate text-[13px] font-medium text-text">{r.title || "제목 없는 세션"}</span>
                         </div>
-                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-faint">
+                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-faint">
                           <span className="max-w-full truncate">{r.projectName}</span>
                           {r.models[0] && (
                             <span className="max-w-full truncate" title={r.models.map(modelLabel).join(", ")}>
@@ -334,10 +334,10 @@ export function UsageSessionTable({
                         <div className="text-[15px] font-semibold text-text" title={breakdownTitle(m)}>
                           {formatCompact(m.total)}
                         </div>
-                        <div className="text-[11px] text-faint tabular-nums">턴 {m.turns}</div>
+                        <div className="text-[12px] text-faint tabular-nums">턴 {m.turns}</div>
                       </div>
                     </div>
-                    <dl className="mt-2 grid grid-cols-5 gap-1 text-[11px] tabular-nums">
+                    <dl className="mt-2 grid grid-cols-5 gap-1 text-[12px] tabular-nums">
                       {(
                         [
                           ["입력", m.input],
@@ -355,7 +355,7 @@ export function UsageSessionTable({
                         </div>
                       ))}
                     </dl>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border pt-2 text-[11px] text-faint">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border pt-2 text-[12px] text-faint">
                       <span className="flex items-center gap-2">
                         {expander(line)}
                         <span className="tabular-nums" title={r.last ? new Date(r.last).toLocaleString("ko-KR") : undefined}>

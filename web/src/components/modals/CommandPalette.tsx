@@ -238,14 +238,14 @@ export function CommandPalette() {
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-panel2 border border-border text-dim cursor-pointer"
+                className="text-[12px] font-mono px-1.5 py-0.5 rounded bg-panel2 border border-border text-dim cursor-pointer"
               >
                 ESC
               </button>
             </div>
 
             {coverage && (
-              <p className="px-3 pt-2 text-[11px] text-dim">
+              <p className="px-3 pt-2 text-[12px] text-dim">
                 대화 색인 {coverage.complete}/{coverage.sessions}세션 · 메시지당 처음 {coverage.characters.toLocaleString()}자
               </p>
             )}
@@ -375,7 +375,7 @@ export function CommandPalette() {
 }
 
 const GROUP_HEADING_CLS =
-  "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint";
+  "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-faint";
 
 function CmdItem({
   icon,
@@ -400,8 +400,8 @@ function CmdItem({
     >
       <span className="text-dim shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
-      {meta && <span className="text-[11px] text-faint truncate max-w-[140px]">{meta}</span>}
-      {shortcut && <kbd className="text-[10.5px] font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}
+      {meta && <span className="text-[12px] text-faint truncate max-w-[140px]">{meta}</span>}
+      {shortcut && <kbd className="text-[12px] font-mono text-faint px-1 py-0.5 rounded bg-panel2 border border-border">{shortcut}</kbd>}
     </Command.Item>
   );
 }

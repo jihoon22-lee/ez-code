@@ -346,7 +346,7 @@ export function ScheduleDialog({
               <Input type="date" aria-label="실행 날짜" className="w-auto" value={form.date} onChange={(e) => set({ date: e.target.value })} disabled={busy} />
             )}
             <Input type="time" aria-label="실행 시각" className="w-auto" value={form.time} onChange={(e) => set({ time: e.target.value })} disabled={busy} />
-            {zoneNote && <span className="text-[11.5px] text-faint">{zoneNote.trim()}</span>}
+            {zoneNote && <span className="text-[12px] text-faint">{zoneNote.trim()}</span>}
           </div>
         </fieldset>
 

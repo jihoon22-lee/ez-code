@@ -119,7 +119,7 @@ export function SettingsModal() {
             <Server size={15} className="text-accent" />
             <span>
               <span className="block text-[13px] font-semibold text-text">OpenCode Provider 관리</span>
-              <span className="block text-[11.5px] text-dim">바이너리·설정 등록, 시작/재시작, 진단 로그</span>
+              <span className="block text-[12px] text-dim">바이너리·설정 등록, 시작/재시작, 진단 로그</span>
             </span>
           </span>
           <ChevronRight size={15} className="text-dim" />
@@ -150,7 +150,7 @@ export function SettingsModal() {
 
         {/* CPU Rendering Saver Mode */}
         <div className="p-3 rounded-lg bg-panel2/70 border border-border space-y-3">
-          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-accent">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-accent">
             <Cpu size={13} /> 성능 · 저사양 / CPU 렌더링
           </div>
           <Switch
@@ -160,7 +160,7 @@ export function SettingsModal() {
             description="GPU가 없는 사내 PC나 원격 환경에서 CSS 애니메이션, 전환 효과, 블러, 그림자, 터미널 커서 깜빡임과 스트리밍 중 실시간 문법 강조를 꺼서 CPU 부하를 줄입니다."
           />
           <div className="pt-2 border-t border-border/70">
-            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-dim mb-2">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-dim mb-2">
               <Bell size={13} /> 데스크톱 알림
             </div>
             <Switch
@@ -215,7 +215,7 @@ export function SettingsModal() {
                 <div key={b.id} className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
                   <div className="min-w-0">
                     <div className="font-medium text-text truncate">
-                      {b.name} {b.id === currentId && <span className="text-accent text-[11px]">(현재)</span>}
+                      {b.name} {b.id === currentId && <span className="text-accent text-[12px]">(현재)</span>}
                     </div>
                   </div>
                   <button

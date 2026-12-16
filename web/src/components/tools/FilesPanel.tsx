@@ -687,7 +687,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                 </button>
               )}
             </div>
-            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-[11px] shrink-0">
+            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-[12px] shrink-0">
               <button
                 type="button"
                 onClick={() => setSearchMode("name")}
@@ -729,7 +729,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                 value={createPath}
                 onChange={(e) => setCreatePath(e.target.value)}
                 placeholder={createMode === "directory" ? "새 폴더 경로 (예: src/utils)" : "새 파일 경로 (예: src/new.ts)"}
-                className="h-7 text-[11.5px] font-mono flex-1"
+                className="h-7 text-[12px] font-mono flex-1"
                 autoFocus
               />
               <Button type="submit" size="xs" variant="primary" disabled={!createPath.trim()}>생성</Button>
@@ -743,7 +743,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                 value={renameTo}
                 onChange={(e) => setRenameTo(e.target.value)}
                 placeholder="새 경로 입력…"
-                className="h-7 text-[11.5px] font-mono flex-1"
+                className="h-7 text-[12px] font-mono flex-1"
                 autoFocus
               />
               <Button type="submit" size="xs" variant="primary" disabled={!renameTo.trim()}>변경</Button>
@@ -788,7 +788,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                             <span className="truncate">{m.path}</span>
                             {m.line && <span className="text-accent shrink-0">:{m.line}</span>}
                           </div>
-                          {m.text && <div className="text-[11px] font-mono text-dim truncate">{m.text}</div>}
+                          {m.text && <div className="text-[12px] font-mono text-dim truncate">{m.text}</div>}
                         </button>
                         {/* Touch has no right-click: the same menu behind a visible button. */}
                         <span className="pointer-fine:hidden shrink-0 pr-1">
@@ -826,7 +826,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                           type="button"
                           onClick={() => void loadDir(row.dirPath, row.cursor)}
                           style={{ paddingLeft: `${row.depth * 14 + 22}px` }}
-                          className="w-full py-1 text-left text-[11.5px] text-accent hover:underline cursor-pointer"
+                          className="w-full py-1 text-left text-[12px] text-accent hover:underline cursor-pointer"
                         >
                           더 보기…
                         </button>
@@ -927,19 +927,19 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
                     aria-label="최근 파일 전환"
                     value={selectedPath}
                     onChange={(e) => void openFile(e.target.value)}
-                    className="h-6 max-w-[190px] bg-transparent font-mono text-[11.5px] text-text outline-none cursor-pointer truncate"
+                    className="h-6 max-w-[190px] bg-transparent font-mono text-[12px] text-text outline-none cursor-pointer truncate"
                   >
                     {recentFiles.map((rp) => (
                       <option key={rp} value={rp}>{rp}</option>
                     ))}
                   </select>
                 ) : (
-                  <span className="text-[11.5px] font-mono text-text truncate" title={selectedPath}>
+                  <span className="text-[12px] font-mono text-text truncate" title={selectedPath}>
                     {selectedPath}
                   </span>
                 )}
                 {dirty && (
-                  <span className="shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium bg-warning/15 text-warning">
+                  <span className="shrink-0 rounded px-1.5 py-px text-[12px] font-medium bg-warning/15 text-warning">
                     저장 안 됨
                   </span>
                 )}
@@ -1010,7 +1010,7 @@ export function FilesPanel({ workspaceId, mobile, quoteSessionKey }: { workspace
               </div>
             </div>
             {readOnlyReason && !loadingFile && (
-              <div role="note" className="px-2.5 py-1 text-[11.5px] leading-snug text-warning bg-warning/10 border-b border-border shrink-0">
+              <div role="note" className="px-2.5 py-1 text-[12px] leading-snug text-warning bg-warning/10 border-b border-border shrink-0">
                 {readOnlyReason}
               </div>
             )}

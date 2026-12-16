@@ -89,8 +89,8 @@ function Delta({ value, label, points }: { value: number | null; label: string; 
   const flat = Math.abs(value) < 0.005;
   const up = value > 0;
   return (
-    <span className="inline-flex items-center gap-0.5 text-[11px] tabular-nums text-dim" title={`${label} 대비`}>
-      <span aria-hidden className={cn("text-[9px]", flat ? "text-faint" : "text-dim")}>
+    <span className="inline-flex items-center gap-0.5 text-[12px] tabular-nums text-dim" title={`${label} 대비`}>
+      <span aria-hidden className={cn("text-[12px]", flat ? "text-faint" : "text-dim")}>
         {flat ? "■" : up ? "▲" : "▼"}
       </span>
       <span>
@@ -123,7 +123,7 @@ function Tile({ label, value, title, sub, delta, deltaLabel, points, className, 
           <div data-kpi-value className="truncate text-[19px] font-semibold leading-tight tracking-tight text-text sm:text-[22px]" title={title}>
             {value}
           </div>
-          {sub && <div className="mt-1 truncate text-[11.5px] text-faint">{sub}</div>}
+          {sub && <div className="mt-1 truncate text-[12px] text-faint">{sub}</div>}
         </div>
         {children}
       </div>
@@ -240,7 +240,7 @@ function Card({ title, sub, actions, footer, children, className }: { title: str
       <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div>
           <h2 className="text-[14px] font-semibold text-text">{title}</h2>
-          {sub && <p className="mt-0.5 text-[11.5px] text-faint">{sub}</p>}
+          {sub && <p className="mt-0.5 text-[12px] text-faint">{sub}</p>}
         </div>
         {actions}
       </div>
@@ -415,13 +415,13 @@ export function UsageView() {
           <ProjectPicker projects={projects} selected={validProjects} onChange={setSelected} />
           <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
           <span className="inline-flex items-center gap-1.5">
-            <span className="text-[11.5px] text-faint" aria-hidden>
+            <span className="text-[12px] text-faint" aria-hidden>
               분류
             </span>
             <Segmented label="분류 기준" value={group} onChange={(g) => { setGroup(g); setHidden(new Set()); }} options={GROUPS} />
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="text-[11.5px] text-faint" aria-hidden>
+            <span className="text-[12px] text-faint" aria-hidden>
               지표
             </span>
             <Segmented label="지표" value={activeMetric} onChange={setMetric} options={metricOptions} />
@@ -457,7 +457,7 @@ export function UsageView() {
             )}
             {!empty && <Kpis summary={summary} showCost={costAvailable} />}
             {!empty && (!costAvailable || !previousComparable(summary)) && (
-              <p className="-mt-1 text-[11.5px] text-faint">
+              <p className="-mt-1 text-[12px] text-faint">
                 {!costAvailable && "이 기간의 응답에는 Provider가 보고한 가격 정보가 없습니다."}
                 {!costAvailable && !previousComparable(summary) && " "}
                 {!previousComparable(summary) && `이전 ${daysBetween(summary.range.from, summary.range.to)}일의 기록이 충분하지 않아 변화율은 표시하지 않습니다.`}
@@ -524,7 +524,7 @@ export function UsageView() {
               />
             )}
 
-            <p className="max-w-3xl pb-2 text-[11.5px] leading-relaxed text-faint">
+            <p className="max-w-3xl pb-2 text-[12px] leading-relaxed text-faint">
               집계 범위: 등록된 프로젝트의 세션 기록에서 읽은 응답별 토큰입니다. 오프라인 Provider의 세션과 아직 읽지 않은 기록은 빠지며,
               삭제된 세션의 사용량은 남습니다. 합계는 입력·출력·추론·캐시 읽기·캐시 쓰기의 합입니다.
               {truncated && " 세션이 많아 표에는 일부만 표시됩니다."}

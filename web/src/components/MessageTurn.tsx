@@ -186,7 +186,7 @@ function LiveElapsedBadge({ active }: { active: boolean }) {
 
   if (!active || secs < 1) return null;
   return (
-    <span className="text-[10.5px] font-mono tabular-nums text-status-running shrink-0">
+    <span className="text-[12px] font-mono tabular-nums text-status-running shrink-0">
       {secs}s
     </span>
   );
@@ -221,7 +221,7 @@ function PendingStatus({
   const failed = state === "failed";
   if (failed || stale || (unresolved && state === "uncertain")) {
     return (
-      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-[11px]">
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 pt-0.5 text-[12px]">
         <span className={cn("inline-flex items-center gap-1 min-w-0", failed ? "text-danger" : "text-warning")}>
           <AlertTriangle size={11} className="shrink-0" />
           <span className="truncate">{label}</span>
@@ -248,7 +248,7 @@ function PendingStatus({
     );
   }
   return (
-    <div className="flex items-center justify-end gap-1 pt-0.5 text-[11px] text-faint">
+    <div className="flex items-center justify-end gap-1 pt-0.5 text-[12px] text-faint">
       {state === "accepted" ? <Check size={11} /> : <span className="h-1.5 w-1.5 rounded-full bg-faint" />}
       <span>{label}</span>
     </div>
@@ -352,7 +352,7 @@ function TurnCopyControl({ turn, control }: { turn: GroupedTurn; control: TurnCo
         onClick={() => copy("markdown")}
         title={copied || `${turn.kind === "user" ? "내 메시지를" : "응답을"} Markdown으로 복사`}
         aria-label={`${who} 복사 (Markdown)`}
-        className="inline-flex items-center gap-1 h-6 pointer-coarse:h-[38px] pl-1.5 pr-1 pointer-coarse:pl-2.5 pointer-coarse:pr-2 rounded-l-md text-[11px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
+        className="inline-flex items-center gap-1 h-6 pointer-coarse:h-[38px] pl-1.5 pr-1 pointer-coarse:pl-2.5 pointer-coarse:pr-2 rounded-l-md text-[12px] hover:text-text hover:bg-panel2 cursor-pointer whitespace-nowrap"
       >
         {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
         <span className="min-w-[3.6em] text-left">{copied ? "복사됨" : "복사"}</span>
@@ -696,7 +696,7 @@ export const MessageTurn = memo(function MessageTurn({
                       <img data-native-menu="" src={p.detail} alt={p.name || "첨부 이미지"} className="h-24 w-24 object-cover" />
                     </button>
                   ) : (
-                    <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
+                    <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[12px] font-mono text-dim">
                       <FileCode2 size={11} className="text-accent" />
                       {p.name || "image"}
                     </span>
@@ -707,7 +707,7 @@ export const MessageTurn = memo(function MessageTurn({
             {chipParts.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {chipParts.map((p) => (
-                  <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[11px] font-mono text-dim">
+                  <span key={p.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-panel border border-border text-[12px] font-mono text-dim">
                     <FileCode2 size={11} className="text-accent" />
                     {toRelativePath(p.name || p.path || p.kind, workspaceDir)}
                   </span>
@@ -735,7 +735,7 @@ export const MessageTurn = memo(function MessageTurn({
                       type="button"
                       onClick={() => onRetry(message.id, message.text)}
                       title="다시 보내기 (입력창에 불러오기)"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer"
                     >
                       <RotateCcw size={11} />
                       <span>다시 시도</span>
@@ -747,7 +747,7 @@ export const MessageTurn = memo(function MessageTurn({
                       onClick={() => onRestoreCheckpoint(checkpointId, message.text.slice(0, 60))}
                       disabled={Boolean(checkpointUnavailable)}
                       title={checkpointUnavailable || "이 턴 이전 워크스페이스 상태로 복원"}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12px] text-faint hover:text-warning hover:bg-panel2 cursor-pointer"
                     >
                       <History size={11} />
                       <span>{checkpointUnavailable || "이전으로 복원"}</span>
@@ -755,7 +755,7 @@ export const MessageTurn = memo(function MessageTurn({
                   )}
                 </div>
                 {message.created ? (
-                  <span className="text-[10.5px] text-faint tabular-nums px-1">{formatClockTime(message.created)}</span>
+                  <span className="text-[12px] text-faint tabular-nums px-1">{formatClockTime(message.created)}</span>
                 ) : null}
                 {(message.text || chipParts.length > 0) && (
                   <TurnCopyControl turn={turn} control={turnCopy} />
@@ -794,14 +794,14 @@ export const MessageTurn = memo(function MessageTurn({
           <EzMark size={18} className="shrink-0" />
           <span className="text-[12.5px] font-semibold text-text whitespace-nowrap min-w-0 truncate" title={assistantLabel}>{assistantLabel}</span>
           {turn.model && (
-            <span className="hidden sm:inline min-w-0 text-[11px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
+            <span className="hidden sm:inline min-w-0 text-[12px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
           )}
           {turn.created ? (
-            <span className="text-[11px] text-faint tabular-nums whitespace-nowrap shrink-0">{formatClockTime(turn.created)}</span>
+            <span className="text-[12px] text-faint tabular-nums whitespace-nowrap shrink-0">{formatClockTime(turn.created)}</span>
           ) : null}
           {turn.totalTokens > 0 ? (
             // On a phone the token count gives way to the touch-sized controls.
-            <span className="pointer-coarse:max-sm:hidden text-[10.5px] font-mono tabular-nums text-faint whitespace-nowrap shrink-0">
+            <span className="pointer-coarse:max-sm:hidden text-[12px] font-mono tabular-nums text-faint whitespace-nowrap shrink-0">
               {formatTokens(turn.totalTokens)} tok
             </span>
           ) : null}
@@ -814,7 +814,7 @@ export const MessageTurn = memo(function MessageTurn({
                 type="button"
                 onClick={() => onRetry(turn.id, "")}
                 title="직전 질문 다시 시도"
-                className="inline-flex items-center justify-center gap-1 h-6 px-1.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] pointer-coarse:px-0 rounded text-[11px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                className="inline-flex items-center justify-center gap-1 h-6 px-1.5 pointer-coarse:h-[38px] pointer-coarse:w-[38px] pointer-coarse:px-0 rounded text-[12px] text-faint hover:text-accent hover:bg-panel2 cursor-pointer whitespace-nowrap shrink-0 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
               >
                 <RotateCcw size={12} />
                 <span className="pointer-coarse:sr-only">재시도</span>
@@ -827,14 +827,14 @@ export const MessageTurn = memo(function MessageTurn({
         </div>
 
         {turn.truncated && (
-          <div className="mb-2 text-[11.5px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5">
+          <div className="mb-2 text-[12px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5">
             긴 응답의 실시간 미리보기 한도에 도달했습니다. 완료 후 전체 내용이 자동 동기화됩니다.
           </div>
         )}
         {turn.unverified && (
           <div
             data-turn-unverified
-            className="mb-2 text-[11.5px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5"
+            className="mb-2 text-[12px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5"
           >
             연결이 끊긴 동안 시작된 응답이라 앞부분이 빠져 있을 수 있습니다. 완료 후 전체 내용이 자동 동기화됩니다.
           </div>
@@ -852,7 +852,7 @@ export const MessageTurn = memo(function MessageTurn({
                   <Layers size={13} className="text-accent shrink-0" />
                   <span className="font-medium text-text tabular-nums">작업 과정 {assistantLayout.stepCount}단계</span>
                   {summaryBits.length > 0 && (
-                    <span className="text-[11px] text-faint truncate">· {summaryBits.join(" · ")}</span>
+                    <span className="text-[12px] text-faint truncate">· {summaryBits.join(" · ")}</span>
                   )}
                   <span className="ml-auto text-faint shrink-0">
                     {stepsExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -894,7 +894,7 @@ function ReasoningCard({ part }: { part: ConversationPart }) {
         <Brain size={13} className="text-violet shrink-0" />
         <span className="font-medium shrink-0">{isRunning ? "생각하는 중…" : "생각 과정"}</span>
         {!open && preview && (
-          <span className="text-[11.5px] text-faint truncate flex-1 italic">{preview}</span>
+          <span className="text-[12px] text-faint truncate flex-1 italic">{preview}</span>
         )}
         <span className="ml-auto text-faint shrink-0">
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -936,7 +936,7 @@ function ReadGroupCard({
         className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-dim hover:text-text cursor-pointer select-none"
       >
         <FileSearch size={13} className="text-cyan shrink-0" />
-        <span className="truncate flex-1 font-mono text-[11.5px]">{summary}</span>
+        <span className="truncate flex-1 font-mono text-[12px]">{summary}</span>
         <span className="text-faint shrink-0">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
       </button>
       {open && (
@@ -944,7 +944,7 @@ function ReadGroupCard({
           {items.map((item) => {
             const rel = toRelativePath(item.path, workspaceDir);
             return (
-              <div key={item.id} className="text-[11.5px] space-y-1">
+              <div key={item.id} className="text-[12px] space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-dim">{item.name}</span>
                   {rel && (
@@ -958,7 +958,7 @@ function ReadGroupCard({
                   )}
                 </div>
                 {item.output && (
-                  <pre className="p-2 rounded bg-code-bg border border-border text-[11px] font-mono text-dim overflow-x-auto max-h-40">
+                  <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono text-dim overflow-x-auto max-h-40">
                     {item.output}
                   </pre>
                 )}
@@ -1050,28 +1050,28 @@ export function ToolOperationCard({
               <Wrench size={13} className="text-dim" />
             )}
           </span>
-          <span className="font-mono text-[11.5px] text-text truncate flex-1">{headerText}</span>
+          <span className="font-mono text-[12px] text-text truncate flex-1">{headerText}</span>
         </button>
 
         {relPath && (
           <button
             type="button"
             onClick={() => onJump(workspaceId, relPath, { diff: isEdit })}
-            className="text-[11px] text-accent hover:underline shrink-0 cursor-pointer select-none"
+            className="text-[12px] text-accent hover:underline shrink-0 cursor-pointer select-none"
           >
             {isEdit ? "Diff 열기" : "파일 열기"}
           </button>
         )}
 
         {part.durationMs !== undefined && part.durationMs > 0 && (
-          <span className="text-[10.5px] font-mono tabular-nums text-faint shrink-0 select-none">
+          <span className="text-[12px] font-mono tabular-nums text-faint shrink-0 select-none">
             {part.durationMs >= 1000 ? `${(part.durationMs / 1000).toFixed(1)}s` : `${part.durationMs}ms`}
           </span>
         )}
 
         <span
           className={cn(
-            "text-[10.5px] px-1.5 py-0.5 rounded font-medium shrink-0 select-none",
+            "text-[12px] px-1.5 py-0.5 rounded font-medium shrink-0 select-none",
             isError
               ? "bg-danger/20 text-danger"
               : isRunning
@@ -1092,7 +1092,7 @@ export function ToolOperationCard({
       {open && hasBody && (
         <div className="px-2.5 pb-2.5 pt-1.5 border-t border-border/60 space-y-2">
           {part.diff && (
-            <pre className="p-2 rounded bg-code-bg border border-border text-[11.5px] font-mono overflow-x-auto max-h-60 leading-relaxed">
+            <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono overflow-x-auto max-h-60 leading-relaxed">
               {part.diff.split("\n").map((line, i) => (
                 <div
                   key={i}
@@ -1108,7 +1108,7 @@ export function ToolOperationCard({
             </pre>
           )}
           {part.error && (
-            <pre className="p-2 rounded bg-danger/10 border border-danger/30 text-[11.5px] font-mono text-danger whitespace-pre-wrap overflow-x-auto max-h-48">
+            <pre className="p-2 rounded bg-danger/10 border border-danger/30 text-[12px] font-mono text-danger whitespace-pre-wrap overflow-x-auto max-h-48">
               {part.error}
             </pre>
           )}
@@ -1116,7 +1116,7 @@ export function ToolOperationCard({
             (isShell ? (
               <ShellOutput text={shownOutput} live={liveShell} />
             ) : (
-              <pre className="p-2 rounded bg-code-bg border border-border text-[11.5px] font-mono text-dim whitespace-pre-wrap overflow-x-auto max-h-60">
+              <pre className="p-2 rounded bg-code-bg border border-border text-[12px] font-mono text-dim whitespace-pre-wrap overflow-x-auto max-h-60">
                 {shownOutput}
               </pre>
             ))}

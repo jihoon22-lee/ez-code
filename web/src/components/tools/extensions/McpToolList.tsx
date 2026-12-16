@@ -26,15 +26,15 @@ function ToolRow({ tool }: { tool: McpTool }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="font-mono text-[12px] font-medium text-text break-all">{tool.name}</span>
-            {tool.title && tool.title !== tool.name && <span className="text-[11.5px] text-dim">{tool.title}</span>}
+            {tool.title && tool.title !== tool.name && <span className="text-[12px] text-dim">{tool.title}</span>}
           </div>
-          {tool.description && <p className="mt-0.5 text-[11.5px] leading-snug text-dim line-clamp-3">{tool.description}</p>}
+          {tool.description && <p className="mt-0.5 text-[12px] leading-snug text-dim line-clamp-3">{tool.description}</p>}
           {fields.length > 0 && (
             <button
               type="button"
               aria-expanded={open}
               onClick={() => setOpen((v) => !v)}
-              className="mt-1 inline-flex items-center gap-1 rounded text-[11px] text-faint hover:text-text cursor-pointer"
+              className="mt-1 inline-flex items-center gap-1 rounded text-[12px] text-faint hover:text-text cursor-pointer"
             >
               <ChevronRight size={11} className={cn("transition-transform", open && "rotate-90")} aria-hidden />
               입력 {fields.length}개
@@ -43,7 +43,7 @@ function ToolRow({ tool }: { tool: McpTool }) {
           {open && (
             <dl className="mt-1 space-y-1 border-l border-border2 pl-2.5">
               {fields.map((field) => (
-                <div key={field.name} className="text-[11.5px]">
+                <div key={field.name} className="text-[12px]">
                   <dt className="flex flex-wrap items-baseline gap-1.5">
                     <span className="font-mono text-text">{field.name}</span>
                     <span className="font-mono text-cyan">{field.type}</span>

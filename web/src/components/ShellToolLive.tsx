@@ -38,7 +38,7 @@ export function ShellOutput({ text, live }: { text: string; live: boolean }) {
         following.current = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_GAP;
       }}
       className={cn(
-        "p-2 rounded bg-code-bg border border-border text-[11.5px] leading-relaxed font-mono text-dim",
+        "p-2 rounded bg-code-bg border border-border text-[12px] leading-relaxed font-mono text-dim",
         "whitespace-pre-wrap [overflow-wrap:anywhere] overflow-x-hidden overflow-y-auto max-h-60",
       )}
     >
@@ -56,7 +56,7 @@ export function BackgroundButton({ pending, onClick }: { pending: boolean; onCli
       disabled={pending}
       aria-busy={pending || undefined}
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 h-7 pointer-coarse:h-9 px-2.5 rounded-md border border-border bg-panel2 text-[11.5px] font-medium text-text hover:bg-panel3 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-default"
+      className="inline-flex items-center gap-1.5 h-7 pointer-coarse:h-9 px-2.5 rounded-md border border-border bg-panel2 text-[12px] font-medium text-text hover:bg-panel3 cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-default"
     >
       <SendToBack size={12} className="shrink-0" />
       {pending ? SESSION_CONTROL_TERMS.backgroundPending : SESSION_CONTROL_TERMS.background}

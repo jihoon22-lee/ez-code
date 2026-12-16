@@ -87,7 +87,7 @@ export function BoundaryTransfers({ session, tick }: { session: Pick<Session, "k
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[13px] font-semibold text-text">{BOUNDARY_TERMS.transferTitle}</span>
-                <Badge className="text-[10.5px] text-warning bg-warning/12 border-warning/35">{BOUNDARY_TERMS.badge}</Badge>
+                <Badge className="text-[12px] text-warning bg-warning/12 border-warning/35">{BOUNDARY_TERMS.badge}</Badge>
               </div>
               <div className="text-[12px] text-text leading-relaxed break-words">{transferMessage(t)}</div>
             </div>
@@ -209,7 +209,7 @@ export function ReferencePicker({
           ) : (
             <div className="space-y-2">
               <label className="block space-y-1">
-                <span className="text-[11.5px] font-medium text-dim">{BOUNDARY_TERMS.pickerWorkspace}</span>
+                <span className="text-[12px] font-medium text-dim">{BOUNDARY_TERMS.pickerWorkspace}</span>
                 <Select value={place.workspace.id} onChange={(e) => setWorkspaceId(e.target.value)} className="w-full">
                   {places.map((x) => (
                     <option key={x.workspace.id} value={x.workspace.id}>
@@ -255,7 +255,7 @@ export function ReferencePicker({
                     className="w-full flex items-center justify-between gap-2 text-left px-2 py-1.5 rounded-md text-[12px] hover:bg-panel2 cursor-pointer"
                   >
                     <span className="truncate text-text">{s.title || "제목 없는 세션"}</span>
-                    <span className={cn("shrink-0 text-[11px]", crossing(s.project) ? "text-warning" : "text-faint")}>
+                    <span className={cn("shrink-0 text-[12px]", crossing(s.project) ? "text-warning" : "text-faint")}>
                       {projectName(s.project)}
                     </span>
                   </button>
@@ -336,14 +336,14 @@ export function BoundaryGrantsChip({ session }: { session: Pick<Session, "key"> 
               <div className="min-w-0 space-y-0.5 text-[12px]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-text">‘{g.targetName || g.target}’</span>
-                  {g.invalid && <Badge className="text-[10.5px] text-danger bg-danger/12 border-danger/35">{BOUNDARY_TERMS.invalid}</Badge>}
+                  {g.invalid && <Badge className="text-[12px] text-danger bg-danger/12 border-danger/35">{BOUNDARY_TERMS.invalid}</Badge>}
                 </div>
-                <div className="font-mono text-[11.5px] text-dim break-all">{g.pattern}</div>
-                <div className="text-[11px] text-faint">
+                <div className="font-mono text-[12px] text-dim break-all">{g.pattern}</div>
+                <div className="text-[12px] text-faint">
                   {formatRelativeTime(g.created)}
                   {g.origin !== g.session ? ` · ${BOUNDARY_TERMS.subagent} · ${g.originTitle || g.origin}` : ""}
                 </div>
-                {g.invalid && <div className="text-[11.5px] text-danger">{g.invalid}</div>}
+                {g.invalid && <div className="text-[12px] text-danger">{g.invalid}</div>}
               </div>
               <Button size="xs" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)}>
                 {BOUNDARY_TERMS.revoke}
@@ -399,20 +399,20 @@ export function SavedGrantRows({ project, provider }: { project?: string; provid
   const removed = project ? (data?.removed ?? []).filter(mine) : [];
   const providerName = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
-  if (failed) return <div className="text-[11.5px] text-warning">{BOUNDARY_TERMS.savedReadFailed}</div>;
+  if (failed) return <div className="text-[12px] text-warning">{BOUNDARY_TERMS.savedReadFailed}</div>;
   if (open.length === 0 && removed.length === 0) return null;
   return (
     <div className="space-y-2" data-boundary="saved">
       {open.length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-[11.5px] font-medium text-warning">{BOUNDARY_TERMS.savedTitle}</div>
-          <div className="text-[11px] text-faint">{BOUNDARY_TERMS.savedHelp}</div>
+          <div className="text-[12px] font-medium text-warning">{BOUNDARY_TERMS.savedTitle}</div>
+          <div className="text-[12px] text-faint">{BOUNDARY_TERMS.savedHelp}</div>
           {open.map((g) => (
             <div key={`${g.provider}:${g.id}`} className="flex items-start justify-between gap-2 rounded-md bg-panel2 border border-warning/35 px-2.5 py-2">
               <div className="min-w-0 space-y-0.5 text-[12px]">
-                <div className="font-mono text-[11.5px] text-text break-all">{g.resource}</div>
-                <div className="text-[11px] text-dim">{savedGrantLine(g)}</div>
-                <div className="text-[11px] text-faint">{provider ? projectName(g.project) : providerName(g.provider)}</div>
+                <div className="font-mono text-[12px] text-text break-all">{g.resource}</div>
+                <div className="text-[12px] text-dim">{savedGrantLine(g)}</div>
+                <div className="text-[12px] text-faint">{provider ? projectName(g.project) : providerName(g.provider)}</div>
               </div>
               <Button size="xs" variant="ghost" disabled={Boolean(busy)} onClick={() => void revoke(g)} data-boundary="saved-revoke">
                 {BOUNDARY_TERMS.revoke}
@@ -423,12 +423,12 @@ export function SavedGrantRows({ project, provider }: { project?: string; provid
       )}
       {removed.length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-[11.5px] font-medium text-dim">{BOUNDARY_TERMS.savedRemovedTitle}</div>
-          <div className="text-[11px] text-faint">{BOUNDARY_TERMS.savedRemovedHelp}</div>
+          <div className="text-[12px] font-medium text-dim">{BOUNDARY_TERMS.savedRemovedTitle}</div>
+          <div className="text-[12px] text-faint">{BOUNDARY_TERMS.savedRemovedHelp}</div>
           {removed.map((g) => (
             <div key={`${g.provider}:${g.id}`} className="rounded-md bg-panel2 border border-border px-2.5 py-2 text-[12px] space-y-0.5">
-              <div className="font-mono text-[11.5px] text-dim break-all">{g.resource}</div>
-              <div className="text-[11px] text-faint">
+              <div className="font-mono text-[12px] text-dim break-all">{g.resource}</div>
+              <div className="text-[12px] text-faint">
                 {savedGrantLine(g)} {providerName(g.provider)} · {formatRelativeTime(g.removed)}
               </div>
             </div>
@@ -449,7 +449,7 @@ export function ProjectScopeLine({ provider, withName }: { provider: Provider; w
         <span className="text-faint shrink-0">{withName ? provider.name : BOUNDARY_TERMS.scopeRow}</span>
         <span className={cn("truncate", view.state === "applied" ? "text-success" : "text-warning")}>{view.label}</span>
       </div>
-      {view.state !== "applied" && view.reason && <div className="text-[11px] text-dim">{view.reason}</div>}
+      {view.state !== "applied" && view.reason && <div className="text-[12px] text-dim">{view.reason}</div>}
     </div>
   );
 }
@@ -463,7 +463,7 @@ export function ProjectBoundarySection({ project }: { project: Pick<Project, "id
   return (
     <div className="space-y-2 pt-3 border-t border-border" data-boundary="settings">
       <div className="text-[12px] font-semibold text-dim">{BOUNDARY_TERMS.scopeRow}</div>
-      <div className="text-[11.5px] text-faint leading-relaxed">
+      <div className="text-[12px] text-faint leading-relaxed">
         이 Project의 세션이 다른 Project의 작업 경로에 접근하거나 그 내용을 가져오기 전에 허락을 받습니다.
       </div>
       {running.length > 0 && (

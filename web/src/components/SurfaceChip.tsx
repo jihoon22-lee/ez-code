@@ -15,7 +15,7 @@ export function SurfaceChip({ panel, workspaceId }: { panel: ScopedSurface; work
       data-surface-chip={panel.id}
       onClick={() => openToolFor(panel.project, panel.workspace || workspaceId, "surfaces")}
       title={`${where} (r${panel.revision}) 열기`}
-      className="my-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-panel2/60 px-2.5 py-1 text-[11.5px] text-dim hover:text-text hover:border-border2 cursor-pointer"
+      className="my-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-panel2/60 px-2.5 py-1 text-[12px] text-dim hover:text-text hover:border-border2 cursor-pointer"
     >
       <LayoutPanelTop size={12} className="text-accent shrink-0" />
       <span className="truncate">{where}</span>
