@@ -12,10 +12,11 @@ import { openPrivateBrowser } from "./private-browser";
 // Beside the text answers, two sessions per version were cut with a
 // reasoning step and a tool call still open (kind "reasoning", "tool"), and
 // one run was stopped by the user while its shell command ran (kind
-// "stopped-tool", step o): nothing in any of them may read as running.
+// "stopped-tool", step o): nothing in any of them may read as running, and
+// the call that ran reads as stopped or unfinished, not as failed.
 //
 // Runs only with EZ_CODE_TEST_JOURNEY=1. EZ_JOURNEY_CUT is
-// [{version, key, kind}]. With EZ_JOURNEY_SCREENSHOTS set, desktop-<version>-cut.png
+// [{version, key, kind, printed?}]. With EZ_JOURNEY_SCREENSHOTS set, desktop-<version>-cut.png
 // and mobile-<version>-cut.png are saved there.
 
 const enabled = () => process.env.EZ_CODE_TEST_JOURNEY === "1";
@@ -31,26 +32,37 @@ const css = (value: string) => value.replace(/["\\]/g, "\\$&");
 const KINDS = ["text", "reasoning", "tool", "stopped-tool"] as const;
 type Kind = (typeof KINDS)[number];
 
+// Native's own words when it closes the call that ran at the stop: 2.2.5
+// (and every version for a call other than a shell command) "Tool execution
+// interrupted"; the shell of 2.4.3 and 2.5.1 a line naming the output file,
+// a path under the instance root, and the stop.
+const CLOSING = ["Tool execution interrupted", "output file", "full output saved", "Command interrupted", "/profiles/"];
+
 /**
- * The tool card of a stopped or cut call reads settled. Which way depends on
- * Native: 2.2.5 closes the call with "Tool execution interrupted", 2.4.3 and
- * 2.5.1 with the shell's empty output, so the card reads 오류 (error); a call
- * Native leaves open reads 끝나지 않음 (unfinished). Never running.
+ * The card of the call that ran when its reply ended: 중단됨 when the user
+ * stopped it, 끝나지 않음 when the run was cut, on every pinned version.
+ * Never 오류 or running, and none of Native's closing words. What the command
+ * printed before the stop, when Native kept it (`printed`), is on the card.
  */
-async function expectToolSettled(history: Locator, s: { version: string; kind: string }) {
+async function expectToolSettled(history: Locator, s: { version: string; kind: string; printed?: string }) {
   const card = history.locator("[data-tool-status]").last();
   await expect(card).toBeVisible();
-  const status = await card.getAttribute("data-tool-status");
-  expect(["error", "unfinished"], `${s.version} ${s.kind}: the tool card reads ${status}`).toContain(status);
-  if (status === "unfinished") await expect(card).toContainText("끝나지 않음");
-  console.log(`journey-cut ${s.version} ${s.kind}: tool card ${status}: ${(await card.innerText()).replace(/\s+/g, " ").slice(0, 160)}`);
+  const stopped = s.kind === "stopped-tool";
+  await expect(card, `${s.version} ${s.kind}`).toHaveAttribute("data-tool-status", stopped ? "stopped" : "unfinished");
+  await expect(card).toContainText(stopped ? "중단됨" : "끝나지 않음");
+  await expect(card).not.toContainText("오류");
+  const text = await card.innerText();
+  for (const words of CLOSING) expect(text, `${s.version} ${s.kind}: the card shows Native's closing words`).not.toContain(words);
+  if (s.printed) await expect(card).toContainText(s.printed);
+  await expect(history.locator('[data-tool-status="error"]'), "no call of the reply reads as failed").toHaveCount(0);
+  console.log(`journey-cut ${s.version} ${s.kind}: tool card ${await card.getAttribute("data-tool-status")}: ${text.replace(/\s+/g, " ").slice(0, 160)}`);
 }
 
 test.describe("사용자 여정: 끊긴 응답", () => {
   test.skip(!enabled(), "Run scripts/journey-test.py (./scripts/test-stack journey)");
 
   test("Daemon 재기동으로 끊긴 응답을 대화가 알린다 (데스크톱, 390×844)", async ({ page }) => {
-    const sessions = JSON.parse(process.env.EZ_JOURNEY_CUT ?? "[]") as { version: string; key: string; kind: Kind }[];
+    const sessions = JSON.parse(process.env.EZ_JOURNEY_CUT ?? "[]") as { version: string; key: string; kind: Kind; printed?: string }[];
     if (sessions.length === 0 || sessions.some((s) => !s.version || !s.key || !KINDS.includes(s.kind))) {
       throw new Error("EZ_JOURNEY_CUT must list the sessions whose run the restart cut");
     }
