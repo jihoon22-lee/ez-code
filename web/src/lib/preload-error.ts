@@ -52,7 +52,12 @@ export function installPreloadErrorHandler(deps: {
   });
 }
 
-/** A banner the page can show without React, which may be the thing that failed to load. */
+/**
+ * A banner the page can show without React, which may be the thing that failed
+ * to load. It lies over the top of the page, header included, so it can be
+ * closed: the area that failed says the same, and the header's way back to
+ * 전체 프로젝트 must stay reachable.
+ */
 export function showReloadOffer(doc: Document, reload: () => void) {
   if (doc.getElementById("ez-code-reload-offer")) return;
   const bar = doc.createElement("div");
@@ -68,6 +73,11 @@ export function showReloadOffer(doc: Document, reload: () => void) {
   button.textContent = "새로고침";
   button.style.cssText = "padding:4px 12px;border-radius:6px;border:0;cursor:pointer";
   button.addEventListener("click", reload);
-  bar.append(text, button);
+  const close = doc.createElement("button");
+  close.type = "button";
+  close.textContent = "닫기";
+  close.style.cssText = "padding:4px 12px;border-radius:6px;border:1px solid rgba(255,255,255,.5);background:transparent;color:inherit;cursor:pointer";
+  close.addEventListener("click", () => bar.remove());
+  bar.append(text, button, close);
   doc.body.append(bar);
 }

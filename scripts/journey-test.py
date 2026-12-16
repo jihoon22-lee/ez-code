@@ -525,6 +525,50 @@ def step_i(ident, key, version, prompts, model):
         + (", its model request was closed" if not REAL else "") + ", the next prompt succeeded")
 
 
+def approve_once(key):
+    """Answers the session's one pending permission request with "once"."""
+    def pending():
+        items = [i for i in api("/api/attention?" + urlencode({"session": key}))["items"] if i["status"] == "pending"]
+        return items or None
+
+    items = wait_until(pending, timeout=60 * SLOW, message="no approval request appeared")
+    assert len(items) == 1 and items[0]["kind"] == "permission", [(i["kind"], i["status"]) for i in items]
+    item = items[0]
+    code, body = daemon_request(session_path(key) + f"/attention/{item['kind']}/{quote(item['id'], safe='')}",
+                                {"epoch": item["epoch"], "version": item["version"], "action": "once"})
+    assert code == 204, (code, body[:200])
+
+
+def step_o(ident, version, prompts, project, ws, model):
+    """The user stops a run while its shell command is still running."""
+    key = api("/api/sessions", {"provider": ident, "project": project["id"], "workspace": ws,
+                                "model": model, "agent": "build", "title": f"Journey {version} stop"})["key"]
+    known = run_ids(key)
+    prompt(key, prompts.text("sleep"))
+    approve_once(key)
+
+    def shell(statuses):
+        tools = [t for t in parts_of(messages(key), "tool") if t.get("name") in SHELL_RULES]
+        return tools[-1] if tools and tools[-1].get("status") in statuses else None
+
+    wait_until(lambda: shell(("running",)), timeout=60 * SLOW, message="the shell command did not start running")
+    s = state()
+    provider = next(p for p in s["providers"] if p["id"] == ident)
+    code, body = daemon_request(session_path(key) + "/interrupt", {"epoch": provider["epoch"], "generation": s["epoch"]})
+    assert code == 204, (code, body[:200])
+    ended = wait_run_end(key, known, 60)
+    assert ended["status"] == "interrupted", ended
+    stopped = wait_until(lambda: shell(("error", "completed")), timeout=30 * SLOW,
+                         message="the stopped shell command still reads running")
+    log(version, "o", f"stop during a running shell command: the run ended interrupted, the tool part reads "
+        f"{stopped.get('status')} ({firstline(stopped.get('error') or stopped.get('detail') or '')[:80]!r})")
+    return {"version": version, "key": key, "kind": "stopped-tool"}
+
+
+def firstline(text):
+    return str(text).strip().split("\n")[0]
+
+
 def step_j(key, version, workspace, edit_prompt):
     listed = api(session_path(key) + "/checkpoints")["checkpoints"]
     # The label is the prompt, cut at 80 characters (checkpoints.go recordTurnCheckpoint).
@@ -659,6 +703,21 @@ def step_m(journeys, model):
         assert [(q["id"], q["state"]) for q in queue] == [(qid, "waiting")], [(q["id"], q["state"]) for q in queue]
         receipt = api(session_path(key) + f"/prompt-receipts/{j['queued']}")["status"] if j.get("queued") else None
         before[key] = (message_ids(key), known, qid, receipt)
+    # Fixture only: two more sessions whose answer is cut with a reasoning
+    # step and a tool call still open.
+    for j in [] if REAL else journeys:
+        j["open_cuts"] = []
+        for kind, scenario in (("reasoning", "slowthink"), ("tool", "slowtool")):
+            key = api("/api/sessions", {"provider": j["ident"], "project": j["project"]["id"], "workspace": j["ws"],
+                                        "model": j["model"], "agent": "build", "title": f"Journey {j['version']} cut {kind}"})["key"]
+            text = j["prompts"].text(scenario, cap=60)
+            known = run_ids(key)
+            prompt(key, text)
+            wait_running(key, known)
+            wanted = "reasoning" if kind == "reasoning" else "tool"
+            wait_until(lambda: parts_of(messages(key), wanted) or None, timeout=60 * SLOW,
+                       message=f"the {kind} step did not open before the restart")
+            j["open_cuts"].append({"version": j["version"], "key": key, "kind": kind})
     old = {p["id"]: (p["pid"], p["epoch"]) for p in state()["providers"]}
     old_daemon = api("/ipc")["pid"]
     subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
@@ -673,15 +732,27 @@ def step_m(journeys, model):
 
 
 def cut_in_browser(journeys):
-    cut = [{"version": j["version"], "key": j["key"]} for j in journeys if j.get("cut")]
+    cut = [{"version": j["version"], "key": j["key"], "kind": "text"} for j in journeys if j.get("cut")]
+    for j in journeys:
+        for item in j.get("open_cuts") or []:
+            wait_until(lambda: (r := session_row(item["key"])) and r["status"] == "interrupted" and r.get("cut"), timeout=60 * SLOW,
+                       message=f"the session cut with an open {item['kind']} step does not read interrupted")
+            cut.append(item)
+        if j.get("stopped"):
+            cut.append(j["stopped"])
     if not cut:
         return
     env = dict(os.environ, EZ_CODE_TEST_JOURNEY="1", EZ_JOURNEY_CUT=json.dumps(cut))
     subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/journey-cut.pw.ts", "--output", str(ROOT / "playwright")],
                    cwd=REPO, env=env, check=True)
+    said = {
+        "text": "the conversation ends with the notice that its answer was cut, under the last message, and nothing in it reads as running",
+        "reasoning": "an answer cut with its reasoning step open: the cut notice, the step reads 생각 과정 (not 생각하는 중…)",
+        "tool": "an answer cut with a tool call open: the cut notice, the tool card reads 끝나지 않음 (not running)",
+        "stopped-tool": "a run stopped during its shell command: 중단됨, no cut notice, the tool card does not read running",
+    }
     for item in cut:
-        log(item["version"], "m", "browser, desktop and 390×844: the conversation ends with the notice that its answer was cut, "
-            "under the last message, and nothing in it reads as running")
+        log(item["version"], "m" if item["kind"] != "stopped-tool" else "o", "browser, desktop and 390×844: " + said[item["kind"]])
 
 
 def cut_by_restart(j, before, old):
@@ -822,6 +893,10 @@ def journey(j, model):
         step(version, "l", step_l, key, version, prompts)
     j["contextUsage"] = serves_context_usage(version)
     step(version, "n", step_n, ident, key, version)
+    if REAL:
+        log(version, "o", "stop during a running shell command: skipped (fixture only)")
+    else:
+        j["stopped"] = step(version, "o", step_o, ident, version, prompts, project, ws, j["model"])
     caps = provider_row(ident)["capabilities"]
     log(version, "a", f"after the journey: jobs={caps.get('jobs')} jobCancellation={caps.get('jobCancellation')}")
 

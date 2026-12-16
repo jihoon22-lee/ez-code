@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FolderOpen, FolderPlus, Github, Import, Search } from "lucide-react";
+import { FolderOpen, FolderPlus, Import, Search } from "lucide-react";
+import { GithubIcon } from "../GithubIcon";
 import { api, ApiError } from "../../lib/api";
 import { buildImportApplyBody } from "../../lib/contracts";
 import {
@@ -179,7 +180,7 @@ export function AddProjectModal() {
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "local", label: "로컬 폴더", icon: <FolderOpen size={13} /> },
     { id: "new", label: "새 폴더", icon: <FolderPlus size={13} /> },
-    { id: "github", label: "GitHub 복제", icon: <Github size={13} /> },
+    { id: "github", label: "GitHub 복제", icon: <GithubIcon size={13} /> },
     { id: "import", label: "기존 세션 가져오기", icon: <Import size={13} /> },
   ];
 
