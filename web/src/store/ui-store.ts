@@ -30,25 +30,31 @@ import { getSessionForest } from "../lib/session-forest";
 import type { Project } from "../lib/types";
 import { activeToolsScope, type ToolsScope } from "../lib/tools-scope";
 import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../lib/tools-workspace";
-import { mergeStoredUI, migratePersistedUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI, type SharedUI } from "../lib/ui-persist";
+import { migratePersistedUI, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
 import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
-import { safeStorage, trySetItem, type StorageLike } from "../lib/safe-storage";
 import { setOpenSessionCheck } from "./composer-memory";
-import { noteSharedEdit } from "../lib/shared-edits";
 import { createEmptyProviderWatch } from "./empty-providers";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 import { createDialogsSlice } from "./ui/dialogs";
 import { adoptStoredDrafts, createDraftsSlice, DRAFTS_STORAGE_KEY, flushDrafts } from "./ui/drafts";
 import { createListFiltersSlice } from "./ui/list-filters";
+import {
+  adoptStoredUI,
+  createSharedPreferencesSlice,
+  rememberedWorkspace,
+  sessionFlagsKept,
+  uiStateStorage,
+  unfoldedFor,
+} from "./ui/shared-preferences";
 import type { UIState } from "./ui/state";
 
 export type { CollabAction } from "./ui/dialogs";
 export { adoptSharedDrafts } from "./ui/drafts";
 export type { SidebarFilter } from "./ui/list-filters";
+export { adoptSharedPins, applyDocumentPreferences, type ThemeMode } from "./ui/shared-preferences";
 
-export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces";
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
 export type CollectionFilter = "running" | "attention" | "pinned";
@@ -63,14 +69,6 @@ export interface FileFocusTarget {
 
 /** The concerns not yet in a slice of their own (see ui/). */
 export interface UIRest {
-  // Appearance, CPU rendering saver mode & browser notifications
-  theme: ThemeMode;
-  reducedMotion: boolean;
-  desktopNotifications: boolean;
-  setTheme: (theme: ThemeMode) => void;
-  setReducedMotion: (reduced: boolean) => void;
-  setDesktopNotifications: (enabled: boolean) => void;
-
   // 3-pane shell geometry
   leftSidebarOpen: boolean;
   rightSidebarOpen: boolean;
@@ -174,23 +172,13 @@ export interface UIRest {
    */
   settleRestoredDraft: (projects: Pick<Project, "id" | "workspaces">[]) => void;
 
-  // Sidebar pins & collapse
-  collapsedProjects: Record<string, boolean>;
-  pinnedSessions: Record<string, boolean>;
-  /** Parent sessions whose sub-agent rows are expanded in the sidebar. */
-  expandedSessions: Record<string, boolean>;
+  // Sidebar reveal
   /** Last "사이드바에서 보기" request; the sidebar scrolls to and flashes the row. */
   sidebarReveal: { key: string; seq: number } | null;
   /** Unfolds the project and parents of a session and asks the sidebar to show it. */
   revealInSidebar: (key: string) => void;
-  /** Folds or unfolds the given projects in the sidebar. */
-  setProjectsCollapsed: (projectIds: string[], collapsed: boolean) => void;
-  toggleProjectCollapsed: (projectId: string) => void;
-  togglePinSession: (key: string) => void;
-  toggleSessionExpanded: (key: string) => void;
 
-  // The worktree last picked for each project & file/diff jump
-  workspaceByProject: Record<string, string>;
+  // File/diff jump
   fileTarget: FileFocusTarget | null;
   /** Makes the tools show `workspaceId`, so the panel of that workspace serves the request. */
   jumpToFile: (workspaceId: string, path: string, opts?: { line?: number; diff?: boolean }) => void;
@@ -212,111 +200,11 @@ export interface UIRest {
   clearTerminalOpen: () => void;
   /** Drops the tools scope (a sidebar menu pointed the tools somewhere else). */
   clearToolsScope: () => void;
-
-  // Per-session composer send mode while running ("queue" | "steer")
-  runningSendMode: "queue" | "steer";
-  setRunningSendMode: (mode: "queue" | "steer") => void;
 }
 
 let jumpSeq = 0;
 
 const emptyProviders = createEmptyProviderWatch();
-
-/** Takes over pins as the Daemon holds them (false removes one); not a toggle made here. */
-export function adoptSharedPins(changes: ReadonlyMap<string, boolean>) {
-  useUI.setState((s) => {
-    const next = { ...s.pinnedSessions };
-    let changed = false;
-    for (const [key, pinned] of changes) {
-      if (pinned === Boolean(next[key])) continue;
-      if (pinned) next[key] = true;
-      else delete next[key];
-      changed = true;
-    }
-    return changed ? { pinnedSessions: next } : s;
-  });
-}
-
-// Every tab stores the whole UI state under one key. Three things keep a tab
-// from storing its own copy over another tab's change: it stores only when its
-// own stored part changed; it takes over the shared part (pins, preferences)
-// as soon as another tab stores it, without storing in turn; and a write
-// merges with what is stored (mergeStoredUI), for the moment between another
-// tab's write and its storage event reaching this one.
-let lastStoredUI: string | null = null;
-let adoptingStoredUI = false;
-// The stored payload this tab's shared part was last in step with.
-let uiBase: string | null = null;
-
-// Storage can be blocked (cookies off) or full. The UI keeps working from
-// memory then; what cannot be saved is said once instead of failing every click.
-let localStore: StorageLike | null | undefined;
-function uiStorage(): StorageLike | null {
-  if (localStore === undefined) localStore = safeStorage();
-  return localStore;
-}
-let warnedUnsaved = false;
-
-function storeUI(name: string, value: string) {
-  if (name === UI_STORAGE_KEY) {
-    if (adoptingStoredUI) {
-      lastStoredUI = value;
-      return;
-    }
-    if (value === lastStoredUI) return;
-    lastStoredUI = value;
-    storeMergedUI(value);
-    return;
-  }
-  storeOrWarn(name, value);
-}
-
-function storeMergedUI(value: string) {
-  let stored: string | null = null;
-  try {
-    stored = uiStorage()?.getItem(UI_STORAGE_KEY) ?? null;
-  } catch { /* unreadable: this tab's state is stored as it is */ }
-  const { payload, adopted } = mergeStoredUI(uiBase, value, stored);
-  if (storeOrWarn(UI_STORAGE_KEY, payload)) uiBase = payload;
-  if (adopted) adoptUI(adopted);
-}
-
-/** Writes one value; a write that fails is said once. */
-function storeOrWarn(name: string, value: string): boolean {
-  if (trySetItem(uiStorage(), name, value)) return true;
-  if (warnedUnsaved) return false;
-  warnedUnsaved = true;
-  toast("화면 설정을 저장하지 못했습니다", "error", "브라우저 저장소를 쓸 수 없어 새로고침하면 설정이 초기화될 수 있습니다.");
-  return false;
-}
-
-function adoptStoredUI() {
-  if (typeof window === "undefined") return;
-  let changes: ReturnType<typeof sharedUIChanges>;
-  try {
-    const raw = window.localStorage.getItem(UI_STORAGE_KEY);
-    changes = sharedUIChanges(useUI.getState(), raw);
-    uiBase = raw;
-  } catch {
-    return;
-  }
-  if (changes) adoptUI(changes);
-}
-
-/** Takes over another tab's shared state without storing it back. */
-function adoptUI(changes: Partial<SharedUI>) {
-  adoptingStoredUI = true;
-  try {
-    useUI.setState(changes);
-  } finally {
-    adoptingStoredUI = false;
-  }
-}
-
-function defaultReducedMotion(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
-}
 
 /** The scope that survives a request aimed at `workspaceId`: its own, or none. */
 function scopeFor(scope: ToolsScope | null, workspaceId: string): ToolsScope | null {
@@ -351,16 +239,10 @@ function aimedAt(s: UIState, workspaceId: string): Pick<UIState, "toolsScope" | 
 export const useUI = create<UIState>()(
   persist(
     (set, get, api) => ({
+      ...createSharedPreferencesSlice(set, get, api),
       ...createDialogsSlice(set, get, api),
       ...createListFiltersSlice(set, get, api),
       ...createDraftsSlice(set, get, api),
-      theme: "system",
-      reducedMotion: defaultReducedMotion(),
-      desktopNotifications: false,
-      setTheme: (theme) => set({ theme }),
-      setReducedMotion: (reducedMotion) => set({ reducedMotion }),
-      setDesktopNotifications: (desktopNotifications) => set({ desktopNotifications }),
-
       leftSidebarOpen: true,
       rightSidebarOpen: false,
       mobileNavOpen: false,
@@ -377,7 +259,7 @@ export const useUI = create<UIState>()(
             // A menu's pointer at this project wins over a pick, so it moves with the choice.
             toolsScope: scope && scope.projectId === projectId ? { ...scope, workspaceId } : s.toolsScope,
             toolsPicked: withToolsPick(s.toolsPicked, toolsPickKey(projectId, input.session?.key ?? ""), workspaceId),
-            workspaceByProject: { ...s.workspaceByProject, [projectId]: workspaceId },
+            ...rememberedWorkspace(s, projectId, workspaceId),
           };
         }),
       openToolFor: (projectId, workspaceId, tab) =>
@@ -539,17 +421,9 @@ export const useUI = create<UIState>()(
           (child, root) => !known.has(child) || forest.rootOf(child) === root,
         );
         const layout = JSON.stringify(pruned) === JSON.stringify(s.layout) ? s.layout : pruned;
-        const keep = (flags: Record<string, boolean>) => {
-          const next: Record<string, boolean> = {};
-          let changed = false;
-          for (const k of Object.keys(flags)) {
-            if (exists(k)) next[k] = true;
-            else changed = true;
-          }
-          return changed ? next : flags;
-        };
-        const pinnedSessions = existing.length === 0 ? s.pinnedSessions : keep(s.pinnedSessions);
-        const expandedSessions = existing.length === 0 ? s.expandedSessions : keep(s.expandedSessions);
+        // Crossing (shared preferences): pins and unfolded rows of gone sessions go too.
+        const { pinnedSessions, expandedSessions } =
+          existing.length === 0 ? { pinnedSessions: s.pinnedSessions, expandedSessions: s.expandedSessions } : sessionFlagsKept(s, exists);
         const mainView = layout.left.tabs.length === 0 && s.mainView === "session" ? "overview" : s.mainView;
         if (
           layout === s.layout &&
@@ -570,60 +444,22 @@ export const useUI = create<UIState>()(
           return s;
         }),
 
-      collapsedProjects: {},
-      pinnedSessions: {},
-      expandedSessions: {},
       sidebarReveal: null,
       revealInSidebar: (key) =>
         set((s) => {
           const { sessions, sessionsByKey } = useAppStore.getState();
           const session = sessionsByKey[key];
           if (!session) return s;
-          const expandedSessions = { ...s.expandedSessions };
-          for (const a of getSessionForest(sessions).ancestors(key)) expandedSessions[a] = true;
           // The user's own search and archive filter stay as they set them; the
           // sidebar says so when the row is hidden by one of them.
           return {
-            collapsedProjects: { ...s.collapsedProjects, [session.project]: false },
-            expandedSessions,
+            ...unfoldedFor(s, session.project, getSessionForest(sessions).ancestors(key)),
             leftSidebarOpen: true,
             // The drawer exists only below the desktop breakpoint.
             mobileNavOpen: !window.matchMedia("(min-width: 768px)").matches,
             sidebarReveal: { key, seq: ++jumpSeq },
           };
         }),
-      setProjectsCollapsed: (projectIds, collapsed) =>
-        set((s) => {
-          const next = { ...s.collapsedProjects };
-          for (const id of projectIds) {
-            if (collapsed) next[id] = true;
-            else delete next[id];
-          }
-          return { collapsedProjects: next };
-        }),
-      toggleProjectCollapsed: (projectId) =>
-        set((s) => ({
-          collapsedProjects: { ...s.collapsedProjects, [projectId]: !s.collapsedProjects[projectId] },
-        })),
-      togglePinSession: (key) => {
-        set((s) => {
-          const next = { ...s.pinnedSessions };
-          if (next[key]) delete next[key];
-          else next[key] = true;
-          return { pinnedSessions: next };
-        });
-        noteSharedEdit("pins", key);
-      },
-      toggleSessionExpanded: (key) =>
-        set((s) => {
-          const next = { ...s.expandedSessions };
-          if (next[key]) delete next[key];
-          else next[key] = true;
-          return { expandedSessions: next };
-        }),
-
-      workspaceByProject: {},
-
       fileTarget: null,
       jumpToFile: (workspaceId, path, opts) =>
         set((s) => ({
@@ -673,32 +509,11 @@ export const useUI = create<UIState>()(
         }),
       clearTerminalOpen: () => set({ pendingTerminalOpen: null }),
       clearToolsScope: () => set((s) => (s.toolsScope ? { toolsScope: null } : s)),
-
-      runningSendMode: "queue",
-      setRunningSendMode: (runningSendMode) => set({ runningSendMode }),
     }),
     {
       name: UI_STORAGE_KEY,
       version: UI_STORAGE_VERSION,
-      storage: createJSONStorage(() => ({
-        getItem: (name) => {
-          const storage = uiStorage();
-          if (!storage) return null;
-          try {
-            if (name !== UI_STORAGE_KEY) return storage.getItem(name);
-            uiBase = readPersistedUI(storage);
-            return uiBase;
-          } catch {
-            return null;
-          }
-        },
-        setItem: storeUI,
-        removeItem: (name) => {
-          try {
-            uiStorage()?.removeItem?.(name);
-          } catch { /* nothing stored, nothing to remove */ }
-        },
-      })),
+      storage: createJSONStorage(() => uiStateStorage),
       migrate: (persisted, version) => migratePersistedUI(persisted, version) as unknown as UIState,
       merge: (persisted, current) => ({ ...current, ...(migratePersistedUI(persisted, UI_STORAGE_VERSION) as Partial<UIState>) }),
       partialize: (s): PersistedUI => ({
@@ -779,24 +594,4 @@ export function canSplitFocused(layout: PaneLayout): boolean {
 export function getFocusedSessionKey(s: Pick<UIState, "mainView" | "layout">): string {
   if (s.mainView !== "session") return "";
   return focusedView(s.layout);
-}
-
-export function applyDocumentPreferences(theme: ThemeMode, reducedMotion: boolean) {
-  const root = document.documentElement;
-  const resolved =
-    theme === "system"
-      ? window.matchMedia?.("(prefers-color-scheme: light)")?.matches
-        ? "light"
-        : "dark"
-      : theme;
-  root.dataset.theme = resolved;
-  if (reducedMotion) {
-    root.dataset.motion = "reduced";
-  } else {
-    delete root.dataset.motion;
-  }
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) {
-    meta.setAttribute("content", resolved === "light" ? "#f8f7f4" : "#0c0c0e");
-  }
 }
