@@ -42,12 +42,15 @@ import { createEmptyProviderWatch } from "./empty-providers";
 import { heldDraftChanged } from "./held-requests";
 import { withheldQueueTexts } from "./withheld-queue-texts";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
+import { createDialogsSlice } from "./ui/dialogs";
+import type { UIState } from "./ui/state";
+
+export type { CollabAction } from "./ui/dialogs";
 
 export type ThemeMode = "system" | "dark" | "light";
 export type RightTab = "files" | "git" | "github" | "usage" | "extensions" | "terminal" | "surfaces";
 export type MainView = "overview" | "session" | "draft" | "providers" | "collection" | "usage" | "diagnostics" | "schedules";
 export type CollectionFilter = "running" | "attention" | "pinned";
-export type CollabAction = "review" | "compare" | "handoff" | "worktree";
 export type SidebarFilter = "all" | "archived";
 
 export interface FileFocusTarget {
@@ -58,7 +61,8 @@ export interface FileFocusTarget {
   seq: number;
 }
 
-interface UIState {
+/** The concerns not yet in a slice of their own (see ui/). */
+export interface UIRest {
   // Appearance, CPU rendering saver mode & browser notifications
   theme: ThemeMode;
   reducedMotion: boolean;
@@ -221,24 +225,6 @@ interface UIState {
   // Per-session composer send mode while running ("queue" | "steer")
   runningSendMode: "queue" | "steer";
   setRunningSendMode: (mode: "queue" | "steer") => void;
-
-  // Global modals
-  commandPaletteOpen: boolean;
-  settingsOpen: boolean;
-  attentionOpen: boolean;
-  diffReviewOpen: boolean;
-  addProjectOpen: boolean;
-  projectSettingsId: string | null;
-  collaborateSessionKey: string | null;
-  /** Which collaboration the dialog starts on. */
-  collaborateAction: CollabAction;
-  setCommandPaletteOpen: (open: boolean) => void;
-  setSettingsOpen: (open: boolean) => void;
-  setAttentionOpen: (open: boolean) => void;
-  setDiffReviewOpen: (open: boolean) => void;
-  setAddProjectOpen: (open: boolean) => void;
-  setProjectSettingsId: (projectId: string | null) => void;
-  setCollaborateSessionKey: (sessionKey: string | null, action?: CollabAction) => void;
 }
 
 let jumpSeq = 0;
@@ -476,7 +462,8 @@ function aimedAt(s: UIState, workspaceId: string): Pick<UIState, "toolsScope" | 
 
 export const useUI = create<UIState>()(
   persist(
-    (set, get) => ({
+    (set, get, api) => ({
+      ...createDialogsSlice(set, get, api),
       theme: "system",
       reducedMotion: defaultReducedMotion(),
       desktopNotifications: false,
@@ -829,22 +816,6 @@ export const useUI = create<UIState>()(
 
       runningSendMode: "queue",
       setRunningSendMode: (runningSendMode) => set({ runningSendMode }),
-
-      commandPaletteOpen: false,
-      settingsOpen: false,
-      attentionOpen: false,
-      diffReviewOpen: false,
-      addProjectOpen: false,
-      projectSettingsId: null,
-      collaborateSessionKey: null,
-      collaborateAction: "review",
-      setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
-      setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-      setAttentionOpen: (attentionOpen) => set({ attentionOpen }),
-      setDiffReviewOpen: (diffReviewOpen) => set({ diffReviewOpen }),
-      setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
-      setProjectSettingsId: (projectSettingsId) => set({ projectSettingsId }),
-      setCollaborateSessionKey: (collaborateSessionKey, action) => set({ collaborateSessionKey, collaborateAction: action ?? "review" }),
     }),
     {
       name: UI_STORAGE_KEY,
