@@ -46,8 +46,8 @@ export function TrustAnswerField({
       />
       <span className="space-y-1">
         <span className="block text-[12.5px] font-medium text-text">{TRUST_ANSWER_LABEL}</span>
-        <span className="block text-[11.5px] text-dim leading-relaxed">{TRUST_ANSWER_HELP}</span>
-        <span className="block text-[11.5px] text-faint leading-relaxed">{importing ? TRUST_ANSWER_LATER_IMPORT : TRUST_ANSWER_LATER}</span>
+        <span className="block text-[12px] text-dim leading-relaxed">{TRUST_ANSWER_HELP}</span>
+        <span className="block text-[12px] text-faint leading-relaxed">{importing ? TRUST_ANSWER_LATER_IMPORT : TRUST_ANSWER_LATER}</span>
       </span>
     </label>
   );
@@ -75,7 +75,7 @@ export function ProjectTrustNotice({
       <ShieldCheck size={16} className="hidden sm:block shrink-0 text-warning" />
       <div className="min-w-0 flex-1 space-y-0.5 text-left">
         <div className="text-[12.5px] font-medium text-text">{carried ? TRUST_CARRIED_TITLE : TRUST_NOTICE_TITLE}</div>
-        <div className="text-[11.5px] text-dim leading-relaxed">{carried ? TRUST_CARRIED_BODY : TRUST_NOTICE_BODY}</div>
+        <div className="text-[12px] text-dim leading-relaxed">{carried ? TRUST_CARRIED_BODY : TRUST_NOTICE_BODY}</div>
       </div>
       <Button
         size="sm"

@@ -164,6 +164,35 @@ func TestSupervisorReportLosesItsPaths(t *testing.T) {
 	}
 }
 
+// The supervisor writes a stable code next to each English sentence so the
+// screen can show the reason in Korean. Only a code of the supervisor's own
+// shape and only for the two roles gets through; a record an older supervisor
+// wrote has none.
+func TestSupervisorReportCarriesItsCodes(t *testing.T) {
+	root := t.TempDir()
+	write := func(report string) obj {
+		if err := os.WriteFile(filepath.Join(root, "supervisor.json"), []byte(report), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return supervisorReport(root)
+	}
+	out := write(`{"updated": 1, "roles": {"daemon": "running", "gateway": "waiting for the Daemon"},
+		"roleCodes": {"daemon": "running", "gateway": "waiting-for-daemon", "other": "x", "bad": "../etc"},
+		"standingBy": "another command is running", "standingByCode": "another-command"}`)
+	codes, _ := out["roleCodes"].(obj)
+	if codes["daemon"] != "running" || codes["gateway"] != "waiting-for-daemon" || len(codes) != 2 || out["standingByCode"] != "another-command" {
+		t.Fatalf("%v", out)
+	}
+	out = write(`{"updated": 1, "roles": {"daemon": "running"}, "roleCodes": {"daemon": "Not A Code"}, "standingByCode": "x y"}`)
+	if codes, _ := out["roleCodes"].(obj); len(codes) != 0 || out["standingByCode"] != nil {
+		t.Fatalf("a malformed code got through: %v", out)
+	}
+	out = write(`{"updated": 1, "roles": {"daemon": "running"}}`)
+	if _, ok := out["roleCodes"]; ok {
+		t.Fatalf("an older record gained codes: %v", out)
+	}
+}
+
 // The role log is set aside only while standard output and standard error
 // are that file, as the launcher starts a role.
 func TestRoleLogIsSetAsideWhileTheRoleRuns(t *testing.T) {

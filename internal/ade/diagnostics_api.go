@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -213,6 +214,9 @@ func readCrashRecord(path, role string) (crashSummary, bool) {
 	return record, true
 }
 
+// supervisorCode is the shape of a reason code the supervisor writes.
+var supervisorCode = regexp.MustCompile(`^[a-z][a-z-]{0,39}$`)
+
 // supervisorReport is what the supervisor last wrote, without the paths
 // its notes may name.
 func supervisorReport(root string) obj {
@@ -223,7 +227,9 @@ func supervisorReport(root string) obj {
 	var report struct {
 		Updated       float64           `json:"updated"`
 		Roles         map[string]string `json:"roles"`
+		RoleCodes     map[string]string `json:"roleCodes"`
 		StandingBy    string            `json:"standingBy"`
+		StandingCode  string            `json:"standingByCode"`
 		DaemonAnswers *bool             `json:"daemonAnswers"`
 	}
 	if json.Unmarshal(raw, &report) != nil {
@@ -237,8 +243,23 @@ func supervisorReport(root string) obj {
 		}
 	}
 	out["roles"] = roles
+	// The codes are the supervisor's own tokens; the screen turns them into
+	// words. Anything of another shape is dropped, and a record that has none
+	// (an older supervisor wrote it) stays without.
+	if report.RoleCodes != nil {
+		codes := obj{}
+		for role, code := range report.RoleCodes {
+			if (role == "daemon" || role == "gateway") && supervisorCode.MatchString(code) {
+				codes[role] = code
+			}
+		}
+		out["roleCodes"] = codes
+	}
 	if report.StandingBy != "" {
 		out["standingBy"] = scrubPaths(report.StandingBy, root)
+		if supervisorCode.MatchString(report.StandingCode) {
+			out["standingByCode"] = report.StandingCode
+		}
 	}
 	if report.DaemonAnswers != nil {
 		out["daemonAnswers"] = *report.DaemonAnswers

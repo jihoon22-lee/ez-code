@@ -262,14 +262,24 @@ run_stack() (
       # The built bundle against a long conversation served by the spec
       # itself: what a streamed batch of text costs.
       EZ_CODE_TEST_RENDER=1 EZ_CODE_WEB_DIST="$suite/build/web" pnpm -C web exec playwright test stream-render.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/render"
+      # Phone layout, touch areas, focus and notifications of the same bundle.
+      EZ_CODE_TEST_MOBILE=1 EZ_CODE_WEB_DIST="$suite/build/web" pnpm -C web exec playwright test mobile-a11y.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/mobile"
       if [[ ${EZ_SKIP_WEBKIT:-0} == 1 ]]; then
         echo "WebKit was left out of this run (EZ_SKIP_WEBKIT=1). CI runs it." >&2
       else
+        EZ_CODE_TEST_MOBILE=1 EZ_CODE_WEB_DIST="$suite/build/web" EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test mobile-a11y.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/mobile-webkit"
         EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test input-preservation-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit"
+        EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit-rendering"
       fi
       ;;
     shell)
-      EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts shell-panes-live.pw.ts editor-live.pw.ts terminal-lifecycle-live.pw.ts terminal-scrollback-live.pw.ts context-menus-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts shell-panes-live.pw.ts editor-live.pw.ts terminal-lifecycle-live.pw.ts terminal-scrollback-live.pw.ts context-menus-live.pw.ts browser-faults-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      # The terminal and what a broken or blocked browser meets, on Safari's engine too.
+      if [[ ${EZ_SKIP_WEBKIT:-0} == 1 ]]; then
+        echo "WebKit was left out of this run (EZ_SKIP_WEBKIT=1). CI runs it." >&2
+      else
+        EZ_CODE_TEST_SHELL=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test terminal-lifecycle-live.pw.ts browser-faults-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit"
+      fi
       ;;
     history)
       python3 scripts/history-test.py
@@ -308,6 +318,14 @@ run_stack() (
       python3 scripts/fault-injection-test.py
       native_events faults
       EZ_CODE_TEST_DIAGNOSTICS=1 pnpm -C web exec playwright test diagnostics-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      # The registry's two bad states, made for real and seen on the screen:
+      # writes refused, then a damaged file, then the file put back.
+      python3 scripts/store-fault-test.py refused
+      EZ_CODE_TEST_STORE_FAULTS=refused pnpm -C web exec playwright test store-faults-live.pw.ts --grep @refused --output "$EZ_CODE_INSTANCE_ROOT/playwright/store-refused"
+      python3 scripts/store-fault-test.py damage
+      EZ_CODE_TEST_STORE_FAULTS=damaged pnpm -C web exec playwright test store-faults-live.pw.ts --grep @damaged --output "$EZ_CODE_INSTANCE_ROOT/playwright/store-damaged"
+      python3 scripts/store-fault-test.py restore
+      EZ_CODE_TEST_STORE_FAULTS=restored pnpm -C web exec playwright test store-faults-live.pw.ts --grep @restored --output "$EZ_CODE_INSTANCE_ROOT/playwright/store-restored"
       ;;
     *)
       echo "The suite '$test' has no checks of its own" >&2

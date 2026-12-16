@@ -37,7 +37,7 @@ export function PairingGate() {
           <EzMark size={30} />
           <div>
             <div className="font-mono font-bold text-[15px] text-text leading-tight">ez-code</div>
-            <div className="text-[11.5px] text-dim">다중 프로젝트 AI 코딩 콕핏</div>
+            <div className="text-[12px] text-dim">다중 프로젝트 AI 코딩 콕핏</div>
           </div>
         </div>
 

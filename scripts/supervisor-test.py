@@ -111,6 +111,7 @@ with instance() as (root, roles, watch):
     quiet(watch.round)
     assert roles.started == ["daemon"], roles.started
     assert "not started" in watch.notes["gateway"], watch.notes
+    assert watch.notes["gateway"].code == "not-started-by-operator" and watch.notes["daemon"].code == "restarted", watch.notes
 
 # A role that never became ready is ended by the launcher. The record it
 # leaves on its way out is not an operator's stop: the supervisor tries again.
@@ -270,6 +271,7 @@ with instance() as (root, roles, watch):
     with patch.dict(scope, supervised_release=unreadable):
         assert quiet(watch.round) is None
     assert roles.started == [] and "could not be read" in watch.notes["daemon"], watch.notes
+    assert watch.notes["daemon"].code == "release-unreadable", watch.notes["daemon"]
     (root / scope["INTENT"]).write_text("[]")
     assert "recorded" in quiet(watch.round)
     (root / scope["INTENT"]).write_text("{")
@@ -282,6 +284,10 @@ with instance() as (root, roles, watch):
         quiet(scope["supervise"], 0, 2)
     report = json.loads((root / scope["SUPERVISOR"]).read_text())
     assert "could not look" in report["standingBy"] and "KeyError" in report["standingBy"], report
+    # The screens show the reason in their own language from a code the
+    # supervisor writes next to the English sentence.
+    assert report["standingByCode"] == "could-not-look", report
+    assert report["roleCodes"] == {}, report
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, signal.SIG_DFL)
     release._ending = False
@@ -338,6 +344,7 @@ with instance() as (root, roles, watch):
         quiet(scope["supervise"], 0, 1)
     report = json.loads((root / scope["SUPERVISOR"]).read_text())
     assert report["daemonAnswers"] is False and roles.started == ["daemon", "gateway"], report
+    assert report["roleCodes"] == {"daemon": "running", "gateway": "running"} and "standingByCode" not in report, report
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, signal.SIG_DFL)
     release._ending = False

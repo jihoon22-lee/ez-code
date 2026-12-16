@@ -100,7 +100,7 @@ export function StoreSectionView({
               <div className="mt-2 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-2 text-[12px] text-warning">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                   <span className="font-medium">마지막으로 거부된 기록: {writeRefusedLabel(refused.kind)}</span>
-                  <When at={refused.at} now={now} className="text-[11.5px]" />
+                  <When at={refused.at} now={now} className="text-[12px]" />
                 </div>
                 <p className="mt-1 break-words">{STORE_REFUSED_ADVICE}</p>
               </div>
@@ -123,7 +123,7 @@ export function StoreSectionView({
                       <div className="text-text">
                         <When at={b.at} now={now} /> <span className="text-faint">· {formatBytes(b.size)}</span>
                       </div>
-                      <div className="font-mono text-[11px] text-faint break-all">{b.name}</div>
+                      <div className="font-mono text-[12px] text-faint break-all">{b.name}</div>
                     </div>
                     <a
                       href={storeBackupURL(b.name)}
@@ -140,7 +140,7 @@ export function StoreSectionView({
                 ))}
               </ul>
             )}
-            <p className="mt-2 text-[11.5px] text-faint break-words">
+            <p className="mt-2 text-[12px] text-faint break-words">
               최근 {store.backupKeep ?? 3}개를 보관하고 더 오래된 백업은 지웁니다. 위치: <code className="whitespace-nowrap font-mono">&lt;인스턴스 루트&gt;/store-backups</code>
             </p>
           </div>

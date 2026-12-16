@@ -18,7 +18,7 @@ export function StreamIndicator() {
     <span
       title={label.title}
       data-stream-status={status}
-      className="inline-flex items-center gap-1.5 px-1.5 h-6 rounded-full text-[11px] text-faint"
+      className="inline-flex items-center gap-1.5 px-1.5 h-6 rounded-full text-[12px] text-faint"
     >
       <span
         className={cn(

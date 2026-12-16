@@ -725,16 +725,16 @@ export function Composer({
       {/* Queued follow-up messages */}
       {(queue.length > 0 || unsettled.length > 0) && (
         <div className="mb-2 rounded-lg bg-panel border border-border p-2 space-y-1" aria-label="대기 중인 후속 요청">
-          <div className="text-[11px] font-semibold text-dim flex items-center gap-1.5">
+          <div className="text-[12px] font-semibold text-dim flex items-center gap-1.5">
             <ListPlus size={12} className="text-accent" /> 대기 중인 후속 요청 ({queue.length + unsettled.length})
           </div>
           {unsettled.map((add) => (
             <div key={add.id} data-queue-phase="unsettled" className="rounded px-2 py-1 text-[12px] bg-warning/8 border border-warning/30">
               <div className="flex items-center gap-1.5">
-                <span className="shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium bg-warning/15 text-warning">확인 중</span>
+                <span className="shrink-0 rounded px-1.5 py-px text-[12px] font-medium bg-warning/15 text-warning">확인 중</span>
                 <span className="flex-1 truncate text-text" title={add.text}>{add.text}</span>
               </div>
-              <div className="mt-0.5 pl-0.5 text-[11px] text-dim">
+              <div className="mt-0.5 pl-0.5 text-[12px] text-dim">
                 대기열에 들어갔는지 아직 확인하지 못했습니다. 다시 보내지 말고 확인을 기다리세요.
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -769,7 +769,7 @@ export function Composer({
                 <div className="flex items-center gap-1.5">
                   <span
                     className={cn(
-                      "shrink-0 rounded px-1.5 py-px text-[10.5px] font-medium",
+                      "shrink-0 rounded px-1.5 py-px text-[12px] font-medium",
                       view.phase === "stopped"
                         ? "bg-warning/15 text-warning"
                         : view.phase === "sending"
@@ -822,7 +822,7 @@ export function Composer({
                     </button>
                   )}
                 </div>
-                {view.reason && <div className="mt-0.5 pl-0.5 text-[11px] text-dim">{view.reason}</div>}
+                {view.reason && <div className="mt-0.5 pl-0.5 text-[12px] text-dim">{view.reason}</div>}
                 {view.phase === "stopped" && (
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     {view.canResume && (
@@ -887,7 +887,7 @@ export function Composer({
                 <span className="font-mono text-text truncate">
                   {item.kind === "command" ? `/${item.value}` : `@${item.value}`}
                 </span>
-                <span className="text-[11px] text-faint truncate max-w-[180px]">{item.desc}</span>
+                <span className="text-[12px] text-faint truncate max-w-[180px]">{item.desc}</span>
               </button>
             ))}
           </div>
@@ -899,7 +899,7 @@ export function Composer({
             {references.map((r) => (
               <span
                 key={`${r.kind}:${r.workspace ?? ""}:${r.value}`}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent/12 border border-accent/30 text-[11.5px] font-mono text-accent max-w-full"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent/12 border border-accent/30 text-[12px] font-mono text-accent max-w-full"
               >
                 <span className="truncate">{r.label ?? `@${r.value}`}</span>
                 <button
@@ -915,7 +915,7 @@ export function Composer({
             {attachments.map((att) => (
               <div
                 key={att.id}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-panel2 border border-border text-[11.5px] text-text"
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-panel2 border border-border text-[12px] text-text"
               >
                 {att.previewUrl ? (
                   <img src={att.previewUrl} alt={att.name} className="h-6 w-6 rounded object-cover" />
@@ -937,7 +937,7 @@ export function Composer({
 
         {/* Running-State Mode Toggle (Queue vs Steer) */}
         {running && (
-          <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[11.5px]">
+          <div className="flex items-center justify-between gap-2 px-3 pt-2 text-[12px]">
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -1086,7 +1086,7 @@ export function Composer({
                   <button
                     type="button"
                     disabled={running || offline}
-                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[11.5px] font-mono text-text max-w-[200px] truncate cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[12px] font-mono text-text max-w-[200px] truncate cursor-pointer disabled:opacity-50"
                   >
                     <Cpu size={12} className="text-accent shrink-0" />
                     <span className="truncate">{session.model || provider.defaultModel || "모델"}</span>
@@ -1107,7 +1107,7 @@ export function Composer({
                   <button
                     type="button"
                     disabled={running || offline || session.readOnlyReview}
-                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[11.5px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[12px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
                   >
                     <Sparkles size={11} className="text-violet shrink-0" />
                     <span>{session.agent || provider.agents[0]}</span>
@@ -1128,7 +1128,7 @@ export function Composer({
                   <button
                     type="button"
                     disabled={running || offline}
-                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[11.5px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-panel2/70 hover:bg-panel3 border border-border text-[12px] text-dim hover:text-text cursor-pointer disabled:opacity-50"
                   >
                     <span>추론: {session.variant || "기본"}</span>
                   </button>
@@ -1144,7 +1144,7 @@ export function Composer({
             )}
 
             {dragging && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-accent">
+              <span className="inline-flex items-center gap-1 text-[12px] text-accent">
                 <ImageIcon size={12} /> 여기에 놓아 첨부
               </span>
             )}

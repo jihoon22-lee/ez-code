@@ -45,3 +45,53 @@ export function useOverlayFocus(open: boolean, overlay: RefObject<HTMLElement | 
     };
   }, [open, overlay]);
 }
+
+const TABBABLE =
+  'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable=""], [contenteditable="true"]';
+
+/**
+ * Where a Tab or Shift+Tab goes when the overlay keeps focus inside: the
+ * element to focus instead of the browser's own next stop, or null to let the
+ * browser move on. `items` are the overlay's tab stops in order; `active` is
+ * what has focus now; `overlay` is the dialog element, which takes focus when
+ * it opens.
+ */
+export function tabWrapTarget<T>(items: readonly T[], active: unknown, shift: boolean, overlay: T): T | null {
+  if (items.length === 0) return overlay;
+  const first = items[0];
+  const last = items[items.length - 1];
+  // On the overlay itself the browser's own order is right going forward and
+  // would leave the overlay going back.
+  if (active === overlay) return shift ? last : null;
+  if (shift && active === first) return last;
+  if (!shift && active === last) return first;
+  return null;
+}
+
+/** The overlay's tab stops that can take focus now. */
+function tabStops(overlay: HTMLElement): HTMLElement[] {
+  return Array.from(overlay.querySelectorAll<HTMLElement>(TABBABLE)).filter(
+    (node) =>
+      node.tabIndex >= 0 &&
+      !(node as HTMLButtonElement).disabled &&
+      !node.closest("[inert], [hidden]") &&
+      node.getClientRects().length > 0 &&
+      getComputedStyle(node).visibility !== "hidden",
+  );
+}
+
+/**
+ * Keeps Tab and Shift+Tab inside an open drawer or sheet. A keydown from a
+ * menu or dialog that opened from the overlay (rendered elsewhere in the
+ * page) is theirs: they keep focus in themselves. Returns whether it moved focus.
+ */
+export function keepTabInside(e: { key: string; shiftKey: boolean; defaultPrevented: boolean; isComposing?: boolean; target: unknown; preventDefault(): void }, overlay: HTMLElement): boolean {
+  if (e.key !== "Tab" || e.defaultPrevented || e.isComposing) return false;
+  const target = e.target as Node | null;
+  if (!target || !overlay.contains(target)) return false;
+  const next = tabWrapTarget(tabStops(overlay), target, e.shiftKey, overlay);
+  if (!next) return false;
+  e.preventDefault();
+  next.focus({ preventScroll: true });
+  return true;
+}

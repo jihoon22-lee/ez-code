@@ -587,3 +587,77 @@ describe("storage that refuses writes", () => {
     useUI.getState().toggleLeftSidebar();
   });
 });
+
+// AGENTS.md: the screen selection and the filters the user set on a list are
+// kept apart. Changing one does not change the other, and a reload brings the
+// selection back whatever filter hides it.
+describe("the screen selection and the list filters", () => {
+  const UI_KEY = "ez-code-ui-v5";
+  const storedUI = () => JSON.parse(storage.getItem(UI_KEY) ?? "{}").state;
+  const FILTERS = { sidebarQuery: "needle", sidebarFilter: "archived" } as const;
+  const filters = () => ({ sidebarQuery: useUI.getState().sidebarQuery, sidebarFilter: useUI.getState().sidebarFilter });
+  const selection = () => {
+    const s = useUI.getState();
+    return { mainView: s.mainView, layout: s.layout, draftProjectId: s.draftProjectId, draftWorkspaceId: s.draftWorkspaceId, collection: s.collection };
+  };
+
+  beforeEach(() => {
+    seed([session("a~1"), session("a~2")], ["a"]);
+    useUI.setState({ layout: openTab(EMPTY_LAYOUT, "a~1"), mainView: "session", draftProjectId: "", draftWorkspaceId: "", collection: "running", ...FILTERS });
+  });
+
+  it("keeps the filters through every change of the screen", () => {
+    // "사이드바에서 보기" asks whether the drawer exists (below the desktop width).
+    (window as unknown as { matchMedia: () => { matches: boolean } }).matchMedia = () => ({ matches: true });
+    const ui = useUI.getState();
+    const changes: [string, () => void][] = [
+      ["전체 프로젝트", () => ui.openOverview()],
+      ["모아 보기", () => ui.openCollection("attention")],
+      ["새 세션", () => ui.openDraftSession("p1", "w1")],
+      ["세션", () => ui.openSession("a~2")],
+      ["대화로 돌아가기", () => ui.showConversation()],
+      ["Provider", () => ui.openProviders()],
+      ["사용량", () => ui.openUsage()],
+      ["진단", () => ui.openDiagnostics()],
+      ["탭 닫기", () => ui.closeTab("a~2")],
+      ["사이드바에서 보기", () => ui.revealInSidebar("a~1")],
+    ];
+    for (const [name, change] of changes) {
+      change();
+      expect(filters(), name).toEqual(FILTERS);
+    }
+  });
+
+  it("keeps the selection through every change of a filter", () => {
+    useUI.getState().openSession("a~2");
+    const before = selection();
+    useUI.getState().setSidebarQuery("nothing matches this");
+    useUI.getState().setSidebarFilter("all");
+    useUI.getState().setSidebarQuery("");
+    expect(selection()).toEqual(before);
+    useUI.getState().openDraftSession("p1", "w1");
+    const draft = selection();
+    useUI.getState().setSidebarFilter("archived");
+    useUI.getState().setSidebarQuery("x");
+    expect(selection()).toEqual(draft);
+  });
+
+  it("stores the selection, never the filters, and a reload brings the selection back under any filter", async () => {
+    useUI.getState().openSession("a~2");
+    useUI.getState().setSidebarQuery("hides every row");
+    useUI.getState().setSidebarFilter("archived");
+    const stored = storedUI();
+    expect(stored.mainView).toBe("session");
+    expect(JSON.stringify(stored.layout)).toContain("a~2");
+    expect(stored).not.toHaveProperty("sidebarQuery");
+    expect(stored).not.toHaveProperty("sidebarFilter");
+    // The page is read again: the selection is what storage holds, the filters are the user's current ones.
+    const chosen = selection();
+    const onDisk = storage.getItem(UI_KEY)!;
+    useUI.setState({ mainView: "overview", layout: EMPTY_LAYOUT });
+    storage.put(UI_KEY, onDisk);
+    await useUI.persist.rehydrate();
+    expect(selection()).toEqual(chosen);
+    expect(filters()).toEqual({ sidebarQuery: "hides every row", sidebarFilter: "archived" });
+  });
+});

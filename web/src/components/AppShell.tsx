@@ -27,7 +27,7 @@ import { CompactionConfirm } from "./SessionActivity";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useIsDesktop } from "../ui/use-is-desktop";
-import { closesOverlay, useOverlayFocus } from "../ui/overlay";
+import { closesOverlay, keepTabInside, useOverlayFocus } from "../ui/overlay";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
@@ -356,8 +356,9 @@ export function AppShell() {
 
   return (
     <div className="flex flex-col h-dvh w-screen overflow-hidden bg-bg text-text">
-      {/* Slim Paseo Top Header (40px) */}
-      <header className="h-10 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
+      {/* Slim Paseo Top Header (40px). On a phone it is 44px: the 44px touch areas of its icon buttons fill it
+          and do not reach into the tab row below. */}
+      <header className="h-10 max-md:h-[44px] pointer-coarse:h-[44px] px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {isDesktop && (
             <IconButton
@@ -389,7 +390,7 @@ export function AppShell() {
           {reducedMotion && (
             <span
               title="CPU 절약 모드 활성화됨 (애니메이션·블러 꺼짐)"
-              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[11px] text-accent"
+              className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-full bg-panel2 border border-border text-[12px] text-accent"
             >
               <Cpu size={11} /> CPU 절약
             </span>
@@ -407,8 +408,8 @@ export function AppShell() {
           <Kbd>{shortcutLabel("K")}</Kbd>
         </button>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right Controls: far enough apart on a phone that the 44px touch areas of the icon buttons do not overlap */}
+        <div className="flex items-center gap-1 max-md:gap-3 pointer-coarse:gap-3 shrink-0">
           {!isDesktop && (
             <IconButton
               aria-label="검색"
@@ -599,6 +600,8 @@ export function AppShell() {
                   if (closesOverlay({ key: e.key, defaultPrevented: e.nativeEvent.defaultPrevented, isComposing: e.nativeEvent.isComposing, target: e.target })) {
                     e.preventDefault();
                     setMobileNavOpen(false);
+                  } else {
+                    keepTabInside(e, e.currentTarget);
                   }
                 }}
                 className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col outline-none"
@@ -632,6 +635,8 @@ export function AppShell() {
                 if (closesOverlay({ key: e.key, defaultPrevented: e.nativeEvent.defaultPrevented, isComposing: e.nativeEvent.isComposing, target: e.target })) {
                   e.preventDefault();
                   setMobileToolsOpen(false);
+                } else {
+                  keepTabInside(e, e.currentTarget);
                 }
               }}
               className={cn("fixed inset-0 z-40 bg-panel flex flex-col outline-none", !mobileToolsOpen && "hidden")}
@@ -720,12 +725,12 @@ function MobileNavTab({
       <span className="relative">
         {icon}
         {badge !== undefined && badge > 0 && (
-          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-[10px] font-mono tabular-nums font-bold inline-flex items-center justify-center">
+          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-status-input text-accent-fg text-[12px] font-mono tabular-nums font-bold inline-flex items-center justify-center">
             {badge}
           </span>
         )}
       </span>
-      <span className="text-[10.5px] font-medium leading-none">{label}</span>
+      <span className="text-[12px] font-medium leading-none">{label}</span>
     </button>
   );
 }

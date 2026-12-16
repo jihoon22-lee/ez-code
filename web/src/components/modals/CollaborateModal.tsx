@@ -204,7 +204,7 @@ export function CollaborateModal() {
                 <span className={action === a.id ? "text-accent" : "text-faint"}>{a.icon}</span>
                 <span>{a.label}</span>
               </div>
-              <div className="text-[11px] text-dim">{a.desc}</div>
+              <div className="text-[12px] text-dim">{a.desc}</div>
             </button>
           ))}
         </div>
