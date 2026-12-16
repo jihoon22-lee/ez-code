@@ -27,7 +27,7 @@ import { CompactionConfirm } from "./SessionActivity";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useToolsWorkspace } from "../store/use-tools-workspace";
 import { useIsDesktop } from "../ui/use-is-desktop";
-import { closesOverlay, useOverlayFocus } from "../ui/overlay";
+import { closesOverlay, keepTabInside, useOverlayFocus } from "../ui/overlay";
 import { DashboardView } from "./DashboardView";
 import { DraftSessionPane } from "./DraftSessionPane";
 import { LeftSidebar } from "./LeftSidebar";
@@ -599,6 +599,8 @@ export function AppShell() {
                   if (closesOverlay({ key: e.key, defaultPrevented: e.nativeEvent.defaultPrevented, isComposing: e.nativeEvent.isComposing, target: e.target })) {
                     e.preventDefault();
                     setMobileNavOpen(false);
+                  } else {
+                    keepTabInside(e, e.currentTarget);
                   }
                 }}
                 className="relative z-10 w-[84vw] max-w-[320px] h-full bg-panel border-r border-border2 shadow-2xl flex flex-col outline-none"
@@ -632,6 +634,8 @@ export function AppShell() {
                 if (closesOverlay({ key: e.key, defaultPrevented: e.nativeEvent.defaultPrevented, isComposing: e.nativeEvent.isComposing, target: e.target })) {
                   e.preventDefault();
                   setMobileToolsOpen(false);
+                } else {
+                  keepTabInside(e, e.currentTarget);
                 }
               }}
               className={cn("fixed inset-0 z-40 bg-panel flex flex-col outline-none", !mobileToolsOpen && "hidden")}
