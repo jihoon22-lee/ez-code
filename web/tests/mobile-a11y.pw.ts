@@ -257,3 +257,33 @@ for (const [name, size] of [["휴대폰", PHONE], ["데스크톱", DESKTOP]] as 
   });
 }
 
+async function failedSend(page: Page) {
+  await page.locator("textarea").first().fill("hello");
+  await page.keyboard.press("Enter");
+  const host = page.locator("[data-toast-host]");
+  await expect(host.getByText("전송 실패")).toBeVisible();
+  return host;
+}
+
+test("알림의 닫기 버튼은 44×44 터치 영역을 가진다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
+  await open(page);
+  const host = await failedSend(page);
+  const close = host.getByRole("button", { name: "알림 닫기" });
+  const box = (await close.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  // Every corner of a 44×44 area around the button's centre lands on the button.
+  const missed: string[] = [];
+  for (const [dx, dy] of [[-21, -21], [21, -21], [-21, 21], [21, 21], [0, 0]]) {
+    const hit = await page.evaluate(([x, y]) => {
+      const el = document.elementFromPoint(x, y);
+      return el?.closest("button")?.getAttribute("aria-label") ?? el?.tagName ?? "none";
+    }, [cx + dx, cy + dy]);
+    if (hit !== "알림 닫기") missed.push(`${dx},${dy} -> ${hit}`);
+  }
+  expect(missed, "points of the 44×44 area that reach something else").toEqual([]);
+  await close.click();
+  await expect(host.getByText("전송 실패")).toBeHidden();
+});
+

@@ -55,7 +55,7 @@ export function ToastHost() {
             type="button"
             aria-label="알림 닫기"
             onClick={() => dismiss(t.id)}
-            className="text-dim hover:text-text cursor-pointer p-0.5"
+            className="touch-hit text-dim hover:text-text cursor-pointer p-0.5"
           >
             <X size={13} />
           </button>
