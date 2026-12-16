@@ -132,7 +132,8 @@ function relative(path: string, dir?: string) {
   return path;
 }
 
-function statusLabel(part: ConversationPart) {
+function statusLabel(part: ConversationPart, stopped = false) {
+  if (stopped) return INTERRUPTED.label;
   if (part.status === "error" || part.status === "failed" || part.error) return "오류";
   if (part.status === "running" || part.status === "pending") return "실행 중";
   return "완료";
@@ -215,10 +216,10 @@ const KIND_LABELS: Record<string, string> = {
   compaction: "대화 압축",
 };
 
-function stepBlock(part: ConversationPart, dir?: string): string {
+function stepBlock(part: ConversationPart, dir?: string, stopped = false): string {
   const lines: string[] = [];
   if (part.kind === "tool") {
-    const head = [`**도구** ${inlineCode(part.name || "tool")}`, statusLabel(part)];
+    const head = [`**도구** ${inlineCode(part.name || "tool")}`, statusLabel(part, stopped)];
     const time = duration(part.durationMs);
     if (time) head.push(time);
     lines.push(head.join(" · "));
@@ -230,8 +231,8 @@ function stepBlock(part: ConversationPart, dir?: string): string {
     const label = KIND_LABELS[part.kind] ?? part.kind;
     lines.push(part.name ? `**${label}** ${inlineCode(relative(part.name, dir))}` : `**${label}**`);
   }
-  if (part.error) lines.push(`오류: ${clip(firstLine(part.error), 300)}`);
-  const body = part.diff || part.output || (part.kind === "tool" || part.kind === "shell" ? "" : part.detail) || "";
+  if (part.error && !stopped) lines.push(`오류: ${clip(firstLine(part.error), 300)}`);
+  const body = part.diff || (stopped ? stoppedCallOutput(part) : part.output) || (part.kind === "tool" || part.kind === "shell" ? "" : part.detail) || "";
   if (trimSpace(body)) {
     const [excerpt, omitted, cut] = trimOutput(body);
     lines.push("", fenced(excerpt, part.diff ? "diff" : ""));
@@ -286,10 +287,78 @@ export const CUT_RUN = {
   step: "끝나지 않음",
 } as const;
 
-/** Whether a part reads as a failure in the transcript. A stopped reply does not. */
+/** Whether a part reads as a failure in the transcript. A stopped reply does not, nor its stopped call (stoppedCall). */
 export function partFailed(part: ConversationPart): boolean {
   if (isInterruptPart(part)) return false;
   return part.kind === "error" || part.status === "error" || part.status === "failed" || Boolean(part.error);
+}
+
+/** How the call that ran when its reply ended is shown: 중단됨, or 끝나지 않음 in a cut run. */
+export type StoppedCallKind = "stopped" | "cut";
+
+/**
+ * The tool call that was running when its reply was stopped: every pinned
+ * version closes that call itself as an error and writes the interrupt part
+ * after it, in the same message, both when the user pressed 중단 and when the
+ * run ended with its Provider process. It is the message's last tool call, in
+ * an error state, with nothing after it but the interrupt part. A failed call with any text, reasoning or
+ * tool part after it had ended before the stop and stays a failure, as does
+ * every failure in a reply that was neither stopped nor cut. Two calls that
+ * ran side by side cannot be told apart: only the last one reads as stopped.
+ * The Daemon's export follows the same rule (exportStoppedCall).
+ */
+export function stoppedCall(message: Message): ConversationPart | undefined {
+  const parts = message.parts ?? [];
+  if (!parts.some(isInterruptPart)) return undefined;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    if (isInterruptPart(part)) continue;
+    return part.kind === "tool" && partFailed(part) ? part : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The stopped calls of a turn by their id in `turn.parts` (see
+ * groupMessagesIntoTurns). In the answer of a run that ended with its
+ * Provider process (`cut`), the call of the last message, where the run
+ * ended, did not finish: it reads like a call Native left open.
+ */
+export function stoppedCalls(turn: GroupedTurn, cut: boolean): Map<string, StoppedCallKind> {
+  const found = new Map<string, StoppedCallKind>();
+  if (turn.kind !== "assistant") return found;
+  turn.messages.forEach((message, i) => {
+    if (message.role !== "assistant") return;
+    const call = stoppedCall(message);
+    if (call) found.set(`${message.id}:${call.id}`, cut && i === turn.messages.length - 1 ? "cut" : "stopped");
+  });
+  return found;
+}
+
+// Native's own words when it closes the call that was running at the stop,
+// matched whole, line by line: 2.2.5 (and every version for a call other than
+// a shell command) "Tool execution interrupted"; the shell of 2.4.3 and 2.5.1
+// ends what the command printed with the file it kept the output in (a path
+// under the instance root) and the stop. The Daemon's export drops the same
+// lines (exportStopClosing).
+const STOP_CLOSING = [
+  /^Tool execution interrupted$/,
+  /^\[no output; output file: .*\]$/,
+  /^\[full output saved to .*\]$/,
+  /^Command interrupted by the user \(shell ID: [^)]*\)\.$/,
+];
+
+/**
+ * What a stopped call printed before the stop: its output, or else the text
+ * Native folded into the closing error without Native's own closing lines.
+ */
+export function stoppedCallOutput(part: ConversationPart): string {
+  if (part.output) return part.output;
+  return normalizeLines(part.error ?? "")
+    .split("\n")
+    .filter((line) => !STOP_CLOSING.some((re) => re.test(line.trim())))
+    .join("\n")
+    .replace(/^\n+|\s+$/g, "");
 }
 
 function errorBlock(part: ConversationPart) {
@@ -311,6 +380,7 @@ export function messageBlocks(message: Message, opts: FormatOptions = {}): strin
     if (slice) blocks.push(balanceMarkdown(slice));
   };
   const parts = message.parts ?? [];
+  const stopped = stoppedCall(message);
   let consumed = 0;
   for (const part of parts) {
     if (part.kind === "text") {
@@ -321,7 +391,7 @@ export function messageBlocks(message: Message, opts: FormatOptions = {}): strin
     } else if (part.kind === "error") {
       blocks.push(errorBlock(part));
     } else if (opts.tools && part.kind !== "reasoning" && part.kind !== "retry" && message.role !== "user") {
-      blocks.push(stepBlock(part, opts.workspaceDir));
+      blocks.push(stepBlock(part, opts.workspaceDir, part === stopped));
     } else if ((part.kind === "subtask" || part.kind === "file") && message.role === "assistant") {
       blocks.push(summaryLine(part, opts.workspaceDir));
     }

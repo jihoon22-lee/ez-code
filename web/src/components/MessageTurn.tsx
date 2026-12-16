@@ -21,7 +21,16 @@ import {
 } from "lucide-react";
 import { copyTurn, writeClipboard, type CopyFormat } from "../lib/conversation-actions";
 import { buildTurnMenu } from "../lib/menus/conversation-menus";
-import { CUT_RUN, INTERRUPTED, isInterruptPart, partFailed, type SurfaceSummary } from "../lib/conversation-format";
+import {
+  CUT_RUN,
+  INTERRUPTED,
+  isInterruptPart,
+  partFailed,
+  stoppedCallOutput,
+  stoppedCalls,
+  type StoppedCallKind,
+  type SurfaceSummary,
+} from "../lib/conversation-format";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
@@ -468,6 +477,8 @@ export const MessageTurn = memo(function MessageTurn({
       return { stepNodes: [] as React.ReactNode[], bodyNodes: [] as React.ReactNode[], stepCount: 0, readCount: 0, cmdCount: 0, editCount: 0, hasError: false };
     }
     const parts = turn.parts;
+    // The call that ran when the reply was stopped or cut reads so, not as a failure.
+    const stopped = stoppedCalls(turn, Boolean(cutShort));
     // `aside` items (a failure card, the stop line) are never the closing prose.
     const allItems: { isStep: boolean; aside?: boolean; node: React.ReactNode }[] = [];
     const attachedCalls = new Set<string>();
@@ -535,7 +546,8 @@ export const MessageTurn = memo(function MessageTurn({
         const lower = (part.name ?? "").toLowerCase();
         if (SHELL_TOOLS.has(lower) || part.kind === "shell") cmdCount++;
         else if (EDIT_TOOLS.has(lower) || part.kind === "patch") editCount++;
-        const isErr = partFailed(part);
+        const stop = stopped.get(part.id);
+        const isErr = !stop && partFailed(part);
         if (isErr) hasError = true;
         allItems.push({
           isStep: !isErr,
@@ -544,6 +556,7 @@ export const MessageTurn = memo(function MessageTurn({
             <ToolOperationCard
               key={`op:${part.kind}:${part.id}`}
               part={part}
+              stopped={stop}
               workspaceId={workspaceId}
               workspaceDir={workspaceDir}
               onJump={jumpToFile}
@@ -651,7 +664,7 @@ export const MessageTurn = memo(function MessageTurn({
       editCount,
       hasError,
     };
-  }, [turn, workspaceId, workspaceDir, surfaces, panels, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming, background]);
+  }, [turn, workspaceId, workspaceDir, surfaces, panels, attentionItems, jumpToFile, onSurfaceUpdated, skipHighlight, streaming, background, cutShort]);
 
   if (turn.kind === "user") {
     const message = turn.message;
@@ -984,12 +997,15 @@ function InterruptedMark() {
 
 export function ToolOperationCard({
   part,
+  stopped,
   workspaceId,
   workspaceDir,
   onJump,
   background,
 }: {
   part: ConversationPart;
+  /** The call ran when its reply was stopped or cut (stoppedCalls): it did not fail. */
+  stopped?: StoppedCallKind;
   workspaceId: string;
   workspaceDir?: string;
   onJump: (wsId: string, path: string, opts?: { diff?: boolean }) => void;
@@ -998,21 +1014,26 @@ export function ToolOperationCard({
   const lower = (part.name ?? "").toLowerCase();
   const isShell = SHELL_TOOLS.has(lower) || part.kind === "shell";
   const isEdit = EDIT_TOOLS.has(lower) || part.kind === "patch";
-  const isError = partFailed(part);
-  const unsettled = part.status === "running" || part.status === "pending";
+  const runCut = useContext(RunCutContext);
+  const isError = !stopped && partFailed(part);
+  const unsettled = !stopped && (part.status === "running" || part.status === "pending");
   // In a run that ended with its Provider this step did not finish.
-  const unfinished = useContext(RunCutContext) && unsettled && !isError;
+  const unfinished = stopped === "cut" || (runCut && unsettled && !isError);
+  const halted = stopped === "stopped";
   const isRunning = unsettled && !unfinished;
+  // Native's closing words of a stopped call are not its error.
+  const error = stopped ? "" : part.error;
   // A running command shows what it prints and, when offered, the move to
   // the background, with or without output so far.
   const liveShell = isShell && isRunning && !isError;
-  const [open, setOpen] = useState(isRunning || isError || Boolean(part.diff));
+  const shownOutput = stopped ? stoppedCallOutput(part) : part.output || (!part.diff && !part.error ? part.detail : "") || "";
+  // What a stopped call printed before the stop stays in sight.
+  const [open, setOpen] = useState(isRunning || isError || Boolean(part.diff) || Boolean(stopped && shownOutput));
   useEffect(() => {
     if (liveShell) setOpen(true);
   }, [liveShell]);
-  const shownOutput = part.output || (!part.diff && !part.error ? part.detail : "") || "";
   const offerBackground = liveShell && Boolean(background);
-  const hasBody = Boolean(part.diff || part.error || shownOutput || offerBackground);
+  const hasBody = Boolean(part.diff || error || shownOutput || offerBackground);
 
   const relPath = toRelativePath(part.path, workspaceDir);
   const commandLine = typeof part.input?.command === "string" ? part.input.command : "";
@@ -1025,7 +1046,7 @@ export function ToolOperationCard({
   return (
     <div
       data-tool-card
-      data-tool-status={isError ? "error" : isRunning ? "running" : unfinished ? "unfinished" : "done"}
+      data-tool-status={isError ? "error" : isRunning ? "running" : unfinished ? "unfinished" : halted ? "stopped" : "done"}
       data-tool-call={part.call || undefined}
       data-tool-shell={isShell || undefined}
       className={cn(
@@ -1081,7 +1102,7 @@ export function ToolOperationCard({
                   : "bg-panel3 text-dim",
           )}
         >
-          {isError ? "오류" : isRunning ? "실행 중" : unfinished ? CUT_RUN.step : "완료"}
+          {isError ? "오류" : isRunning ? "실행 중" : unfinished ? CUT_RUN.step : halted ? INTERRUPTED.label : "완료"}
         </span>
 
         <button type="button" onClick={() => setOpen((o) => !o)} className="text-faint hover:text-text cursor-pointer">
@@ -1107,9 +1128,9 @@ export function ToolOperationCard({
               ))}
             </pre>
           )}
-          {part.error && (
+          {error && (
             <pre className="p-2 rounded bg-danger/10 border border-danger/30 text-[12px] font-mono text-danger whitespace-pre-wrap overflow-x-auto max-h-48">
-              {part.error}
+              {error}
             </pre>
           )}
           {shownOutput &&
