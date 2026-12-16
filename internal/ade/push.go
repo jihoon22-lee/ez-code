@@ -6,6 +6,8 @@ import (
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +15,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -83,7 +87,11 @@ type pushService struct {
 	db            *sql.DB
 	note          func(level, code string, e diagEvent)
 	client        *http.Client
-	allowLoopback bool // isolated test-model instances only
+	allowLoopback bool                                  // isolated test-model instances only
+	proxy         func(*http.Request) (*url.URL, error) // the Daemon's proxy environment
+	proxied       *http.Client                          // through that proxy
+	resolve       func(ctx context.Context, host string) ([]netip.Addr, error)
+	roots         *x509.CertPool // nil: the system's; a test's own push service otherwise
 	inbox         chan pushMessage
 	slots         chan struct{}
 	now           func() time.Time
@@ -105,10 +113,30 @@ func openPush(root string, db *sql.DB, note func(level, code string, e diagEvent
 	p := &pushService{
 		root: root, db: db, note: note, allowLoopback: allowLoopback,
 		inbox: make(chan pushMessage, 64), slots: make(chan struct{}, pushParallel), now: time.Now,
-		client: &http.Client{
-			Timeout:       pushTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute},
+	}
+	// Two ways out. Direct: the address a push service's name resolves to is
+	// checked as the connection is made (pushDialControl). Through the proxy
+	// the Daemon's environment selects for the URL (a site whose only way out
+	// is an egress proxy): the Daemon resolves the name itself and asks the
+	// proxy for the address it checked (proxiedAddress, proxiedTo); the
+	// proxy's own address is not judged.
+	p.proxy = http.ProxyFromEnvironment
+	p.resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	}
+	dialer := &net.Dialer{Timeout: pushTimeout, Control: p.pushDialControl}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	p.client = &http.Client{
+		Timeout:       pushTimeout,
+		CheckRedirect: noRedirect,
+		Transport:     &http.Transport{Proxy: nil, DialContext: dialer.DialContext, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute},
+	}
+	p.proxied = &http.Client{
+		Timeout:       pushTimeout,
+		CheckRedirect: noRedirect,
+		Transport: &http.Transport{
+			Proxy:             func(r *http.Request) (*url.URL, error) { return p.proxy(r) },
+			ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute,
 		},
 	}
 	_, _ = db.Exec(`DELETE FROM push_sent WHERE at < ?`, time.Now().Add(-pushMarkerDays*24*time.Hour).UnixMilli())
@@ -288,8 +316,8 @@ func pushDeviceID(endpoint string) string {
 // validPushEndpoint accepts the push resource a browser's push service gave
 // it: an https URL on a public-looking DNS name. Test-model instances also
 // accept a loopback http service, which is how the mock push server is
-// reached. A name is checked as written; one that resolves to a private
-// address is not caught here.
+// reached. A name is checked as written here; the address it resolves to is
+// checked when a push is sent (pushDialControl).
 func (p *pushService) validPushEndpoint(raw string) bool {
 	if raw == "" || len(raw) > 1024 || strings.ContainsAny(raw, "# \t\r\n") {
 		return false
@@ -359,6 +387,10 @@ func (p *pushService) putDevice(w http.ResponseWriter, r *http.Request) {
 		} `json:"keys"`
 		Label  string   `json:"label"`
 		Events []string `json:"events"`
+		// The endpoint of the subscription this one replaced
+		// (pushsubscriptionchange): its row's name and alerts carry over,
+		// and that row goes.
+		Replaces string `json:"replaces"`
 	}
 	if !input(w, r, &in) {
 		return
@@ -393,20 +425,47 @@ func (p *pushService) putDevice(w http.ResponseWriter, r *http.Request) {
 	p.saving.Lock()
 	defer p.saving.Unlock()
 	id := pushDeviceID(in.Endpoint)
-	var count int
-	var exists bool
-	if err := p.db.QueryRowContext(r.Context(), `SELECT count(*), coalesce(sum(id = ?), 0) > 0 FROM push_devices`, id).Scan(&count, &exists); err != nil {
+	saved := strings.Join(events, ",")
+	tx, err := p.db.BeginTx(r.Context(), nil)
+	if err != nil {
 		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
 		return
 	}
-	if !exists && count >= pushMaxDevices {
+	defer tx.Rollback()
+	replaced := ""
+	if in.Replaces != "" {
+		replaced = pushDeviceID(in.Replaces)
+		err := tx.QueryRowContext(r.Context(), `SELECT label, events FROM push_devices WHERE id=? AND endpoint=?`, replaced, in.Replaces).Scan(&label, &saved)
+		if errors.Is(err, sql.ErrNoRows) {
+			// Turned off here or removed elsewhere: never registered again by itself.
+			http.Error(w, "바뀐 구독이 이어받을 알림 기기가 없습니다.", 404)
+			return
+		}
+		if err != nil {
+			http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
+			return
+		}
+	}
+	var count int
+	var exists bool
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*), coalesce(sum(id = ?), 0) > 0 FROM push_devices`, id).Scan(&count, &exists); err != nil {
+		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
+		return
+	}
+	if !exists && replaced == "" && count >= pushMaxDevices {
 		http.Error(w, fmt.Sprintf("알림 기기는 %d개까지 등록할 수 있습니다.", pushMaxDevices), 409)
 		return
 	}
-	_, err = p.db.ExecContext(r.Context(), `INSERT INTO push_devices(id, endpoint, p256dh, auth, label, events, created)
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO push_devices(id, endpoint, p256dh, auth, label, events, created)
 		VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth,
 		label=excluded.label, events=excluded.events, last_failure=0, failure_status=0, failure=''`,
-		id, in.Endpoint, b64.EncodeToString(public), b64.EncodeToString(auth), label, strings.Join(events, ","), p.now().UnixMilli())
+		id, in.Endpoint, b64.EncodeToString(public), b64.EncodeToString(auth), label, saved, p.now().UnixMilli())
+	if err == nil && replaced != "" && replaced != id {
+		_, err = tx.ExecContext(r.Context(), `DELETE FROM push_devices WHERE id=?`, replaced)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
 		http.Error(w, "알림 기기를 저장하지 못했습니다.", 500)
 		return
@@ -655,6 +714,7 @@ type pushOutcome struct {
 	gone       bool
 	retryAfter time.Duration
 	problem    string
+	refused    bool // the address was not public: nothing was sent, and trying again would not help
 }
 
 // deliver sends one message to one browser, retrying a busy or unreachable
@@ -718,7 +778,35 @@ func (p *pushService) attempt(ctx context.Context, key *ecdsa.PrivateKey, contac
 	// A newer message with the same topic replaces an undelivered one.
 	req.Header.Set("Topic", b64.EncodeToString(topic[:24]))
 	req.Header.Set("Authorization", authorization)
-	resp, err := p.client.Do(req)
+	client := p.client
+	if through, err := p.proxy(req); err == nil && through != nil {
+		host := req.URL.Hostname()
+		client = p.proxied
+		if loopback := p.allowLoopback && host == "127.0.0.1"; !loopback {
+			if onlyLocalPushHost(host) {
+				return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
+			}
+			addr, verdict := p.proxiedAddress(ctx, host)
+			switch verdict {
+			case pushAddressPrivate:
+				return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
+			case pushAddressUnknown:
+				return pushOutcome{retry: true, problem: "푸시 서비스 주소를 확인하지 못했습니다."}
+			case pushAddressPublic:
+				// The proxy is asked for the address that was checked, so
+				// a second answer for the name cannot send it elsewhere.
+				// The name still goes in Host and, over TLS, in SNI and
+				// the certificate check.
+				var done func()
+				client, done = p.proxiedTo(req, host, addr)
+				defer done()
+			}
+		}
+	}
+	resp, err := client.Do(req)
+	if errors.Is(err, errPushAddress) {
+		return pushOutcome{refused: true, problem: "푸시 서비스 주소가 공개 주소가 아니어서 보내지 않았습니다."}
+	}
 	if err != nil {
 		var timeout interface{ Timeout() bool }
 		if errors.As(err, &timeout) && timeout.Timeout() {
@@ -781,7 +869,7 @@ func (p *pushService) settle(ctx context.Context, d pushDevice, outcome pushOutc
 		p.lastErr, p.errAt = outcome.problem, now
 		p.mu.Unlock()
 		level := "warn"
-		if !outcome.retry && outcome.status != 0 {
+		if !outcome.retry && (outcome.status != 0 || outcome.refused) {
 			level = "error"
 		}
 		p.note(level, "push.send", diagEvent{Status: outcome.status, Message: "알림을 보내지 못했습니다: " + outcome.problem})
@@ -851,4 +939,158 @@ func turnEndPush(row Session, failed bool) pushMessage {
 		msg.Kind, msg.Title, msg.Body = "failed", "ez-code 작업 실패", quoted+" 세션의 실행이 실패했습니다."
 	}
 	return msg
+}
+
+// errPushAddress is a connection the push client refused to make: the push
+// service's name resolved to an address that is not on the public internet.
+var errPushAddress = errors.New("push service address is not public")
+
+// pushDialControl runs after the name was resolved and before the connection
+// is made, on the address itself: a name that resolves (or later rebinds) to
+// this host or a private network is refused there. An isolated test-model
+// instance also reaches the mock push service on 127.0.0.1.
+func (p *pushService) pushDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("%w: %s", errPushAddress, address)
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("%w: %s", errPushAddress, host)
+	}
+	ip = ip.Unmap()
+	if p.allowLoopback && ip == netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
+		return nil
+	}
+	if !publicPushAddress(ip) {
+		return fmt.Errorf("%w: %s", errPushAddress, ip)
+	}
+	return nil
+}
+
+// Ranges the netip predicates do not name: IANA special-purpose blocks that
+// are not reachable on the public internet.
+var nonPublicPushPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this network"
+	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space (carrier-grade NAT)
+	netip.MustParsePrefix("192.0.0.0/24"),    // protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, and the broadcast address
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible (deprecated)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
+	netip.MustParsePrefix("100::/64"),        // discard
+	netip.MustParsePrefix("2001::/23"),       // IETF protocol assignments, Teredo among them
+	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("2002::/16"),       // 6to4: relays reach whatever IPv4 address it carries
+}
+
+var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+
+// publicPushAddress reports whether a connection to ip reaches the public
+// internet: not this host, a private or link-local network, multicast, or a
+// special-purpose block. A NAT64 address is judged by the IPv4 address it
+// carries, so an IPv6-only network with DNS64 still reaches push services.
+func publicPushAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if nat64Prefix.Contains(ip) {
+		raw := ip.As16()
+		return publicPushAddress(netip.AddrFrom4([4]byte(raw[12:16])))
+	}
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() {
+		return false
+	}
+	for _, prefix := range nonPublicPushPrefixes {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// onlyLocalPushHost reports whether a push service host, as written, can only
+// be this host or a local network: a literal address that is not public, or a
+// name that cannot be on the public internet. It is the check left when a
+// proxy resolves the name and the Daemon never sees the address.
+func onlyLocalPushHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return !publicPushAddress(ip)
+	}
+	return host == "" || !strings.Contains(host, ".") || host == "localhost" ||
+		strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal")
+}
+
+// pushResolveTimeout bounds the Daemon's own lookup of a name a proxy would
+// otherwise resolve.
+const pushResolveTimeout = 2 * time.Second
+
+// What the Daemon's own lookup says about a name a proxied push goes to.
+const (
+	pushAddressPublic  = iota // every answer is public: the push goes to the returned one
+	pushAddressPrivate        // an answer is not public: refused
+	pushAddressAbsent         // the resolver says the name does not exist here: left to the proxy
+	pushAddressUnknown        // no answer (timeout, server failure): not sent now, tried again
+)
+
+// proxiedAddress is the address check on the proxied path. The Daemon
+// resolves the name itself: any answer that is not public refuses the push,
+// and a public answer is the address the proxy is asked for. Only a
+// definite "no such name" (a network where the proxy alone resolves outside
+// names) leaves the name to the proxy; a lookup that fails any other way
+// sends nothing.
+func (p *pushService) proxiedAddress(ctx context.Context, host string) (netip.Addr, int) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr, pushAddressPublic // a literal address was judged by onlyLocalPushHost
+	}
+	ctx, cancel := context.WithTimeout(ctx, pushResolveTimeout)
+	defer cancel()
+	addrs, err := p.resolve(ctx, host)
+	if err != nil {
+		var dns *net.DNSError
+		if errors.As(err, &dns) && dns.IsNotFound && !dns.IsTimeout && !dns.IsTemporary {
+			return netip.Addr{}, pushAddressAbsent
+		}
+		return netip.Addr{}, pushAddressUnknown
+	}
+	if len(addrs) == 0 {
+		return netip.Addr{}, pushAddressUnknown
+	}
+	for _, addr := range addrs {
+		if !publicPushAddress(addr) {
+			return netip.Addr{}, pushAddressPrivate
+		}
+	}
+	return addrs[0].Unmap(), pushAddressPublic
+}
+
+// proxiedTo points req at addr, the checked address of host, and returns
+// the client that sends it through the proxy: the proxy is asked to connect
+// to addr (CONNECT), while Host, SNI and the certificate check keep the
+// name. A push service address is https; for any other scheme the address
+// also stands in Host, since a proxy reads a plain request's target from
+// there. done closes the client's connections; a push is rare enough that
+// none is kept.
+func (p *pushService) proxiedTo(req *http.Request, host string, addr netip.Addr) (*http.Client, func()) {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return p.proxied, func() {}
+	}
+	if req.URL.Scheme == "https" {
+		req.Host = req.URL.Host
+	}
+	target := addr.String()
+	if port := req.URL.Port(); port != "" {
+		target = net.JoinHostPort(target, port)
+	} else if addr.Is6() {
+		target = "[" + target + "]"
+	}
+	req.URL.Host = target
+	transport := &http.Transport{
+		Proxy:             func(r *http.Request) (*url.URL, error) { return p.proxy(r) },
+		TLSClientConfig:   &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: p.roots},
+		ForceAttemptHTTP2: true, DisableKeepAlives: true,
+	}
+	return &http.Client{Timeout: pushTimeout, CheckRedirect: p.proxied.CheckRedirect, Transport: transport}, transport.CloseIdleConnections
 }

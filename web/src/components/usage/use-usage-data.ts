@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { fetchUsageSessions, fetchUsageSummary, type UsageBucketUnit, type UsageDimension, type UsageQuery } from "../../lib/usage-api";
 import { emptySnapshot, UsageLoader, type UsageSnapshot } from "../../lib/usage-loader";
 
@@ -19,11 +19,10 @@ export function useUsageData(query: UsageQuery, bucket: UsageBucketUnit, by: Usa
   }
   useEffect(() => () => loader.current?.dispose(), []);
 
+  // The query may be a new object every render: its content decides.
   const key = JSON.stringify([query, bucket, by, withSessions]);
-  useEffect(() => {
-    loader.current?.setSpec({ query, bucket, by, withSessions });
-    // `key` stands for query, bucket, by and withSessions.
-  }, [key]);
+  const applySpec = useEffectEvent(() => loader.current?.setSpec({ query, bucket, by, withSessions }));
+  useEffect(() => applySpec(), [key]);
 
   const inProgress = snapshot.summary?.coverage.inProgress ?? false;
   useEffect(() => {

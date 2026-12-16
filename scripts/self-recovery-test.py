@@ -252,13 +252,17 @@ def check_daemon_ends():
         check_native_event_types("recovery, before the Daemon is killed")
         gateway_before = json.loads((root / "gateway.pid").read_text())
 
-        # One Provider is stopped first, so that it cannot act on the signal
-        # it gets when its Daemon dies: a Provider that has hung outlives the
-        # Daemon, keeps its port, and must be ended by the next Daemon.
+        # One Provider is stopped (SIGSTOP) when its Daemon dies. It does not
+        # stay that way: its process group is orphaned with a stopped member,
+        # so the kernel hangs it up and continues it, and the signal its
+        # parent's death sends ends it within milliseconds. Whether it is
+        # gone by then or not, nothing of it may be left once the next
+        # Daemon runs its Providers (checked below). A Provider that really
+        # outlives its Daemon is ended by the next one in the Go tests, with
+        # processes that ignore the signals.
         hung = sorted(views)[0]  # provider-v2, 2.4.3
         stopped_provider = recorded()[hung]
         signal_provider(hung, signal.SIGSTOP)
-        left = views[hung]["pid"]
 
         daemon = json.loads((root / "daemon.pid").read_text())
         assert api("/ipc")["pid"] == daemon["pid"]
@@ -267,7 +271,6 @@ def check_daemon_ends():
         assert os.path.samefile(f"/proc/{daemon['pid']}/exe", daemon["exe"])
         killed = time.time()
         os.kill(daemon["pid"], signal.SIGKILL)
-        assert stat(left), "The stopped Provider did not outlive its Daemon"
 
         def restarted():
             try:

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Archive,
   ArrowDown,
@@ -30,7 +30,7 @@ import { ActionMenu, ContextMenuArea, type MenuSource } from "../../ui/action-me
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Badge, Button, Input, Select } from "../../ui/primitives";
 import { buildSplitDiffRows, parseUnifiedDiff } from "./git-diff";
-import { commitDrafts } from "./git-panel-state";
+import { commitDrafts, gitOperations, type RemoteAction } from "./git-panel-state";
 import { latestRequests } from "./terminal-state";
 
 interface GitDiffResponse {
@@ -74,17 +74,13 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
   const loading = git.loading;
   const [selected, setSelected] = useState<{ path: string; staged: boolean; commitHash?: string } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
-  // An unfinished message stays with its workspace (see git-panel-state.ts).
-  const [commitMsg, setCommitMsgState] = useState(() => commitDrafts.get(workspaceId));
-  const setCommitMsg = useCallback(
-    (message: string) => {
-      commitDrafts.set(workspaceId, message);
-      setCommitMsgState(message);
-    },
-    [workspaceId],
-  );
-  const [committing, setCommitting] = useState(false);
-  const [remoteBusy, setRemoteBusy] = useState<"" | "fetch" | "pull" | "push">("");
+  // An unfinished message, and a commit or remote action still running, stay
+  // with their workspace while the panel shows another (see git-panel-state.ts).
+  const commitMsg = useSyncExternalStore(commitDrafts.subscribe, () => commitDrafts.get(workspaceId));
+  const setCommitMsg = useCallback((message: string) => commitDrafts.set(workspaceId, message), [workspaceId]);
+  const running = useSyncExternalStore(gitOperations.subscribe, () => gitOperations.get(workspaceId));
+  const committing = running.commit;
+  const remoteBusy = running.remote;
   const [stashItems, setStashItems] = useState<{ ref: string; message: string; date: string }[]>([]);
   const [stashOpen, setStashOpen] = useState(false);
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
@@ -113,24 +109,25 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
     };
   }, [workspaceId, stashRequests]);
 
-  async function runRemote(action: "fetch" | "pull" | "push") {
-    if (!workspaceId || remoteBusy) return;
-    setRemoteBusy(action);
-    try {
-      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/remote`, {
-        method: "POST",
-        body: { action },
-      });
-      toast(
-        action === "fetch" ? "원격 정보를 가져왔습니다 (fetch)" : action === "pull" ? "최신 변경을 받았습니다 (pull)" : "원격에 푸시했습니다 (push)",
-        "success",
-      );
-      await loadStatus();
-    } catch (err) {
-      reportFailure(`Git ${action} 실패`, err);
-    } finally {
-      setRemoteBusy("");
-    }
+  // What ends after the panel went (or came back) is done for the workspace,
+  // not for this mount: its status is read again either way.
+  async function runRemote(action: RemoteAction) {
+    const workspace = workspaceId;
+    await gitOperations.run(workspace, action, async () => {
+      try {
+        await api(`/api/workspaces/${encodeURIComponent(workspace)}/git/remote`, {
+          method: "POST",
+          body: { action },
+        });
+        toast(
+          action === "fetch" ? "원격 정보를 가져왔습니다 (fetch)" : action === "pull" ? "최신 변경을 받았습니다 (pull)" : "원격에 푸시했습니다 (push)",
+          "success",
+        );
+        await workspaceGit.reload(workspace);
+      } catch (err) {
+        reportFailure(`Git ${action} 실패`, err);
+      }
+    });
   }
 
   async function generateCommitMsg() {
@@ -254,22 +251,28 @@ function WorkspaceGitPanel({ workspaceId, mobile, quoteSessionKey }: GitPanelPro
 
   async function commit(e: React.FormEvent) {
     e.preventDefault();
-    if (!commitMsg.trim() || committing) return;
-    setCommitting(true);
-    try {
-      await api(`/api/workspaces/${encodeURIComponent(workspaceId)}/git/commit`, {
-        method: "POST",
-        body: { message: commitMsg.trim() },
-      });
-      setCommitMsg("");
+    const message = commitMsg.trim();
+    const workspace = workspaceId;
+    if (!message) return;
+    let committed = false;
+    await gitOperations.run(workspace, "commit", async () => {
+      try {
+        await api(`/api/workspaces/${encodeURIComponent(workspace)}/git/commit`, {
+          method: "POST",
+          body: { message },
+        });
+        committed = true;
+        // A message typed while the commit ran is the next one: it stays.
+        if (commitDrafts.get(workspace).trim() === message) commitDrafts.set(workspace, "");
+        await workspaceGit.reload(workspace);
+        toast("커밋을 완료했습니다", "success");
+      } catch (err) {
+        reportFailure("커밋 실패", err);
+      }
+    });
+    if (committed && aliveRef.current) {
       setSelected(null);
       setDiff(null);
-      await loadStatus();
-      toast("커밋을 완료했습니다", "success");
-    } catch (err) {
-      reportFailure("커밋 실패", err);
-    } finally {
-      setCommitting(false);
     }
   }
 

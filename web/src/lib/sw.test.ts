@@ -3,6 +3,7 @@
 // a push shows, and where a click on a notification goes.
 import { describe, expect, it, vi } from "vitest";
 import source from "../../public/sw.js?raw";
+import { PUSH_ENDPOINT_CACHE, PUSH_ENDPOINT_KEY } from "./push-endpoint-store";
 import { OPEN_SESSION_MESSAGE } from "./session-link";
 
 const ORIGIN = "https://ez.example.ts.net";
@@ -27,8 +28,11 @@ function windowClient(log: string[], url: string, focused = false, refuseFocus =
 }
 
 /** Runs sw.js in a fresh stand-in scope. */
-function load(windows: FakeWindow[] = []) {
+function load(windows: FakeWindow[] = [], stored: string | null = null) {
   const log: string[] = [];
+  // The Cache API as the worker sees it: the one store the page keeps this browser's endpoint in.
+  const store = new Map<string, Map<string, string>>();
+  if (stored !== null) store.set(PUSH_ENDPOINT_CACHE, new Map([[PUSH_ENDPOINT_KEY, stored]]));
   const listeners = new Map<string, ((event: object) => void)[]>();
   const scope = {
     addEventListener: (type: string, listener: (event: object) => void) => {
@@ -48,9 +52,35 @@ function load(windows: FakeWindow[] = []) {
     },
     registration: {
       showNotification: vi.fn(async (title: string, options: NotificationOptions) => void log.push(`show ${title} ${JSON.stringify(options)}`)),
+      pushManager: {
+        getSubscription: vi.fn(async (): Promise<FakePushSubscription | null> => {
+          log.push("getSubscription");
+          return null;
+        }),
+        subscribe: vi.fn(async (options: { userVisibleOnly: boolean; applicationServerKey: ArrayBuffer }) => {
+          log.push(`subscribe userVisibleOnly=${options.userVisibleOnly} key=${new Uint8Array(options.applicationServerKey).join(",")}`);
+          return subscription("https://push.example.com/new");
+        }),
+      },
     },
+    fetch: vi.fn(async (url: string, init: RequestInit) => {
+      log.push(`${init.method} ${url} ${String(init.body)}`);
+      return new Response("{}", { status: 200 });
+    }),
     location: new URL(`${ORIGIN}/sw.js`),
+    caches: {
+      open: vi.fn(async (name: string) => {
+        if (!store.has(name)) store.set(name, new Map());
+        const entries = store.get(name)!;
+        return {
+          match: async (key: string) => (entries.has(key) ? new Response(entries.get(key)) : undefined),
+          put: async (key: string, response: Response) => void entries.set(key, await response.text()),
+          delete: async (key: string) => entries.delete(key),
+        };
+      }),
+    },
   };
+  const storedEndpoint = () => store.get(PUSH_ENDPOINT_CACHE)?.get(PUSH_ENDPOINT_KEY) ?? null;
   // Handlers set as properties (self.onfetch = …) are listeners too: record every assignment.
   const assigned: string[] = [];
   const self = new Proxy(scope, {
@@ -67,7 +97,23 @@ function load(windows: FakeWindow[] = []) {
     for (const listener of listeners.get(type) ?? []) listener({ ...event, waitUntil: (p: Promise<unknown>) => void waits.push(p) });
     await Promise.all(waits);
   }
-  return { log, listeners, assigned, scope, fire };
+  return { log, listeners, assigned, scope, fire, storedEndpoint, store };
+}
+
+interface FakePushSubscription {
+  endpoint: string;
+  options: { applicationServerKey: ArrayBuffer | null };
+  toJSON: () => unknown;
+}
+
+const OLD_KEY = new Uint8Array([4, 1, 2, 3]).buffer;
+
+function subscription(endpoint: string, key: ArrayBuffer | null = OLD_KEY): FakePushSubscription {
+  return {
+    endpoint,
+    options: { applicationServerKey: key },
+    toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: "P", auth: "A" } }),
+  };
 }
 
 const pushOf = (payload: unknown) => ({ data: { json: () => payload } });
@@ -78,12 +124,16 @@ function click(data: unknown) {
 }
 
 describe("sw.js", () => {
-  it("adds exactly install, activate, push and notificationclick: no fetch handler, no cache", () => {
+  it("adds exactly install, activate, push, pushsubscriptionchange and notificationclick: no fetch handler, no cache", () => {
     const { listeners, assigned } = load();
-    expect([...listeners.keys()].sort()).toEqual(["activate", "install", "notificationclick", "push"]);
+    expect([...listeners.keys()].sort()).toEqual(["activate", "install", "notificationclick", "push", "pushsubscriptionchange"]);
     for (const [type, list] of listeners) expect(list, type).toHaveLength(1);
     expect(assigned).toEqual([]);
-    expect(source).not.toMatch(/\bcaches\b|importScripts|respondWith|\bonfetch\b/);
+    expect(source).not.toMatch(/importScripts|respondWith|\bonfetch\b/);
+    // The Cache API holds only the endpoint the page stored, never a response.
+    expect(source.match(/\bcaches\b/g)).toHaveLength(1);
+    expect(source).toContain(`"${PUSH_ENDPOINT_CACHE}"`);
+    expect(source).toContain(`"${PUSH_ENDPOINT_KEY}"`);
   });
 
   it("takes over at once: install skips waiting, activate claims the open pages", async () => {
@@ -226,5 +276,96 @@ describe("sw.js", () => {
     await sw.fire("notificationclick", click({ url: "/?session=k", session: "k" }));
     expect(log).toEqual([]);
     expect(sw.scope.clients.openWindow).toHaveBeenCalledWith("/?session=k");
+  });
+
+  describe("a subscription the browser replaced (pushsubscriptionchange)", () => {
+    const put = (endpoint: string, replaces: string) =>
+      `PUT /api/push/devices ${JSON.stringify({ endpoint, expirationTime: null, keys: { p256dh: "P", auth: "A" }, replaces })}`;
+
+    it("hands the Daemon the new subscription with the old endpoint, so the row keeps its name and alerts", async () => {
+      const sw = load();
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old"), newSubscription: subscription("https://push.example.com/given") });
+      expect(sw.log).toEqual([put("https://push.example.com/given", "https://push.example.com/old")]);
+      expect(sw.scope.fetch.mock.calls[0][1]).toMatchObject({ method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" } });
+    });
+
+    it("subscribes again with the old subscription's key when the browser gave no new one", async () => {
+      const sw = load();
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old"), newSubscription: null });
+      expect(sw.log).toEqual([
+        "getSubscription",
+        "subscribe userVisibleOnly=true key=4,1,2,3",
+        put("https://push.example.com/new", "https://push.example.com/old"),
+      ]);
+    });
+
+    it("uses a subscription the browser already made in its place", async () => {
+      const sw = load();
+      sw.scope.registration.pushManager.getSubscription.mockResolvedValueOnce(subscription("https://push.example.com/already"));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old") });
+      expect(sw.scope.registration.pushManager.subscribe).not.toHaveBeenCalled();
+      expect(sw.log).toEqual([put("https://push.example.com/already", "https://push.example.com/old")]);
+    });
+
+    it("names the row by the endpoint the page stored when the event has no old subscription (Firefox before 137)", async () => {
+      const sw = load([], "https://push.example.com/old");
+      sw.scope.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ publicKey: "BAECAw" }), { status: 200 }));
+      await sw.fire("pushsubscriptionchange", {});
+      expect(sw.log).toEqual([
+        "getSubscription",
+        "subscribe userVisibleOnly=true key=4,1,2,3",
+        put("https://push.example.com/new", "https://push.example.com/old"),
+      ]);
+      expect(sw.storedEndpoint()).toBe("https://push.example.com/new");
+    });
+
+    it("uses the stored endpoint with a new subscription the event gives", async () => {
+      const sw = load([], "https://push.example.com/old");
+      await sw.fire("pushsubscriptionchange", { oldSubscription: null, newSubscription: subscription("https://push.example.com/given") });
+      expect(sw.log).toEqual([put("https://push.example.com/given", "https://push.example.com/old")]);
+      expect(sw.storedEndpoint()).toBe("https://push.example.com/given");
+    });
+
+    it("keeps the stored endpoint when the Daemon refuses the replacement", async () => {
+      const sw = load([], "https://push.example.com/old");
+      sw.scope.fetch.mockResolvedValueOnce(new Response("없음", { status: 404 }));
+      await sw.fire("pushsubscriptionchange", { newSubscription: subscription("https://push.example.com/given") });
+      expect(sw.storedEndpoint()).toBe("https://push.example.com/old");
+    });
+
+    it("does nothing with neither an old subscription nor a stored endpoint: nothing is registered by itself", async () => {
+      const sw = load();
+      await sw.fire("pushsubscriptionchange", { oldSubscription: null, newSubscription: subscription("https://push.example.com/given") });
+      expect(sw.log).toEqual([]);
+      expect(sw.scope.fetch).not.toHaveBeenCalled();
+    });
+
+    it("does nothing when the current subscription is still the stored one", async () => {
+      const sw = load([], "https://push.example.com/same");
+      sw.scope.registration.pushManager.getSubscription.mockResolvedValueOnce(subscription("https://push.example.com/same"));
+      await sw.fire("pushsubscriptionchange", {});
+      expect(sw.scope.fetch).not.toHaveBeenCalled();
+    });
+
+    it("subscribes with the Daemon's key when the old subscription does not say which key it had", async () => {
+      const sw = load();
+      sw.scope.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ publicKey: "BAECAw" }), { status: 200 }));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old", null) });
+      expect(sw.log).toEqual([
+        "getSubscription",
+        "subscribe userVisibleOnly=true key=4,1,2,3",
+        put("https://push.example.com/new", "https://push.example.com/old"),
+      ]);
+      expect(sw.scope.fetch.mock.calls[0]).toEqual(["/api/push", { method: "GET", credentials: "same-origin" }]);
+    });
+
+    it("never lets a refusal or a failure escape the event", async () => {
+      const sw = load();
+      sw.scope.fetch.mockResolvedValueOnce(new Response("바뀐 구독이 이어받을 알림 기기가 없습니다.", { status: 404 }));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old"), newSubscription: subscription("https://push.example.com/given") });
+      sw.scope.registration.pushManager.subscribe.mockRejectedValueOnce(new DOMException("no", "AbortError"));
+      await sw.fire("pushsubscriptionchange", { oldSubscription: subscription("https://push.example.com/old") });
+      expect(sw.scope.fetch).toHaveBeenCalledTimes(1);
+    });
   });
 });

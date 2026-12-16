@@ -5,11 +5,98 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 )
+
+// terminalWriterPause, when a test sets it, runs before a terminal stream's
+// writer reads the next output, so that the test can hold a client back.
+var terminalWriterPause atomic.Pointer[func()]
+
+func pauseTerminalWriter() {
+	if pause := terminalWriterPause.Load(); pause != nil {
+		(*pause)()
+	}
+}
+
+const (
+	// A framed stream that does not resume starts this far back unless the
+	// client asks for another tail; it can ask for all a terminal keeps.
+	terminalTailDefault = 1 << 20
+	terminalTailLimit   = terminalReplayCapacity + terminalSegmentsEach*terminalSegmentSize
+)
+
+// terminalStart is where a client asks a terminal stream to start. With
+// frames=1 the stream is framed: it resumes exactly at after when every byte
+// from there is kept, else it starts at the last tail bytes, and it says
+// which in a replay frame first. Without frames=1 the stream is unframed and
+// answered byte for byte as v0.9.0 answered it, because a web client of that
+// release writes any text frame into the terminal.
+type terminalStart struct {
+	framed, resume bool
+	after, tail    uint64
+}
+
+// parseTerminalStart reads frames, after and tail; resumeID, the event
+// stream's Last-Event-ID, takes the place of after when it is set.
+func parseTerminalStart(query url.Values, resumeID string) (terminalStart, bool) {
+	if query.Get("frames") != "1" {
+		return terminalStart{}, true
+	}
+	start := terminalStart{framed: true, tail: terminalTailDefault}
+	resume := resumeID
+	if resume == "" {
+		resume = query.Get("after")
+	}
+	if resume != "" {
+		after, err := strconv.ParseUint(resume, 10, 64)
+		if err != nil {
+			return start, false
+		}
+		start.resume, start.after = true, after
+	}
+	if raw := query.Get("tail"); raw != "" {
+		tail, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return start, false
+		}
+		start.tail = min(tail, terminalTailLimit)
+	}
+	return start, true
+}
+
+// terminalReplayFrame opens a framed stream: output follows from start, the
+// terminal's output ended at end when the stream opened, and oldest is the
+// first byte still kept. resumed says the stream continues exactly where the
+// client asked; otherwise the client draws the screen again from start.
+type terminalReplayFrame struct {
+	Type    string `json:"type"`
+	Start   uint64 `json:"start"`
+	End     uint64 `json:"end"`
+	Oldest  uint64 `json:"oldest"`
+	Resumed bool   `json:"resumed"`
+}
+
+// terminalGapFrame says the bytes before start are gone: the client fell
+// behind further than the terminal keeps, and output follows from start.
+type terminalGapFrame struct {
+	Type  string `json:"type"`
+	Start uint64 `json:"start"`
+}
+
+// replay decides where a framed stream starts. The caller holds the
+// terminal's mu.
+func (h *terminalHistory) replay(want terminalStart) terminalReplayFrame {
+	if oldest, end := h.bounds(); want.resume && oldest <= want.after && want.after <= end {
+		return terminalReplayFrame{Type: "replay", Start: want.after, End: end, Oldest: oldest, Resumed: true}
+	}
+	start, oldest, end := h.tail(want.tail)
+	return terminalReplayFrame{Type: "replay", Start: start, End: end, Oldest: oldest}
+}
 
 func (s *State) terminalTargetOptionalEpoch(w http.ResponseWriter, r *http.Request, epoch string) (*terminalSession, func()) {
 	if epoch == "" {
@@ -25,6 +112,11 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	// Never hold the project registration lock for the lifetime of a WebSocket.
 	release()
+	want, ok := parseTerminalStart(r.URL.Query(), "")
+	if !ok {
+		http.Error(w, "올바른 터미널 출력 위치를 입력하세요.", http.StatusBadRequest)
+		return
+	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// Gateway enforces Origin, Host, and pairing/Tailscale authentication.
@@ -48,7 +140,10 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Writer goroutine: stream replay + live PTY output as binary frames.
+	// Writer goroutine: stream replay + live PTY output as binary frames. A
+	// framed stream also sends its replay frame first and a gap frame where
+	// bytes it would send next are gone, as text frames; an unframed one
+	// reads the 256 KiB ring alone and skips what it lost, as before.
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
@@ -56,13 +151,45 @@ func (s *State) wsTerminal(w http.ResponseWriter, r *http.Request) {
 		after := startAfter
 		ping := time.NewTicker(25 * time.Second)
 		defer ping.Stop()
+		control := func(frame any) bool {
+			raw, err := json.Marshal(frame)
+			if err != nil {
+				return false
+			}
+			wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
+			defer wcancel()
+			return conn.Write(wctx, websocket.MessageText, raw) == nil
+		}
+		if want.framed {
+			terminal.mu.Lock()
+			replay := terminal.history.replay(want)
+			terminal.mu.Unlock()
+			if !control(replay) {
+				return
+			}
+			after = replay.Start
+		}
 
 		for ctx.Err() == nil {
+			pauseTerminalWriter()
 			terminal.mu.Lock()
-			_, end, data, _ := terminal.replay.Read(after, terminalReadChunk)
+			var start, end uint64
+			var data []byte
+			var gap bool
+			if want.framed {
+				start, end, data, gap = terminal.history.read(after, terminalReadChunk)
+			} else {
+				_, end, data, _ = terminal.history.ring.Read(after, terminalReadChunk)
+			}
 			view, wake := terminal.view, terminal.wake
 			terminal.mu.Unlock()
 
+			if gap {
+				if !control(terminalGapFrame{Type: "gap", Start: start}) {
+					return
+				}
+				after = start
+			}
 			if len(data) > 0 {
 				wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
 				err := conn.Write(wctx, websocket.MessageBinary, data)

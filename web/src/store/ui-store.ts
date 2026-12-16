@@ -30,7 +30,7 @@ import { getSessionForest } from "../lib/session-forest";
 import type { Project } from "../lib/types";
 import { activeToolsScope, type ToolsScope } from "../lib/tools-scope";
 import { aimToolsAt, toolsPickKey, withToolsPick, type ToolsWorkspaceInput } from "../lib/tools-workspace";
-import { migratePersistedUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI } from "../lib/ui-persist";
+import { mergeStoredUI, migratePersistedUI, readPersistedUI, sharedUIChanges, UI_STORAGE_KEY, UI_STORAGE_VERSION, type PersistedUI, type SharedUI } from "../lib/ui-persist";
 import { commandRefusal, normalizeCommand } from "../lib/terminal-command";
 import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
@@ -363,12 +363,16 @@ function noteDraftChange(sessionKey: string, text: string | null) {
   draftSaveTimer = window.setTimeout(flushDrafts, 300);
 }
 
-// Every tab stores the whole UI state under one key. Two things keep a tab
+// Every tab stores the whole UI state under one key. Three things keep a tab
 // from storing its own copy over another tab's change: it stores only when its
-// own stored part changed, and it takes over the shared part (pins,
-// preferences) as soon as another tab stores it, without storing in turn.
+// own stored part changed; it takes over the shared part (pins, preferences)
+// as soon as another tab stores it, without storing in turn; and a write
+// merges with what is stored (mergeStoredUI), for the moment between another
+// tab's write and its storage event reaching this one.
 let lastStoredUI: string | null = null;
 let adoptingStoredUI = false;
+// The stored payload this tab's shared part was last in step with.
+let uiBase: string | null = null;
 
 // Storage can be blocked (cookies off) or full. The UI keeps working from
 // memory then; what cannot be saved is said once instead of failing every click.
@@ -387,21 +391,46 @@ function storeUI(name: string, value: string) {
     }
     if (value === lastStoredUI) return;
     lastStoredUI = value;
+    storeMergedUI(value);
+    return;
   }
-  if (trySetItem(uiStorage(), name, value) || warnedUnsaved) return;
+  storeOrWarn(name, value);
+}
+
+function storeMergedUI(value: string) {
+  let stored: string | null = null;
+  try {
+    stored = uiStorage()?.getItem(UI_STORAGE_KEY) ?? null;
+  } catch { /* unreadable: this tab's state is stored as it is */ }
+  const { payload, adopted } = mergeStoredUI(uiBase, value, stored);
+  if (storeOrWarn(UI_STORAGE_KEY, payload)) uiBase = payload;
+  if (adopted) adoptUI(adopted);
+}
+
+/** Writes one value; a write that fails is said once. */
+function storeOrWarn(name: string, value: string): boolean {
+  if (trySetItem(uiStorage(), name, value)) return true;
+  if (warnedUnsaved) return false;
   warnedUnsaved = true;
   toast("화면 설정을 저장하지 못했습니다", "error", "브라우저 저장소를 쓸 수 없어 새로고침하면 설정이 초기화될 수 있습니다.");
+  return false;
 }
 
 function adoptStoredUI() {
   if (typeof window === "undefined") return;
   let changes: ReturnType<typeof sharedUIChanges>;
   try {
-    changes = sharedUIChanges(useUI.getState(), window.localStorage.getItem(UI_STORAGE_KEY));
+    const raw = window.localStorage.getItem(UI_STORAGE_KEY);
+    changes = sharedUIChanges(useUI.getState(), raw);
+    uiBase = raw;
   } catch {
     return;
   }
-  if (!changes) return;
+  if (changes) adoptUI(changes);
+}
+
+/** Takes over another tab's shared state without storing it back. */
+function adoptUI(changes: Partial<SharedUI>) {
   adoptingStoredUI = true;
   try {
     useUI.setState(changes);
@@ -825,7 +854,9 @@ export const useUI = create<UIState>()(
           const storage = uiStorage();
           if (!storage) return null;
           try {
-            return name === UI_STORAGE_KEY ? readPersistedUI(storage) : storage.getItem(name);
+            if (name !== UI_STORAGE_KEY) return storage.getItem(name);
+            uiBase = readPersistedUI(storage);
+            return uiBase;
           } catch {
             return null;
           }

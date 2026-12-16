@@ -14,6 +14,7 @@
 // - One operation at a time, across this browser's tabs as well: a read never
 //   runs between a subscribe and the PUT that gives it its row, where it
 //   would take the new subscription for a stale one.
+import { rememberPushEndpoint } from "./push-endpoint-store";
 import { ApiError } from "./api";
 import {
   ALL_PUSH_EVENTS,
@@ -321,12 +322,14 @@ export class PushController {
       const id = await deviceId(subscription.endpoint);
       if (settings.devices.some((d) => d.id === id)) {
         current = id;
+        await rememberPushEndpoint(subscription.endpoint);
         const key = subscribedKey(subscription);
         staleKey = settings.publicKey === "" || (key !== null && key !== plainKey(settings.publicKey));
       } else {
         // No row on the Daemon: push is off here. Never registered again by itself.
         await subscription.unsubscribe().catch(() => false);
         notice = SUBSCRIPTION_LOST;
+        await rememberPushEndpoint(null);
       }
     }
     this.set({ unavailable: null, loaded: true, loadError: "", ...settings, current, staleKey, ...(notice ? { notice } : {}) });
@@ -395,24 +398,31 @@ export class PushController {
           }
           subscription = null;
         }
+        // This tab's list may predate another tab turning push on here and
+        // naming the row: the Daemon's rows decide, so the row this endpoint
+        // already has keeps its name and alerts. Read before subscribing, so a
+        // failed read leaves no new subscription without a row.
+        devices = (await getPush()).devices;
         subscription ??= await registration.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: base64urlDecode(publicKey),
         });
+        const id = await deviceId(subscription.endpoint);
+        const existing = devices.find((d) => d.id === id);
         let device: PushDevice;
         try {
           device = await putDevice({
             endpoint: subscription.endpoint,
             keys: { p256dh: keyOf(subscription, "p256dh"), auth: keyOf(subscription, "auth") },
-            label: clipLabel(this.browser.label()),
-            events: [...ALL_PUSH_EVENTS],
+            label: existing ? existing.label : clipLabel(this.browser.label()),
+            events: existing ? [...existing.events] : [...ALL_PUSH_EVENTS],
           });
         } catch (err) {
           // Without a row the subscription is of no use; it would be dropped at the next read anyway.
           await subscription.unsubscribe().catch(() => false);
           throw err;
         }
-        const id = await deviceId(subscription.endpoint);
+        await rememberPushEndpoint(subscription.endpoint);
         this.set({
           publicKey,
           devices: upsert(devices, device),
@@ -432,6 +442,7 @@ export class PushController {
       const subscription = await this.subscription().catch(() => null);
       // The row is gone: whatever the browser answers, no push comes here any more.
       await subscription?.unsubscribe().catch(() => false);
+      await rememberPushEndpoint(null);
       this.set({
         devices: this.snapshot.devices.filter((d) => d.id !== id),
         current: "",

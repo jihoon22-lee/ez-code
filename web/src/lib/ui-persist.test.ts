@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   importLegacyUI,
+  mergeStoredUI,
   LEGACY_UI_STORAGE_KEY,
   MAX_FLAG_ENTRIES,
   migratePersistedUI,
@@ -223,6 +224,41 @@ describe("the screen to restore", () => {
       expect(sanitizePersistedUI({ mainView, layout: tabs }).mainView, mainView).toBe("overview");
     }
     expect(migratePersistedUI({ mainView: "diagnostics", layout: tabs }, 0).mainView).toBe("overview");
+  });
+});
+
+describe("mergeStoredUI", () => {
+  const env = (state: Record<string, unknown>) => JSON.stringify({ state, version: 1 });
+  const stateOf = (payload: string) => JSON.parse(payload).state;
+
+  it("keeps this tab's edits and takes the other tab's, entry by entry", () => {
+    const base = env({ theme: "dark", pinnedSessions: { a: true, b: true }, collapsedProjects: { p: true } });
+    const mine = env({ theme: "dark", pinnedSessions: { a: true }, collapsedProjects: { p: true, q: true }, rightTab: "git" });
+    const stored = env({ theme: "light", pinnedSessions: { a: true, b: true, c: true }, collapsedProjects: {}, rightTab: "files" });
+    const { payload, adopted } = mergeStoredUI(base, mine, stored);
+    expect(stateOf(payload)).toEqual({ theme: "light", pinnedSessions: { a: true, c: true }, collapsedProjects: { q: true }, rightTab: "git" });
+    expect(adopted).toEqual({ theme: "light", pinnedSessions: { a: true, c: true }, collapsedProjects: { q: true } });
+  });
+
+  it("lets this tab's change win when both tabs changed the same value", () => {
+    const base = env({ theme: "dark", pinnedSessions: { a: true } });
+    const mine = env({ theme: "system", pinnedSessions: {} });
+    const stored = env({ theme: "light", pinnedSessions: { a: true } });
+    expect(mergeStoredUI(base, mine, stored)).toEqual({ payload: mine, adopted: null });
+  });
+
+  it("stores this tab's state as it is when storage holds nothing readable or nothing shared", () => {
+    const mine = env({ theme: "dark", pinnedSessions: { a: true } });
+    expect(mergeStoredUI(null, mine, null)).toEqual({ payload: mine, adopted: null });
+    expect(mergeStoredUI(mine, mine, "{not json")).toEqual({ payload: mine, adopted: null });
+    expect(mergeStoredUI(mine, mine, env({ layout: {} }))).toEqual({ payload: mine, adopted: null });
+  });
+
+  it("takes entries another tab added when this tab read nothing at load", () => {
+    const mine = env({ theme: "dark", pinnedSessions: { a: true } });
+    const { adopted } = mergeStoredUI(null, mine, env({ theme: "light", pinnedSessions: { b: true } }));
+    // Without a base, a single value is this tab's; a map entry this tab never had is the other tab's.
+    expect(adopted).toEqual({ pinnedSessions: { a: true, b: true } });
   });
 });
 

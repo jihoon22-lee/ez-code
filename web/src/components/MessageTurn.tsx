@@ -92,6 +92,8 @@ const MarkdownChunk = memo(function MarkdownChunk({
 
   const html = useMemo(
     () => renderMarkdownHtml(text, skipHighlight ? { skipHighlight: true } : undefined),
+    // shikiRev is not read: the highlighter loads outside React, and its revision renders the text again once it is ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [text, shikiRev, skipHighlight],
   );
 

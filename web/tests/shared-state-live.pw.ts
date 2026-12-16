@@ -32,6 +32,7 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   const project: Project = await registered.json();
   const state: StateSnapshot = await (await page.request.get(base + "/api/state")).json();
   expect(state.features).toContain("shared-state-v1");
+  expect(state.features).toContain("shared-state-v2");
   const sessionFor = async (title: string) => {
     const created = await page.request.post(base + "/api/sessions", {
       headers,
@@ -93,10 +94,23 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   }
 
   // Sent from the desktop: the phone's composer is emptied too, so the
-  // same request cannot be sent a second time from there.
+  // same request cannot be sent a second time from there. The prompt itself
+  // clears the Daemon's draft and the event carries the cleared row: no
+  // browser sends or reads anything more for it (shared-state-v2).
+  const extra: string[] = [];
+  const count = (label: string) => (r: { method(): string; url(): string }) => {
+    if ((r.method() === "PUT" && r.url().endsWith("/draft")) || r.url().includes("/api/shared")) extra.push(`${label} ${r.method()} ${r.url()}`);
+  };
+  page.on("request", count("desktop"));
+  phone.on("request", count("phone"));
   await page.locator(`[data-session-key="${first}"]`).getByRole("button", { name: "메시지 전송" }).click();
   await expect(desk1).toHaveValue("");
   await expect(phone1).toHaveValue("", { timeout: 15_000 });
+  // Past the pause of an unsent edit (4 s), so a late write would be seen.
+  await page.waitForTimeout(5_000);
+  expect(extra).toEqual([]);
+  page.removeAllListeners("request");
+  phone.removeAllListeners("request");
   await expect.poll(async () => (await shared()).drafts.find((d) => d.session === first)?.text).toBe("");
   const { messages } = await (await page.request.get(base + "/api/sessions/" + encodeURIComponent(first) + "/messages")).json();
   expect(messages.filter((m: { role: string }) => m.role === "user").map((m: { text: string }) => m.text)).toEqual([
@@ -151,4 +165,57 @@ test("데스크톱과 휴대폰이 초안과 고정을 새로고침 없이 공�
   expect(complaints, "the desktop's stream").toEqual([]);
   expect(phoneComplaints.filter((text) => !text.includes("unreadable")), "the phone's stream").toEqual([]);
   await phoneContext.close();
+});
+
+test("다른 탭의 저장 알림을 아직 받지 못한 탭이 저장해도 그 탭이 바꾼 것을 덮지 않는다", async ({ page, context }) => {
+  test.skip(process.env.EZ_EXPERIENCE_TEST !== "1", "Run scripts/test-stack experience");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { base, root, headers } = await openPrivateBrowser(page);
+  const register = async () => {
+    const dir = mkdtempSync(join(root, "test-workspaces/tabs-"));
+    const res = await page.request.post(base + "/api/projects", { headers, data: { directory: dir, trust: true } });
+    expect(res.ok()).toBeTruthy();
+    return (await res.json()) as Project;
+  };
+  const one = await register();
+  const two = await register();
+
+  // A second tab of the same browser (one storage) that never hears the
+  // first one: its storage, focus and visibility events are held back, as
+  // they are for the moment between another tab's write and its event.
+  const late = await context.newPage();
+  await late.setViewportSize({ width: 1440, height: 900 });
+  await late.addInitScript(() => {
+    const hold = (e: Event) => e.stopImmediatePropagation();
+    window.addEventListener("storage", hold, true);
+    window.addEventListener("focus", hold, true);
+    document.addEventListener("visibilitychange", hold, true);
+  });
+  await late.goto(base);
+  // The specs before this one leave a long, virtualized sidebar: each tab
+  // narrows its own (the filter is not shared) to the two Projects.
+  const narrow = (on: Page) => on.getByPlaceholder("프로젝트·세션 필터").fill("tabs-");
+  const header = (on: Page, project: Project) =>
+    on.getByRole("button", { name: project.name, exact: true }).and(on.locator("[aria-expanded]"));
+  await narrow(late);
+  await expect(header(late, two)).toHaveAttribute("aria-expanded", "true");
+  await page.reload();
+  await narrow(page);
+  await expect(header(page, one)).toHaveAttribute("aria-expanded", "true");
+
+  await header(page, one).click();
+  await expect(header(page, one)).toHaveAttribute("aria-expanded", "false");
+  // The late tab still shows the first Project open, and stores a change of its own.
+  await expect(header(late, one)).toHaveAttribute("aria-expanded", "true");
+  await header(late, two).click();
+
+  const stored = async () =>
+    Object.keys(
+      (JSON.parse((await page.evaluate(() => localStorage.getItem("ez-code-ui-v5"))) ?? "{}").state?.collapsedProjects ?? {}) as Record<string, boolean>,
+    ).sort();
+  await expect.poll(stored).toEqual([one.id, two.id].sort());
+  // Each tab shows both: the late one took over what it kept.
+  await expect(header(late, one)).toHaveAttribute("aria-expanded", "false");
+  await expect(header(page, two)).toHaveAttribute("aria-expanded", "false");
+  await late.close();
 });

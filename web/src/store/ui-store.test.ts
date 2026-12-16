@@ -477,6 +477,34 @@ describe("two browser tabs", () => {
     expect(storedUI().pinnedSessions).toEqual({ "a~2": true });
   });
 
+  it("keeps what another tab stored before this tab heard of it, and takes it over", () => {
+    useUI.getState().togglePinSession("a~1");
+    useUI.setState({ theme: "system", collapsedProjects: { p1: true } });
+    // The other tab's write lands; its storage event has not reached this tab yet.
+    storage.put(
+      UI_KEY,
+      JSON.stringify({
+        state: { ...storedUI(), theme: "light", pinnedSessions: { "a~1": true, "a~2": true }, collapsedProjects: {}, layout: openTab(EMPTY_LAYOUT, "a~2") },
+        version: 1,
+      }),
+    );
+    // This tab changes one entry of a shared map and one of its own settings.
+    useUI.getState().togglePinSession("a~1");
+    useUI.getState().setRightTab("git");
+    const stored = storedUI();
+    // Its own edits win; the other tab's edits to what this tab left alone stay.
+    expect(stored.pinnedSessions).toEqual({ "a~2": true });
+    expect(stored.theme).toBe("light");
+    expect(stored.collapsedProjects).toEqual({});
+    expect(stored.rightTab).toBe("git");
+    // The panes stay this tab's.
+    expect(stored.layout.left.tabs).toEqual(["a~1"]);
+    // And this tab shows what it kept.
+    expect(useUI.getState().theme).toBe("light");
+    expect(useUI.getState().pinnedSessions).toEqual({ "a~2": true });
+    expect(useUI.getState().collapsedProjects).toEqual({});
+  });
+
   it("does not undo an unpin made in another tab", () => {
     useUI.getState().togglePinSession("a~1");
     expect(storedUI().pinnedSessions).toEqual({ "a~1": true });

@@ -232,8 +232,11 @@ func TestTerminalWorkspaceLimitReleasesOnlyAfterReap(t *testing.T) {
 	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
 	terminalRequest(t, mux, "DELETE", url, "", 204)
 	terminalRequest(t, mux, "POST", "/api/workspaces/a/terminals", `{}`, 409)
+	// A dismissed terminal leaves the registry once it is reaped, which may
+	// be before this goroutine runs again: it is looked up first.
+	dismissed := s.terminals.lookup("a", views[0].ID)
 	runners[0].wait <- 0
-	waitForTerminal(t, s.terminals.lookup("a", views[0].ID))
+	waitForTerminal(t, dismissed)
 	views[0], runners[0] = createFixtureTerminal(t, mux), <-processes
 
 	for i, runner := range runners {

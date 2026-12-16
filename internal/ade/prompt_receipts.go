@@ -33,6 +33,9 @@ type promptReceipt struct {
 	Unresolved bool `json:"unresolved,omitempty"`
 	binding    string
 	bodyHash   string
+	// fresh marks the receipt the request itself stored, not one a replay
+	// of its ID was answered from.
+	fresh bool
 }
 
 // described is rec as an answer gives it: an uncertain receipt says whether
@@ -887,6 +890,7 @@ func (s *State) submitNativePrompt(ctx context.Context, p *Provider, row Session
 		err = old.observe(ctx, db, p, row.Native)
 		return old, err
 	}
+	rec.fresh = true
 	// The row is this request's own (a replay of the same ID returned
 	// above). If another prompt took the session since dispatchHeld looked,
 	// nothing is sent and the row just written is taken back, so the same

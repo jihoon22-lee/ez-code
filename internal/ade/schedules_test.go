@@ -1884,15 +1884,18 @@ func (f *scheduleFixture) scheduleEvents() int {
 	return n
 }
 
+// deleteSession removes a session the way a deletion arrives: Native has
+// dropped it before the Daemon hears, so the look the removal asks for finds
+// the proof.
 func (f *scheduleFixture) deleteSession(key string) {
+	f.native.mu.Lock()
+	delete(f.native.sessions, strings.TrimPrefix(key, "native~"))
+	f.native.mu.Unlock()
 	f.s.mu.Lock()
 	if _, ok := f.s.sessions[key]; ok {
 		f.s.removeSession(key)
 	}
 	f.s.mu.Unlock()
-	f.native.mu.Lock()
-	delete(f.native.sessions, strings.TrimPrefix(key, "native~"))
-	f.native.mu.Unlock()
 }
 
 // A schedule whose target is gone says so as soon as the Daemon can prove it,

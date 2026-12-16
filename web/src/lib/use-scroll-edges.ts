@@ -3,8 +3,9 @@ import { useLayoutEffect, useState, type RefObject } from "react";
 /**
  * Tracks whether a horizontal scroller overflows and which edges have hidden
  * content, so the edge fade appears only where there is more to scroll to.
+ * `items` is how many tabs the scroller holds: measured again when it changes.
  */
-export function useScrollEdges(ref: RefObject<HTMLDivElement | null>, deps: unknown[]) {
+export function useScrollEdges(ref: RefObject<HTMLDivElement | null>, items: number) {
   const [edges, setEdges] = useState({ overflowing: false, start: false, end: false });
   useLayoutEffect(() => {
     const el = ref.current;
@@ -23,7 +24,7 @@ export function useScrollEdges(ref: RefObject<HTMLDivElement | null>, deps: unkn
       ro.disconnect();
       el.removeEventListener("scroll", measure);
     };
-  }, deps);
+  }, [ref, items]);
   return edges;
 }
 

@@ -32,6 +32,7 @@ func (s *State) terminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+scope, s.startTerminal)
 	mux.HandleFunc("GET "+scope+"/{terminal}/ws", s.wsTerminal)
 	mux.HandleFunc("GET "+scope+"/{terminal}/events", s.streamTerminal)
+	mux.HandleFunc("GET "+scope+"/{terminal}/history", s.terminalHistoryPage)
 	mux.HandleFunc("POST "+scope+"/{terminal}/input", s.inputTerminal)
 	mux.HandleFunc("POST "+scope+"/{terminal}/resize", s.resizeTerminal)
 	mux.HandleFunc("DELETE "+scope+"/{terminal}", s.closeTerminal)
@@ -212,6 +213,11 @@ func (s *State) closeTerminal(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// streamTerminal sends a terminal's output as server-sent events. Framed
+// (frames=1, see terminalStart) it opens with a replay event and reports bytes
+// it can no longer send with gap events of the same data as the WebSocket's
+// control frames. Unframed it is what v0.9.0 sent: the 256 KiB ring from the
+// cursor or Last-Event-ID, after a gap event naming the first byte sent.
 func (s *State) streamTerminal(w http.ResponseWriter, r *http.Request) {
 	terminal, release := s.terminalTarget(w, r, r.URL.Query().Get("epoch"))
 	if terminal == nil {
@@ -219,25 +225,32 @@ func (s *State) streamTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	// A disconnected client must not hold the project registration lock.
 	release()
-	cursor := r.Header.Get("Last-Event-ID")
-	if cursor == "" {
-		cursor = r.URL.Query().Get("cursor")
+	want, ok := parseTerminalStart(r.URL.Query(), r.Header.Get("Last-Event-ID"))
+	if !ok {
+		http.Error(w, "올바른 터미널 출력 위치를 입력하세요.", http.StatusBadRequest)
+		return
 	}
 	var after uint64
-	if cursor != "" {
-		var err error
-		after, err = strconv.ParseUint(cursor, 10, 64)
-		if err != nil {
-			http.Error(w, "올바른 터미널 커서를 입력하세요.", http.StatusBadRequest)
+	if !want.framed {
+		cursor := r.Header.Get("Last-Event-ID")
+		if cursor == "" {
+			cursor = r.URL.Query().Get("cursor")
+		}
+		if cursor != "" {
+			var err error
+			after, err = strconv.ParseUint(cursor, 10, 64)
+			if err != nil {
+				http.Error(w, "올바른 터미널 커서를 입력하세요.", http.StatusBadRequest)
+				return
+			}
+		}
+		terminal.mu.Lock()
+		beyond := after > terminal.history.ring.End()
+		terminal.mu.Unlock()
+		if beyond {
+			http.Error(w, "터미널 기록 위치가 변경되었습니다.", http.StatusConflict)
 			return
 		}
-	}
-	terminal.mu.Lock()
-	beyond := after > terminal.replay.End()
-	terminal.mu.Unlock()
-	if beyond {
-		http.Error(w, "터미널 기록 위치가 변경되었습니다.", http.StatusConflict)
-		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
@@ -261,13 +274,35 @@ func (s *State) streamTerminal(w http.ResponseWriter, r *http.Request) {
 		return err == nil && controller.Flush() == nil
 	}
 
+	if want.framed {
+		terminal.mu.Lock()
+		replay := terminal.history.replay(want)
+		terminal.mu.Unlock()
+		if !write("replay", 0, replay) {
+			return
+		}
+		after = replay.Start
+	}
 	var previous string
 	for r.Context().Err() == nil {
+		pauseTerminalWriter()
 		terminal.mu.Lock()
-		start, end, data, gap := terminal.replay.Read(after, terminalReadChunk)
+		var start, end uint64
+		var data []byte
+		var gap bool
+		if want.framed {
+			start, end, data, gap = terminal.history.read(after, terminalReadChunk)
+		} else {
+			start, end, data, gap = terminal.history.ring.Read(after, terminalReadChunk)
+		}
 		view, wake := terminal.view, terminal.wake
 		terminal.mu.Unlock()
-		if gap && !write("gap", 0, obj{"first": start}) {
+		if gap && want.framed {
+			if !write("gap", 0, terminalGapFrame{Type: "gap", Start: start}) {
+				return
+			}
+			after = start
+		} else if gap && !write("gap", 0, obj{"first": start}) {
 			return
 		}
 		if len(data) != 0 {
@@ -297,4 +332,52 @@ func (s *State) streamTerminal(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// terminalPageLimit bounds one page of a terminal's older output.
+const terminalPageLimit = 1 << 20
+
+// terminalHistoryPage returns up to limit bytes (at most 1 MiB) of a
+// terminal's output that end at before (default: the end), with where they
+// start and the first byte still kept. A page cut by the limit starts at a
+// line. The output never goes into a cache.
+func (s *State) terminalHistoryPage(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	terminal, release := s.terminalTarget(w, r, query.Get("epoch"))
+	if terminal == nil {
+		return
+	}
+	release()
+	limit := uint64(terminalPageLimit)
+	if raw := query.Get("limit"); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || parsed == 0 {
+			http.Error(w, "올바른 터미널 기록 크기를 입력하세요.", http.StatusBadRequest)
+			return
+		}
+		limit = min(parsed, terminalPageLimit)
+	}
+	var before uint64
+	hasBefore := query.Get("before") != ""
+	if hasBefore {
+		var err error
+		if before, err = strconv.ParseUint(query.Get("before"), 10, 64); err != nil {
+			http.Error(w, "올바른 터미널 출력 위치를 입력하세요.", http.StatusBadRequest)
+			return
+		}
+	}
+	terminal.mu.Lock()
+	end := terminal.history.ring.End()
+	if !hasBefore {
+		before = end
+	}
+	if before > end {
+		terminal.mu.Unlock()
+		http.Error(w, "터미널 기록 위치가 변경되었습니다.", http.StatusConflict)
+		return
+	}
+	start, oldest, data := terminal.history.page(before, int(limit))
+	terminal.mu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, obj{"start": start, "end": before, "oldest": oldest, "data": base64.StdEncoding.EncodeToString(data)})
 }

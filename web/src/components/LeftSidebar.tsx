@@ -396,7 +396,7 @@ export function LeftSidebar({ mobile }: { mobile?: boolean }) {
     setFlashKey(sidebarReveal.key);
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlashKey(""), 1800);
-  }, [sidebarReveal, flatRows, sidebarVirtualizer]);
+  }, [sidebarReveal, flatRows, sidebarVirtualizer, sessions, showArchived]);
 
   return (
     <div className={cn("flex flex-col h-full bg-panel select-none", !mobile && "border-r border-border")}>

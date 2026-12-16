@@ -955,3 +955,57 @@ for (const scheme of schemes)
       await expect.poll(async () => (await s.state()).sessions.find((x) => x.key === a)?.status, { timeout: 30000 }).not.toBe("running");
     }
   });
+
+test("Git 패널이 다른 작업 경로를 보였다 돌아와도 진행 중인 Push와 커밋을 진행 중으로 보이고, 끝나면 상태를 다시 읽는다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
+  test.setTimeout(120000);
+  const s = await setup(page);
+  // The commit form shows once something is staged.
+  const staged = await page.request.post(`${s.base}/api/workspaces/${encodeURIComponent(s.projects[0].workspaces[0].id)}/diff`, {
+    headers: { Origin: s.base },
+    data: { path: "notes.txt", action: "stage" },
+  });
+  expect(staged.ok()).toBeTruthy();
+  // The push and the commit reach no remote and change nothing: the page
+  // holds them until it is told to answer.
+  const held: (() => Promise<void>)[] = [];
+  await page.route(/\/git\/(remote|commit)$/, (route) => {
+    held.push(() => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+  });
+  const panel = page.locator("#right-sidebar");
+  const openGit = async (key: string, title: string) => {
+    await s.row(key).getByRole("button").filter({ hasText: title }).click();
+    if (!(await panel.isVisible())) await page.getByRole("button", { name: "우측 도구", exact: true }).click();
+    await panel.getByRole("tab", { name: "Git", exact: true }).click();
+  };
+  const push = panel.getByRole("button", { name: "Push", exact: true });
+  const commit = panel.getByRole("button", { name: "커밋", exact: true });
+  const message = panel.getByPlaceholder("커밋 메시지 입력…");
+
+  await openGit(s.a, "라우트 검토");
+  await push.click();
+  await expect(push).toBeDisabled();
+  await message.fill("보류 중인 커밋");
+  await commit.click();
+  await expect(commit).toBeDisabled();
+  await expect.poll(() => held.length).toBe(2);
+
+  // Another Project's workspace (a plain folder): its own panel, nothing running there.
+  await openGit(s.c, "탐색 개선");
+  await expect(push).toBeEnabled();
+
+  // Back: both still run.
+  await openGit(s.a, "라우트 검토");
+  await expect(push).toBeDisabled();
+  await expect(commit).toBeDisabled();
+  await expect(message).toHaveValue("보류 중인 커밋");
+
+  const reads = page.waitForRequest((r) => r.method() === "GET" && /\/api\/workspaces\/[^/]+\/git$/.test(r.url()));
+  for (const answer of held.splice(0)) await answer();
+  await reads;
+  await expect(push).toBeEnabled();
+  await expect(message).toHaveValue("");
+  await expect(page.getByText("원격에 푸시했습니다 (push)")).toBeVisible();
+  await expect(page.getByText("커밋을 완료했습니다")).toBeVisible();
+  await page.unroute(/\/git\/(remote|commit)$/);
+});
