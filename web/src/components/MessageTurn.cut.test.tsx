@@ -49,6 +49,67 @@ describe("the answer of a run that ended with its Provider", () => {
   });
 });
 
+// What the pinned versions send for a reply stopped while its shell command
+// ran (2.4.3 and 2.5.1: the command printed "started"; 2.2.5 closes the call
+// with "Tool execution interrupted"), journey steps o and m.
+const stopPart = { id: "error", kind: "error", name: "aborted", detail: "Step interrupted", error: "Step interrupted" };
+const closing = "started\n\n[full output saved to /srv/x/sh_1.out]\n\nCommand interrupted by the user (shell ID: sh_1).";
+const stoppedShell = {
+  id: "t2",
+  kind: "tool",
+  call: "c2",
+  name: "shell",
+  status: "error",
+  input: { command: "echo started; sleep 300" },
+  detail: `echo started; sleep 300\n${closing}`,
+  error: closing,
+};
+const failedLint = { id: "t1", kind: "tool", call: "c1", name: "bash", status: "error", input: { command: "make lint" }, error: "exit status 2" };
+const renderParts = (parts: Message["parts"], cutShort = false, text = "") => {
+  const turn = groupMessagesIntoTurns([{ id: "a1", role: "assistant", text, parts } as Message])[0]!;
+  return renderToStaticMarkup(
+    <MessageTurn turn={turn} assistantLabel="어시스턴트" workspaceId="ws1" surfaces={[]} attentionItems={[]} cutShort={cutShort} onSurfaceUpdated={() => {}} />,
+  );
+};
+const card = (html: string, call: string) => html.match(new RegExp(`<div data-tool-card="true" data-tool-status="[a-z]+" data-tool-call="${call}".*?(?=<div data-tool-card|<div data-turn-interrupted|$)`, "s"))?.[0] ?? "";
+
+describe("the call that ran when its reply was stopped", () => {
+  it("reads 중단됨 with what it printed, without Native's closing words, and counts as no failure", () => {
+    const html = renderParts([failedLint, stoppedShell, stopPart]);
+    expect(statuses(html)).toEqual(["error", "stopped"]);
+    const stopped = card(html, "c2");
+    expect(stopped).toContain(INTERRUPTED.label);
+    expect(stopped).not.toContain("오류");
+    // What the command printed before the stop stays in sight.
+    expect(stopped).toContain("started");
+    for (const words of ["full output saved", "/srv/x", "Command interrupted"]) expect(html).not.toContain(words);
+    // The earlier failure of the same reply still reads 오류.
+    expect(card(html, "c1")).toContain("오류");
+    expect(card(html, "c1")).toContain("exit status 2");
+  });
+
+  it("is not counted as a failure: alone it leaves the steps closed", () => {
+    const html = renderParts([{ ...stoppedShell, error: "Tool execution interrupted", detail: "sleep 300\nTool execution interrupted" }, stopPart]);
+    expect(statuses(html)).toEqual(["stopped"]);
+    expect(html).not.toContain("오류");
+    expect(html).not.toContain("Tool execution interrupted");
+  });
+
+  it("reads 끝나지 않음 in the answer of a cut run", () => {
+    const html = renderParts([{ ...stoppedShell, name: "write", input: {}, error: "Tool execution interrupted", detail: "Tool execution interrupted" }, stopPart], true);
+    expect(statuses(html)).toEqual(["unfinished"]);
+    expect(html).toContain(CUT_RUN.step);
+    expect(html).not.toContain("오류");
+    expect(html).not.toContain("Tool execution interrupted");
+  });
+
+  it("leaves a failure followed by more of the reply, and any failure of a reply that was not stopped, as 오류", () => {
+    expect(statuses(renderParts([failedLint, { id: "x", kind: "text", end: 4 }, stopPart], false, "실패함"))).toEqual(["error"]);
+    expect(statuses(renderParts([stoppedShell]))).toEqual(["error"]);
+    expect(statuses(renderParts([stoppedShell], true))).toEqual(["error"]);
+  });
+});
+
 describe("the notice at the end of the conversation", () => {
   it("says the answer was cut, and not that the user stopped it", () => {
     const html = renderToStaticMarkup(<CutRunNotice />);
