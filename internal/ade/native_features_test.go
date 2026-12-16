@@ -1504,6 +1504,7 @@ func TestSessionControlsWaitForTheProjectLock(t *testing.T) {
 			}
 			// Both locks were given back: the Project can be locked again.
 			lock.Lock()
+			//lint:ignore SA2001 taking the lock proves it was released; nothing runs under it
 			lock.Unlock()
 		})
 	}

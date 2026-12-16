@@ -128,7 +128,7 @@ func helperCommand(t *testing.T, mode string, extra ...string) ([]string, []stri
 	return []string{os.Args[0], "-test.run=^TestMCPHelperProcess$"}, env
 }
 
-func runHelper(t *testing.T, mode, protocol string, timeout time.Duration, extra ...string) (*mcpToolList, error, *mcpStdio) {
+func runHelper(t *testing.T, mode, protocol string, timeout time.Duration, extra ...string) (*mcpToolList, *mcpStdio, error) {
 	t.Helper()
 	command, env := helperCommand(t, mode, extra...)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -139,7 +139,7 @@ func runHelper(t *testing.T, mode, protocol string, timeout time.Duration, extra
 	}
 	list, err := listMCPToolsOver(ctx, conn, protocol)
 	conn.close()
-	return list, err, conn
+	return list, conn, err
 }
 
 func toolNames(list *mcpToolList) string {
@@ -151,7 +151,7 @@ func toolNames(list *mcpToolList) string {
 }
 
 func TestMCPStdioLegacyPaginationAndServerRequests(t *testing.T) {
-	list, err, _ := runHelper(t, "legacy", "auto", 8*time.Second)
+	list, _, err := runHelper(t, "legacy", "auto", 8*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestMCPStdioLegacyPaginationAndServerRequests(t *testing.T) {
 
 func TestMCPStdioModernDiscover(t *testing.T) {
 	for _, protocol := range []string{"", "auto", mcpModernVersion} {
-		list, err, _ := runHelper(t, "modern", protocol, 8*time.Second)
+		list, _, err := runHelper(t, "modern", protocol, 8*time.Second)
 		if err != nil {
 			t.Fatalf("%q: %v", protocol, err)
 		}
@@ -170,14 +170,14 @@ func TestMCPStdioModernDiscover(t *testing.T) {
 			t.Fatalf("%q: unexpected result: %+v", protocol, list)
 		}
 	}
-	if _, err, _ := runHelper(t, "modern", "legacy", 8*time.Second); err == nil {
+	if _, _, err := runHelper(t, "modern", "legacy", 8*time.Second); err == nil {
 		t.Fatal("a legacy-only client must not succeed against a modern-only server")
 	}
 }
 
 func TestMCPStdioSilentLegacyFallsBackAfterDiscoverTimeout(t *testing.T) {
 	start := time.Now()
-	list, err, _ := runHelper(t, "silent", "auto", 8*time.Second)
+	list, _, err := runHelper(t, "silent", "auto", 8*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,13 +187,13 @@ func TestMCPStdioSilentLegacyFallsBackAfterDiscoverTimeout(t *testing.T) {
 }
 
 func TestMCPStdioLimitsAndFailures(t *testing.T) {
-	if _, err, _ := runHelper(t, "hang", "legacy", 700*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := runHelper(t, "hang", "legacy", 700*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("hang: %v", err)
 	}
-	if _, err, _ := runHelper(t, "huge", "legacy", 8*time.Second); !errors.Is(err, errMCPTooLarge) {
+	if _, _, err := runHelper(t, "huge", "legacy", 8*time.Second); !errors.Is(err, errMCPTooLarge) {
 		t.Fatalf("huge: %v", err)
 	}
-	if _, err, _ := runHelper(t, "garbage", "legacy", 8*time.Second); !errors.Is(err, errMCPMalformed) {
+	if _, _, err := runHelper(t, "garbage", "legacy", 8*time.Second); !errors.Is(err, errMCPMalformed) {
 		t.Fatalf("garbage: %v", err)
 	}
 	conn, err := startMCPStdio(context.Background(), []string{"/bin/sh", "-c", "echo secret-token-value failed to start >&2; exit 3"}, []string{"PATH=/usr/bin:/bin"}, t.TempDir())
@@ -222,7 +222,7 @@ func TestMCPStdioFloodWithoutReadingStdinHonoursDeadline(t *testing.T) {
 	done := make(chan outcome, 1)
 	started := time.Now()
 	go func() {
-		_, err, conn := runHelper(t, "flood", "auto", 4*time.Second, "EZ_MCP_PIDFILE="+pidFile)
+		_, conn, err := runHelper(t, "flood", "auto", 4*time.Second, "EZ_MCP_PIDFILE="+pidFile)
 		done <- outcome{err, conn}
 	}()
 	var got outcome
@@ -245,7 +245,7 @@ func TestMCPStdioFloodWithoutReadingStdinHonoursDeadline(t *testing.T) {
 // A reply written just before the server exits is still delivered.
 func TestMCPStdioPrefersReplyOverExit(t *testing.T) {
 	for range 20 {
-		list, err, _ := runHelper(t, "answer-exit", "legacy", 5*time.Second)
+		list, _, err := runHelper(t, "answer-exit", "legacy", 5*time.Second)
 		if err != nil || toolNames(list) != "last" {
 			t.Fatalf("reply lost to exit: %v %v", list, err)
 		}
@@ -305,7 +305,7 @@ func TestAProcessBeingReapedHasEnded(t *testing.T) {
 
 func TestMCPStdioKillsWholeProcessGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	_, err, conn := runHelper(t, "spawn", "legacy", 600*time.Millisecond, "EZ_MCP_PIDFILE="+pidFile)
+	_, conn, err := runHelper(t, "spawn", "legacy", 600*time.Millisecond, "EZ_MCP_PIDFILE="+pidFile)
 	if err == nil {
 		t.Fatal("spawn helper never answers")
 	}
