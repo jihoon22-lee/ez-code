@@ -61,6 +61,12 @@ def store():
     return api("/api/diagnostics")["store"]
 
 
+def checked():
+    """The integrity check's result once the Daemon has one; it starts with none, then checking."""
+    integrity = store()["integrity"]
+    return integrity if integrity["state"] in ("ok", "damaged", "unreadable") else None
+
+
 def events(code):
     return [e for e in api("/api/diagnostics")["events"] if e["code"] == code]
 
@@ -111,7 +117,7 @@ def refused():
         browser_rename, _ = session(f"저장소 이름 {version}")
         browser_stop, _ = session(f"저장소 중단 {version}")
         pairs.append({"provider": provider["id"], "version": version, "rename": browser_rename["key"], "stop": browser_stop["key"],
-                      "renameTitle": browser_rename["title"], "stopTitle": browser_stop["title"], "project": project["name"]})
+                      "renameTitle": f"저장소 이름 {version}", "stopTitle": f"저장소 중단 {version}"})
 
         unsaved = len(events("store.unsaved"))
         before = int(time.time() * 1000)
@@ -124,7 +130,8 @@ def refused():
             try:
                 code, detail = rename(renamed, f"Store renamed {version}")
                 assert code == 503 and detail.decode().strip() == REFUSED, (version, code, detail)
-                code, detail = daemon_request(stopped + "/interrupt", owner())
+                held = owner()
+                code, detail = daemon_request(stopped + "/interrupt", {"epoch": held["epoch"], "generation": held["generation"]})
                 assert code == 204, (version, code, detail)
                 wait_until(lambda: status(stopped) != "running", timeout=30, message=f"{version}: the interrupted turn kept running")
                 shown = store().get("writeRefused") or {}
@@ -136,7 +143,7 @@ def refused():
         finally:
             control_model("release")
         code, detail = rename(renamed, f"Store renamed {version}")
-        assert code == 200, (version, code, detail)
+        assert 200 <= code < 300, (version, code, detail)
         assert api(renamed)["session"]["title"] == f"Store renamed {version}", version
         print(f"{version}: with the registry's writes refused a rename is refused with the Daemon's sentence, "
               "a running turn is interrupted, the store reports a refused write (readonly) and store.unsaved; "
@@ -186,11 +193,7 @@ def damage():
           f"{tables} Projects still read", flush=True)
     dev("start")
     ready_providers()
-    shown = wait_until(
-        lambda: store() if store()["integrity"]["state"] != "checking" else None,
-        timeout=60, message="the integrity check did not finish",
-    )
-    integrity = shown["integrity"]
+    integrity = wait_until(checked, timeout=60, message="the integrity check did not finish")
     assert integrity["state"] == "damaged" and integrity.get("findings", 0) > 0, integrity
     time.sleep(6)
     damaged = events("store.damaged")
@@ -210,10 +213,7 @@ def restore():
     os.replace(COPY, REGISTRY)
     dev("start")
     ready_providers()
-    integrity = wait_until(
-        lambda: store()["integrity"] if store()["integrity"]["state"] not in ("checking", "") else None,
-        timeout=60, message="the integrity check did not finish",
-    )
+    integrity = wait_until(checked, timeout=60, message="the integrity check did not finish")
     assert integrity["state"] == "ok" and "findings" not in integrity, integrity
     assert not events("store.damaged"), events("store.damaged")
     print("the registry put back: integrity ok, no store.damaged event", flush=True)

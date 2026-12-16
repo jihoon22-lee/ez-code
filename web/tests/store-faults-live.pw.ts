@@ -144,7 +144,8 @@ for (const [label, viewport] of [["데스크톱", DESKTOP], ["모바일", MOBILE
     pane = await openSession(page, base, pair.rename);
     await rename(pane, renamed);
     await expect(page.getByText("세션 이름을 변경했습니다", { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(pane.getByText(renamed, { exact: true }).first()).toBeVisible();
+    // The pane's tab carries the title.
+    await expect(page.getByText(renamed, { exact: true }).first()).toBeVisible();
     // The last refused write stays on the screen: it is when it happened, not a state.
     const store = await openDiagnostics(page, mobile);
     await expect(store.getByText("마지막으로 거부된 기록: 읽기 전용", { exact: true })).toBeVisible({ timeout: 15_000 });
