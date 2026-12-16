@@ -269,10 +269,17 @@ run_stack() (
       else
         EZ_CODE_TEST_MOBILE=1 EZ_CODE_WEB_DIST="$suite/build/web" EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test mobile-a11y.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/mobile-webkit"
         EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test input-preservation-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit"
+        EZ_EXPERIENCE_TEST=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test conversation-rendering-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit-rendering"
       fi
       ;;
     shell)
       EZ_CODE_TEST_SHELL=1 pnpm -C web exec playwright test shell-review.pw.ts shell-panes-live.pw.ts editor-live.pw.ts terminal-lifecycle-live.pw.ts terminal-scrollback-live.pw.ts context-menus-live.pw.ts browser-faults-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright"
+      # The terminal and what a broken or blocked browser meets, on Safari's engine too.
+      if [[ ${EZ_SKIP_WEBKIT:-0} == 1 ]]; then
+        echo "WebKit was left out of this run (EZ_SKIP_WEBKIT=1). CI runs it." >&2
+      else
+        EZ_CODE_TEST_SHELL=1 EZ_PLAYWRIGHT_BROWSER=webkit pnpm -C web exec playwright test terminal-lifecycle-live.pw.ts browser-faults-live.pw.ts --output "$EZ_CODE_INSTANCE_ROOT/playwright/webkit"
+      fi
       ;;
     history)
       python3 scripts/history-test.py

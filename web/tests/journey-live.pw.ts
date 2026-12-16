@@ -311,12 +311,12 @@ async function networkCut(page: Page, base: string, pane: Locator, s: JourneySes
   await shot(page, `desktop-${s.version}-network-back.png`);
 }
 
-async function journey(page: Page, base: string, s: JourneySession, size: Size, network: NetworkCutProxy) {
+async function journey(page: Page, base: string, s: JourneySession, size: Size, network: NetworkCutProxy | null) {
   await page.setViewportSize(size === "mobile" ? MOBILE : DESKTOP);
   const pane = await openFromOverview(page, base, s, size);
   await conversation(page, base, pane, s, size, size === "mobile" ? s.mobile : s.prompts);
   await gitReview(page, pane, s, size);
-  if (size === "desktop") await networkCut(page, base, pane, s, network);
+  if (size === "desktop" && network) await networkCut(page, base, pane, s, network);
   await terminal(page, pane, s, size);
   await contextUsage(page, base, pane, s, size);
 }
@@ -324,23 +324,26 @@ async function journey(page: Page, base: string, s: JourneySession, size: Size, 
 test.describe("사용자 여정", () => {
   test.skip(!enabled(), "Run scripts/journey-test.py (./scripts/test-stack journey)");
 
-  test("외부 등록 OpenCode: 전체 프로젝트, 대화, 도구와 승인, Git 리뷰, 터미널, 네트워크 단절 (데스크톱, 390×844)", async ({ browser }) => {
+  test("외부 등록 OpenCode: 전체 프로젝트, 대화, 도구와 승인, Git 리뷰, 터미널, 네트워크 단절 (데스크톱, 390×844)", async ({ browser, browserName }) => {
     const sessions = journeySessions();
     test.setTimeout(60_000 + sessions.length * (sessions[0].real ? 900_000 : 300_000));
-    // Everything the browser sends goes through a proxy the network cut can unplug.
-    const network = await startNetworkCutProxy();
-    const context = await browser.newContext({ proxy: network.proxy, viewport: DESKTOP });
+    // Everything the browser sends goes through a proxy the network cut can
+    // unplug. Playwright's WebKit does not carry the terminal's WebSocket
+    // through that proxy (the terminal stays empty), so the WebKit pass runs
+    // without the proxy and the network cut, which the Chromium pass covers.
+    const network = browserName === "webkit" ? null : await startNetworkCutProxy();
+    const context = await browser.newContext({ ...(network ? { proxy: network.proxy } : {}), viewport: DESKTOP });
     try {
       const page = await context.newPage();
       const { base } = await openPrivateBrowser(page);
-      expect(network.seen(), "the browser reaches the app through the proxy").toBeGreaterThan(0);
+      if (network) expect(network.seen(), "the browser reaches the app through the proxy").toBeGreaterThan(0);
       for (const s of sessions) {
         await test.step(`${s.version} 데스크톱`, () => journey(page, base, s, "desktop", network));
         await test.step(`${s.version} 390×844`, () => journey(page, base, s, "mobile", network));
       }
     } finally {
       await context.close();
-      await network.close();
+      await network?.close();
     }
   });
 });

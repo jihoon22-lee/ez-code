@@ -20,6 +20,18 @@ const UPDATED = "앱이 새 버전으로 업데이트되었습니다";
 const OFFER = "앱 일부를 불러오지 못했습니다. 새 버전으로 업데이트되었을 수 있습니다.";
 const MIXED = "체크포인트 복원이 끝나지 않아 파일이 두 시점의 상태로 섞여 있을 수 있습니다";
 
+// Projects a test registered; unregistered afterwards so that the specs after
+// this one in the shared instance find only their own rows in the sidebar.
+const registered: { base: string; id: string }[] = [];
+test.afterEach(async ({ page }) => {
+  for (const p of registered.splice(0)) {
+    // A run that just ended can hold the unregistration back for a moment.
+    await expect
+      .poll(async () => (await page.request.delete(`${p.base}/api/projects/${p.id}`, { headers: { Origin: p.base } })).status(), { timeout: 20000 })
+      .toBeLessThan(300);
+  }
+});
+
 function enabled() {
   test.skip(process.env.EZ_CODE_TEST_SHELL !== "1", "Run scripts/test-stack shell in its own instance");
 }
@@ -43,7 +55,10 @@ async function setup(page: Page) {
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", ["-c", "user.name=ez", "-c", "user.email=ez@example.invalid", ...args], { cwd, stdio: "pipe" });
   const projects: Project[] = [];
-  for (const name of ["Atlas API", "Mobile Client"]) {
+  // The instance is shared with the specs before this one: the sidebar is
+  // filtered to this test's Projects, named with a token of their own.
+  const token = `fx${Date.now().toString(36)}`;
+  for (const name of [`Atlas API ${token}`, `Mobile Client ${token}`]) {
     const directory = join(dir, name);
     mkdirSync(directory);
     writeFileSync(join(directory, "README.md"), `# ${name}\n`);
@@ -51,6 +66,7 @@ async function setup(page: Page) {
     git(directory, "add", ".");
     git(directory, "commit", "-q", "-m", "init");
     projects.push(await post("/api/projects", { directory, trust: true }));
+    registered.push({ base, id: projects[projects.length - 1].id });
   }
   const state = async (): Promise<StateSnapshot> => (await page.request.get(base + "/api/state")).json();
   const provider = (await state()).providers[0];
@@ -71,13 +87,23 @@ async function setup(page: Page) {
   await page.reload();
   await expect(overviewHeading(page)).toBeVisible();
   const sidebar = page.locator("#left-sidebar");
+  const filter = sidebar.getByPlaceholder("프로젝트·세션 필터");
+  const row = (key: string) => {
+    const found = sidebar.locator(`[data-sidebar-session="${key}"]`).first();
+    return {
+      click: async () => {
+        if ((await filter.inputValue()) !== token) await filter.fill(token);
+        await found.click();
+      },
+    };
+  };
   const titles: Record<string, string> = { [a]: "라우트 검토", [b]: "색상 토큰" };
   const openSession = async (key: string) => {
-    await sidebar.locator(`[data-sidebar-session="${key}"]`).first().click();
+    await row(key).click();
     await expect(page.getByRole("tablist", { name: /세션 탭/ }).locator('[role="tab"][aria-selected="true"]')).toContainText(titles[key]);
     await expect(page.locator("textarea").first()).toBeVisible({ timeout: 15000 });
   };
-  return { root, base, post, projects, a, b, sidebar, openSession, state };
+  return { root, base, post, projects, a, b, sidebar, row, openSession, state };
 }
 
 const coreNav = (page: Page) => page.getByRole("navigation", { name: "핵심 보기" });
@@ -228,7 +254,7 @@ test("렌더 중 오류: 세션 화면과 도구 패널은 그 자리에만 오�
     return route.fulfill({ json: { checkpoints: 7 } });
   };
   await page.route(listOfA, brokenList);
-  await s.sidebar.locator(`[data-sidebar-session="${s.a}"]`).first().click();
+  await s.row(s.a).click();
   const sessionCrash = page.getByRole("alert").filter({ hasText: "세션 렌더링 중 오류가 발생했습니다" });
   await expect(sessionCrash).toBeVisible({ timeout: 20000 });
   await expect(sessionCrash.getByRole("button", { name: "다시 시도" })).toBeVisible();
