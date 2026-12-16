@@ -110,7 +110,7 @@ export function RightSidebar({ mobile, onClose }: { mobile?: boolean; onClose?: 
   return (
     <div className={cn("flex flex-col h-full bg-panel min-w-0", !mobile && "border-l border-border")}>
       {/* Context Header */}
-      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-3 shrink-0">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[12.5px] font-semibold text-text truncate">

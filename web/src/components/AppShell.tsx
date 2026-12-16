@@ -356,8 +356,9 @@ export function AppShell() {
 
   return (
     <div className="flex flex-col h-dvh w-screen overflow-hidden bg-bg text-text">
-      {/* Slim Paseo Top Header (40px) */}
-      <header className="h-10 px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
+      {/* Slim Paseo Top Header (40px). On a phone it is 44px: the 44px touch areas of its icon buttons fill it
+          and do not reach into the tab row below. */}
+      <header className="h-10 max-md:h-[44px] pointer-coarse:h-[44px] px-2.5 border-b border-border bg-panel flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {isDesktop && (
             <IconButton
@@ -407,8 +408,8 @@ export function AppShell() {
           <Kbd>{shortcutLabel("K")}</Kbd>
         </button>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right Controls: far enough apart on a phone that the 44px touch areas of the icon buttons do not overlap */}
+        <div className="flex items-center gap-1 max-md:gap-3 pointer-coarse:gap-3 shrink-0">
           {!isDesktop && (
             <IconButton
               aria-label="검색"
