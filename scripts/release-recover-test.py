@@ -569,6 +569,12 @@ with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
             signal.signal(number, signal.SIG_DFL)
         release._ending = False
         scope["occupied"]("gateway", {"Local": local, "Public": port})
+        # An address Tailscale names but no interface here holds (Tailscale
+        # stopped, IPv6 off) is not a taken port: the Gateway binds only the
+        # interface's addresses, so the start goes ahead.
+        absent = {"Self": {"TailscaleIPs": ["192.0.2.1", "2001:db8::1"]}}
+        with patch.dict(scope, get_json=lambda *words: absent):
+            scope["occupied"]("gateway", {"Local": local, "Public": port})
 
         failing = root / "role"
         failing.write_text("#!/bin/sh\nsleep 0.3\nexit 1\n")

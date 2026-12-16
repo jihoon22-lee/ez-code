@@ -359,12 +359,22 @@ def occupied(role, cfg):
         for address in tailnet_addresses() if public else ():
             # The Gateway listens on each tailnet address of this device
             # (internal/ade/tailnet.go), and ends at once if one is taken.
+            # Only a taken port refuses the start. Tailscale also names
+            # addresses that are not on an interface here (stopped, or no
+            # IPv6); the Gateway binds the interface's addresses and skips
+            # those, so any other failure is left to it.
             family = socket.AF_INET6 if ":" in address else socket.AF_INET
-            with socket.socket(family) as probe:
+            try:
+                probe = socket.socket(family)
+            except OSError:
+                continue
+            with probe:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 try:
                     probe.bind((address, public))
                 except OSError as error:
+                    if error.errno != errno.EADDRINUSE:
+                        continue
                     raise RuntimeError(
                         f"Tailscale 주소 {address}의 포트 {public}을(를) 다른 프로그램이 사용 중이라 "
                         "Gateway를 시작하지 않았습니다. 그 프로그램을 멈추거나, "
