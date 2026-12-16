@@ -287,3 +287,24 @@ test("알림의 닫기 버튼은 44×44 터치 영역을 가진다", async ({ pa
   await expect(host.getByText("전송 실패")).toBeHidden();
 });
 
+test("휴대폰의 알림은 세션 탭 줄과 머리글을 가리지 않는다", async ({ page }) => {
+  test.skip(process.env.EZ_CODE_TEST_MOBILE !== "1", "Run scripts/test-stack experience");
+  await open(page);
+  const host = await failedSend(page);
+  const toast = (await host.locator("> div").first().boundingBox())!;
+  const covered = await page.evaluate((toastRect) => {
+    const inside = (r: DOMRect) =>
+      r.left < toastRect.x + toastRect.width && r.right > toastRect.x && r.top < toastRect.y + toastRect.height && r.bottom > toastRect.y;
+    return Array.from(document.querySelectorAll('header button, [role="tablist"] button, [role="tab"]'))
+      .filter((el) => inside(el.getBoundingClientRect()))
+      .map((el) => el.getAttribute("aria-label") ?? (el.textContent ?? "").trim().slice(0, 20));
+  }, toast);
+  expect(covered, "controls under the notification").toEqual([]);
+  // Each tab can still be tapped: what is at its centre is the tab, not the notification.
+  for (const tab of await page.getByRole("tab").all()) {
+    const rect = (await tab.boundingBox())!;
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[data-toast-host]") !== null, [rect.x + rect.width / 2, rect.y + rect.height / 2]);
+    expect(hit, "a tab under the notification").toBe(false);
+  }
+});
+
