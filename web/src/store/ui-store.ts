@@ -36,17 +36,16 @@ import { useAppStore } from "./app-store";
 import { toast } from "./toast-store";
 import { safeStorage, trySetItem, type StorageLike } from "../lib/safe-storage";
 import { setOpenSessionCheck } from "./composer-memory";
-import { adoptDraftValues, applyDraftChanges, DRAFT_LIMIT, parseDrafts, sameDrafts } from "./draft-sync";
 import { noteSharedEdit } from "../lib/shared-edits";
 import { createEmptyProviderWatch } from "./empty-providers";
-import { heldDraftChanged } from "./held-requests";
-import { withheldQueueTexts } from "./withheld-queue-texts";
 import { forgetRemovedSessions, providerOfSessionKey, sessionSurvival, wasSessionRemoved } from "./removed-sessions";
 import { createDialogsSlice } from "./ui/dialogs";
+import { adoptStoredDrafts, createDraftsSlice, DRAFTS_STORAGE_KEY, flushDrafts } from "./ui/drafts";
 import { createListFiltersSlice } from "./ui/list-filters";
 import type { UIState } from "./ui/state";
 
 export type { CollabAction } from "./ui/dialogs";
+export { adoptSharedDrafts } from "./ui/drafts";
 export type { SidebarFilter } from "./ui/list-filters";
 
 export type ThemeMode = "system" | "dark" | "light";
@@ -214,11 +213,6 @@ export interface UIRest {
   /** Drops the tools scope (a sidebar menu pointed the tools somewhere else). */
   clearToolsScope: () => void;
 
-  // Per-session text drafts (in-memory + persisted, bounded LRU)
-  drafts: Record<string, string>;
-  setDraft: (sessionKey: string, text: string) => void;
-  clearDraft: (sessionKey: string) => void;
-
   // Per-session composer send mode while running ("queue" | "steer")
   runningSendMode: "queue" | "steer";
   setRunningSendMode: (mode: "queue" | "steer") => void;
@@ -227,95 +221,6 @@ export interface UIRest {
 let jumpSeq = 0;
 
 const emptyProviders = createEmptyProviderWatch();
-
-const DRAFTS_STORAGE_KEY = "ez-code-drafts-v1";
-let draftSaveTimer: number | null = null;
-
-function loadStoredDrafts(): Record<string, string> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") return parsed as Record<string, string>;
-    }
-    // Migrate legacy drafts from ez-code-ui-v4 if present
-    const legacy = window.localStorage.getItem("ez-code-ui-v4");
-    if (legacy) {
-      const parsed = JSON.parse(legacy) as { state?: { drafts?: Record<string, string> } };
-      if (parsed?.state?.drafts && typeof parsed.state.drafts === "object") {
-        // Nothing is stored under the drafts key yet: these count as this
-        // tab's edits, so the first save stores them instead of dropping them.
-        for (const [key, text] of Object.entries(parsed.state.drafts)) {
-          if (typeof text === "string" && text) draftChanges.set(key, text);
-        }
-        return parsed.state.drafts;
-      }
-    }
-  } catch { /* ignore storage errors */ }
-  return {};
-}
-
-// What this tab typed or cleared since it last saved (see draft-sync.ts).
-const draftChanges = new Map<string, string | null>();
-
-function readStoredDrafts(): Record<string, string> {
-  return parseDrafts(window.localStorage.getItem(DRAFTS_STORAGE_KEY));
-}
-
-/** Saves this tab's draft edits into what is stored now, other tabs' drafts included. */
-function flushDrafts() {
-  if (typeof window === "undefined") return;
-  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
-  draftSaveTimer = null;
-  if (draftChanges.size === 0) return;
-  try {
-    const stored = readStoredDrafts();
-    const merged = applyDraftChanges(stored, draftChanges);
-    if (!sameDrafts(stored, merged)) window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
-    draftChanges.clear();
-  } catch {
-    // Storage is full or unavailable: the edits stay for the next save.
-    return;
-  }
-  adoptStoredDrafts();
-}
-
-/** Shows the drafts other tabs stored; what this tab has not saved yet stays on top. */
-function adoptStoredDrafts() {
-  if (typeof window === "undefined") return;
-  let merged: Record<string, string>;
-  try {
-    // Only a save drops drafts over the limit; showing what is stored does not.
-    merged = adoptDraftValues(readStoredDrafts(), draftChanges);
-  } catch {
-    return;
-  }
-  if (!sameDrafts(useUI.getState().drafts, merged)) useUI.setState({ drafts: merged });
-}
-
-/**
- * Takes over drafts as the Daemon holds them ("" removes one). This is not
- * an edit of this tab: it goes straight into what is stored, where the
- * other tabs of this browser find it.
- */
-export function adoptSharedDrafts(changes: ReadonlyMap<string, string>) {
-  const fromDaemon = new Map<string, string | null>();
-  for (const [key, text] of changes) fromDaemon.set(key, text || null);
-  let stored = false;
-  if (typeof window !== "undefined") {
-    try {
-      const before = readStoredDrafts();
-      const merged = adoptDraftValues(before, fromDaemon);
-      if (!sameDrafts(before, merged)) window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(merged));
-      stored = true;
-    } catch {
-      // Storage is full or unavailable: they are shown from memory.
-    }
-  }
-  if (stored) adoptStoredDrafts();
-  else useUI.setState((s) => ({ drafts: adoptDraftValues(s.drafts, fromDaemon) }));
-}
 
 /** Takes over pins as the Daemon holds them (false removes one); not a toggle made here. */
 export function adoptSharedPins(changes: ReadonlyMap<string, boolean>) {
@@ -330,20 +235,6 @@ export function adoptSharedPins(changes: ReadonlyMap<string, boolean>) {
     }
     return changed ? { pinnedSessions: next } : s;
   });
-}
-
-function noteDraftChange(sessionKey: string, text: string | null) {
-  // A held first prompt's request ID is stored only while the draft is it,
-  // and text put back after an unfollowed queue add is held back as long.
-  heldDraftChanged(sessionKey, text ?? "");
-  withheldQueueTexts.draftChanged(sessionKey, text ?? "");
-  noteSharedEdit("drafts", sessionKey, text === null);
-  if (typeof window === "undefined") return;
-  // Re-inserting keeps the edits in the order they were made.
-  draftChanges.delete(sessionKey);
-  draftChanges.set(sessionKey, text);
-  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
-  draftSaveTimer = window.setTimeout(flushDrafts, 300);
 }
 
 // Every tab stores the whole UI state under one key. Three things keep a tab
@@ -462,6 +353,7 @@ export const useUI = create<UIState>()(
     (set, get, api) => ({
       ...createDialogsSlice(set, get, api),
       ...createListFiltersSlice(set, get, api),
+      ...createDraftsSlice(set, get, api),
       theme: "system",
       reducedMotion: defaultReducedMotion(),
       desktopNotifications: false,
@@ -781,32 +673,6 @@ export const useUI = create<UIState>()(
         }),
       clearTerminalOpen: () => set({ pendingTerminalOpen: null }),
       clearToolsScope: () => set((s) => (s.toolsScope ? { toolsScope: null } : s)),
-
-      drafts: loadStoredDrafts(),
-      setDraft: (sessionKey, text) =>
-        set((s) => {
-          const next = { ...s.drafts };
-          // Always delete first so re-inserting refreshes MRU order (true LRU eviction).
-          delete next[sessionKey];
-          if (text) {
-            next[sessionKey] = text;
-            const keys = Object.keys(next);
-            if (keys.length > DRAFT_LIMIT) {
-              delete next[keys[0]];
-            }
-          }
-          noteDraftChange(sessionKey, text || null);
-          return { drafts: next };
-        }),
-      clearDraft: (sessionKey) =>
-        set((s) => {
-          // Noted even when this tab holds no draft: another tab may have stored one.
-          noteDraftChange(sessionKey, null);
-          if (!(sessionKey in s.drafts)) return s;
-          const next = { ...s.drafts };
-          delete next[sessionKey];
-          return { drafts: next };
-        }),
 
       runningSendMode: "queue",
       setRunningSendMode: (runningSendMode) => set({ runningSendMode }),
