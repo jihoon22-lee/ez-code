@@ -168,28 +168,31 @@ def damage():
     os.chmod(COPY, 0o600)
     # As store_health_test.go does: a table of its own, then a run of its
     # pages overwritten, away from the header, the schema and the tables the
-    # Daemon reads.
+    # Daemon reads. The pages are leaves of the table's index: SQLite's check
+    # walks past them and lists what it found. (Overwriting leaves of the
+    # table itself makes the check stop at the first with SQLITE_CORRUPT; the
+    # Daemon then reports the file damaged without a count of findings.)
     with contextlib.closing(sqlite3.connect(REGISTRY)) as db:
         page_size = db.execute("PRAGMA page_size").fetchone()[0]
-        first = db.execute("PRAGMA page_count").fetchone()[0]
         db.execute("CREATE TABLE store_fault_filler(id INTEGER PRIMARY KEY, body TEXT)")
         db.execute("CREATE INDEX store_fault_filler_body ON store_fault_filler(body)")
         db.executemany("INSERT INTO store_fault_filler(body) VALUES(?)", [(chr(ord("a") + i % 26) * 300,) for i in range(400)])
         db.commit()
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-        last = db.execute("PRAGMA page_count").fetchone()[0]
-    # The schema's own pages, if adding two entries needed one, come first;
-    # the pages from here on hold only the filler's rows and index entries.
-    start = first + 10
-    assert last >= start + 6, (first, last)
+        leaves = [row[0] for row in db.execute(
+            "SELECT pageno FROM dbstat WHERE name='store_fault_filler_body' AND pagetype='leaf' ORDER BY pageno"
+        )]
+    assert len(leaves) >= 8, leaves
+    pages = leaves[2:8]
     with open(REGISTRY, "r+b") as file:
-        file.seek((start - 1) * page_size)
-        file.write(b"\xa5" * (6 * page_size))
+        for page in pages:
+            file.seek((page - 1) * page_size)
+            file.write(b"\xa5" * page_size)
     with contextlib.closing(sqlite3.connect(REGISTRY.as_uri() + "?mode=ro", uri=True)) as db:
         found = [row[0] for row in db.execute("PRAGMA quick_check(64)")]
         tables = db.execute("SELECT count(*) FROM projects").fetchone()[0]
     assert found and found != ["ok"], found
-    print(f"registry damaged: pages {start}-{start + 5} of {last} overwritten; quick_check reports {len(found)} lines; "
+    print(f"registry damaged: index pages {pages} overwritten; quick_check reports {len(found)} findings; "
           f"{tables} Projects still read", flush=True)
     dev("start")
     ready_providers()
