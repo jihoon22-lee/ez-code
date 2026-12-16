@@ -26,7 +26,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from instance import ISOLATED, ROOT, accepted, gateway, gateway_cookie, gateway_json, registered_providers, supervisor_rounds, wait_until, wait_update_ready
+from instance import ISOLATED, ROOT, accepted, gateway, gateway_cookie, gateway_json, identities, registered_providers, supervisor_rounds, wait_until, wait_update_ready
 from instance import daemon_json as api
 from release import KEPT_BACKUPS, control_marker, verify
 
@@ -344,6 +344,145 @@ def end(supervisor):
         supervisor.wait(timeout=30)
 
 
+def terminal_shows(path, epoch, marker):
+    """Whether the terminal's output, replayed from its start through the
+    running Gateway, holds marker."""
+    connection = gateway()
+    output = bytearray()
+    try:
+        connection.request(
+            "GET",
+            path + "/events?" + urlencode({"epoch": epoch}),
+            headers={"Cookie": gateway_cookie(), "Last-Event-ID": "0"},
+        )
+        response = connection.getresponse()
+        assert response.status == 200, response.status
+        frame = {}
+        deadline = time.monotonic() + 5
+        while marker.encode() not in output and time.monotonic() < deadline:
+            line = response.readline().decode().rstrip("\r\n")
+            if line and not line.startswith(":"):
+                key, value = line.split(":", 1)
+                frame[key] = value.lstrip(" ")
+            elif not line and frame:
+                if frame.get("event") == "output":
+                    output.extend(base64.b64decode(json.loads(frame["data"])["data"]))
+                frame = {}
+    except TimeoutError:
+        pass
+    finally:
+        connection.close()
+    return marker.encode() in output
+
+
+def live_work_across_switches(new_control, project, refused, switches, old, new):
+    """A held run, an open terminal with output and a pending permission
+    request, kept while the Daemon switch named by refused is refused (each is
+    a reason the Daemon is not ready for an update) and while the Gateway is
+    switched as switches says, each time on the same Daemon and Providers.
+    Then the form is answered and the run let go: each reaches Native once."""
+    form_provider = next(row["id"] for row in registered_providers() if row.get("enableProjectConfig"))
+    run_provider = next(row["id"] for row in registered_providers() if row["id"] != form_provider)
+
+    def session(provider, project, title):
+        row = api(
+            "/api/sessions",
+            {"provider": provider, "project": project["id"], "workspace": project["workspaces"][0]["id"],
+             "agent": "build", "model": "demo/demo", "title": title},
+        )
+        return "/api/sessions/" + quote(row["key"], safe=""), row["key"]
+
+    held_path, _ = session(run_provider, project, "Held across a switch")
+    # A Project whose own config has Native ask before it reads a file.
+    asking = ROOT / "test-workspaces" / f"asks-{old}-{new}"
+    asking.mkdir(parents=True)
+    (asking / "opencode.json").write_text(
+        json.dumps({"permissions": [{"action": "read", "resource": "*", "effect": "ask"}]})
+    )
+    (asking / "read-me.txt").write_text("read once after the switch\n")
+    form_project = api("/api/projects", accepted({"directory": str(asking)}))
+    form_path, form_key = session(form_provider, form_project, "Form across a switch")
+    api(form_path + "/prompt", {"text": "[ez-code fixture: read file] " + str(asking / "read-me.txt")})
+
+    def form():
+        rows = [
+            row for row in api("/api/attention?" + urlencode({"session": form_key}))["items"]
+            if row["kind"] == "permission" and row["status"] == "pending"
+        ]
+        assert len(rows) <= 1, rows
+        return rows[0] if rows else None
+
+    pending = wait_until(form, timeout=40, message="Native did not ask before reading outside the Workspace")
+    api("/ipc/test-model/hold", method="POST")
+    try:
+        api(held_path + "/prompt", {"text": "[ez-code fixture: wait before output]"})
+
+        def running():
+            rows = gateway_json(held_path + "/execution")["items"]
+            return next((row for row in rows if row["kind"] == "run" and row["status"] == "running"), None)
+
+        run_row = wait_until(running, timeout=40, message="The held run did not start")
+        terminals = f"/api/workspaces/{project['workspaces'][0]['id']}/terminals"
+        term = api(terminals, {"cols": 80, "rows": 24})
+        term_path = terminals + "/" + term["id"]
+
+        def type_in(text):
+            api(term_path + "/input", {"epoch": term["epoch"], "data": base64.b64encode(text.encode()).decode()})
+
+        # The shell prints the sum, so the echoed input never matches.
+        type_in("echo before-switch-$((20+22))\n")
+        wait_until(lambda: terminal_shows(term_path, term["epoch"], "before-switch-42"), timeout=20)
+        native = identities()
+        idle = subprocess.run([new_control, "check-idle"], text=True, capture_output=True, check=False)
+        assert idle.returncode != 0 and "열린 터미널 1개" in idle.stderr, idle
+        run(new_control, "release", *refused, fail="Daemon update blocked")
+        for number, (action, version) in enumerate(switches):
+            run(new_control, "release", action, "gateway", *([version] if action == "activate" else []))
+            assert running_release("gateway") == version and identities() == native, (version, identities(), native)
+            # The run goes on, the form is the same request at the same
+            # version, and the terminal shows what it printed before and
+            # takes new input.
+            assert running()["id"] == run_row["id"]
+            assert form() == pending, (form(), pending)
+            assert terminal_shows(term_path, term["epoch"], "before-switch-42")
+            type_in(f"echo after-switch-{number}-$((40+2))\n")
+            wait_until(
+                lambda: terminal_shows(term_path, term["epoch"], f"after-switch-{number}-42"),
+                timeout=20,
+                message=f"The terminal took no input after the Gateway switched to {version}",
+            )
+        api(
+            form_path + "/attention/permission/" + quote(pending["id"], safe=""),
+            {"epoch": pending["epoch"], "version": pending["version"], "action": "once"},
+        )
+    finally:
+        api("/ipc/test-model/release", method="POST")
+    wait_until(
+        lambda: texts(form_path).count(REPLY) == 1 and texts(held_path).count(REPLY) == 1,
+        timeout=40,
+        message="The answered form or the held run did not finish",
+    )
+    assert form() is None
+    # The answer reached Native once: one read ran, and one reply followed.
+    tools = [row["status"] for row in gateway_json(form_path + "/execution")["items"] if row["kind"] == "tool"]
+    assert tools == ["succeeded"], tools
+    # The held run finished once, as the same run.
+    runs = lambda: [(row["id"], row["status"]) for row in gateway_json(held_path + "/execution")["items"] if row["kind"] == "run"]  # noqa: E731
+    try:
+        wait_until(lambda: runs() == [(run_row["id"], "succeeded")], timeout=20)
+    except AssertionError:
+        raise AssertionError(("The held run did not finish once", runs(), run_row["id"])) from None
+    api(term_path, method="DELETE")
+    wait_update_ready(60, "Work kept across the switches did not end")
+    api("/api/projects/" + quote(form_project["id"], safe=""), method="DELETE")
+    print(
+        f"{old} -> {new}: a held run, an open terminal and a pending permission request kept their "
+        f"state while {' '.join(refused[:1])} of the Daemon was refused and the Gateway switched "
+        + ", ".join(version for _, version in switches),
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path, help="unpacked published bundle")
@@ -387,6 +526,11 @@ def main():
         "--runtimes",
         args.runtimes.resolve(strict=True),
     )
+    # One Provider reads a Project's own config (a test-model instance reads
+    # none by default), so that a Project can have Native ask before a read.
+    registrations = json.loads((ROOT / "providers.json").read_text())
+    registrations[0]["enableProjectConfig"] = True
+    (ROOT / "providers.json").write_text(json.dumps(registrations))
     supervisor = None
     try:
         run(old_control, "start")
@@ -395,15 +539,13 @@ def main():
         )
         assert running_release("daemon") == old and running_release("gateway") == old
         old_index = served_index()
-        # What the published release already does decides what the candidate
-        # can be seen to add, and what the published release is seen to leave
-        # alone. Its Daemon says which features it has; its start has or has
-        # not recorded what the operator wants running.
+        # An update is supported from v0.9.0 on (v0.7.1 goes through v0.9.0
+        # first): the published release exports usage, notifies browsers,
+        # answers A2A, asks about a repository's own config and records what
+        # the operator wants running. An older bundle fails here, not later.
         announced = set(api("/ipc")["features"])
-        exports, notifies, answers_agents, asks = (
-            name in announced for name in ("telemetry-otlp-v1", "push-v1", "a2a-v1", "project-trust-v1")
-        )
-        records_intent = (ROOT / "run-intent.json").exists()
+        assert {"telemetry-otlp-v1", "push-v1", "a2a-v1", "project-trust-v1"} <= announced, sorted(announced)
+        assert (ROOT / "run-intent.json").exists(), "the published release recorded no start"
 
         directory = ROOT / "test-workspaces" / "upgrade"
         directory.mkdir(parents=True)
@@ -424,8 +566,8 @@ def main():
             ],
             check=True,
         )
-        # A published release that asks about the repository's own OpenCode
-        # config is answered; one from before the question registers as it did.
+        # The published release asks about the repository's own OpenCode
+        # config, and is answered.
         project = api("/api/projects", accepted({"directory": str(directory)}))
         workspace = project["workspaces"][0]["id"]
         paths = {}
@@ -457,6 +599,11 @@ def main():
         wait_update_ready(60, "The published release never became idle")
         run(new_control, "check-idle")
         run(new_control, "release", "stage", candidate / "app")
+        # Work in progress keeps the published Daemon, and the candidate's
+        # Gateway comes in front of it (Gateway first) and goes back.
+        live_work_across_switches(
+            new_control, project, ("activate", "daemon", new), [("activate", new), ("rollback", old)], old, new
+        )
         run(new_control, "release", "activate", "daemon", new)
         assert running_release("daemon") == new and running_release("gateway") == old
         wait_until(providers_ready, timeout=75, message="Providers lost by the Daemon update")
@@ -471,18 +618,12 @@ def main():
 
         supervisor = supervise(new_control)
         report = supervisor_rounds()
-        if records_intent:
-            # The published release recorded its start, and a supervisor of
-            # the candidate goes by that record at once.
-            assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
-        else:
-            # The published release recorded no start, so a supervisor of the
-            # candidate stands by.
-            assert not (ROOT / "run-intent.json").exists()
-            assert "recorded" in report.get("standingBy", ""), report
+        # The published release recorded its start, and a supervisor of the
+        # candidate goes by that record at once.
+        assert report["roles"] == {"daemon": "running", "gateway": "running"} and "standingBy" not in report, report
         end(supervisor)
-        # Writing the unit records what runs now where nothing was recorded,
-        # and the unit's copy of the scripts supervises from then on.
+        # Writing the unit keeps the record of what runs, and the unit's copy
+        # of the scripts supervises from then on.
         unit = run(new_control, "supervisor-unit")
         assert f'"{ROOT}/control/scripts/dev" supervise' in unit, unit
         intent = json.loads((ROOT / "run-intent.json").read_text())
@@ -535,17 +676,12 @@ def main():
         assert code == (200 if "terminal-history-v1" in announced else 404), code
         api(terminals + "/" + term["id"] + "?" + urlencode({"epoch": term["epoch"]}), method="DELETE")
         wait_until(lambda: api(terminals)["items"] == [], timeout=30, message="The terminal did not close")
-        # A published release that records what the operator wants is
-        # supervised, and its stop is respected. One whose stop records
-        # nothing is a release the supervisor cannot follow: it leaves that
-        # release alone instead of undoing the stop.
+        # The published release records what the operator wants, so it is
+        # supervised and its stop is respected.
         stopped = json.loads((ROOT / "gateway.pid").read_text())["pid"]
         run(old_control, "stop")
         report = supervisor_rounds()
-        if records_intent:
-            assert report["roles"]["gateway"] == "stopped by the operator", report
-        else:
-            assert "not supervised" in report["roles"]["gateway"], report
+        assert report["roles"]["gateway"] == "stopped by the operator", report
         assert not Path(f"/proc/{stopped}").exists()
         assert json.loads((ROOT / "gateway.pid").read_text())["pid"] == stopped, "The supervisor started a Gateway"
         run(old_control, "start")
@@ -554,14 +690,9 @@ def main():
         assert {key: texts(path) for key, path in paths.items()} == before
         assert registry() == left_by_previous
         # The rollback put back the registry as the published release left
-        # it. A release from before the question has no column, so the
-        # candidate's went with it, and a folder that release registers now is,
-        # to the next update, one more Project from before the question: that
-        # release asked its Provider about the folder as soon as it was
-        # registered, so there is nothing left to withhold, and the update
-        # does not ask about it. A release that asks keeps its column, and a
-        # folder registered there without an answer stays unanswered.
-        assert ("config_trusted" in project_columns()) == asks
+        # it. That release asks too and keeps its column, and a folder
+        # registered there without an answer stays unanswered.
+        assert "config_trusted" in project_columns()
         during = ROOT / "test-workspaces" / "registered-in-rollback"
         during.mkdir(parents=True)
         during_project = api("/api/projects", {"directory": str(during)})
@@ -571,7 +702,7 @@ def main():
         assert running_release("daemon") == new and running_release("gateway") == new
         wait_until(providers_ready, timeout=75, message="Providers lost by reactivation")
         came_back = next(row for row in api("/api/state")["projects"] if row["id"] == during_project["id"])
-        assert came_back["configTrusted"] is (not asks), came_back
+        assert came_back["configTrusted"] is False, came_back
         # It is left again, so that what follows compares the same registry.
         wait_update_ready(60, "The candidate never became idle")
         api("/api/projects/" + quote(during_project["id"], safe=""), method="DELETE")
@@ -607,7 +738,11 @@ def main():
         inspect()
         assert (directory / "note.txt").read_text() == "written before the upgrade\n"
         # Work recorded by the candidate must not be discarded by a restore.
-        wait_update_ready(60, "The candidate never became idle")
+        # Work in progress keeps the candidate's Daemon from a rollback, and
+        # the Gateway goes back to the published release and forward again.
+        live_work_across_switches(
+            new_control, project, ("rollback", "daemon"), [("rollback", old), ("activate", new)], new, old
+        )
         run(new_control, "release", "rollback", "daemon", fail="Newer activity")
         assert running_release("daemon") == new
         report = status(new_control)
@@ -811,45 +946,30 @@ def main():
         )
         assert listed_sessions() >= set(paths)
         assert (ROOT / "telemetry.json").exists() and (ROOT / "daemon.log.1").exists() and bundles[0].exists()
-        if exports:
-            # It exports what it records itself, to the collector the
-            # candidate was given.
-            wait_until(
-                lambda: len(collector.ids) == sent + len(paths),
-                timeout=60,
-                message="The published release did not export what it recorded",
-            )
-        else:
-            assert len(collector.ids) == sent, "the published release sent usage"
+        # It exports what it records itself, to the collector the candidate
+        # was given.
+        wait_until(
+            lambda: len(collector.ids) == sent + len(paths),
+            timeout=60,
+            message="The published release did not export what it recorded",
+        )
         # The published release opens its own page on the candidate's data.
         assert served_index() == old_index
         assert ledger("SELECT count(*) FROM push_devices")[0][0] == 1 and (ROOT / "push.json").exists()
-        if notifies:
-            # It notifies the browser the candidate registered, with the
-            # candidate's key, of the runs it finished.
-            assert served("/sw.js")[0] == 200
-            wait_until(
-                lambda: len(pushes.got) == 1 + len(paths),
-                timeout=30,
-                message="The published release did not notify the registered browser",
-            )
-        else:
-            # It has no service worker to offer (a browser keeps the one it
-            # has, which handles only push and notificationclick) and sends
-            # nothing.
-            assert served("/sw.js")[0] == 404
-            assert len(pushes.got) == 1, "the published release sent a notification"
+        # It notifies the browser the candidate registered, with the
+        # candidate's key, of the runs it finished.
+        assert served("/sw.js")[0] == 200
+        wait_until(
+            lambda: len(pushes.got) == 1 + len(paths),
+            timeout=30,
+            message="The published release did not notify the registered browser",
+        )
         notified = len(pushes.got)
         kept = ledger("SELECT id, next, last_at FROM prompt_schedules")
         assert kept == [(planned["id"], planned["next"], 0)], kept
-        if answers_agents:
-            # The token the candidate issued opens the same Project there.
-            assert served(card, bearer) == (200, "application/json"), served(card, bearer)
-        else:
-            # The published release has no A2A route: the token opens nothing
-            # there.
-            assert not served(card, bearer)[1].startswith("application/json"), served(card, bearer)
-        # Either way its row is left alone.
+        # The token the candidate issued opens the same Project there, and
+        # its row is left alone.
+        assert served(card, bearer) == (200, "application/json"), served(card, bearer)
         assert ledger("SELECT project FROM a2a_tokens") == [(again["id"],)]
         wait_update_ready(60, "The published release never became idle")
         run(new_control, "release", "activate", "daemon", new)
@@ -994,12 +1114,8 @@ def main():
         print(
             f"{old} -> {new}: sessions, timelines and checkpoints of the published "
             "release survived activation, rollback, reactivation and a "
-            "re-registration of their path. "
-            + (
-                "A supervisor went by what the published release recorded, and respected its stop after the rollback."
-                if records_intent
-                else "A supervisor stood by until its unit recorded what runs, and left the published release alone after the rollback."
-            ),
+            "re-registration of their path. A supervisor went by what the published "
+            "release recorded, and respected its stop after the rollback.",
             flush=True,
         )
     finally:

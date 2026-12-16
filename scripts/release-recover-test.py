@@ -529,6 +529,47 @@ with tempfile.TemporaryDirectory(prefix="ez-recover-") as directory:
             else:
                 raise AssertionError("a second Daemon was allowed")
 
+        # The tailnet listener is checked the same way, on each address the
+        # Gateway binds (loopback stands in for the tailnet address), and a
+        # start refuses before it starts the Daemon.
+        tailnet = {"Self": {"TailscaleIPs": ["127.0.0.1"]}}
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            local = free.getsockname()[1]
+        started = []
+        with (
+            patch.dict(
+                scope,
+                get_json=lambda *words: tailnet,
+                owned=lambda role: False,
+                access=lambda: {"Local": local, "Public": port},
+                start=lambda role, cfg, **kw: started.append(role),
+                urls=lambda cfg: None,
+            ),
+            socket.socket() as taken,
+        ):
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            try:
+                scope["occupied"]("gateway", {"Local": local, "Public": port})
+            except RuntimeError as error:
+                assert f"{port}" in str(error) and "사용 중" in str(error), error
+            else:
+                raise AssertionError("a taken tailnet port was accepted")
+            with patch.object(sys, "argv", ["dev", "start"]):
+                try:
+                    scope["main"]()
+                except RuntimeError as error:
+                    assert f"{port}" in str(error) and "사용 중" in str(error), error
+                else:
+                    raise AssertionError("start went ahead on a taken tailnet port")
+            assert started == [], started
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_DFL)
+        release._ending = False
+        scope["occupied"]("gateway", {"Local": local, "Public": port})
+
         failing = root / "role"
         failing.write_text("#!/bin/sh\nsleep 0.3\nexit 1\n")
         failing.chmod(0o700)
