@@ -35,15 +35,9 @@ afterEach(() => {
 });
 
 describe("the command palette's 진단 열기", () => {
-  it("is offered only when the Daemon has diagnostics-v1", () => {
+  it("is offered without asking for diagnostics-v1, which the Gateway requires", () => {
     useUI.setState({ commandPaletteOpen: true });
     useAppStore.setState({ features: ["usage-ledger"] });
-    const without = renderToStaticMarkup(<CommandPalette />);
-    // The palette did render its quick actions.
-    expect(without).toContain("사용량 보기");
-    expect(without).not.toContain("진단 열기");
-
-    useAppStore.setState({ features: ["usage-ledger", "diagnostics-v1"] });
     const withIt = renderToStaticMarkup(<CommandPalette />);
     expect(withIt).toContain("진단 열기");
     expect(withIt.indexOf("사용량 보기")).toBeLessThan(withIt.indexOf("진단 열기"));
@@ -51,13 +45,9 @@ describe("the command palette's 진단 열기", () => {
 });
 
 describe("the command palette's 예약 열기", () => {
-  it("is offered only when the Daemon has schedule-v1", () => {
+  it("is offered without asking for schedule-v1, which the Gateway requires", () => {
     useUI.setState({ commandPaletteOpen: true });
     useAppStore.setState({ features: ["usage-ledger"] });
-    const without = renderToStaticMarkup(<CommandPalette />);
-    expect(without).toContain("사용량 보기");
-    expect(without).not.toContain("예약 열기");
-    useAppStore.setState({ features: ["usage-ledger", "schedule-v1"] });
     const withIt = renderToStaticMarkup(<CommandPalette />);
     expect(withIt).toContain("예약 열기");
     expect(withIt.indexOf("사용량 보기")).toBeLessThan(withIt.indexOf("예약 열기"));

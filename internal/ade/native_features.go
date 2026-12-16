@@ -541,11 +541,11 @@ func (s *State) sessionControlRoutes(ctx context.Context, mux *http.ServeMux, lo
 		switch {
 		case latest.Compaction.State == "running":
 			s.mu.Unlock()
-			http.Error(w, "이미 대화를 압축하고 있습니다.", 409)
+			http.Error(w, "이미 대화를 압축하고 있습니다.", http.StatusConflict)
 			return
 		case s.submitting[row.Key] || executing(latest.Status):
 			s.mu.Unlock()
-			http.Error(w, "실행 중에는 대화를 압축할 수 없습니다. 실행이 끝난 뒤 다시 시도하세요.", 409)
+			http.Error(w, "실행 중에는 대화를 압축할 수 없습니다. 실행이 끝난 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		}
 		// A compaction is a run. Like a prompt it is in flight from here
@@ -620,12 +620,12 @@ func (s *State) sessionControl(w http.ResponseWriter, r *http.Request, lookup fu
 	}
 	if current.epoch != p.epoch || in.Epoch != "" && in.Epoch != current.epoch || in.Generation != "" && in.Generation != s.generation {
 		done()
-		http.Error(w, "Provider 상태가 변경되었습니다.", 409)
+		http.Error(w, "Provider 상태가 변경되었습니다.", http.StatusConflict)
 		return row, nil, nil, nil
 	}
 	if current.nativeCapabilities()[capability] != true {
 		done()
-		http.Error(w, refusal, 409)
+		http.Error(w, refusal, http.StatusConflict)
 		return row, nil, nil, nil
 	}
 	return row, p, current, done

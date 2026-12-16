@@ -1,7 +1,6 @@
-import { AlertTriangle, CalendarClock, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
-import { hasSchedules } from "../../lib/schedule-features";
 import {
   blankForm,
   browserZone,
@@ -35,18 +34,15 @@ function message(err: unknown, fallback: string): string {
 }
 
 export function SchedulesView() {
-  const features = useAppStore((s) => s.features);
   const projects = useAppStore((s) => s.projects);
   const providers = useAppStore((s) => s.providers);
   const sessions = useAppStore((s) => s.sessions);
   const sessionsByKey = useAppStore((s) => s.sessionsByKey);
   const openSession = useUI((s) => s.openSession);
-  const openOverview = useUI((s) => s.openOverview);
   const scheduleFor = useUI((s) => s.scheduleFor);
   const clearScheduleFor = useUI((s) => s.clearScheduleFor);
   const scheduleEdit = useUI((s) => s.scheduleEdit);
   const clearScheduleEdit = useUI((s) => s.clearScheduleEdit);
-  const supported = hasSchedules(features);
 
   const [list, setList] = useState<ScheduleList | null>(null);
   // The Daemon's clock minus this browser's when the list arrived.
@@ -81,7 +77,6 @@ export function SchedulesView() {
   }, []);
 
   useEffect(() => {
-    if (!supported) return;
     void reload();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void reload();
@@ -93,7 +88,7 @@ export function SchedulesView() {
       stop();
       inflight.current?.abort();
     };
-  }, [supported, reload]);
+  }, [reload]);
 
   const now = Date.now() + skew;
   const daemon = useMemo(() => (list ? daemonZone(list) : { name: "", offset: 0 }), [list]);
@@ -141,22 +136,7 @@ export function SchedulesView() {
 
   const count = list?.schedules.length ?? 0;
   let body: ReactNode;
-  if (!supported) {
-    body = (
-      <div className="rounded-xl border border-border bg-panel">
-        <EmptyState
-          icon={<CalendarClock size={18} />}
-          title="이 Daemon은 예약 실행을 지원하지 않습니다"
-          description="실행 중인 작업이 끝난 뒤 Daemon을 업데이트하면 예약을 만들 수 있습니다."
-          action={
-            <Button variant="primary" onClick={openOverview}>
-              전체 프로젝트로 이동
-            </Button>
-          }
-        />
-      </div>
-    );
-  } else if (!list) {
+  if (!list) {
     body = error ? (
       <div className="rounded-xl border border-border bg-panel">
         <EmptyState
@@ -214,12 +194,12 @@ export function SchedulesView() {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <IconButton aria-label="새로고침" title="새로고침" onClick={() => void reload()} disabled={!supported}>
+            <IconButton aria-label="새로고침" title="새로고침" onClick={() => void reload()}>
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             </IconButton>
             <Button
               variant="primary"
-              disabled={!supported || !list || count >= SCHEDULE_LIMIT || projects.length === 0}
+              disabled={!list || count >= SCHEDULE_LIMIT || projects.length === 0}
               title={count >= SCHEDULE_LIMIT ? `예약은 ${SCHEDULE_LIMIT}개까지 만들 수 있습니다.` : undefined}
               onClick={() => openNew()}
             >

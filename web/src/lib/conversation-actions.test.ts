@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
   dispositionFilename,
-  EXPORT_FEATURE,
   exportCapability,
   exportUrl,
   copiedMessage,
@@ -41,10 +40,9 @@ describe("export requests", () => {
 });
 
 describe("capabilities", () => {
-  test("an old Daemon or an offline provider disables whole-conversation actions with a reason", () => {
-    expect(exportCapability([EXPORT_FEATURE], true)).toEqual({ available: true });
-    expect(exportCapability([], true).reason).toContain("Daemon을 업데이트");
-    expect(exportCapability([EXPORT_FEATURE], false).reason).toContain("오프라인");
+  test("an offline provider disables whole-conversation actions with a reason", () => {
+    expect(exportCapability(true)).toEqual({ available: true });
+    expect(exportCapability(false).reason).toContain("오프라인");
   });
 });
 

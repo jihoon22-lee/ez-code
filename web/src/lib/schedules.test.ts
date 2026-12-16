@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { hasSchedules, SCHEDULE_FEATURE } from "./schedule-features";
 import {
   blankForm,
   clockText,
@@ -56,14 +55,6 @@ const schedule = (over: Partial<Schedule> = {}): Schedule => ({
   lastDetail: "",
   lastSession: "",
   ...over,
-});
-
-describe("the feature", () => {
-  it("is schedule-v1", () => {
-    expect(SCHEDULE_FEATURE).toBe("schedule-v1");
-    expect(hasSchedules(["push-v1"])).toBe(false);
-    expect(hasSchedules(["push-v1", "schedule-v1"])).toBe(true);
-  });
 });
 
 describe("zones", () => {

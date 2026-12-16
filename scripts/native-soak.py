@@ -497,7 +497,8 @@ def summarize_samples(samples):
         "peak_fds": max(sample[role]["fds"] for sample in samples),
         "cpu_ms_deltas": round(sum(
             max(0, new[role]["cpu_ms"] - old[role]["cpu_ms"])
-            for old, new in zip(samples, samples[1:]) if new[role]["pid"] == old[role]["pid"]
+            # Pairs of neighbours: the shifted copy is one shorter by design.
+            for old, new in zip(samples, samples[1:], strict=False) if new[role]["pid"] == old[role]["pid"]
         ), 2),
     } for role in samples[0]}
 

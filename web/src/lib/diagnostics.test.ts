@@ -36,16 +36,7 @@ import {
   type TelemetryForm,
   type TelemetrySettings,
 } from "./diagnostics";
-import {
-  DIAGNOSTICS_FEATURE,
-  hasDiagnostics,
-  hasNativeEventCounts,
-  hasTelemetry,
-  hasTelemetrySpans,
-  NATIVE_EVENT_COUNTS_FEATURE,
-  TELEMETRY_FEATURE,
-  TELEMETRY_SPANS_FEATURE,
-} from "./diagnostics-features";
+import { hasNativeEventCounts, NATIVE_EVENT_COUNTS_FEATURE } from "./diagnostics-features";
 import diagnosticsSource from "./diagnostics-fixture/diagnostics.json?raw";
 import telemetrySource from "./diagnostics-fixture/telemetry.json?raw";
 
@@ -172,24 +163,9 @@ function edited(change: (f: TelemetryForm) => TelemetryForm, from: TelemetrySett
 }
 
 describe("feature gates", () => {
-  it("offers the screen and the export only when the Daemon announced them", () => {
-    expect(hasDiagnostics([])).toBe(false);
-    expect(hasDiagnostics(["usage-ledger", DIAGNOSTICS_FEATURE])).toBe(true);
-    expect(hasTelemetry([DIAGNOSTICS_FEATURE])).toBe(false);
-    expect(hasTelemetry([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE])).toBe(true);
-    expect([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE]).toEqual(["diagnostics-v1", "telemetry-otlp-v1"]);
-  });
-
-  it("offers the turn and tool call spans only with telemetry-otlp-v2", () => {
-    expect(hasTelemetrySpans([])).toBe(false);
-    expect(hasTelemetrySpans([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE])).toBe(false);
-    expect(hasTelemetrySpans([TELEMETRY_FEATURE, TELEMETRY_SPANS_FEATURE])).toBe(true);
-    expect(TELEMETRY_SPANS_FEATURE).toBe("telemetry-otlp-v2");
-  });
-
   it("shows the Native event counts only with native-event-counts-v1", () => {
-    expect(hasNativeEventCounts([DIAGNOSTICS_FEATURE, "store-status-v1"])).toBe(false);
-    expect(hasNativeEventCounts([DIAGNOSTICS_FEATURE, NATIVE_EVENT_COUNTS_FEATURE])).toBe(true);
+    expect(hasNativeEventCounts(["diagnostics-v1", "store-status-v1"])).toBe(false);
+    expect(hasNativeEventCounts(["diagnostics-v1", NATIVE_EVENT_COUNTS_FEATURE])).toBe(true);
     expect(NATIVE_EVENT_COUNTS_FEATURE).toBe("native-event-counts-v1");
   });
 });

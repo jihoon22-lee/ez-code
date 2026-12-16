@@ -667,7 +667,7 @@ func (s *State) workspaceDiff(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := g.applyReviewed(ctx, workspace.ID, diff, approved.Reviewed); err != nil {
-			http.Error(w, "변경 내용이나 Git 인덱스가 바뀌었습니다. Diff를 다시 확인하세요.", 409)
+			http.Error(w, "변경 내용이나 Git 인덱스가 바뀌었습니다. Diff를 다시 확인하세요.", http.StatusConflict)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

@@ -482,14 +482,14 @@ def main():
     assert all(p["health"]["api"] and p["health"]["stream"] for p in values)
     # Every later version refuses the first one's cursor.
     fixtures, foreign = [], None
-    for provider, config in zip(values, raw_configs):
+    for provider, config in zip(values, raw_configs, strict=True):
         if config["protocol"] == "v1":
             cursor, fixture = v1_history(provider, config)
         else:
             cursor, fixture = v2_history(provider, config, foreign)
         foreign = foreign or cursor
         fixtures.append(fixture)
-    rich = [check_export(provider, config, config["id"]) for provider, config in zip(values, raw_configs)]
+    rich = [check_export(provider, config, config["id"]) for provider, config in zip(values, raw_configs, strict=True)]
     fd = os.open(ROOT / "copy-browser.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as output:
         json.dump(rich, output)
