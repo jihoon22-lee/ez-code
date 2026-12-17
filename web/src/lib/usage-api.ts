@@ -1,5 +1,6 @@
 // Client for the Daemon usage ledger (feature token `usage-ledger`).
 import { api } from "./api";
+import type { PerformanceMetrics } from "./performance";
 
 export interface UsageMetrics {
   input: number;
@@ -15,6 +16,8 @@ export interface UsageMetrics {
   turns: number;
   /** Turns that carried a non-zero cost (0 = the provider reports no price). */
   pricedTurns: number;
+  /** Aggregated latency & tok/s metrics (present when timedTurns > 0 or liveTurns > 0). */
+  performance?: PerformanceMetrics;
 }
 
 export interface UsageTotals extends UsageMetrics {

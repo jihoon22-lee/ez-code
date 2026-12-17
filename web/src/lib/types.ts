@@ -205,14 +205,32 @@ export interface MessageUsage {
   cost?: number;
 }
 
+export interface MessageTiming {
+  completed?: number;
+  firstTokenAt?: number;
+  firstTextAt?: number;
+  durationMs?: number;
+  ttftMs?: number;
+  ttfaMs?: number;
+  toolMs?: number;
+  modelMs?: number;
+  genMs?: number;
+  tokPerSec?: number;
+  source?: "live" | "estimated";
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant" | "event";
   text: string;
   created?: number;
+  completed?: number;
   model?: string;
   finish?: string;
   usage?: MessageUsage;
+  timing?: MessageTiming;
+  /** Client only: live stream start/first-token timestamps for streaming speed display. */
+  liveTiming?: { startedAt?: number; firstTokenAt?: number; firstTextAt?: number };
   truncated?: boolean;
   unverified?: boolean;
   parts?: ConversationPart[];

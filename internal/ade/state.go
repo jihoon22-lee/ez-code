@@ -134,7 +134,10 @@ type State struct {
 	live          map[string]*textPreview
 	liveReasoning map[string]*textPreview
 	// liveGap marks runs that may have streamed text while the stream was down.
-	liveGap     map[string]bool
+	liveGap map[string]bool
+	// timings tracks per-message live stream timestamps (TTFT, TTFA, tool calls)
+	// until they are persisted into usage_ledger.
+	timings     liveTimingTracker
 	sessions    map[string]Session
 	revision    uint64
 	history     []Event
@@ -750,6 +753,7 @@ func (s *State) removeSession(key string) {
 	delete(s.live, key)
 	delete(s.liveReasoning, key)
 	delete(s.liveGap, key)
+	s.timings.forgetSession(key)
 	delete(s.submitting, key)
 	delete(s.submitTurns, key)
 	delete(s.pushArmed, key)
@@ -1267,11 +1271,23 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	if p.nativeFeaturesVerified() {
 		row = s.sessionActivity(row, typ, data, e)
 	}
+	eventAt := eventTimestampMs(e, time.Now().UnixMilli())
 	shellCallDone := false
 	started := ""
 	switch typ {
+	case "session.step.started":
+		if mid := eventMessageID(data); mid != "" {
+			s.timings.noteStepStarted(key, mid, eventAt)
+		}
 	case "session.tool.input.started":
 		s.noteToolName(key, data)
+		if mid := eventMessageID(data); mid != "" {
+			s.timings.noteDelta(key, mid, eventAt, false, s.liveGap[key])
+		}
+	case "session.tool.called":
+		if mid, cid := eventMessageID(data), str(data["id"]); mid != "" && cid != "" {
+			s.timings.noteToolStart(key, mid, cid, eventAt)
+		}
 	case "session.tool.progress":
 		if p.nativeFeaturesVerified() {
 			s.startShellFollow(ctx, p, row, data, e)
@@ -1279,6 +1295,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 	case "session.tool.success", "session.tool.failed":
 		// The call's result does not name it; its start did.
 		started = s.toolNames[toolNameID(key, str(data["id"]))]
+		if mid, cid := eventMessageID(data), str(data["id"]); mid != "" && cid != "" {
+			s.timings.noteToolEnd(key, mid, cid, eventAt)
+		}
 		shellCallDone = s.finishShellCall(p.ID, key, typ, data)
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		s.stopShellFollows(p.ID, key, "")
@@ -1290,7 +1309,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			mid = str(data["messageID"])
 		}
 		if mid != "" {
-			s.appendLiveReasoning(key, mid, str(data["delta"]))
+			s.appendLiveReasoningAt(key, mid, str(data["delta"]), eventAt)
 		}
 		return nil
 	}
@@ -1303,7 +1322,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		if mid == "" {
 			return nil
 		}
-		s.appendLiveText(key, mid, str(data["delta"]))
+		s.appendLiveTextAt(key, mid, str(data["delta"]), eventAt)
 		return nil
 	}
 	status := ""
@@ -1312,6 +1331,7 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 		status = "running"
 		// This run began on the connected stream; its text is whole.
 		delete(s.liveGap, key)
+		s.timings.noteRunStarted(key, eventAt)
 		s.pushArmed[key] = p.epoch
 	case "session.execution.succeeded":
 		status = "succeeded"

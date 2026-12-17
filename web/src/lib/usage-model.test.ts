@@ -161,7 +161,7 @@ describe("session table", () => {
     const csv = toCSV([row("p~a", 5, { title: '=cmd, "x"', models: ["m1", "m2"] }), row("p~b", 1, { state: "deleted" })]);
     const lines = csv.replace("﻿", "").trim().split("\r\n");
     expect(lines[0]).toBe(
-      "세션,세션 키,상위 세션 키,상태,프로젝트,Provider,모델,턴,입력,출력,추론,캐시 읽기,캐시 쓰기,합계,비용(USD),가격 보고 턴,컨텍스트 토큰(마지막 턴),컨텍스트 한도,컨텍스트 사용률,첫 활동,최근 활동",
+      "세션,세션 키,상위 세션 키,상태,프로젝트,Provider,모델,턴,입력,출력,추론,캐시 읽기,캐시 쓰기,합계,비용(USD),가격 보고 턴,컨텍스트 토큰(마지막 턴),컨텍스트 한도,컨텍스트 사용률,평균 TTFT(ms),순수 생성 속도(tok/s),추정 속도(tok/s),첫 활동,최근 활동",
     );
     // No price reported: the cost cell is empty, not 0.
     expect(lines[1].startsWith(`"'=cmd, ""x""",p~a,,,Project,OpenCode,m1 m2,1,5,0,0,0,0,5,,0,`)).toBe(true);
@@ -183,10 +183,15 @@ describe("session table", () => {
     // Numbers are never prefixed, even when negative.
     expect(toCSV([row("p~a", -5)]).slice(1).split("\r\n")[1]).toContain(",-5,");
   });
-  it("writes the price and context columns exactly", () => {
-    const priced = row("p~a", 10, { cost: 0.125, pricedTurns: 1, context: { used: 1234, limit: 200000, ratio: 0.00617 } });
+  it("writes the price, context and performance columns exactly", () => {
+    const priced = row("p~a", 10, {
+      cost: 0.125,
+      pricedTurns: 1,
+      context: { used: 1234, limit: 200000, ratio: 0.00617 },
+      performance: { avgTtftMs: 512.4, genTokPerSec: 84.5, estTokPerSec: 70.2 },
+    });
     const line = toCSV([priced]).slice(1).split("\r\n")[1].split(",");
-    expect(line.slice(14, 19)).toEqual(["0.125", "1", "1234", "200000", "0.0062"]);
+    expect(line.slice(14, 22)).toEqual(["0.125", "1", "1234", "200000", "0.0062", "512", "84.5", "70.2"]);
   });
   it("puts rows without a known context limit last in both directions", () => {
     const ctx = [

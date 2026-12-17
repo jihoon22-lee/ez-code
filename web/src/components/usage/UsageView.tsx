@@ -39,6 +39,7 @@ import { Sparkline } from "../../ui/charts/Sparkline";
 import { Button, EmptyState, IconButton } from "../../ui/primitives";
 import { useIsDesktop } from "../../ui/use-is-desktop";
 import { ProjectPicker, Segmented } from "./controls";
+import { PerformanceSection } from "./PerformanceSection";
 import { UsageSessionTable } from "./UsageSessionTable";
 import { useUsageData } from "./use-usage-data";
 
@@ -499,6 +500,8 @@ export function UsageView() {
                 )
               )}
             </Card>
+
+            {!empty && <PerformanceSection summary={summary} />}
 
             {!empty && (
               <div className="grid gap-4 md:grid-cols-2">

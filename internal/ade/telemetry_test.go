@@ -186,6 +186,8 @@ func TestUsageSpanFollowsTheGenAIConventions(t *testing.T) {
 			got[a.Key] = "int:" + *a.Value.Int
 		case a.Value.Bool != nil:
 			got[a.Key] = fmt.Sprint("bool:", *a.Value.Bool)
+		case a.Value.Double != nil:
+			got[a.Key] = fmt.Sprintf("double:%.3f", *a.Value.Double)
 		default:
 			t.Fatalf("unexpected value type for %s", a.Key)
 		}
@@ -201,6 +203,8 @@ func TestUsageSpanFollowsTheGenAIConventions(t *testing.T) {
 		"gen_ai.usage.reasoning.output_tokens":  "int:60",
 		"gen_ai.usage.cache_read.input_tokens":  "int:800",
 		"gen_ai.usage.cache_write.input_tokens": "int:11",
+		"ez_code.performance.tokens_per_second": "double:75.600",
+		"ez_code.performance.timing_source":     "estimated",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("attributes %v", got)
@@ -222,6 +226,41 @@ func TestUsageSpanFollowsTheGenAIConventions(t *testing.T) {
 	}
 	if plain.Name != "chat anthropic/claude" {
 		t.Fatalf("the model was not split at its first slash: %q", plain.Name)
+	}
+}
+
+func TestUsageSpanLivePerformanceAttributes(t *testing.T) {
+	row := telemetryRow{
+		Session: "provider-v2~ses_1", Message: "msg_live", Parent: "msg_u", Native: "ses_1", Model: "pics/PICS LLM",
+		Created: 1_765_000_000_000, Completed: 1_765_000_005_000,
+		FirstTokenAt: 1_765_000_000_600, FirstTextAt: 1_765_000_001_400, ToolMs: 1_400, TimingSource: "live",
+		Input: 1000, Output: 240, Reasoning: 60,
+	}
+	span := usageSpan(row)
+	got := map[string]string{}
+	for _, a := range span.Attributes {
+		switch {
+		case a.Value.String != nil:
+			got[a.Key] = *a.Value.String
+		case a.Value.Int != nil:
+			got[a.Key] = "int:" + *a.Value.Int
+		case a.Value.Bool != nil:
+			got[a.Key] = fmt.Sprint("bool:", *a.Value.Bool)
+		case a.Value.Double != nil:
+			got[a.Key] = fmt.Sprintf("double:%.3f", *a.Value.Double)
+		}
+	}
+	// Pure gen duration: (5000 - 600) - 1400 = 3000ms -> 300 tok / 3s = 100.0 tok/s.
+	for k, want := range map[string]string{
+		"gen_ai.server.time_to_first_token":     "double:0.600",
+		"ez_code.performance.ttfa_seconds":      "double:1.400",
+		"ez_code.performance.tokens_per_second": "double:100.000",
+		"ez_code.performance.timing_source":     "live",
+		"ez_code.performance.tool_duration_ms":  "int:1400",
+	} {
+		if got[k] != want {
+			t.Fatalf("%s = %q, want %q (all: %v)", k, got[k], want, got)
+		}
 	}
 }
 

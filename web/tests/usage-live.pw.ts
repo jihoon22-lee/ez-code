@@ -46,8 +46,12 @@ test("사용량 보기: 타일·차트·표, 정렬, 기간 전환, 행 클릭 (
 
   // Tiles carry real non-zero totals and the chart draws stacked bars.
   await expect(page.locator('[data-kpi="총 토큰"] [data-kpi-value]')).toHaveText(/^[1-9][\d.,]*[KMB]?$/);
+  await expect(page.locator("[data-usage-performance]")).toBeVisible();
   await expect(page.locator('svg[role="group"] rect[fill^="var(--series"], svg[role="group"] path[fill^="var(--series"]').first()).toBeVisible();
   await expect(chartRows(page)).toHaveCount(30);
+  if (process.env.EZ_USAGE_SCREENSHOT_DIR) {
+    await page.screenshot({ path: join(process.env.EZ_USAGE_SCREENSHOT_DIR, "usage-desktop.png"), fullPage: false });
+  }
 
   // Every seeded session is in the table; the sub-agent nests under its root.
   for (const r of records) {
@@ -85,6 +89,12 @@ test("사용량 보기: 타일·차트·표, 정렬, 기간 전환, 행 클릭 (
   const other = records[records.length - 1];
   await page.locator(`tr[data-session="${records[0].fixture}"]`).getByRole("button", { name: "Usage fixture run" }).click();
   await expect(page.locator(`[data-session-key="${records[0].fixture}"]`)).toBeVisible();
+  await expect(page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf]`).first()).toBeVisible();
+  if (process.env.EZ_USAGE_SCREENSHOT_DIR) {
+    await page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf]`).first().click();
+    await expect(page.locator(`[data-session-key="${records[0].fixture}"] [data-turn-perf-detail]`).first()).toBeVisible();
+    await page.screenshot({ path: join(process.env.EZ_USAGE_SCREENSHOT_DIR, "chat-perf-desktop.png"), fullPage: false });
+  }
   await openUsage(page);
   await page.getByRole("radio", { name: "7일" }).click();
   await page.locator(`tr[data-session="${other.fixture}"]`).getByRole("button", { name: "Usage fixture run" }).click({ modifiers: ["Control"] });
@@ -100,6 +110,10 @@ test("사용량 보기: 모바일 390×844에서 카드로 표시된다", async 
   const { root } = await openPrivateBrowser(page);
   const records = seeded(root);
   await openUsage(page, true);
+  await expect(page.locator("[data-usage-performance]")).toBeVisible();
+  if (process.env.EZ_USAGE_SCREENSHOT_DIR) {
+    await page.screenshot({ path: join(process.env.EZ_USAGE_SCREENSHOT_DIR, "usage-mobile.png"), fullPage: false });
+  }
   await expect(page.locator('svg[role="group"]')).toBeVisible();
   await expect(page.locator("table tr[data-session]")).toHaveCount(0);
   const cards = page.getByRole("region", { name: "세션별 사용량" });

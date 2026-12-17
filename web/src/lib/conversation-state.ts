@@ -55,6 +55,9 @@ export interface LiveMessage extends LiveMeta {
   truncated?: boolean;
   /** The preview began while the stream was down and may miss earlier text. */
   unverified?: boolean;
+  startedAt?: number;
+  firstTokenAt?: number;
+  firstTextAt?: number;
 }
 
 export interface LiveOverlay {
@@ -134,6 +137,23 @@ function remember(o: LiveOverlay, id: string, meta: LiveMeta): Pick<LiveOverlay,
   return { messages: { ...o.messages, [id]: { seq: meta.seq, run: meta.run } }, runStarts };
 }
 
+export interface LiveTimingHint {
+  startedAt?: number;
+  firstTokenAt?: number;
+  firstTextAt?: number;
+}
+
+function mergeLiveTiming(prev: LiveMessage, timing?: LiveTimingHint): Pick<LiveMessage, "startedAt" | "firstTokenAt" | "firstTextAt"> {
+  const startedAt = prev.startedAt ?? timing?.startedAt;
+  const firstTokenAt = prev.firstTokenAt ?? timing?.firstTokenAt;
+  const firstTextAt = prev.firstTextAt ?? timing?.firstTextAt;
+  return {
+    ...(startedAt ? { startedAt } : {}),
+    ...(firstTokenAt ? { firstTokenAt } : {}),
+    ...(firstTextAt ? { firstTextAt } : {}),
+  };
+}
+
 export function overlayWithText(
   o: LiveOverlay,
   id: string,
@@ -141,13 +161,32 @@ export function overlayWithText(
   truncated: boolean | undefined,
   meta: LiveMeta,
   unverified?: boolean,
+  timing?: LiveTimingHint,
 ): LiveOverlay {
   const base = remember(o, id, meta);
-  return { ...o, ...base, current: id, messages: { ...base.messages, [id]: { ...base.messages[id], text, truncated, unverified } } };
+  const prev = base.messages[id];
+  return {
+    ...o,
+    ...base,
+    current: id,
+    messages: {
+      ...base.messages,
+      [id]: { ...prev, text, truncated, unverified, ...mergeLiveTiming(prev, timing) },
+    },
+  };
 }
 
-export function overlayWithReasoning(o: LiveOverlay, id: string, text: string, meta: LiveMeta): LiveOverlay {
-  return { ...o, ...remember(o, id, meta), reasoning: { id, text } };
+export function overlayWithReasoning(o: LiveOverlay, id: string, text: string, meta: LiveMeta, timing?: LiveTimingHint): LiveOverlay {
+  const base = remember(o, id, meta);
+  const prev = base.messages[id];
+  return {
+    ...o,
+    ...base,
+    messages: timing
+      ? { ...base.messages, [id]: { ...prev, ...mergeLiveTiming(prev, timing) } }
+      : base.messages,
+    reasoning: { id, text },
+  };
 }
 
 export function overlayWithTool(o: LiveOverlay, update: LiveToolUpdate, meta: LiveMeta): LiveOverlay {
@@ -327,7 +366,11 @@ function withLive(existing: Message, live: LiveMessage | undefined, overlay: Liv
   // holds as much is the Native's own copy.
   const unverified = shownLive && live?.unverified && liveText !== existing.text ? true : undefined;
   const reasoning = overlay.reasoning?.id === existing.id ? overlay.reasoning : null;
-  if (text === existing.text && !reasoning && tools.length === 0 && !(live?.truncated && !existing.truncated)) return existing;
+  const liveTiming =
+    live && (live.startedAt || live.firstTokenAt || live.firstTextAt)
+      ? { startedAt: live.startedAt, firstTokenAt: live.firstTokenAt, firstTextAt: live.firstTextAt }
+      : undefined;
+  if (text === existing.text && !reasoning && tools.length === 0 && !(live?.truncated && !existing.truncated) && !liveTiming) return existing;
   const parts = existing.parts ? [...existing.parts] : [];
   if (reasoning) {
     const at = parts.findIndex((p) => p.kind === "reasoning");
@@ -340,7 +383,14 @@ function withLive(existing: Message, live: LiveMessage | undefined, overlay: Liv
     if (at >= 0) parts[at] = { ...parts[at], ...livePart(t) };
     else parts.push(livePart(t));
   }
-  return { ...existing, text, truncated: existing.truncated || live?.truncated, ...(unverified ? { unverified } : {}), parts };
+  return {
+    ...existing,
+    text,
+    truncated: existing.truncated || live?.truncated,
+    ...(unverified ? { unverified } : {}),
+    ...(liveTiming ? { liveTiming } : {}),
+    parts,
+  };
 }
 
 function pendingMessage(p: PendingPrompt): Message {

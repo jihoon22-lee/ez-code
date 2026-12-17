@@ -1,3 +1,4 @@
+import { summarizeTurnPerformance, type LiveStreamTiming, type TurnPerformance } from "./performance";
 import type { ConversationPart, Message } from "./types";
 
 export type GroupedTurn =
@@ -19,6 +20,8 @@ export type GroupedTurn =
       created?: number;
       model?: string;
       totalTokens: number;
+      performance?: TurnPerformance | null;
+      liveTiming?: LiveStreamTiming;
       truncated?: boolean;
       /** A live preview that began while the stream was down and may miss earlier text. */
       unverified?: boolean;
@@ -72,6 +75,29 @@ function groupFrom(messages: Message[], from: number, turns: GroupedTurn[]): Gro
         truncated: msg.truncated,
         ...(msg.unverified ? { unverified: true } : {}),
       });
+    }
+  }
+
+  for (let i = Math.max(0, turns.length - (messages.length - from) - 1); i < turns.length; i++) {
+    const turn = turns[i];
+    if (turn.kind !== "assistant") continue;
+    turn.performance = summarizeTurnPerformance(turn.messages);
+    let startedAt: number | undefined;
+    let firstTokenAt: number | undefined;
+    let firstTextAt: number | undefined;
+    let chars = turn.text.length;
+    for (const part of turn.parts) {
+      if (part.kind === "reasoning" && part.detail) chars += part.detail.length;
+    }
+    for (const m of turn.messages) {
+      const lt = m.liveTiming;
+      if (!lt) continue;
+      if (startedAt === undefined && lt.startedAt) startedAt = lt.startedAt;
+      if (firstTokenAt === undefined && lt.firstTokenAt) firstTokenAt = lt.firstTokenAt;
+      if (firstTextAt === undefined && lt.firstTextAt) firstTextAt = lt.firstTextAt;
+    }
+    if (startedAt || firstTokenAt || firstTextAt || chars > 0) {
+      turn.liveTiming = { startedAt, firstTokenAt, firstTextAt, chars };
     }
   }
 

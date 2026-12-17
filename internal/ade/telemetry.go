@@ -363,6 +363,8 @@ func (t *telemetry) run(ctx context.Context) {
 type telemetryRow struct {
 	Session, Message, Parent, Native, Model    string
 	Created, Completed                         int64
+	FirstTokenAt, FirstTextAt, ToolMs          int64
+	TimingSource                               string
 	Input, Output, Reasoning, CacheRead, Write int64
 }
 
@@ -700,6 +702,7 @@ func (t *telemetry) queueTools(ctx context.Context, changes map[string][]Executi
 
 func (t *telemetry) pending(ctx context.Context, since int64) ([]telemetryRow, error) {
 	result, err := t.db.QueryContext(ctx, `SELECT l.session, l.message_id, l.parent_message, l.native, l.model, l.created, l.completed,
+		l.first_token_at, l.first_text_at, l.tool_ms, l.timing_source,
 		l.input, l.output, l.reasoning, l.cache_read, l.cache_write FROM usage_ledger l WHERE `+telemetryPendingSQL+`
 		ORDER BY l.completed, l.session, l.message_id LIMIT ?`, since, telemetryBatch)
 	if err != nil {
@@ -710,6 +713,7 @@ func (t *telemetry) pending(ctx context.Context, since int64) ([]telemetryRow, e
 	for result.Next() {
 		var row telemetryRow
 		if err := result.Scan(&row.Session, &row.Message, &row.Parent, &row.Native, &row.Model, &row.Created, &row.Completed,
+			&row.FirstTokenAt, &row.FirstTextAt, &row.ToolMs, &row.TimingSource,
 			&row.Input, &row.Output, &row.Reasoning, &row.CacheRead, &row.Write); err != nil {
 			return nil, err
 		}
@@ -901,6 +905,23 @@ func usageSpan(row telemetryRow) otlpSpan {
 	}
 	if row.Write > 0 {
 		attributes = append(attributes, otlpInt("gen_ai.usage.cache_write.input_tokens", row.Write))
+	}
+	if timing := computeStepTiming(row.Created, row.Completed, row.FirstTokenAt, row.FirstTextAt, row.ToolMs, row.TimingSource, row.Output, row.Reasoning); timing != nil {
+		if timing.TtftMs != nil {
+			attributes = append(attributes, otlpDouble("gen_ai.server.time_to_first_token", float64(*timing.TtftMs)/1000.0))
+		}
+		if timing.TtfaMs != nil {
+			attributes = append(attributes, otlpDouble("ez_code.performance.ttfa_seconds", float64(*timing.TtfaMs)/1000.0))
+		}
+		if timing.TokPerSec != nil {
+			attributes = append(attributes, otlpDouble("ez_code.performance.tokens_per_second", *timing.TokPerSec))
+		}
+		if timing.Source != "" && (timing.TtftMs != nil || timing.TokPerSec != nil) {
+			attributes = append(attributes, otlpString("ez_code.performance.timing_source", timing.Source))
+		}
+		if timing.ToolMs > 0 {
+			attributes = append(attributes, otlpInt("ez_code.performance.tool_duration_ms", timing.ToolMs))
+		}
 	}
 	return otlpSpan{
 		TraceID:      turnTraceID(row.Session, turn),

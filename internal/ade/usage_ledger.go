@@ -12,13 +12,17 @@ import (
 // usageRecord is one assistant message's token usage as Native reported it.
 // Native has no total; it is the sum of the five token counts.
 type usageRecord struct {
-	Message   string
-	Parent    string // the user message it answers, when Native says
-	Model     string
-	Variant   string
-	Agent     string
-	Created   int64
-	Completed int64
+	Message      string
+	Parent       string // the user message it answers, when Native says
+	Model        string
+	Variant      string
+	Agent        string
+	Created      int64
+	Completed    int64
+	FirstTokenAt int64
+	FirstTextAt  int64
+	ToolMs       int64
+	TimingSource string
 	messageUsage
 }
 
@@ -186,7 +190,7 @@ func nativeUsageRecord(item obj) (usageRecord, bool) {
 	}
 	return usageRecord{
 		Message: id, Parent: nativeParentMessage(item), Model: model, Variant: str(object(item["model"])["variant"]), Agent: str(item["agent"]),
-		Created: int64(created), Completed: int64(completed), messageUsage: usage,
+		Created: int64(created), Completed: int64(completed), ToolMs: extractNativeToolMs(item, int64(created), int64(completed)), messageUsage: usage,
 	}, true
 }
 
@@ -291,19 +295,26 @@ func (l *usageLedger) save(ctx context.Context, row Session, progress *usageProg
 		if !fork.keep(r) {
 			continue
 		}
+		ft, ftx, source := normalizeStepTimestamps(r.Created, r.Completed, r.FirstTokenAt, r.FirstTextAt, r.TimingSource)
 		_, err = tx.Exec(`INSERT INTO usage_ledger(session,message_id,project,workspace,provider,native,parent_native,
-			model,variant,agent,created,completed,input,output,reasoning,cache_read,cache_write,cost,parent_message)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
+			model,variant,agent,created,completed,input,output,reasoning,cache_read,cache_write,cost,parent_message,
+			first_token_at,first_text_at,tool_ms,timing_source)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session,message_id) DO UPDATE SET
 			project=excluded.project,workspace=excluded.workspace,provider=excluded.provider,native=excluded.native,
 			parent_native=excluded.parent_native,model=excluded.model,variant=excluded.variant,agent=excluded.agent,
 			created=excluded.created,completed=excluded.completed,input=excluded.input,output=excluded.output,
 			reasoning=excluded.reasoning,cache_read=excluded.cache_read,cache_write=excluded.cache_write,cost=excluded.cost,
 			parent_message=CASE WHEN usage_ledger.parent_message<>'' OR excluded.parent_message='' THEN usage_ledger.parent_message
 				WHEN EXISTS (SELECT 1 FROM usage_export e WHERE e.session=usage_ledger.session AND e.message_id=usage_ledger.message_id)
-				THEN usage_ledger.message_id ELSE excluded.parent_message END
+				THEN usage_ledger.message_id ELSE excluded.parent_message END,
+			first_token_at=CASE WHEN usage_ledger.first_token_at>0 THEN usage_ledger.first_token_at ELSE excluded.first_token_at END,
+			first_text_at=CASE WHEN usage_ledger.first_text_at>0 THEN usage_ledger.first_text_at ELSE excluded.first_text_at END,
+			tool_ms=CASE WHEN excluded.tool_ms>0 THEN excluded.tool_ms ELSE usage_ledger.tool_ms END,
+			timing_source=CASE WHEN usage_ledger.timing_source='live' THEN 'live' ELSE excluded.timing_source END
 			WHERE usage_ledger.completed=0 OR excluded.completed>0`,
 			row.Key, r.Message, row.Project, row.Workspace, row.Provider, row.Native, row.ParentNative,
-			r.Model, r.Variant, r.Agent, r.Created, r.Completed, r.Input, r.Output, r.Reasoning, r.CacheRead, r.CacheWrite, r.Cost, r.Parent)
+			r.Model, r.Variant, r.Agent, r.Created, r.Completed, r.Input, r.Output, r.Reasoning, r.CacheRead, r.CacheWrite, r.Cost, r.Parent,
+			ft, ftx, r.ToolMs, source)
 		if err != nil {
 			return err
 		}
@@ -390,4 +401,41 @@ func (l *usageLedger) setFork(ctx context.Context, row Session, fork usageFork) 
 		l.mu.Unlock()
 	}
 	return err
+}
+
+type storedMessageTiming struct {
+	FirstTokenAt int64
+	FirstTextAt  int64
+	ToolMs       int64
+	TimingSource string
+}
+
+// loadMessageTimings reads stored per-message timing metadata for a page of
+// history messages so the chat timeline shows persisted live TTFT/tok/s even
+// after browser reloads and Daemon restarts.
+func (l *usageLedger) loadMessageTimings(ctx context.Context, session string, messageIDs []string) (map[string]storedMessageTiming, error) {
+	if l == nil || len(messageIDs) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(messageIDs)+1)
+	args = append(args, session)
+	for _, id := range messageIDs {
+		args = append(args, id)
+	}
+	rows, err := l.db.QueryContext(ctx, `SELECT message_id,first_token_at,first_text_at,tool_ms,timing_source
+		FROM usage_ledger WHERE session=? AND message_id IN (?`+strings.Repeat(",?", len(messageIDs)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]storedMessageTiming, len(messageIDs))
+	for rows.Next() {
+		var id string
+		var t storedMessageTiming
+		if err := rows.Scan(&id, &t.FirstTokenAt, &t.FirstTextAt, &t.ToolMs, &t.TimingSource); err != nil {
+			return nil, err
+		}
+		out[id] = t
+	}
+	return out, rows.Err()
 }

@@ -274,6 +274,9 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 			return
 		}
 		s.recordUsagePage(scope.Key, items, older)
+		if r.URL.Query().Get("timeline") == "1" {
+			s.enrichHistoryTimings(r.Context(), scope.Key, messages)
+		}
 		result := obj{"messages": messages, "revision": revision, "epoch": scope.Epoch}
 		if older.Native != "" {
 			sealed, err := scope.sealCursor(aead, older)
@@ -314,6 +317,11 @@ func (s *State) historyRoutes(mux *http.ServeMux) {
 		if !visible {
 			http.NotFound(w, r)
 			return
+		}
+		if r.URL.Query().Get("timeline") == "1" {
+			enriched := []historyMessage{message}
+			s.enrichHistoryTimings(r.Context(), scope.Key, enriched)
+			message = enriched[0]
 		}
 		writeJSON(w, obj{"message": message, "revision": revision, "epoch": scope.Epoch})
 	})

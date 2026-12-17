@@ -99,6 +99,7 @@ def exportable_rows(since):
     """Ledger rows the export owes the collector, read the way the Daemon selects them."""
     return registry_rows(
         """SELECT session, message_id, parent_message, native, model, created, completed,
+        first_token_at, first_text_at, tool_ms, timing_source,
         input, output, reasoning, cache_read, cache_write FROM usage_ledger
         WHERE completed >= ? AND completed > 0
         AND (input+output+reasoning+cache_read+cache_write > 0 OR cost > 0)""",
@@ -153,7 +154,7 @@ def tool_turn(session, message):
 
 
 def expected_span(row):
-    session, message, parent, native, model, created, completed, i, o, r, read, write = row
+    session, message, parent, native, model, created, completed, first_token_at, first_text_at, tool_ms, timing_source, i, o, r, read, write = row
     provider, _, model_id = model.partition("/")
     attributes = {
         "gen_ai.operation.name": "chat",
@@ -167,6 +168,30 @@ def expected_span(row):
     for key, value in (("reasoning.output_tokens", r), ("cache_read.input_tokens", read), ("cache_write.input_tokens", write)):
         if value:
             attributes["gen_ai.usage." + key] = value
+    duration_ms = completed - created if created > 0 and completed > created else 0
+    clamped_tool = min(max(tool_ms, 0), duration_ms) if duration_ms > 0 else max(tool_ms, 0)
+    gen_tokens = o + r
+    is_live = timing_source == "live" and first_token_at >= created > 0 and (completed == 0 or first_token_at <= completed)
+    has_ttft = False
+    has_tps = False
+    if is_live:
+        attributes["gen_ai.server.time_to_first_token"] = (first_token_at - created) / 1000.0
+        has_ttft = True
+        if first_text_at >= first_token_at and (completed == 0 or first_text_at <= completed):
+            attributes["ez_code.performance.ttfa_seconds"] = (first_text_at - created) / 1000.0
+        pure_gen = max(0, (completed - first_token_at) - clamped_tool) if duration_ms > 0 else 0
+        if gen_tokens > 0 and pure_gen >= 50:
+            attributes["ez_code.performance.tokens_per_second"] = round(gen_tokens / (pure_gen / 1000.0), 1)
+            has_tps = True
+        if has_ttft or has_tps:
+            attributes["ez_code.performance.timing_source"] = "live"
+    elif duration_ms > 0:
+        model_ms = duration_ms - clamped_tool
+        if gen_tokens > 0 and model_ms >= 50:
+            attributes["ez_code.performance.tokens_per_second"] = round(gen_tokens / (model_ms / 1000.0), 1)
+            attributes["ez_code.performance.timing_source"] = "estimated"
+    if clamped_tool > 0:
+        attributes["ez_code.performance.tool_duration_ms"] = clamped_tool
     return {
         "traceId": otlp_id(16, "trace", session, parent or message),
         "spanId": otlp_id(8, "span", session, message),
@@ -186,10 +211,12 @@ def received_span(span):
     attributes = {}
     for item in span["attributes"]:
         value = item["value"]
-        assert len(value) == 1 and set(value) <= {"stringValue", "intValue", "boolValue"}, item
+        assert len(value) == 1 and set(value) <= {"stringValue", "intValue", "boolValue", "doubleValue"}, item
         assert item["key"] not in attributes, item
         if "intValue" in value:
             attributes[item["key"]] = int(value["intValue"])
+        elif "doubleValue" in value:
+            attributes[item["key"]] = float(value["doubleValue"])
         elif "boolValue" in value:
             assert isinstance(value["boolValue"], bool), item
             attributes[item["key"]] = value["boolValue"]

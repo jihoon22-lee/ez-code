@@ -47,11 +47,13 @@ func clippedText(text string, limit int) string {
 }
 
 type historyMessage struct {
-	Created int64 `json:"created,omitempty"`
+	Created   int64 `json:"created,omitempty"`
+	Completed int64 `json:"completed,omitempty"`
 	Message
 	Model  string             `json:"model,omitempty"`
 	Finish string             `json:"finish,omitempty"`
 	Usage  *messageUsage      `json:"usage,omitempty"`
+	Timing *messageTiming     `json:"timing,omitempty"`
 	Parts  []conversationPart `json:"parts,omitempty"`
 }
 
@@ -127,8 +129,13 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 		return message, ok
 	}
 	info, parts := item, rows(item["content"])
-	if n, ok := object(info["time"])["created"].(float64); ok {
-		message.Created = int64(n)
+	if times := object(info["time"]); times != nil {
+		if n, ok := times["created"].(float64); ok {
+			message.Created = int64(n)
+		}
+		if n, ok := times["completed"].(float64); ok {
+			message.Completed = int64(n)
+		}
 	}
 	if !ok {
 		kind := str(item["type"])
@@ -194,6 +201,12 @@ func (p *Provider) conversationMessage(item obj, timeline bool) (historyMessage,
 		message.Finish = str(info["finishReason"])
 	}
 	message.Usage = extractMessageUsage(info)
+	var outTok, reasonTok int64
+	if message.Usage != nil {
+		outTok, reasonTok = message.Usage.Output, message.Usage.Reasoning
+	}
+	toolMs := extractNativeToolMs(item, message.Created, message.Completed)
+	message.Timing = computeStepTiming(message.Created, message.Completed, 0, 0, toolMs, "", outTok, reasonTok)
 
 	end, budget := 0, 524288
 	for _, r := range str(item["text"]) {
