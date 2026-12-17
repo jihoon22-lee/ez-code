@@ -2,7 +2,24 @@
 
 ez-code는 PC와 모바일(Tailscale)에서 여러 프로젝트와 여러 **OpenCode V2** 바이너리를 한 화면에서 운용하는 **다중 프로젝트 AI 코딩 콕핏**입니다. Daemon이 부서·환경별 OpenCode V2 바이너리(2.2.5, 2.4.3, 2.5.1, 사용자/사내 커스텀 바이너리)와 각자의 `opencode.json`·모델을 독립적으로 실행하고 세션·터미널·워크트리 생애주기를 관리합니다.
 
-## v0.9.0 주요 변화
+## v0.9.1 주요 변화
+
+v0.9.0을 닫으며 이슈로 옮긴 한계 105줄을 줄마다 고치거나, 시험과 실제 실행으로 확인하거나, 하지 않기로 정했습니다. 여기에 기능 여섯 가지를 더했습니다. 세션이 다른 Project로 넘어가기 전에 허락을 받고, 터미널이 256 KiB보다 오래된 출력을 다시 보입니다.
+
+- **다른 Project로 넘어갈 때의 허락** · 세션이 다른 등록 Project의 Workspace로 들어가거나 그 경로를 셸 명령에 담으면 한 번, 이 세션 동안, 거절 가운데 하나로 묻습니다. Daemon이 턴을 시작하기 전에 세션의 경계 규칙을 확인하고, 확인하지 못하면 시작하지 않습니다. ez-code가 다른 Project의 파일이나 세션 결과를 첨부할 때도 묻습니다. 업데이트하면 ez-code가 관리하는 Provider의 저장된 '항상' 허락 가운데 다른 Project를 여는 것은 지웁니다.
+- **저장소 설정 신뢰와 Git 원격** · 업데이트 때 옮겨 온 신뢰는 그때 프로젝트 설정을 읽던 Provider에만 적용하고, 위 폴더의 답하지 않은 Project도 확인합니다. 저장소 설정이 원격 연결을 바꾸면 Fetch·Pull·Push·PR 작업을 거절하고 터미널을 안내합니다.
+- **Native 이벤트 집계와 CLI 외부 등록** · 진단 화면에서 Provider마다 받은 Native 이벤트를 종류별로 셉니다. CLI `--external`로 등록한 Provider도 실행 파일을 바꾸면 시작할 때 다시 확인하므로 다시 등록하지 않아도 됩니다.
+- **Provider 시작과 감시** · 처음 시작에 실패한 Provider를 Daemon이 10분에 5번까지 다시 시도하고, 감시가 작업이 멈춘 Daemon을 다시 시작합니다.
+- **예약** · 대상 세션이나 작업 경로가 사라진 예약을 '응답 필요'와 알림으로 미리 보입니다. 느린 회차가 다른 예약을 막지 않습니다.
+- **Workspace·Project 패널** · 에이전트가 Workspace와 Project 패널의 칸을 채우고, 전체 프로젝트 화면에 Project마다 응답이 필요한 세션과 실행 중인 세션을 모은 상태 카드가 생깁니다.
+- **터미널 스크롤** · 터미널마다 약 4 MiB의 출력을 메모리에 두어 **이전 출력 불러오기**로 다시 보고, 다시 연결하면 다시 그리지 않고 잇습니다.
+- **푸시와 탭** · 푸시는 공개 인터넷 주소로만 보내고, 구독이 바뀌어도 기기 이름과 알림을 지킵니다. 탭끼리 설정을 덮어쓰지 않고, Git 패널은 Workspace를 오가도 실행 중인 Push와 커밋을 보입니다.
+- **휴대폰과 브라우저** · 서랍과 도구 시트가 포커스를 가두고, 터치 영역이 겹치지 않으며, 12px보다 작은 글씨가 없습니다. 중단한 도구는 "중단됨"으로 보입니다. 지원 브라우저는 Chromium과 WebKit입니다.
+- **업데이트 경로** · v0.7.1에서 바로 올리는 경로는 지원하지 않습니다. v0.9.0을 거쳐 올리세요. 새 Gateway는 v0.8.0보다 오래된 Daemon을 받지 않습니다.
+
+각 항목의 검증 결과와 한계는 [로드맵](ROADMAP.md)의 [v0.9.1 · Provider 시작·응답과 검증 범위](ROADMAP.md#v091--provider-시작응답과-검증-범위)·[v0.9.1 · 전송·대기열·예약 실행](ROADMAP.md#v091--전송대기열예약-실행)·[v0.9.1 · 웹 데이터·탭 상태·Gateway](ROADMAP.md#v091--웹-데이터탭-상태gateway)·[v0.9.1 · 모바일·접근성·브라우저 범위](ROADMAP.md#v091--모바일접근성브라우저-범위)·[v0.9.1 · Project 등록·Git 작업·협업 범위](ROADMAP.md#v091--project-등록git-작업협업-범위)·[v0.9.1 · 사용량 내보내기·A2A·A2UI](ROADMAP.md#v091--사용량-내보내기a2aa2ui)·[v0.9.1 · 릴리스 경로·운영과 릴리스](ROADMAP.md#v091--릴리스-경로운영과-릴리스) 절에, 업데이트할 때 달라지는 점은 [릴리스 노트](release-notes/v0.9.1.md)에 있습니다.
+
+### v0.9.0에서 바뀐 것
 
 v0.8.1을 제품 전체로 다시 본 검토에서 나온 것을 묶었습니다. 저장소를 등록하는 것만으로 그 저장소의 OpenCode 설정이 실행되던 문제를 막았고, OpenCode 2.5.1을 고정 버전에 더했습니다.
 
@@ -90,14 +107,14 @@ v0.7.0 전체 코드 리뷰에서 찾은 결함을 고쳤습니다.
 - **실시간 컴패니언 엔진 & 대화 전문 검색** · `fsnotify` 기반 워크스페이스 실시간 감시(`workspace-changed` SSE)로 Git·파일·Change Set 바가 자동 갱신됩니다. Git 원격(`fetch`/`pull`/`push`)·스태시·Ahead/Behind, GitHub PR 체크아웃·생성, **영속 멀티 터미널 탭**(스크롤백 보존·WebSocket 오프셋 재연결·출력 대화 인용·`` Ctrl+` `` 토글), 경량 항상-편집 파일 뷰어(최근 파일 스위처·선택 줄 범위 `@path:L12-L28` 인용), SQLite FTS5 대화 전문 검색(`⌘K` 통합 검색)을 추가했습니다.
 - **백엔드·프런트엔드 아키텍처 & 보안 강화** · 세션별 Scoped SSE Pub/Sub 브로커(`PUT /api/events/subscription` 동적 전환), Go 데이터 레이스 3건·락 경합·레거시 OpenCode V1 분기 83건+ 제거, `/auth/pair` 속도 제한, 격리 `--version` 프로브, `rg --no-config --no-follow` 스트리밍 검색, CSP `connect-src 'self'`, 프런트엔드 정규화 스토어·SWR 캐시·`ErrorBoundary`·통합 가상화를 완료했습니다. [검증 기록과 지원 범위](docs/roadmap/v0.6.md)
 
-## v0.9.0 설치 및 운영
+## v0.9.1 설치 및 운영
 
 배포 대상은 x86_64 Linux이며 Ubuntu WSL2에서 검증합니다. 배포 바이너리에는 Daemon, Gateway와 로컬 정적 웹 앱(CDN 의존성 0)이 들어 있습니다. 설치에는 Python 3.12 이상, Git, curl, tar 및 sha256sum이 필요합니다. Tailscale은 모바일 HTTPS 접속을 사용할 때 추가합니다.
 
 ```sh
 # 릴리스 아카이브 검증 및 압축 해제
-sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.9.0-linux-amd64.tar.gz
-cd ez-code-v0.9.0-linux-amd64
+sha256sum -c SHA256SUMS && tar -xzf ez-code-v0.9.1-linux-amd64.tar.gz
+cd ez-code-v0.9.1-linux-amd64
 ```
 
 **처음 설치할 때**는 인스턴스 경로를 지정하고 `dual-v2`(OpenCode 2.2.5 + 2.4.3), `triple-v2`(2.2.5 + 2.4.3 + 2.5.1), `v2`(2.4.3 단독), `v2-251`(2.5.1 단독), `external`(사내·커스텀 바이너리 전용) 가운데 프리셋을 선택합니다.
@@ -110,15 +127,17 @@ export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev pair
 ```
 
-**v0.8.1 또는 그 이전 버전에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. v0.8.1에서 v0.9.0으로 올릴 때 Daemon·Gateway 사이의 계약(`ipcVersion` 1)은 같고 Gateway가 새로 요구하는 Daemon 기능도 없지만, 레지스트리에 열과 표가 더해지고(`PRAGMA user_version`은 6 그대로) 업데이트할 때 있던 Project는 저장소 설정을 신뢰한 것으로 한 번 표시됩니다. Daemon만 바꾼 동안 이전 화면으로 등록한 Project는 신뢰하지 않은 것으로 등록되므로 Gateway를 바꾼 뒤 답하세요. v0.8.1로 롤백한 Daemon에는 신뢰 확인이 없습니다. `release rollback`이 되돌려 놓은 레지스트리에서 그동안 등록한 Project는 다음 업데이트에서 신뢰로 표시됩니다(자세한 것은 [릴리스 노트](release-notes/v0.9.0.md)). systemd 사용자 유닛을 등록해 쓴다면 v0.8.x에서 처음 올린 뒤 `scripts/dev supervisor-unit --write <유닛 파일>`을 한 번 실행하고 `systemctl --user daemon-reload` 뒤 유닛을 다시 시작하세요(그 뒤의 전환은 사본과 유닛 파일을 스스로 맞춥니다. 아래 "로그, 자가 복구와 자동 시작" 참고). v0.8.0부터 v0.9.0까지는 v0.7.0·v0.7.1과 Daemon·Gateway 사이의 계약이 같아(`ipcVersion`은 그대로 1) Gateway가 새로 요구하는 Daemon 기능이 없습니다. 예약, 재시도·압축·백그라운드 전환, 알림 설정, 저장소 상태, 저장소 설정 신뢰, 기기 간 고정·초안 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 이 화면들이 보이지 않을 뿐입니다. v0.6.x에서 올릴 때는 새 Gateway가 Daemon의 확장 관리 기능을 확인하므로 Daemon을 먼저 교체하지 않으면 활성화를 거부합니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.7.1로 되돌리면 v0.8.0부터 쓰는 데이터(예약, 알림 기기, 내보내기 기록, A2A 토큰)는 쓰이지 않은 채 남고, v0.8.0 이후 버전을 다시 활성화하면 이어서 쓰입니다.
+**v0.9.0에서 업데이트할 때**는 활성 작업을 확인한 뒤 Daemon, Gateway 순으로 교체합니다. Daemon·Gateway 사이의 계약(`ipcVersion` 1)은 같습니다. 새 Gateway가 요구하게 된 Daemon 기능 아홉 개는 v0.8.0부터의 Daemon이 모두 알립니다. 레지스트리에 표 다섯 개와 열 하나가 더해지고 `PRAGMA user_version`은 6 그대로입니다. 처음 시작할 때 Daemon은 신뢰로 표시된 Project와 그때 프로젝트 설정을 읽던 Provider를 기록합니다. 옮겨 온 신뢰는 그 Provider에만 적용하고, 다른 Provider로는 답할 때까지 거절합니다. ez-code가 관리하는 Provider에 저장된 '항상' 허락 가운데 다른 Project를 여는 것은 지우고 그 사실을 알립니다. Native 이벤트 집계, 범위 패널, 터미널의 이전 출력 같은 새 화면은 실행 중인 Daemon이 그 기능을 알릴 때만 나타나므로, 이전 Daemon 위의 새 Gateway에서는 보이지 않을 뿐입니다. 롤백은 Gateway를 먼저 되돌리고 Daemon을 되돌립니다. Daemon 롤백에는 업데이트 이후 사용자의 새 작업이 없어야 합니다. v0.9.0으로 되돌린 동안 달라지는 점은 [릴리스 노트](release-notes/v0.9.1.md)에 있습니다.
 
 ```sh
 ./scripts/dev check-idle
 ./scripts/dev release stage ./app
-./scripts/dev release activate daemon v0.9.0
-./scripts/dev release activate gateway v0.9.0
+./scripts/dev release activate daemon v0.9.1
+./scripts/dev release activate gateway v0.9.1
 ./scripts/dev status
 ```
+
+**더 오래된 버전에서 올릴 때.** v0.7.1 이하에서 바로 올리는 경로는 v0.9.1부터 지원하지 않습니다. 새 Gateway는 v0.8.0보다 오래된 Daemon 앞에서 활성화를 거부하므로, 먼저 v0.9.0으로 올린 뒤 올리세요. v0.8.0과 v0.8.1에서 바로 올리는 것은 계약이 막지 않지만, 이 릴리스가 시험한 경로는 v0.9.0에서 올리는 것뿐입니다. systemd 사용자 유닛을 등록해 쓰고 v0.8.x에서 처음 올린다면 `scripts/dev supervisor-unit --write <유닛 파일>`을 한 번 실행하고 `systemctl --user daemon-reload` 뒤 유닛을 다시 시작하세요(그 뒤의 전환은 사본과 유닛 파일을 스스로 맞춥니다. 아래 "로그, 자가 복구와 자동 시작" 참고).
 
 파일 권한 수정은 v0.7.1의 `scripts/dev`로 Daemon을 시작한 뒤부터 적용되며, 이미 소유자 전용(0600)으로 바뀐 파일은 필요하면 `chmod`로 되돌립니다. 사용량, 확장 관리, 대화 전체 내보내기, 폴더에서 터미널 열기는 v0.7.0 이상의 Daemon이 제공합니다. Daemon만 새 버전으로 바꾼 동안에는 이전 Gateway의 화면이 그대로 동작합니다. 브라우저의 화면 상태는 v0.7.0 화면이 처음 한 번 이전 저장 키에서 가져오며 이전 키는 수정하지 않습니다. Gateway를 이전 버전으로 되돌리면 업데이트 전의 탭·분할·테마가 다시 보입니다. 사용량 화면은 Native가 토큰을 기록한 응답만 집계하므로 토큰 기록이 없는 이전 대화는 표에 나타나지 않습니다.
 
@@ -316,7 +335,7 @@ make start
 
 새 개발 인스턴스에서 `make setup`은 OpenCode 2.2.5와 2.4.3을 준비합니다. 2.4.3만 사용하려면 `make setup PROVIDERS=v2`를, 2.5.1까지 세 버전을 쓰려면 `make setup PROVIDERS=triple-v2`를 실행합니다. 기존 인스턴스에서 `make setup`을 다시 실행하면 등록된 Provider 구성을 유지합니다.
 
-- 새 인스턴스는 **localhost**에서 시작합니다. 휴대폰 접속을 추가하려면 WSL에서 `./scripts/dev access tailscale`을 실행하세요. `./scripts/dev access local`로 PC 전용 접속으로 돌아갑니다. 두 명령은 실행 중인 Gateway에만 적용하며 PC 포트와 진행 중인 Agent 작업을 보존합니다.
+- 새 인스턴스는 **localhost**에서 시작합니다. 휴대폰 접속을 추가하려면 WSL에서 `./scripts/dev access tailscale`을 실행하세요. `./scripts/dev access local`로 PC 전용 접속으로 돌아갑니다. 두 명령은 실행 중인 Gateway에만 적용하며 PC 포트와 진행 중인 Agent 작업을 보존합니다. `start`는 PC 포트나, Tailscale이 알리는 이 기기 주소의 공개 포트를 다른 프로그램이 쓰고 있으면 Daemon도 시작하지 않고 이유를 알립니다.
 - **휴대폰**에서 PC와 같은 사용자 계정으로 Tailscale을 연결하고 `status`에 표시된 HTTPS 주소를 엽니다. Gateway가 실제 TCP 상대에 대해 tailscaled의 WhoIs를 호출하고 최초 등록한 노드 소유자의 로그인명과 일치하는 요청을 허용합니다. 해당 포트로 연결할 수 있는 tailnet 접근 정책이 필요합니다. Gateway가 돌고 있는 호스트 자신에서 이 HTTPS 주소로 들어온 요청은 받지 않습니다: 그런 연결은 호스트 자신의 tailnet 주소에서 온 것으로 보여, 그 호스트의 어느 OS 사용자가 열었든 노드 소유자로 확인되기 때문입니다. 같은 호스트에서는 `http://localhost:<포트>`로 접속해 기기를 연결합니다.
 - **PC**에서 출력된 localhost 주소를 엽니다. 처음 연결하는 브라우저는 `./scripts/dev pair`로 발급한 코드를 10분 안에 한 번 입력합니다. 틀린 코드가 20번 들어오면 그 코드를 폐기하므로 새로 발급합니다. **설정 → 로컬 브라우저 연결**에서 현재 PC 브라우저를 로그아웃하거나 선택한 브라우저의 연결만 해제할 수 있습니다. 다른 브라우저의 로그인은 Gateway 재시작 후에도 유지됩니다. 이전 버전에서 페어링한 브라우저들은 공유 연결 하나로 표시됩니다. 각 브라우저를 개별 관리하려면 새로 페어링하세요. 이전 인증 방식을 쓰는 Gateway 버전으로 되돌리면 PC 브라우저는 다시 페어링해야 합니다.
 - 사이드바의 **프로젝트 등록(+)**에서 WSL 폴더를 등록하거나 GitHub 저장소를 복제합니다. 공개 저장소는 로그인 없이 사용할 수 있습니다. 비공개 저장소는 체크박스로 이번 복제에 호스트의 GitHub CLI 자격 증명 사용을 선택합니다.
@@ -375,14 +394,14 @@ Playwright Chromium이 설치돼 있지 않으면 `pnpm -C web exec playwright i
 
 실행 파일과 정적 웹 번들은 Git 커밋 단위로 묶습니다. `manifest.json`에는 버전, 커밋·트리 ID, IPC 버전과 지원 기능, 파일별 SHA-256이 들어갑니다. 실행할 때는 Go Gateway가 웹 자산을 직접 제공합니다. 프런트엔드와 Go 라이브러리의 라이선스 고지는 번들의 `web/`에 포함됩니다.
 
-**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.9.0으로 올린다면 다음과 같습니다.
+**이전 버전에서 업데이트할 때**는 새 압축 파일을 푼 디렉터리에서 현재 운영 중인 인스턴스를 지정합니다. Daemon을 교체하기 전에 활성 작업이 끝났는지 확인합니다. 기본 경로에서 v0.9.1로 올린다면 다음과 같습니다.
 
 ```sh
 export EZ_CODE_INSTANCE_ROOT="$HOME/.local/share/ez-code-dev"
 ./scripts/dev release stage ./app
 ./scripts/dev check-idle
-./scripts/dev release activate daemon v0.9.0
-./scripts/dev release activate gateway v0.9.0
+./scripts/dev release activate daemon v0.9.1
+./scripts/dev release activate gateway v0.9.1
 ./scripts/dev release status
 ```
 
@@ -409,7 +428,7 @@ gh attestation verify ez-code-v<버전>-linux-amd64.tar.gz --repo jihoon22-lee/e
 
 이전 Daemon과 레지스트리로 돌아가려면 `./scripts/dev release rollback daemon`을 사용하세요. 새 버전이 추가 작업을 접수한 경우 자동 복원을 보류하고 현재 DB와 백업을 보존합니다. 전환 명령이 Ctrl-C, 터미널 종료(SIGHUP)나 SIGTERM으로 끝나면 이전 버전을 되돌린 뒤 종료합니다. 강제 종료(SIGKILL)나 전원 차단으로 중단된 경우 `./scripts/dev release recover`로 트랜잭션을 복구합니다. 복구는 Provider가 준비되지 않아도 끝나고, 준비되지 않은 Provider를 알립니다. 복구 자체가 중단됐으면 같은 명령을 다시 실행합니다. Native 프로필과 대화 이력은 별도로 유지합니다. 버전별 접수 제어를 지원하기 전의 Daemon에서 처음 이전할 때는 활성 작업이 없는 시간을 확인하고 오프라인 레지스트리 백업을 만든 뒤 접수 제어를 지원하는 첫 Daemon을 시작합니다.
 
-`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 단일·복수 Provider의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. CI는 이 검사를 직전 릴리스 아카이브로 실행합니다.
+`./scripts/release-smoke --runtimes "$HOME/.local/share/ez-code-dev/runtimes"`는 별도 루트에서 `dual-v2`, `triple-v2`, `v2` 프리셋의 설치, 역할별 업데이트 및 롤백을 검사합니다. `--previous-bundle <이전 릴리스 아카이브를 푼 디렉터리>`를 더하면 공개된 이전 릴리스를 그 릴리스의 `scripts/dev`로 설치·실행한 뒤 위 순서대로 올리고, 되돌리고, 다시 올리는 경로(`scripts/upgrade-test.py`)도 검사합니다. 이 시험은 실행 중인 턴, 열린 터미널, 답을 기다리는 권한 요청을 둔 채 Daemon 교체가 거절되는지, Gateway만 바꿔도 그것들이 이어지는지 확인합니다. CI는 이 검사를 직전 릴리스 아카이브로 실행합니다. v0.7.1에서 올리는 CI 작업은 v0.9.1에서 없앴습니다.
 
 ### 로그, 자가 복구와 자동 시작
 
