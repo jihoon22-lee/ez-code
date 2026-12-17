@@ -510,8 +510,8 @@ export function ChatPane({
     reasoningBufRef.current = new StreamText();
     overlayRef.current = EMPTY_OVERLAY;
     setOverlay(EMPTY_OVERLAY);
-    let pendingText: { id: string; text: string; truncated?: boolean; unverified?: boolean } | null = null;
-    let pendingReason: { id: string; text: string } | null = null;
+    let pendingText: { id: string; text: string; truncated?: boolean; unverified?: boolean; startedAt?: number; firstTokenAt?: number; firstTextAt?: number } | null = null;
+    let pendingReason: { id: string; text: string; startedAt?: number; firstTokenAt?: number; firstTextAt?: number } | null = null;
     let flushTimer: number | null = null;
     const meta = () => ({ seq: nextTailSeq(), run: runRef.current });
     const apply = (fn: (o: LiveOverlay) => LiveOverlay) => {
@@ -527,8 +527,20 @@ export function ChatPane({
       pendingReason = null;
       apply((o) => {
         let next = o;
-        if (text) next = overlayWithText(next, text.id, text.text, text.truncated, meta(), text.unverified);
-        if (reason) next = overlayWithReasoning(next, reason.id, reason.text, meta());
+        if (text) {
+          next = overlayWithText(next, text.id, text.text, text.truncated, meta(), text.unverified, {
+            startedAt: text.startedAt,
+            firstTokenAt: text.firstTokenAt,
+            firstTextAt: text.firstTextAt,
+          });
+        }
+        if (reason) {
+          next = overlayWithReasoning(next, reason.id, reason.text, meta(), {
+            startedAt: reason.startedAt,
+            firstTokenAt: reason.firstTokenAt,
+            firstTextAt: reason.firstTextAt,
+          });
+        }
         return next;
       });
     };
@@ -578,7 +590,15 @@ export function ChatPane({
       }
       if (res) {
         gapLatch.clear();
-        pendingText = { id: res.id, text: res.text, truncated: res.truncated, unverified: res.unverified };
+        pendingText = {
+          id: res.id,
+          text: res.text,
+          truncated: res.truncated,
+          unverified: res.unverified,
+          startedAt: ev.startedAt ?? pendingText?.startedAt,
+          firstTokenAt: ev.firstTokenAt ?? pendingText?.firstTokenAt,
+          firstTextAt: ev.firstTextAt ?? pendingText?.firstTextAt,
+        };
         scheduleFlush();
       }
     });
@@ -592,7 +612,13 @@ export function ChatPane({
         truncated: ev.truncated,
       });
       if (res && res !== "gap") {
-        pendingReason = { id: res.id, text: res.text };
+        pendingReason = {
+          id: res.id,
+          text: res.text,
+          startedAt: ev.startedAt ?? pendingReason?.startedAt,
+          firstTokenAt: ev.firstTokenAt ?? pendingReason?.firstTokenAt,
+          firstTextAt: ev.firstTextAt ?? pendingReason?.firstTextAt,
+        };
         scheduleFlush();
       }
     });

@@ -29,15 +29,17 @@ import (
 // apart from a real total, and a range that mixes priced and unpriced turns
 // is visible (PricedTurns < Turns).
 type usageMetrics struct {
-	Input       int64   `json:"input"`
-	Output      int64   `json:"output"`
-	Reasoning   int64   `json:"reasoning"`
-	CacheRead   int64   `json:"cacheRead"`
-	CacheWrite  int64   `json:"cacheWrite"`
-	Total       int64   `json:"total"`
-	Cost        float64 `json:"cost"`
-	Turns       int     `json:"turns"`
-	PricedTurns int     `json:"pricedTurns"`
+	Input       int64               `json:"input"`
+	Output      int64               `json:"output"`
+	Reasoning   int64               `json:"reasoning"`
+	CacheRead   int64               `json:"cacheRead"`
+	CacheWrite  int64               `json:"cacheWrite"`
+	Total       int64               `json:"total"`
+	Cost        float64             `json:"cost"`
+	Turns       int                 `json:"turns"`
+	PricedTurns int                 `json:"pricedTurns"`
+	Performance *performanceMetrics `json:"performance,omitempty"`
+	perf        performanceAggregate
 }
 
 func (m *usageMetrics) add(r ledgerRow) {
@@ -52,6 +54,7 @@ func (m *usageMetrics) add(r ledgerRow) {
 	if r.Cost > 0 {
 		m.PricedTurns++
 	}
+	m.perf.addRow(r)
 }
 
 func (m *usageMetrics) merge(o usageMetrics) {
@@ -64,6 +67,17 @@ func (m *usageMetrics) merge(o usageMetrics) {
 	m.Cost += o.Cost
 	m.Turns += o.Turns
 	m.PricedTurns += o.PricedTurns
+	m.perf.merge(o.perf)
+}
+
+func (m usageMetrics) clone() usageMetrics {
+	cp := m
+	cp.perf = m.perf.clone()
+	return cp
+}
+
+func (m *usageMetrics) finalize() {
+	m.Performance = m.perf.metrics()
 }
 
 type usageTotals struct {
@@ -85,12 +99,16 @@ func (a *usageAggregate) add(r ledgerRow) {
 }
 
 func (a *usageAggregate) totals() usageTotals {
-	return usageTotals{a.usageMetrics, len(a.sessions)}
+	m := a.usageMetrics.clone()
+	m.finalize()
+	return usageTotals{m, len(a.sessions)}
 }
 
 type ledgerRow struct {
 	Session, Project, Workspace, Provider, Model string
-	Created                                      int64
+	Created, Completed                           int64
+	FirstTokenAt, FirstTextAt, ToolMs            int64
+	TimingSource                                 string
 	Input, Output, Reasoning, CacheRead          int64
 	CacheWrite                                   int64
 	Cost                                         float64
@@ -280,7 +298,7 @@ func (v *usageView) projectIDs() []string {
 const usageTurnSQL = "(input+output+reasoning+cache_read+cache_write>0 OR cost>0)"
 
 func (l *usageLedger) rows(ctx context.Context, start, end int64, projects []string, each func(ledgerRow)) error {
-	query := "SELECT session,project,workspace,provider,model,created,input,output,reasoning,cache_read,cache_write,cost FROM usage_ledger WHERE created>=? AND created<? AND " + usageTurnSQL
+	query := "SELECT session,project,workspace,provider,model,created,completed,first_token_at,first_text_at,tool_ms,timing_source,input,output,reasoning,cache_read,cache_write,cost FROM usage_ledger WHERE created>=? AND created<? AND " + usageTurnSQL
 	args := []any{start, end}
 	if len(projects) > 0 {
 		query += " AND project IN (?" + strings.Repeat(",?", len(projects)-1) + ")"
@@ -295,7 +313,9 @@ func (l *usageLedger) rows(ctx context.Context, start, end int64, projects []str
 	defer rows.Close()
 	for rows.Next() {
 		var r ledgerRow
-		if err := rows.Scan(&r.Session, &r.Project, &r.Workspace, &r.Provider, &r.Model, &r.Created, &r.Input, &r.Output, &r.Reasoning, &r.CacheRead, &r.CacheWrite, &r.Cost); err != nil {
+		if err := rows.Scan(&r.Session, &r.Project, &r.Workspace, &r.Provider, &r.Model, &r.Created, &r.Completed,
+			&r.FirstTokenAt, &r.FirstTextAt, &r.ToolMs, &r.TimingSource,
+			&r.Input, &r.Output, &r.Reasoning, &r.CacheRead, &r.CacheWrite, &r.Cost); err != nil {
 			return err
 		}
 		each(r)
@@ -768,7 +788,7 @@ func (s *State) usageSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-var usageSortKeys = []string{"total", "input", "output", "reasoning", "cacheRead", "cacheWrite", "cost", "turns", "last", "first", "title", "context"}
+var usageSortKeys = []string{"total", "input", "output", "reasoning", "cacheRead", "cacheWrite", "cost", "turns", "last", "first", "title", "context", "ttft", "tokPerSec"}
 
 type usageContext struct {
 	Used  int64   `json:"used"`
@@ -881,13 +901,15 @@ func (s *State) usageSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	var rollup func(*usageSessionRow) (usageMetrics, int)
 	rollup = func(row *usageSessionRow) (usageMetrics, int) {
-		sum, count := row.usageMetrics, 0
+		row.usageMetrics.finalize()
+		sum, count := row.usageMetrics.clone(), 0
 		for _, child := range children[row.Key] {
 			m, n := rollup(child)
 			sum.merge(m)
 			count += n + 1
 		}
 		if count > 0 {
+			sum.finalize()
 			row.Rollup = &sum
 			row.Descendants = count
 		}
@@ -985,6 +1007,21 @@ func usageSortValue(sort string, row *usageSessionRow) usageSortKey {
 			k.Has = false
 		} else {
 			k.Num = row.Context.Ratio
+		}
+	case "ttft":
+		if v.Performance == nil || v.Performance.AvgTtftMs == nil {
+			k.Has = false
+		} else {
+			k.Num = *v.Performance.AvgTtftMs
+		}
+	case "tokPerSec":
+		switch {
+		case v.Performance != nil && v.Performance.GenTokPerSec != nil:
+			k.Num = *v.Performance.GenTokPerSec
+		case v.Performance != nil && v.Performance.EstTokPerSec != nil:
+			k.Num = *v.Performance.EstTokPerSec
+		default:
+			k.Has = false
 		}
 	default:
 		k.Num = float64(v.Total)

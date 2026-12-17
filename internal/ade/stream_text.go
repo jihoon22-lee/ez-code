@@ -3,6 +3,7 @@ package ade
 import (
 	"encoding/json"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -35,12 +36,20 @@ type textDelta struct {
 	Delta         string `json:"delta"`
 	Truncated     bool   `json:"truncated,omitempty"`
 	Unverified    bool   `json:"unverified,omitempty"`
+	StartedAt     int64  `json:"startedAt,omitempty"`
+	FirstTokenAt  int64  `json:"firstTokenAt,omitempty"`
+	FirstTextAt   int64  `json:"firstTextAt,omitempty"`
 }
 
 func (s *State) appendLiveText(key, id, chunk string) {
+	s.appendLiveTextAt(key, id, chunk, time.Now().UnixMilli())
+}
+
+func (s *State) appendLiveTextAt(key, id, chunk string, at int64) {
 	if chunk == "" {
 		return
 	}
+	startedAt, firstTokenAt, firstTextAt := s.timings.noteDelta(key, id, at, true, s.liveGap[key])
 	p := s.live[key]
 	if p == nil || p.id != id {
 		p = &textPreview{id: id, unverified: s.liveGap[key]}
@@ -63,13 +72,21 @@ func (s *State) appendLiveText(key, id, chunk string) {
 	if p.references > 0 {
 		s.replayBytes += p.body.Cap() - oldCap
 	}
-	s.emit(key, "text-delta", textDelta{ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated, Unverified: p.unverified})
+	s.emit(key, "text-delta", textDelta{
+		ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated, Unverified: p.unverified,
+		StartedAt: startedAt, FirstTokenAt: firstTokenAt, FirstTextAt: firstTextAt,
+	})
 }
 
 func (s *State) appendLiveReasoning(key, id, chunk string) {
+	s.appendLiveReasoningAt(key, id, chunk, time.Now().UnixMilli())
+}
+
+func (s *State) appendLiveReasoningAt(key, id, chunk string, at int64) {
 	if chunk == "" {
 		return
 	}
+	startedAt, firstTokenAt, firstTextAt := s.timings.noteDelta(key, id, at, false, s.liveGap[key])
 	p := s.liveReasoning[key]
 	if p == nil || p.id != id {
 		p = &textPreview{id: id}
@@ -88,7 +105,10 @@ func (s *State) appendLiveReasoning(key, id, chunk string) {
 		p.truncated = true
 	}
 	p.body.WriteString(chunk)
-	s.emit(key, "reasoning-delta", textDelta{ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated})
+	s.emit(key, "reasoning-delta", textDelta{
+		ID: id, Offset: offset, Delta: chunk, Truncated: p.truncated,
+		StartedAt: startedAt, FirstTokenAt: firstTokenAt, FirstTextAt: firstTextAt,
+	})
 }
 
 // emitToolUpdate shows a failed tool call (session.tool.failed) at once; the

@@ -3,6 +3,7 @@ import { useMemo, useState, type MouseEvent } from "react";
 import { targetFromPointer, type OpenTarget } from "../../lib/pane-layout";
 import { PANE_TERMS } from "../../lib/pane-terms";
 import { clickShortcutLabel } from "../../lib/shortcuts";
+import { formatLatencyMs, formatTokPerSec, preferredTokPerSec } from "../../lib/performance";
 import type { UsageMetrics, UsageSessionRow } from "../../lib/usage-api";
 import { formatCost, formatPercent, modelLabel, shortModel, tableLines, type SortKey, type SortState, type TableLine } from "../../lib/usage-model";
 import { cn, formatRelativeTime } from "../../lib/utils";
@@ -46,6 +47,7 @@ const COLUMNS: Column[] = [
   { key: "cache", label: "캐시", numeric: true, width: 62, compact: true, title: "캐시 읽기 + 캐시 쓰기 (칸에 마우스를 올리면 나눠 표시)" },
   { key: "total", label: "합계", numeric: true, width: 66, title: "입력 + 출력 + 추론 + 캐시 읽기 + 캐시 쓰기" },
   { key: "cost", label: "비용", numeric: true, cost: true, width: 62, title: "Provider가 보고한 값" },
+  { key: "tokPerSec", label: "속도", numeric: true, width: 76, wide: true, title: "생성 속도 (실측: TTFT·도구 제외 / ~: 과거 기록 추정)" },
   { key: "context", label: "컨텍스트", width: 88, title: CONTEXT_TITLE },
   { key: "last", label: "최근 활동", width: 68 },
 ];
@@ -57,6 +59,8 @@ const MOBILE_SORTS: { key: SortKey; label: string }[] = [
   { key: "output", label: "출력" },
   { key: "cache", label: "캐시" },
   { key: "turns", label: "턴" },
+  { key: "tokPerSec", label: "속도 (tok/s)" },
+  { key: "ttft", label: "TTFT" },
   { key: "cost", label: "비용" },
   { key: "context", label: "컨텍스트" },
   { key: "title", label: "이름" },
@@ -361,6 +365,16 @@ export function UsageSessionTable({
                         <span className="tabular-nums" title={r.last ? new Date(r.last).toLocaleString("ko-KR") : undefined}>
                           {r.last ? `최근 ${formatRelativeTime(r.last)}` : ""}
                         </span>
+                        {(() => {
+                          const speed = preferredTokPerSec(m.performance);
+                          if (!speed && m.performance?.avgTtftMs === undefined) return null;
+                          return (
+                            <span className="font-mono tabular-nums">
+                              · {speed ? formatTokPerSec(speed.value, speed.estimated) : ""}
+                              {m.performance?.avgTtftMs !== undefined ? `${speed ? " · " : ""}TTFT ${formatLatencyMs(m.performance.avgTtftMs)}` : ""}
+                            </span>
+                          );
+                        })()}
                         {showCost && <span className="tabular-nums">· 비용 {costText(m)}</span>}
                       </span>
                       {r.context && (
@@ -497,6 +511,23 @@ export function UsageSessionTable({
                       {costText(m)}
                     </td>
                   ),
+                  ttft: (
+                    <td key="ttft" className={cn(cell, "text-right font-mono tabular-nums text-dim")}>
+                      {formatLatencyMs(m.performance?.avgTtftMs)}
+                    </td>
+                  ),
+                  tokPerSec: (() => {
+                    const speed = preferredTokPerSec(m.performance);
+                    const ttft = m.performance?.avgTtftMs;
+                    const tip = speed
+                      ? `${speed.estimated ? "과거 기록 추정" : "실시간 실측"} ${formatTokPerSec(speed.value, speed.estimated)}${ttft !== undefined ? ` · 평균 TTFT ${formatLatencyMs(ttft)}` : ""}`
+                      : "속도 측정 없음";
+                    return (
+                      <td key="tokPerSec" className={cn(cell, "text-right font-mono tabular-nums", speed ? "text-dim" : "text-faint/70")} title={tip}>
+                        {speed ? formatTokPerSec(speed.value, speed.estimated) : "—"}
+                      </td>
+                    );
+                  })(),
                   context: (
                     <td key="context" className={cell}>
                       <ContextCell row={r} />

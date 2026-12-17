@@ -1260,3 +1260,32 @@ v0.7.1에서 바로 올리는 경로의 지원을 끝내고 버전을 0.9.1로 �
 v0.9.1을 게시한 뒤 main에 들어간 것이다. v0.9.1에는 없다.
 
 - **의존성(Dependabot #123, #124).** Go 모듈은 go-sqlite3 1.14.55와 tailscale 1.106.5, 웹은 lucide-react 1.91.0과 react-resizable-panels 4.27.3이다. 두 PR이 v0.9.1을 게시한 직후에 열려, 한 브랜치에 모아 CI를 한 번 돌리고 병합했다.
+
+### Phase 1 · 성능(속도) 지표 (`usage-performance-v1`)
+
+#### 변경
+
+- **실시간 타이밍 수집과 원장 확장 (`internal/ade/performance.go`, `store_schema.go`, `state.go`, `stream_text.go`, `usage_ledger.go`, `usage_backfill.go`).**
+  - Daemon이 실시간 스트림(`session.execution.started`, `session.step.started`, `session.reasoning.delta`, `session.text.delta`, `session.tool.input.started`, `session.tool.called`, `session.tool.success`/`failed`)에서 스텝별 첫 토큰 도착(`first_token_at`), 첫 본문 도착(`first_text_at`), 도구 실행 구간 합집합(`tool_ms`)을 추적한다. 스트림 단절(`liveGap`) 중 시작된 응답은 실측으로 표시하지 않는다.
+  - `usage_ledger`에 Additive 컬럼 4개(`first_token_at`, `first_text_at`, `tool_ms`, `timing_source`)를 추가하고 `user_version=6`을 유지해 v0.8.1·v0.9.0·v0.9.1 롤백 호환을 지킨다. 재조회·재시작 시 이미 기록된 `live` 실측 시각은 덮어쓰지 않는다.
+  - `text-delta`·`reasoning-delta` SSE 프레임에 선택적 `startedAt`·`firstTokenAt`·`firstTextAt`를 싣고, Daemon IPC 기능에 `usage-performance-v1`을 알린다(Gateway는 요구하지 않는다).
+- **대화·사용량 API 및 OTLP 내보내기 (`conversation_parts.go`, `history.go`, `usage_query.go`, `otlp.go`, `telemetry.go`).**
+  - `GET /api/sessions/{key}/messages?timeline=1`은 어시스턴트 메시지에 `completed`와 `timing`(TTFT, TTFA, 순수 생성 `tok/s`, 모델/도구 소요시간, `live`/`estimated` 출처)을 함께 내려준다.
+  - `GET /api/usage/summary`와 `GET /api/usage/sessions`는 `totals`·`previous`·`buckets`·`breakdowns`(모델·Provider·프로젝트·워크스페이스)·세션별(서브에이전트 합산 포함) `performance`(중앙값·평균 TTFT, 평균 TTFA, 토큰 가중 순수 생성 `tok/s`, 전체 추정 `tok/s`, 모델/도구 시간)를 집계하고 `ttft`·`tokPerSec` 정렬을 지원한다.
+  - OTLP `chat {model}` span에 `gen_ai.server.time_to_first_token`(초), `ez_code.performance.ttfa_seconds`, `ez_code.performance.tokens_per_second`, `ez_code.performance.timing_source`, `ez_code.performance.tool_duration_ms` 속성을 내보낸다.
+- **웹 UI (`web/src/lib/performance.ts`, `MessageTurn.tsx`, `UsageView.tsx`, `PerformanceSection.tsx`, `UsageSessionTable.tsx`).**
+  - 대화창은 스트리밍 중 실시간 TTFT·추정 속도(`~tok/s`)·경과 시간을 표시하고, 완료된 턴 헤더에 클릭 가능한 인라인 성능 요약과 대기(TTFT)/모델 생성/도구 실행 분해 상세 카드를 제공한다.
+  - 사용량 화면은 성능 지표 KPI 4타일, 모델/Provider별 속도 비교, 기간별 `tok/s`·`TTFT` 추이, 세션 테이블의 속도 열과 CSV 성능 열을 추가했다.
+
+#### 검증
+
+- **Go.** `gofmt -l internal cmd` 출력 없음. `go vet`(`sqlite_fts5`, 태그 없음, `sqlite_fts5 lockcheck`) 통과. `go test -race -tags sqlite_fts5 ./...`(`cmd/ez-code` 9.4초, `internal/ade` 278.2초), `lockcheck` 및 비-FTS5 스키마 테스트(v0.8.1·v0.9.0·v0.9.1 롤백 스키마 무손실 포함) 통과.
+- **웹.** `pnpm lint`(경고 0), Vitest 130개 파일 1,447개 테스트(`performance.test.ts`, `text-size.test.ts`, `usage-model.test.ts` 포함), `pnpm build` 통과.
+- **실바이너리·OTel Collector·브라우저.** `ruff check scripts` 통과. `EZ_SKIP_WEBKIT=1 ./scripts/test-stack usage`가 고정 OpenCode 2.2.5·2.4.3·2.5.1, `usage-test.py`, 공식 `otelcol 0.167.0` (`usage-collector-test.py`, 거부 span 0), Playwright 데스크톱(1440×900)·모바일(390×844) `usage-live.pw.ts`에서 모두 통과했다.
+
+#### 결정과 한계
+
+- **결정: 50ms 미만 생성 구간은 `tok/s`를 계산하지 않는다.** 밀리초 반올림으로 비현실적인 속도 스파이크가 나오는 것을 막는다.
+- **결정: 병렬 도구 실행 시간은 구간 합집합으로 계산한다.** 같은 스텝 안에서 동시에 실행된 도구 시간을 중복 차감하지 않는다.
+- **한계:** 과거·CLI 실행·`liveGap` 중 시작된 응답은 첫 토큰 도착 시각이 없으므로 TTFT/TTFA를 `N/A`로 두고 모델 시간 기준 추정 `tok/s`만 표시한다. 스트리밍 중 표시되는 `~tok/s`는 문자 수 기반 근사치이며 응답 완료 시 Native가 보고한 실제 토큰 수로 교체된다.
+- **한계:** 로컬 `test-stack usage`는 `EZ_SKIP_WEBKIT=1`로 실행했으며 WebKit 및 전체 릴리스 왕복 검사는 PR CI에서 확인한다.

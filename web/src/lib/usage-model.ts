@@ -2,6 +2,7 @@
 // colours, KPI changes, the session table tree, sorting, filtering and CSV.
 
 import { bucketStartOf, isoDate, parseIsoDate, type BucketUnit } from "../ui/charts/chart-math";
+import { preferredTokPerSec } from "./performance";
 import { buildSessionForest, matchWithAncestors, type SessionForest } from "./session-forest";
 import type { Session } from "./types";
 import type { UsageDimension, UsageMetrics, UsageSessionRow, UsageSummary } from "./usage-api";
@@ -203,6 +204,8 @@ export type SortKey =
   | "cache"
   | "total"
   | "cost"
+  | "ttft"
+  | "tokPerSec"
   | "context"
   | "last";
 
@@ -223,6 +226,12 @@ export function sortValue(row: UsageSessionRow, key: SortKey, rollup: boolean): 
       return (row.models[0] ?? "").toLocaleLowerCase();
     case "context":
       return row.context?.limit && row.context.ratio !== undefined ? row.context.ratio : Number.NaN;
+    case "ttft":
+      return m.performance?.avgTtftMs !== undefined ? m.performance.avgTtftMs : Number.NaN;
+    case "tokPerSec": {
+      const tps = preferredTokPerSec(m.performance);
+      return tps ? tps.value : Number.NaN;
+    }
     case "last":
       return row.last ?? 0;
     case "cache":
@@ -334,6 +343,9 @@ const CSV_COLUMNS: { header: string; value: (r: UsageSessionRow) => string | num
   { header: "컨텍스트 토큰(마지막 턴)", value: (r) => r.context?.used ?? "" },
   { header: "컨텍스트 한도", value: (r) => r.context?.limit ?? "" },
   { header: "컨텍스트 사용률", value: (r) => (r.context?.limit && r.context.ratio !== undefined ? r.context.ratio.toFixed(4) : "") },
+  { header: "평균 TTFT(ms)", value: (r) => (r.performance?.avgTtftMs !== undefined ? Math.round(r.performance.avgTtftMs) : "") },
+  { header: "순수 생성 속도(tok/s)", value: (r) => (r.performance?.genTokPerSec !== undefined ? r.performance.genTokPerSec : "") },
+  { header: "추정 속도(tok/s)", value: (r) => (r.performance?.estTokPerSec !== undefined ? r.performance.estTokPerSec : "") },
   { header: "첫 활동", value: (r) => (r.first ? new Date(r.first).toISOString() : "") },
   { header: "최근 활동", value: (r) => (r.last ? new Date(r.last).toISOString() : "") },
 ];

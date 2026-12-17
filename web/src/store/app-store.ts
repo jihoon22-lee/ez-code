@@ -35,6 +35,9 @@ export interface StreamDeltaPayload {
   delta: string;
   truncated?: boolean;
   unverified?: boolean;
+  startedAt?: number;
+  firstTokenAt?: number;
+  firstTextAt?: number;
 }
 
 export interface StreamSnapshotPayload {

@@ -257,6 +257,12 @@ var registrySteps = []storeStep{
 	// exported traces; and an index for the exporter's "completed since".
 	{table: "usage_ledger", column: "parent_message", stmt: "ALTER TABLE usage_ledger ADD COLUMN parent_message TEXT NOT NULL DEFAULT ''"},
 	{stmt: "CREATE INDEX IF NOT EXISTS idx_usage_ledger_completed ON usage_ledger(completed)"},
+	// v0.10.0: live-observed streaming timestamps and tool execution time for
+	// TTFT, TTFA and pure generation tok/s. Earlier releases ignore them.
+	{table: "usage_ledger", column: "first_token_at", stmt: "ALTER TABLE usage_ledger ADD COLUMN first_token_at INTEGER NOT NULL DEFAULT 0"},
+	{table: "usage_ledger", column: "first_text_at", stmt: "ALTER TABLE usage_ledger ADD COLUMN first_text_at INTEGER NOT NULL DEFAULT 0"},
+	{table: "usage_ledger", column: "tool_ms", stmt: "ALTER TABLE usage_ledger ADD COLUMN tool_ms INTEGER NOT NULL DEFAULT 0"},
+	{table: "usage_ledger", column: "timing_source", stmt: "ALTER TABLE usage_ledger ADD COLUMN timing_source TEXT NOT NULL DEFAULT ''"},
 
 	// usage_export: chat spans sent. usage_turn_export: turn spans sent.
 	// usage_tool_export: tool calls that ended while the export was on; a row

@@ -11,6 +11,7 @@ import {
   FileCode2,
   FileDiff,
   FileSearch,
+  Gauge,
   History,
   Layers,
   MoreHorizontal,
@@ -32,6 +33,7 @@ import {
   type SurfaceSummary,
 } from "../lib/conversation-format";
 import { extractFencedLangs, renderMarkdownHtml, subscribeShikiReady } from "../lib/markdown";
+import { formatDurationShort, formatLatencyMs, formatTokPerSec, type LiveStreamTiming, type TurnPerformance } from "../lib/performance";
 import type { GroupedTurn } from "../lib/turn-grouping";
 import type { AttentionItem, ConversationPart, GeneratedSurfaceEntry } from "../lib/types";
 import type { ScopedSurface } from "../lib/scoped-surfaces";
@@ -179,25 +181,185 @@ const MarkdownBlock = memo(function MarkdownBlock({
   );
 });
 
-function LiveElapsedBadge({ active }: { active: boolean }) {
-  const [secs, setSecs] = useState(0);
+function LiveElapsedBadge({ active, liveTiming, created }: { active: boolean; liveTiming?: LiveStreamTiming; created?: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  const localStartRef = useRef<number>(0);
   useEffect(() => {
     if (!active) {
-      setSecs(0);
+      localStartRef.current = 0;
       return;
     }
-    const start = Date.now();
+    localStartRef.current = Date.now();
+    setNow(Date.now());
     const id = window.setInterval(() => {
-      setSecs(Math.floor((Date.now() - start) / 1000));
-    }, 1000);
+      setNow(Date.now());
+    }, 250);
     return () => window.clearInterval(id);
   }, [active]);
 
-  if (!active || secs < 1) return null;
+  if (!active) return null;
+  const start = created || liveTiming?.startedAt || localStartRef.current;
+  const elapsedMs = start > 0 ? Math.max(0, now - start) : 0;
+  const firstTokenAt = liveTiming?.firstTokenAt;
+  const ttftMs = firstTokenAt && start > 0 && firstTokenAt >= start ? firstTokenAt - start : undefined;
+  const genMs = firstTokenAt ? Math.max(0, now - firstTokenAt) : 0;
+  const chars = liveTiming?.chars ?? 0;
+  // Rough live preview throughput (~4 chars/token) until final usage tokens arrive.
+  const liveEstTps = chars >= 16 && genMs >= 300 ? (chars / 4) / (genMs / 1000) : undefined;
+
+  if (elapsedMs < 300 && ttftMs === undefined) return null;
+  const parts: string[] = [];
+  if (ttftMs !== undefined) {
+    parts.push(`TTFT ${formatLatencyMs(ttftMs)}`);
+  } else if (elapsedMs >= 500) {
+    parts.push("응답 대기");
+  }
+  if (liveEstTps !== undefined) {
+    parts.push(formatTokPerSec(liveEstTps, true));
+  }
+  if (elapsedMs >= 1000) {
+    parts.push(`${(elapsedMs / 1000).toFixed(elapsedMs < 10_000 ? 1 : 0)}s`);
+  }
+  if (parts.length === 0) return null;
   return (
-    <span className="text-[12px] font-mono tabular-nums text-status-running shrink-0">
-      {secs}s
+    <span
+      data-live-perf
+      className="text-[12px] font-mono tabular-nums text-status-running shrink-0 whitespace-nowrap"
+      title="스트리밍 중 실시간 측정치 (완료 시 정확한 토큰 기준 수치로 갱신됩니다)"
+    >
+      {parts.join(" · ")}
     </span>
+  );
+}
+
+function TurnPerformanceBadge({
+  perf,
+  open,
+  onToggle,
+}: {
+  perf: TurnPerformance;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const estimated = perf.source !== "live";
+  const summaryParts: string[] = [];
+  if (perf.ttftMs !== undefined) summaryParts.push(`TTFT ${formatLatencyMs(perf.ttftMs)}`);
+  if (perf.tokPerSec !== undefined) summaryParts.push(formatTokPerSec(perf.tokPerSec, estimated));
+  if (perf.durationMs > 0) summaryParts.push(formatDurationShort(perf.durationMs));
+  if (summaryParts.length === 0) return null;
+
+  const tooltipLines = [
+    perf.ttftMs !== undefined ? `TTFT (첫 토큰): ${formatLatencyMs(perf.ttftMs)}` : "TTFT: 측정 불가 (과거/가져온 기록)",
+    ...(perf.ttfaMs !== undefined && perf.ttfaMs !== perf.ttftMs ? [`TTFA (첫 답변): ${formatLatencyMs(perf.ttfaMs)}`] : []),
+    ...(perf.tokPerSec !== undefined
+      ? [`생성 속도: ${formatTokPerSec(perf.tokPerSec, estimated)} (${estimated ? "모델 시간 기준 추정" : "TTFT·도구 시간 제외 실측"})`]
+      : []),
+    ...(perf.durationMs > 0 ? [`총 소요: ${formatDurationShort(perf.durationMs)} (모델 ${formatDurationShort(perf.modelMs)} · 도구 ${formatDurationShort(perf.toolMs)})`] : []),
+    "클릭하여 성능 상세 보기",
+  ];
+
+  return (
+    <button
+      type="button"
+      data-turn-perf
+      data-perf-source={perf.source}
+      aria-expanded={open}
+      onClick={onToggle}
+      title={tooltipLines.join("\n")}
+      className={cn(
+        "pointer-coarse:max-sm:hidden inline-flex items-center gap-1 px-1 py-0.5 rounded text-[12px] font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+        open ? "bg-accent/15 text-accent" : "text-faint hover:text-text hover:bg-panel2",
+      )}
+    >
+      <Gauge size={11} className="shrink-0" />
+      <span>{summaryParts.join(" · ")}</span>
+    </button>
+  );
+}
+
+function TurnPerformanceDetail({ perf }: { perf: TurnPerformance }) {
+  const estimated = perf.source !== "live";
+  const total = Math.max(perf.durationMs, 1);
+  const waitPct = perf.durationMs > 0 ? Math.min(100, (perf.waitMs / total) * 100) : 0;
+  const toolPct = perf.durationMs > 0 ? Math.min(100 - waitPct, (perf.toolMs / total) * 100) : 0;
+  const genPct = perf.durationMs > 0 ? Math.max(0, 100 - waitPct - toolPct) : 0;
+
+  return (
+    <div
+      data-turn-perf-detail
+      className="mb-2.5 ml-6.5 rounded-lg border border-border bg-panel2/45 px-3 py-2.5 text-[12px] space-y-2"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 font-medium text-text">
+          <Gauge size={12} className="text-accent shrink-0" />
+          <span>응답 성능 상세</span>
+          <span
+            className={cn(
+              "rounded px-1.5 py-0.25 text-[12px] font-normal",
+              estimated ? "bg-panel3 text-dim" : "bg-success/15 text-success",
+            )}
+          >
+            {estimated ? "과거 기록 추정" : "실시간 실측"}
+          </span>
+        </div>
+        <span className="font-mono tabular-nums text-faint">
+          스텝 {perf.stepCount}개{perf.genTokens > 0 ? ` · 생성 ${formatTokens(perf.genTokens)} tok` : ""}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="rounded-md bg-panel/80 border border-border/70 px-2 py-1.5">
+          <div className="text-[12px] text-faint">TTFT (첫 토큰)</div>
+          <div className="mt-0.5 font-mono font-medium tabular-nums text-text">
+            {perf.ttftMs !== undefined ? formatLatencyMs(perf.ttftMs) : "N/A"}
+          </div>
+        </div>
+        <div className="rounded-md bg-panel/80 border border-border/70 px-2 py-1.5">
+          <div className="text-[12px] text-faint">TTFA (첫 답변)</div>
+          <div className="mt-0.5 font-mono font-medium tabular-nums text-text">
+            {perf.ttfaMs !== undefined ? formatLatencyMs(perf.ttfaMs) : "N/A"}
+          </div>
+        </div>
+        <div className="rounded-md bg-panel/80 border border-border/70 px-2 py-1.5">
+          <div className="text-[12px] text-faint">{estimated ? "평균 속도 (추정)" : "순수 생성 속도"}</div>
+          <div className="mt-0.5 font-mono font-medium tabular-nums text-text">
+            {formatTokPerSec(perf.tokPerSec, estimated)}
+          </div>
+        </div>
+        <div className="rounded-md bg-panel/80 border border-border/70 px-2 py-1.5">
+          <div className="text-[12px] text-faint">총 소요 시간</div>
+          <div className="mt-0.5 font-mono font-medium tabular-nums text-text">
+            {formatDurationShort(perf.durationMs)}
+          </div>
+        </div>
+      </div>
+
+      {perf.durationMs > 0 && (
+        <div className="space-y-1">
+          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-panel3" aria-hidden>
+            {waitPct > 0 && <div className="bg-warning" style={{ width: `${waitPct}%` }} />}
+            {genPct > 0 && <div className="bg-accent" style={{ width: `${genPct}%` }} />}
+            {toolPct > 0 && <div className="bg-cyan" style={{ width: `${toolPct}%` }} />}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-dim tabular-nums">
+            {perf.waitMs > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                대기(TTFT) {formatLatencyMs(perf.waitMs)}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+              모델 생성 {formatDurationShort(Math.max(0, perf.modelMs - perf.waitMs))}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-cyan" />
+              도구 실행 {formatDurationShort(perf.toolMs)}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -466,6 +628,7 @@ export const MessageTurn = memo(function MessageTurn({
   const reducedMotion = useUI((s) => s.reducedMotion);
   const skipHighlight = Boolean(streaming && reducedMotion);
   const [stepsExpanded, setStepsExpanded] = useState(false);
+  const [perfOpen, setPerfOpen] = useState(false);
   const turnCopy = useTurnCopy(turn, workspaceDir, surfaces, { onCopyFromHere, onCopyWithQuestion, onStartSelect });
   // On touch a long-press on text is the platform's text selection: the
   // turn's menu then opens from its header (or its "…"), not from the text.
@@ -803,11 +966,11 @@ export const MessageTurn = memo(function MessageTurn({
       >
         {/* On touch the header is one row by construction: it does not wrap, the
             name and model give way (truncate) and the controls keep their size. */}
-        <div className="flex flex-wrap pointer-coarse:flex-nowrap items-center gap-x-2 pointer-coarse:gap-x-1.5 gap-y-1 mb-2 pointer-coarse:mb-1 select-none">
+        <div className="flex flex-wrap pointer-coarse:flex-nowrap items-center gap-x-1.5 gap-y-1 mb-2 pointer-coarse:mb-1 select-none">
           <EzMark size={18} className="shrink-0" />
           <span className="text-[12.5px] font-semibold text-text whitespace-nowrap min-w-0 truncate" title={assistantLabel}>{assistantLabel}</span>
           {turn.model && (
-            <span className="hidden sm:inline min-w-0 text-[12px] font-mono text-faint truncate max-w-[190px]">{turn.model}</span>
+            <span className="hidden sm:inline min-w-0 text-[12px] font-mono text-faint truncate max-w-[140px]">{turn.model}</span>
           )}
           {turn.created ? (
             <span className="text-[12px] text-faint tabular-nums whitespace-nowrap shrink-0">{formatClockTime(turn.created)}</span>
@@ -818,7 +981,10 @@ export const MessageTurn = memo(function MessageTurn({
               {formatTokens(turn.totalTokens)} tok
             </span>
           ) : null}
-          <LiveElapsedBadge active={Boolean(streaming)} />
+          {!streaming && turn.performance ? (
+            <TurnPerformanceBadge perf={turn.performance} open={perfOpen} onToggle={() => setPerfOpen((o) => !o)} />
+          ) : null}
+          <LiveElapsedBadge active={Boolean(streaming)} liveTiming={turn.liveTiming} created={turn.created} />
           <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-0.5 shrink-0 -mr-1">
             {onRetry && (
               // On touch the label is for screen readers only, so the 38 px
@@ -838,6 +1004,10 @@ export const MessageTurn = memo(function MessageTurn({
             )}
           </div>
         </div>
+
+        {!streaming && perfOpen && turn.performance && (
+          <TurnPerformanceDetail perf={turn.performance} />
+        )}
 
         {turn.truncated && (
           <div className="mb-2 text-[12px] text-warning bg-warning/10 border border-warning/30 rounded px-2.5 py-1.5">
