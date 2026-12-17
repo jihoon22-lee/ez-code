@@ -33,13 +33,17 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "ez-journey"
-SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow")
+SCENARIOS = ("plain", "reasoning", "approval", "parallel", "edit", "long", "slow", "slowthink", "slowtool", "sleep")
 REPLY = "The journey fixture finished."
 REASONING = ("Thinking about the journey: ", "the files are in place, ", "so the answer can follow.")
 EDIT_FILE = "journey.txt"
 EDIT_CONTENT = "hello from the journey\n"
 PARALLEL_FILES = ("README.md", "notes.txt")
 APPROVAL_COMMAND = "echo journey-approved"
+# A shell command that is still running when the user stops the run.
+# It prints a line first: what it printed before the stop stays on screen.
+SLEEP_PRINTS = "started-before-stop"
+SLEEP_COMMAND = f"echo {SLEEP_PRINTS}; sleep 300"
 LONG_SIZE = 72 * 1024
 LONG_CHUNK = 512
 SLOW_TICK = 0.25
@@ -157,6 +161,10 @@ class _Handler(BaseHTTPRequestHandler):
             calls = [call(WRITE_TOOLS, {"path": str(workspace / EDIT_FILE), "content": EDIT_CONTENT})]
         elif scenario == "edit" and workspace and results == 1:
             calls = [call(READ_TOOLS, {"path": str(workspace / EDIT_FILE)})]
+        elif scenario == "sleep" and results == 0:
+            calls = [call(SHELL_TOOLS, {"command": SLEEP_COMMAND, "description": "Wait for the stop"})]
+        elif scenario == "slowtool" and workspace and results == 0:
+            calls = [call(WRITE_TOOLS, {"path": str(workspace / EDIT_FILE), "content": "x" * 4096})]
         elif scenario == "long":
             text = long_text()
         calls = [c for c in calls if c]
@@ -182,7 +190,31 @@ class _Handler(BaseHTTPRequestHandler):
             send({"role": "assistant", "content": ""})
             for piece in reasoning:
                 send({"reasoning_content": piece})
-            if calls:
+            if scenario == "slowthink" or (scenario == "slowtool" and calls):
+                # Opens a reasoning step or a tool call and keeps it open,
+                # a little more every tick, until the cap (or a cut).
+                deadline = time.monotonic() + (cap if cap is not None else SLOW_CAP)
+                if scenario == "slowtool":
+                    c = calls[0]
+                    send({"tool_calls": [{"index": 0, "id": f"call_journey_{sequence}_0", "type": "function",
+                                          "function": {"name": c["name"], "arguments": ""}}]})
+                    args, at = c["arguments"], 0
+                    while time.monotonic() < deadline and at < len(args) - 1:
+                        send({"tool_calls": [{"index": 0, "function": {"arguments": args[at]}}]})
+                        at += 1
+                        time.sleep(SLOW_TICK)
+                    send({"tool_calls": [{"index": 0, "function": {"arguments": args[at:]}}]})
+                    send({}, "tool_calls")
+                    calls = []
+                else:
+                    tick = 0
+                    while time.monotonic() < deadline:
+                        send({"reasoning_content": f"step {tick} "})
+                        tick += 1
+                        time.sleep(SLOW_TICK)
+                    send({"content": REPLY})
+                    send({}, "stop")
+            elif calls:
                 send({"tool_calls": [
                     {"index": i, "id": f"call_journey_{sequence}_{i}", "type": "function",
                      "function": {"name": c["name"], "arguments": ""}}

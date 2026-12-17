@@ -1,105 +1,126 @@
-// The web suite has no DOM and React's server renderer does not run error
-// boundaries, so the crash is put in by hand: a subclass starts in the failed
-// state (what getDerivedStateFromError produces, checked below), and the
-// retry and reset paths are driven on an instance.
-import type { ReactElement, ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+// @vitest-environment happy-dom
+// The boundary in a DOM: a child really throws while rendering, and the retry
+// and the reset key are driven through React as the app drives them.
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorBoundary } from "./ErrorBoundary";
 
-class Crashed extends ErrorBoundary {
-  state = { error: new Error("패널이 깨졌습니다") as Error | null };
-}
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const Child = () => <p>자식 화면</p>;
 
-/** Every element in a tree of plain elements, depth first. */
-function walk(node: ReactNode, out: ReactElement<{ onClick?: () => void; children?: ReactNode }>[] = []) {
-  if (node && typeof node === "object" && "props" in node) {
-    const el = node as ReactElement<{ onClick?: () => void; children?: ReactNode }>;
-    out.push(el);
-    const kids = el.props.children;
-    for (const k of Array.isArray(kids) ? kids : [kids]) walk(k as ReactNode, out);
-  }
-  return out;
+// Throws while `crash.on` is set, like a panel fed data it cannot draw.
+const crash = { on: false };
+function Fragile() {
+  if (crash.on) throw new Error("패널이 깨졌습니다");
+  return <p>자식 화면</p>;
 }
 
-const instance = (props: ConstructorParameters<typeof ErrorBoundary>[0]) => new ErrorBoundary(props);
+let host: HTMLDivElement;
+let root: Root;
+const render = (node: React.ReactNode) => act(() => root.render(node));
+const alerts = () => [...host.querySelectorAll('[role="alert"]')];
+const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name);
+
+beforeEach(() => {
+  crash.on = false;
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  // React and the boundary both log a caught render error.
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+});
 
 describe("ErrorBoundary", () => {
   it("renders its children while nothing throws", () => {
-    expect(renderToStaticMarkup(<ErrorBoundary scope="도구"><Child /></ErrorBoundary>)).toBe("<p>자식 화면</p>");
+    render(<ErrorBoundary scope="도구"><Child /></ErrorBoundary>);
+    expect(host.innerHTML).toBe("<p>자식 화면</p>");
   });
 
-  it("turns a thrown error into the failed state", () => {
-    const err = new Error("boom");
-    expect(ErrorBoundary.getDerivedStateFromError(err)).toEqual({ error: err });
-  });
-
-  it("shows the scope, the reason and a retry in place of the crashed part while a sibling stays", () => {
-    const html = renderToStaticMarkup(
+  it("shows the scope, the reason and a retry in place of a child that throws, while a sibling stays", () => {
+    crash.on = true;
+    render(
       <div>
         <aside>옆 패널</aside>
-        <Crashed scope="파일" compact>
-          <Child />
-        </Crashed>
+        <ErrorBoundary scope="파일" compact>
+          <Fragile />
+        </ErrorBoundary>
       </div>,
     );
-    expect(html).toContain("옆 패널");
-    expect(html).not.toContain("자식 화면");
-    expect(html).toContain('role="alert"');
-    expect(html).toContain("파일 렌더링 중 오류가 발생했습니다");
-    expect(html).toContain("패널이 깨졌습니다");
-    expect(html).toContain("다시 시도");
+    expect(host.textContent).toContain("옆 패널");
+    expect(host.textContent).not.toContain("자식 화면");
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0].textContent).toContain("파일 렌더링 중 오류가 발생했습니다");
+    expect(alerts()[0].textContent).toContain("패널이 깨졌습니다");
+    expect(button("다시 시도")).toBeDefined();
   });
 
-  it("offers 닫기 only for a dialog", () => {
-    expect(renderToStaticMarkup(<Crashed scope="설정"><Child /></Crashed>)).not.toContain("닫기");
-    expect(renderToStaticMarkup(<Crashed scope="설정" onClose={() => {}}><Child /></Crashed>)).toContain("닫기");
+  it("offers 닫기 only for a dialog, and 닫기 calls it", () => {
+    crash.on = true;
+    render(<ErrorBoundary scope="설정"><Fragile /></ErrorBoundary>);
+    expect(button("닫기")).toBeUndefined();
+    const onClose = vi.fn();
+    render(<ErrorBoundary scope="설정" onClose={onClose}><Fragile /></ErrorBoundary>);
+    act(() => button("닫기")!.click());
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("renders the children again once 다시 시도 clears the error", () => {
-    const b = instance({ scope: "파일", children: <Child /> });
-    b.state = { error: new Error("boom") };
-    const setState = vi.spyOn(b, "setState").mockImplementation((s) => { b.state = s as { error: Error | null }; });
-    const retry = walk(b.render() as ReactNode).find((el) => el.type === "button" && JSON.stringify(el.props.children).includes("다시 시도"));
-    expect(retry).toBeDefined();
-    retry!.props.onClick!();
-    expect(setState).toHaveBeenCalledWith({ error: null });
-    expect(b.render()).toEqual(<Child />);
+    crash.on = true;
+    render(<ErrorBoundary scope="파일"><Fragile /></ErrorBoundary>);
+    expect(alerts()).toHaveLength(1);
+    crash.on = false;
+    act(() => button("다시 시도")!.click());
+    expect(alerts()).toHaveLength(0);
+    expect(host.textContent).toBe("자식 화면");
+  });
+
+  it("shows the failure again when the retried child still throws", () => {
+    crash.on = true;
+    render(<ErrorBoundary scope="파일"><Fragile /></ErrorBoundary>);
+    act(() => button("다시 시도")!.click());
+    expect(alerts()).toHaveLength(1);
   });
 
   it("clears a crash when the reset key changes, and not when it stays", () => {
-    const b = instance({ resetKey: "ws1", children: <Child /> });
-    b.state = { error: new Error("boom") };
-    const setState = vi.spyOn(b, "setState").mockImplementation(() => {});
-    b.componentDidUpdate({ resetKey: "ws1", children: null });
-    expect(setState).not.toHaveBeenCalled();
-    b.componentDidUpdate({ resetKey: "ws0", children: null });
-    expect(setState).toHaveBeenCalledWith({ error: null });
+    crash.on = true;
+    render(<ErrorBoundary resetKey="ws0"><Fragile /></ErrorBoundary>);
+    crash.on = false;
+    render(<ErrorBoundary resetKey="ws0"><Fragile /></ErrorBoundary>);
+    expect(alerts()).toHaveLength(1);
+    render(<ErrorBoundary resetKey="ws1"><Fragile /></ErrorBoundary>);
+    expect(alerts()).toHaveLength(0);
+    expect(host.textContent).toBe("자식 화면");
   });
 
-  it("does not touch a healthy tree when the reset key changes", () => {
-    const b = instance({ resetKey: "ws2", children: <Child /> });
-    const setState = vi.spyOn(b, "setState").mockImplementation(() => {});
-    b.componentDidUpdate({ resetKey: "ws1", children: null });
-    expect(setState).not.toHaveBeenCalled();
+  it("does not remount a healthy tree when the reset key changes", () => {
+    function Counter() {
+      const [n, setN] = useState(0);
+      return <button type="button" onClick={() => setN(n + 1)}>{`눌림 ${n}`}</button>;
+    }
+    render(<ErrorBoundary resetKey="ws1"><Counter /></ErrorBoundary>);
+    act(() => button("눌림 0")!.click());
+    render(<ErrorBoundary resetKey="ws2"><Counter /></ErrorBoundary>);
+    expect(button("눌림 1")).toBeDefined();
   });
 });
 
-// The call sites cannot be rendered here (they need the whole app), so, like
-// SessionActivity.test.tsx, their source is read: a pane's crash must not stick
-// to the next session, and tool panels reset with the workspace.
+// The call sites need the whole app. tests/browser-faults-live.pw.ts breaks
+// them in a real browser: the session pane (keyed by the shown session), the
+// desktop tool panels (reset with the workspace) and the 사용량, 예약, 진단
+// and Provider 관리 views. What it does not reach is still read from source.
 describe("ErrorBoundary call sites", () => {
-  const raw = import.meta.glob<string>(["./SessionWorkspace.tsx", "./RightSidebar.tsx", "./AppShell.tsx"], { query: "?raw", import: "default", eager: true });
+  const raw = import.meta.glob<string>(["./AppShell.tsx"], { query: "?raw", import: "default", eager: true });
   const src = (name: string) => raw[`./${name}`]!;
 
-  it("keys the session pane's boundary by the shown session", () => {
-    expect(src("SessionWorkspace.tsx")).toMatch(/<ErrorBoundary key=\{shown\.key\}/);
-  });
-
-  it("resets the tool panels' boundaries with the focused workspace", () => {
-    expect(src("RightSidebar.tsx")).toMatch(/<ErrorBoundary scope=\{label\} resetKey=\{resetKey\}/);
+  it("resets the phone's tools sheet and the bottom terminal with the focused workspace", () => {
     // The right sidebar on desktop, the tools sheet on a phone, the bottom-docked terminal.
     expect(src("AppShell.tsx").match(/<ErrorBoundary resetKey=\{focusedWorkspaceId\}/g)).toHaveLength(3);
     expect(src("AppShell.tsx")).toMatch(/<ErrorBoundary resetKey=\{focusedWorkspaceId\} scope="하단 터미널" compact>\s*<Suspense fallback=\{[^}]*\}>\s*<TerminalPanel/);
@@ -111,10 +132,6 @@ describe("ErrorBoundary call sites", () => {
   it.each([
     ["overview", "전체 프로젝트 화면", "DashboardView"],
     ["draft", "새 세션 화면", "DraftSessionPane"],
-    ["usage", "사용량 화면", "UsageView"],
-    ["diagnostics", "진단 화면", "DiagnosticsView"],
-    ["schedules", "예약 화면", "SchedulesView"],
-    ["providers", "Provider 관리 화면", "ProviderManagerView"],
   ])("gives the %s view its own keyed, compact boundary", (key, scope, view) => {
     const re = new RegExp(`<ErrorBoundary key="${key}"(?: resetKey=\\{.*?\\})? scope="${scope}" compact>\\s*(?:<Suspense fallback=\\{[^}]*\\}>\\s*)?<${view} />`);
     expect(src("AppShell.tsx")).toMatch(re);

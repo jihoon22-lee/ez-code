@@ -677,7 +677,7 @@ function TerminalInstance({
       {older !== "none" && (
         <div className="absolute inset-x-0 top-0 z-10 flex justify-center px-2 pt-1 pointer-events-none">
           {older === "ceiling" ? (
-            <span role="status" className="pointer-events-auto rounded border border-border bg-panel px-2 py-1 text-[11.5px] text-dim shadow-sm">
+            <span role="status" className="pointer-events-auto rounded border border-border bg-panel px-2 py-1 text-[12px] text-dim shadow-sm">
               터미널에 표시할 수 있는 {TERMINAL_SCROLLBACK_CEILING.toLocaleString("ko-KR")}줄을 넘어 더 이전 출력은 볼 수 없습니다.
             </span>
           ) : (
@@ -697,7 +697,7 @@ function TerminalInstance({
         <div
           role={stream === "lost" ? "alert" : undefined}
           data-terminal-stream={stream}
-          className="absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-border bg-panel text-[11.5px]"
+          className="absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-border bg-panel text-[12px]"
         >
           {stream === "lost" ? (
             <>
@@ -910,8 +910,8 @@ export function TerminalPanel({
     for (const id of autoDismissTargets(terminals)) void dismissTerminal(id, "auto");
   }, [terminals, dismissTerminal]);
 
-  // POST of a new terminal. `cwd` is sent only to a Daemon that announced
-  // "terminal-cwd": an older one refuses unknown fields outright.
+  // POST of a new terminal. The Gateway requires "terminal-cwd" of its Daemon,
+  // so `cwd` is always understood.
   const postTerminal = useCallback(
     (cwd: string) =>
       api<TerminalRecord>(`/api/workspaces/${encodeURIComponent(workspaceId)}/terminals`, {
@@ -920,7 +920,6 @@ export function TerminalPanel({
       }),
     [workspaceId],
   );
-  const supportsCwd = useAppStore((s) => s.features.includes("terminal-cwd"));
 
   // Starts a new shell, optionally in a workspace-relative folder. The Daemon
   // resolves the folder beneath the workspace; no path is ever typed into a shell.
@@ -934,12 +933,7 @@ export function TerminalPanel({
       }
       setCreating(true);
       try {
-        let cwd = opts.cwd ?? "";
-        if (cwd && !supportsCwd) {
-          cwd = "";
-          toast("작업 경로 루트에서 열었습니다", "info", "이 Daemon은 터미널을 열 폴더를 지정할 수 없습니다. Daemon을 업데이트하면 선택한 폴더에서 열립니다.");
-        }
-        const res = await postTerminal(cwd);
+        const res = await postTerminal(opts.cwd ?? "");
         if (res?.id && opts.command) pendingRunRef.current = { id: res.id, command: opts.command, at: Date.now() };
         await loadList();
         if (res?.id) setActiveId(res.id);
@@ -950,7 +944,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, loadList, supportsCwd, postTerminal, setActiveId],
+    [workspaceId, creating, loadList, postTerminal, setActiveId],
   );
 
   // "이 폴더에서 터미널 열기": always a new terminal that starts in the folder.
@@ -1000,7 +994,7 @@ export function TerminalPanel({
         // gone the Daemon says so (404 with its own message) and the restart
         // goes on at the workspace root, which the user is told. Any other
         // refusal, including a bare 404 for an unknown workspace, is not retried.
-        const cwd = supportsCwd ? (terminals.find((t) => t.id === id)?.cwd ?? "") : "";
+        const cwd = terminals.find((t) => t.id === id)?.cwd ?? "";
         let res: TerminalRecord;
         try {
           res = await postTerminal(cwd);
@@ -1018,7 +1012,7 @@ export function TerminalPanel({
         setCreating(false);
       }
     },
-    [workspaceId, creating, terminals, supportsCwd, postTerminal, dismissTerminal, loadList, setActiveId],
+    [workspaceId, creating, terminals, postTerminal, dismissTerminal, loadList, setActiveId],
   );
 
   function quoteOutputToChat(id = activeId) {
@@ -1093,7 +1087,7 @@ export function TerminalPanel({
                   if (e.button === 1) requestClose(t.id);
                 }}
                 className={cn(
-                  "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-[11.5px] shrink-0",
+                  "inline-flex items-center gap-1.5 h-6.5 pl-2 pr-1 rounded border text-[12px] shrink-0",
                   activeId === t.id
                     ? "bg-panel2 border-accent/45 text-text font-medium"
                     : "bg-transparent border-transparent text-dim hover:bg-panel2/60",
@@ -1103,7 +1097,7 @@ export function TerminalPanel({
                 <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", terminalDotClass(t))} title={terminalStatusLabel(t)} />
                 <button type="button" onClick={() => setActiveId(t.id)} className="cursor-pointer tabular-nums">
                   터미널 {idx + 1}
-                  {t.cwd && <span className="ml-1.5 font-mono text-[10.5px] text-faint font-normal max-w-[96px] truncate inline-block align-bottom">{t.cwd.split("/").pop()}</span>}
+                  {t.cwd && <span className="ml-1.5 font-mono text-[12px] text-faint font-normal max-w-[96px] truncate inline-block align-bottom">{t.cwd.split("/").pop()}</span>}
                   {phase === "closing" && <span className="ml-1 text-faint font-normal">닫는 중</span>}
                 </button>
                 <button
@@ -1197,7 +1191,7 @@ export function TerminalPanel({
                 role="status"
                 className="px-2 py-1.5 bg-panel border-t border-border flex items-center justify-between gap-2 shrink-0"
               >
-                <span className="text-[11.5px] min-w-0 text-danger" title={closeErrors[t.id]}>
+                <span className="text-[12px] min-w-0 text-danger" title={closeErrors[t.id]}>
                   {failed ? (closeErrors[t.id] ?? "터미널 정리를 확인하지 못했습니다. 닫기를 눌러 다시 시도하세요.") : terminalStatusLabel(t)}
                 </span>
                 <span className="flex items-center gap-1 shrink-0">
@@ -1233,7 +1227,7 @@ export function TerminalPanel({
                   h?.sendInput(k.seq);
                   h?.focus();
                 }}
-                className="px-2.5 h-8 rounded bg-panel2 border border-border text-[11.5px] font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
+                className="px-2.5 h-8 rounded bg-panel2 border border-border text-[12px] font-mono text-text active:bg-accent/20 shrink-0 cursor-pointer"
               >
                 {k.label}
               </button>

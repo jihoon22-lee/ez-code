@@ -20,7 +20,6 @@ import {
   testDevice,
   type PushEnv,
 } from "./push";
-import { hasPush, PUSH_FEATURE } from "./push-features";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -145,13 +144,6 @@ describe("the push API", () => {
       status: 400,
       message: "기기는 20대까지 등록할 수 있습니다.",
     });
-  });
-
-  it("is offered only on a Daemon that announced push-v1", () => {
-    expect(PUSH_FEATURE).toBe("push-v1");
-    expect(hasPush([])).toBe(false);
-    expect(hasPush(["diagnostics-v1"])).toBe(false);
-    expect(hasPush(["diagnostics-v1", "push-v1"])).toBe(true);
   });
 });
 

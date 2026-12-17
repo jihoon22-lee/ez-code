@@ -69,7 +69,7 @@ def command(*words, fail=None):
 
 def ready():
     rows = api("/api/state")["providers"]
-    return len(rows) == 2 and all(
+    return len(rows) == len(json.loads((ROOT / "providers.json").read_text())) and all(
         row["lifecycle"] == "running"
         and all(row["health"].values())
         and "build" in (row.get("agents") or [])
@@ -716,11 +716,11 @@ def main():
     parser.add_argument("failed", type=Path)
     parser.add_argument("--previous-control", type=Path)
     parser.add_argument("--runtimes", required=True, type=Path)
-    parser.add_argument("--providers", choices=("v2", "v2-225", "dual-v2"), default="dual-v2")
+    parser.add_argument("--providers", choices=("v2", "v2-225", "dual-v2", "triple-v2"), default="dual-v2")
     args = parser.parse_args()
     assert ISOLATED and os.environ.get("EZ_CODE_TEST_MODEL_CONTROL") == "1"
     assert not ROOT.exists() or not list(ROOT.iterdir()), "Supply a fresh isolated root"
-    if args.providers != "dual-v2":
+    if args.providers not in ("dual-v2", "triple-v2"):
         check_single_provider(args)
         return
     baseline, candidate, incompatible, failed = (
@@ -743,7 +743,7 @@ def main():
             check=True,
         )
     else:
-        command("install", args.baseline, "--runtimes", args.runtimes)
+        command("install", args.baseline, "--runtimes", args.runtimes, "--providers", args.providers)
     for artifact in (args.candidate, args.incompatible, args.failed):
         command("stage", artifact)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
@@ -760,6 +760,8 @@ def main():
         workspace = project["workspaces"][0]["id"]
         v1_path = new_session("2.2", project, "Active V2.2 Native run")
         v2_path = new_session("2.4", project, "Active V2.4 Native background job")
+        # With the three-version preset, 2.5.1 holds a run as well.
+        held = [v1_path] + ([new_session("2.5", project, "Active V2.5 Native run")] if args.providers == "triple-v2" else [])
 
         form_project = api(
             "/api/projects/new", accepted({"directory": str(ROOT / "test-workspaces/form")})
@@ -789,9 +791,10 @@ def main():
         browser_cookie = gateway_cookie()
         original_access = digest(ROOT / "access.json")
         api("/ipc/test-model/hold", method="POST")
-        api(v1_path + "/prompt", {"text": "[ez-code fixture: wait before output]"})
+        for path in held:
+            api(path + "/prompt", {"text": "[ez-code fixture: wait before output]"})
         api(v2_path + "/prompt", {"text": "release background fixture"})
-        running = wait_until(lambda: active_execution(v1_path, "run", "running"))
+        running = {path: wait_until(lambda: active_execution(path, "run", "running")) for path in held}
         job = wait_until(
             lambda: active_execution(v2_path, "job", "running"), timeout=40
         )
@@ -815,7 +818,7 @@ def main():
         confirm_browser_cookie(browser_cookie)
         assert pending_form()==original_form
         assert identities() == native_identity
-        assert active_execution(v1_path, "run", "running")["id"] == running["id"]
+        assert all(active_execution(path, "run", "running")["id"] == row["id"] for path, row in running.items())
         assert active_execution(v2_path, "job", "running")["id"] == job["id"]
         command("rollback", "gateway")
         assert gateway_version(args.baseline) != original_gateway
@@ -852,12 +855,13 @@ def main():
         (ROOT / "release-background-go").touch()
         api("/ipc/test-model/release", method="POST")
         wait_until(lambda: active_execution(v2_path, "job", "succeeded"), timeout=30)
-        wait_until(
-            lambda: "완료했습니다." in str(gateway_json(v1_path)["messages"]),
-            timeout=30,
-        )
+        for path in held:
+            wait_until(
+                lambda: "완료했습니다." in str(gateway_json(path)["messages"]),
+                timeout=30,
+            )
         wait_update_ready(60)
-        timeline = {path: gateway_json(path)["messages"] for path in (v1_path, v2_path)}
+        timeline = {path: gateway_json(path)["messages"] for path in (*held, v2_path)}
         schema = sqlite_state()
         running_gateway = gateway_version(args.baseline)
         native_profiles = digest(ROOT / "providers.json")

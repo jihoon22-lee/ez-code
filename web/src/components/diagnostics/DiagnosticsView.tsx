@@ -11,6 +11,7 @@ import {
   roleLabel,
   sessionCounts,
   supervisorNote,
+  supervisorReason,
   timeAgo,
   type CountPart,
   type CrashRecord,
@@ -20,7 +21,7 @@ import {
   type DiagnosticsProvider,
   type LevelFilter,
 } from "../../lib/diagnostics";
-import { hasDiagnostics, hasNativeEventCounts, hasStoreStatus, hasTelemetry, hasTelemetrySpans } from "../../lib/diagnostics-features";
+import { hasNativeEventCounts, hasStoreStatus } from "../../lib/diagnostics-features";
 import { distributionNotice } from "../../lib/provider-distribution";
 import type { Provider } from "../../lib/types";
 import { cn } from "../../lib/utils";
@@ -56,8 +57,7 @@ function count(n: number | undefined): string {
 export function DiagnosticsView() {
   const features = useAppStore((s) => s.features);
   const openOverview = useUI((s) => s.openOverview);
-  const supported = hasDiagnostics(features);
-  const { data, receivedAt, loading, error, unsupported } = useDiagnostics(supported);
+  const { data, receivedAt, loading, error, unsupported } = useDiagnostics();
   const now = useNow();
   const isDesktop = useIsDesktop();
   const seen = Math.max(now, receivedAt);
@@ -66,7 +66,7 @@ export function DiagnosticsView() {
   const retry = () => void diagnosticsLoader.reload();
 
   let body: ReactNode;
-  if (!supported || unsupported) {
+  if (unsupported) {
     body = (
       <div className="rounded-xl border border-border bg-panel">
         <EmptyState
@@ -129,7 +129,7 @@ export function DiagnosticsView() {
           <NativeEventsSection events={data.nativeEvents} now={daemonClock} desktop={isDesktop} />
         )}
         {hasStoreStatus(features) && data.store && <StoreSection store={data.store} now={daemonClock} onMade={retry} />}
-        {hasTelemetry(features) && <TelemetrySection status={data.telemetry} now={daemonClock} spans={hasTelemetrySpans(features)} onSaved={retry} />}
+        <TelemetrySection status={data.telemetry} now={daemonClock} onSaved={retry} />
       </div>
     );
   }
@@ -143,10 +143,10 @@ export function DiagnosticsView() {
             <p className="mt-1 text-[12.5px] text-dim">Daemon과 Provider의 상태와 최근 문제를 5초마다 새로 읽습니다.</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {receivedAt > 0 && supported && !unsupported && (
-              <span className="text-[11.5px] text-faint tabular-nums">{timeAgo(receivedAt, seen)} 갱신</span>
+            {receivedAt > 0 && !unsupported && (
+              <span className="text-[12px] text-faint tabular-nums">{timeAgo(receivedAt, seen)} 갱신</span>
             )}
-            <IconButton aria-label="새로고침" title="새로고침" onClick={retry} disabled={!supported}>
+            <IconButton aria-label="새로고침" title="새로고침" onClick={retry}>
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             </IconButton>
           </div>
@@ -181,7 +181,7 @@ function Tile({
   return (
     <div className={cn("min-w-0 rounded-lg border border-border bg-panel2/40 px-3 py-2.5", className)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11.5px] text-dim">{label}</span>
+        <span className="text-[12px] text-dim">{label}</span>
         {badge}
       </div>
       <div
@@ -194,7 +194,7 @@ function Tile({
       >
         {value}
       </div>
-      {sub && <div className="mt-1 text-[11.5px] text-faint break-words">{sub}</div>}
+      {sub && <div className="mt-1 text-[12px] text-faint break-words">{sub}</div>}
       {extra}
     </div>
   );
@@ -229,7 +229,7 @@ function SummarySection({ data, now }: { data: Diagnostics; now: number }) {
             sub={facts || undefined}
             extra={
               daemon?.startedAt ? (
-                <div className="mt-0.5 text-[11.5px] text-faint">
+                <div className="mt-0.5 text-[12px] text-faint">
                   <When at={daemon.startedAt} now={now} /> 시작
                 </div>
               ) : undefined
@@ -271,14 +271,14 @@ function SupervisorLine({ report, now }: { report: NonNullable<Diagnostics["supe
   return (
     <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-border bg-panel2/40 px-3 py-2 text-[12px]">
       <span className="font-medium text-dim">감독자</span>
-      <span className="text-text">Daemon {supervisorNote(roles.daemon)}</span>
-      <span className="text-text">Gateway {supervisorNote(roles.gateway)}</span>
+      <span className="text-text">Daemon {supervisorNote(roles.daemon, report.roleCodes?.daemon)}</span>
+      <span className="text-text">Gateway {supervisorNote(roles.gateway, report.roleCodes?.gateway)}</span>
       {report.daemonAnswers !== undefined && (
         <span className={report.daemonAnswers ? "text-success" : "text-danger"}>
           Daemon 응답 {report.daemonAnswers ? "정상" : "없음"}
         </span>
       )}
-      {report.standingBy && <span className="text-faint break-words">대기 중: {report.standingBy}</span>}
+      {report.standingBy && <span className="text-faint break-words">대기 중: {supervisorReason(report.standingBy, report.standingByCode)}</span>}
       {report.updated ? (
         <span
           className={cn("ml-auto", stale ? "text-warning" : "text-faint")}
@@ -299,7 +299,7 @@ const HEALTH: { key: keyof DiagnosticsHealth; label: string }[] = [
 
 function HealthDots({ health, stopped }: { health?: DiagnosticsHealth; stopped: boolean }) {
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-dim">
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-dim">
       {HEALTH.map(({ key, label }) => {
         const ok = Boolean(health?.[key]);
         return (
@@ -353,7 +353,7 @@ function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; n
     <div className="overflow-x-auto">
       <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
         <thead>
-          <tr className="border-b border-border text-left text-[11.5px] text-faint">
+          <tr className="border-b border-border text-left text-[12px] text-faint">
             <th scope="col" className="py-2 pr-3 font-medium">Provider</th>
             <th scope="col" className="py-2 pr-3 font-medium">버전</th>
             <th scope="col" className="py-2 pr-3 font-medium">상태</th>
@@ -374,7 +374,7 @@ function ProviderTable({ providers, now }: { providers: DiagnosticsProvider[]; n
               </th>
               <td className="py-2 pr-3">
                 <div className="font-mono text-dim">{p.version || "—"}</div>
-                <Distribution provider={p} className="block text-[11.5px]" />
+                <Distribution provider={p} className="block text-[12px]" />
               </td>
               <td className="py-2 pr-3">
                 <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
@@ -404,7 +404,7 @@ function ProviderCards({ providers, now }: { providers: DiagnosticsProvider[]; n
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="font-mono text-[13px] font-medium text-text break-all">{p.id}</div>
-              {p.version && <div className="font-mono text-[11.5px] text-faint">{p.version}</div>}
+              {p.version && <div className="font-mono text-[12px] text-faint">{p.version}</div>}
             </div>
             <Badge className={toneOfLifecycle(p.lifecycle)}>{lifecycleLabel(p.lifecycle)}</Badge>
           </div>
@@ -460,9 +460,9 @@ function EventsSection({ events, now, className }: { events: DiagnosticsEvent[];
 function EventRow({ event, now }: { event: DiagnosticsEvent; now: number }) {
   return (
     <li className="py-2.5 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
         <Badge className={toneOfLevel(event.level)}>{levelLabel(event.level)}</Badge>
-        <code className="font-mono text-[11.5px] text-text break-all">{event.code}</code>
+        <code className="font-mono text-[12px] text-text break-all">{event.code}</code>
         {event.provider && (
           <span className="font-mono text-dim break-all" title="Provider">
             {event.provider}
@@ -494,7 +494,7 @@ function CrashesSection({ crashes, now, className }: { crashes: CrashRecord[]; n
                 <span className="font-medium text-text">{roleLabel(c.role)}</span>
                 <span className="ml-2 text-danger">{crashKindLabel(c.kind)}</span>
               </span>
-              <When at={c.at} now={now} className="text-[11.5px] text-faint" />
+              <When at={c.at} now={now} className="text-[12px] text-faint" />
             </li>
           ))}
         </ul>

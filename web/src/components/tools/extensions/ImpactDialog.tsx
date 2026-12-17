@@ -38,9 +38,9 @@ export function useImpactDialog() {
           <li key={`${item.key ?? item.title}-${i}`} className="flex items-start justify-between gap-3 rounded-md border border-border bg-panel2/60 px-2.5 py-2">
             <span className="min-w-0">
               <span className="block truncate text-[12.5px] font-medium text-text">{item.title || "세션"}</span>
-              {item.project && <span className="block truncate text-[11.5px] text-faint">{item.project}</span>}
+              {item.project && <span className="block truncate text-[12px] text-faint">{item.project}</span>}
             </span>
-            <span className="shrink-0 text-[11.5px] text-warning">{item.reason}</span>
+            <span className="shrink-0 text-[12px] text-warning">{item.reason}</span>
           </li>
         ))}
       </ul>

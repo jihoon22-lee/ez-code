@@ -96,8 +96,11 @@ export interface SupervisorReport {
   updated?: number;
   /** The supervisor's own note per role, as it wrote it. */
   roles?: { daemon?: string; gateway?: string };
+  /** The stable code of each role's note; a supervisor from before the codes writes none. */
+  roleCodes?: { daemon?: string; gateway?: string };
   /** Why the supervisor did nothing in its last round. */
   standingBy?: string;
+  standingByCode?: string;
   daemonAnswers?: boolean;
 }
 
@@ -495,7 +498,54 @@ const SUPERVISOR_NOTE: Record<string, string> = {
   "not started by the operator": "시작 기록 없음",
   "ended; waiting before the next start": "종료됨 · 다시 시작을 기다리는 중",
 };
-export const supervisorNote = (note?: string) => label(SUPERVISOR_NOTE, note, "기록 없음");
+
+// What the supervisor's reason codes say. A code that carries a detail the
+// supervisor only knows in English (an error, a count, the work that stopped)
+// is followed by that sentence as written.
+const SUPERVISOR_CODE: Record<string, string> = {
+  running: "실행 중",
+  restarted: "다시 시작함",
+  "waiting-for-daemon": "Daemon을 기다리는 중",
+  "stopped-by-operator": "운영자가 정지함",
+  "not-started-by-operator": "시작 기록 없음",
+  "ended-on-request": "요청으로 끝나 정지 상태로 둠 (scripts/dev start로 다시 시작)",
+  "retry-wait": "종료됨 · 다시 시작을 기다리는 중",
+  "not-supervised": "선택된 릴리스가 실행 의도를 기록하지 않아 감독하지 않음",
+  "another-command": "다른 명령이 실행 중이라 기다림",
+  "release-switch-pending": "릴리스 전환이 끝나지 않아 scripts/dev release recover를 기다림",
+  "installation-pending": "설치가 끝나지 않아 완료를 기다림",
+  "no-intent": "아직 시작·정지 기록이 없음",
+  "restart-limit": "짧은 시간에 여러 번 끝나 정지 상태로 둠 (로그를 확인한 뒤 scripts/dev start)",
+  "release-unreadable": "선택된 릴리스를 읽지 못함",
+  "start-failed": "시작하지 못함",
+  "work-stopped": "실행 중이지만 작업이 멈춤",
+  "work-stopped-held": "작업이 멈췄지만 그대로 실행 중",
+  "restarted-work-stopped": "작업이 멈춰 다시 시작함",
+  "could-not-look": "상태를 확인하지 못함",
+};
+const SUPERVISOR_DETAILED = new Set([
+  "restart-limit",
+  "release-unreadable",
+  "start-failed",
+  "work-stopped",
+  "work-stopped-held",
+  "restarted-work-stopped",
+  "could-not-look",
+]);
+
+/**
+ * A supervisor reason in Korean. The code the supervisor wrote is read when it
+ * is one this screen knows; a record from before the codes, or a code from a
+ * newer supervisor, shows the English sentence as it was written.
+ */
+export function supervisorReason(note?: string, code?: string): string {
+  if (code && Object.hasOwn(SUPERVISOR_CODE, code)) {
+    const text = SUPERVISOR_CODE[code];
+    return note && SUPERVISOR_DETAILED.has(code) ? `${text} (${note})` : text;
+  }
+  return label(SUPERVISOR_NOTE, note, "기록 없음");
+}
+export const supervisorNote = supervisorReason;
 
 export interface CountPart {
   label: string;

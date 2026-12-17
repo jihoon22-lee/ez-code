@@ -297,7 +297,9 @@ class Prompts:
         if not REAL:
             return journey_model.prompt(scenario, f"{self.version}-{nonce}", cap)
         return {
-            "plain": "Reply with one short sentence saying hello.",
+            # A model may answer even this with its shell, and then the run
+            # waits for an approval these steps do not give.
+            "plain": "Without using any tool, reply with one short sentence saying hello.",
             "reasoning": "Think step by step about whether 17 is prime, then answer in one short sentence.",
             "edit": f"Use your write tool to create {journey_model.EDIT_FILE} containing exactly the word hello, then read it back and reply with one short sentence.",
             "parallel": f"Use your read tool to read {journey_model.PARALLEL_FILES[0]} and {journey_model.PARALLEL_FILES[1]} (both at once if you can), then reply with one short sentence.",
@@ -525,6 +527,53 @@ def step_i(ident, key, version, prompts, model):
         + (", its model request was closed" if not REAL else "") + ", the next prompt succeeded")
 
 
+def approve_once(key):
+    """Answers the session's one pending permission request with "once"."""
+    def pending():
+        items = [i for i in api("/api/attention?" + urlencode({"session": key}))["items"] if i["status"] == "pending"]
+        return items or None
+
+    items = wait_until(pending, timeout=60 * SLOW, message="no approval request appeared")
+    assert len(items) == 1 and items[0]["kind"] == "permission", [(i["kind"], i["status"]) for i in items]
+    item = items[0]
+    code, body = daemon_request(session_path(key) + f"/attention/{item['kind']}/{quote(item['id'], safe='')}",
+                                {"epoch": item["epoch"], "version": item["version"], "action": "once"})
+    assert code == 204, (code, body[:200])
+
+
+def step_o(ident, version, prompts, project, ws, model):
+    """The user stops a run while its shell command is still running."""
+    key = api("/api/sessions", {"provider": ident, "project": project["id"], "workspace": ws,
+                                "model": model, "agent": "build", "title": f"Journey {version} stop"})["key"]
+    known = run_ids(key)
+    prompt(key, prompts.text("sleep"))
+    approve_once(key)
+
+    def shell(statuses):
+        tools = [t for t in parts_of(messages(key), "tool") if t.get("name") in SHELL_RULES]
+        return tools[-1] if tools and tools[-1].get("status") in statuses else None
+
+    wait_until(lambda: shell(("running",)), timeout=60 * SLOW, message="the shell command did not start running")
+    s = state()
+    provider = next(p for p in s["providers"] if p["id"] == ident)
+    code, body = daemon_request(session_path(key) + "/interrupt", {"epoch": provider["epoch"], "generation": s["epoch"]})
+    assert code == 204, (code, body[:200])
+    ended = wait_run_end(key, known, 60)
+    assert ended["status"] == "interrupted", ended
+    stopped = wait_until(lambda: shell(("error", "completed")), timeout=30 * SLOW,
+                         message="the stopped shell command still reads running")
+    # Native's closing words name a file under the instance root: the log keeps only the status.
+    closing = (stopped.get("output") or "") + (stopped.get("error") or "")
+    kept = not REAL and journey_model.SLEEP_PRINTS in closing
+    log(version, "o", f"stop during a running shell command: the run ended interrupted, the tool part reads "
+        f"{stopped.get('status')}" + (", with what the command printed before the stop" if kept else ""))
+    item = {"version": version, "key": key, "kind": "stopped-tool"}
+    if kept:
+        # The card shows what Native kept of the command's output.
+        item["printed"] = journey_model.SLEEP_PRINTS
+    return item
+
+
 def step_j(key, version, workspace, edit_prompt):
     listed = api(session_path(key) + "/checkpoints")["checkpoints"]
     # The label is the prompt, cut at 80 characters (checkpoints.go recordTurnCheckpoint).
@@ -659,6 +708,21 @@ def step_m(journeys, model):
         assert [(q["id"], q["state"]) for q in queue] == [(qid, "waiting")], [(q["id"], q["state"]) for q in queue]
         receipt = api(session_path(key) + f"/prompt-receipts/{j['queued']}")["status"] if j.get("queued") else None
         before[key] = (message_ids(key), known, qid, receipt)
+    # Fixture only: two more sessions whose answer is cut with a reasoning
+    # step and a tool call still open.
+    for j in [] if REAL else journeys:
+        j["open_cuts"] = []
+        for kind, scenario in (("reasoning", "slowthink"), ("tool", "slowtool")):
+            key = api("/api/sessions", {"provider": j["ident"], "project": j["project"]["id"], "workspace": j["ws"],
+                                        "model": j["model"], "agent": "build", "title": f"Journey {j['version']} cut {kind}"})["key"]
+            text = j["prompts"].text(scenario, cap=60)
+            known = run_ids(key)
+            prompt(key, text)
+            wait_running(key, known)
+            wanted = "reasoning" if kind == "reasoning" else "tool"
+            wait_until(lambda: parts_of(messages(key), wanted) or None, timeout=60 * SLOW,
+                       message=f"the {kind} step did not open before the restart")
+            j["open_cuts"].append({"version": j["version"], "key": key, "kind": kind})
     old = {p["id"]: (p["pid"], p["epoch"]) for p in state()["providers"]}
     old_daemon = api("/ipc")["pid"]
     subprocess.run([SCRIPTS / "dev", "stop-all"], check=True, stdout=subprocess.DEVNULL)
@@ -672,16 +736,52 @@ def step_m(journeys, model):
         step(j["version"], "m", after_cut, j, before[j["key"]], model)
 
 
+def engines():
+    """Chromium, then WebKit: Safari's engine runs the same browser steps.
+    A developer machine without WebKit may leave it out (EZ_SKIP_WEBKIT=1;
+    scripts/test-stack refuses that in CI). The real-model journey runs
+    Chromium only, so its prompts are not paid for twice."""
+    if REAL or os.environ.get("EZ_SKIP_WEBKIT") == "1":
+        print("journey: WebKit was left out of this run" + (" (real model)" if REAL else " (EZ_SKIP_WEBKIT=1). CI runs it."), flush=True)
+        return ("chromium",)
+    return ("chromium", "webkit")
+
+
+def run_spec(spec, env, engine):
+    """One browser spec on one engine, with its own output directory (Playwright empties it first)."""
+    env = dict(env, EZ_PLAYWRIGHT_BROWSER=engine)
+    if engine != "chromium":
+        # One set of review screenshots, from Chromium.
+        env.pop("EZ_JOURNEY_SCREENSHOTS", None)
+    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", spec, "--output", str(ROOT / "playwright" / engine)],
+                   cwd=REPO, env=env, check=True)
+
+
 def cut_in_browser(journeys):
-    cut = [{"version": j["version"], "key": j["key"]} for j in journeys if j.get("cut")]
+    cut = [{"version": j["version"], "key": j["key"], "kind": "text"} for j in journeys if j.get("cut")]
+    for j in journeys:
+        for item in j.get("open_cuts") or []:
+            wait_until(lambda: (r := session_row(item["key"])) and r["status"] == "interrupted" and r.get("cut"), timeout=60 * SLOW,
+                       message=f"the session cut with an open {item['kind']} step does not read interrupted")
+            cut.append(item)
+        if j.get("stopped"):
+            cut.append(j["stopped"])
     if not cut:
         return
     env = dict(os.environ, EZ_CODE_TEST_JOURNEY="1", EZ_JOURNEY_CUT=json.dumps(cut))
-    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/journey-cut.pw.ts", "--output", str(ROOT / "playwright")],
-                   cwd=REPO, env=env, check=True)
+    ran = engines()
+    for engine in ran:
+        # Read only: each engine finds every session as the restart left it.
+        run_spec("tests/journey-cut.pw.ts", env, engine)
+    said = {
+        "text": "the conversation ends with the notice that its answer was cut, under the last message, and nothing in it reads as running",
+        "reasoning": "an answer cut with its reasoning step open: the cut notice, the step reads 생각 과정 (not 생각하는 중…)",
+        "tool": "an answer cut with a tool call open: the cut notice, the tool card reads 끝나지 않음 (not 오류, not running) without Native's closing words",
+        "stopped-tool": "a run stopped during its shell command: 중단됨, no cut notice, the tool card reads 중단됨 (not 오류, not running) without Native's closing words or the output file",
+    }
     for item in cut:
-        log(item["version"], "m", "browser, desktop and 390×844: the conversation ends with the notice that its answer was cut, "
-            "under the last message, and nothing in it reads as running")
+        log(item["version"], "m" if item["kind"] != "stopped-tool" else "o",
+            f"browser ({', '.join(ran)}), desktop and 390×844: " + said[item["kind"]])
 
 
 def cut_by_restart(j, before, old):
@@ -765,6 +865,26 @@ def after_cut(j, before, model):
 
 
 def browser(journeys):
+    ran = engines()
+    for engine in ran:
+        if engine != ran[0]:
+            # The pass before edited and wrote files: each engine starts from
+            # the committed scratch repository, so its diff review has a hunk.
+            for j in journeys:
+                git(j["workspace"], "checkout", "-q", "--", ".")
+                git(j["workspace"], "clean", "-fdq")
+        browser_pass(journeys, engine)
+    for j in journeys:
+        log(j["version"], "browser", f"{' and '.join(ran)}, desktop and 390×844 each: overview, session, composer reply, reasoning block, tool cards, "
+            "approval card, Git tool and diff review hunk, "
+            + ("network cut: skipped (fixture only), " if REAL else
+               "on desktop (Chromium) a network cut during a streaming answer with the Git tool open (the answer, "
+               "an idle session and a file written meanwhile shown after it, without a reload), ")
+            + "terminal echo, context usage "
+            + ("shown" if j["contextUsage"] else "absent") + " in the usage tool; on the phone each closed tool returned to the conversation")
+
+
+def browser_pass(journeys, engine):
     shots = os.environ.get("EZ_JOURNEY_SCREENSHOTS")
     sessions = []
     for j in journeys:
@@ -780,16 +900,7 @@ def browser(journeys):
     env = dict(os.environ, EZ_CODE_TEST_JOURNEY="1", EZ_JOURNEY_LIVE=json.dumps({"sessions": sessions}))
     if shots:
         env["EZ_JOURNEY_SCREENSHOTS"] = shots
-    subprocess.run(["pnpm", "-C", "web", "exec", "playwright", "test", "tests/journey-live.pw.ts", "--output", str(ROOT / "playwright")],
-                   cwd=REPO, env=env, check=True)
-    for j in journeys:
-        log(j["version"], "browser", "desktop and 390×844 each: overview, session, composer reply, reasoning block, tool cards, "
-            "approval card, Git tool and diff review hunk, "
-            + ("network cut: skipped (fixture only), " if REAL else
-               "on desktop a network cut during a streaming answer with the Git tool open (the answer, "
-               "an idle session and a file written meanwhile shown after it, without a reload), ")
-            + "terminal echo, context usage "
-            + ("shown" if j["contextUsage"] else "absent") + " in the usage tool; on the phone each closed tool returned to the conversation")
+    run_spec("tests/journey-live.pw.ts", env, engine)
 
 
 # ---------------------------------------------------------------- main
@@ -822,6 +933,10 @@ def journey(j, model):
         step(version, "l", step_l, key, version, prompts)
     j["contextUsage"] = serves_context_usage(version)
     step(version, "n", step_n, ident, key, version)
+    if REAL:
+        log(version, "o", "stop during a running shell command: skipped (fixture only)")
+    else:
+        j["stopped"] = step(version, "o", step_o, ident, version, prompts, project, ws, j["model"])
     caps = provider_row(ident)["capabilities"]
     log(version, "a", f"after the journey: jobs={caps.get('jobs')} jobCancellation={caps.get('jobCancellation')}")
 

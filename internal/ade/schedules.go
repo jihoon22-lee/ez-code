@@ -1375,7 +1375,7 @@ func (c *scheduler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if count >= scheduleLimit {
-		http.Error(w, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit), 409)
+		http.Error(w, fmt.Sprintf("예약은 %d개까지 만들 수 있습니다.", scheduleLimit), http.StatusConflict)
 		return
 	}
 	_, err := c.db.ExecContext(r.Context(), "INSERT INTO prompt_schedules("+scheduleColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','')",

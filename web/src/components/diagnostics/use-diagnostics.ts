@@ -26,16 +26,13 @@ export function useTelemetrySettings(): TelemetrySettingsSnapshot {
 
 /**
  * The diagnostics snapshot, polled while the screen is mounted (see
- * pollDiagnostics). `enabled` false (no diagnostics on this Daemon) polls nothing.
+ * pollDiagnostics).
  */
-export function useDiagnostics(enabled: boolean): DiagnosticsSnapshot {
+export function useDiagnostics(): DiagnosticsSnapshot {
   // The server snapshot is the current one too: a static render (the tests)
   // shows what the loader holds.
   const snapshot = useSyncExternalStore(diagnosticsLoader.subscribe, diagnosticsLoader.getSnapshot, diagnosticsLoader.getSnapshot);
-  useEffect(() => {
-    if (!enabled) return;
-    return pollDiagnostics(diagnosticsLoader, document);
-  }, [enabled]);
+  useEffect(() => pollDiagnostics(diagnosticsLoader, document), []);
   return snapshot;
 }
 

@@ -1,13 +1,7 @@
-// The scheduled-prompt feature token, kept apart from lib/schedules.ts so the
-// sidebar, the palette and the session menu can check it without pulling the
-// screen's helpers into the main bundle.
-
-/** `GET`/`POST /api/schedules` and the schedule routes: the Daemon runs scheduled prompts. */
-export const SCHEDULE_FEATURE = "schedule-v1";
-
-export function hasSchedules(features: readonly string[]): boolean {
-  return features.includes(SCHEDULE_FEATURE);
-}
+// The scheduled-prompt feature tokens, kept apart from lib/schedules.ts so the
+// store can check them without pulling the screen's helpers into the main
+// bundle. The scheduled prompts themselves (schedule-v1) are not checked: the
+// Gateway requires them of its Daemon.
 
 /**
  * GET /api/schedules marks a schedule whose target is gone (`attention`), and

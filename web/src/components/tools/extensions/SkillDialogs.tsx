@@ -55,12 +55,12 @@ export function SkillViewDialog({
           <div className="flex flex-wrap items-center gap-2">
             <Badge className={skill.origin === "managed" ? "text-accent border-accent/30 bg-accent/10" : ""}>{skillOriginLabel(skill.origin)}</Badge>
             {skill.path && (
-              <span className="min-w-0 truncate font-mono text-[11px] text-faint" title={skill.path}>
+              <span className="min-w-0 truncate font-mono text-[12px] text-faint" title={skill.path}>
                 {skillPathLabel(skill.path)}
               </span>
             )}
           </div>
-          {!skill.editable && <p className="text-[11.5px] text-faint">ez-code가 관리하지 않는 스킬이라 읽기 전용입니다.</p>}
+          {!skill.editable && <p className="text-[12px] text-faint">ez-code가 관리하지 않는 스킬이라 읽기 전용입니다.</p>}
           {html ? (
             <div className="prose-ez max-h-[52dvh] overflow-y-auto rounded-md border border-border bg-bg/60 px-3.5 py-3 text-[13px]" dangerouslySetInnerHTML={{ __html: html }} />
           ) : (
@@ -195,12 +195,12 @@ export function SkillEditDialog({
             <label className="block space-y-1">
               <span className="block text-[12px] font-medium text-text">이름</span>
               <Input value={name} disabled={!creating} onChange={(e) => setName(e.target.value.trim())} placeholder="release-notes" className="font-mono" autoFocus={creating} />
-              {touched && errors.name ? <span className="block text-[11px] text-danger">{errors.name}</span> : <span className="block text-[11px] text-faint">영문 소문자·숫자·하이픈</span>}
+              {touched && errors.name ? <span className="block text-[12px] text-danger">{errors.name}</span> : <span className="block text-[12px] text-faint">영문 소문자·숫자·하이픈</span>}
             </label>
             <label className="block space-y-1">
               <span className="block text-[12px] font-medium text-text">설명</span>
               <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="릴리스 노트를 작성할 때 사용합니다." />
-              {touched && errors.description && <span className="block text-[11px] text-danger">{errors.description}</span>}
+              {touched && errors.description && <span className="block text-[12px] text-danger">{errors.description}</span>}
             </label>
             <label className="block space-y-1">
               <span className="block text-[12px] font-medium text-text">본문 (Markdown)</span>
@@ -211,7 +211,7 @@ export function SkillEditDialog({
                 placeholder={"# 절차\n\n1. 변경 내역을 모읍니다.\n2. …"}
                 className="w-full resize-y rounded-md border border-border bg-bg px-2.5 py-2 font-mono text-[12px] leading-relaxed text-text placeholder:text-faint outline-none focus:border-accent"
               />
-              {touched && errors.body && <span className="block text-[11px] text-danger">{errors.body}</span>}
+              {touched && errors.body && <span className="block text-[12px] text-danger">{errors.body}</span>}
             </label>
           </>
         )}

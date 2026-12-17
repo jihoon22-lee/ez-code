@@ -12,9 +12,10 @@ export function ToastHost() {
       aria-live="polite"
       data-toast-host
       // On a phone the bottom holds the tab bar and the composer, whose height
-      // changes as the user types: toasts sit under the 40px header instead.
-      // From the desktop width up they stay in the bottom right corner.
-      className="fixed top-12 left-4 right-4 md:left-auto md:top-auto md:bottom-4 z-[60] flex flex-col gap-2 max-w-sm md:w-[calc(100vw-32px)] mx-auto md:mx-0 pointer-events-none"
+      // changes as the user types: toasts sit at the top instead, under the
+      // 44px header and the session tab row (h-11), which stay usable. From
+      // the desktop width up they stay in the bottom right corner.
+      className="fixed top-[calc(44px+2.75rem+0.5rem)] left-4 right-4 md:left-auto md:top-auto md:bottom-4 z-[60] flex flex-col gap-2 max-w-sm md:w-[calc(100vw-32px)] mx-auto md:mx-0 pointer-events-none"
     >
       {items.map((t) => (
         <div
@@ -37,7 +38,7 @@ export function ToastHost() {
           </span>
           <div className="min-w-0 flex-1">
             <div className="font-medium text-text">{t.title}</div>
-            {t.detail && <div className="text-[11.5px] text-dim mt-0.5 break-words">{t.detail}</div>}
+            {t.detail && <div className="text-[12px] text-dim mt-0.5 break-words">{t.detail}</div>}
             {t.action && (
               <button
                 type="button"
@@ -45,7 +46,7 @@ export function ToastHost() {
                   t.action?.run();
                   dismiss(t.id);
                 }}
-                className="mt-1.5 text-[11.5px] font-medium text-accent hover:underline cursor-pointer"
+                className="mt-1.5 text-[12px] font-medium text-accent hover:underline cursor-pointer"
               >
                 {t.action.label}
               </button>
@@ -55,7 +56,7 @@ export function ToastHost() {
             type="button"
             aria-label="알림 닫기"
             onClick={() => dismiss(t.id)}
-            className="text-dim hover:text-text cursor-pointer p-0.5"
+            className="touch-hit text-dim hover:text-text cursor-pointer p-0.5"
           >
             <X size={13} />
           </button>

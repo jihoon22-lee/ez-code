@@ -81,7 +81,7 @@ function OverflowList({
           aria-label={`${label} (${count})${current ? ` · 현재: ${current}` : ""}`}
           title={label}
           className={cn(
-            "h-7 pointer-coarse:h-10 px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11px] font-mono tabular-nums shrink-0",
+            "h-7 pointer-coarse:h-10 px-1.5 pointer-coarse:px-2.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[12px] font-mono tabular-nums shrink-0",
             className,
           )}
         >
@@ -223,7 +223,7 @@ export function PaneTabStrip({
                 <span className={cn("truncate", isActive && "font-medium")}>{title}</span>
                 {/* The context bar under the active tab already names its project. */}
                 {multiProject && !mobile && !isActive && (
-                  <span className="hidden @md/pane:inline text-[10.5px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
+                  <span className="hidden @md/pane:inline text-[12px] text-faint truncate max-w-[84px] shrink-[2]">{projectName}</span>
                 )}
                 <CountBadge count={pending} tone="input" title={`응답 대기 ${pending}건`} />
               </button>
@@ -288,7 +288,7 @@ export function PaneTabStrip({
             title={canSplit ? `${splitHint || PANE_TERMS.splitBeside} (${shortcutLabel("\\")})` : "옆에 열 다른 세션이 없습니다"}
             disabled={!canSplit}
             onClick={onSplit}
-            className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[11.5px] disabled:opacity-35 disabled:cursor-not-allowed"
+            className="h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-dim hover:text-text hover:bg-panel2 cursor-pointer text-[12px] disabled:opacity-35 disabled:cursor-not-allowed"
           >
             <SquareSplitHorizontal size={14} />
             <span className="hidden @lg/pane:inline">{PANE_TERMS.splitBeside}</span>
@@ -370,7 +370,7 @@ export function SubAgentStrip({
   const running = items.filter((i) => isLiveRunning(i.session)).length;
   const chip = (isSelected: boolean) =>
     cn(
-      "data-[state=open]:border-accent/60 data-[state=open]:bg-panel2 inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[11.5px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
+      "data-[state=open]:border-accent/60 data-[state=open]:bg-panel2 inline-flex items-center gap-1.5 h-6 pointer-coarse:h-8 pl-2 pr-2.5 rounded-full border text-[12px] shrink-0 max-w-[200px] cursor-pointer transition-colors",
       focusRing,
       "focus-visible:outline-offset-1",
       isSelected
@@ -382,7 +382,7 @@ export function SubAgentStrip({
   return (
     <div className="flex items-center gap-1.5 flex-1 min-w-0">
       {/* In a narrow pane the list button carries the count. */}
-      <span className="hidden @md/pane:inline-flex items-center gap-1 text-[11px] text-faint shrink-0" title={summary}>
+      <span className="hidden @md/pane:inline-flex items-center gap-1 text-[12px] text-faint shrink-0" title={summary}>
         <Workflow size={12} aria-hidden />
         <span className="sr-only @3xl/pane:not-sr-only">서브에이전트</span>
         <span className="tabular-nums">{items.length}</span>
@@ -449,7 +449,7 @@ export function SubAgentStrip({
         />
       </span>
       {/* A narrow pane names the shown conversation and lists the rest. */}
-      <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[11.5px] text-text" aria-hidden>
+      <span className="@md/pane:hidden flex-1 min-w-0 truncate text-[12px] text-text" aria-hidden>
         {selectedTitle}
       </span>
       <OverflowList

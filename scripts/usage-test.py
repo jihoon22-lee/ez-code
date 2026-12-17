@@ -671,7 +671,7 @@ def main():
     print("Daemon restart: every session's ledger totals unchanged (no double counting)", flush=True)
     # A new turn after the restart makes the sweep re-walk the session from its
     # newest page down to the previously newest message: exactly one turn more.
-    for project, entry in zip(projects, browser):
+    for project, entry in zip(projects, browser, strict=True):
         key = entry["fixture"]
         old = before[project["id"]][key]
         daemon_json("/api/sessions/" + quote(key, safe="") + "/prompt", {"text": "After restart."})

@@ -21,8 +21,8 @@ export const TERMINAL_INPUT_LOST = "터미널 연결이 끊겨 입력 일부가 
  * Splits UTF-8 bytes into chunks of at most `max` bytes, never inside a
  * character: a cut that would land in one moves back to where it starts.
  */
-export function splitTerminalInput(bytes: Uint8Array, max = TERMINAL_INPUT_CHUNK): Uint8Array[] {
-  const chunks: Uint8Array[] = [];
+export function splitTerminalInput(bytes: Uint8Array<ArrayBuffer>, max = TERMINAL_INPUT_CHUNK): Uint8Array<ArrayBuffer>[] {
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
   let start = 0;
   while (start < bytes.length) {
     let end = Math.min(start + max, bytes.length);
@@ -60,14 +60,14 @@ export function terminalInputCloseMessage(code: number, reason: string): string 
 export interface TerminalInputSocket {
   readonly readyState: number;
   readonly bufferedAmount: number;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array<ArrayBuffer>): void;
 }
 
 /** Where the next chunk goes: the open socket, or a POST that settles before the next one. */
-export type TerminalInputRoute = { socket: TerminalInputSocket } | { post: (chunk: Uint8Array) => Promise<void> };
+export type TerminalInputRoute = { socket: TerminalInputSocket } | { post: (chunk: Uint8Array<ArrayBuffer>) => Promise<void> };
 
 export interface TerminalInputQueue {
-  write(data: string | Uint8Array): void;
+  write(data: string | Uint8Array<ArrayBuffer>): void;
   /**
    * The socket closed. A reason (the Daemon refused input) is always
    * reported; otherwise the loss is reported only when the socket may have
@@ -91,7 +91,7 @@ export function createTerminalInputQueue(options: {
   const chunkSize = options.chunkSize ?? TERMINAL_INPUT_CHUNK;
   const highWater = options.highWater ?? TERMINAL_INPUT_HIGH_WATER;
   const encoder = new TextEncoder();
-  const queue: Uint8Array[] = [];
+  const queue: Uint8Array<ArrayBuffer>[] = [];
   // The socket that carried part of what is queued: the rest may only follow
   // on it, since another route would skip whatever it did not deliver.
   let carrier: TerminalInputSocket | null = null;

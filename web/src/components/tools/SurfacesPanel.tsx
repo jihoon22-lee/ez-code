@@ -100,7 +100,7 @@ function PanelSection({
 }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-[11.5px] font-semibold uppercase tracking-wider text-faint">{title}</h3>
+      <h3 className="text-[12px] font-semibold uppercase tracking-wider text-faint">{title}</h3>
       {panels.length === 0 ? (
         <p className="text-[12px] text-faint">표시된 화면이 없습니다.</p>
       ) : (
@@ -142,8 +142,8 @@ function PanelItem({
       data-surface-revision={panel.revision}
       className="rounded-lg border border-border bg-panel2/30 p-2"
     >
-      <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-dim">
-        <Badge className="text-[10.5px]">{scopeLabel(panel.scope)}</Badge>
+      <div className="flex flex-wrap items-center gap-1.5 px-1 text-[12px] text-dim">
+        <Badge className="text-[12px]">{scopeLabel(panel.scope)}</Badge>
         <span className="font-mono text-text truncate max-w-[10rem]" title={panel.slot}>{panel.slot}</span>
         <span className="tabular-nums">r{panel.revision}</span>
         <span aria-hidden>·</span>

@@ -902,7 +902,7 @@ export function ChatPane({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selecting, focused, endSelection]);
-  const exportReady = exportCapability(features, Boolean(provider?.health.api));
+  const exportReady = exportCapability(Boolean(provider?.health.api));
   const exportBusy = useConversationBusy((s) => Boolean(s.busy[session.key]));
 
   // Map checkpoints to user turns by label/timestamp proximity so users can restore before any turn
@@ -940,7 +940,7 @@ export function ChatPane({
 
   // "백그라운드로 전환" on running shell tools: one object while nothing
   // changes, so the memoized turns keep their cards.
-  const canBackground = backgroundOffered(features, provider, session);
+  const canBackground = backgroundOffered(provider, session);
   const backgroundPending = useSessionControls((s) => Boolean(s.background[session.key]));
   const background = useMemo<ShellBackground | undefined>(
     () => (canBackground ? { pending: backgroundPending, run: () => void requestBackground(session.key) } : undefined),
@@ -1196,13 +1196,13 @@ export function ChatPane({
                   .filter(Boolean)
                   .join(" · ")}
               >
-                <Badge className={cn("text-[10.5px]", meta.badgeClass)}>
+                <Badge className={cn("text-[12px]", meta.badgeClass)}>
                   <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotClass, running && "ez-living-dot")} />
                   {meta.label}
                 </Badge>
               </span>
               {leading ?? (
-                <div className="text-[11px] text-faint truncate min-w-0" title={workspace?.directory}>
+                <div className="text-[12px] text-faint truncate min-w-0" title={workspace?.directory}>
                   {session.readOnlyReview && <><span className="text-dim">읽기 전용 리뷰</span> · </>}
                   {project?.name}
                   {workspaceText ? ` · ${workspaceText}` : ""}
@@ -1325,7 +1325,7 @@ export function ChatPane({
             className="flex-1 h-7 px-2 rounded bg-bg border border-border text-[12px] text-text placeholder:text-faint focus:border-accent outline-none"
           />
           {searchQuery.trim() && (
-            <span className="text-[11px] font-mono text-dim shrink-0">
+            <span className="text-[12px] font-mono text-dim shrink-0">
               {searchMatchIndices.length === 0
                 ? "0건"
                 : `${(searchCursor % searchMatchIndices.length) + 1}/${searchMatchIndices.length}`}
@@ -1434,7 +1434,7 @@ export function ChatPane({
         <div ref={transcriptRef} className="max-w-3xl mx-auto">
           <div className="sr-only" role="status" aria-live="polite">{sendStatus}</div>
           {historyError && displayMessages.length > 0 && (
-            <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-[11.5px] text-danger">
+            <div data-history-refresh-error className="mb-3 flex items-center justify-center gap-1.5 text-[12px] text-danger">
               <AlertTriangle size={12} className="shrink-0" />
               <span>새로 고침 실패</span>
               <button
@@ -1468,7 +1468,7 @@ export function ChatPane({
             <div
               role="status"
               data-history-offline
-              className="mb-3 flex items-center justify-center gap-1.5 text-[11.5px] text-warning"
+              className="mb-3 flex items-center justify-center gap-1.5 text-[12px] text-warning"
             >
               <CloudOff size={12} className="shrink-0" />
               <span>Provider 오프라인 — 마지막으로 불러온 대화</span>
@@ -1478,7 +1478,7 @@ export function ChatPane({
           {olderCursor && (
             <div className="flex flex-col items-center gap-1 pb-3">
               {olderError && (
-                <span role="alert" className="text-[11.5px] text-danger">
+                <span role="alert" className="text-[12px] text-danger">
                   이전 메시지를 불러오지 못했습니다 · {olderError}
                 </span>
               )}
@@ -1655,7 +1655,7 @@ export function ChatPane({
           type="button"
           onClick={scrollToBottom}
           aria-label="맨 아래로 이동"
-          className="absolute right-5 bottom-28 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-panel border border-border2 shadow-lg text-[11.5px] text-text hover:border-accent cursor-pointer"
+          className="absolute right-5 bottom-28 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-panel border border-border2 shadow-lg text-[12px] text-text hover:border-accent cursor-pointer"
         >
           <ArrowDown size={13} /> 맨 아래로
         </button>
@@ -1688,13 +1688,13 @@ export function ChatPane({
               <FileDiff size={13} className="text-accent shrink-0" />
               <span className="font-medium text-text tabular-nums">{gitSummary.total}개 파일 변경됨</span>
               {gitSummary.staged > 0 && (
-                <span className="text-[11px] text-success font-mono tabular-nums">스테이지 {gitSummary.staged}</span>
+                <span className="text-[12px] text-success font-mono tabular-nums">스테이지 {gitSummary.staged}</span>
               )}
               {gitSummary.branch && (
-                <span className="hidden sm:inline text-[11px] font-mono text-faint truncate">· {gitSummary.branch}</span>
+                <span className="hidden sm:inline text-[12px] font-mono text-faint truncate">· {gitSummary.branch}</span>
               )}
             </span>
-            <span className="text-[11.5px] font-medium text-accent shrink-0">Diff 리뷰 →</span>
+            <span className="text-[12px] font-medium text-accent shrink-0">Diff 리뷰 →</span>
           </button>
         </div>
       )}

@@ -23,6 +23,7 @@ import {
   sessionCounts,
   storeBackupURL,
   supervisorNote,
+  supervisorReason,
   telemetryChanged,
   telemetryForm,
   telemetryUpdate,
@@ -36,16 +37,7 @@ import {
   type TelemetryForm,
   type TelemetrySettings,
 } from "./diagnostics";
-import {
-  DIAGNOSTICS_FEATURE,
-  hasDiagnostics,
-  hasNativeEventCounts,
-  hasTelemetry,
-  hasTelemetrySpans,
-  NATIVE_EVENT_COUNTS_FEATURE,
-  TELEMETRY_FEATURE,
-  TELEMETRY_SPANS_FEATURE,
-} from "./diagnostics-features";
+import { hasNativeEventCounts, NATIVE_EVENT_COUNTS_FEATURE } from "./diagnostics-features";
 import diagnosticsSource from "./diagnostics-fixture/diagnostics.json?raw";
 import telemetrySource from "./diagnostics-fixture/telemetry.json?raw";
 
@@ -172,24 +164,9 @@ function edited(change: (f: TelemetryForm) => TelemetryForm, from: TelemetrySett
 }
 
 describe("feature gates", () => {
-  it("offers the screen and the export only when the Daemon announced them", () => {
-    expect(hasDiagnostics([])).toBe(false);
-    expect(hasDiagnostics(["usage-ledger", DIAGNOSTICS_FEATURE])).toBe(true);
-    expect(hasTelemetry([DIAGNOSTICS_FEATURE])).toBe(false);
-    expect(hasTelemetry([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE])).toBe(true);
-    expect([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE]).toEqual(["diagnostics-v1", "telemetry-otlp-v1"]);
-  });
-
-  it("offers the turn and tool call spans only with telemetry-otlp-v2", () => {
-    expect(hasTelemetrySpans([])).toBe(false);
-    expect(hasTelemetrySpans([DIAGNOSTICS_FEATURE, TELEMETRY_FEATURE])).toBe(false);
-    expect(hasTelemetrySpans([TELEMETRY_FEATURE, TELEMETRY_SPANS_FEATURE])).toBe(true);
-    expect(TELEMETRY_SPANS_FEATURE).toBe("telemetry-otlp-v2");
-  });
-
   it("shows the Native event counts only with native-event-counts-v1", () => {
-    expect(hasNativeEventCounts([DIAGNOSTICS_FEATURE, "store-status-v1"])).toBe(false);
-    expect(hasNativeEventCounts([DIAGNOSTICS_FEATURE, NATIVE_EVENT_COUNTS_FEATURE])).toBe(true);
+    expect(hasNativeEventCounts(["diagnostics-v1", "store-status-v1"])).toBe(false);
+    expect(hasNativeEventCounts(["diagnostics-v1", NATIVE_EVENT_COUNTS_FEATURE])).toBe(true);
     expect(NATIVE_EVENT_COUNTS_FEATURE).toBe("native-event-counts-v1");
   });
 });
@@ -400,6 +377,21 @@ describe("labels", () => {
     expect(supervisorNote("waiting for the Daemon")).toBe("Daemon을 기다리는 중");
     expect(supervisorNote("did not start: boom")).toBe("did not start: boom");
     expect(supervisorNote(undefined)).toBe("기록 없음");
+  });
+
+  it("read a reason from its code, with the English detail only where the code carries one", () => {
+    expect(supervisorNote("waiting for the Daemon", "waiting-for-daemon")).toBe("Daemon을 기다리는 중");
+    expect(supervisorNote("another command is running", "another-command")).toBe("다른 명령이 실행 중이라 기다림");
+    expect(supervisorNote("did not start: boom", "start-failed")).toBe("시작하지 못함 (did not start: boom)");
+    expect(supervisorNote("running; its work stopped: jobs for 30 s (look 1 of 3)", "work-stopped")).toContain("실행 중이지만 작업이 멈춤 (running;");
+  });
+
+  it("show the English sentence when the code is unknown or absent (an older or newer supervisor)", () => {
+    expect(supervisorReason("a new reason", "brand-new-code")).toBe("a new reason");
+    expect(supervisorReason("another command is running")).toBe("another command is running");
+    expect(supervisorReason("running", undefined)).toBe("실행 중");
+    expect(supervisorReason("x", "toString")).toBe("x");
+    expect(supervisorReason(undefined, "unknown")).toBe("기록 없음");
   });
 });
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -348,8 +349,10 @@ func exportRelative(path, dir string) string {
 	return path
 }
 
-func exportStatus(part conversationPart) string {
+func exportStatus(part conversationPart, stopped bool) string {
 	switch {
+	case stopped:
+		return "중단됨"
 	case part.Status == "error" || part.Status == "failed" || part.Error != "":
 		return "오류"
 	case part.Status == "running" || part.Status == "pending":
@@ -400,7 +403,7 @@ func exportTrimOutput(text string) (string, int, bool) {
 
 var exportKindLabels = map[string]string{"shell": "셸", "patch": "패치", "file": "파일", "subtask": "하위 작업", "compaction": "대화 압축"}
 
-func exportStep(part conversationPart, dir string) string {
+func exportStep(part conversationPart, dir string, stopped bool) string {
 	var lines []string
 	switch part.Kind {
 	case "tool":
@@ -408,7 +411,7 @@ func exportStep(part conversationPart, dir string) string {
 		if name == "" {
 			name = "tool"
 		}
-		head := []string{"**도구** " + exportInlineCode(name), exportStatus(part)}
+		head := []string{"**도구** " + exportInlineCode(name), exportStatus(part, stopped)}
 		if d := exportDuration(part.DurationMs); d != "" {
 			head = append(head, d)
 		}
@@ -421,7 +424,7 @@ func exportStep(part conversationPart, dir string) string {
 		if part.Name != "" {
 			head += " " + exportInlineCode(part.Name)
 		}
-		lines = append(lines, head+" · "+exportStatus(part))
+		lines = append(lines, head+" · "+exportStatus(part, stopped))
 	default:
 		label := exportKindLabels[part.Kind]
 		if label == "" {
@@ -433,11 +436,13 @@ func exportStep(part conversationPart, dir string) string {
 			lines = append(lines, "**"+label+"**")
 		}
 	}
-	if part.Error != "" {
+	if part.Error != "" && !stopped {
 		lines = append(lines, "오류: "+exportClip(exportFirstLine(part.Error), 300))
 	}
 	body := part.Diff
-	if body == "" {
+	if body == "" && stopped {
+		body = exportStoppedOutput(part)
+	} else if body == "" {
 		body = part.Output
 	}
 	if body == "" && part.Kind != "tool" && part.Kind != "shell" {
@@ -476,6 +481,53 @@ func exportIsInterrupt(part conversationPart) bool {
 	return part.Kind == "error" && slices.Contains(exportInterruptNames, part.Name)
 }
 
+// exportStoppedCall is the index of the tool call that was running when the
+// reply was stopped, or -1 (stoppedCall in conversation-format.ts): every
+// pinned version closes that call itself as an error and writes the interrupt
+// part after it in the same message, also when the run ended with its
+// Provider process. It is the message's last tool call, in an error state,
+// with nothing after it but the interrupt part.
+func exportStoppedCall(m historyMessage) int {
+	if !slices.ContainsFunc(m.Parts, exportIsInterrupt) {
+		return -1
+	}
+	for i := len(m.Parts) - 1; i >= 0; i-- {
+		part := m.Parts[i]
+		if exportIsInterrupt(part) {
+			continue
+		}
+		if part.Kind == "tool" && exportStatus(part, false) == "오류" {
+			return i
+		}
+		return -1
+	}
+	return -1
+}
+
+// Native's own words when it closes the call that was running at the stop,
+// matched whole, line by line (STOP_CLOSING in conversation-format.ts).
+var exportStopClosing = []*regexp.Regexp{
+	regexp.MustCompile(`^Tool execution interrupted$`),
+	regexp.MustCompile(`^\[no output; output file: .*\]$`),
+	regexp.MustCompile(`^\[full output saved to .*\]$`),
+	regexp.MustCompile(`^Command interrupted by the user \(shell ID: [^)]*\)\.$`),
+}
+
+// exportStoppedOutput is what a stopped call printed before the stop: its
+// output, or else the closing error without Native's closing lines.
+func exportStoppedOutput(part conversationPart) string {
+	if part.Output != "" {
+		return part.Output
+	}
+	var kept []string
+	for _, line := range strings.Split(exportNewlines.Replace(part.Error), "\n") {
+		if !slices.ContainsFunc(exportStopClosing, func(re *regexp.Regexp) bool { return re.MatchString(strings.TrimSpace(line)) }) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.TrimRightFunc(strings.TrimLeft(strings.Join(kept, "\n"), "\n"), unicode.IsSpace)
+}
+
 func exportErrorBlock(part conversationPart) string {
 	if exportIsInterrupt(part) {
 		return exportQuote(exportInterrupted)
@@ -505,7 +557,8 @@ func exportMessageBlocks(m historyMessage, tools bool, dir string) []string {
 		}
 	}
 	consumed := 0
-	for _, part := range m.Parts {
+	stopped := exportStoppedCall(m)
+	for i, part := range m.Parts {
 		switch {
 		case part.Kind == "text":
 			end := len(text)
@@ -517,7 +570,7 @@ func exportMessageBlocks(m historyMessage, tools bool, dir string) []string {
 		case part.Kind == "error":
 			blocks = append(blocks, exportErrorBlock(part))
 		case tools && part.Kind != "reasoning" && part.Kind != "retry" && m.Role != "user":
-			blocks = append(blocks, exportStep(part, dir))
+			blocks = append(blocks, exportStep(part, dir, i == stopped))
 		case (part.Kind == "subtask" || part.Kind == "file") && m.Role == "assistant":
 			blocks = append(blocks, exportSummaryLine(part, dir))
 		}

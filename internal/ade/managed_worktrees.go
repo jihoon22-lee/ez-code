@@ -355,18 +355,18 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if open >= 8 {
-		http.Error(w, "이 작업 경로의 관리 Worktree 여덟 개를 정리한 뒤 추가하세요.", 409)
+		http.Error(w, "이 작업 경로의 관리 Worktree 여덟 개를 정리한 뒤 추가하세요.", http.StatusConflict)
 		return
 	}
 	common := commonGitDirectory(ws.Directory)
 	if err = checkManagedRepo(ctx, ws.Directory, common); err != nil {
-		http.Error(w, err.Error(), 409)
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	base, err := managedOID(ctx, ws.Directory, "rev-parse", "HEAD")
 	branch, branchErr := managedGit(ctx, ws.Directory, "", 1024, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil || branchErr != nil {
-		http.Error(w, "커밋이 있는 로컬 브랜치에서 Worktree를 만드세요.", 409)
+		http.Error(w, "커밋이 있는 로컬 브랜치에서 Worktree를 만드세요.", http.StatusConflict)
 		return
 	}
 	targetRef := strings.TrimSpace(string(branch))
@@ -382,7 +382,7 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 	if err = t.state.registry.checkRegistrable(ctx, item.Directory, common); err != nil {
 		var overlap *workspaceOverlapError
 		if errors.As(err, &overlap) {
-			http.Error(w, err.Error(), 409)
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		http.Error(w, "Worktree를 예약하지 못했습니다.", 500)
@@ -393,11 +393,11 @@ func (t *worktreeService) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err = os.Lstat(item.Directory); !errors.Is(err, os.ErrNotExist) {
-		http.Error(w, "지정한 Worktree 경로를 사용할 수 없습니다.", 409)
+		http.Error(w, "지정한 Worktree 경로를 사용할 수 없습니다.", http.StatusConflict)
 		return
 	}
 	if _, err = t.state.registry.db.ExecContext(ctx, "INSERT INTO managed_worktrees(id,project,source,base,ref,common,status,verified_source) VALUES(?,?,?,?,?,?,?,1)", item.ID, pr.ID, ws.ID, base, item.Branch, common, item.Status); err != nil {
-		http.Error(w, "Worktree를 예약하지 못했습니다.", 409)
+		http.Error(w, "Worktree를 예약하지 못했습니다.", http.StatusConflict)
 		return
 	}
 	t.finishCreate(w, ctx, pr, ws, item, customBranch)
@@ -465,7 +465,7 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 	}
 	if err := checkManagedRepo(ctx, ws.Directory, item.Common); err != nil {
 		release()
-		http.Error(w, err.Error(), 409)
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	if _, err := os.Lstat(item.Directory); errors.Is(err, os.ErrNotExist) {
@@ -480,22 +480,22 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 		}
 		if _, err = managedGit(ctx, ws.Directory, "", 32<<10, args...); err != nil {
 			release()
-			http.Error(w, "Worktree를 만들지 못했습니다. 브랜치 중복 여부와 상태를 확인하세요.", 409)
+			http.Error(w, "Worktree를 만들지 못했습니다. 브랜치 중복 여부와 상태를 확인하세요.", http.StatusConflict)
 			return
 		}
 	}
 	if err := checkManagedRepo(ctx, item.Directory, item.Common); err != nil {
-		http.Error(w, "생성 중인 경로의 소유권을 확인할 수 없습니다.", 409)
+		http.Error(w, "생성 중인 경로의 소유권을 확인할 수 없습니다.", http.StatusConflict)
 		return
 	}
 	if backlink, err := managedWorktreeBacklink(ctx, item.Directory); err != nil || backlink != filepath.Join(item.Directory, ".git") {
-		http.Error(w, "생성 중인 경로의 소유권을 확인할 수 없습니다.", 409)
+		http.Error(w, "생성 중인 경로의 소유권을 확인할 수 없습니다.", http.StatusConflict)
 		return
 	}
 
 	head, err := managedOID(ctx, item.Directory, "rev-parse", "HEAD")
 	if err != nil || head != item.Base {
-		http.Error(w, errManagedConflict.Error(), 409)
+		http.Error(w, errManagedConflict.Error(), http.StatusConflict)
 		return
 	}
 	updated, err := t.state.registry.attachWorkspace(pr.ID, item.Directory, false)
@@ -503,7 +503,7 @@ func (t *worktreeService) finishCreate(w http.ResponseWriter, ctx context.Contex
 		_, err = t.state.updatedProject(pr.ID)
 	}
 	if err != nil {
-		http.Error(w, "생성된 Worktree를 등록하지 못했습니다. 같은 요청으로 다시 확인하세요.", 409)
+		http.Error(w, "생성된 Worktree를 등록하지 못했습니다. 같은 요청으로 다시 확인하세요.", http.StatusConflict)
 		return
 	}
 	for _, ws := range updated.Workspaces {
@@ -547,14 +547,14 @@ func (t *worktreeService) review(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if item.Status != "ready" && item.Status != "applying" && item.Status != "applied" {
-		http.Error(w, "이 Worktree의 변경을 읽을 수 없습니다.", 409)
+		http.Error(w, "이 Worktree의 변경을 읽을 수 없습니다.", http.StatusConflict)
 		return
 	}
 	ctx, cancel := managedTimeout(r.Context())
 	defer cancel()
 	info, err := reviewManaged(ctx, ws.Directory, item)
 	if err != nil {
-		http.Error(w, err.Error(), 409)
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	writeJSON(w, info)
@@ -590,7 +590,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := managedTimeout(r.Context())
 		defer cancel()
 		if err := t.releaseReservation(ctx, item.ID); err != nil {
-			http.Error(w, "작업을 끝내지 못했습니다. 원본과 Worktree 상태를 다시 확인하세요.", 409)
+			http.Error(w, "작업을 끝내지 못했습니다. 원본과 Worktree 상태를 다시 확인하세요.", http.StatusConflict)
 			return
 		}
 		item.Status = "removed"
@@ -615,11 +615,11 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := managedTimeout(r.Context())
 			defer cancel()
 			if t.state.surfaces.hasPending(pr.ID, item.Workspace) || len(t.state.terminals.active(item.Workspace)) != 0 {
-				http.Error(w, "작업 경로를 아직 사용하고 있습니다.", 409)
+				http.Error(w, "작업 경로를 아직 사용하고 있습니다.", http.StatusConflict)
 				return
 			}
 			if err = t.finishReclaim(ctx, &item); err != nil {
-				http.Error(w, "보관한 Worktree 등록을 확인할 수 없습니다.", 409)
+				http.Error(w, "보관한 Worktree 등록을 확인할 수 없습니다.", http.StatusConflict)
 				return
 			}
 			writeJSON(w, item)
@@ -628,19 +628,19 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	}
 	child, registered := pr.workspace(item.Workspace)
 	if !registered || child.Directory != item.Directory || item.Workspace == "" {
-		http.Error(w, "관리 Worktree 등록을 확인하세요.", 409)
+		http.Error(w, "관리 Worktree 등록을 확인하세요.", http.StatusConflict)
 		return
 	}
 	ctx, cancel := managedTimeout(r.Context())
 	defer cancel()
 	for _, ws := range []Workspace{source, child} {
 		if t.workspaceBusy(pr.ID, ws.ID) {
-			http.Error(w, "작업·응답 대기·터미널을 종료한 뒤 다시 시도하세요.", 409)
+			http.Error(w, "작업·응답 대기·터미널을 종료한 뒤 다시 시도하세요.", http.StatusConflict)
 			return
 		}
 	}
 	if !sameGitCommon(commonGitDirectory(source.Directory), item.Common) {
-		http.Error(w, errManagedConflict.Error(), 409)
+		http.Error(w, errManagedConflict.Error(), http.StatusConflict)
 		return
 	}
 
@@ -662,7 +662,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := reviewManaged(ctx, source.Directory, item)
 	if err != nil || info.Revision != in.Revision {
-		http.Error(w, errManagedConflict.Error(), 409)
+		http.Error(w, errManagedConflict.Error(), http.StatusConflict)
 		return
 	}
 	if action == "repair-source" {
@@ -687,7 +687,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 	}
 	if action == "apply" {
 		if !info.Applicable {
-			http.Error(w, info.Reason, 409)
+			http.Error(w, info.Reason, http.StatusConflict)
 			return
 		}
 		item.Commit, err = createManagedCommit(ctx, item, info.Tree)
@@ -710,7 +710,7 @@ func (t *worktreeService) change(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		http.Error(w, "작업을 끝내지 못했습니다. 원본과 Worktree 상태를 다시 확인하세요.", 409)
+		http.Error(w, "작업을 끝내지 못했습니다. 원본과 Worktree 상태를 다시 확인하세요.", http.StatusConflict)
 		return
 	}
 	writeJSON(w, item)

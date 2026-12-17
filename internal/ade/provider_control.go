@@ -620,21 +620,21 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 			return
 		}
 		if !c.op.TryLock() {
-			http.Error(w, "다른 Provider 작업이 진행 중입니다.", 409)
+			http.Error(w, "다른 Provider 작업이 진행 중입니다.", http.StatusConflict)
 			return
 		}
 		defer c.op.Unlock()
 		c.admission.Lock()
 		defer c.admission.Unlock()
 		if rootCtx.Err() != nil {
-			http.Error(w, "Daemon이 종료 중입니다.", 503)
+			http.Error(w, "Daemon이 종료 중입니다.", http.StatusServiceUnavailable)
 			return
 		}
 		s.mu.Lock()
 		p, phase := s.providers[id], c.lifecycle
 		s.mu.Unlock()
 		if req.Epoch == "" || req.Epoch != p.epoch {
-			http.Error(w, "Provider 상태가 변경되었습니다. 다시 확인하세요.", 409)
+			http.Error(w, "Provider 상태가 변경되었습니다. 다시 확인하세요.", http.StatusConflict)
 			return
 		}
 		if action == "start" && phase == "running" || action == "stop" && phase == "stopped" {
@@ -642,7 +642,7 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 			return
 		}
 		if action == "restart" && phase != "running" {
-			http.Error(w, "실행 중인 Provider만 재시작할 수 있습니다.", 409)
+			http.Error(w, "실행 중인 Provider만 재시작할 수 있습니다.", http.StatusConflict)
 			return
 		}
 		if phase == "running" && action != "start" {
@@ -711,7 +711,7 @@ func (s *State) providerAction(rootCtx context.Context, workspace, model string)
 			s.publish(c, p, next, "", Health{Process: p.pid != 0})
 			halt()
 			if err := s.launch(rootCtx, c, workspace, model); err != nil {
-				http.Error(w, err.Error(), 503)
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return
 			}
 			writeJSON(w, obj{"lifecycle": "running"})

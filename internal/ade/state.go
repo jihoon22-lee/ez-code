@@ -1362,6 +1362,9 @@ func (s *State) nativeEvent(ctx context.Context, p *Provider, e obj) *Provider {
 			s.usage.markDirty(key)
 		}
 		row.Status = status
+		// The mark of a run cut with its Provider belongs to the status a
+		// list read gave the row; the stream has now said something newer.
+		row.Cut = false
 		s.sessions[key] = row
 		s.emit("", "session", row)
 		s.observeChild(p, row, "sse."+typ, time.Now().UnixMilli())
@@ -1445,7 +1448,7 @@ func (s *State) events(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 		if want := r.URL.Query().Get("epoch"); want != "" && want != detailEpoch {
-			http.Error(w, "Provider 세대가 변경되었습니다.", 409)
+			http.Error(w, "Provider 세대가 변경되었습니다.", http.StatusConflict)
 			return
 		}
 		if key == "" || !ok {

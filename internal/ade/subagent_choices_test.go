@@ -79,7 +79,7 @@ func TestQueueBlocksOnlyOnAConfirmedMissingChoice(t *testing.T) {
 		case "/api/agent":
 			list, _ := agents.Load().([]obj)
 			if list == nil {
-				http.Error(w, "starting", 503)
+				http.Error(w, "starting", http.StatusServiceUnavailable)
 				return
 			}
 			_ = json.NewEncoder(w).Encode(obj{"data": list})

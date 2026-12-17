@@ -253,9 +253,9 @@ export function DiffReviewModal({
                 변경 사항 리뷰
               </DialogPrimitive.Title>
               {status?.branch && (
-                <Badge className="font-mono text-[11px]">{status.branch}</Badge>
+                <Badge className="font-mono text-[12px]">{status.branch}</Badge>
               )}
-              <span className="text-[11.5px] text-faint tabular-nums">
+              <span className="text-[12px] text-faint tabular-nums">
                 스테이지 {staged.length} · 변경 {unstaged.length}
               </span>
             </div>
@@ -266,7 +266,7 @@ export function DiffReviewModal({
                   type="button"
                   onClick={() => setViewMode("split")}
                   className={cn(
-                    "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer",
+                    "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12px] font-medium cursor-pointer",
                     viewMode === "split" ? "bg-panel2 text-text" : "text-faint hover:text-text",
                   )}
                 >
@@ -276,7 +276,7 @@ export function DiffReviewModal({
                   type="button"
                   onClick={() => setViewMode("unified")}
                   className={cn(
-                    "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer",
+                    "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12px] font-medium cursor-pointer",
                     viewMode === "unified" ? "bg-panel2 text-text" : "text-faint hover:text-text",
                   )}
                 >
@@ -309,13 +309,13 @@ export function DiffReviewModal({
             <aside className="w-full md:w-64 max-h-40 md:max-h-none border-b md:border-b-0 md:border-r border-border bg-bg/50 overflow-y-auto shrink-0 p-2 space-y-3">
               {staged.length > 0 && (
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between px-1.5 text-[11px] font-semibold text-success">
+                  <div className="flex items-center justify-between px-1.5 text-[12px] font-semibold text-success">
                     <span>스테이지됨 ({staged.length})</span>
                     <button
                       type="button"
                       disabled={busyKey !== ""}
                       onClick={() => void stageAll("unstage")}
-                      className="text-[10.5px] text-faint hover:text-text cursor-pointer"
+                      className="text-[12px] text-faint hover:text-text cursor-pointer"
                     >
                       모두 해제
                     </button>
@@ -333,7 +333,7 @@ export function DiffReviewModal({
                         <button
                           type="button"
                           onClick={() => setSelected({ path: f.path, staged: true })}
-                          className="flex-1 min-w-0 text-left truncate font-mono text-[11.5px] cursor-pointer"
+                          className="flex-1 min-w-0 text-left truncate font-mono text-[12px] cursor-pointer"
                           title={f.path}
                         >
                           {f.path}
@@ -354,13 +354,13 @@ export function DiffReviewModal({
 
               {unstaged.length > 0 && (
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between px-1.5 text-[11px] font-semibold text-dim">
+                  <div className="flex items-center justify-between px-1.5 text-[12px] font-semibold text-dim">
                     <span>변경된 파일 ({unstaged.length})</span>
                     <button
                       type="button"
                       disabled={busyKey !== ""}
                       onClick={() => void stageAll("stage")}
-                      className="text-[10.5px] text-faint hover:text-text cursor-pointer"
+                      className="text-[12px] text-faint hover:text-text cursor-pointer"
                     >
                       모두 스테이지
                     </button>
@@ -378,12 +378,12 @@ export function DiffReviewModal({
                         <button
                           type="button"
                           onClick={() => setSelected({ path: f.path, staged: false })}
-                          className="flex-1 min-w-0 text-left truncate font-mono text-[11.5px] cursor-pointer"
+                          className="flex-1 min-w-0 text-left truncate font-mono text-[12px] cursor-pointer"
                           title={f.path}
                         >
                           {f.path}
                         </button>
-                        <span className="text-[10px] font-mono text-faint shrink-0">{f.status}</span>
+                        <span className="text-[12px] font-mono text-faint shrink-0">{f.status}</span>
                         <button
                           type="button"
                           onClick={() => void stageFile(f.path, "stage")}
@@ -421,7 +421,7 @@ export function DiffReviewModal({
                 <>
                   <div className="flex items-center justify-between gap-2 pb-1 border-b border-border text-[12px]">
                     <span className="font-mono font-semibold text-text truncate">{selected.path}</span>
-                    <div className="flex items-center gap-2 font-mono text-[11.5px] tabular-nums shrink-0">
+                    <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums shrink-0">
                       <span className="text-success">+{parsed.added}</span>
                       <span className="text-danger">-{parsed.deleted}</span>
                     </div>
@@ -429,7 +429,7 @@ export function DiffReviewModal({
 
                   {parsed.hunks.map((hunk) => (
                     <div key={hunk.index} className="rounded-lg border border-border overflow-hidden bg-bg">
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-panel border-b border-border text-[11px] font-mono text-dim">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-panel border-b border-border text-[12px] font-mono text-dim">
                         <span className="truncate">{hunk.header}</span>
                         <div className="flex items-center gap-1 shrink-0">
                           {selected.staged ? (
@@ -471,7 +471,7 @@ export function DiffReviewModal({
                             <tbody>
                               {buildSplitRows(hunk.lines).map((row, idx) => (
                                 <tr key={idx} className="border-b border-border/30 last:border-b-0">
-                                  <td className="w-10 px-1.5 text-right select-none text-[10.5px] text-faint tabular-nums bg-panel/40 border-r border-border/50">
+                                  <td className="w-10 px-1.5 text-right select-none text-[12px] text-faint tabular-nums bg-panel/40 border-r border-border/50">
                                     {row.left?.oldNum ?? ""}
                                   </td>
                                   <td
@@ -482,7 +482,7 @@ export function DiffReviewModal({
                                   >
                                     {row.left ? row.left.text : ""}
                                   </td>
-                                  <td className="w-10 px-1.5 text-right select-none text-[10.5px] text-faint tabular-nums bg-panel/40 border-r border-border/50">
+                                  <td className="w-10 px-1.5 text-right select-none text-[12px] text-faint tabular-nums bg-panel/40 border-r border-border/50">
                                     {row.right?.newNum ?? ""}
                                   </td>
                                   <td
@@ -509,10 +509,10 @@ export function DiffReviewModal({
                                 line.kind === "del" && "bg-danger/12 text-danger",
                               )}
                             >
-                              <span className="w-10 shrink-0 text-right pr-2 select-none text-[10.5px] text-faint tabular-nums">
+                              <span className="w-10 shrink-0 text-right pr-2 select-none text-[12px] text-faint tabular-nums">
                                 {line.oldNum ?? ""}
                               </span>
-                              <span className="w-10 shrink-0 text-right pr-2 select-none text-[10.5px] text-faint tabular-nums">
+                              <span className="w-10 shrink-0 text-right pr-2 select-none text-[12px] text-faint tabular-nums">
                                 {line.newNum ?? ""}
                               </span>
                               <span className="w-4 shrink-0 select-none opacity-70">

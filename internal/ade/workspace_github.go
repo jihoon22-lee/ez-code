@@ -228,7 +228,7 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		defer cancel()
 		repo, err := workspaceRepository(ctx, ws)
 		if err != nil {
-			http.Error(w, err.Error(), 409)
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		const perPage = 30
@@ -240,13 +240,13 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		}
 		data, err := viewer.read(ctx, path, in.UseGitHubLogin)
 		if err != nil {
-			http.Error(w, err.Error(), 502)
+			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		if in.Number != 0 {
 			var item githubRecord
 			if json.Unmarshal(data, &item) != nil || item.Number != in.Number {
-				http.Error(w, "GitHub 응답을 확인할 수 없습니다.", 502)
+				http.Error(w, "GitHub 응답을 확인할 수 없습니다.", http.StatusBadGateway)
 				return
 			}
 			if kind == "issues" && len(item.PullRequest) > 0 {
@@ -295,7 +295,7 @@ func (s *State) githubRoutes(mux *http.ServeMux, viewer githubViewer) {
 		}
 		var rows []githubRecord
 		if json.Unmarshal(data, &rows) != nil || rows == nil || len(rows) > perPage {
-			http.Error(w, "GitHub 목록을 확인할 수 없습니다.", 502)
+			http.Error(w, "GitHub 목록을 확인할 수 없습니다.", http.StatusBadGateway)
 			return
 		}
 		items := make([]obj, 0, len(rows))

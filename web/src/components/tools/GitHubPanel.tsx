@@ -173,7 +173,7 @@ export function GitHubPanel({
       {!(mobile && showDetail) && (
         <div className="px-2.5 py-2 border-b border-border space-y-2 shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-[11.5px]">
+            <div className="inline-flex rounded-md border border-border bg-bg p-0.5 text-[12px]">
               <button
                 type="button"
                 onClick={() => setKind("pulls")}
@@ -224,7 +224,7 @@ export function GitHubPanel({
               </div>
             </form>
           )}
-          <label className="flex items-center gap-1.5 text-[11px] text-dim cursor-pointer">
+          <label className="flex items-center gap-1.5 text-[12px] text-dim cursor-pointer">
             <input type="checkbox" checked={useLogin} onChange={(e) => setUseLogin(e.target.checked)} className="accent-accent" />
             <span>비공개 저장소 조회 시 호스트 GitHub CLI 로그인 사용</span>
           </label>
@@ -250,7 +250,7 @@ export function GitHubPanel({
                     href={selected.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11.5px] text-accent hover:underline"
+                    className="inline-flex items-center gap-1 text-[12px] text-accent hover:underline"
                   >
                     GitHub <ExternalLink size={11} />
                   </a>
@@ -267,13 +267,13 @@ export function GitHubPanel({
             </div>
 
             <div>
-              <div className="text-[11px] font-mono text-faint">#{selected.number} · {selected.author}</div>
+              <div className="text-[12px] font-mono text-faint">#{selected.number} · {selected.author}</div>
               <h3 className="text-[14px] font-semibold text-text mt-0.5">{selected.title}</h3>
             </div>
 
             {selected.checks && selected.checks.length > 0 && (
               <div className="space-y-1">
-                <div className="text-[11px] font-semibold text-faint">CI 체크</div>
+                <div className="text-[12px] font-semibold text-faint">CI 체크</div>
                 <div className="flex flex-wrap gap-1">
                   {selected.checks.map((ck, i) => (
                     <Badge key={i} className={ck.conclusion === "success" ? "text-success border-success/35" : ck.conclusion === "failure" ? "text-danger border-danger/35" : ""}>
@@ -291,10 +291,10 @@ export function GitHubPanel({
 
             {selected.comments && selected.comments.length > 0 && (
               <div className="space-y-2 pt-2 border-t border-border">
-                <div className="text-[11px] font-semibold text-faint">코멘트 ({selected.comments.length})</div>
+                <div className="text-[12px] font-semibold text-faint">코멘트 ({selected.comments.length})</div>
                 {selected.comments.map((cm, idx) => (
                   <div key={idx} className="rounded-md bg-panel2/40 border border-border p-2.5 text-[12px] space-y-1">
-                    <div className="font-mono text-[11px] text-accent">{cm.author}</div>
+                    <div className="font-mono text-[12px] text-accent">{cm.author}</div>
                     <div className="text-dim whitespace-pre-wrap">{cm.body}</div>
                   </div>
                 ))}
@@ -314,10 +314,10 @@ export function GitHubPanel({
                 className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-panel2 border border-transparent hover:border-border transition-colors cursor-pointer space-y-0.5"
               >
                 <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-text">
-                  <span className="font-mono text-accent text-[11.5px]">#{item.number}</span>
+                  <span className="font-mono text-accent text-[12px]">#{item.number}</span>
                   <span className="truncate flex-1">{item.title}</span>
                 </div>
-                <div className="text-[11px] text-faint">{item.author} · {item.state}</div>
+                <div className="text-[12px] text-faint">{item.author} · {item.state}</div>
               </button>
             ))}
           </div>

@@ -69,7 +69,7 @@ export function RetryIndicator({ retry }: { retry: SessionRetry }) {
       {view.reason && (
         <span
           data-retry-reason
-          className="min-w-0 max-w-full rounded border border-warning/30 bg-warning/12 px-1.5 py-0.5 text-[11px] leading-snug break-words [overflow-wrap:anywhere]"
+          className="min-w-0 max-w-full rounded border border-warning/30 bg-warning/12 px-1.5 py-0.5 text-[12px] leading-snug break-words [overflow-wrap:anywhere]"
         >
           {view.reason}
         </span>

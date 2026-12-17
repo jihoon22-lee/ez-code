@@ -102,7 +102,7 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
         if (node === "separator") return <parts.Separator key={`sep-${idx}`} className="my-1 h-px bg-border" />;
         if (isGroupLabel(node)) {
           return (
-            <parts.Label key={`grp-${idx}`} className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-faint">
+            <parts.Label key={`grp-${idx}`} className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-faint">
               {node.groupLabel}
             </parts.Label>
           );
@@ -114,8 +114,8 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
             return (
               <div key={`sub-${node.label}-${idx}`}>
                 {idx > 0 && nodes[idx - 1] !== "separator" && <parts.Separator className="my-1 h-px bg-border" />}
-                <parts.Label className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-faint">{node.label}</parts.Label>
-                {node.disabled && node.reason && <div className="px-2.5 pb-1 text-[11px] text-dim">{node.reason}</div>}
+                <parts.Label className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-faint">{node.label}</parts.Label>
+                {node.disabled && node.reason && <div className="px-2.5 pb-1 text-[12px] text-dim">{node.reason}</div>}
                 <div className="pl-2">
                   <MenuBody parts={parts} nodes={node.items} />
                 </div>
@@ -133,7 +133,7 @@ function MenuBody({ parts, nodes }: { parts: MenuParts; nodes: MenuNode[] }) {
                 {node.icon && <span className={cn("shrink-0 opacity-80", node.disabled && "opacity-40")}>{node.icon}</span>}
                 <span className="flex-1 min-w-0">
                   <span className={cn("block truncate", node.disabled && "opacity-50")}>{node.label}</span>
-                  {node.disabled && node.reason && <span className="block text-[11px] text-dim whitespace-normal">{node.reason}</span>}
+                  {node.disabled && node.reason && <span className="block text-[12px] text-dim whitespace-normal">{node.reason}</span>}
                 </span>
                 <ChevronRight size={12} className="shrink-0 text-faint" />
               </parts.SubTrigger>
@@ -170,9 +170,9 @@ function EntryRow({ parts, entry }: { parts: MenuParts; entry: MenuEntry }) {
       {entry.icon && <span className={cn("shrink-0", entry.disabled ? "opacity-40" : "opacity-80")}>{entry.icon}</span>}
       <span className="flex-1 min-w-0">
         <span className={cn("block truncate", entry.disabled && "opacity-50")}>{entry.label}</span>
-        {entry.disabled && entry.reason && <span className="block text-[11px] text-dim whitespace-normal">{entry.reason}</span>}
+        {entry.disabled && entry.reason && <span className="block text-[12px] text-dim whitespace-normal">{entry.reason}</span>}
       </span>
-      {hint && <span className={cn("text-[11px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
+      {hint && <span className={cn("text-[12px] font-mono text-faint shrink-0", entry.disabled && "opacity-50")}>{hint}</span>}
       {entry.checked && <Check size={13} className="shrink-0 text-accent" aria-hidden />}
     </Row>
   );
@@ -183,7 +183,7 @@ function Header({ parts, header }: { parts: MenuParts; header: ReactNode }) {
     <>
       <parts.Label
         title={typeof header === "string" ? header : undefined}
-        className="px-2.5 pt-1 pb-1.5 text-[11px] text-dim max-w-[280px] break-words"
+        className="px-2.5 pt-1 pb-1.5 text-[12px] text-dim max-w-[280px] break-words"
       >
         {/* The clamp sits on an inner box: on a padded one the next line peeks out below the second. */}
         <span className="line-clamp-2">{header}</span>

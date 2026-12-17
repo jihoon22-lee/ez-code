@@ -329,6 +329,15 @@ def forget_ended(role, pid):
         pass
 
 
+def tailnet_addresses():
+    """This device's tailnet addresses, or none when Tailscale does not say."""
+    try:
+        return get_json("tailscale", "status", "--json")["Self"].get("TailscaleIPs") or []
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        # The Gateway then reports what it could not bind.
+        return []
+
+
 def occupied(role, cfg):
     """Refuse to start a role whose port or lock another process holds.
 
@@ -346,6 +355,31 @@ def occupied(role, cfg):
                     "so the Gateway was not started. Stop that program, or remove "
                     f"{root}/access.json to choose a new port."
                 ) from error
+        public = cfg.get("Public")
+        for address in tailnet_addresses() if public else ():
+            # The Gateway listens on each tailnet address of this device
+            # (internal/ade/tailnet.go), and ends at once if one is taken.
+            # Only a taken port refuses the start. Tailscale also names
+            # addresses that are not on an interface here (stopped, or no
+            # IPv6); the Gateway binds the interface's addresses and skips
+            # those, so any other failure is left to it.
+            family = socket.AF_INET6 if ":" in address else socket.AF_INET
+            try:
+                probe = socket.socket(family)
+            except OSError:
+                continue
+            with probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    probe.bind((address, public))
+                except OSError as error:
+                    if error.errno != errno.EADDRINUSE:
+                        continue
+                    raise RuntimeError(
+                        f"Tailscale 주소 {address}의 포트 {public}을(를) 다른 프로그램이 사용 중이라 "
+                        "Gateway를 시작하지 않았습니다. 그 프로그램을 멈추거나, "
+                        "scripts/dev access local 후 scripts/dev access tailscale로 새 포트를 고르세요."
+                    ) from error
         return
     with (root / "daemon.lock").open("a") as lock:
         try:
@@ -463,6 +497,17 @@ def ended_on_request(role):
         return False
 
 
+class Note(str):
+    """What the supervisor tells about a role or about a round: the English
+    sentence a person reads in supervisor.json, and a stable code next to it
+    (`code`) that a screen can show in its own language."""
+
+    def __new__(cls, code, text):
+        note = super().__new__(cls, text)
+        note.code = code
+        return note
+
+
 class Watch:
     """Keeps the roles the operator started running, and nothing else."""
 
@@ -511,19 +556,19 @@ class Watch:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 # Another command is at work and owns the processes for now.
-                return "another command is running"
+                return Note("another-command", "another command is running")
             # A switch that was killed leaves its journal and no lock. What is
             # running then is for `release recover` to decide.
             if release.pending(root):
-                return "a release switch is waiting for scripts/dev release recover"
+                return Note("release-switch-pending", "a release switch is waiting for scripts/dev release recover")
             if (root / "release-install.json").exists():
-                return "an installation is waiting to be completed"
+                return Note("installation-pending", "an installation is waiting to be completed")
             try:
                 intent = read(INTENT)
             except (FileNotFoundError, ValueError):
                 intent = None
             if not isinstance(intent, dict):
-                return "no start or stop has been recorded yet"
+                return Note("no-intent", "no start or stop has been recorded yet")
             if intent.get("at") != self.seen:
                 # The operator acted: whatever was given up on is theirs again.
                 self.seen = intent.get("at")
@@ -536,16 +581,20 @@ class Watch:
 
     def tend(self, role, wanted):
         if wanted != "running":
-            return "stopped by the operator" if wanted == "stopped" else "not started by the operator"
+            return (
+                Note("stopped-by-operator", "stopped by the operator")
+                if wanted == "stopped"
+                else Note("not-started-by-operator", "not started by the operator")
+            )
         pid = owned(role)
         if pid and role == "daemon":
             return self.tend_daemon(pid)
         if pid:
-            return "running"
+            return Note("running", "running")
         if ended_on_request(role):
-            return "ended because it was told to and is left stopped. Run scripts/dev start."
+            return Note("ended-on-request", "ended because it was told to and is left stopped. Run scripts/dev start.")
         if role == "gateway" and not owned("daemon"):
-            return "waiting for the Daemon"
+            return Note("waiting-for-daemon", "waiting for the Daemon")
         now = self.clock()
         return self.held(role, now) or self.restart(role, now, "is not running")
 
@@ -554,19 +603,20 @@ class Watch:
         recent = [at for at in self.attempts[role] if now - at < RESTART_WINDOW]
         self.attempts[role] = recent
         if len(recent) >= RESTART_LIMIT:
-            return (
+            return Note(
+                "restart-limit",
                 f"ended {len(recent)} times in {RESTART_WINDOW // 60} minutes and is left stopped. "
-                f"See {root}/{role}.log, then run scripts/dev start."
+                f"See {root}/{role}.log, then run scripts/dev start.",
             )
         if now < self.retry_at[role]:
-            return "ended; waiting before the next start"
+            return Note("retry-wait", "ended; waiting before the next start")
         try:
             if not supervised_release():
-                return "the selected release does not record run intent; not supervised"
+                return Note("not-supervised", "the selected release does not record run intent; not supervised")
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             # A release directory that was removed, or an executable that does
             # not answer: said here, and looked at again next time.
-            return f"the selected release could not be read: {error}"
+            return Note("release-unreadable", f"the selected release could not be read: {error}")
         return None
 
     def restart(self, role, now, why):
@@ -579,8 +629,8 @@ class Watch:
             start(role, access())
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             print(f"{role} did not start: {error}", flush=True)
-            return f"did not start: {error}"
-        return "restarted"
+            return Note("start-failed", f"did not start: {error}")
+        return Note("restarted", "restarted")
 
     def tend_daemon(self, pid):
         """A running Daemon: ended and started again once it has said at
@@ -589,21 +639,21 @@ class Watch:
         stopped = stopped_work(pid)
         if not stopped:
             self.stalls = (None, 0)
-            return "running"
+            return Note("running", "running")
         looks = self.stalls[1] + 1 if self.stalls[0] == pid else 1
         self.stalls = (pid, looks)
         what = ", ".join(stopped)
         if looks < STALL_LOOKS:
-            return f"running; its work stopped: {what} (look {looks} of {STALL_LOOKS})"
+            return Note("work-stopped", f"running; its work stopped: {what} (look {looks} of {STALL_LOOKS})")
         now = self.clock()
         held = self.held("daemon", now)
         if held:
-            return f"running; its work stopped: {what}, but it is left running: {held}"
+            return Note("work-stopped-held", f"running; its work stopped: {what}, but it is left running: {held}")
         print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} daemon (pid {pid}) answers, but its work stopped: {what}; ending it", flush=True)
         end_stuck(pid)
         self.stalls = (None, 0)
         started = self.restart("daemon", now, "was ended because its work stopped")
-        return f"{started}: its work had stopped ({what})"
+        return Note("restarted-work-stopped" if started.code == "restarted" else started.code, f"{started}: its work had stopped ({what})")
 
 
 def healthy():
@@ -765,10 +815,12 @@ def supervise(interval=5.0, rounds=None):
         except Exception as error:  # noqa: BLE001 - said in the report, looked at again next round
             # Ending here would only have systemd start the supervisor again
             # every few seconds with the reason in no file.
-            idle = f"could not look: {type(error).__name__}: {error}"
+            idle = Note("could-not-look", f"could not look: {type(error).__name__}: {error}")
         status = dict(pid=os.getpid(), start=me[0] if me else "", updated=time.time(), roles=dict(watch.notes))
+        status["roleCodes"] = {role: note.code for role, note in watch.notes.items() if hasattr(note, "code")}
         if idle:
             status["standingBy"] = idle
+            status["standingByCode"] = idle.code
         elif str(watch.notes.get("daemon")).startswith(("running", "restarted")):
             status["daemonAnswers"] = healthy()
         if following:
@@ -1720,7 +1772,7 @@ def recent_events(sources):
     roles = []
     for role in ("daemon", "gateway"):
         found = role_events(role, sources, notes)
-        roles.append(list(zip(found, event_times(found))))
+        roles.append(list(zip(found, event_times(found), strict=True)))
     daemon, gateway = roles
     merged = []
     while len(merged) < EVENT_LIMIT and (daemon or gateway):
@@ -2267,6 +2319,9 @@ def main():
         intend(gateway=True)
         stop("gateway")
     else:
+        if not owned("gateway"):
+            # A taken Gateway port refuses the start before the Daemon runs.
+            occupied("gateway", cfg)
         intend(daemon=True, gateway=True)
         start("daemon", cfg)
     start("gateway", cfg)

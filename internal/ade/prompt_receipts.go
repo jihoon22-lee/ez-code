@@ -186,7 +186,7 @@ func (s *State) promptReceiptRoute(lookup func(http.ResponseWriter, *http.Reques
 		}
 		binding, err := promptBinding(p, row.Native)
 		if err != nil {
-			http.Error(w, "작업 경로를 확인할 수 없습니다.", 409)
+			http.Error(w, "작업 경로를 확인할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		rec, err := findPromptReceipt(r.Context(), s.registry.db, id, binding)
@@ -195,14 +195,14 @@ func (s *State) promptReceiptRoute(lookup func(http.ResponseWriter, *http.Reques
 			return
 		}
 		if errors.Is(err, errPromptConflict) || errors.Is(err, errSteerIdle) {
-			http.Error(w, err.Error(), 409)
+			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
 		if err == nil {
 			err = rec.observe(r.Context(), s.registry.db, p, row.Native)
 		}
 		if err != nil {
-			http.Error(w, "전송 상태를 읽을 수 없습니다.", 503)
+			http.Error(w, "전송 상태를 읽을 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
 		writeJSON(w, s.described(rec))
@@ -225,11 +225,11 @@ func (s *State) abandonPromptReceiptRoute(lookup func(http.ResponseWriter, *http
 		}
 		rec, err := s.abandonPromptReceipt(r.Context(), p, row, id)
 		if errors.Is(err, errPromptConflict) || errors.Is(err, errHandoffScope) {
-			http.Error(w, "전송 ID 또는 작업 경로를 확인할 수 없습니다.", 409)
+			http.Error(w, "전송 ID 또는 작업 경로를 확인할 수 없습니다.", http.StatusConflict)
 			return
 		}
 		if err != nil {
-			http.Error(w, "전송 상태를 저장할 수 없습니다.", 503)
+			http.Error(w, "전송 상태를 저장할 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
 		writeJSON(w, s.described(rec))

@@ -2,9 +2,7 @@ import { BellRing, Check, Pencil, Send, Trash2, X } from "lucide-react";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { MAX_DEVICE_LABEL, PUSH_EVENTS, pushServiceHost, type PushDevice, type PushEventKind } from "../../lib/push";
 import { pushController, type PushBusy, type PushController, type PushSnapshot } from "../../lib/push-controller";
-import { hasPush } from "../../lib/push-features";
 import { cn } from "../../lib/utils";
-import { useAppStore } from "../../store/app-store";
 import { Badge, Button, IconButton, Input } from "../../ui/primitives";
 import { When } from "../diagnostics/parts";
 
@@ -26,16 +24,11 @@ const PROGRESS: Record<Exclude<PushBusy, "">, string> = {
 };
 
 /**
- * Settings › 푸시 알림, on a Daemon with Web Push (`push-v1`). Opening it only
- * reads; nothing is registered until the switch is turned on.
+ * Settings › 푸시 알림 (Web Push, `push-v1`, which the Gateway requires of its
+ * Daemon). Opening it only reads; nothing is registered until the switch is
+ * turned on.
  */
 export function PushSection({ controller = pushController }: { controller?: PushController }) {
-  const supported = useAppStore((s) => hasPush(s.features));
-  if (!supported) return null;
-  return <PushSettings controller={controller} />;
-}
-
-function PushSettings({ controller }: { controller: PushController }) {
   // The server snapshot is the current one too: a static render (the tests) shows what the controller holds.
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useEffect(() => {
@@ -84,7 +77,7 @@ function PushBody({ snap, controller }: { snap: PushSnapshot; controller: PushCo
           <span id={switchLabel} className="text-[13px] font-medium text-text">
             {PUSH_SWITCH_LABEL}
           </span>
-          <span className="text-[11.5px] text-dim mt-0.5">{PUSH_DESCRIPTION}</span>
+          <span className="text-[12px] text-dim mt-0.5">{PUSH_DESCRIPTION}</span>
         </span>
         <button
           type="button"
@@ -125,10 +118,10 @@ function PushBody({ snap, controller }: { snap: PushSnapshot; controller: PushCo
       <div className="space-y-1.5 pt-2 border-t border-border/70">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[12px] font-medium text-dim">등록된 기기</span>
-          <span className="text-[11px] text-faint tabular-nums">{devices.length}대</span>
+          <span className="text-[12px] text-faint tabular-nums">{devices.length}대</span>
         </div>
         {devices.length === 0 ? (
-          <p className="text-[11.5px] text-faint">푸시 알림을 켠 기기가 없습니다.</p>
+          <p className="text-[12px] text-faint">푸시 알림을 켠 기기가 없습니다.</p>
         ) : (
           <ul aria-label="등록된 기기" className="rounded-lg border border-border divide-y divide-border bg-panel">
             {devices.map((device) => (
@@ -206,7 +199,7 @@ function DeviceRow({
               {current && <Badge className="text-accent border-accent/40 bg-accent/10">이 기기</Badge>}
             </div>
           )}
-          <div className="mt-0.5 text-[11px] text-faint truncate" title={device.origin}>
+          <div className="mt-0.5 text-[12px] text-faint truncate" title={device.origin}>
             {pushServiceHost(device.origin)}
           </div>
         </div>
@@ -244,7 +237,7 @@ function DeviceRow({
       </div>
 
       <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-        <dl className="min-w-0 space-y-0.5 text-[11.5px]">
+        <dl className="min-w-0 space-y-0.5 text-[12px]">
           <div className="flex gap-1.5">
             <dt className="shrink-0 text-faint">마지막 성공</dt>
             <dd className="text-dim">{device.lastSuccess > 0 ? <When at={device.lastSuccess} now={now} /> : "없음"}</dd>
@@ -300,7 +293,7 @@ function ContactField({ contact, busy, controller }: { contact: string; busy: bo
           저장
         </Button>
       </form>
-      <p className="text-[11px] leading-relaxed text-faint">{CONTACT_HELP}</p>
+      <p className="text-[12px] leading-relaxed text-faint">{CONTACT_HELP}</p>
     </div>
   );
 }

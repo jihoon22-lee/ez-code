@@ -3,10 +3,8 @@ import { useAppStore } from "../store/app-store";
 import { useToasts } from "../store/toast-store";
 import {
   askCompaction,
-  BACKGROUND_FEATURE,
   backgroundOffered,
   cancelCompaction,
-  COMPACT_FEATURE,
   compactionBlock,
   compactionMenuState,
   compactSession,
@@ -53,8 +51,8 @@ function stubFetch(respond: (call: Call) => Response | Promise<Response>) {
 const text = (status: number, body: string) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-function seed(row: Session = session(), p: Provider = provider(), features = [COMPACT_FEATURE, BACKGROUND_FEATURE]) {
-  useAppStore.setState({ generation: "gen-7", features, providers: [p], sessions: [row], sessionsByKey: { [row.key]: row } });
+function seed(row: Session = session(), p: Provider = provider()) {
+  useAppStore.setState({ generation: "gen-7", providers: [p], sessions: [row], sessionsByKey: { [row.key]: row } });
 }
 
 beforeEach(() => {
@@ -99,11 +97,6 @@ describe("compactionBlock", () => {
 });
 
 describe("compactionMenuState", () => {
-  it("offers no entry without the Daemon's route", () => {
-    seed(session(), provider(), [BACKGROUND_FEATURE]);
-    expect(compactionMenuState("pv~s1")).toEqual({ offered: false });
-  });
-
   it("offers it for a known session, with the reason it is disabled", () => {
     expect(compactionMenuState("pv~s1")).toEqual({ offered: true, reason: undefined });
     seed(session({ status: "running" }));
@@ -113,15 +106,13 @@ describe("compactionMenuState", () => {
 });
 
 describe("backgroundOffered", () => {
-  const features = [BACKGROUND_FEATURE];
-  it("needs the route, the capability and a running session", () => {
-    expect(backgroundOffered(features, provider(), session({ status: "running" }))).toBe(true);
-    expect(backgroundOffered(features, provider(), session({ status: "busy" }))).toBe(true);
-    expect(backgroundOffered([], provider(), session({ status: "running" })), "an older Daemon").toBe(false);
-    expect(backgroundOffered(features, provider({ backgroundTools: false }), session({ status: "running" }))).toBe(false);
-    expect(backgroundOffered(features, provider({}), session({ status: "running" }))).toBe(false);
-    expect(backgroundOffered(features, undefined, session({ status: "running" }))).toBe(false);
-    expect(backgroundOffered(features, provider(), session({ status: "idle" }))).toBe(false);
+  it("needs the capability and a running session", () => {
+    expect(backgroundOffered(provider(), session({ status: "running" }))).toBe(true);
+    expect(backgroundOffered(provider(), session({ status: "busy" }))).toBe(true);
+    expect(backgroundOffered(provider({ backgroundTools: false }), session({ status: "running" }))).toBe(false);
+    expect(backgroundOffered(provider({}), session({ status: "running" }))).toBe(false);
+    expect(backgroundOffered(undefined, session({ status: "running" }))).toBe(false);
+    expect(backgroundOffered(provider(), session({ status: "idle" }))).toBe(false);
   });
 });
 

@@ -216,7 +216,7 @@ func (s *State) attentionRoutes(mux *http.ServeMux, ctx context.Context) {
 		entry := s.inbox[key]
 		if !registered || entry == nil || p.epoch != inputBody.Epoch || entry.Epoch != p.epoch || entry.Workspace != ws.ID || entry.Version != inputBody.Version || entry.Status != "pending" || s.deliveries[key] != "" {
 			s.mu.Unlock()
-			http.Error(w, "요청이 만료되었거나 다른 창에서 처리 중입니다. 요청함을 확인하세요.", 409)
+			http.Error(w, "요청이 만료되었거나 다른 창에서 처리 중입니다. 요청함을 확인하세요.", http.StatusConflict)
 			return
 		}
 		original := entry.AttentionRequest

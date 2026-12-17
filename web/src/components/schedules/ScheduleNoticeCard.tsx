@@ -33,7 +33,7 @@ export function ScheduleNoticeCard({ item, projects, onEdit }: { item: ScheduleN
             <span className="min-w-0 truncate text-[13px] font-semibold text-text" title={item.name}>
               {item.name}
             </span>
-            {!item.enabled && <span className="text-[11.5px] text-faint">꺼짐</span>}
+            {!item.enabled && <span className="text-[12px] text-faint">꺼짐</span>}
           </div>
           <p className="mt-1 text-[12.5px] text-text break-words">{item.notice.message}</p>
           {place && (
