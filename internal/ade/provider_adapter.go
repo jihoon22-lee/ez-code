@@ -507,6 +507,10 @@ func (g *gatedSubprocess) stop() {
 	<-g.exited
 }
 
+func registerAdapterRoute(mux *http.ServeMux, method, path string, h http.HandlerFunc) {
+	mux.Handle(method+" "+path, h)
+}
+
 func writeWrappedJSON(w http.ResponseWriter, data any) {
 	writeJSON(w, obj{"data": data})
 }

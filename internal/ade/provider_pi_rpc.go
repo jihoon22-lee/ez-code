@@ -886,22 +886,22 @@ func (a *piRPCAdapter) buildRoutes() {
 	mux := http.NewServeMux()
 	a.mux = mux
 
-	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, _ *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/info", func(w http.ResponseWriter, _ *http.Request) {
 		writeWrappedJSON(w, obj{"version": a.version, "protocol": protocolPiRPC})
 	})
-	mux.HandleFunc("GET /api/model", func(w http.ResponseWriter, _ *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/model", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
 		models := slices.Clone(a.models)
 		a.mu.Unlock()
 		writeWrappedJSON(w, models)
 	})
-	mux.HandleFunc("GET /api/agent", func(w http.ResponseWriter, _ *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/agent", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
 		agents := slices.Clone(a.agents)
 		a.mu.Unlock()
 		writeWrappedJSON(w, agents)
 	})
-	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, _ *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/config", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
 		def := a.defaultModel
 		a.mu.Unlock()
@@ -911,14 +911,14 @@ func (a *piRPCAdapter) buildRoutes() {
 		}
 		writeWrappedJSON(w, out)
 	})
-	mux.HandleFunc("GET /api/command", func(w http.ResponseWriter, _ *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/command", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
 		cmds := slices.Clone(a.commands)
 		a.mu.Unlock()
 		writeWrappedJSON(w, nonNilSlice(cmds))
 	})
 
-	mux.HandleFunc("GET /api/session/active", func(w http.ResponseWriter, _ *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/session/active", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.Lock()
 		active := obj{}
 		for id, s := range a.sessions {
@@ -930,7 +930,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, active)
 	})
 
-	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/session", func(w http.ResponseWriter, r *http.Request) {
 		dir := r.URL.Query().Get("directory")
 		if dir == "" {
 			dir = r.URL.Query().Get("location[directory]")
@@ -988,7 +988,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, list)
 	})
 
-	mux.HandleFunc("POST /api/session", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session", func(w http.ResponseWriter, r *http.Request) {
 		var body obj
 		if err := decodeBodyJSON(r, &body); err != nil {
 			http.Error(w, "invalid json", http.StatusBadRequest)
@@ -1041,7 +1041,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, out)
 	})
 
-	mux.HandleFunc("GET /api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1051,7 +1051,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, a.sessionObj(s))
 	})
 
-	mux.HandleFunc("PATCH /api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "PATCH", "/api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1091,7 +1091,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, out)
 	})
 
-	mux.HandleFunc("DELETE /api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "DELETE", "/api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		a.attn.cancelSession(sid)
 		a.mu.Lock()
@@ -1117,7 +1117,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.HandleFunc("POST /api/session/{id}/model", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/model", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1156,7 +1156,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.HandleFunc("POST /api/session/{id}/agent", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/agent", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1190,14 +1190,14 @@ func (a *piRPCAdapter) buildRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.HandleFunc("POST /api/session/{id}/prompt", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/prompt", func(w http.ResponseWriter, r *http.Request) {
 		a.handlePromptRequest(w, r, false)
 	})
-	mux.HandleFunc("POST /api/session/{id}/command", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/command", func(w http.ResponseWriter, r *http.Request) {
 		a.handlePromptRequest(w, r, true)
 	})
 
-	mux.HandleFunc("POST /api/session/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		a.attn.cancelSession(sid)
 		a.mu.Lock()
@@ -1209,7 +1209,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.HandleFunc("POST /api/session/{id}/compact", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/compact", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1229,7 +1229,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, obj{"status": "started"})
 	})
 
-	mux.HandleFunc("POST /api/session/{id}/fork", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/fork", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1280,7 +1280,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, out)
 	})
 
-	mux.HandleFunc("GET /api/session/{id}/message", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/message", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		s := a.getOrLoadSessionState(sid)
 		if s == nil {
@@ -1299,7 +1299,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, msgs)
 	})
 
-	mux.HandleFunc("GET /api/session/{id}/message/{msgID}", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/message/{msgID}", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		mid := r.PathValue("msgID")
 		s := a.getOrLoadSessionState(sid)
@@ -1316,7 +1316,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		http.NotFound(w, r)
 	})
 
-	mux.HandleFunc("GET /api/session/{id}/context", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/context", func(w http.ResponseWriter, r *http.Request) {
 		sid := r.PathValue("id")
 		a.mu.Lock()
 		s := a.sessions[sid]
@@ -1328,15 +1328,15 @@ func (a *piRPCAdapter) buildRoutes() {
 		writeWrappedJSON(w, obj{"used": used, "limit": size})
 	})
 
-	mux.HandleFunc("GET /api/session/{id}/inbox", func(w http.ResponseWriter, _ *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/session/{id}/inbox", func(w http.ResponseWriter, _ *http.Request) {
 		writeWrappedJSON(w, []any{})
 	})
 
 	// Attention endpoints (confirm -> permission; select/input/editor -> form)
-	mux.HandleFunc("GET /api/permission/request", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/permission/request", func(w http.ResponseWriter, r *http.Request) {
 		writeWrappedJSON(w, a.attn.list("permission", r.URL.Query().Get("location[directory]")))
 	})
-	mux.HandleFunc("POST /api/session/{id}/permission/{aid}/reply", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/permission/{aid}/reply", func(w http.ResponseWriter, r *http.Request) {
 		var body obj
 		_ = decodeBodyJSON(r, &body)
 		if !a.attn.reply(r.PathValue("id"), r.PathValue("aid"), "permission", pendingAttentionAnswer{Action: str(body["decision"])}) {
@@ -1345,10 +1345,10 @@ func (a *piRPCAdapter) buildRoutes() {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /api/form", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "GET", "/api/form", func(w http.ResponseWriter, r *http.Request) {
 		writeWrappedJSON(w, a.attn.list("form", r.URL.Query().Get("location[directory]")))
 	})
-	mux.HandleFunc("POST /api/session/{id}/form/{aid}/reply", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "POST", "/api/session/{id}/form/{aid}/reply", func(w http.ResponseWriter, r *http.Request) {
 		var body obj
 		_ = decodeBodyJSON(r, &body)
 		if !a.attn.reply(r.PathValue("id"), r.PathValue("aid"), "form", pendingAttentionAnswer{Action: "submit", Answers: object(body["answer"])}) {
@@ -1357,7 +1357,7 @@ func (a *piRPCAdapter) buildRoutes() {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("DELETE /api/session/{id}/form/{aid}", func(w http.ResponseWriter, r *http.Request) {
+	registerAdapterRoute(mux, "DELETE", "/api/session/{id}/form/{aid}", func(w http.ResponseWriter, r *http.Request) {
 		if !a.attn.reply(r.PathValue("id"), r.PathValue("aid"), "form", pendingAttentionAnswer{Action: "reject"}) {
 			http.NotFound(w, r)
 			return
@@ -1366,12 +1366,12 @@ func (a *piRPCAdapter) buildRoutes() {
 	})
 
 	empty := func(w http.ResponseWriter, _ *http.Request) { writeWrappedJSON(w, []any{}) }
-	mux.HandleFunc("GET /api/permission/saved", empty)
-	mux.HandleFunc("GET /api/experimental/job", empty)
-	mux.HandleFunc("GET /api/shell", empty)
-	mux.HandleFunc("GET /api/project", empty)
-	mux.HandleFunc("GET /api/skill", empty)
-	mux.HandleFunc("GET /api/mcp", empty)
+	registerAdapterRoute(mux, "GET", "/api/permission/saved", empty)
+	registerAdapterRoute(mux, "GET", "/api/experimental/job", empty)
+	registerAdapterRoute(mux, "GET", "/api/shell", empty)
+	registerAdapterRoute(mux, "GET", "/api/project", empty)
+	registerAdapterRoute(mux, "GET", "/api/skill", empty)
+	registerAdapterRoute(mux, "GET", "/api/mcp", empty)
 }
 
 func (a *piRPCAdapter) handlePromptRequest(w http.ResponseWriter, r *http.Request, isCommand bool) {
