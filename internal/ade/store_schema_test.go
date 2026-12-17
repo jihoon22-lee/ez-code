@@ -175,7 +175,7 @@ func storeSchemaLosses(earlier, later storeSchema) []string {
 // The published releases a Daemon may be rolled back to on a registry this
 // tree opened. Each record was read from a database the published Daemon of
 // that release created in a throwaway root (see TestRecordStoreSchema).
-var previousStoreReleases = []string{"0.8.1", "0.9.0"}
+var previousStoreReleases = []string{"0.8.1", "0.9.0", "0.9.1"}
 
 func previousStoreSchema(t *testing.T, release string) storeSchema {
 	t.Helper()
