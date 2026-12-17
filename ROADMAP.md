@@ -1289,3 +1289,26 @@ v0.9.1을 게시한 뒤 main에 들어간 것이다. v0.9.1에는 없다.
 - **결정: 병렬 도구 실행 시간은 구간 합집합으로 계산한다.** 같은 스텝 안에서 동시에 실행된 도구 시간을 중복 차감하지 않는다.
 - **한계:** 과거·CLI 실행·`liveGap` 중 시작된 응답은 첫 토큰 도착 시각이 없으므로 TTFT/TTFA를 `N/A`로 두고 모델 시간 기준 추정 `tok/s`만 표시한다. 스트리밍 중 표시되는 `~tok/s`는 문자 수 기반 근사치이며 응답 완료 시 Native가 보고한 실제 토큰 수로 교체된다.
 - **한계:** 로컬 `test-stack usage`는 `EZ_SKIP_WEBKIT=1`로 실행했으며 WebKit 및 전체 릴리스 왕복 검사는 PR CI에서 확인한다.
+
+### Phase 2 · HMAC-SHA256 서명 쿠키와 사내 HTTPS·리버스 프록시 접속
+
+#### 변경
+
+- **HMAC-SHA256 서명 쿠키와 키 회전 (`internal/ade/signed_cookie.go`, `browser_sessions.go`).**
+  - 외부 의존성 없이 Go 표준 라이브러리만으로 Gateway 세션 쿠키(`ez_session`)를 `v1.<base64url-payload>.<hmac-sha256>` 형식으로 서명한다. 서명 키는 `Root()/gateway-signing-keys.json`(권한 `0600`)에 저장하고 회전 시 이전 키 최대 4개를 유지한다.
+  - 변조되거나 만료된 `v1.` 쿠키는 SQLite 조회 전에 즉시 401로 차단하고, 유효한 서명 쿠키는 기존 `browser_sessions` 테이블과 대조해 브라우저별 원격 해제·즉시 SSE/WS 차단 기능을 유지한다.
+  - 서명 쿠키 길이를 256바이트 미만(약 150바이트)으로 유지하고 `browser_sessions` 스키마를 바꾸지 않아 v0.9.1 불투명 쿠키와의 하위 호환 및 롤백 호환을 모두 지킨다.
+- **사내 리버스 프록시·직접 TLS 접속 (`internal/ade/gateway.go`).**
+  - `access.json`에 선택 설정 `externalURL`·`trustProxy`·`listen`·`tlsCertFile`·`tlsKeyFile`·`cookieSameSite`를 추가했다.
+  - Tailscale 없이 사내 HTTPS 리버스 프록시(사내 SSO 게이트웨이/Nginx/Caddy)나 직접 TLS 리스너로 접속할 때 `Host`·`Origin` 검증과 `X-Forwarded-Proto: https` 기반 쿠키 `Secure` 플래그를 자동 적용하고, 기존 일회용 페어링 흐름을 그대로 사용한다.
+
+#### 검증
+
+- **Go.** `gofmt -l internal cmd`, `staticcheck -tags sqlite_fts5 ./...`, `go vet`(`sqlite_fts5`, 태그 없음, `sqlite_fts5 lockcheck`), `go test -race -tags sqlite_fts5 ./internal/ade -run "TestCookieSigner|TestParseExternalURL|TestGatewaySignedCookie|TestBrowser|TestStore|TestANew|TestOnlyTheStore"` 통과.
+- **서명 쿠키·리버스 프록시 시험 (`internal/ade/signed_cookie_test.go`).** `0600` 키 파일 권한, 서명·검증·변조·만료·키 회전(최대 4개 유지 후 퇴출)·256바이트 미만 롤백 호환, `externalURL` 검증, 사내 리버스 프록시 경유 페어링 시 `v1.` 서명 쿠키 및 `Secure`/`SameSite` 발급, 원격 해제 시 활성 스트림 즉시 종료, v0.9.1 불투명 쿠키 하위 호환을 검증했다.
+
+#### 결정과 한계
+
+- **결정: LDAP Bind는 ez-code에 포함하지 않는다.** ez-code Daemon은 OS 사용자 1명 권한으로 실행되는 개인 인스턴스이므로 다중 사용자 권한 관리용 LDAP은 아키텍처와 맞지 않는다. 사내 SSO가 필요한 경우 앞단 리버스 프록시(`externalURL` + `trustProxy`)에서 사내 인증을 처리하고 ez-code는 `127.0.0.1`에서 서명 쿠키와 페어링만 담당하는 편이 더 안전하고 단순하다.
+- **결정: 서명 쿠키와 SQLite 세션을 함께 쓰는 하이브리드 검증을 채택했다.** 순수 무상태 쿠키는 분실 브라우저 즉시 차단과 SSE 스트림 종료가 불가능하므로, HMAC 서명으로 DB 조회 전 1차 무결성 검증을 하고 SQLite로 원격 해제를 유지한다.
+- **한계:** 사내 리버스 프록시·TLS 리스너의 실제 사내망 연동은 운영 환경 설정에 따라 별도 확인이 필요하며, 자동화 검증은 단위·핸들러 시험과 CI 전체 릴리스 왕복 검사로 수행한다.

@@ -47,12 +47,15 @@ type cachedBrowserSession struct {
 }
 
 type browserSessions struct {
-	db          *sql.DB
-	root        string
-	mu          sync.Mutex
-	live        map[string]map[*http.Request]context.CancelFunc
-	cache       map[string]cachedBrowserSession
-	pairAttempt map[string][]time.Time
+	db             *sql.DB
+	root           string
+	signer         *cookieSigner
+	trustProxy     bool
+	cookieSameSite http.SameSite
+	mu             sync.Mutex
+	live           map[string]map[*http.Request]context.CancelFunc
+	cache          map[string]cachedBrowserSession
+	pairAttempt    map[string][]time.Time
 	// Wrong guesses against the issued code, identified by its digest and
 	// modification time so that a newly issued code starts from zero.
 	pairCode     string
@@ -145,7 +148,19 @@ func openBrowserSessions(root string) (*browserSessions, error) {
 		db.Close()
 		return nil, err
 	}
-	b := &browserSessions{db: db, root: root, live: make(map[string]map[*http.Request]context.CancelFunc), cache: make(map[string]cachedBrowserSession)}
+	signer, err := openCookieSigner(root)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	b := &browserSessions{
+		db:             db,
+		root:           root,
+		signer:         signer,
+		cookieSameSite: http.SameSiteStrictMode,
+		live:           make(map[string]map[*http.Request]context.CancelFunc),
+		cache:          make(map[string]cachedBrowserSession),
+	}
 	err = applyGatewaySchema(db)
 	if err == nil {
 		err = b.importSharedCookie()
@@ -158,6 +173,40 @@ func openBrowserSessions(root string) (*browserSessions, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+func (b *browserSessions) configureCookies(trustProxy bool, sameSite string) {
+	b.trustProxy = trustProxy
+	if strings.EqualFold(strings.TrimSpace(sameSite), "lax") {
+		b.cookieSameSite = http.SameSiteLaxMode
+	} else {
+		b.cookieSameSite = http.SameSiteStrictMode
+	}
+}
+
+func (b *browserSessions) isSecureRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if b.trustProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		return true
+	}
+	return false
+}
+
+func (b *browserSessions) clientAddr(r *http.Request) string {
+	if b.trustProxy {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			if first, _, ok := strings.Cut(xff, ","); ok {
+				if trimmed := strings.TrimSpace(first); trimmed != "" {
+					return trimmed
+				}
+			} else {
+				return xff
+			}
+		}
+	}
+	return r.RemoteAddr
 }
 
 func (b *browserSessions) importSharedCookie() error {
@@ -241,8 +290,9 @@ func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
 	// The code is compared before anything is refused for the number of
 	// attempts, so only a request that was wrong anyway is answered 429.
 	if !usable || !equal(strings.TrimSpace(in.Code), strings.TrimSpace(string(code))) {
-		limited := b.pairLimited(r.RemoteAddr, now)
-		b.recordPairFailure(r.RemoteAddr, now)
+		client := b.clientAddr(r)
+		limited := b.pairLimited(client, now)
+		b.recordPairFailure(client, now)
 		switch {
 		case !usable:
 			// Waiting does not help here; only a new code does.
@@ -261,41 +311,80 @@ func (b *browserSessions) pair(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "새 코드를 발급해 다시 시도하세요.", http.StatusConflict)
 		return
 	}
-	secret := token()
+	id := token()[:24]
+	expiresAt := now.Add(browserLifetime)
+	cookieValue, err := b.signer.Sign(signedCookieClaims{
+		SID: id,
+		IAT: now.Unix(),
+		EXP: expiresAt.Unix(),
+	})
+	if err != nil {
+		http.Error(w, "페어링을 저장할 수 없습니다. 새 코드를 발급하세요.", http.StatusServiceUnavailable)
+		return
+	}
 	_, err = b.db.ExecContext(r.Context(), "DELETE FROM browser_sessions WHERE expires<=?", now.Unix())
 	if err == nil {
 		_, err = b.db.ExecContext(r.Context(), `INSERT INTO browser_sessions(id,digest,name,created,expires,legacy) VALUES(?,?,?,?,?,0)`,
-			token()[:24], browserDigest(secret), browserName(in.Name, r.UserAgent()), now.Unix(), now.Add(browserLifetime).Unix())
+			id, browserDigest(cookieValue), browserName(in.Name, r.UserAgent()), now.Unix(), expiresAt.Unix())
 	}
 	if err != nil {
 		http.Error(w, "페어링을 저장할 수 없습니다. 새 코드를 발급하세요.", http.StatusServiceUnavailable)
 		return
 	}
-	setBrowserCookie(w, secret, int(browserLifetime.Seconds()))
+	b.setCookie(w, r, cookieValue, int(browserLifetime.Seconds()))
 	w.WriteHeader(204)
 }
 
-func setBrowserCookie(w http.ResponseWriter, secret string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: "ez_session", Value: secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: age})
+func (b *browserSessions) setCookie(w http.ResponseWriter, r *http.Request, value string, age int) {
+	sameSite := b.cookieSameSite
+	if sameSite == 0 {
+		sameSite = http.SameSiteStrictMode
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "ez_session",
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   b.isSecureRequest(r),
+		SameSite: sameSite,
+		MaxAge:   age,
+	})
 }
 
 func (b *browserSessions) authorize(w http.ResponseWriter, r *http.Request) (string, *http.Request, func(), bool) {
 	cookie, err := r.Cookie("ez_session")
-	if err != nil || len(cookie.Value) > 256 {
+	if err != nil || len(cookie.Value) > 512 {
+		http.Error(w, "로그인이 필요합니다.", http.StatusUnauthorized)
+		return "", nil, nil, false
+	}
+	nowTime := time.Now()
+	now := nowTime.Unix()
+	var signedSID string
+	if isSignedCookieFormat(cookie.Value) {
+		claims, ok := b.signer.Verify(cookie.Value, nowTime)
+		if !ok {
+			http.Error(w, "로그인이 필요합니다.", http.StatusUnauthorized)
+			return "", nil, nil, false
+		}
+		signedSID = claims.SID
+	} else if len(cookie.Value) > 256 {
 		http.Error(w, "로그인이 필요합니다.", http.StatusUnauthorized)
 		return "", nil, nil, false
 	}
 	digest := browserDigest(cookie.Value)
-	now := time.Now().Unix()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var id string
 	var expires int64
-	if cached, ok := b.cache[digest]; ok && cached.expires > now {
+	if cached, ok := b.cache[digest]; ok && cached.expires > now && (signedSID == "" || cached.id == signedSID) {
 		id, expires = cached.id, cached.expires
 	} else {
 		delete(b.cache, digest)
-		err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", digest, now).Scan(&id, &expires)
+		if signedSID != "" {
+			err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE id=? AND digest=? AND expires>?", signedSID, digest, now).Scan(&id, &expires)
+		} else {
+			err = b.db.QueryRowContext(r.Context(), "SELECT id,expires FROM browser_sessions WHERE digest=? AND expires>?", digest, now).Scan(&id, &expires)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "로그인이 필요합니다.", http.StatusUnauthorized)
 			return "", nil, nil, false
@@ -358,7 +447,7 @@ func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current
 			http.Error(w, "로그아웃을 저장할 수 없습니다.", http.StatusServiceUnavailable)
 			return
 		}
-		setBrowserCookie(w, "", -1)
+		b.setCookie(w, r, "", -1)
 		w.WriteHeader(204)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, browsers+"/"):
 		id := strings.TrimPrefix(r.URL.Path, browsers+"/")
@@ -375,7 +464,7 @@ func (b *browserSessions) handle(w http.ResponseWriter, r *http.Request, current
 			return
 		}
 		if id == current {
-			setBrowserCookie(w, "", -1)
+			b.setCookie(w, r, "", -1)
 		}
 		w.WriteHeader(204)
 	default:

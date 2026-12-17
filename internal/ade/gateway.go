@@ -33,11 +33,20 @@ type Access struct {
 	Local      int
 	Public     int
 	DNS, Owner string
+	// Corporate / reverse-proxy / direct TLS access (optional).
+	ExternalURL    string `json:"externalURL,omitempty"`
+	TrustProxy     bool   `json:"trustProxy,omitempty"`
+	Listen         string `json:"listen,omitempty"`
+	TLSCertFile    string `json:"tlsCertFile,omitempty"`
+	TLSKeyFile     string `json:"tlsKeyFile,omitempty"`
+	CookieSameSite string `json:"cookieSameSite,omitempty"`
 }
 type gate struct {
-	cfg      Access
-	browsers *browserSessions
-	identify func(context.Context, string) string
+	cfg            Access
+	externalHost   string
+	externalOrigin string
+	browsers       *browserSessions
+	identify       func(context.Context, string) string
 	// own holds the addresses the tailnet listeners are bound to: this
 	// host's own tailnet addresses (see fromThisHost).
 	own map[netip.Addr]bool
@@ -103,6 +112,8 @@ func (g *gate) handler(next http.Handler, tailnet bool) http.Handler {
 				http.Error(w, "접근 권한이 없습니다.", http.StatusForbidden)
 				return
 			}
+		} else if g.externalHost != "" && strings.EqualFold(host, g.externalHost) {
+			origin = g.externalOrigin
 		} else if host != fmt.Sprintf("127.0.0.1:%d", g.cfg.Local) && host != fmt.Sprintf("localhost:%d", g.cfg.Local) {
 			http.Error(w, "허용되지 않은 호스트입니다.", http.StatusForbidden)
 			return
@@ -543,8 +554,29 @@ func Gateway(ctx context.Context, dist string) error {
 		return err
 	}
 	defer browsers.db.Close()
+	browsers.configureCookies(cfg.TrustProxy, cfg.CookieSameSite)
+	extURL, extOrigin, err := parseExternalURL(cfg.ExternalURL)
+	if err != nil {
+		return err
+	}
+	var corpListener net.Listener
+	if listenAddr := strings.TrimSpace(cfg.Listen); listenAddr != "" {
+		hasTLS := strings.TrimSpace(cfg.TLSCertFile) != "" && strings.TrimSpace(cfg.TLSKeyFile) != ""
+		if !hasTLS && !(cfg.TrustProxy && extURL != nil && extURL.Scheme == "https") {
+			return errors.New("사내 리스너(listen)를 열려면 tlsCertFile/tlsKeyFile 또는 HTTPS trustProxy 설정이 필요합니다.")
+		}
+		corpListener, err = net.Listen("tcp", listenAddr)
+		if err != nil {
+			return err
+		}
+		defer corpListener.Close()
+	}
 	ts := new(local.Client)
 	g := gate{cfg: cfg, browsers: browsers, identify: peerLogin(ts), own: map[netip.Addr]bool{}}
+	if extURL != nil {
+		g.externalHost = extURL.Host
+		g.externalOrigin = extOrigin
+	}
 	for _, l := range listeners {
 		if at, err := netip.ParseAddrPort(l.Addr().String()); err == nil {
 			g.own[at.Addr().Unmap()] = true
@@ -554,11 +586,26 @@ func Gateway(ctx context.Context, dist string) error {
 	z := http.Server{Handler: g.handler(mux, true), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
 	defer a.Close()
 	defer z.Close()
-	fail := make(chan error, 1+len(listeners))
+	fail := make(chan error, 2+len(listeners))
 	go func() { fail <- a.Serve(loopback) }()
+	if corpListener != nil {
+		if strings.TrimSpace(cfg.TLSCertFile) != "" && strings.TrimSpace(cfg.TLSKeyFile) != "" {
+			cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+			if err != nil {
+				return err
+			}
+			corpTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+			go func() { fail <- a.Serve(tls.NewListener(corpListener, corpTLS)) }()
+		} else {
+			go func() { fail <- a.Serve(corpListener) }()
+		}
+	}
 	started := fmt.Sprintf("Gateway가 시작됐습니다 (localhost:%d)", cfg.Local)
 	if cfg.Public != 0 {
 		started = fmt.Sprintf("Gateway가 시작됐습니다 (localhost:%d, tailnet:%d)", cfg.Local, cfg.Public)
+	}
+	if cfg.Listen != "" {
+		started += fmt.Sprintf(" [listen:%s]", cfg.Listen)
 	}
 	logEvent(diagEvent{At: time.Now().UnixMilli(), Level: "info", Code: "gateway.started", Message: started})
 	config := tailnetTLS(ts, cfg.DNS)
