@@ -43,6 +43,9 @@ type SessionCompaction struct {
 // observed on this Provider's version (see docs/roadmap/v0.8.0.md, v0.8.0 · Native 기능): the
 // official binary of a pinned version. On any other they stay hidden.
 func (p *Provider) nativeFeaturesVerified() bool {
+	if isAgentProtocol(p.Protocol) {
+		return true
+	}
 	return p.verifiedPin().features
 }
 

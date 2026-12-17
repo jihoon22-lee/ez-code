@@ -1312,3 +1312,35 @@ v0.9.1을 게시한 뒤 main에 들어간 것이다. v0.9.1에는 없다.
 - **결정: LDAP Bind는 ez-code에 포함하지 않는다.** ez-code Daemon은 OS 사용자 1명 권한으로 실행되는 개인 인스턴스이므로 다중 사용자 권한 관리용 LDAP은 아키텍처와 맞지 않는다. 사내 SSO가 필요한 경우 앞단 리버스 프록시(`externalURL` + `trustProxy`)에서 사내 인증을 처리하고 ez-code는 `127.0.0.1`에서 서명 쿠키와 페어링만 담당하는 편이 더 안전하고 단순하다.
 - **결정: 서명 쿠키와 SQLite 세션을 함께 쓰는 하이브리드 검증을 채택했다.** 순수 무상태 쿠키는 분실 브라우저 즉시 차단과 SSE 스트림 종료가 불가능하므로, HMAC 서명으로 DB 조회 전 1차 무결성 검증을 하고 SQLite로 원격 해제를 유지한다.
 - **한계:** 사내 리버스 프록시·TLS 리스너의 실제 사내망 연동은 운영 환경 설정에 따라 별도 확인이 필요하며, 자동화 검증은 단위·핸들러 시험과 CI 전체 릴리스 왕복 검사로 수행한다.
+
+### Phase 3 · OMP 19.1.1(ACP) · Pi 1.6.0(RPC) 핵심 어댑터와 다중 Provider 지원 (`multi-provider-v1`)
+
+#### 변경
+
+- **프로세스 내부 V2 호환 어댑터 기반 (`internal/ade/provider_adapter.go`, `pi_jsonl.go`).**
+  - 추가 TCP 포트 없이 `inProcessTransport`와 `providerSSEHub`, `pendingAttentionStore`, `startGatedSubprocess`(`native-gate` + `native-processes.json` PID 그룹 추적)를 공유해 OpenCode V2 경로를 건드리지 않고 새 에이전트 프로토콜(`omp-acp`, `pi-rpc`)을 붙였다.
+  - `pi_jsonl.go`가 Pi v3·OMP v3 JSONL 세션 파일(`title`, `session`, `model_change`, `thinking_level_change`, `message`, `toolResult`, `compaction`, `id`/`parentId` 트리 활성 분기)과 `models.json`·`models.yml`(`pics/PICS LLM` 등 로컬 서빙 모델 메타데이터)을 읽어 OpenCode V2 메시지·사용량 형식으로 변환한다.
+- **OMP 19.1.1 ACP 어댑터 (`internal/ade/provider_omp_acp.go`).**
+  - 단일 상주 `omp acp` 자식 프로세스와 JSON-RPC 2.0으로 통신하며 `initialize`, `session/new`, `session/load`, `session/set_config_option`(`model`/`mode`/`thinking`), `session/prompt`, `session/cancel`, `session/fork`, `session/close`를 지원한다.
+  - `session/update`(`agent_thought_chunk`, `agent_message_chunk`, `tool_call`, `tool_call_update`, `usage_update`, `session_info_update`)를 ez-code 실시간 SSE와 성능 지표(TTFT·TTFA·`tok/s`)로 중계하고, `session/request_permission`을 Attention 승인함으로 연결한다.
+- **Pi 1.6.0 RPC 어댑터 (`internal/ade/provider_pi_rpc.go`).**
+  - 세션별 `pi --mode rpc` 워커 풀(15분 유휴 자동 정리, stdin EOF + SIGTERM 종료, 비신뢰 프로젝트 `--no-approve`, 리뷰 모드 `--tools read,grep,find,ls`)을 관리한다.
+  - `get_state`, `get_available_models`, `get_available_thinking_levels`, `get_commands`, `prompt`(이미지 첨부·실행 중 `steer`), `set_model`, `set_thinking_level`, `abort`, `compact`, `clone`, `set_session_name`을 구현하고, `extension_ui_request`(`confirm`·`select`·`input`·`editor`)를 ez-code Attention 승인·폼으로 중계한다.
+- **Daemon·웹 통합 (`native.go`, `provider_crud.go`, `provider_control.go`, `native_features.go`, `prompt_receipts.go`, `gateway.go`, `ProviderManagerView.tsx`, `SettingsModal.tsx`).**
+  - `POST /api/providers`가 `protocol`(`v2`/`omp-acp`/`pi-rpc`)과 `management`(`external` 기존 `~/.omp/agent`·`~/.pi/agent` 프로필 공유 / `managed` 격리 프로필)을 지원하고 `multi-provider-v1` IPC 기능을 선언한다.
+  - Provider 관리 화면에서 프로토콜 배지와 등록 폼(프로토콜·프로필 방식 선택)을 제공한다.
+
+#### 검증
+
+- **Go.** `gofmt -l internal cmd`, `staticcheck -tags sqlite_fts5 ./...`, `go vet`(`sqlite_fts5`, 태그 없음, `sqlite_fts5 lockcheck`) 통과.
+- **OMP ACP · Pi RPC 단위 및 실바이너리 시험 (`internal/ade/provider_pi_omp_test.go`).**
+  - `TestPiJSONLParsingAndV2MessageConversion`: OMP/Pi v3 JSONL 트리 분기, `toolCall`+`toolResult` 병합, 토큰/비용 변환, `models.yml`(`pics/PICS LLM`) 파싱 통과.
+  - `TestOMPACPAdapterMockEndToEnd` · `TestPiRPCAdapterMockEndToEnd`: 모의 ACP/RPC 바이너리로 스트리밍 델타, ACP `session/request_permission` 승인, Pi `extension_ui_request` 폼 응답, 이력 재조회까지 race 검출기 통과.
+  - `TestRealOMPACPAndPiRPCWithLocalMockLLM`: 로컬 인프로세스 모의 OpenAI SSE 서버와 격리 프로필(`managed`)을 사용해 **실제 설치된 `omp 19.1.1` 및 `pi 1.6.0` 바이너리**의 초기화, 모델 카탈로그, 세션 생성, 프롬프트 스트리밍 완료까지 race 검출기 통과(외부 유료 호출 없음, 사용자 프로필 무변경).
+- **웹.** `pnpm lint`(경고 0), Vitest(`ProviderManagerView.test.tsx`, `text-size.test.ts` 포함), `pnpm build` 통과.
+
+#### 결정과 한계
+
+- **결정: 프로세스 내부 V2 호환 HTTP+SSE 어댑터로 통합했다.** OpenCode V2 경로를 건드리지 않으면서도 타임라인, 전문 검색(FTS5), 사용량 원장, 성능 지표(TTFT/`tok/s`), OTLP 내보내기, Attention, 예약, 대기열이 OMP와 Pi에 그대로 적용된다.
+- **결정: `external` 프로필을 기본으로 두고 `managed` 격리 프로필을 선택 가능하게 했다.** 사내 사용자가 이미 설정한 `~/.omp/agent`·`~/.pi/agent` 모델·인증·세션을 그대로 공유하면서도 필요 시 완전 격리 프로필을 만들 수 있다.
+- **한계:** A2UI Surface MCP 브리지, 읽기 전용 Git 리뷰 최종 연결, Pi/OMP 확장·설정 편집 UI, JSONL 세션 트리 분기 UI는 Phase 4에서 완성한다. CI 러너에는 `omp`/`pi` 바이너리가 없으므로 CI에서는 결정적 모의 ACP/RPC 시험이 돌고, 실제 `omp 19.1.1`·`pi 1.6.0` 바이너리 시험은 설치된 환경에서 실행된다.

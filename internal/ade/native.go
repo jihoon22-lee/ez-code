@@ -250,8 +250,14 @@ func startProviderWithBridgeAndLogs(ctx context.Context, c Config, workspace, ba
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	if c.Protocol != "v2" {
-		return nil, errors.New("OpenCode V2 프로토콜만 지원합니다")
+	switch c.Protocol {
+	case protocolOMPACP:
+		return startOMPACPProvider(ctx, c, workspace, logs)
+	case protocolPiRPC:
+		return startPiRPCProvider(ctx, c, workspace, logs)
+	case protocolOpenCodeV2, "":
+	default:
+		return nil, errors.New("지원하지 않는 Provider 프로토콜입니다")
 	}
 	allowedEnv, err := externalEnvironment(c)
 	if err != nil {

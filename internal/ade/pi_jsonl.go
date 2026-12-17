@@ -1,0 +1,739 @@
+package ade
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type jsonlSessionSummary struct {
+	ID            string
+	FilePath      string
+	CWD           string
+	Title         string
+	ParentSession string
+	Model         string
+	ThinkingLevel string
+	CreatedMs     int64
+	UpdatedMs     int64
+}
+
+type jsonlEntry struct {
+	Raw       obj
+	Type      string
+	ID        string
+	ParentID  string
+	Timestamp int64
+	Order     int
+}
+
+type jsonlTreeNode struct {
+	ID        string `json:"id"`
+	ParentID  string `json:"parentId,omitempty"`
+	Type      string `json:"type"`
+	Role      string `json:"role,omitempty"`
+	Preview   string `json:"preview,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+	OnBranch  bool   `json:"onBranch"`
+}
+
+type jsonlParsedSession struct {
+	Summary      jsonlSessionSummary
+	Entries      []jsonlEntry
+	ActiveBranch []jsonlEntry
+	ActiveLeafID string
+	TreeNodes    []jsonlTreeNode
+}
+
+type agentModelMeta struct {
+	Provider      string
+	ID            string
+	Name          string
+	ContextWindow int64
+	Reasoning     bool
+}
+
+func parseISOOrMs(v any) int64 {
+	switch t := v.(type) {
+	case float64:
+		if t > 0 {
+			return int64(t)
+		}
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return 0
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			return parsed.UnixMilli()
+		}
+		if parsed, err := time.Parse(time.RFC3339, s); err == nil {
+			return parsed.UnixMilli()
+		}
+	}
+	return 0
+}
+
+func scanAgentSessionFiles(agentDir string) []string {
+	root := filepath.Join(agentDir, "sessions")
+	var files []string
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		full := filepath.Join(root, entry.Name())
+		if !entry.IsDir() {
+			if strings.HasSuffix(entry.Name(), ".jsonl") && !strings.HasPrefix(entry.Name(), ".") {
+				files = append(files, full)
+			}
+			continue
+		}
+		sub, err := os.ReadDir(full)
+		if err != nil {
+			continue
+		}
+		for _, f := range sub {
+			if !f.IsDir() && strings.HasSuffix(f.Name(), ".jsonl") && !strings.HasPrefix(f.Name(), ".") {
+				files = append(files, filepath.Join(full, f.Name()))
+			}
+		}
+	}
+	return files
+}
+
+func parseJSONLFile(path string) (*jsonlParsedSession, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, _ := f.Stat()
+	var mtimeMs int64
+	if info != nil {
+		mtimeMs = info.ModTime().UnixMilli()
+	}
+
+	parsed := &jsonlParsedSession{
+		Summary: jsonlSessionSummary{
+			FilePath:  path,
+			UpdatedMs: mtimeMs,
+		},
+	}
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	order := 0
+	var firstUserText string
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var raw obj
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			continue
+		}
+		typ := str(raw["type"])
+		ts := parseISOOrMs(raw["timestamp"])
+		switch typ {
+		case "title":
+			if t := strings.TrimSpace(str(raw["title"])); t != "" {
+				parsed.Summary.Title = t
+			}
+			if u := parseISOOrMs(raw["updatedAt"]); u > parsed.Summary.UpdatedMs {
+				parsed.Summary.UpdatedMs = u
+			}
+			continue
+		case "session":
+			if id := str(raw["id"]); id != "" {
+				parsed.Summary.ID = id
+			}
+			if cwd := str(raw["cwd"]); cwd != "" {
+				parsed.Summary.CWD = cwd
+			}
+			if parent := str(raw["parentSession"]); parent != "" {
+				parsed.Summary.ParentSession = parent
+			}
+			if ts > 0 {
+				parsed.Summary.CreatedMs = ts
+			}
+			continue
+		}
+		entry := jsonlEntry{
+			Raw:       raw,
+			Type:      typ,
+			ID:        str(raw["id"]),
+			ParentID:  str(raw["parentId"]),
+			Timestamp: ts,
+			Order:     order,
+		}
+		order++
+		parsed.Entries = append(parsed.Entries, entry)
+		if ts > parsed.Summary.UpdatedMs {
+			parsed.Summary.UpdatedMs = ts
+		}
+		switch typ {
+		case "session_info":
+			if name := strings.TrimSpace(str(raw["name"])); name != "" {
+				parsed.Summary.Title = name
+			}
+		case "model_change":
+			if m := extractModelChange(raw); m != "" {
+				parsed.Summary.Model = m
+			}
+		case "thinking_level_change":
+			if lvl := str(raw["thinkingLevel"]); lvl != "" {
+				parsed.Summary.ThinkingLevel = lvl
+			}
+		case "message":
+			msg := object(raw["message"])
+			role := str(msg["role"])
+			if role == "user" && firstUserText == "" {
+				firstUserText = extractPiMessageText(msg)
+			}
+			if role == "assistant" {
+				if prov, mod := str(msg["provider"]), str(msg["model"]); prov != "" && mod != "" {
+					parsed.Summary.Model = prov + "/" + mod
+				}
+			}
+		}
+	}
+
+	if parsed.Summary.ID == "" {
+		base := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		if _, after, ok := strings.Cut(base, "_"); ok && after != "" {
+			parsed.Summary.ID = after
+		} else {
+			parsed.Summary.ID = base
+		}
+	}
+	if parsed.Summary.CreatedMs == 0 {
+		parsed.Summary.CreatedMs = parsed.Summary.UpdatedMs
+	}
+	if parsed.Summary.Title == "" {
+		if firstUserText != "" {
+			parsed.Summary.Title = clippedText(strings.ReplaceAll(strings.TrimSpace(firstUserText), "\n", " "), 80)
+		} else {
+			parsed.Summary.Title = "새 세션"
+		}
+	}
+
+	parsed.ActiveBranch, parsed.ActiveLeafID = resolveJSONLActiveBranch(parsed.Entries, "")
+	parsed.TreeNodes = buildJSONLTreeNodes(parsed.Entries, parsed.ActiveBranch)
+	return parsed, scanner.Err()
+}
+
+func extractModelChange(raw obj) string {
+	// OMP uses "model": "provider/id"; Pi uses "provider": "...", "modelId": "...".
+	if full := strings.TrimSpace(str(raw["model"])); strings.Contains(full, "/") {
+		return full
+	}
+	prov, mid := strings.TrimSpace(str(raw["provider"])), strings.TrimSpace(str(raw["modelId"]))
+	if prov != "" && mid != "" {
+		return prov + "/" + mid
+	}
+	return ""
+}
+
+func resolveJSONLActiveBranch(entries []jsonlEntry, targetLeafID string) ([]jsonlEntry, string) {
+	if len(entries) == 0 {
+		return nil, ""
+	}
+	byID := make(map[string]jsonlEntry, len(entries))
+	hasTree := false
+	var lastTreeID string
+	for _, e := range entries {
+		if e.ID != "" {
+			byID[e.ID] = e
+			hasTree = true
+			if e.Type != "custom" || str(e.Raw["customType"]) != "session_exit" {
+				lastTreeID = e.ID
+			}
+		}
+	}
+	if !hasTree {
+		return entries, ""
+	}
+	leafID := targetLeafID
+	if leafID == "" || byID[leafID].ID == "" {
+		if lastTreeID != "" {
+			leafID = lastTreeID
+		} else {
+			for i := len(entries) - 1; i >= 0; i-- {
+				if entries[i].ID != "" {
+					leafID = entries[i].ID
+					break
+				}
+			}
+		}
+	}
+	var branch []jsonlEntry
+	visited := map[string]bool{}
+	cur := leafID
+	for cur != "" && !visited[cur] {
+		visited[cur] = true
+		e, ok := byID[cur]
+		if !ok {
+			break
+		}
+		branch = append(branch, e)
+		cur = e.ParentID
+	}
+	slices.Reverse(branch)
+	return branch, leafID
+}
+
+func buildJSONLTreeNodes(entries []jsonlEntry, activeBranch []jsonlEntry) []jsonlTreeNode {
+	onBranch := make(map[string]bool, len(activeBranch))
+	for _, e := range activeBranch {
+		if e.ID != "" {
+			onBranch[e.ID] = true
+		}
+	}
+	nodes := make([]jsonlTreeNode, 0, len(entries))
+	for _, e := range entries {
+		if e.ID == "" {
+			continue
+		}
+		switch e.Type {
+		case "message", "compaction", "branch_summary":
+		default:
+			continue
+		}
+		node := jsonlTreeNode{
+			ID:        e.ID,
+			ParentID:  e.ParentID,
+			Type:      e.Type,
+			Timestamp: e.Timestamp,
+			OnBranch:  onBranch[e.ID],
+		}
+		if e.Type == "message" {
+			msg := object(e.Raw["message"])
+			role := str(msg["role"])
+			if role == "system" || role == "toolResult" {
+				continue
+			}
+			node.Role = role
+			node.Preview = clippedText(strings.ReplaceAll(strings.TrimSpace(extractPiMessageText(msg)), "\n", " "), 120)
+			if prov, mod := str(msg["provider"]), str(msg["model"]); prov != "" && mod != "" {
+				node.Model = prov + "/" + mod
+			}
+		} else if e.Type == "compaction" || e.Type == "branch_summary" {
+			node.Preview = clippedText(strings.ReplaceAll(strings.TrimSpace(str(e.Raw["summary"])), "\n", " "), 120)
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes
+}
+
+func extractPiMessageText(msg obj) string {
+	if s, ok := msg["content"].(string); ok {
+		return s
+	}
+	var sb strings.Builder
+	for _, raw := range rows(msg["content"]) {
+		block := object(raw)
+		if str(block["type"]) == "text" {
+			sb.WriteString(str(block["text"]))
+		}
+	}
+	return sb.String()
+}
+
+func extractPiToolResultText(msg obj) string {
+	if s, ok := msg["content"].(string); ok {
+		return s
+	}
+	var parts []string
+	for _, raw := range rows(msg["content"]) {
+		block := object(raw)
+		switch str(block["type"]) {
+		case "text":
+			if t := str(block["text"]); t != "" {
+				parts = append(parts, t)
+			}
+		case "image":
+			parts = append(parts, "[image]")
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// jsonlToV2Messages converts active-branch Pi/OMP JSONL entries into OpenCode V2
+// message objects so ez-code's timeline, search, usage ledger, performance timing,
+// and OTLP exporter work identically across OpenCode, OMP, and Pi.
+func jsonlToV2Messages(entries []jsonlEntry) []obj {
+	var messages []obj
+	toolIndex := map[string]obj{} // toolCallId -> V2 tool part object
+
+	for idx, entry := range entries {
+		switch entry.Type {
+		case "compaction":
+			id := entry.ID
+			if id == "" {
+				id = "compaction-" + strconv.Itoa(idx)
+			}
+			messages = append(messages, obj{
+				"id":      id,
+				"type":    "compaction",
+				"status":  "completed",
+				"summary": str(entry.Raw["summary"]),
+				"time":    obj{"created": float64(entry.Timestamp), "completed": float64(entry.Timestamp)},
+			})
+		case "message":
+			msg := object(entry.Raw["message"])
+			role := str(msg["role"])
+			if role == "system" {
+				continue
+			}
+			msgTS := parseISOOrMs(msg["timestamp"])
+			if msgTS == 0 {
+				msgTS = entry.Timestamp
+			}
+			if role == "toolResult" {
+				callID := str(msg["toolCallId"])
+				if callID == "" {
+					callID = str(msg["tool_call_id"])
+				}
+				if part, ok := toolIndex[callID]; ok {
+					state := object(part["state"])
+					if state == nil {
+						state = obj{}
+						part["state"] = state
+					}
+					outText := extractPiToolResultText(msg)
+					if isErr, _ := msg["isError"].(bool); isErr {
+						state["status"] = "error"
+						state["error"] = outText
+					} else {
+						state["status"] = "completed"
+						state["output"] = outText
+					}
+					if msgTS > 0 {
+						tObj := object(state["time"])
+						if tObj == nil {
+							tObj = obj{}
+							state["time"] = tObj
+						}
+						tObj["end"] = float64(msgTS)
+					}
+				}
+				continue
+			}
+
+			id := entry.ID
+			if id == "" {
+				id = role + "-" + strconv.Itoa(idx)
+			}
+
+			if role == "user" {
+				var content []any
+				var text string
+				if s, ok := msg["content"].(string); ok {
+					text = s
+				} else {
+					for i, raw := range rows(msg["content"]) {
+						block := object(raw)
+						switch str(block["type"]) {
+						case "text":
+							content = append(content, obj{"id": id + "-t-" + strconv.Itoa(i), "type": "text", "text": str(block["text"])})
+						case "image":
+							content = append(content, obj{
+								"id":   id + "-img-" + strconv.Itoa(i),
+								"type": "image",
+								"name": "image",
+								"mime": str(block["mimeType"]),
+							})
+						}
+					}
+				}
+				m := obj{
+					"id":   id,
+					"type": "user",
+					"text": text,
+					"time": obj{"created": float64(msgTS)},
+				}
+				if len(content) > 0 {
+					m["content"] = content
+				}
+				messages = append(messages, m)
+				continue
+			}
+
+			if role == "assistant" {
+				var content []any
+				for i, raw := range rows(msg["content"]) {
+					block := object(raw)
+					switch str(block["type"]) {
+					case "text":
+						content = append(content, obj{
+							"id":   id + "-text-" + strconv.Itoa(i),
+							"type": "text",
+							"text": str(block["text"]),
+						})
+					case "thinking":
+						thinking := str(block["thinking"])
+						if thinking == "" {
+							thinking = str(block["text"])
+						}
+						content = append(content, obj{
+							"id":   id + "-think-" + strconv.Itoa(i),
+							"type": "reasoning",
+							"text": thinking,
+						})
+					case "toolCall":
+						callID := str(block["id"])
+						if callID == "" {
+							callID = id + "-call-" + strconv.Itoa(i)
+						}
+						args := object(block["arguments"])
+						if args == nil {
+							args = object(block["input"])
+						}
+						toolPart := obj{
+							"id":   callID,
+							"type": "tool",
+							"name": str(block["name"]),
+							"state": obj{
+								"status": "completed",
+								"input":  args,
+								"time":   obj{"start": float64(msgTS)},
+							},
+						}
+						toolIndex[callID] = toolPart
+						content = append(content, toolPart)
+					}
+				}
+
+				completedMs := entry.Timestamp
+				if completedMs < msgTS {
+					completedMs = msgTS
+				}
+				m := obj{
+					"id":      id,
+					"type":    "assistant",
+					"text":    "",
+					"content": content,
+					"time":    obj{"created": float64(msgTS), "completed": float64(completedMs)},
+				}
+				if prov, mod := str(msg["provider"]), str(msg["model"]); prov != "" && mod != "" {
+					m["model"] = obj{"providerID": prov, "id": mod}
+				}
+				if stop := str(msg["stopReason"]); stop != "" {
+					m["finish"] = stop
+				}
+				if usage := object(msg["usage"]); usage != nil {
+					tokens := obj{}
+					if v, ok := usage["input"].(float64); ok {
+						tokens["input"] = v
+					}
+					if v, ok := usage["output"].(float64); ok {
+						tokens["output"] = v
+					}
+					if v, ok := usage["reasoning"].(float64); ok {
+						tokens["reasoning"] = v
+					}
+					if v, ok := usage["totalTokens"].(float64); ok {
+						tokens["total"] = v
+					}
+					cache := obj{}
+					if v, ok := usage["cacheRead"].(float64); ok {
+						cache["read"] = v
+					}
+					if v, ok := usage["cacheWrite"].(float64); ok {
+						cache["write"] = v
+					}
+					if len(cache) > 0 {
+						tokens["cache"] = cache
+					}
+					m["tokens"] = tokens
+					if costObj := object(usage["cost"]); costObj != nil {
+						if totalCost, ok := costObj["total"].(float64); ok {
+							m["cost"] = totalCost
+						}
+					}
+				}
+				messages = append(messages, m)
+			}
+		}
+	}
+	return messages
+}
+
+func listAgentSessionsForDir(agentDir, directory string) []jsonlSessionSummary {
+	files := scanAgentSessionFiles(agentDir)
+	normDir := ""
+	if directory != "" {
+		normDir = resolveExistingPath(directory)
+	}
+	var out []jsonlSessionSummary
+	for _, f := range files {
+		parsed, err := parseJSONLFile(f)
+		if err != nil {
+			continue
+		}
+		if normDir != "" && parsed.Summary.CWD != "" && resolveExistingPath(parsed.Summary.CWD) != normDir {
+			continue
+		}
+		out = append(out, parsed.Summary)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].UpdatedMs > out[j].UpdatedMs
+	})
+	return out
+}
+
+func findAgentSessionFile(agentDir, sessionID string) string {
+	for _, f := range scanAgentSessionFiles(agentDir) {
+		if strings.HasSuffix(f, "_"+sessionID+".jsonl") || filepath.Base(f) == sessionID+".jsonl" {
+			return f
+		}
+	}
+	for _, f := range scanAgentSessionFiles(agentDir) {
+		if parsed, err := parseJSONLFile(f); err == nil && parsed.Summary.ID == sessionID {
+			return f
+		}
+	}
+	return ""
+}
+
+// readAgentModelMetadata reads custom provider/model definitions from Pi's models.json
+// and OMP's models.yml so context windows and custom local models (e.g. pics/PICS LLM)
+// are always known without external YAML dependencies.
+func readAgentModelMetadata(agentDir string) map[string]agentModelMeta {
+	result := map[string]agentModelMeta{}
+	// 1. models.json (Pi & OMP)
+	if raw, err := os.ReadFile(filepath.Join(agentDir, "models.json")); err == nil {
+		var doc struct {
+			Providers map[string]struct {
+				Models []struct {
+					ID            string `json:"id"`
+					Name          string `json:"name"`
+					ContextWindow int64  `json:"contextWindow"`
+					Reasoning     bool   `json:"reasoning"`
+				} `json:"models"`
+			} `json:"providers"`
+		}
+		if json.Unmarshal(raw, &doc) == nil {
+			for prov, p := range doc.Providers {
+				for _, m := range p.Models {
+					if m.ID == "" {
+						continue
+					}
+					key := prov + "/" + m.ID
+					result[key] = agentModelMeta{
+						Provider:      prov,
+						ID:            m.ID,
+						Name:          m.Name,
+						ContextWindow: m.ContextWindow,
+						Reasoning:     m.Reasoning,
+					}
+				}
+			}
+		}
+	}
+	// 2. models.yml (OMP) — lightweight indentation parser for providers -> <prov> -> models -> list items.
+	if raw, err := os.ReadFile(filepath.Join(agentDir, "models.yml")); err == nil {
+		parseModelsYAML(string(raw), result)
+	}
+	return result
+}
+
+func parseModelsYAML(content string, dst map[string]agentModelMeta) {
+	lines := strings.Split(content, "\n")
+	inProviders := false
+	curProv := ""
+	inModels := false
+	var cur *agentModelMeta
+	flush := func() {
+		if cur != nil && curProv != "" && cur.ID != "" {
+			cur.Provider = curProv
+			key := curProv + "/" + cur.ID
+			dst[key] = *cur
+		}
+		cur = nil
+	}
+	unquote := func(s string) string {
+		s = strings.TrimSpace(s)
+		if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+			return s[1 : len(s)-1]
+		}
+		return s
+	}
+	for _, rawLine := range lines {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(rawLine) - len(strings.TrimLeft(rawLine, " "))
+		if indent == 0 {
+			flush()
+			inModels = false
+			curProv = ""
+			inProviders = strings.HasPrefix(trimmed, "providers:")
+			continue
+		}
+		if !inProviders {
+			continue
+		}
+		if indent == 2 && strings.HasSuffix(trimmed, ":") && !strings.HasPrefix(trimmed, "-") {
+			flush()
+			inModels = false
+			curProv = unquote(strings.TrimSuffix(trimmed, ":"))
+			continue
+		}
+		if curProv == "" {
+			continue
+		}
+		if indent == 4 && strings.HasPrefix(trimmed, "models:") {
+			inModels = true
+			continue
+		}
+		if indent == 4 && !strings.HasPrefix(trimmed, "-") {
+			flush()
+			inModels = false
+			continue
+		}
+		if !inModels {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "- ") {
+			flush()
+			cur = &agentModelMeta{}
+			rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+			if k, v, ok := strings.Cut(rest, ":"); ok {
+				applyModelYAMLField(cur, strings.TrimSpace(k), unquote(v))
+			}
+			continue
+		}
+		if cur != nil {
+			if k, v, ok := strings.Cut(trimmed, ":"); ok {
+				applyModelYAMLField(cur, strings.TrimSpace(k), unquote(v))
+			}
+		}
+	}
+	flush()
+}
+
+func applyModelYAMLField(m *agentModelMeta, key, val string) {
+	switch key {
+	case "id":
+		m.ID = val
+	case "name":
+		m.Name = val
+	case "contextWindow":
+		if n, err := strconv.ParseInt(val, 10, 64); err == nil && n > 0 {
+			m.ContextWindow = n
+		}
+	case "reasoning":
+		m.Reasoning = strings.EqualFold(val, "true")
+	}
+}

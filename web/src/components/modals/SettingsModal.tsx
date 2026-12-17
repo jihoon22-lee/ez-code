@@ -119,7 +119,7 @@ export function SettingsModal() {
             <Server size={15} className="text-accent" />
             <span>
               <span className="block text-[13px] font-semibold text-text">OpenCode Provider 관리</span>
-              <span className="block text-[12px] text-dim">바이너리·설정 등록, 시작/재시작, 진단 로그</span>
+              <span className="block text-[12px] text-dim">OpenCode · OMP · Pi 등록, 시작/재시작, 진단 로그</span>
             </span>
           </span>
           <ChevronRight size={15} className="text-dim" />

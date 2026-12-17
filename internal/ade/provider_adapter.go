@@ -1,0 +1,551 @@
+package ade
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	protocolOpenCodeV2 = "v2"
+	protocolOMPACP     = "omp-acp"
+	protocolPiRPC      = "pi-rpc"
+)
+
+func isAgentProtocol(protocol string) bool {
+	return protocol == protocolOMPACP || protocol == protocolPiRPC
+}
+
+func validProviderProtocol(protocol string) bool {
+	return protocol == "" || protocol == protocolOpenCodeV2 || protocol == protocolOMPACP || protocol == protocolPiRPC
+}
+
+func defaultProviderName(protocol, version string) string {
+	switch protocol {
+	case protocolOMPACP:
+		return "OMP " + version
+	case protocolPiRPC:
+		return "Pi " + version
+	default:
+		return "OpenCode " + version
+	}
+}
+
+func detectProviderVersion(ctx context.Context, protocol, executable string) string {
+	home, err := os.MkdirTemp("", "ez-code-version-probe-")
+	if err != nil {
+		return ""
+	}
+	defer os.RemoveAll(home)
+	out, err := probeVersion(ctx, versionProbeTimeout, executable, []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + home,
+		"TMPDIR=" + home,
+		"LANG=C.UTF-8",
+	}, "")
+	if err != nil {
+		return ""
+	}
+	v := strings.TrimSpace(string(out))
+	if nl := strings.IndexByte(v, '\n'); nl >= 0 {
+		v = strings.TrimSpace(v[:nl])
+	}
+	switch protocol {
+	case protocolOMPACP:
+		v = strings.TrimPrefix(v, "omp/")
+		v = strings.TrimPrefix(v, "omp v")
+		v = strings.TrimPrefix(v, "omp ")
+	case protocolPiRPC:
+		v = strings.TrimPrefix(v, "pi/")
+		v = strings.TrimPrefix(v, "pi v")
+		v = strings.TrimPrefix(v, "pi ")
+	default:
+		v = strings.TrimPrefix(v, "opencode v")
+	}
+	v = strings.TrimPrefix(v, "v")
+	return strings.TrimSpace(v)
+}
+
+func defaultAgentProfile(protocol string) string {
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	switch protocol {
+	case protocolOMPACP:
+		return filepath.Join(home, ".omp", "agent")
+	case protocolPiRPC:
+		return filepath.Join(home, ".pi", "agent")
+	default:
+		return ""
+	}
+}
+
+// resolveAgentDir returns the PI_CODING_AGENT_DIR used by Pi 1.6.0 and OMP 19.1.1.
+// External management points directly at the user's agent dir (e.g. ~/.omp/agent or
+// ~/.pi/agent) so existing models, credentials and sessions are shared; managed mode
+// isolates everything under <profile>/agent.
+func resolveAgentDir(c Config) string {
+	if c.Management == "external" {
+		return c.Profile
+	}
+	return filepath.Join(c.Profile, "agent")
+}
+
+func buildAgentEnv(c Config, agentDir string) ([]string, error) {
+	allowedEnv, err := externalEnvironment(c)
+	if err != nil {
+		return nil, err
+	}
+	env := []string{
+		"PATH=" + buildProviderPATH(c),
+		"LANG=C.UTF-8",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"PI_CODING_AGENT_DIR=" + agentDir,
+		"NO_COLOR=1",
+	}
+	if c.Management == "external" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			env = append(env, "HOME="+home)
+		}
+		if tmp := os.TempDir(); tmp != "" {
+			env = append(env, "TMPDIR="+tmp)
+		}
+	} else {
+		for key, folder := range map[string]string{
+			"HOME":            "home",
+			"XDG_CONFIG_HOME": "config",
+			"XDG_DATA_HOME":   "data",
+			"XDG_CACHE_HOME":  "cache",
+			"XDG_STATE_HOME":  "state",
+			"TMPDIR":          "tmp",
+			"XDG_RUNTIME_DIR": "runtime",
+		} {
+			env = append(env, key+"="+filepath.Join(c.Profile, folder))
+		}
+	}
+	env = append(env, allowedEnv...)
+	return env, nil
+}
+
+// providerSSEHub fans out V2-compatible SSE events from an in-process provider
+// adapter (OMP ACP or Pi RPC) to Provider.subscribe readers.
+type providerSSEHub struct {
+	mu     sync.Mutex
+	subs   map[chan []byte]struct{}
+	closed bool
+}
+
+func newProviderSSEHub() *providerSSEHub {
+	return &providerSSEHub{subs: map[chan []byte]struct{}{}}
+}
+
+func (h *providerSSEHub) emit(eventType, sessionID string, data obj) {
+	payload := obj{
+		"type":      eventType,
+		"timestamp": time.Now().UnixMilli(),
+		"data":      data,
+	}
+	if sessionID != "" {
+		payload["sessionID"] = sessionID
+		if data != nil {
+			if _, ok := data["sessionID"]; !ok {
+				data["sessionID"] = sessionID
+			}
+		}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	frame := append(append([]byte("data: "), raw...), '\n', '\n')
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	for ch := range h.subs {
+		select {
+		case ch <- frame:
+		default:
+		}
+	}
+}
+
+func (h *providerSSEHub) close() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.closed = true
+	for ch := range h.subs {
+		close(ch)
+		delete(h.subs, ch)
+	}
+	h.mu.Unlock()
+}
+
+func (h *providerSSEHub) subscribe() (chan []byte, func()) {
+	ch := make(chan []byte, 256)
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		close(ch)
+		return ch, func() {}
+	}
+	h.subs[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		if _, ok := h.subs[ch]; ok {
+			delete(h.subs, ch)
+			close(ch)
+		}
+		h.mu.Unlock()
+	}
+}
+
+// inProcessTransport implements http.RoundTripper directly against an in-process
+// http.Handler + SSE hub so OMP ACP and Pi RPC providers need no loopback TCP port.
+type inProcessTransport struct {
+	handler http.Handler
+	hub     *providerSSEHub
+}
+
+func (t *inProcessTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodGet && req.URL.Path == "/api/event" {
+		pr, pw := io.Pipe()
+		ch, unsub := t.hub.subscribe()
+		go func() {
+			defer unsub()
+			defer pw.Close()
+			for {
+				select {
+				case <-req.Context().Done():
+					return
+				case frame, ok := <-ch:
+					if !ok {
+						return
+					}
+					if _, err := pw.Write(frame); err != nil {
+						return
+					}
+				}
+			}
+		}()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       pr,
+			Request:    req,
+		}, nil
+	}
+	rec := httptest.NewRecorder()
+	t.handler.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Request = req
+	return resp, nil
+}
+
+// pendingAttention bridges interactive agent requests (OMP ACP permission requests
+// and Pi RPC extension_ui_request dialogs) into ez-code's V2 Attention inbox.
+type pendingAttentionItem struct {
+	ID        string
+	SessionID string
+	Directory string
+	Kind      string // "permission" or "form"
+	Payload   obj
+	replyCh   chan pendingAttentionAnswer
+}
+
+type pendingAttentionAnswer struct {
+	Action  string
+	Answers obj
+}
+
+type pendingAttentionStore struct {
+	mu    sync.Mutex
+	items map[string]*pendingAttentionItem
+}
+
+func newPendingAttentionStore() *pendingAttentionStore {
+	return &pendingAttentionStore{items: map[string]*pendingAttentionItem{}}
+}
+
+func (a *pendingAttentionStore) add(item *pendingAttentionItem) <-chan pendingAttentionAnswer {
+	item.replyCh = make(chan pendingAttentionAnswer, 1)
+	a.mu.Lock()
+	a.items[item.ID] = item
+	a.mu.Unlock()
+	return item.replyCh
+}
+
+func (a *pendingAttentionStore) remove(id string) {
+	a.mu.Lock()
+	delete(a.items, id)
+	a.mu.Unlock()
+}
+
+func (a *pendingAttentionStore) list(kind, directory string) []obj {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := []obj{}
+	for _, it := range a.items {
+		if it.Kind != kind {
+			continue
+		}
+		if directory != "" && it.Directory != "" && resolveExistingPath(it.Directory) != resolveExistingPath(directory) {
+			continue
+		}
+		out = append(out, it.Payload)
+	}
+	return out
+}
+
+func (a *pendingAttentionStore) reply(sessionID, id, kind string, ans pendingAttentionAnswer) bool {
+	a.mu.Lock()
+	it, ok := a.items[id]
+	if !ok || it.Kind != kind || (sessionID != "" && it.SessionID != sessionID) {
+		a.mu.Unlock()
+		return false
+	}
+	delete(a.items, id)
+	a.mu.Unlock()
+	select {
+	case it.replyCh <- ans:
+	default:
+	}
+	return true
+}
+
+func (a *pendingAttentionStore) cancelSession(sessionID string) {
+	a.mu.Lock()
+	var canceled []*pendingAttentionItem
+	for id, it := range a.items {
+		if it.SessionID == sessionID {
+			canceled = append(canceled, it)
+			delete(a.items, id)
+		}
+	}
+	a.mu.Unlock()
+	for _, it := range canceled {
+		select {
+		case it.replyCh <- pendingAttentionAnswer{Action: "reject"}:
+		default:
+		}
+	}
+}
+
+func (a *pendingAttentionStore) cancelAll() {
+	a.mu.Lock()
+	items := a.items
+	a.items = map[string]*pendingAttentionItem{}
+	a.mu.Unlock()
+	for _, it := range items {
+		select {
+		case it.replyCh <- pendingAttentionAnswer{Action: "reject"}:
+		default:
+		}
+	}
+}
+
+// gatedSubprocess wraps a stdio subprocess started via nativeGateExecutable and
+// tracked in native-processes.json so crashes never leave orphan child processes.
+type gatedSubprocess struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
+	pid    int
+	exited chan struct{}
+	cancel context.CancelFunc
+}
+
+func startGatedSubprocess(parentCtx context.Context, c Config, args []string, cwd string, env []string, stderr io.Writer) (*gatedSubprocess, error) {
+	ctx, cancel := context.WithCancel(parentCtx)
+	server := exec.Command(c.Executable, args...)
+	if server.Err != nil {
+		cancel()
+		return nil, server.Err
+	}
+	cmd := exec.CommandContext(ctx, nativeGateExecutable, append([]string{nativeGateArg, server.Path}, server.Args...)...)
+	if cwd != "" {
+		if info, err := os.Stat(cwd); err == nil && info.IsDir() {
+			cmd.Dir = cwd
+		}
+	}
+	if cmd.Dir == "" {
+		if info, err := os.Stat(c.Profile); err == nil && info.IsDir() {
+			cmd.Dir = c.Profile
+		}
+	}
+	cmd.Env = env
+	cmd.Stderr = stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		cancel()
+		return nil, err
+	}
+	var ownership sync.Mutex
+	group := 0
+	cmd.Cancel = func() error {
+		ownership.Lock()
+		defer ownership.Unlock()
+		if group == 0 {
+			return os.ErrProcessDone
+		}
+		err := unix.Kill(-group, unix.SIGTERM)
+		if errors.Is(err, unix.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 3 * time.Second
+
+	records := nativeRecordsOf(parentCtx)
+	gate, err := newNativeGate(cmd)
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		cancel()
+		return nil, err
+	}
+	exited := make(chan struct{})
+	started := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		ownership.Lock()
+		startErr := cmd.Start()
+		if startErr == nil {
+			group = cmd.Process.Pid
+		}
+		ownership.Unlock()
+		var recorded string
+		if startErr == nil {
+			gate.started()
+			pid := cmd.Process.Pid
+			if recorded, startErr = records.started(c.ID, c.Profile, pid); startErr == nil {
+				startErr = gate.open(server.Path)
+			}
+		}
+		gate.close()
+		started <- startErr
+		if cmd.Process != nil {
+			var info unix.Siginfo
+			for {
+				waitErr := unix.Waitid(unix.P_PID, cmd.Process.Pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
+				if !errors.Is(waitErr, unix.EINTR) {
+					ownership.Lock()
+					pid, killed := group, waitErr == nil
+					if killed {
+						_ = unix.Kill(-group, unix.SIGKILL)
+					}
+					group = 0
+					ownership.Unlock()
+					_ = cmd.Wait()
+					if killed {
+						records.reaped(pid, recorded)
+					}
+					break
+				}
+			}
+		}
+		close(exited)
+	}()
+	if err := <-started; err != nil {
+		cancel()
+		if cmd.Process != nil {
+			<-exited
+		}
+		return nil, err
+	}
+	return &gatedSubprocess{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: stdout,
+		pid:    cmd.Process.Pid,
+		exited: exited,
+		cancel: cancel,
+	}, nil
+}
+
+func (g *gatedSubprocess) stop() {
+	if g == nil {
+		return
+	}
+	_ = g.stdin.Close()
+	select {
+	case <-g.exited:
+		g.cancel()
+		return
+	case <-time.After(1500 * time.Millisecond):
+	}
+	g.cancel()
+	<-g.exited
+}
+
+func writeWrappedJSON(w http.ResponseWriter, data any) {
+	writeJSON(w, obj{"data": data})
+}
+
+func decodeBodyJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return nil
+	}
+	defer r.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+func splitModelID(full string) (provider, id string) {
+	provider, id, ok := strings.Cut(strings.TrimSpace(full), "/")
+	if !ok {
+		return "", strings.TrimSpace(full)
+	}
+	return provider, id
+}
+
+func parseDataURI(uri string) (mimeType, base64Data string, ok bool) {
+	if !strings.HasPrefix(uri, "data:") {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(uri, "data:")
+	meta, data, found := strings.Cut(rest, ",")
+	if !found || !strings.Contains(meta, ";base64") {
+		return "", "", false
+	}
+	mimeType = strings.TrimSuffix(meta, ";base64")
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	return mimeType, data, true
+}
